@@ -85,24 +85,23 @@ the one canonical table.
 | Claude Code and Codex reliably drive the MCP tools from both Windows and WSL | MVP criteria 15–17 | SP-11 |
 | Vendor policy permits app-launched subscription CLIs | Decides Mode B | Policy letters, not a spike |
 
-## 6. Open owner questions
+## 6. Owner decisions
 
-Only these three would change direction. Until they are answered, the plan uses
-the safe default shown.
+Answered on 2026-10-05:
 
-1. **Q1 — Licence and business model.** Open source, personal or closed-source
-   commercial? This decides GPL codecs (x264, x265), software HEVC export and
-   eligibility for "Sign in with ChatGPT". *Default: audited LGPL build.*
-2. **Q2 — Subscription story for the MVP.** Is Mode A (you run Claude Code or
-   Codex and it connects to AeroDirector) enough for the MVP, with in-app chat in
-   Phase 3? *Default: yes.*
-3. **Q3 — DJI models and footage.** Which drones must the MVP support, and can
-   you supply private sample clips (one per model and colour mode, with and
-   without SRT)? *SP-08 is blocked until this is answered.*
+1. **Q1 — Licence:** open source. Code is Apache-2.0. The default installer
+   uses the audited LGPL FFmpeg build; an optional `gpl` build profile adds
+   x264 and x265 for a guaranteed software HEVC 10-bit export
+   ([ADR 0043](adr/0043-open-source-license.md)).
+2. **Q2 — Subscriptions:** Mode A is the MVP story; in-app chat comes in Phase 3.
+3. **Q3 — DJI models:** the DJI Mini 3 is the must-support model. SP-08 needs
+   private Mini 3 sample clips kept outside the repository.
+4. The repository now lives at `C:\dev\aerodirector` (Ruling 4 done). The
+   Windows toolchain is being installed by an agent.
 
-Owner actions outside engineering: move the repo to `C:\dev\aerodirector`
-before SP-01 (or veto), install Rust and the MSVC build tools, and request
-written policy confirmation from Anthropic and OpenAI before any Mode B work.
+Still needed from the owner: a GitHub repository (and `gh auth login`) so
+each spike can open its own PR, Mini 3 sample clips, and written policy
+confirmation from Anthropic and OpenAI before any Mode B work.
 
 ## 7. Next step
 
