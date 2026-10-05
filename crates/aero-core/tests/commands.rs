@@ -536,14 +536,14 @@ fn undo_redo_and_new_edit_clears_redo() {
     let (mut b, reg) = setup();
     let h3 = b.snapshot_hash();
     assert_eq!(b.head(), Rev(3));
-    b.undo().unwrap();
+    b.undo(&reg).unwrap();
     assert_eq!(b.head(), Rev(4)); // undo is a new transaction
-    b.redo().unwrap();
+    b.redo(&reg).unwrap();
     assert_eq!(b.snapshot_hash(), h3);
-    b.undo().unwrap();
+    b.undo(&reg).unwrap();
     b.execute(add(V1, 4, 0, 1, 0), &reg).unwrap();
     assert_eq!(b.redo_depth(), 0);
-    assert!(b.redo().is_err());
+    assert!(b.redo(&reg).is_err());
 }
 
 #[test]
@@ -561,7 +561,7 @@ fn stale_draft_is_rejected_even_if_main_returns_to_same_state() {
         &reg,
     )
     .unwrap();
-    b.undo().unwrap();
+    b.undo(&reg).unwrap();
     assert_eq!(b.snapshot_hash(), h);
     assert_eq!(
         b.accept(&d, &reg),
@@ -587,7 +587,7 @@ fn stale_draft_is_rejected_even_if_main_returns_to_same_state() {
     b.accept(&d2, &reg).unwrap();
     assert_eq!(b.undo_depth(), depth + 1);
     assert_eq!(b.snapshot_hash(), d2.snapshot_hash());
-    b.undo().unwrap();
+    b.undo(&reg).unwrap();
     assert_eq!(b.snapshot_hash(), h);
 }
 
@@ -624,8 +624,8 @@ fn random_generator_exercises_every_command() {
         let mut ids = Minter::default();
         for a in &acts {
             let (name, committed) = match a {
-                Act::Undo => ("undo", b.undo().is_ok()),
-                Act::Redo => ("redo", b.redo().is_ok()),
+                Act::Undo => ("undo", b.undo(&reg).is_ok()),
+                Act::Redo => ("redo", b.redo(&reg).is_ok()),
                 _ => match resolve(a, b.project(), &reg, &mut ids) {
                     Some(cmd) => (cmd.name(), b.execute(cmd, &reg).is_ok()),
                     None => continue,
@@ -658,7 +658,7 @@ fn random_generator_exercises_every_command() {
 #[test]
 fn extreme_ripple_ranges_are_rejected_without_side_effects() {
     let (mut b, reg) = setup();
-    b.undo().unwrap(); // leave something on the redo stack too
+    b.undo(&reg).unwrap(); // leave something on the redo stack too
     let state = |b: &Branch| (b.head(), b.snapshot_hash(), b.undo_depth(), b.redo_depth());
     let before = state(&b);
     let cases = [

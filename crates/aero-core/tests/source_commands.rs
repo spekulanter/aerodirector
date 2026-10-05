@@ -81,9 +81,9 @@ fn every_grid_preserves_phase_through_trim_split_ripple_and_placement() {
             b.accept(&draft, &reg).unwrap();
             assert_offset(source(&b, 1), f);
             assert_offset(source(&b, 3), 6 * f);
-            b.undo().unwrap();
+            b.undo(&reg).unwrap();
             assert_eq!(b.snapshot_hash(), before);
-            b.redo().unwrap();
+            b.redo(&reg).unwrap();
             assert_eq!(b.snapshot_hash(), draft.snapshot_hash());
             // Deletes tail of left plus head of right; right retains original
             // source position at frame 8 despite moving to sequence frame 3.
@@ -139,7 +139,7 @@ fn malformed_and_overflow_maps_reject_without_touching_history() {
         duration: SeqTime(10 * f),
     };
     b.execute(add(1, ExactTime::ZERO), &reg).unwrap();
-    b.undo().unwrap(); // preserve nonempty redo while rejecting input
+    b.undo(&reg).unwrap(); // preserve nonempty redo while rejecting input
     let before = (b.head(), b.snapshot_hash(), b.undo_depth(), b.redo_depth());
     for (offset, error) in [
         (ExactTime { num: 2, den: 4 }, SourceMapError::InvalidOffset),

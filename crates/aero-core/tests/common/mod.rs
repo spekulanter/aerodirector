@@ -424,8 +424,8 @@ pub fn resolve(act: &Act, p: &Project, reg: &MediaRegistry, ids: &mut Minter) ->
 /// Apply an action to a branch; returns whether it committed.
 pub fn step(b: &mut Branch, act: &Act, reg: &MediaRegistry, ids: &mut Minter) -> bool {
     match act {
-        Act::Undo => b.undo().is_ok(),
-        Act::Redo => b.redo().is_ok(),
+        Act::Undo => b.undo(reg).is_ok(),
+        Act::Redo => b.redo(reg).is_ok(),
         _ => match resolve(act, b.project(), reg, ids) {
             Some(cmd) => b.execute(cmd, reg).is_ok(),
             None => false,
