@@ -158,7 +158,7 @@ example test fail. The property tests allow it, because the broken trims are onl
 
 These are the reviewer's recommendations, adopted by Polly ruling. Both must land **before Ops
 are persisted**. Source mapping is now implemented by slice 2a below; persistence-ready
-history remains a subsequent task.
+history is implemented by slice 2b below; durable storage remains a subsequent task.
 
 - **Source time.** A clip's source becomes a native PTS anchor plus an exact rational offset or
   time map.
@@ -166,11 +166,10 @@ history remains a subsequent task.
   - Trims and splits on the sequence grid preserve the mapping phase instead of snapping the
     source start on its own.
   - This removes the temporary `SourceTimeNotRepresentable` limitation.
-- **Persistence-ready history.** `Branch::execute` and `accept` should return a *prepared
-  transaction* (effects, the stack changes, and the new head) instead of mutating in place. Branch
-  and draft also need restore APIs (around `history.rs` `execute` and `undo`). Together these let
-  the SQLite actor persist effects, receipts and undo/redo stack changes atomically in one
-  transaction.
+- **Persistence-ready history.** Adopted and implemented in slice 2b below: pure
+  preparation exposes effects, stack changes and checked next heads, with validated
+  branch/draft restore. The SQLite actor can subsequently persist effects, receipts
+  and stack changes atomically; that durable implementation remains unproven.
 
 ## What is NOT proven yet (later SP-09 slices)
 
@@ -296,3 +295,83 @@ Dev-only dependencies (tests):
 
 proptest is built with `default-features = false, features = ["std"]`, which drops the
 fork and tempfile dependencies.
+
+
+## Slice 2b — prepared publication and validated restore
+
+This pure follow-up implements the adopted history direction without adding IO,
+SQLite, actors, receipts, outbox, dependencies, media processing or UI. Its parent
+is slice 2a source mapping; parent review changes require rebase/revalidation.
+
+`Branch::prepare_execute/prepare_undo/prepare_redo/prepare_accept` and
+`Draft::prepare_execute` return opaque single-use prepared objects. Accessors
+provide `PreparedKind`, full expected state (identity/head/hash), immutable
+intended next state including stack changes, effects and inverses. `prepare_undo`
+and `prepare_redo` take the current `MediaRegistry` and validate the candidate
+next editable state; restoring or reapplying a clip against deleted or shortened
+media returns a typed `HistoryError::Invalid` and leaves the branch unchanged.
+`publish` checks a private per-instance token and exact expected control/editable
+state before atomically installing the checked next state. Drop, wrong target,
+stale publication and double publication leave all observable state unchanged.
+Convenience methods wrap these APIs and now pass the registry to undo/redo.
+`u64` revisions use checked addition; serialized revisions are lossless canonical
+decimal strings.
+
+`BranchState` / `DraftState` export control-state version 1 with explicit branch
+identity and ordered history. The actor should mint unique `BranchId`s through
+`with_id`; single-main `new` derives it from project ID. Private instance tokens
+are separate: cloning/restoring changes publication target, and restored drafts
+bind to their explicitly supplied owning restored branch. Strict acceptance
+requires unchanged head, owner instance, persisted branch ID and snapshot hash,
+then applies the draft's exact compiled effects as one undo step. The pure core
+cannot authenticate a human caller; that remains the actor/UI gate.
+
+Branch restore checks snapshots and revision count bounds, walks undo inverses,
+validates every resulting snapshot, recompiles transaction intent and compares
+exact Ops, then checks the ordered redo walk. Draft restore validates its stored
+full base/hash/identity and replays all edit intents to reproduce the exact
+working snapshot. Stale drafts can restore for review, never acceptance.
+Unsupported state versions, malformed maps/media references, inconsistent
+snapshots/stack order/effects/intent/base hashes return typed errors. Unknown
+persisted fields are rejected. Structurally valid state is not evidence of
+provider ownership or cryptographic store provenance.
+
+`prepared_history.rs` adds example regressions and two independent properties
+at 1000 cases each. The history property records complete projects *before*
+serialization, then checks the restored undo/redo walk against that saved
+snapshot path; it does not compute expected states by replaying saved Ops.
+The second exercises draft command histories, restore, strict accept and one-step
+undo against the saved base. Examples cover all preparation/drop paths,
+effects/inverses, same-state retargeting, stale/double publication, restored
+instance binding, nonempty redo, multi-edit drafts, new-edit redo clearing,
+strict accept, revision boundaries and malformed history/maps/media. Regressions
+also cover undo/redo rejection when the non-undoable `MediaRegistry` has deleted
+or shortened the referenced media, with full observable-state equality on
+rejected prepare/convenience calls. Two unit regressions additionally exercise
+draft revision exhaustion/corrupt accept and canonical lossless revision
+serialization.
+
+Recovery-copy validation (WSL pure logic, ext4 target):
+
+```text
+CARGO_TARGET_DIR=/tmp/aerodirector-opencode-history-target cargo fmt --all --check
+CARGO_TARGET_DIR=/tmp/aerodirector-opencode-history-target cargo clippy --workspace --all-targets --offline -- -D warnings
+CARGO_TARGET_DIR=/tmp/aerodirector-opencode-history-target cargo test --workspace --offline
+```
+
+All three exited 0. **81 test functions passed**, zero failures/ignored/filtered:
+14 unit, 23 command examples, 4 edit properties, 19 prepared-history tests,
+3 source command examples, 7 source tests and 11 time properties. The 21
+properties collect **21,000 generated cases** per run, plus 1000 deterministic
+random edit histories and 52 explicit source-phase combinations. New
+prepared-history regressions cover undo/redo rejection when the non-undoable
+`MediaRegistry` has deleted or shortened referenced media, with full
+observable-state equality on rejected prepare/convenience calls. No doc-test
+suite is claimed (zero collected). Logs accompany the coordinator patch.
+Coordinator must repeat gates on the actual worktree and obtain Gemini review.
+
+This proves only pure preparation/publication and structural restore semantics.
+Future store gates still require atomic SQLite head/Ops/inverses/receipt/outbox,
+commit-before-publication, crash/reply-loss recovery, kills/power cuts/disk-full,
+writer locks and authoritative Windows durability/latency evidence. No complete
+SP-09 pass is claimed.

@@ -69,6 +69,70 @@ Per-branch undo/redo stacks contain eligible edit/accept/revert transaction IDs.
 
 Conservative rebase into a **new** draft is a V2 stretch goal, first cut if late. If built, exclude commands whose read/write footprints overlap main changes and transitively exclude their dependents; recompute/review **current main → new draft**, then apply the same strict accept test. Partial acceptance requires that recomputation; no unchecked “accept the rest.” Footprint completeness and the three conflict scenarios in **SP-09** gate the stretch feature, not MVP exit.
 
+### Pure prepared history prototype (SP-09 slice 2b)
+
+`aero-core::history` exposes `Branch::prepare_execute`, `prepare_undo`,
+`prepare_redo`, `prepare_accept` and `Draft::prepare_execute`. They compile
+Commands against private working copies and return opaque `PreparedBranch` /
+`PreparedDraft` objects. Read-only accessors expose transaction kind, expected
+state/head/identity/hash, effects, inverses and complete intended next state
+including ordered stacks. Preparation leaves the live snapshot and history
+unchanged. `prepare_undo`/`prepare_redo` take the current `MediaRegistry` and
+validate the candidate next state, because Registry is project-global and
+non-undoable (ADR 0032); restoring a clip against deleted or shortened media
+returns a typed `HistoryError::Invalid` and leaves the branch unchanged.
+`publish(&mut prepared)` installs that next state once, rejecting stale state,
+another target instance (including equal-state clones/restores), and a second
+publication atomically. Revision increments use checked `u64` arithmetic and
+exhaustion returns a typed error. Existing in-memory convenience
+`execute`/`undo`/`redo`/`accept` methods only wrap preparation and publication
+and now pass the registry to undo/redo paths.
+
+The future actor must keep the registry/source-generation snapshot unchanged
+between prepare and publish. The pure core validates against the registry the
+caller supplies at preparation time; it cannot detect a registry change that
+occurs between prepare and publish. Rejected history must not be silently lost:
+the live stacks remain intact and the caller can retry after restoring or
+re-importing media.
+
+The future actor must keep the same target under its exclusive single writer,
+prepare, durably commit effects/inverses + next head/stacks + receipt + outbox in
+one SQLite transaction, then publish snapshots/events and acknowledge. On failed
+commit it drops the preparation. Publication failure after commit is an actor
+ordering fault requiring recovery, never permission to acknowledge or apply the
+prepared effects elsewhere. This prototype has no SQLite, actor, receipts,
+outbox, IO or durable-commit proof. Human authorization of draft acceptance stays
+at the actor/UI boundary; the pure core enforces strict head, branch identity,
+base hash, nonempty draft and exact result checks, making acceptance one undo
+step. Registry/Derived are outside exported editable/control state and never
+advance this editable head.
+
+`BranchState` and `DraftState` are versioned serializable control-state envelopes
+(`HISTORY_STATE_VERSION = 1`, independent of editable snapshot schema v2).
+Revision numbers serialize as canonical decimal strings to preserve full `u64`
+values. Branch state includes `BranchId`, project, head and oldest-first undo /
+next-redo-last stacks. Draft state includes `DraftId`, base branch/revision/hash,
+full base project, working project, draft-local head and ordered compiled edits.
+Actor-minted branch IDs must be unique within their project. `Branch::new` is a
+single-main convenience deriving identity from project ID; multi-branch callers
+use `with_id`. Private runtime instance tokens are separate from these persisted
+IDs and are never serialized. Cloning or restoring creates a fresh publication
+target; outstanding preparations cannot cross that boundary.
+
+`Branch::restore(state, registry)` validates the current snapshot, walks undo
+inverses back through every preceding valid snapshot, recompiles each stored
+Command intent and checks its exact Ops, then walks redo in actual application
+order with the same checks. `Draft::restore(state, &owner_branch, registry)`
+validates the base identity/hash/revision and both snapshots, replays all command
+intents and compares the complete result. It binds the draft to the restored
+owner instance. A stale draft remains restorable for review but cannot be
+accepted. Unsupported versions, malformed snapshots/maps/media references,
+inconsistent stacks/intents/Ops/base hashes and impossible revision counts
+return typed errors; history is never silently discarded. Validation includes
+media referenced only by preceding snapshots or redo. Restore checks structural
+consistency, not authenticated ownership or provenance of an untrusted store;
+provider grants and project store access belong to the future actor.
+
 ## Mutation receipts and durable jobs
 
 Every mutating tool and job start requires a ≤64-character `request_id`, unique per task; UI uses minted IDs through the same path. Persist `receipts(grant_id,task_id,request_id,input_digest,target,result_json,txn_id|job_id,created_at)` in the transaction containing the effect. Matching retry returns the saved result **before** revision/other preconditions; digest mismatch returns `REQUEST_ID_REUSED`. Draft edits require `draft_id` and `expected_rev`; create cannot require a nonexistent draft ID, and job tools carry their explicit target/ownership handles. Among MCP tools only V1 `task_start` creates tasks; the human UI may also create a task under a chosen grant for assisted launch or a *Continue in…* hand-off. Its `request_id` uses the per-grant bootstrap receipt namespace: create the task and receipt atomically and return `task_id`; retry with the same ID resolves that receipt before allocating another task. `draft_create` requires that existing `task_id` and atomically creates only its owned draft and per-task receipt (see [MCP task lifecycle](MCP_DESIGN.md#23a-tasks-v1) and [idempotency contract](MCP_DESIGN.md#24-idempotency-c03)). `task_get` returns the persisted task state, type, remaining budgets, consent and open drafts after reconnect. `request_get_receipt` supports recovery. Keep receipts through task lifetime +30 days and at least the draft lifetime.
