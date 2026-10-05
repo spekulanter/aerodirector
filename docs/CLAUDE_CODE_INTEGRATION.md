@@ -2,7 +2,7 @@
 
 - **Status:** planning baseline, 2026-10-05. Every CLI behaviour below was verified on 2026-10-05 against Claude Code **2.1.289 (WSL)** and **2.1.286 (Windows)** (R-AI test machine table). It **must be re-verified at implementation time** (§8).
 - **Sources:** Ruling 6 in [`proposal/POLLY_SYNTHESIS.md`](proposal/POLLY_SYNTHESIS.md); C17, C21 and D#27, D#28, D#31 in [`proposal/CLAUDE_RESPONSE.md`](proposal/CLAUDE_RESPONSE.md); [`research/ai-cli-mcp.md`](research/ai-cli-mcp.md) (R-AI) §1, §3.4, §4; [`research/codex-bridge-wsl.md`](research/codex-bridge-wsl.md) (R-CX); brief §26, §28–29, §50.
-- **Scope:** Claude Code only. Codex is covered by the parallel Codex integration document. Both use the same MCP server ([MCP_DESIGN.md](MCP_DESIGN.md)).
+- **Scope:** Claude Code only. Codex is covered by [CODEX_INTEGRATION.md](CODEX_INTEGRATION.md). Both use the same MCP server ([MCP_DESIGN.md](MCP_DESIGN.md)).
 
 ---
 

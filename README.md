@@ -62,7 +62,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and
 | [docs/UI_UX.md](docs/UI_UX.md) | Visual identity, screens, timeline, keyboard |
 | [docs/SECURITY.md](docs/SECURITY.md) | Threat model, source protection, MCP auth, privacy |
 | [docs/TESTING.md](docs/TESTING.md) | Test strategy, fixtures, render oracles |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Phases, spikes, acceptance criteria |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Phases, Phase 0 spikes, criterion-to-milestone mapping |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | ADR index (`docs/adr/`) |
 | [docs/research/](docs/research/) | Phase 0 research reports with evidence |
 | [docs/proposal/](docs/proposal/) | Proposal → critique → response → synthesis trail |

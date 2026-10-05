@@ -44,7 +44,7 @@ No v1 zero-copy promise. Route identity includes decode/compositor/encoder devic
 
 ### V1 effect node IDs and deferred commands
 
-The typed registry exposes `aero.transform@1`, `aero.crop@1`, `aero.opacity@1`, `aero.blur@1`, `aero.sharpen@1` and `aero.vignette@1`. Use these exact versioned IDs in plans and Commands; color domains follow C-4. The v1 validator rejects ramp, reverse and freeze-frame Commands with `UNSUPPORTED_COMMAND`; their engine and UI ship in Phase 2. Audio ducking is also Phase 2. Reverse J/K/L transport does not enable a reverse timeline item.
+The typed registry exposes `aero.transform@1`, `aero.crop@1`, `aero.opacity@1`, `aero.blur@1`, `aero.sharpen@1` and `aero.vignette@1`, plus the color and input nodes `aero.input_transform@1`, `aero.color.source_adjust@1`, `aero.color.basic@1` and `aero.color.lut@1`. Use these exact versioned IDs in plans and Commands; color domains follow C-4. The v1 validator rejects ramp, reverse and freeze-frame Commands with `UNSUPPORTED_COMMAND`; their engine and UI ship in Phase 2. Audio ducking is also Phase 2. Reverse J/K/L transport does not enable a reverse timeline item.
 
 ### MCP images, preview renders and jobs
 
@@ -90,7 +90,7 @@ V1 is **SDR Rec.709 display-referred** in f16, with no HDR mastering/ICC claim.
 4. **C-4 Domains:** `lin(x)=sign(x)*abs(x)^2.4` and inverse delimit nodes. Display-linear: basic exposure, diagonal temperature/tint, blur, multiplicative vignette. Encoded: contrast/pivot, luma highlights/shadows/whites/blacks, Rec.709-weight saturation, sharpen, geometry/resampling, creative LUT (encoded mix intensity), crossfade/dips, premultiplied title/alpha over. Version every node's domain/math; compiler inserts conversions only at changes.
 5. **C-5 Output:** encoded clamp [0,1], BT.709 Y′CbCr limited range; 8-bit TPDF ±0.5 LSB, 10-bit round without dither. Write/verify `bt709/bt709/bt709/tv` tags.
 6. **C-6 Present:** non-sRGB `bgra8unorm` swapchain; document BT.1886 signal vs sRGB-ish desktop shadow mismatch. Advanced Color DWM maps SDR using user SDR-white. Paused originals and Bypass input transform are available; no v1 ICC management.
-7. **C-7 HLG recipe `aero.input.hlg_to_sdr@1`:** inverse BT.2100 OETF → OOTF with 1000 cd/m² peak and system gamma 1.2 → linear BT.2020-to-709 matrix → scale 203 cd/m² to 1 → BT.2390 EETF on max RGB with ratio-preserving knee mapping [0,1000/203] to [0,1] → soft gamut desaturation toward luminance → inverse display-linear gamma 2.4. Freeze exact knee/gamut math against independent oracle in SP-07; changed peak/knee requires @2.
+7. **C-7 HLG recipe `aero.input.hlg_to_sdr@1` (a recipe executed by the `aero.input_transform@1` node, not a separate node):** inverse BT.2100 OETF → OOTF with 1000 cd/m² peak and system gamma 1.2 → linear BT.2020-to-709 matrix → scale 203 cd/m² to 1 → BT.2390 EETF on max RGB with ratio-preserving knee mapping [0,1000/203] to [0,1] → soft gamut desaturation toward luminance → inverse display-linear gamma 2.4. Freeze exact knee/gamut math against independent oracle in SP-07; changed peak/knee requires @2.
 8. **C-8 Correctness:** independent CPU f64 references for transforms and tetrahedral `.cube` interpolation; legal/full ranges, super-whites, ramps, saturated/alpha patches, crossfades, actual model LUTs. Mean ≤1/255, p99 ≤3/255, monotonic ramps, no premature 8-bit Main10 quantization. Separate from G9 parity.
 
 ## Export tiers and presets — C12

@@ -17,7 +17,7 @@ Human-only draft acceptance, main undo, settings and trusted-mode controls. Fina
 
 ## Consequences
 
-Defense at registry and CommandBus. Later out-of-root import requires human approval; agent import deferred to Phase 2.
+Defense at registry and CommandBus. Phase 2 agent import goes only through approved import roots and an in-app human picker ([MCP_DESIGN §5.7](../MCP_DESIGN.md)).
 
 ## Overturned-by-spike
 

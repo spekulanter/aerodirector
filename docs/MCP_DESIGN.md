@@ -94,7 +94,7 @@ Same-user malware that can read the CLI config or inject into AeroDirector is ou
 
 ## 4. Conventions
 
-- **Names** follow `<namespace>_<verb>[_<object>]` in snake_case, e.g. `media_get_contact_sheet`. Dots are not used because OpenAI-style function names reject them (proposal §9.2). Namespaces: `app`, `pairing`, `session`, `task`, `project`, `media`, `analysis`, `timeline`, `effect`, `revision`, `draft`, `preview`, `render`, `job`, `request`, `audio`, `diagnostics`.
+- **Names** follow `<namespace>_<verb>[_<object>]` in snake_case, e.g. `media_get_contact_sheet`. Dots are not used because OpenAI-style function names reject them (proposal §9.2). Namespaces: `app`, `pairing`, `session`, `task`, `project`, `media`, `analysis`, `timeline`, `effect`, `revision`, `draft`, `preview`, `render`, `job`, `request`, `audio`, `autoedit`, `diagnostics`.
 - **IDs, never paths.** No tool accepts or returns filesystem paths or `file://` links. Ids use a type prefix (`med_`, `clp_`, `trk_`, `ttl_`, `trn_`, `mrk_`, `fx_`, `lut_`, `prs_` for render presets, `pvw_` for previews, `drf_`, `job_`, `tsk_`, `adg_` for grants, and from Phase 2 `rot_` for import roots and `sel_` for import selections), so a model cannot pass a media id where a clip id is expected. Image outputs can also be read as `aero://` resources under the same egress rules (§7).
 - **Time arguments (C01 §6):**
   - `SeqTimeArg = {frames:int} | {tc:"HH:MM:SS;FF"} | {seconds:number}`, in sequence frames.
@@ -142,7 +142,7 @@ Same-user malware that can read the CLI config or inject into AeroDirector is ou
 | `effect_list_types` | V1 | RO I | `{task_id}` → node registry: `[{type:"aero.color.basic@1", params:{name:{kind, min, max, default, unit, animatable}}, domain, summary}]`. The MVP nodes are listed in [UI_UX.md §4.2](UI_UX.md). |
 | `render_list_presets` | V1 | RO I | `{task_id}` → `{presets:[{preset_id:"prs_youtube_4k", name, codec, profile, bit_depth, width, height, rate_policy, route:{status:"validated"\|"unavailable", encoder?, validated_at?}, alternatives?:[preset_id]}]}`. Lists the brief §36 presets plus the user's saved Custom presets. Only presets whose route is `validated` are accepted by `render_final`; an unavailable one returns `CODEC_UNAVAILABLE` with its E-3 alternatives. |
 | `timeline_lint` | V2 | RO I | `{task_id, draft_id? \| rev?}` → `{rev, issues:[{issue_id, rule, item_ids, severity:"error"\|"warning", message}]}`. MVP rules need no analysis: flash frames, clips <0.5 s, missing technical LUT on log clips, insufficient handles, `normalize pending`, offline media in range. |
-| `request_get_receipt` | V2 | RO I | `{task_id, request_id}` → stored result or `NOT_FOUND`. For a lost `task_start` reply, call `task_start` again with the same `request_id`. |
+| `request_get_receipt` | V2 | RO I | `{task_id, request_id}` → stored result or `NOT_FOUND`. For a lost `task_start` reply, call `task_start` again with the same `request_id`. Before V2, recover any V1 tool that carries a `request_id` by retrying it with the same `request_id`. |
 | `job_status` | V1 | RO I | `{task_id, job_id}` → `{state, progress:{done, of, fps?, eta_s?}, result?, error?}` |
 | `job_wait` | V1 | RO | `{task_id, job_id, timeout_s ≤45}` → like `job_status`. It returns when the job reaches a terminal state or the timeout passes (under Codex's 60 s default tool timeout). |
 

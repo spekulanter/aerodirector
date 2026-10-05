@@ -53,8 +53,8 @@ These come from the product brief and the security model.
   (ADR: repository location).
 - **WSL:** may be used for pure-logic Rust crates and docs. Platform, preview,
   FFmpeg and packaging work must be built and tested on Windows.
-- **Path handling:** all Windows/WSL path conversion lives in the environment
-  abstraction crate. Do not convert paths anywhere else.
+- **Path handling:** all Windows/WSL path conversion lives in `PathMapper`
+  (`aero-platform`). Do not convert paths anywhere else.
 
 ## Definition of done
 
