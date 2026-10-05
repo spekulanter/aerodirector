@@ -1,0 +1,7 @@
+1
+00:00:00,000 --> 00:00:00,040
+[latitude: 1.5000] [longitude: 2.5000] [rel_alt: 1.300 abs_alt: 132.860] [iso : 2700] [shutter : 1/30.0] [fnum : 170]
+
+2
+00:00:00,040 --> 00:00:00,080
+[latitude: 1.5000] [longitude: 2.5000] [rel_alt: 1.300 abs_alt: 132.860] [iso : 2700] [shutter : 1/30.0] [fnum : 170]
