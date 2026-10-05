@@ -306,7 +306,7 @@ Implementation notes (UNVERIFIED, to confirm in the spike):
 ### 4.2 Path translation (VERIFIED)
 
 - `wslpath -w /mnt/c/Users/<user>/Videos` gives `C:\Users\<user>\Videos`.
-- `wslpath -w /home/<user>` gives `\\wsl.localhost\Ubuntu\home\maros`.
+- `wslpath -w /home/<user>` gives `\\wsl.localhost\Ubuntu\home\<user>`.
 - `wsl.exe -e wslpath -u C:\Users\<user>\Videos` gives `/mnt/c/Users/<user>/Videos`.
 
 Recommendation (brief §29):

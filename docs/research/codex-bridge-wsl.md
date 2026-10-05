@@ -68,7 +68,7 @@
 | `/etc/os-release` | Ubuntu `26.04.1 LTS`, Resolute Raccoon |
 | `wslinfo --networking-mode` | `nat`, exit `0` |
 | `%USERPROFILE%\.wslconfig` existence, checked from both OS sides | `C:\Users\<user>\.wslconfig` absent |
-| `/etc/wsl.conf` | `systemd=true`; default user `maros` |
+| `/etc/wsl.conf` | `systemd=true`; default user `<user>` |
 | `ip route show default` | Default gateway `172.23.208.1`, interface `eth0` |
 | `/proc/sys/fs/binfmt_misc/WSLInterop` | Enabled, interpreter `/init` |
 | `WSL_DISTRO_NAME` in this tool environment | Unset; do not use absence to conclude “not in WSL” |
@@ -445,7 +445,7 @@ ProcessSupervisor: ownedProcess, jobHandle, LinuxSupervisorHandle?, IO, deadline
 wslpath -u 'C:\Users\<user>\Videos\Project'
   => /mnt/c/Users/<user>/Videos/Project
 wslpath -w /home/<user>
-  => \\wsl.localhost\Ubuntu\home\maros
+  => \\wsl.localhost\Ubuntu\home\<user>
 wslpath -w '<current-workspace-linux-path>'
   => C:\Users\<user>\Nextcloud\Projekty Programovanie\Windows Instalacky\AI Drone Video Studio
 ```
