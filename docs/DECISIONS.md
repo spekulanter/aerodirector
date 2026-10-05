@@ -77,6 +77,13 @@ Names and row numbers follow the response table, with the rulings above applied.
 - **R9:** installed WSL Codex 0.160.0 help on 2026-10-05 confirms `mcp-server` was removed. Interactive Mode A defaults to `required = false` unless the packaged shim's offline catalog is guaranteed. [Codex integration](CODEX_INTEGRATION.md#setup-and-detection).
 - **State and crate alignment:** raw and registered `RecordedTelemetry` live in Registry; `DerivedTelemetry` computations live in Derived. `aero-dji` contains pure parsers, `aero-media` probing and FFmpeg adapters, and `aero-platform` process launch. Manual review uses editable Commands.
 
+## Owner answers (2026-10-05)
+
+- **Q1 — licence:** open source. Source code is Apache-2.0, with a default `lgpl` build and an optional `gpl` build profile (x264/x265). [ADR 0043](adr/0043-open-source-license.md).
+- **Q2 — subscriptions:** Mode A (the user's own Claude Code or Codex connects over MCP) is the MVP subscription story; in-app chat stays Phase 3.
+- **Q3 — DJI models:** the must-support model for the MVP is the **DJI Mini 3**. SP-08 uses Mini 3 clips supplied by the owner; other models are best-effort.
+- **Ruling 4:** done. The repository lives at `C:\dev\aerodirector`. [ADR 0024](adr/0024-repo-location.md).
+
 ## Canonical MCP and engine addendum
 
 Among MCP tools only V1 `task_start` creates tasks, with per-grant bootstrap receipts; the human UI may also create a task for assisted launch or a *Continue in…* hand-off; `draft_create` requires `task_id`. V1 also includes `task_get`, `render_list_presets` with `prs_` IDs and `job_status`/`job_wait`/`job_cancel`. Images return inline within five seconds or defer via `job_id`. V2 `preview_render` yields a contact sheet, lint and user-openable `preview_id`; its MP4 is not readable via MCP. Phase 2 imports use `media_list_import_roots`, `media_request_import` and `media_import{selection_id}`, with no path arguments or results. [ADR 0017](adr/0017-mcp-tool-surface.md) and [receipts ADR 0031](adr/0031-mutation-receipts.md) follow the [canonical catalog](MCP_DESIGN.md).

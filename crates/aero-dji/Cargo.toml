@@ -1,0 +1,17 @@
+[package]
+name = "aero-dji"
+version = "0.1.0"
+description = "Pure, bounded DJI metadata and SRT parsers"
+license = "Apache-2.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

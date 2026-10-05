@@ -1,0 +1,64 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "AeroDirector",
+  "version": "0.1.0",
+  "identifier": "studio.aerodirector.desktop",
+  "build": {
+    "frontendDist": "ui/dist",
+    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": {
+      "script": "pnpm dev",
+      "cwd": "ui"
+    },
+    "beforeBuildCommand": {
+      "script": "pnpm build",
+      "cwd": "ui"
+    }
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "AeroDirector — AI Drone Video Studio",
+        "width": 1000,
+        "height": 680,
+        "minWidth": 600,
+        "minHeight": 400,
+        "backgroundColor": "#10151d",
+        "devtools": false
+      }
+    ],
+    "security": {
+      "capabilities": [
+        "main"
+      ],
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; frame-src 'none'; object-src 'none'; form-action 'none'",
+      "devCsp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src ipc: http://ipc.localhost http://localhost:1420 ws://localhost:1420; base-uri 'none'; frame-src 'none'; object-src 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico"
+    ],
+    "license": "Apache-2.0",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "minimumWebview2Version": "110.0.1531.0",
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
+      }
+    },
+    "resources": [
+      "LICENSE",
+      "THIRD_PARTY_NOTICES.txt"
+    ]
+  }
+}

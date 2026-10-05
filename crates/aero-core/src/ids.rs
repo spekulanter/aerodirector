@@ -127,3 +127,9 @@ mod tests {
         );
     }
 }
+
+typed_id!(
+    /// A persisted editable branch; minted by the project actor.
+    BranchId,
+    "brn"
+);

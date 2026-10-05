@@ -1,6 +1,6 @@
 # ADR 0024 — Dev checkout
 
-Status: accepted planning decision; runtime gates pending. Decision-table coverage: #39.
+Status: accepted and done — the owner moved the repository to C:\dev\aerodirector on 2026-10-05. Decision-table coverage: #39.
 
 ## Context
 
@@ -18,7 +18,7 @@ Ruling 4 moves development repo to C:\dev\aerodirector before SP-01/first code, 
 
 ## Consequences
 
-Separate target/node_modules per OS; typed win.ps1 bridge; no move performed by this documentation task.
+Separate target/node_modules per OS; typed win.ps1 bridge; the move was performed by the owner on 2026-10-05.
 
 ## Overturned-by-spike
 

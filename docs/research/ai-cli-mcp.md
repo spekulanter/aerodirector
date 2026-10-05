@@ -16,9 +16,9 @@
 |---|---|---|
 | Windows | 10.0.26300.9550 | `cmd.exe /c ver` |
 | WSL | 3.0.1.0, kernel 6.18.40.1, Ubuntu 26.04.1, WSL2, **NAT** networking | `wsl.exe --version`, `wslinfo --networking-mode` → `nat` |
-| Claude Code (WSL) | `2.1.289 (Claude Code)` at `/home/maros/.local/bin/claude` | `claude --version` |
-| Claude Code (Windows) | `2.1.286 (Claude Code)` at `C:\Users\maros\.local\bin\claude.exe` | `cmd.exe /c where claude`, `claude --version` |
-| Codex (WSL) | `codex-cli 0.160.0` at `/home/maros/.local/bin/codex` | `codex --version` |
+| Claude Code (WSL) | `2.1.289 (Claude Code)` at `/home/<user>/.local/bin/claude` | `claude --version` |
+| Claude Code (Windows) | `2.1.286 (Claude Code)` at `C:\Users\<user>\.local\bin\claude.exe` | `cmd.exe /c where claude`, `claude --version` |
+| Codex (WSL) | `codex-cli 0.160.0` at `/home/<user>/.local/bin/codex` | `codex --version` |
 | Codex (Windows) | `codex-cli 0.159.0`. **Two installs found:** `…\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe` and an npm shim `…\AppData\Roaming\npm\codex(.cmd)` | `cmd.exe /c where codex` |
 | Auth state | Both Claude installs are logged in with the Pro subscription. Both Codex installs are "Logged in using ChatGPT". | see §1.5 and §2.5 |
 
@@ -294,7 +294,7 @@ Implementation notes (UNVERIFIED, to confirm in the spike):
 ### 4.1 Launching WSL-installed CLIs from the Windows app (VERIFIED)
 
 - **The bare form fails:** `wsl.exe -e claude --version` returned `execvpe(claude) failed: No such file or directory`. `~/.local/bin` is added to PATH only by the login shell.
-- **Absolute path works:** `wsl.exe -e /home/maros/.local/bin/claude --version` returned `2.1.289 (Claude Code)`.
+- **Absolute path works:** `wsl.exe -e /home/<user>/.local/bin/claude --version` returned `2.1.289 (Claude Code)`.
 - **Login shell works:** `wsl.exe --exec bash -lc "command -v claude codex; codex --version"` printed the paths and `codex-cli 0.160.0`.
 - **Recommended pattern:**
   - Discover once with `wsl.exe -d <distro> --exec bash -lc 'command -v claude; command -v codex'` and cache the absolute paths.
@@ -305,9 +305,9 @@ Implementation notes (UNVERIFIED, to confirm in the spike):
 
 ### 4.2 Path translation (VERIFIED)
 
-- `wslpath -w /mnt/c/Users/maros/Videos` gives `C:\Users\maros\Videos`.
-- `wslpath -w /home/maros` gives `\\wsl.localhost\Ubuntu\home\maros`.
-- `wsl.exe -e wslpath -u C:\Users\maros\Videos` gives `/mnt/c/Users/maros/Videos`.
+- `wslpath -w /mnt/c/Users/<user>/Videos` gives `C:\Users\<user>\Videos`.
+- `wslpath -w /home/<user>` gives `\\wsl.localhost\Ubuntu\home\<user>`.
+- `wsl.exe -e wslpath -u C:\Users\<user>\Videos` gives `/mnt/c/Users/<user>/Videos`.
 
 Recommendation (brief §29):
 - Build one `PathMapper` keyed by `ExecEnv { Windows | Wsl{distro} }`.

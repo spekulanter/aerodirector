@@ -33,14 +33,14 @@ proptest! {
             let depth = b.undo_depth();
             match a {
                 Act::Undo => {
-                    if b.undo().is_ok() {
+                    if b.undo(&reg).is_ok() {
                         prop_assert_eq!(b.snapshot_hash(), path[depth - 1]);
                     } else {
                         prop_assert_eq!(depth, 0);
                     }
                 }
                 Act::Redo => {
-                    if b.redo().is_ok() {
+                    if b.redo(&reg).is_ok() {
                         prop_assert_eq!(b.snapshot_hash(), path[depth + 1]);
                     } else {
                         prop_assert_eq!(path.len(), depth + 1);
@@ -86,12 +86,12 @@ proptest! {
 
         // Undo everything back to the initial hash, then redo to the tip.
         while b.undo_depth() > 0 {
-            b.undo().unwrap();
+            b.undo(&reg).unwrap();
             prop_assert_eq!(b.snapshot_hash(), path[b.undo_depth()]);
         }
         prop_assert_eq!(b.snapshot_hash(), path[0]);
         while b.redo_depth() > 0 {
-            b.redo().unwrap();
+            b.redo(&reg).unwrap();
             prop_assert_eq!(b.snapshot_hash(), path[b.undo_depth()]);
         }
         prop_assert_eq!(b.snapshot_hash(), *path.last().unwrap());
@@ -142,10 +142,10 @@ proptest! {
                     .mul(&big::big(r.offset.den)));
             prop_assert_eq!(lhs, rhs);
         }
-        b.undo().unwrap();
+        b.undo(&reg).unwrap();
         prop_assert_eq!(b.snapshot_hash(), before);
         prop_assert!(!b.project().contains_clip(new_clip_id));
-        b.redo().unwrap();
+        b.redo(&reg).unwrap();
         prop_assert_eq!(b.snapshot_hash(), split_hash);
     }
 
@@ -196,10 +196,10 @@ proptest! {
             prop_assert_eq!(b.undo_depth(), undo_depth + 1);
             prop_assert_eq!(b.redo_depth(), 0);
             check_invariants(b.project(), &reg).map_err(TestCaseError::fail)?;
-            b.undo().unwrap();
+            b.undo(&reg).unwrap();
             prop_assert_eq!(b.snapshot_hash(), pre_accept);
             prop_assert_eq!(b.undo_depth(), undo_depth);
-            b.redo().unwrap();
+            b.redo(&reg).unwrap();
             prop_assert_eq!(b.snapshot_hash(), draft.snapshot_hash());
             // After main moved, the same draft can no longer be accepted.
             let again = b.accept(&draft, &reg);

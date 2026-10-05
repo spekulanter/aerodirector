@@ -84,6 +84,12 @@ impl Command {
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CommandError {
+    #[error("editable revision exhausted")]
+    RevisionExhausted,
+    #[error("compiled operations failed: {0}")]
+    Operations(#[from] crate::op::OpError),
+    #[error(transparent)]
+    Publication(#[from] crate::history::PublishError),
     #[error("unknown track {0}")]
     UnknownTrack(TrackId),
     #[error("unknown clip {0}")]

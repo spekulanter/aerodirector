@@ -348,7 +348,7 @@ npm run tauri build -- --runner cargo-xwin --target x86_64-pc-windows-msvc
 | Windows Rust | `rustc`/`cargo` not on Windows PATH; default user `.cargo\bin` not found in checked locations |
 | MSVC / SDK | `cl`, CMake, Ninja, SignTool not on Windows PATH; default `vswhere.exe`, Visual Studio directories, and Windows Kits 10 bin directory not found |
 | Packaging tools | `makensis`, `candle`, `light` not on Windows PATH |
-| Misleading `link` | found `C:\Users\maros\AppData\Local\hermes\git\usr\bin\link.exe`; this is **not evidence of an MSVC linker** |
+| Misleading `link` | found `C:\Users\<user>\AppData\Local\hermes\git\usr\bin\link.exe`; this is **not evidence of an MSVC linker** |
 | WSL tools | native Linux `node`, `rustc`, `cargo`, `ffmpeg`, `ffprobe`, `cargo-xwin` not on PATH; checked conventional alternate Linux binary paths did not reveal them |
 | WSL npm | PATH resolves `/mnt/c/Program Files/nodejs/npm`, returns **11.16.0**; it is a Windows installation bridge, not native Linux Node |
 | Windows interop | `cmd.exe`, `powershell.exe`, `nvidia-smi.exe` callable; `wmic.exe` not found, so GPU inventory used PowerShell CIM |
@@ -373,7 +373,7 @@ Get-AppxPackage '*HEVC*' | Select-Object Name,Version,Status
 Windows FFmpeg location observed:
 
 ```text
-C:\Users\maros\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.1-full_build\bin\ffmpeg.exe
+C:\Users\<user>\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.1-full_build\bin\ffmpeg.exe
 ```
 
 ### 8.4 Executed GPU encode/decode smoke tests
