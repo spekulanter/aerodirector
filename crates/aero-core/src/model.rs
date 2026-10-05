@@ -5,6 +5,7 @@
 //! project-global, non-undoable Registry domain (ADR 0032): Commands read it
 //! for validation but never mutate it, so it is not part of the snapshot.
 
+use crate::source::{SourceMap, SourceMapError, SrcRange};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
@@ -30,8 +31,8 @@ pub enum TrackKind {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ClipContent {
-    /// A media clip. Source out is derived: `src_in + duration` (speed 1).
-    Media { media: MediaId, src_in: SrcTime },
+    /// Source map is relative to local clip zero, independent of placement.
+    Media { media: MediaId, source: SourceMap },
     /// A minimal title on a title track.
     Title { text: String },
 }
@@ -47,7 +48,7 @@ pub struct Clip {
 
 impl Clip {
     pub fn duration(&self) -> SeqTime {
-        self.seq.duration()
+        self.seq.saturating_duration()
     }
 }
 
@@ -228,6 +229,8 @@ pub enum ValidationError {
     InvalidTimeBase { media: MediaId },
     #[error("media {media} has an inconsistent or reversed available range")]
     InvalidAvailableRange { media: MediaId },
+    #[error("{clip} source map is invalid: {error}")]
+    InvalidSourceMap { clip: ClipId, error: SourceMapError },
     #[error("{clip} source range lies outside the media's available range")]
     SourceOutOfMediaRange { clip: ClipId },
     #[error("{a} and {b} overlap on track {track}")]
@@ -325,7 +328,7 @@ fn validate_clip(
         }
         ClipContent::Media {
             media: media_id,
-            src_in,
+            source,
         } => {
             let info = media.get(*media_id).ok_or(ValidationError::UnknownMedia {
                 clip: id,
@@ -343,21 +346,24 @@ fn validate_clip(
                     track: track.id,
                 });
             }
-            if src_in.time_base != info.time_base {
+            if source.anchor.time_base != info.time_base {
                 return Err(ValidationError::TimeBaseMismatch { clip: id });
             }
-            // available_start <= src_in  and  src_in + duration <= available_end.
-            // All three time bases are now known to be equal and positive, so
-            // the comparisons are defined; `None` is still treated as outside.
-            let starts_inside = matches!(
-                info.available_start.cmp_exact(*src_in),
-                Some(Ordering::Less | Ordering::Equal)
-            );
-            let ends_inside = matches!(
-                src_in.cmp_exact_plus_seq(clip.duration(), info.available_end),
-                Some(Ordering::Less | Ordering::Equal)
-            );
-            if !(starts_inside && ends_inside) {
+            let inside = SrcRange {
+                start: info.available_start,
+                end: info.available_end,
+            }
+            .contains_mapped_range(
+                *source,
+                clip.seq
+                    .checked_duration()
+                    .ok_or(ValidationError::InvalidSourceMap {
+                        clip: id,
+                        error: SourceMapError::Overflow,
+                    })?,
+            )
+            .map_err(|error| ValidationError::InvalidSourceMap { clip: id, error })?;
+            if !inside {
                 return Err(ValidationError::SourceOutOfMediaRange { clip: id });
             }
         }

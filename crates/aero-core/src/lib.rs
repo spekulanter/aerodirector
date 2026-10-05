@@ -16,4 +16,5 @@ pub mod ids;
 pub mod model;
 pub mod op;
 pub mod snapshot;
+pub mod source;
 pub mod time;

@@ -154,10 +154,11 @@ example test fail. The property tests allow it, because the broken trims are onl
 | **R3 (major).** Time base positivity was never validated | `MediaInfo::validate` runs before any source comparison, with typed `InvalidTimeBase` and `InvalidAvailableRange` errors | `malformed_media_is_rejected_with_typed_errors`, plus malformed rows in the random registry |
 | **R4 (minor).** Generators missed extremes, and the oracle missed grid alignment and the cap | Added boundary-biased `Wild` acts and `Tv` values (raw extremes, near the 24 h cap), malformed and extreme media, and oracle checks for grid alignment and the 24 h cap | `clips_may_end_at_but_not_past_the_24h_cap`, all properties |
 
-## Recommended target model for slice 2 (not implemented)
+## Adopted slice-2 model
 
-These are the reviewer's recommendations, adopted by Polly ruling. Both are to land **before Ops
-are persisted**.
+These are the reviewer's recommendations, adopted by Polly ruling. Both must land **before Ops
+are persisted**. Source mapping is now implemented by slice 2a below; persistence-ready
+history remains a subsequent task.
 
 - **Source time.** A clip's source becomes a native PTS anchor plus an exact rational offset or
   time map.
@@ -188,10 +189,61 @@ are persisted**.
   - 500-item scale and derived churn;
   - a Windows-native build of this crate. The WSL run passes; the Windows MSVC build is pending
     the Windows toolchain.
-- **Known limitation (temporary, by Polly ruling).** A trim, split or ripple-delete that would move `src_in` by a time that is
-  not a whole number of ticks is rejected with `SourceTimeNotRepresentable`. One example is a
-  29.97 fps frame against a 1/1000 time base. This keeps source time exact and unrounded. The
-  slice-2 source model above replaces it.
+- Slice 2a removes the whole-native-tick edit restriction. Rational addition
+  still returns a typed overflow error when an intermediate or reduced result
+  does not fit i128; it never rounds.
+
+## Slice 2a: exact source mapping
+
+Branch `spike/sp-09-source-map`, stacked on slice 1. Source content now stores
+`SourceMap { anchor: SrcTime, offset: ExactTime }`; offset is reduced rational
+seconds and both i128 components serialize as canonical decimal strings. At
+speed 1, source(local) is native anchor plus offset plus local flicks / F.
+Native timebase identity stays explicit. Moving, reordering and ripple placement
+preserve source content, while trim-in, split and partial ripple deletion
+advance local zero exactly. `SourceTimeNotRepresentable` is replaced by typed
+`InvalidSourceMap`; invalid bases/maps/ranges and checked overflow are errors.
+
+`SrcRange` checks exact instant/range containment. `select_source_frame` takes
+caller-provided native presentation PTS plus an explicit last packet end; it
+validates all intervals and applies half-open selection without guessing VFR
+cadence. No decoder, frame store or speed changes were added.
+
+`SeqRange::saturating_duration` names its behavior explicitly; Command arithmetic
+uses checked duration. Snapshot schema/domain are version 2 with an explicit
+`schema_version`/`project` envelope. Version 1 has no implicit compatibility: the
+prototype rejects old bare JSON and unsupported versions. No store migration
+is shipped because this slice has no persisted store.
+
+Additional tests in `source_props.rs` use the existing arbitrary-precision
+integer oracle independently for mapping, containment, full-i128 comparison
+and VFR selection (four properties, 1000 cases each). Example tests cover
+preroll, half-open VFR boundaries, final packet end, malformed intervals/maps,
+i128 overflow and lossless serialization. `source_commands.rs` runs trim,
+split, partial ripple, reorder, move and draft accept/undo/redo over all 13
+sequence rates crossed with four source bases (52 combinations), with an
+independent offset equality check. It also verifies typed malformed/overflow
+rejection preserves head/hash/undo/redo and schema-version refusal. Existing
+random edit/inverse/history coverage and command tallies remain in place.
+
+Validation evidence for the recovery copy (WSL pure logic only; coordinator
+repeats gates after applying patches):
+
+```text
+CARGO_TARGET_DIR=/tmp/aerodirector-sp09-source-map-target cargo fmt --all --check
+CARGO_TARGET_DIR=/tmp/aerodirector-sp09-source-map-target cargo clippy --workspace --all-targets --offline -- -D warnings
+CARGO_TARGET_DIR=/tmp/aerodirector-sp09-source-map-target cargo test --workspace --offline
+```
+
+All three recovery commands above exited 0: **60 test functions passed**
+(12 unit, 23 command examples, 4 edit properties, 3 source command examples,
+7 source tests and 11 time properties). The 19 properties total **19,000
+generated cases** per run, plus 1000 deterministic random edit histories and
+52 explicit phase combinations. Latest deterministic committed/attempted tally:
+add 3420/6490, move 584/1673, trim 1625/2351, split 1297/1678,
+ripple-delete 237/1307, reorder 246/1096, remove 717/717, undo 4957/7955,
+redo 3012/6556. No Windows/media/store durability gate or full SP-09 pass is
+claimed here.
 
 ## Dependencies and licenses
 

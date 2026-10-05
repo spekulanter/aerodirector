@@ -128,11 +128,19 @@ proptest! {
         prop_assert_eq!(left.seq.end, at);
         prop_assert_eq!(right.seq.start, at);
         prop_assert_eq!(right.seq.end, original.seq.end);
-        if let (ClipContent::Media { src_in: l, .. }, ClipContent::Media { src_in: r, .. }) =
+        if let (ClipContent::Media { source: l, .. }, ClipContent::Media { source: r, .. }) =
             (&left.content, &right.content)
         {
-            // right.src_in == left.src_in + left duration, exactly
-            prop_assert_eq!(l.cmp_exact_plus_seq(left.duration(), *r), Some(std::cmp::Ordering::Equal));
+            // Compare offset continuity independently with arbitrary-precision
+            // cross products, without invoking either map implementation.
+            prop_assert_eq!(l.anchor, r.anchor);
+            let lhs = big::big(r.offset.num).mul(&big::big(l.offset.den))
+                .mul(&big::big(aero_core::time::FLICKS_PER_SECOND));
+            let rhs = big::big(l.offset.num).mul(&big::big(r.offset.den))
+                .mul(&big::big(aero_core::time::FLICKS_PER_SECOND))
+                .add(&big::big(left.duration().flicks()).mul(&big::big(l.offset.den))
+                    .mul(&big::big(r.offset.den)));
+            prop_assert_eq!(lhs, rhs);
         }
         b.undo().unwrap();
         prop_assert_eq!(b.snapshot_hash(), before);

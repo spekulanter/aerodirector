@@ -8,6 +8,7 @@
 //! pushes later items right, removing pulls them left, and trims ripple.
 //! Free tracks (V2, T1, A1–A3) place items freely but forbid overlaps.
 
+use crate::source::SourceMapError;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{ClipId, TrackId};
@@ -107,8 +108,8 @@ pub enum CommandError {
     NonPositiveDuration,
     #[error("index {index} is out of range for {len} items")]
     IndexOutOfRange { index: usize, len: usize },
-    #[error("source offset is not an integral number of ticks in {clip}'s time base")]
-    SourceTimeNotRepresentable { clip: ClipId },
+    #[error("{clip} source map is invalid: {error}")]
+    InvalidSourceMap { clip: ClipId, error: SourceMapError },
     #[error("time arithmetic overflow")]
     Overflow,
     #[error("command changes nothing")]
@@ -159,11 +160,11 @@ fn shift_source(
     delta: SeqTime,
 ) -> Result<ClipContent, CommandError> {
     Ok(match content {
-        ClipContent::Media { media, src_in } => ClipContent::Media {
+        ClipContent::Media { media, source } => ClipContent::Media {
             media: *media,
-            src_in: src_in
-                .checked_add_seq(delta)
-                .ok_or(CommandError::SourceTimeNotRepresentable { clip: id })?,
+            source: source
+                .shifted(delta)
+                .map_err(|error| CommandError::InvalidSourceMap { clip: id, error })?,
         },
         ClipContent::Title { .. } => content.clone(),
     })
@@ -272,8 +273,11 @@ impl Compiler {
                 let (from, from_magnetic, c) = self.locate(*clip)?;
                 let to_magnetic = self.track_info(*track)?;
                 let mut moved = c.clone();
-                moved.seq = SeqRange::from_start_duration(*start, c.duration())
-                    .ok_or(CommandError::Overflow)?;
+                moved.seq = SeqRange::from_start_duration(
+                    *start,
+                    c.seq.checked_duration().ok_or(CommandError::Overflow)?,
+                )
+                .ok_or(CommandError::Overflow)?;
                 if from == *track && !from_magnetic && !to_magnetic {
                     self.update(from, &c, moved);
                     Ok(())
@@ -329,7 +333,13 @@ impl Compiler {
                 order.insert(*to_index, moving);
                 let mut cursor = SeqTime::ZERO;
                 for before in order {
-                    let end = add(cursor, before.duration())?;
+                    let end = add(
+                        cursor,
+                        before
+                            .seq
+                            .checked_duration()
+                            .ok_or(CommandError::Overflow)?,
+                    )?;
                     let mut after = before.clone();
                     after.seq = SeqRange::new(cursor, end);
                     self.update(track, &before, after);
@@ -346,9 +356,17 @@ impl Compiler {
             if !self.boundaries(track).contains(&at) {
                 return Err(CommandError::NotOnBoundary { track, at });
             }
-            self.shift_from(track, at, clip.duration(), Some(clip.id))?;
-            clip.seq =
-                SeqRange::from_start_duration(at, clip.duration()).ok_or(CommandError::Overflow)?;
+            self.shift_from(
+                track,
+                at,
+                clip.seq.checked_duration().ok_or(CommandError::Overflow)?,
+                Some(clip.id),
+            )?;
+            clip.seq = SeqRange::from_start_duration(
+                at,
+                clip.seq.checked_duration().ok_or(CommandError::Overflow)?,
+            )
+            .ok_or(CommandError::Overflow)?;
         }
         self.emit(Op::InsertClip { track, clip });
         Ok(())
@@ -362,7 +380,9 @@ impl Compiler {
         });
         if magnetic {
             let back = clip
-                .duration()
+                .seq
+                .checked_duration()
+                .ok_or(CommandError::Overflow)?
                 .checked_neg()
                 .ok_or(CommandError::Overflow)?;
             self.shift_from(track, clip.seq.end, back, None)?;

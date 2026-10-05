@@ -31,7 +31,7 @@ fn media(id: u64, tb: (i32, i32), start: i64, seconds: i64, video: bool, audio: 
 }
 
 /// Synthetic registry: assorted native time bases, offsets and lengths.
-/// The 1/1000 base makes some NTSC-rate trims unrepresentable on purpose.
+/// The 1/1000 base exercises fractional native-tick offsets at NTSC rates.
 pub fn registry() -> MediaRegistry {
     let mut r = MediaRegistry::default();
     r.insert(media(1, (1, 90_000), 0, 600, true, true));
@@ -294,7 +294,10 @@ pub fn resolve(act: &Act, p: &Project, reg: &MediaRegistry, ids: &mut Minter) ->
                 let off = len * i64::from(src_permille) / 1000;
                 ClipContent::Media {
                     media: m.id,
-                    src_in: SrcTime::new(m.available_start.ticks + off, m.time_base),
+                    source: aero_core::source::SourceMap::new(SrcTime::new(
+                        m.available_start.ticks + off,
+                        m.time_base,
+                    )),
                 }
             };
             Command::AddClip {
@@ -375,7 +378,7 @@ pub fn resolve(act: &Act, p: &Project, reg: &MediaRegistry, ids: &mut Minter) ->
                         let m = ms[usize::from(clip) % ms.len()];
                         ClipContent::Media {
                             media: m.id,
-                            src_in: m.available_start,
+                            source: aero_core::source::SourceMap::new(m.available_start),
                         }
                     };
                     Command::AddClip {
@@ -461,22 +464,37 @@ pub fn check_invariants(p: &Project, reg: &MediaRegistry) -> Result<(), String> 
                     return Err(format!("{} overlaps {} on {}", a.id, b.id, t.name));
                 }
             }
-            if let ClipContent::Media { media, src_in } = &a.content {
+            if let ClipContent::Media { media, source } = &a.content {
                 let m = reg.get(*media).ok_or("unknown media")?;
                 if MALFORMED_MEDIA.contains(&m.id.0) || m.time_base.num <= 0 || m.time_base.den <= 0
                 {
                     return Err(format!("{} references malformed media {}", a.id, m.id));
                 }
-                if src_in.time_base != m.time_base {
+                if source.anchor.time_base != m.time_base {
                     return Err(format!("{} time base", a.id));
                 }
-                // ceil(duration in ticks) must fit between src_in and end.
-                let num = i128::from(m.time_base.num) * i128::from(FLICKS_PER_SECOND);
-                let dur = i128::from(a.duration().flicks()) * i128::from(m.time_base.den);
-                let dur_ticks_ceil = (dur + num - 1) / num;
-                let last = i128::from(src_in.ticks) + dur_ticks_ceil;
-                if src_in.ticks < m.available_start.ticks
-                    || last > i128::from(m.available_end.ticks)
+                // Independent arbitrary-precision cross products; no map helper calls.
+                let anchor = &source.anchor;
+                let offset = &source.offset;
+                let numerator = big::big(anchor.ticks)
+                    .mul(&big::big(anchor.time_base.num))
+                    .mul(&big::big(offset.den))
+                    .add(&big::big(offset.num).mul(&big::big(anchor.time_base.den)));
+                let denominator = big::big(anchor.time_base.den).mul(&big::big(offset.den));
+                let start_bound = big::big(m.available_start.ticks).mul(&big::big(m.time_base.num));
+                let end_bound = big::big(m.available_end.ticks).mul(&big::big(m.time_base.num));
+                let mapped_end = numerator
+                    .mul(&big::big(FLICKS_PER_SECOND))
+                    .add(&big::big(a.duration().flicks()).mul(&denominator));
+                if numerator
+                    .mul(&big::big(m.time_base.den))
+                    .cmp(&start_bound.mul(&denominator))
+                    == std::cmp::Ordering::Less
+                    || mapped_end.mul(&big::big(m.time_base.den)).cmp(
+                        &end_bound
+                            .mul(&denominator)
+                            .mul(&big::big(FLICKS_PER_SECOND)),
+                    ) == std::cmp::Ordering::Greater
                 {
                     return Err(format!("{} source outside media", a.id));
                 }
