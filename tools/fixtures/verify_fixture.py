@@ -158,9 +158,9 @@ def verify_video_pts(
             errors.append(f"Frame #{i}: missing pts and best_effort_timestamp")
             continue
 
-        val = int(pts) if pts is not None else int(bet)
-        if val != exp:
-            errors.append(f"Frame #{i} PTS mismatch: expected {exp}, got {val} (pts={pts}, bet={bet})")
+        for label, got in (("pts", pts), ("best_effort_timestamp", bet)):
+            if got is not None and int(got) != exp:
+                errors.append(f"Frame #{i} PTS mismatch ({label}): expected {exp}, got {got}")
 
     return len(errors) == 0, errors
 
@@ -273,6 +273,11 @@ def verify_fixture(
 
     # 4. Audio Click Verification
     audio_facts = facts.get("audio")
+    exp_padding = manifest_entry.get("expected_aac_initial_padding")
+    if exp_padding is not None:
+        got_padding = (audio_facts or {}).get("initial_padding")
+        if got_padding != exp_padding:
+            all_errors.append(f"AAC initial_padding mismatch: expected {exp_padding}, got {got_padding}")
     click_positions = manifest_entry.get("click_sample_positions", [])
     if click_positions:
         if not audio_facts:
@@ -362,6 +367,7 @@ def main() -> int:
 
     passed_count = 0
     failed_count = 0
+    unverified_count = 0
     start_time = time.time()
 
     for f_path in target_files:
@@ -374,7 +380,8 @@ def main() -> int:
             continue
             
         if manifest_entry.get("status") in ("unverified", "failed"):
-            print(f"[SKIP] {name}: recorded as {manifest_entry.get('status')} ({manifest_entry.get('reason')})")
+            print(f"[UNVERIFIED] {name}: recorded as {manifest_entry.get('status')} ({manifest_entry.get('reason')})")
+            unverified_count += 1
             continue
 
 
@@ -403,7 +410,7 @@ def main() -> int:
 
     total_elapsed = time.time() - start_time
     print("================================================================================")
-    print(f"Verification Results: {passed_count} PASSED, {failed_count} FAILED in {total_elapsed:.2f}s")
+    print(f"Verification Results: {passed_count} PASSED, {failed_count} FAILED, {unverified_count} UNVERIFIED in {total_elapsed:.2f}s")
     print("================================================================================")
 
     return 0 if failed_count == 0 else 1

@@ -94,10 +94,8 @@ def load_fixtures_config(config_path: Path) -> List[Dict[str, Any]]:
             raise ValueError(f"Fixture {name}: unsupported codec '{codec}'")
             
         pix_fmt = f.get("pix_fmt", "yuv420p")
-        if pix_fmt not in valid_codecs and pix_fmt not in valid_pix_fmts:
-            # Note: The review specifies whitelist for codec/pix_fmt
-            if pix_fmt not in valid_pix_fmts:
-                raise ValueError(f"Fixture {name}: unsupported pix_fmt '{pix_fmt}'")
+        if pix_fmt not in valid_pix_fmts:
+            raise ValueError(f"Fixture {name}: unsupported pix_fmt '{pix_fmt}'")
                 
         duration = float(f.get("duration", 3.0))
         if duration <= 0:
@@ -120,6 +118,22 @@ def load_fixtures_config(config_path: Path) -> List[Dict[str, Any]]:
             if layout not in valid_channel_layouts:
                 raise ValueError(f"Fixture {name}: unsupported audio channel layout '{layout}'")
                 
+        clip_id = f.get("clip_id")
+        if not (isinstance(clip_id, int) and not isinstance(clip_id, bool) and 0 <= clip_id <= 255):
+            raise ValueError(f"Fixture {name}: clip_id must be an integer in 0..255")
+
+        if audio:
+            sr = audio.get("sample_rate", 48000)
+            ch = audio.get("channels", 2)
+            if sr not in (44100, 48000, 96000):
+                raise ValueError(f"Fixture {name}: unsupported sample_rate {sr}")
+            if not (isinstance(ch, int) and 1 <= ch <= 8):
+                raise ValueError(f"Fixture {name}: unsupported channel count {ch}")
+            try:
+                calculate_expected_click_samples(sr, audio.get("click_times", []))
+            except (ValueError, ZeroDivisionError) as e:
+                raise ValueError(f"Fixture {name}: invalid click_times: {e}")
+
         # Update the dict to strictly use valid types so we don't recalculate later poorly
         f["fps"] = fps
         f["duration"] = duration
@@ -223,7 +237,7 @@ def generate_single_fixture(
     sample_rate = int(audio_cfg.get("sample_rate", 48000))
     channels = int(audio_cfg.get("channels", 2))
     channel_layout = audio_cfg.get("channel_layout", "stereo")
-    click_times = [float(t) for t in audio_cfg.get("click_times", [1.0, 2.0])]
+    click_times = audio_cfg.get("click_times", [1.0, 2.0])
     audio_chain = get_lavfi_audio_filter(
         sample_rate=sample_rate,
         channels=channels,
@@ -317,7 +331,7 @@ def build_manifest_entry(
     audio_cfg = fixture_cfg.get("audio", {})
 
     sample_rate = int(audio_cfg.get("sample_rate", 48000))
-    click_times = [float(t) for t in audio_cfg.get("click_times", [1.0, 2.0])]
+    click_times = audio_cfg.get("click_times", [1.0, 2.0])
     click_samples = calculate_expected_click_samples(sample_rate, click_times)
 
     tb_den = fps_frac.numerator * 1000
@@ -351,6 +365,7 @@ def build_manifest_entry(
         "per_frame_expected_index": list(range(frame_count)),
         "per_frame_expected_pts": expected_pts,
         "click_sample_positions": click_samples,
+        "expected_aac_initial_padding": audio_cfg.get("expected_initial_padding"),
         "encoder_used": encoder_used,
         "encoder_licence": "GPL" if encoder_used in ("libx264", "libx265") else "unknown",
         "ffmpeg_info": ffmpeg_info,
@@ -492,7 +507,10 @@ def main() -> int:
         print(f"Manifest written to: {manifest_path}")
 
     print("================================================================================")
-    print(f"Summary: {generated_count} processed, {skipped_count} skipped in {total_time:.2f}s")
+    print(f"Summary: {generated_count} generated, {skipped_count} not generated in {total_time:.2f}s")
+    unverified = {n: e for n, e in manifest_entries.items() if e.get("status") in ("unverified", "failed")}
+    for n, e in unverified.items():
+        print(f"  [{e['status'].upper()}] {n}: {e.get('reason')}")
     print("================================================================================")
     return 0
 

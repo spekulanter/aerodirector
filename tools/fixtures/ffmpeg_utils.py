@@ -112,6 +112,22 @@ def validate_output_dir(output_dir: Path) -> Path:
                 f"Policy violation: Output directory cannot be located inside the git repository (Windows path collision): {output_dir}"
             )
 
+    # Also refuse any directory inside a git work tree (the target's own toplevel).
+    probe = resolved
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=str(probe), capture_output=True, text=True,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            raise ValueError(
+                f"Policy violation: Output directory is inside a git work tree: {output_dir}"
+            )
+    except FileNotFoundError:
+        pass
+
     return resolved
 
 
@@ -142,13 +158,11 @@ def get_default_output_dir() -> Path:
     except Exception:
         pass
 
-    # Check /mnt/c/Users/*/AppData/Local
-    users = glob.glob("/mnt/c/Users/*/AppData/Local")
-    valid_users = [u for u in users if not any(x in u for x in ["All Users", "Default", "Public"])]
-    if valid_users:
-        return Path(valid_users[0]) / "AeroDirector" / "fixtures"
-
-    return Path.home() / ".local" / "share" / "AeroDirector" / "fixtures"
+    # No /mnt/c/Users glob fallback: picking another user's profile would be a privacy violation.
+    raise RuntimeError(
+        "Cannot determine LOCALAPPDATA: %LOCALAPPDATA% is unavailable and the default "
+        "Windows profile path could not be resolved. Pass --output-dir explicitly."
+    )
 
 
 def find_binary(name: str) -> str:
@@ -338,6 +352,8 @@ def probe_file_facts(ffprobe_bin: str, file_path: Path) -> Dict[str, Any]:
             "sample_rate": int(as_.get("sample_rate", 0)),
             "channels": int(as_.get("channels", 0)),
             "channel_layout": as_.get("channel_layout"),
+            "initial_padding": as_.get("initial_padding"),
+            "start_pts": as_.get("start_pts"),
         }
 
     return facts

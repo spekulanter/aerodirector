@@ -1,8 +1,8 @@
 """Audio click/beep generation and verification for AeroDirector synthetic fixtures.
 
 Audio sync pattern:
-A 1000 Hz cosine burst with a triangular/Hann window over a 10 ms window centered at
-integer second positions (t = 1.0s, 2.0s, etc.). The cosine peak mathematically occurs
+A 1000 Hz cosine burst with a triangular window over a ~10 ms window centred on each
+authored click sample (click times must land on a whole sample; integer sample math only). The cosine peak mathematically occurs
 at t = t_click, and AAC psychoacoustic encoding preserves the peak sample with <= 1 sample error.
 """
 
@@ -44,25 +44,21 @@ def get_lavfi_audio_filter(
     Produces output pad '[a]' with the requested channel layout and sample rate.
     """
     if click_times is None:
-        # Default: one click per whole second (1.0s, 2.0s, ...) within duration
-        click_times = [float(sec) for sec in range(1, int(duration))]
+        # Default: one click per whole second (1, 2, ...) within duration
+        click_times = list(range(1, int(duration)))
 
     if not click_times:
         # Pure silence if no clicks
         return f"aevalsrc=0:s={sample_rate}:d={duration}:channel_layout={channel_layout}[a]"
 
-    # Window width is 10ms (+/- 5ms from center)
-    window_half = 0.005
+    # Integer sample math only: the burst is centred on each authored click sample
+    # (sample number `n`), with a half-window of sample_rate // 200 samples (~5 ms).
+    window_half = sample_rate // 200
     expr_parts = []
-    for t_val in click_times:
-        t = parse_click_time(t_val)
-        t_float = float(t)
-        t_start = t_float - window_half
-        t_end = t_float + window_half
-        # Cosine burst centered exactly at t_float
+    for centre in calculate_expected_click_samples(sample_rate, click_times):
         part = (
-            f"if(between(t\\, {t_start:.5f}\\, {t_end:.5f})\\, "
-            f"cos(2*PI*1000*(t - {t_float:.5f})) * (1 - abs(t - {t_float:.5f}) / {window_half})\\, 0)"
+            f"if(between(n\\, {centre - window_half}\\, {centre + window_half})\\, "
+            f"cos(2*PI*1000*(n - {centre})/{sample_rate}) * (1 - abs(n - {centre}) / {window_half})\\, 0)"
         )
         expr_parts.append(part)
 
@@ -78,7 +74,7 @@ def verify_audio_clicks(
     sample_rate: int,
     channels: int,
     expected_sample_positions: List[int],
-    tolerance_samples: int = 5,
+    tolerance_samples: int = 1,
 ) -> Tuple[bool, List[str]]:
     """Verify that decoded raw 16-bit PCM audio matches expected click sample positions.
 
@@ -87,7 +83,7 @@ def verify_audio_clicks(
         sample_rate: Sampling frequency in Hz (e.g. 48000).
         channels: Number of channels.
         expected_sample_positions: Expected sample indices of the clicks.
-        tolerance_samples: Maximum allowable sample deviation (default +/- 5 samples).
+        tolerance_samples: Maximum allowable sample deviation (default ±1 sample, as documented in README).
 
     Returns:
         (success, list_of_error_messages)

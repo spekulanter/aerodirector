@@ -348,7 +348,8 @@
         "click_times": [
           0.0,
           1.0
-        ]
+        ],
+        "expected_initial_padding": 1024
       },
       "description": "AAC priming test with click at t=0.0"
     },

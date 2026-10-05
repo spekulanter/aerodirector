@@ -16,7 +16,7 @@ Each synthetic video frame carries two visual indicators and sample-accurate aud
    - **Bits 19..4  (16 bits)**: Frame Index (`0..65535`).
    - **Bits 3..0   (4 bits)**: Checksum nibble: `(10 + c_hi + c_lo + f_n3 + f_n2 + f_n1 + f_n0) % 16`. Mathematically guarantees detection of 100% of single-bit errors across all 32 bits.
 2. **Burned-in Frame Counter**: Human-readable text centered near the bottom (`FRAME <N> | CLIP <ID> (<NAME>)`) using standard system fonts (`arial.ttf` or `consola.ttf`).
-3. **Sample-Accurate Audio Clicks**: 1000 Hz cosine burst windowed over 10 ms centered at known whole-second positions ($t = 1.0\text{ s}, 2.0\text{ s}$, etc.). When decoded, peak amplitude occurs within $\pm 1$ sample of the expected position, even through lossy AAC compression.
+3. **Sample-Accurate Audio Clicks**: 1000 Hz cosine burst windowed over 10 ms centred on authored click samples (click times must land on a whole sample; integer/`Fraction` math only). When decoded, peak amplitude occurs within $\pm 1$ sample of the expected position, even through lossy AAC compression.
 4. **Independent Verification Oracle**: `verify_fixture.py` decodes raw 8-bit grayscale frames and raw PCM audio, parses barcodes independently, verifies exact frame order (no duplicates, no skips), checks click sample positions, and validates metadata and SHA-256 against `manifest.json`.
 
 ---
@@ -28,7 +28,7 @@ Each synthetic video frame carries two visual indicators and sample-accurate aud
 - **WSL Interop**:
   - Arguments are always passed as argv lists (`subprocess.run(["cmd", ...])`, never `shell=True`).
   - Path conversion between WSL and Windows is isolated strictly inside `to_windows_path()` in `ffmpeg_utils.py` (the single place executing `wslpath -w`).
-  - Automatic encoder fallback: probes for hardware acceleration (`hevc_nvenc`, `hevc_qsv`), software (`libx265`), or skips gracefully if no 10-bit HEVC encoder is present.
+  - Automatic encoder fallback: probes for hardware acceleration (`hevc_nvenc`, `hevc_qsv`), software (`libx265`), or records the HEVC fixtures as `unverified` (with reason) in `manifest.json` and lists them in the summary if no 10-bit HEVC encoder is present. They are never silently skipped.
 - **Output Destination**:
   - Defaults to `%LOCALAPPDATA%\AeroDirector\fixtures` (`C:\Users\<user>\AppData\Local\AeroDirector\fixtures`).
   - Enforces strict policy: output directories are verified to **never be inside the git repository** and **never located under Nextcloud**.
@@ -48,11 +48,14 @@ Defined declaratively in [`fixtures.json`](fixtures.json):
 | `h264_1080p_5994fps_48k_stereo.mp4` | H.264 (`libx264`) | yuv420p (8-bit) | 1920x1080 | 60000/1001 (59.94) | g=60, bf=2 | 48 kHz stereo AAC | 48000, 96000 |
 | `h264_1080p_60fps_48k_stereo.mp4` | H.264 (`libx264`) | yuv420p (8-bit) | 1920x1080 | 60/1 (60.0) | g=60, bf=2 | 48 kHz stereo AAC | 48000, 96000 |
 | `h264_1080p_120fps_48k_stereo.mp4` | H.264 (`libx264`) | yuv420p (8-bit) | 1920x1080 | 120/1 (120.0) | g=60, bf=2 | 48 kHz stereo AAC | 48000 |
-| `hevc_1080p_2997fps_48k_stereo.mp4` | HEVC (`hevc_nvenc`) | yuv420p10le (10-bit Main10) | 1920x1080 | 30000/1001 (29.97) | g=60, bf=2 | 48 kHz stereo AAC | 48000, 96000 |
-| `hevc_1080p_5994fps_48k_stereo.mp4` | HEVC (`hevc_nvenc`) | yuv420p10le (10-bit Main10) | 1920x1080 | 60000/1001 (59.94) | g=60, bf=2 | 48 kHz stereo AAC | 48000, 96000 |
+| `hevc_1080p_2997fps_48k_stereo.mp4` | HEVC (auto-detected) | yuv420p10le (10-bit Main10) | 1920x1080 | 30000/1001 (29.97) | g=60, bf=2 | 48 kHz stereo AAC | 48000, 96000 |
+| `hevc_1080p_5994fps_48k_stereo.mp4` | HEVC (auto-detected) | yuv420p10le (10-bit Main10) | 1920x1080 | 60000/1001 (59.94) | g=60, bf=2 | 48 kHz stereo AAC | 48000, 96000 |
 | `h264_1080p_25fps_44k_mono.mp4` | H.264 (`libx264`) | yuv420p (8-bit) | 1920x1080 | 25/1 (25.0) | g=60, bf=2 | 44.1 kHz mono AAC | 44100, 88200 |
 | `h264_1080p_60fps_96k_51.mp4` | H.264 (`libx264`) | yuv420p (8-bit) | 1920x1080 | 60/1 (60.0) | g=60, bf=2 | 96 kHz 5.1 surround AAC | 96000, 192000 |
 | `h264_1080p_vfr_48k_stereo.mp4` | H.264 (`libx264`) | yuv420p (8-bit) | 1920x1080 | VFR (nominal 60) | g=60, bf=2 | 48 kHz stereo AAC | 48000, 96000 |
+| `h264_1080p_30fps_yuv422p10le.mp4` | H.264 (auto-detected) | yuv422p10le (4:2:2 10-bit) | 1920x1080 | 30/1 | g=60, bf=2 | 48 kHz stereo AAC | 48000, 96000 |
+| `h264_1080p_30fps_aac_priming.mp4` | H.264 (`libx264`) | yuv420p (8-bit) | 1920x1080 | 30/1 | g=60, bf=2 | 48 kHz stereo AAC (initial_padding 1024 asserted) | 0, 48000 |
+| `h264_1080p_30fps_edit_list.mp4` | — | — | — | 30/1 | — | — | recorded as `unverified` (authoring an MP4 edit list is not implemented) |
 
 ---
 
@@ -104,7 +107,7 @@ python tools\fixtures\verify_fixture.py $env:LOCALAPPDATA\AeroDirector\fixtures
 ```json
 {
   "name": "h264_720p_30fps_48k_stereo.mp4",
-  "clip_id": 13,
+  "clip_id": 16,
   "codec": "h264",
   "pix_fmt": "yuv420p",
   "width": 1280,
@@ -153,8 +156,7 @@ Verifying exported_clip.mp4... FAIL (0.94s)
 
 ## 7. Running Tests
 
-Unit tests test barcode math, in-memory frame rendering, noise tolerance, and bit-flip detection without requiring FFmpeg.
-Integration tests verify end-to-end fixture generation, manifest emission, and corrupted file rejection.
+Unit tests (`tests/test_barcode.py`, `tests/test_validation.py`) are pure Python and need no FFmpeg. Integration tests (`tests/test_integration.py`) require FFmpeg, write only into a fresh `tempfile` directory and are skipped when FFmpeg is absent.
 
 ```bash
 python3 -m unittest discover tools/fixtures
