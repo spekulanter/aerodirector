@@ -29,7 +29,11 @@ These come from the product brief and the security model.
   - arbitrary filesystem paths,
   - deletion of user files.
 - **Final render and other destructive or irreversible operations** require
-  in-app human confirmation, not client-side elicitation.
+  in-app human confirmation, not client-side elicitation. The only exception
+  is an optional per-project trusted mode (brief section 45). It is off by
+  default and shown with a visible badge. It only skips the confirmation for
+  `render_final` writing into the project's `exports/` folder. It never skips
+  draft acceptance and never allows overwriting an existing file.
 - **AI edits are drafts.** Only a human can accept them, and accepting is
   strict: main must be unchanged since the draft's base revision.
 - **No GPL, AGPL or non-commercial dependencies** in the default build profile.
