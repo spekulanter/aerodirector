@@ -26,6 +26,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "aero-dji"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+]
+
+[[package]]
 name = "aerodirector"
 version = "0.1.0"
 dependencies = [

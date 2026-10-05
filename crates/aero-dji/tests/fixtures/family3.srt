@@ -1,0 +1,11 @@
+1
+00:00:00,000 --> 00:00:00,040
+<font size="36">SrtCnt : 1, DiffTime : 33ms
+2000-01-01 00:00:00,123
+[iso : 100] [shutter : 1/1000] [fnum : 280] [ev : 0] [ct : 5500] [color_md : default] [focal_len : 240] [latitude: 1.5] [longitude: 2.5] [rel_alt: 10.200 abs_alt: 142.760]</font>
+
+2
+00:00:00,040 --> 00:00:00,080
+<font size="36">SrtCnt : 1, DiffTime : 33ms
+2000-01-01 00:00:00,123
+[iso : 100] [shutter : 1/1000] [fnum : 280] [ev : 0] [ct : 5500] [color_md : default] [focal_len : 240] [latitude: 1.5] [longitude: 2.5] [rel_alt: 10.200 abs_alt: 142.760]</font>

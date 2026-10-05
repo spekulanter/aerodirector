@@ -36,7 +36,7 @@ The full per-model table, with links to spec pages, is in R-DJI §A.1 (VERIFIED 
 
 ```rust
 trait MetadataExtractor {
-    fn id(&self) -> &'static str;                  // "ffprobe", "dji.filename", "dji.udta", "dji.srt", "dji.djmd", "dji.lrf", "exiftool"
+    fn id(&self) -> &'static str;                  // "ffprobe", "dji.filename", "dji.udta", "dji.capabilities", "dji.srt", "dji.djmd", "dji.lrf", "exiftool"
     fn version(&self) -> u32;
     fn applies(&self, ctx: &ProbeContext) -> bool; // cheap: extension, make atom, sidecar presence, track handler
     fn extract(&self, ctx: &ProbeContext, budget: ReadBudget) -> Result<Vec<Claim>>;
@@ -59,6 +59,7 @@ struct Claim { field: Field, value: Value,
 | `ffprobe` (libav probe in the worker) | `aero-media` | Container, streams, VUI tags, rotation, SAR, edit lists, `tmcd` | Forced format per probed type; no manifest demuxers (C16 I-4) |
 | `dji.filename` | `aero-dji` | `DJI_YYYYMMDDhhmmss_NNNN_D` and legacy `DJI_NNNN` | Weak evidence (Guess or High) |
 | `dji.udta` | `aero-dji` | Make and model atoms | Layout UNVERIFIED → SP-08 |
+| `dji.capabilities@1` | `aero-dji` | Resolved model and versioned model capability table | Post-model-resolution inference, separate from recorded metadata. A supported non-Guess DJI Mini 3 model claim emits Normal with High confidence, no source PTS, and the specification URL/date in provenance. Unknown models emit no color claim; recorded color evidence and user overrides retain precedence (§4). |
 | `dji.srt` | `aero-dji` | Tolerant tokenizer for families 1, 2, 2b, 2c, 3, 3b (R-DJI §A.4) | HTML stripped. `[k: v]` groups with multiple pairs, `NAME(a,b,c)`, `NAME:valueM`. Per-family unit rules (e.g. `fnum: 280` → f/2.8, sanity rule >30 ⇒ ×100). |
 | `dji.djmd` | `aero-dji` | Protobuf timed-metadata track (`djmd`, handler `DJI meta`/`CAM meta`) | `prost` with `.proto` schemas vendored from telemetry-parser (MIT/Apache, git-pinned). Mini/Air/Mavic field paths are **ported from ExifTool's tag tables as facts, never as code**. Model is taken from the first field `1-1-1` (protocol name, e.g. `dvtm_Mini4_Pro.proto`). |
 | `dji.lrf` | `aero-dji` (matcher), `aero-media` (validator) | Sibling `.LRF` | The pure matcher pairs files; the validator compares probes (§5) |
