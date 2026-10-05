@@ -1,11 +1,15 @@
 //! Shared fixtures and a random-edit harness for the property tests.
 #![allow(dead_code)]
 
+pub mod big;
+
 use aero_core::command::{Command, Edge};
 use aero_core::history::Branch;
 use aero_core::ids::{ClipId, MediaId, ProjectId};
 use aero_core::model::{ClipContent, MediaInfo, MediaRegistry, Project, T1, TrackKind, V1};
-use aero_core::time::{FLICKS_PER_SECOND, FrameRate, Rational32, SeqRange, SeqTime, SrcTime};
+use aero_core::time::{
+    FLICKS_PER_SECOND, FrameRate, MAX_SEQUENCE_FLICKS, Rational32, SeqRange, SeqTime, SrcTime,
+};
 use proptest::prelude::*;
 
 pub const CASES: u32 = 1000;
@@ -37,8 +41,39 @@ pub fn registry() -> MediaRegistry {
     r.insert(media(5, (1, 48_000), 0, 600, false, true));
     r.insert(media(6, (1, 44_100), 441, 600, false, true));
     r.insert(media(7, (1, 90_000), 900_000_000_000, 2, true, false));
+    // Extreme but valid (R1): ticks near i64::MAX in a 1001/2e9 time base.
+    let tb = Rational32::new(1001, 2_000_000_000);
+    r.insert(MediaInfo {
+        id: MediaId(8),
+        time_base: tb,
+        available_start: SrcTime::new(i64::MAX - 4_000_000_000, tb),
+        available_end: SrcTime::new(i64::MAX, tb),
+        has_video: true,
+        has_audio: true,
+    });
+    // Malformed registry rows (R3): every clip referencing them is rejected.
+    let bad = |id, tb: Rational32, start: (i64, Rational32), end: (i64, Rational32)| MediaInfo {
+        id: MediaId(id),
+        time_base: tb,
+        available_start: SrcTime::new(start.0, start.1),
+        available_end: SrcTime::new(end.0, end.1),
+        has_video: true,
+        has_audio: true,
+    };
+    let zero_den = Rational32::new(1, 0);
+    r.insert(bad(9, zero_den, (0, zero_den), (0, zero_den)));
+    let neg = Rational32::new(-1, 90_000);
+    r.insert(bad(10, neg, (-90_000_000, neg), (0, neg)));
+    let zero_num = Rational32::new(0, 1);
+    r.insert(bad(11, zero_num, (0, zero_num), (1_000_000, zero_num)));
+    let ok = Rational32::new(1, 90_000);
+    r.insert(bad(12, ok, (90_000_000, ok), (0, ok))); // reversed
+    r.insert(bad(13, ok, (0, ok), (1_000, Rational32::new(1, 1)))); // mixed bases
     r
 }
+
+/// IDs of registry rows that must never be referenced by a committed clip.
+pub const MALFORMED_MEDIA: [u64; 5] = [9, 10, 11, 12, 13];
 
 pub fn rates() -> impl Strategy<Value = FrameRate> {
     prop::sample::select(FrameRate::ALL.to_vec())
@@ -79,8 +114,54 @@ pub enum Act {
         clip: u16,
         to: u16,
     },
+    /// Raw, boundary-biased values straight into a Command (R2/R4).
+    Wild {
+        kind: u8,
+        clip: u16,
+        track: u8,
+        a: Tv,
+        b: Tv,
+    },
     Undo,
     Redo,
+}
+
+/// A boundary-biased time value, resolved against the target's grid.
+#[derive(Clone, Copy, Debug)]
+pub enum Tv {
+    Raw(i64),
+    /// `k` grid units below the last grid point at or before the 24 h cap.
+    NearCap(u8),
+    Units(i16),
+}
+
+impl Tv {
+    pub fn resolve(self, unit: i64) -> i64 {
+        match self {
+            Tv::Raw(v) => v,
+            Tv::NearCap(k) => (MAX_SEQUENCE_FLICKS / unit - i64::from(k)) * unit,
+            Tv::Units(k) => i64::from(k) * unit,
+        }
+    }
+}
+
+pub fn edge_i64() -> impl Strategy<Value = i64> {
+    prop_oneof![
+        3 => prop::sample::select(vec![
+            i64::MIN, i64::MIN + 1, -MAX_SEQUENCE_FLICKS, -1, 0, 1,
+            MAX_SEQUENCE_FLICKS - 1, MAX_SEQUENCE_FLICKS, MAX_SEQUENCE_FLICKS + 1,
+            i64::MAX - 1, i64::MAX,
+        ]),
+        1 => any::<i64>(),
+    ]
+}
+
+pub fn tv() -> impl Strategy<Value = Tv> {
+    prop_oneof![
+        2 => edge_i64().prop_map(Tv::Raw),
+        2 => (0..4u8).prop_map(Tv::NearCap),
+        2 => any::<i16>().prop_map(Tv::Units),
+    ]
 }
 
 pub fn act() -> impl Strategy<Value = Act> {
@@ -93,6 +174,8 @@ pub fn act() -> impl Strategy<Value = Act> {
         2 => (any::<u16>(), any::<u16>()).prop_map(|(clip, frac)| Act::Split { clip, frac }),
         1 => (any::<u16>(), 1..60u16).prop_map(|(start, units)| Act::Ripple { start, units }),
         2 => (any::<u16>(), any::<u16>()).prop_map(|(clip, to)| Act::Reorder { clip, to }),
+        2 => (0..6u8, any::<u16>(), any::<u8>(), tv(), tv())
+            .prop_map(|(kind, clip, track, a, b)| Act::Wild { kind, clip, track, a, b }),
         1 => Just(Act::Undo),
         1 => Just(Act::Redo),
     ]
@@ -270,6 +353,67 @@ pub fn resolve(act: &Act, p: &Project, reg: &MediaRegistry, ids: &mut Minter) ->
                 to_index: usize::from(to) % v1.len(),
             }
         }
+        Act::Wild {
+            kind,
+            clip,
+            track,
+            a,
+            b,
+        } => {
+            let t = &p.tracks[usize::from(track) % p.tracks.len()];
+            let u = unit(p, t.kind);
+            let target = pick(&all_clips(p), usize::from(clip));
+            match kind {
+                0 => {
+                    let content = if t.kind == TrackKind::Title {
+                        ClipContent::Title {
+                            text: String::new(),
+                        }
+                    } else {
+                        // Any registry row, including malformed and extreme ones.
+                        let ms: Vec<&MediaInfo> = reg.media.values().collect();
+                        let m = ms[usize::from(clip) % ms.len()];
+                        ClipContent::Media {
+                            media: m.id,
+                            src_in: m.available_start,
+                        }
+                    };
+                    Command::AddClip {
+                        track: t.id,
+                        clip_id: ids.next(),
+                        content,
+                        start: SeqTime(a.resolve(u)),
+                        duration: SeqTime(b.resolve(u)),
+                    }
+                }
+                1 => Command::MoveClip {
+                    clip: target?,
+                    track: t.id,
+                    start: SeqTime(a.resolve(u)),
+                },
+                2 => Command::TrimClip {
+                    clip: target?,
+                    edge: if track % 2 == 0 { Edge::In } else { Edge::Out },
+                    delta: SeqTime(a.resolve(u)),
+                },
+                3 => Command::SplitClip {
+                    clip: target?,
+                    at: SeqTime(a.resolve(u)),
+                    new_clip_id: ids.next(),
+                },
+                4 => {
+                    let f = p.frame_rate.frame_flicks();
+                    Command::RippleDelete {
+                        track: t.id,
+                        range: SeqRange::new(SeqTime(a.resolve(f)), SeqTime(b.resolve(f))),
+                    }
+                }
+                _ => Command::Reorder {
+                    clip: target?,
+                    to_index: usize::try_from(a.resolve(1).unsigned_abs()).unwrap_or(usize::MAX),
+                },
+            }
+        }
         Act::Undo | Act::Redo => return None,
     })
 }
@@ -294,6 +438,23 @@ pub fn check_invariants(p: &Project, reg: &MediaRegistry) -> Result<(), String> 
             if a.seq.start.flicks() < 0 || a.seq.end <= a.seq.start {
                 return Err(format!("{} bad range {:?}", a.id, a.seq));
             }
+            // 24 h cap, written independently of MAX_SEQUENCE_FLICKS.
+            if a.seq.end.flicks() > 86_400 * 705_600_000 {
+                return Err(format!("{} past the 24 h cap", a.id));
+            }
+            // Grid alignment from first principles: video/title boundaries
+            // are whole frames (t * num / (F * den) integral), audio
+            // boundaries whole 48 kHz samples (t * 48000 / F integral).
+            let (num, den) = p.frame_rate.fps();
+            for at in [a.seq.start.flicks(), a.seq.end.flicks()] {
+                let aligned = match t.kind {
+                    TrackKind::Audio => (i128::from(at) * 48_000) % 705_600_000 == 0,
+                    _ => (i128::from(at) * i128::from(num)) % (705_600_000 * i128::from(den)) == 0,
+                };
+                if !aligned {
+                    return Err(format!("{} boundary {at} off the {:?} grid", a.id, t.kind));
+                }
+            }
             for b in &clips[i + 1..] {
                 let disjoint = a.seq.end <= b.seq.start || b.seq.end <= a.seq.start;
                 if !disjoint {
@@ -302,6 +463,10 @@ pub fn check_invariants(p: &Project, reg: &MediaRegistry) -> Result<(), String> 
             }
             if let ClipContent::Media { media, src_in } = &a.content {
                 let m = reg.get(*media).ok_or("unknown media")?;
+                if MALFORMED_MEDIA.contains(&m.id.0) || m.time_base.num <= 0 || m.time_base.den <= 0
+                {
+                    return Err(format!("{} references malformed media {}", a.id, m.id));
+                }
                 if src_in.time_base != m.time_base {
                     return Err(format!("{} time base", a.id));
                 }

@@ -674,3 +674,174 @@ fn random_generator_exercises_every_command() {
         assert!(c >= 200, "{kind} committed only {c} times");
     }
 }
+
+/// R2 regression: an extreme ripple range is rejected before any arithmetic,
+/// and rejection leaves revision, hash and both stacks unchanged.
+#[test]
+fn extreme_ripple_ranges_are_rejected_without_side_effects() {
+    let (mut b, reg) = setup();
+    b.undo().unwrap(); // leave something on the redo stack too
+    let state = |b: &Branch| (b.head(), b.snapshot_hash(), b.undo_depth(), b.redo_depth());
+    let before = state(&b);
+    let cases = [
+        (i64::MIN, i64::MAX, CommandError::RangeOutOfBounds),
+        (0, i64::MAX, CommandError::RangeOutOfBounds),
+        (-F, F, CommandError::RangeOutOfBounds),
+        (0, F + 1, CommandError::RangeMisaligned),
+        (1, F, CommandError::RangeMisaligned),
+        (i64::MAX - 1, i64::MAX, CommandError::RangeOutOfBounds),
+        (F, F, CommandError::EmptyRange),
+        (i64::MAX, i64::MIN, CommandError::EmptyRange),
+    ];
+    for (start, end, want) in cases {
+        let cmd = Command::RippleDelete {
+            track: V1,
+            range: SeqRange::new(SeqTime(start), SeqTime(end)),
+        };
+        assert_eq!(b.execute(cmd, &reg).unwrap_err(), want, "[{start}, {end})");
+        assert_eq!(state(&b), before);
+    }
+}
+
+/// R2 companion: other Commands with extreme times are rejected cleanly.
+#[test]
+fn extreme_times_in_other_commands_are_rejected() {
+    let (mut b, reg) = setup();
+    let before = b.snapshot_hash();
+    let extremes = [i64::MIN, i64::MIN + 1, -1, i64::MAX - 1, i64::MAX];
+    for x in extremes {
+        for y in extremes {
+            let cmds = [
+                Command::AddClip {
+                    track: V2,
+                    clip_id: ClipId(50),
+                    content: src(0),
+                    start: SeqTime(x),
+                    duration: SeqTime(y),
+                },
+                Command::AddClip {
+                    track: V1,
+                    clip_id: ClipId(50),
+                    content: src(0),
+                    start: SeqTime(x),
+                    duration: SeqTime(y),
+                },
+                Command::MoveClip {
+                    clip: ClipId(2),
+                    track: V2,
+                    start: SeqTime(x),
+                },
+                Command::MoveClip {
+                    clip: ClipId(2),
+                    track: V1,
+                    start: SeqTime(x),
+                },
+                Command::TrimClip {
+                    clip: ClipId(2),
+                    edge: Edge::In,
+                    delta: SeqTime(x),
+                },
+                Command::TrimClip {
+                    clip: ClipId(2),
+                    edge: Edge::Out,
+                    delta: SeqTime(y),
+                },
+                Command::SplitClip {
+                    clip: ClipId(2),
+                    at: SeqTime(x),
+                    new_clip_id: ClipId(51),
+                },
+            ];
+            for cmd in cmds {
+                assert!(b.execute(cmd.clone(), &reg).is_err(), "{cmd:?}");
+                assert_eq!(b.snapshot_hash(), before);
+            }
+        }
+    }
+    let cmd = Command::Reorder {
+        clip: ClipId(2),
+        to_index: usize::MAX,
+    };
+    assert!(matches!(
+        b.execute(cmd, &reg),
+        Err(CommandError::IndexOutOfRange { .. })
+    ));
+}
+
+/// R3 regression: a 1/0 time base with zero endpoints must not admit a
+/// positive-duration clip; every malformed registry row is a typed error.
+#[test]
+fn malformed_media_is_rejected_with_typed_errors() {
+    let reg = registry();
+    let mut b = Branch::new(new_project(RATE), &reg).unwrap();
+    for (id, want) in [
+        (9, ValidationError::InvalidTimeBase { media: MediaId(9) }),
+        (10, ValidationError::InvalidTimeBase { media: MediaId(10) }),
+        (11, ValidationError::InvalidTimeBase { media: MediaId(11) }),
+        (
+            12,
+            ValidationError::InvalidAvailableRange { media: MediaId(12) },
+        ),
+        (
+            13,
+            ValidationError::InvalidAvailableRange { media: MediaId(13) },
+        ),
+    ] {
+        let m = reg.get(MediaId(id)).unwrap();
+        let content = ClipContent::Media {
+            media: m.id,
+            src_in: m.available_start,
+        };
+        let cmd = Command::AddClip {
+            track: V2,
+            clip_id: ClipId(1),
+            content,
+            start: fr(0),
+            duration: fr(1),
+        };
+        assert_eq!(
+            b.execute(cmd, &reg).unwrap_err(),
+            CommandError::Invalid(want),
+            "media {id}"
+        );
+    }
+    assert_eq!(b.project().clip_count(), 0);
+}
+
+/// Items can reach exactly the 24 h cap but not cross it.
+#[test]
+fn clips_may_end_at_but_not_past_the_24h_cap() {
+    let reg = registry();
+    let mut b = Branch::new(new_project(FrameRate::Fps25), &reg).unwrap();
+    let f = FrameRate::Fps25.frame_flicks();
+    let cap = aero_core::time::MAX_SEQUENCE_FLICKS;
+    assert_eq!(cap % f, 0);
+    let title = |id| ClipContent::Title {
+        text: format!("{id}"),
+    };
+    let ok = Command::AddClip {
+        track: T1,
+        clip_id: ClipId(1),
+        content: title(1),
+        start: SeqTime(cap - f),
+        duration: SeqTime(f),
+    };
+    b.execute(ok, &reg).unwrap();
+    let past = Command::AddClip {
+        track: T1,
+        clip_id: ClipId(2),
+        content: title(2),
+        start: SeqTime(cap),
+        duration: SeqTime(f),
+    };
+    assert_eq!(
+        b.execute(past, &reg).unwrap_err(),
+        CommandError::Invalid(ValidationError::SequenceTooLong { clip: ClipId(2) })
+    );
+    let grow = Command::TrimClip {
+        clip: ClipId(1),
+        edge: Edge::Out,
+        delta: SeqTime(f),
+    };
+    assert!(b.execute(grow, &reg).is_err());
+}

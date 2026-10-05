@@ -69,9 +69,11 @@ proptest! {
                         }
                         Err(_) => {
                             // A rejected Command never changes state.
-                            let head = b.head();
+                            let (head, undo, redo) = (b.head(), b.undo_depth(), b.redo_depth());
                             prop_assert!(b.execute(cmd, &reg).is_err());
                             prop_assert_eq!(b.head(), head);
+                            prop_assert_eq!(b.undo_depth(), undo);
+                            prop_assert_eq!(b.redo_depth(), redo);
                             prop_assert_eq!(b.snapshot_hash(), before);
                         }
                     }
@@ -130,7 +132,7 @@ proptest! {
             (&left.content, &right.content)
         {
             // right.src_in == left.src_in + left duration, exactly
-            prop_assert_eq!(l.cmp_exact_plus_seq(left.duration(), *r), std::cmp::Ordering::Equal);
+            prop_assert_eq!(l.cmp_exact_plus_seq(left.duration(), *r), Some(std::cmp::Ordering::Equal));
         }
         b.undo().unwrap();
         prop_assert_eq!(b.snapshot_hash(), before);

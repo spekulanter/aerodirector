@@ -5,6 +5,7 @@
 //! project-global, non-undoable Registry domain (ADR 0032): Commands read it
 //! for validation but never mutate it, so it is not part of the snapshot.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -175,6 +176,26 @@ pub struct MediaRegistry {
     pub media: BTreeMap<MediaId, MediaInfo>,
 }
 
+impl MediaInfo {
+    /// Check the Registry facts edits rely on: a strictly positive time base
+    /// shared by both available endpoints, and `available_start <= available_end`.
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        let media = self.id;
+        if !self.time_base.is_valid_time_base() {
+            return Err(ValidationError::InvalidTimeBase { media });
+        }
+        if self.available_start.time_base != self.time_base
+            || self.available_end.time_base != self.time_base
+        {
+            return Err(ValidationError::InvalidAvailableRange { media });
+        }
+        match self.available_start.cmp_exact(self.available_end) {
+            Some(Ordering::Less | Ordering::Equal) => Ok(()),
+            _ => Err(ValidationError::InvalidAvailableRange { media }),
+        }
+    }
+}
+
 impl MediaRegistry {
     pub fn insert(&mut self, info: MediaInfo) {
         self.media.insert(info.id, info);
@@ -203,6 +224,10 @@ pub enum ValidationError {
     UnknownMedia { clip: ClipId, media: MediaId },
     #[error("{clip} source time base does not match its media stream")]
     TimeBaseMismatch { clip: ClipId },
+    #[error("media {media} has a non-positive time base")]
+    InvalidTimeBase { media: MediaId },
+    #[error("media {media} has an inconsistent or reversed available range")]
+    InvalidAvailableRange { media: MediaId },
     #[error("{clip} source range lies outside the media's available range")]
     SourceOutOfMediaRange { clip: ClipId },
     #[error("{a} and {b} overlap on track {track}")]
@@ -306,6 +331,7 @@ fn validate_clip(
                 clip: id,
                 media: *media_id,
             })?;
+            info.validate()?;
             let compatible = match track.kind {
                 TrackKind::Video => info.has_video,
                 TrackKind::Audio => info.has_audio,
@@ -320,11 +346,17 @@ fn validate_clip(
             if src_in.time_base != info.time_base {
                 return Err(ValidationError::TimeBaseMismatch { clip: id });
             }
-            // available_start <= src_in  and  src_in + duration <= available_end
-            let starts_inside = info.available_start.cmp_exact(*src_in).is_le();
-            let ends_inside = src_in
-                .cmp_exact_plus_seq(clip.duration(), info.available_end)
-                .is_le();
+            // available_start <= src_in  and  src_in + duration <= available_end.
+            // All three time bases are now known to be equal and positive, so
+            // the comparisons are defined; `None` is still treated as outside.
+            let starts_inside = matches!(
+                info.available_start.cmp_exact(*src_in),
+                Some(Ordering::Less | Ordering::Equal)
+            );
+            let ends_inside = matches!(
+                src_in.cmp_exact_plus_seq(clip.duration(), info.available_end),
+                Some(Ordering::Less | Ordering::Equal)
+            );
             if !(starts_inside && ends_inside) {
                 return Err(ValidationError::SourceOutOfMediaRange { clip: id });
             }

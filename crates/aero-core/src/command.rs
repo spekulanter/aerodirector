@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::{ClipId, TrackId};
 use crate::model::{Clip, ClipContent, MediaRegistry, Project, ValidationError, validate};
 use crate::op::{Op, OpGroup};
-use crate::time::{SeqRange, SeqTime};
+use crate::time::{MAX_SEQUENCE_FLICKS, SeqRange, SeqTime};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -99,6 +99,10 @@ pub enum CommandError {
     RangeInsideClip { clip: ClipId },
     #[error("range is empty")]
     EmptyRange,
+    #[error("range lies outside [0, 24 h]")]
+    RangeOutOfBounds,
+    #[error("range endpoints are not on the sequence frame grid")]
+    RangeMisaligned,
     #[error("duration must be positive")]
     NonPositiveDuration,
     #[error("index {index} is out of range for {len} items")]
@@ -406,7 +410,15 @@ impl Compiler {
         if range.is_empty() {
             return Err(CommandError::EmptyRange);
         }
-        let len = range.duration();
+        // Validate untrusted endpoints before any arithmetic on them.
+        if range.start < SeqTime::ZERO || range.end.flicks() > MAX_SEQUENCE_FLICKS {
+            return Err(CommandError::RangeOutOfBounds);
+        }
+        let grid = self.work.frame_rate.frame_flicks();
+        if !(range.start.is_multiple_of(grid) && range.end.is_multiple_of(grid)) {
+            return Err(CommandError::RangeMisaligned);
+        }
+        let len = range.checked_duration().ok_or(CommandError::Overflow)?;
         let neg_len = len.checked_neg().ok_or(CommandError::Overflow)?;
         let items: Vec<Clip> = self
             .work
