@@ -47,11 +47,11 @@ Sequence positions persist as `SeqTime(i64 flicks)`; 1 second = 705,600,000 flic
 
 Canonical frame-index and sample-index conversions live in the model API with exact round-trip property tests at every supported rate. A position in one lattice need not lie in the other: A/V sampling uses exact rational conversion and explicit boundary rules. **No floating-point time arithmetic.** Decimal seconds inputs are parsed as exact rationals, snapped to a frame, and report the snap. Sequence rate change is an explicit conform Command that reports re-quantized positions.
 
-Sources retain `SrcTime {ticks: i64, time_base: Rational32}` per stream; source selection never rounds to flicks. `src_in` uses the chosen video stream's native timebase and pins its source generation. Compare time with i128 rational cross-products. For A/V, origin is the first presented video PTS after edit lists/skip-samples; preserve audio's offset. Audio-only origin is its first presented sample. Normalize negative/preroll PTS against that origin.
+Sources retain `SrcTime {ticks: i64, time_base: Rational32}` per stream; source selection never rounds to flicks. At speed 1, media clips use `SourceMap {anchor: SrcTime, offset: ExactTime}`: the anchor preserves the chosen stream's native timebase identity, and `ExactTime {num: i128, den: i128}` is a reduced rational offset in seconds with a positive denominator (zero is `0/1`). At clip-local sequence time `t`, source seconds are `anchor.ticks * anchor.time_base + offset + t / 705600000`. Trims, splits and partial ripple deletes advance the offset exactly; moving or repacking a clip preserves the map. Available source endpoints remain explicit native PTS. Source generation pinning remains the later Registry/store contract. Comparisons use overflow-safe continued-fraction descent rather than overflowing cross-products; checked rational addition rejects intermediate or result overflow with a typed error. Frame selection requires caller-supplied ordered presentation timestamps and an explicit last packet end, with `pts_i <= mapped_time < pts_(i+1)` and no guessed VFR cadence. For A/V, origin is the first presented video PTS after edit lists/skip-samples; preserve audio's offset. Audio-only origin is its first presented sample. Normalize negative/preroll PTS against that origin.
 
 Every range is half-open `[in,out)`. Output frame k samples the sequence at its start `k * frame_duration`; map through the item's time map and select source i where `pts_i <= s < pts_(i+1)`. Last interval ends at last PTS + packet duration, else 1/average frame rate. Playback, export, remap and thumbnails use that containment rule. Native source PTS handles VFR and unusual timescales without frame-rate guesses.
 
-Agent/UI schemas distinguish `SeqTimeArg` and `SrcTimeArg` (`frames | tc | seconds`); frame indices refer to their respective domains. Return frames/timecode and audio-bearing sample positions. 29.97/59.94 default to drop-frame display; embedded source tmcd is display metadata, never identity. Source ticks and other potentially >2^53 fields serialize as strings, including in generated TS types; sequence flicks serialize as bounded numbers.
+Agent/UI schemas distinguish `SeqTimeArg` and `SrcTimeArg` (`frames | tc | seconds`); frame indices refer to their respective domains. Return frames/timecode and audio-bearing sample positions. 29.97/59.94 default to drop-frame display; embedded source tmcd is display metadata, never identity. Source ticks, both exact offset components and other potentially >2^53 fields serialize as canonical decimal strings, including in generated TS types; sequence flicks serialize as bounded numbers.
 
 ## OTIO-shaped editable model
 
@@ -94,3 +94,17 @@ Relink searches saved relative/absolute roots and candidate fingerprints. A user
 ## Versions and migrations
 
 Manifest format version and snapshot schema version are explicit. Pure `vN → vN+1` migrations have golden fixtures; create a consistent backup first, migrate transactionally, write a new checkpoint, archive older Ops from replay, reset undo/redo and tell the user. Refuse newer schemas, never silently downgrade. Agent input rejects unknown fields; persisted unknown fields pass only through deliberate migrations. Keep old node versions available so unchanged projects retain render behavior.
+
+## Pure-core snapshot prototype (SP-09 slice 2a)
+
+The current `aero-core` prototype writes schema 2 as compact JSON
+`{"schema_version":2,"project":...}`. Deterministic field order and ordered ID maps
+remain unchanged; BLAKE3 hashes use domain `aerodirector/editable-snapshot/v2\n`.
+The old slice-1 bare project JSON and unsupported version envelopes are rejected.
+There is no persisted project store yet, so no migration ships in this slice. A
+future persisted migration must explicitly turn `src_in` into an anchor with
+zero offset and meet the migration/backup gates above. Snapshot parsing checks
+shape/version; callers must validate project invariants against the Registry
+before using decoded editable state. Malformed maps and arithmetic overflow
+are typed validation/Command errors; rejected edits leave branch head, hash
+and both history stacks unchanged. This prototype implements speed 1 only.

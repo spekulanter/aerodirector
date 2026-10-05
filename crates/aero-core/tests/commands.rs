@@ -23,7 +23,7 @@ fn fr(n: i64) -> SeqTime {
 fn src(ticks: i64) -> ClipContent {
     ClipContent::Media {
         media: MediaId(1),
-        src_in: SrcTime::new(ticks, Rational32::new(1, 90_000)),
+        source: aero_core::source::SourceMap::new(SrcTime::new(ticks, Rational32::new(1, 90_000))),
     }
 }
 
@@ -60,7 +60,12 @@ fn range_of(b: &Branch, id: u64) -> (i64, i64) {
 
 fn src_of(b: &Branch, id: u64) -> i64 {
     match &b.project().find_clip(ClipId(id)).unwrap().1.content {
-        ClipContent::Media { src_in, .. } => src_in.ticks,
+        ClipContent::Media { source, .. } => {
+            let t = source.mapped_time(SeqTime::ZERO).unwrap();
+            let ticks = t.num * i128::from(source.anchor.time_base.den)
+                / (t.den * i128::from(source.anchor.time_base.num));
+            i64::try_from(ticks).unwrap()
+        }
         ClipContent::Title { .. } => panic!("title"),
     }
 }
@@ -158,7 +163,10 @@ fn source_past_media_end_is_rejected() {
     // Media 7 is 2 s long at 1/90000 starting at tick 9e11.
     let content = ClipContent::Media {
         media: MediaId(7),
-        src_in: SrcTime::new(900_000_000_000, Rational32::new(1, 90_000)),
+        source: aero_core::source::SourceMap::new(SrcTime::new(
+            900_000_000_000,
+            Rational32::new(1, 90_000),
+        )),
     };
     let mut cmd = Command::AddClip {
         track: V2,
@@ -179,88 +187,55 @@ fn source_past_media_end_is_rejected() {
 }
 
 #[test]
-fn unrepresentable_source_offset_is_typed_error() {
+fn fractional_source_offsets_preserve_phase() {
     let reg = registry();
-    let mut b = Branch::new(new_project(RATE), &reg).unwrap();
-    let content = ClipContent::Media {
-        media: MediaId(4), // 1/1000 time base
-        src_in: SrcTime::new(5, Rational32::new(1, 1_000)),
-    };
-    b.execute(
-        Command::AddClip {
-            track: V2,
-            clip_id: ClipId(1),
-            content,
-            start: fr(0),
-            duration: fr(60),
-        },
-        &reg,
-    )
-    .unwrap();
-    let err = b
-        .execute(
-            Command::TrimClip {
-                clip: ClipId(1),
-                edge: Edge::In,
-                delta: fr(1),
+    for rate in [FrameRate::Fps29_97, FrameRate::Fps59_94] {
+        let mut b = Branch::new(new_project(rate), &reg).unwrap();
+        b.execute(
+            Command::AddClip {
+                track: V2,
+                clip_id: ClipId(1),
+                content: ClipContent::Media {
+                    media: MediaId(4),
+                    source: aero_core::source::SourceMap::new(SrcTime::new(
+                        5,
+                        Rational32::new(1, 1000),
+                    )),
+                },
+                start: SeqTime::ZERO,
+                duration: rate.frame_to_seq(60).unwrap(),
             },
             &reg,
         )
-        .unwrap_err();
-    assert_eq!(
-        err,
-        CommandError::SourceTimeNotRepresentable { clip: ClipId(1) }
-    );
-    // 15 frames = 500.5 ms: not representable; 30 frames = 1001 ms: exact.
-    let err = b
-        .execute(
+        .unwrap();
+        b.execute(
+            Command::TrimClip {
+                clip: ClipId(1),
+                edge: Edge::In,
+                delta: rate.frame_to_seq(1).unwrap(),
+            },
+            &reg,
+        )
+        .unwrap();
+        b.execute(
             Command::SplitClip {
                 clip: ClipId(1),
-                at: fr(15),
+                at: rate.frame_to_seq(15).unwrap(),
                 new_clip_id: ClipId(2),
             },
             &reg,
         )
-        .unwrap_err();
-    assert_eq!(
-        err,
-        CommandError::SourceTimeNotRepresentable { clip: ClipId(1) }
-    );
-    b.execute(
-        Command::SplitClip {
-            clip: ClipId(1),
-            at: fr(30),
-            new_clip_id: ClipId(2),
-        },
-        &reg,
-    )
-    .unwrap();
-    assert_eq!(src_of(&b, 2), 5 + 1001);
-    let mut b2 = Branch::new(new_project(FrameRate::Fps25), &reg).unwrap();
-    let content = ClipContent::Media {
-        media: MediaId(4),
-        src_in: SrcTime::new(5, Rational32::new(1, 1_000)),
-    };
-    b2.execute(
-        Command::AddClip {
-            track: V2,
-            clip_id: ClipId(1),
-            content,
-            start: SeqTime::ZERO,
-            duration: SeqTime(FrameRate::Fps25.frame_flicks() * 10),
-        },
-        &reg,
-    )
-    .unwrap();
-    b2.execute(
-        Command::TrimClip {
-            clip: ClipId(1),
-            edge: Edge::In,
-            delta: SeqTime(FrameRate::Fps25.frame_flicks()),
-        },
-        &reg,
-    )
-    .unwrap(); // 40 ms is representable
+        .unwrap();
+        let ClipContent::Media { source, .. } = b.project().find_clip(ClipId(2)).unwrap().1.content
+        else {
+            panic!()
+        };
+        assert_eq!(source.anchor.ticks, 5);
+        assert_eq!(
+            source.offset,
+            aero_core::source::ExactTime::from_seq(rate.frame_to_seq(15).unwrap())
+        );
+    }
 }
 
 #[test]
@@ -328,7 +303,10 @@ fn track_kind_compatibility() {
     // Media 2 has no audio.
     let content = ClipContent::Media {
         media: MediaId(2),
-        src_in: SrcTime::new(100_100, Rational32::new(1, 30_000)),
+        source: aero_core::source::SourceMap::new(SrcTime::new(
+            100_100,
+            Rational32::new(1, 30_000),
+        )),
     };
     let err = b
         .execute(
@@ -359,7 +337,7 @@ fn audio_items_use_the_48k_sample_grid() {
     let mut b = Branch::new(new_project(RATE), &reg).unwrap();
     let content = ClipContent::Media {
         media: MediaId(5),
-        src_in: SrcTime::new(0, Rational32::new(1, 48_000)),
+        source: aero_core::source::SourceMap::new(SrcTime::new(0, Rational32::new(1, 48_000))),
     };
     // 1601 samples: not a frame multiple at 29.97, but sample-aligned.
     b.execute(
@@ -617,8 +595,8 @@ fn stale_draft_is_rejected_even_if_main_returns_to_same_state() {
 fn canonical_bytes_shape() {
     let (b, _) = setup();
     let json = String::from_utf8(canonical_bytes(b.project())).unwrap();
-    assert!(json.starts_with(r#"{"id":"prj_0000000000000007","frame_rate":"30000/1001","tracks":[{"id":"trk_0000000000000001","name":"V1","kind":"video","magnetic":true,"clips":{"clp_0000000000000001":"#));
-    assert!(json.contains(r#""src_in":{"ticks":"300300","time_base":{"num":1,"den":90000}}"#));
+    assert!(json.starts_with(r#"{"schema_version":2,"project":{"id":"prj_0000000000000007","frame_rate":"30000/1001","tracks":[{"id":"trk_0000000000000001","name":"V1","kind":"video","magnetic":true,"clips":{"clp_0000000000000001":"#));
+    assert!(json.contains(r#""source":{"anchor":{"ticks":"300300","time_base":{"num":1,"den":90000}},"offset":{"num":"0","den":"1"}}"#));
 }
 
 #[test]
@@ -790,7 +768,7 @@ fn malformed_media_is_rejected_with_typed_errors() {
         let m = reg.get(MediaId(id)).unwrap();
         let content = ClipContent::Media {
             media: m.id,
-            src_in: m.available_start,
+            source: aero_core::source::SourceMap::new(m.available_start),
         };
         let cmd = Command::AddClip {
             track: V2,

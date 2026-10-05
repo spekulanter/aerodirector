@@ -5,7 +5,7 @@
 //!   of flicks per frame/sample, so frame and sample indices convert exactly.
 //! * Source time is native rational PTS (`SrcTime`): integer ticks in the
 //!   stream's own `time_base`. It is never rounded to flicks; comparisons use
-//!   i128 cross-products.
+//!   overflow-safe rational comparisons.
 //! * Ranges are half-open `[start, end)`.
 //!
 //! No floating point is used anywhere (enforced by `clippy::float_arithmetic`).
@@ -90,7 +90,7 @@ impl SeqRange {
 
     /// `end - start` for ranges already known to be in bounds; saturates
     /// instead of overflowing on untrusted input.
-    pub fn duration(self) -> SeqTime {
+    pub fn saturating_duration(self) -> SeqTime {
         SeqTime(self.end.0.saturating_sub(self.start.0))
     }
 
