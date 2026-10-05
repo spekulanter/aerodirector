@@ -1,9 +1,10 @@
 # AeroDirector Rust workspace. ARCHITECTURE.md plans seven packages:
 # aero-core, aero-dji, aero-media, aero-engine, aero-platform, aero-mcp and
-# apps/desktop. Only the pure core exists so far; add members as they land.
+# apps/desktop. Core and the Windows desktop shell exist; add members as they land.
 [workspace]
 resolver = "3"
-members = ["crates/aero-core"]
+members = ["crates/aero-core", "apps/desktop"]
+default-members = ["crates/aero-core"]
 
 [workspace.package]
 edition = "2024"
