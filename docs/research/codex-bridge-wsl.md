@@ -231,7 +231,7 @@ Resume (cwd/sandbox parent options stay before the subcommand):
 {"id":1,"method":"initialize","params":{"clientInfo":{"name":"aerodirector","title":"AeroDirector","version":"0.1.0"},"capabilities":{"experimentalApi":false}}}
 {"method":"initialized","params":{}}
 {"id":2,"method":"account/read","params":{"refreshToken":false}}
-{"id":3,"method":"thread/start","params":{"cwd":"C:\\Users\\maros\\Videos\\Project","approvalPolicy":"on-request","sandbox":"read-only"}}
+{"id":3,"method":"thread/start","params":{"cwd":"C:\\Users\\<user>\\Videos\\Project","approvalPolicy":"on-request","sandbox":"read-only"}}
 {"id":4,"method":"turn/start","params":{"threadId":"<returned-thread-id>","input":[{"type":"text","text":"Find suitable orbit shots using AeroDirector tools."}]}}
 {"id":5,"method":"turn/interrupt","params":{"threadId":"<returned-thread-id>","turnId":"<active-turn-id>"}}
 ```
