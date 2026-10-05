@@ -12,7 +12,8 @@ One pinned plan/compiler/evaluator for preview/export. G9 uses originals at equa
 
 ## Alternatives
 
-Visual similarity only; two matching implementations as sole oracle.
+- **Visual similarity alone:** rejected because it cannot certify exact source boundaries or bounded color error.
+- **Two matching implementations as the sole oracle:** rejected because it can share the same timing or shader bug.
 
 ## Consequences
 
@@ -22,5 +23,5 @@ Proxy precision and lossy final decode are reported separately; normalized units
 
 SP-03/SP-07 parity/oracle gates; unsupported effects need passing cached sections or approved exclusion.
 
-Evidence: [Claude response, C07/C10/C23](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C07/C10/C23](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

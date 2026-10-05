@@ -12,7 +12,9 @@ Independent rational/f64 color/audio oracles; ≤4 MB provenance/hash synthetic 
 
 ## Alternatives
 
-Self-referential render oracle; DOM tests as native HWND proof; skipped hardware as pass.
+- **Self-referential render oracle:** rejected because it can reproduce the same bug as the renderer.
+- **DOM tests as native HWND proof:** rejected because the approach does not exercise Win32 focus, DPI or lifecycle behavior.
+- **Skipped hardware reported as passing:** rejected because the approach provides no evidence for the required route.
 
 ## Consequences
 
@@ -22,5 +24,5 @@ Trusted owner-triggered GPU runner, no fork PR execution/agent credentials; priv
 
 SP-01…SP-11 supply evidence; TESTING defines coverage and fixed gates.
 
-Evidence: [Claude response, C23](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C23](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

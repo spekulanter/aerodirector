@@ -12,15 +12,17 @@ NSIS per-user, WebView2 Evergreen bootstrap/minimum runtime plus offline variant
 
 ## Alternatives
 
-MVP MSI; dev-PATH reliance; unsigned public binaries.
+- **MVP MSI:** rejected because it adds installer scope before the per-user NSIS path is proven.
+- **Developer PATH reliance:** rejected because it fails on clean systems and permits unintended binary selection.
+- **Unsigned public binaries:** rejected because it fails the public-release signing gate.
 
 ## Consequences
 
-No WSL supervisor in MVP. Signed-manifest updater is Phase 3+, Labs off by default; migration/replacement rights respected.
+No WSL supervisor in MVP. Signed-manifest updater is Phase 3+, disabled by default; migration/replacement rights respected.
 
 ## Overturned-by-spike
 
 SP-01 clean/non-ASCII install/upgrade/uninstall; signing remains release gate.
 
-Evidence: [Claude response, C24](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C24](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

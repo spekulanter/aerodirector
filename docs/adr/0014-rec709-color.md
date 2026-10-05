@@ -12,7 +12,9 @@ SDR Rec.709 display-referred f16 with C-1…C-8: source adjustment, full-strengt
 
 ## Alternatives
 
-Scene-linear wide-gamut/HDR v1; technical LUT intensity; automatic display color claims.
+- **Scene-linear wide-gamut or HDR in v1:** rejected because it expands the color and display contract beyond bounded SDR delivery.
+- **Technical LUT intensity:** rejected because it breaks the full-strength input-profile transform.
+- **Automatic display color claims:** rejected because it cannot be made without validated display and ICC handling.
 
 ## Consequences
 
@@ -22,5 +24,5 @@ Own tetrahedral .cube/oracles; user-supplied DJI LUTs; non-sRGB SDR swapchain, n
 
 SP-07 independent f64/domain and real-LUT tests; changed math is a new node version.
 
-Evidence: [Claude response, C10](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C10](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

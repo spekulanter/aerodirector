@@ -12,7 +12,9 @@ Guarantee tested H.264 High/Main 8-bit SDR + AAC/MP4 via h264_mf with hardware o
 
 ## Alternatives
 
-Universal HEVC software promise; silent 10→8-bit downgrade; untested OpenH264/DNxHR as fallback.
+- **Universal software HEVC export:** rejected because it is not guaranteed by the audited LGPL default.
+- **Silent 10-bit to 8-bit downgrade:** rejected because it changes the requested format without user approval.
+- **Untested OpenH264 or DNxHR fallback:** rejected because it lacks quality, capability and distribution evidence.
 
 ## Consequences
 
@@ -22,5 +24,5 @@ SP-02 locks advertised size/rate/bitrate, GPU-less 1080p30/2160p30, SSIM ≥0.97
 
 SP-02 miss → evaluated route or Q1/scope owner decision; no waiver of software baseline.
 
-Evidence: [Claude response, C12](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C12](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

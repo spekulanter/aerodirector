@@ -12,7 +12,10 @@ Use ExecEnv, PathMapper and typed native launch helpers; Windows-native editor p
 
 ## Alternatives
 
-Hardcoded mount roots; silently switching CLI env; shell-string launch; WSL supervisor now.
+- **Hardcoded mount roots:** rejected because it fails with custom WSL automount configuration.
+- **Silently switching CLI environment:** rejected because it can select the wrong executable, authentication or project context.
+- **Shell-string launch:** rejected because it permits command injection.
+- **An MVP WSL supervisor:** rejected because it adds deferred headless process ownership before policy authorization.
 
 ## Consequences
 
@@ -22,5 +25,5 @@ No full headless provider/session/supervisor machinery before policy conditions.
 
 SP-01 native workflow / SP-10 logon SID / SP-11 path and transport cases; Mode-B cleanup later.
 
-Evidence: [Claude response, C21/C25](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C21/C25](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

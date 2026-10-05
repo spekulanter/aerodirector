@@ -12,7 +12,9 @@ Refuse network/redirected project volumes; persistent sync-folder warning with M
 
 ## Alternatives
 
-One-time warning; PID stale-lock inference; live WAL sync as backup.
+- **One-time sync warning:** rejected because it does not keep the unsupported live-sync risk visible.
+- **PID-based stale-lock inference:** rejected because it can mistake PID reuse for lock ownership.
+- **Live WAL sync as backup:** rejected because it cannot ensure a consistent database and shared-memory state.
 
 ## Consequences
 
@@ -22,5 +24,5 @@ Use online backups + manifest/assets, closed package. Cache outside sync by defa
 
 SP-09 lock/backup/durability; unsupported filesystem never labeled certified.
 
-Evidence: [Claude response, C05](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C05](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

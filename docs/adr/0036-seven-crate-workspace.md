@@ -8,11 +8,13 @@ Fourteen crates add unmeasured complexity before vertical slices.
 
 ## Decision
 
-Seven packages: aero-core, aero-dji, aero-media, aero-engine, aero-platform, aero-mcp, apps/desktop. Pure core/DJI have no IO/FFmpeg/Win32; desktop composes actor/store and binary targets.
+Seven packages: aero-core, aero-dji, aero-media, aero-engine, aero-platform, aero-mcp, apps/desktop. `aero-core` and `aero-dji` are pure, with no IO, FFmpeg or Win32 dependencies. `aero-dji` parses supplied metadata bytes; `aero-media` owns probing and FFmpeg adapters; `aero-platform` owns process launch. Desktop composes the actor, store and binary targets.
 
 ## Alternatives
 
-Original fourteen-crate split; cyclic crate dependencies; platform IO in core.
+- **The original fourteen-crate split:** rejected because it adds unmeasured dependency and compilation overhead before vertical slices.
+- **Cyclic crate dependencies:** rejected because the approach breaks composable ownership and test boundaries.
+- **Platform IO in core:** rejected because it prevents pure cross-platform model tests.
 
 ## Consequences
 
@@ -22,5 +24,5 @@ Dependency rules in ARCHITECTURE; binary placement is a layout interpretation, n
 
 Measured compile time may justify later split; no automatic architecture expansion.
 
-Evidence: [Claude response, C22](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C22](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

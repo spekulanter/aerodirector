@@ -36,19 +36,24 @@
 
 Each task type selects a tool allow-list, default budgets and a brief template. Rules:
 
-- **Who picks the type.** In Mode A the agent declares `task_type` in `draft_create`, or the user picks it in the assisted-launch dialog. Read-only work with no draft uses the **Footage Search** defaults.
-- **Who can raise budgets.** The server clamps every budget to the grant's ceiling. Only the user raises budgets.
+- **Who picks the type.** In Mode A the agent declares `task_type` in `task_start` ([MCP_DESIGN.md §2.3a](MCP_DESIGN.md)), or the user picks it in the assisted-launch dialog, in which case AeroDirector creates the task and puts its `task_id` in the brief. `task_start` without a type gets **Footage Search**. The agent cannot change a task's type; the user can.
+- **Who can raise budgets.** The server clamps every budget to the grant's ceiling ([MCP_DESIGN.md §8](MCP_DESIGN.md), default 240 calls, 64 images, 6 preview renders, 800 mutations, 30 min). Only the user raises budgets.
+- **How budgets count.** Calls count even when rejected for validation, staleness or policy; mutations count committed Commands only; images count only when returned. The full rules are in [MCP_DESIGN.md §8](MCP_DESIGN.md).
 - **Phase 3** adds a local classifier: keyword and UI-context rules first; an ambiguous request triggers one read-only model call to classify it.
 
-| Task type | Allowed tools | Default budget: calls / images / preview renders / wall | Notes |
-|---|---|---|---|
-| Footage Search | Read-only metadata, `timeline_get`; search tools from Phase 2 | 10 / **0** / 0 / 2 min | "Find the best orbit of the church" never triggers full-video reasoning (brief §54). Images only if the user asks. |
-| Edit | Read + draft mutations + `timeline_lint` + egress reads | 60 / 12 / 1 / 10 min | Default for `draft_create` |
-| Creative Direction (incl. Auto Edit refine) | Edit + preview loop | 120 / 32 / **3** / 15 min | |
-| Color Suggestion | Read + node/LUT Commands + `preview_get_frame` | 30 / 8 / 0 / 5 min | |
-| Project Analysis | Read + `analysis_run` (Phase 2) | 30 / 4 / 0 / 10 min | |
-| Troubleshooting | `diagnostics_get_report` only: redacted logs, render settings, capabilities | 20 / 0 / 0 / 5 min | Phase 3. No media and no unrelated files (brief §41) |
-| Effect Creation | Effect registry + constrained custom-WGSL tools | separate | Phase 5 |
+Default budgets, in the order calls, images, preview renders, mutations (Commands), wall time. Every value is finite.
+
+| Task type (`task_type`) | Allowed tools | Calls | Images | Previews | Mutations | Wall | Notes |
+|---|---|---|---|---|---|---|---|
+| Footage Search (`footage_search`) | Metadata reads, `timeline_get`, `task_get`; search tools from Phase 2 | 10 | **0** | 0 | 0 | 2 min | Default for `task_start`. "Find the best orbit of the church" never triggers full-video reasoning (brief §54). Images only if the user raises the budget. |
+| Edit (`edit`) | Reads, egress reads, draft tools, `timeline_lint`, `preview_render` | 60 | 12 | 1 | 200 | 10 min | |
+| Creative Direction (`creative_direction`, incl. Auto Edit refine) | Edit + the preview loop | 120 | 32 | **3** | 400 | 15 min | |
+| Color Suggestion (`color_suggestion`) | Reads, draft tools limited to node and LUT Commands, `preview_get_frame` | 30 | 8 | 0 | 60 | 5 min | |
+| Project Analysis (`project_analysis`) | Reads + `analysis_run` (Phase 2) | 30 | 4 | 0 | 0 | 10 min | Phase 2 |
+| Troubleshooting (`troubleshooting`) | `diagnostics_get_report` only: redacted logs, render settings, capabilities | 20 | 0 | 0 | 0 | 5 min | Phase 3. No media and no unrelated files (brief §41) |
+| Effect Creation | Effect registry + constrained custom-WGSL tools | set in Phase 5 | | | | | Phase 5 |
+
+A tool outside the task type's allow-list returns `TOOL_NOT_IN_TASK_TYPE`.
 
 The budget values in this table are planning defaults. **SP-11** measures real task traces, and the defaults are tuned before V2 exit.
 
@@ -56,11 +61,15 @@ The budget values in this table are planning defaults. **SP-11** measures real t
 
 ```
 User (terminal, or the AI Director panel → "Open in Claude Code/Codex" with a written request)
-  → agent: pairing_status / session_bind_project → project_get_overview
-  → reads: media_list, media_get, timeline_get, effect_list_types   (no egress)
-  → optional egress reads: media_get_contact_sheet, media_get_frames (consent + budget)
-  → draft_create{task_type} → timeline_apply × N (typed Commands, request_id, expected_rev)
-  → timeline_lint → preview_render (budgeted) → inspect contact sheet → revise
+  → agent: pairing_status, then session_bind_project if needed
+  → project_get_overview                                  (metadata; ledger)
+  → task_start{task_type:"edit"} → task_id                (or the task_id from the launch brief)
+  → reads with task_id: media_list, media_get, timeline_get, effect_list_types, render_list_presets
+                                                          (metadata; counted, ledger)
+  → optional pixel reads with task_id: media_get_contact_sheet, media_get_frames
+                                                          (consent once per task + image budget; may return job_id)
+  → draft_create{task_id} → timeline_apply × N (typed Commands, request_id, expected_rev)
+  → timeline_lint → preview_render (budgeted; lint gate) → inspect contact sheet → revise
   → draft_submit
   → AeroDirector: review card (diff + A/B + overlay) → human Accept | Discard | Regenerate | Review only
 ```
@@ -71,6 +80,8 @@ User (terminal, or the AI Director panel → "Open in Claude Code/Codex" with a 
 - Activity rows (§5);
 - the draft review card when the agent submits.
 
+**Reconnects.** A reconnecting agent passes the same `task_id`; `task_get` shows what is left. Budgets and consent come back with the task.
+
 **Stop** marks the task cancelled at the editor boundary *first*, so later mutations fail with `TASK_CANCELLED` even while the external CLI keeps running. In Mode A AeroDirector does not own the agent's process, so Stop cannot kill it; the panel says so.
 
 ## 4. Drafts and acceptance (Ruling 2)
@@ -78,7 +89,7 @@ User (terminal, or the AI Director panel → "Open in Claude Code/Codex" with a 
 - **Drafts are branches.** A draft = `{id, base_rev (on main), owner (grant, task), status: open|submitted|accepted|discarded, title}`. Each draft transaction stores the Command (intent and original arguments), its compiled Ops, and its footprint (C02 D-2).
 - **Strict accept (MVP exit criterion).** Accept is a **UI-only** command. It is allowed **only if** `main.editable_head == draft.base_rev`, checked inside the actor transaction that commits it. The accepted Ops are exactly those compiled against `base_rev`, so their inverses are correct by construction. Main gains **one** grouped revision and **one undo step** ("AI: tighten second half — 14 changes"). Derived state (proxies, analysis, jobs) never advances `editable_head`.
 - **Stale draft** (main moved since `base_rev`). Accept is disabled, and the card says why ("You made 3 edits since Claude started"). Two options:
-  - **Regenerate.** AeroDirector writes a regeneration brief (the original request + the draft's diff summary + what changed on main) and hands it to the agent. In Mode A the brief is copied to the clipboard and, if requested, sent through assisted launch into a new session. In Phase 3 it is sent in-app.
+  - **Regenerate.** AeroDirector writes a regeneration brief (the original request + the draft's diff summary + what changed on main) and hands it to the agent, which builds a new draft on current main. In Mode A the brief is copied to the clipboard and, if requested, sent through assisted launch into a new session. In Phase 3 it is sent in-app.
   - **Review only.** The draft stays read-only for A/B viewing and comparison.
 - **V2 stretch: conservative rebase-into-new-draft** (C02 D-3). It re-executes the draft's Commands against current main into a new draft and **excludes** every Command whose footprint intersects the human changes (transitively). Exclusions are listed with the colliding human edit, and the user reviews *current main → new draft*. Partial accept (D-4) uses the same mechanism. This is the **first item cut** if V2 slips, and it is never required for MVP acceptance. It also ships only if the SP-09 footprint-completeness property test passes.
 - **No replay, no merge, no "accept the rest".** Replay of precompiled Ops onto a moved main is withdrawn (C02).
@@ -109,9 +120,9 @@ The loop is: inspect → edit → `preview_render` → inspect the contact sheet
 
 **Enforced limits (server-side, per task; [MCP_DESIGN.md §8](MCP_DESIGN.md)):**
 
-- **Preview renders:** at most N per task (Creative Direction = 3, Edit = 1), at ≤720p, with a contact sheet of one frame per cut.
-- **Lint gate:** a second preview needs a clean `timeline_lint` result, or an explicit acknowledgement that is recorded in the activity log.
-- **Image, mutation and wall-time caps:** the task type's budgets.
+- **Preview renders:** at most N per task (Creative Direction = 3, Edit = 1), at ≤720p, with a contact sheet of one frame per cut. The preview mp4 stays on the PC; only the contact sheet goes to the agent.
+- **Lint gate:** the server lints the target revision before every preview after the first. Any remaining `error` issue fails the call with `LINT_UNRESOLVED`, unless the agent passes `acknowledge_lint:true`; the acknowledged issues are recorded in the activity log. Warnings never block.
+- **Image, mutation and wall-time caps:** the task type's budgets (§2).
 - **Exhaustion:** `BUDGET_EXHAUSTED` with the hint "submit the draft and ask the user". The UI offers **+1 iteration**, and nothing loops without the user's involvement.
 - **Persistence:** budgets survive reconnects and new connections that resume the same task, so a reconnecting agent cannot reset them.
 
@@ -123,7 +134,8 @@ The contract follows brief §51. Its shape is fixed now so that Mode A status, l
 trait AgentProvider {
     fn id(&self) -> ProviderId;     // claude_code | codex | anthropic_api | openai_api | local
     async fn check_availability(&self, env: &ExecEnv) -> Availability;
-    //   tracked separately: installed, version, authenticated(method), mcp_configured, mcp_reachable, tool_roundtrip_ok
+    //   tracked separately: installed, version, auth_class (subscription | api | cloud | unknown),
+    //   mcp_configured, mcp_reachable (shim connected on this grant), client_tool_call_seen (a tools/call sent by the client)
     fn capabilities(&self) -> ProviderCaps;            // streaming, resume, images_in_tools, interrupt, structured_out
     async fn run_task(&self, task: TaskSpec, sink: EventSink) -> Result<TaskOutcome>;  // Phase 3+
     async fn cancel(&self, task: TaskId) -> Result<()>;
@@ -149,17 +161,20 @@ enum AgentEvent { Started{session}, Text{delta}, ToolCall{tool,args_digest}, Too
 - `run_task` adapters arrive in Phase 3.
 - No `aero-agents` crate exists until Phase 3 justifies one (7-crate rule, C22).
 
-**Sessions (brief §52):**
+**Sessions and continuation (brief §52):**
 
-- A session is stored as `{project, provider, env, executable+version, provider_session_id}` and resumed **by exact id**, never by `--continue`/`--last`.
-- AeroDirector is the source of truth. Every task brief tells the agent to re-read state through tools.
-- "New conversation" is one click away.
+- **AeroDirector is the source of truth.** Continuity lives in AeroDirector's task, draft and activity records, not in a CLI conversation. Every brief tells the agent to re-read state through tools.
+- **MVP (Mode A and assisted launch): no automatic session capture.** AeroDirector does not own the CLI process, so it does not record or resume CLI session ids. Continuing work is a **human-controlled** step from the task card:
+  - **Same client.** The user (or the user's existing CLI session) keeps using the same `task_id`. The task and its draft are already owned by that grant, so nothing moves.
+  - **Another client or a new launch.** The user clicks *Continue in…* and picks a connected client. AeroDirector, acting as the user, creates a new task under **that client's grant** and a new draft owned by `(that grant, new task)` that holds a copy of the old draft's changes on the same `base_rev`. The old draft is marked *superseded*. The hand-off brief names the new `task_id` and `draft_id`, and assisted launch can open the client with it. The new agent can therefore edit and submit the draft it was handed, and nothing else.
+  - **New conversation** is one click away and always starts a fresh task.
+- **Phase 3 (AeroDirector-owned provider processes):** automatic session capture. A session is stored as `{project, provider, env, executable+version, provider_session_id}` and resumed **by exact id**, never by `--continue` or `--last`.
 
 ## 8. Failover (brief §53)
 
 - **The invariant.** Committed revisions and drafts live in AeroDirector, so a provider failure never loses edits.
 - **MVP (Mode A).** AeroDirector does not see the CLI's limit errors. When a task goes idle with an open draft, the task card offers:
-  - **Continue in Codex / Claude Code:** generates a hand-off brief (request + draft diff summary + activity summary, never a transcript dump) and offers assisted launch of the other CLI;
+  - **Continue in Codex or Claude Code:** performs the human-controlled hand-off in §7 (a new task and a correctly owned copy of the draft under the target client's grant), generates the hand-off brief (request + draft diff summary + activity summary + the new `task_id` and `draft_id`, never a transcript dump), and offers assisted launch of the other CLI;
   - **Continue manually:** opens the draft in Review-only mode or discards it.
 - **Phase 3 (in-app providers).**
   - `LimitReached` / `AuthRequired` / `Error` map to a banner: *Claude unavailable — limit reached · [Retry] [Switch to Codex] [Continue manually]*.
@@ -214,11 +229,10 @@ enum AgentEvent { Started{session}, Text{delta}, ToolCall{tool,args_digest}, Too
 
 ## 11. Privacy (brief §22)
 
-- **Local by default.** Originals, proxies, renders and the project DB stay on the PC. No AeroDirector tool ever sends a file.
-- **What can leave,** only through the connected client and only when needed:
-  - minimized metadata (GPS about 1 km, no serials or home point, filenames only);
-  - timeline JSON;
-  - contact sheets and frames under consent (**Ask once per task** by default, or Always/Never) and budget.
-- **How it is shown:** the top-bar indicator and the Activity ledger ([UI_UX.md §8](UI_UX.md)).
+- **Local by default.** Original media, proxies, preview renders, final exports and the project DB stay on the PC. No AeroDirector tool returns any of these files.
+- **What can leave,** only as tool results to the connected client, which may forward them to its provider ([MCP_DESIGN.md §7](MCP_DESIGN.md)):
+  - **metadata**, under the metadata policy: GPS rounded to about 1 km, no serials or home point, filenames without directories, plus timeline JSON, diffs and lint results. Every metadata result is recorded in the ledger;
+  - **preview pixels**: size-capped JPEG contact sheets and frames, under consent (**Ask once per task** by default, stored with the task and not reset by a reconnect; or Always or Never) and the image budget. Each transfer is recorded in the ledger with thumbnails.
+- **How it is shown:** the top-bar indicator, which shows metadata and pixels separately, and the Activity ledger ([UI_UX.md §8](UI_UX.md)).
 - **The boundary is stated honestly:** the external CLI's own file and network tools are outside AeroDirector's control (C20).
 - **Phase 3 API-key providers** reuse the same egress gates and ledger, because their tool loop calls the same registry.

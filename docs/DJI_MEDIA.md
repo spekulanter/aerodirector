@@ -26,8 +26,11 @@ The full per-model table, with links to spec pages, is in R-DJI §A.1 (VERIFIED 
 
 ## 2. Extractor plugin architecture
 
-- **Crate.** All extractors live in `aero-dji`: pure Rust, no FFmpeg, no I/O beyond the bounded reader it is handed, fuzzed. It compiles and tests on Linux (WSL lane).
-- **Where it runs.** All untrusted bytes are parsed **in the persistent frame worker** (`aerod-frameworker`, Low IL) as part of the probe batch. The parent receives typed claims over IPC.
+- **Crates.** The work is split along the architecture's dependency rules ([ARCHITECTURE.md](ARCHITECTURE.md)):
+  - **`aero-dji`** holds the pure parts: the `MetadataExtractor` trait, `Claim` types, the resolver, and the pure parsers (filename, udta atoms, SRT, djmd, LRF sibling matching). No FFmpeg, no Win32, no I/O beyond the bounded reader it is handed. Fuzzed; compiles and tests on Linux (WSL lane).
+  - **`aero-media`** holds the adapters that need FFmpeg or a probe: the `ffprobe` extractor (libav probe), LRF validation against the original's probe, and the parser for the optional `exiftool` output. It implements the `aero-dji` trait.
+  - **`aero-platform`** launches every process: the frame worker and, when enabled, `exiftool`. It uses argument arrays, Job Objects and Low IL. No extractor starts a process itself.
+- **Where it runs.** All untrusted bytes are parsed **in the persistent frame worker** (`aerod-frameworker`, Low IL, launched by `aero-platform`) as part of the probe batch. The worker links `aero-dji` and `aero-media`. The parent receives typed claims over IPC.
 
   > This applies C16 I-1 ("no untrusted parsing in the app process") to metadata as well as decode. The proposal ran extractors in-process.
 
@@ -51,15 +54,15 @@ struct Claim { field: Field, value: Value,
 
 **Shipped extractors:**
 
-| Extractor | Reads | Notes |
-|---|---|---|
-| `ffprobe` (libav probe in the worker) | Container, streams, VUI tags, rotation, SAR, edit lists, `tmcd` | Forced format per probed type; no manifest demuxers (C16 I-4) |
-| `dji.filename` | `DJI_YYYYMMDDhhmmss_NNNN_D` and legacy `DJI_NNNN` | Weak evidence (Guess/High) |
-| `dji.udta` | Make/model atoms | Layout UNVERIFIED → SP-08 |
-| `dji.srt` | Tolerant tokenizer for families 1, 2, 2b, 2c, 3, 3b (R-DJI §A.4) | HTML stripped. `[k: v]` groups with multiple pairs, `NAME(a,b,c)`, `NAME:valueM`. Per-family unit rules (e.g. `fnum: 280` → f/2.8, sanity rule >30 ⇒ ×100). |
-| `dji.djmd` | Protobuf timed-metadata track (`djmd`, handler `DJI meta`/`CAM meta`) | `prost` with `.proto` schemas vendored from telemetry-parser (MIT/Apache, git-pinned). Mini/Air/Mavic field paths are **ported from ExifTool's tag tables as facts, never as code**. Model is taken from the first field `1-1-1` (protocol name, e.g. `dvtm_Mini4_Pro.proto`). |
-| `dji.lrf` | Sibling `.LRF` | Matcher + validator (§5) |
-| `exiftool` | `-ee` djmd/dbgi | **Optional, off by default.** A separate process at version ≥13.59, using a user-pointed install (not bundled in the MVP; the bundling decision belongs to the licence audit). It fills gaps for models our djmd reader doesn't know yet. |
+| Extractor | Crate | Reads | Notes |
+|---|---|---|---|
+| `ffprobe` (libav probe in the worker) | `aero-media` | Container, streams, VUI tags, rotation, SAR, edit lists, `tmcd` | Forced format per probed type; no manifest demuxers (C16 I-4) |
+| `dji.filename` | `aero-dji` | `DJI_YYYYMMDDhhmmss_NNNN_D` and legacy `DJI_NNNN` | Weak evidence (Guess or High) |
+| `dji.udta` | `aero-dji` | Make and model atoms | Layout UNVERIFIED → SP-08 |
+| `dji.srt` | `aero-dji` | Tolerant tokenizer for families 1, 2, 2b, 2c, 3, 3b (R-DJI §A.4) | HTML stripped. `[k: v]` groups with multiple pairs, `NAME(a,b,c)`, `NAME:valueM`. Per-family unit rules (e.g. `fnum: 280` → f/2.8, sanity rule >30 ⇒ ×100). |
+| `dji.djmd` | `aero-dji` | Protobuf timed-metadata track (`djmd`, handler `DJI meta`/`CAM meta`) | `prost` with `.proto` schemas vendored from telemetry-parser (MIT/Apache, git-pinned). Mini/Air/Mavic field paths are **ported from ExifTool's tag tables as facts, never as code**. Model is taken from the first field `1-1-1` (protocol name, e.g. `dvtm_Mini4_Pro.proto`). |
+| `dji.lrf` | `aero-dji` (matcher), `aero-media` (validator) | Sibling `.LRF` | The pure matcher pairs files; the validator compares probes (§5) |
+| `exiftool` | `aero-media` (output parser), `aero-platform` (process) | `-ee` djmd/dbgi | **Optional, off by default.** A separate process at version ≥13.59, using a user-pointed install (not bundled in the MVP; the bundling decision belongs to the licence audit). It fills gaps for models our djmd reader doesn't know yet. |
 
 **Safety:**
 
@@ -71,15 +74,21 @@ struct Claim { field: Field, value: Value,
 ## 3. Telemetry normalization
 
 ```
-TelemetryTrack {
+RecordedTelemetry {                       // Registry domain
   source: Srt | Djmd | Merged, extractor@version,
   time: per-sample SrcTime (native rational, relative to the media's source origin — C01 §3),
   channels: { lat, lon, abs_alt_m, rel_alt_m, speed_h_mps, speed_v_mps, heading_deg,
               gimbal_pitch_deg, gimbal_yaw_deg, gimbal_roll_deg, drone_pitch_deg, drone_yaw_deg, drone_roll_deg,
               iso, shutter_s, fnum, ev, ct_k, tint, color_md, focal_mm, home_lat, home_lon },
-  derived: set<Channel>          // channels computed rather than recorded
+                                          // only channels the file actually recorded
+}
+DerivedTelemetry {                        // Derived domain
+  from: RecordedTelemetry key, deriver@version,
+  channels: { speed_h_mps?, speed_v_mps?, heading_deg?, dist_home_m?, … }   // computed, never recorded
 }
 ```
+
+The two names are deliberate: **recorded** telemetry is what the drone wrote, and it is registered with the media; **derived** telemetry is computed by us and is a cache.
 
 **Normalization rules:**
 
@@ -89,19 +98,19 @@ TelemetryTrack {
 
 **Derived channels:**
 
-- Speed, heading and distance-from-home are **derived** from GPS deltas (1 s smoothing; home = first fix unless a HOME field exists) when not recorded.
-- Derived channels are flagged so the UI and agents never present them as recorded.
+- Speed, heading and distance-from-home are **derived** from GPS deltas (1 s smoothing; home = first fix unless a HOME field exists) when the file did not record them.
+- Derived channels live only in `DerivedTelemetry`, so the UI and agents can never present them as recorded. Every value shown or returned says *recorded* or *derived*.
 
-**Storage:**
+**Storage** (state domains as in [PROJECT_FORMAT.md](PROJECT_FORMAT.md)):
 
-- A zstd columnar blob (f64/f32, with a version header) in the **Derived** domain, keyed by `(source_generation, extractor@version)` (C04). Telemetry is never part of the undoable edit history.
-- L0 stores **presence + summary** (duration covered, max altitude, distance, GPS bbox) at import.
-- Full decode is a background per-job worker task.
+- **Registry domain:** the L0 **presence + summary** (duration covered, max altitude, distance, GPS bbox) written at import, and the full `RecordedTelemetry` as a zstd columnar blob (f64/f32, with a version header), keyed by `(source_generation, extractor@version)`. Like the other DJI claims, it is project-global and audited, and never part of the undoable edit history.
+- **Derived domain:** `DerivedTelemetry`, keyed by `(recorded key, deriver@version)`. It can be deleted and recomputed at any time.
+- Full decode of recorded telemetry is a background per-job worker task.
 
 **Exposure:**
 
 - The telemetry UI (graphs under the viewer) and `media_get_telemetry` arrive in Phase 2. Burned-in overlays and the flight map arrive in Phase 6.
-- Toward agents, location is minimized by default: 2 decimals, and no home point or serial numbers ([MCP_DESIGN.md §7](MCP_DESIGN.md)).
+- Toward agents, telemetry is metadata egress: location is minimized by default (2 decimals, no home point or serial numbers) and every result is recorded in the ledger ([MCP_DESIGN.md §7](MCP_DESIGN.md)).
 - **Optional:** absence of telemetry never blocks anything (brief §35).
 
 ## 4. Color-profile detection cascade

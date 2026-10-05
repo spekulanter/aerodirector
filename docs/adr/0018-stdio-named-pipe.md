@@ -12,7 +12,9 @@ MCP stdio shim → authenticated per-instance named pipe; logon-SID DACL, first-
 
 ## Alternatives
 
-Unauthenticated pipe; default fixed HTTP port; focus-routed instance.
+- **Unauthenticated named pipe:** rejected because it permits local impersonation and squatting.
+- **Default fixed HTTP port:** rejected because it adds network exposure and assumes Windows/WSL reachability.
+- **Focus-routed instance:** rejected because it can silently retarget a project during agent work.
 
 ## Consequences
 
@@ -22,5 +24,5 @@ One shim/session per connection, generated catalog. Stdio stdout protocol only. 
 
 SP-10 pipe squatter/logon SID; SP-11 Windows/WSL/protocol matrix; needed mirrored HTTP alternative must pass.
 
-Evidence: [Claude response, C17/C19/C21](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C17/C19/C21](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

@@ -12,7 +12,9 @@ Use typed argv/custom AVIO and explicit format selection. Allow file protocol on
 
 ## Alternatives
 
-Automatic unrestricted demuxer selection; agent-created filtergraphs/argv; path-prefix escaping as sole protection.
+- **Unrestricted automatic demuxer selection:** rejected because it can follow manifests or protocols into unapproved files.
+- **Agent-created filtergraphs or argv:** rejected because the approach allows unvalidated execution fragments.
+- **Path-prefix escaping as sole protection:** rejected because it cannot stop file aliases, races or additional demuxer opens.
 
 ## Consequences
 

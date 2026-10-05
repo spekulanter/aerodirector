@@ -8,11 +8,12 @@ One decoder per media cannot serve distant timeline instances independently.
 
 ## Decision
 
-Per-active-stream contexts pooled by media/tier/device, seek serialized, forward-GOP affinity; v1 live set cap seven. Admit memory including DPB/queues/staging/textures; generation-fenced resources.
+Per-active-stream contexts pooled by media/tier/device, seek serialized, forward-GOP affinity; v1 live set cap seven. Admit memory including DPB, queues, staging and textures within the governing SP-03 ceilings: process-tree RAM ≤1.5 GiB and VRAM ≤2 GiB. Resources are generation-fenced.
 
 ## Alternatives
 
-One FrameSource/context per source; unlimited prefetch/decoded frames.
+- **One decoder context per source:** rejected because it cannot serve distant clip instances independently.
+- **Unlimited prefetch and decoded frames:** rejected because it can exceed the fixed RAM and VRAM gates.
 
 ## Consequences
 
@@ -22,5 +23,5 @@ Two tracks/transitions + two prefetch + paused original; exceed cap via cached s
 
 SP-05 distant-time/mixed-rate/churn/budget/worker tests.
 
-Evidence: [Claude response, C14](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C14](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

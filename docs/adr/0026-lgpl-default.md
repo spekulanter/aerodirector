@@ -12,7 +12,9 @@ License-neutral docs. Default audited LGPL-compatible shared FFmpeg; no linked G
 
 ## Alternatives
 
-Implicit proprietary/OSS product decision; runtime GPL checkbox; installed GPL probe build as release artifact.
+- **Implicit proprietary or open-source product licensing:** rejected because it preempts owner Q1.
+- **A runtime GPL checkbox:** rejected because it cannot substitute for a separately audited distribution profile.
+- **The installed GPL probe build as a release artifact:** rejected because it does not meet the default audited LGPL profile.
 
 ## Consequences
 
@@ -22,5 +24,5 @@ Maintain per-artifact sources/config/notices/replacement record; patent/codec di
 
 Owner Q1; SP-02 artifact/DNxHR/OpenH264 audit; license changes require decision update.
 
-Evidence: [Claude response, C12/C24 + Ruling 5](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C12/C24 + Ruling 5](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

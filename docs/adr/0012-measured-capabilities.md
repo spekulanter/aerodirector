@@ -12,7 +12,8 @@ Real bounded encode→mux→probe→decode per codec/depth/dimension/route, incl
 
 ## Alternatives
 
-Encoder-name checks; one 720p smoke test certifying all resolutions.
+- **Encoder-name checks:** rejected because it proves enumeration rather than successful encode, mux and decode.
+- **One 720p smoke test for all resolutions:** rejected because it does not validate advertised dimensions, rates or bit depths.
 
 ## Consequences
 
@@ -22,5 +23,5 @@ Cache by FFmpeg hash/adapter LUID/driver/configuration and invalidate/re-test ch
 
 SP-02 1080p/4K and GPU-less tests; AMD/Intel-only claims require their hardware evidence.
 
-Evidence: [Claude response, C12/C24](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C12/C24](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

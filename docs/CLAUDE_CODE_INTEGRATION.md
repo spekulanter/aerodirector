@@ -22,7 +22,9 @@ The Windows install and the WSL install of Claude Code are **independent**: sepa
 1. **Detect** the installs (§3) and let the user pick one if there are several.
 2. **Connect** mints a **grant** (label "Claude Code · ⟨env⟩") and builds the registration command.
 3. **[Copy setup command]** copies the command. The user pastes it into the matching terminal: PowerShell/Windows Terminal for Windows, or the WSL shell for WSL.
-4. **[Test]** waits for the shim's first authenticated connection on that grant, then runs `project_get_overview` server-side and shows ✓ *tool round-trip* (or the precise failing step).
+4. **[Test]** checks two things, and shows them as two separate results with the precise failing step:
+   - **Reachable.** The shim has opened an authenticated connection on this grant. `claude mcp get` and `claude mcp list` health-check the server by spawning the shim, so this usually turns green right after paste detection (§4). It proves the shim, pipe and grant work. It does **not** prove that Claude Code can call tools.
+   - **Client tool round-trip.** AeroDirector has received a `tools/call` that **Claude Code itself sent** on this grant and returned a successful result. AeroDirector cannot trigger this without running Claude Code headlessly, which it does not do. The card therefore asks the user to type one line in their Claude Code session, for example *"Call the aerodirector pairing_status tool"* (copied to the clipboard), and turns green when that call arrives. Calls the server makes to itself never count.
 
 **Commands** (`--scope user` because AeroDirector is a global tool, R-AI §1.3). They are generated from the **actual** install path and never hardcoded:
 
@@ -40,7 +42,7 @@ claude mcp add --scope user aerodirector -- "/mnt/c/Users/<user>/AppData/Local/P
 
 - **Where the token ends up.** The grant token is stored in Claude Code's user config (`~/.claude.json` or the Windows equivalent), which other same-user processes can read. This is accepted by the threat model ([MCP_DESIGN.md §2.5](MCP_DESIGN.md)), and the setup screen says so. *[Revoke access]* invalidates the grant immediately.
 - **WSL requirements.** WSL needs interop enabled (the default). Setup checks `WSLInterop` and explains how to fix it if disabled. Loopback HTTP is **not** offered as the WSL default: it fails under NAT networking (VERIFIED, R-AI §3.4). It becomes an option only when mirrored networking is detected *and* the user opts in.
-- **Renders need confirmation.** `render_final` sets `_meta["anthropic/requiresUserInteraction"]=true`, so Claude Code asks for approval on every call. AeroDirector also asks in its own UI, which is authoritative. (Under `--permission-mode dontAsk` such a tool is denied. That mode is irrelevant to interactive Mode A.)
+- **Renders need confirmation.** `render_final` sets `_meta["anthropic/requiresUserInteraction"]=true`, so Claude Code asks for approval on every call. AeroDirector also asks in its own UI, which is authoritative. The only exception to the in-app confirmation is per-project trusted mode ([MCP_DESIGN.md §5.6](MCP_DESIGN.md)): off by default, shown with a visible badge, limited to `render_final` into the project's `exports/` folder, never overwriting a file and never skipping draft acceptance. (Under `--permission-mode dontAsk` such a tool is denied. That mode is irrelevant to interactive Mode A.)
 - **Re-registering.** If the user moves the install or rotates a grant, the card shows *MCP configured: stale* and a fresh command.
 
 ## 3. Detection (no credential reads)
@@ -53,15 +55,24 @@ All probes are **bounded subprocesses** launched with argument arrays, never a s
 | Version | `<abs>\claude.exe --version` → `2.1.286 (Claude Code)` | `wsl.exe -d <distro> --exec <abs> --version` |
 | Signed in | `claude auth status --json` | same via `wsl.exe … --exec <abs> auth status --json` |
 | MCP configured | `claude mcp get aerodirector`: exit code, plus whether the command contains our shim path and a grant prefix. The output contains the grant token, so it is parsed in memory and never logged. | same |
-| MCP reachable / tool round-trip | Server-side: an authenticated connection on this grant + a successful `project_get_overview` | same |
+| MCP reachable | Server-side: the shim opened an authenticated connection on this grant (often triggered by the `mcp get` health check) | same |
+| Client tool round-trip | Server-side: a `tools/call` sent by Claude Code on this grant completed successfully (§2, step 4). Shown separately from *reachable*. | same |
 
 **`claude auth status --json` handling:**
 
 - **Exit codes:** 0 = authenticated, 1 = not authenticated (R-CX, VERIFIED). Any other result is shown as *Unknown (probe failed)*, never as "signed out".
 - **Allow-listed fields only:** parse `loggedIn`, `authMethod` and `subscriptionType`, and drop the rest immediately.
 - **Never logged, persisted, displayed or sent to an agent:** `email`, `orgId`, `orgName`, and any other field (R-AI R12). A seeded-value test asserts their absence from every log and diagnostics output (SP-10).
-- **API-key warning.** `authMethod` other than `claude.ai` produces a warning: *"Claude Code is using an API key, not your subscription."*
-- **Environment-variable warning.** If `ANTHROPIC_API_KEY` is present in the environment we can observe, the card warns that Claude Code will bill the API instead of the subscription (auth precedence, R-AI §1.1). We check only for the variable's **presence** and never read or log its value.
+- **Auth classification.** The allow-listed fields map to one of four classes. The exact `authMethod` strings are recorded in SP-11 (§8, item 2), and any value not in that recorded table maps to *unknown*:
+
+| Class | Meaning | Card text |
+|---|---|---|
+| **Subscription** | claude.ai login (Pro, Max, Team, Enterprise) | *Signed in (subscription)* |
+| **API** | Claude Console login or an API key or token | Warning: *"Claude Code is using API billing, not your subscription."* |
+| **Cloud** | Amazon Bedrock, Google Cloud, Microsoft Foundry, or a Claude apps gateway | *Signed in (cloud provider)*, neutral; billing is the organization's |
+| **Unknown** | Field missing, new value, or probe failed | *Unknown*; never shown as "signed out" |
+
+- **Environment variables are a possible override, not a verdict.** Claude Code picks credentials by precedence: cloud-provider variables (`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`) first, then `ANTHROPIC_AUTH_TOKEN`, then `ANTHROPIC_API_KEY`, then `apiKeyHelper`, and the subscription login last (official [Authentication](https://code.claude.com/docs/en/authentication) page, re-checked 2026-10-05). In interactive mode Claude Code asks once whether to use a present `ANTHROPIC_API_KEY` and remembers the answer, so the variable's presence does not prove which credential is in use. When we can observe one of these variables, the card shows *"An API key or cloud setting in this environment may override your subscription. Check `/status` in Claude Code."* We check only for **presence** and never read or log values. The environment we observe can also differ from the terminal the user runs `claude` in, which is another reason this stays a hint.
 
 **Never:**
 
@@ -90,8 +101,9 @@ These rules are enforced by a runtime file-access audit in SP-10. A CI grep for 
 **Launch:**
 
 - **App-owned workdir:** `%LOCALAPPDATA%\AeroDirector\agent-workdirs\<task>\` (WSL: its `/mnt/c/...` mapping). It is **never** a footage folder or the project folder.
+- **Before launch,** AeroDirector, acting as the user, creates the task under the grant of the selected card with the task type picked in the dialog. For a *Continue in…* hand-off it also creates the correctly owned copy of the draft ([AI_DIRECTOR.md §7](AI_DIRECTOR.md)).
 - **Workdir contents:**
-  - `CLAUDE.md` + `AGENTS.md` containing the project brief: project name and `project_id`, "start with `project_get_overview`; bind with `session_bind_project` if asked; all edits go into a draft; the user accepts", and the selected task type;
+  - `CLAUDE.md` + `AGENTS.md` containing the project brief: project name and `project_id`, the `task_id` (and `draft_id` for a hand-off), "start with `project_get_overview`; bind with `session_bind_project` if asked; pass this `task_id` on every call; all edits go into a draft; the user accepts", and the task type;
   - `AERODIRECTOR_TASK.md` containing the user's request typed in the AI Director panel.
 - **What the workdir must not contain:**
   - **No `.mcp.json` is written.** The user-scope registration is already in place, so a project-scope file would only add a second copy of the grant token and an extra approval prompt.
@@ -100,7 +112,8 @@ These rules are enforced by a runtime file-access audit in SP-10. A CI grep for 
   - Windows: `wt.exe -d <workdir> -- <abs claude.exe>`; without Windows Terminal: `conhost.exe`-hosted `<abs claude.exe>` with the cwd set to the workdir.
   - WSL: `wt.exe -- wsl.exe -d <distro> --cd <linux-workdir> --exec <abs claude>`.
 - **After launch:** the user says "do the task in AERODIRECTOR_TASK.md" (the panel shows this hint and copies it to the clipboard), or types anything else. AeroDirector does not inject keystrokes.
-- **Attribution:** activity is attributed through the grant and the task the agent creates. The env label from the shim's hello is shown but is **unverified**.
+- **Attribution:** activity is attributed through the grant and the task named in the brief.
+- **No session capture in the MVP.** AeroDirector does not record or resume Claude Code session ids; continuation is the human-controlled hand-off in [AI_DIRECTOR.md §7](AI_DIRECTOR.md). Automatic session capture belongs to Phase 3. The env label from the shim's hello is shown but is **unverified**.
 
 **Why an app-owned cwd.** Claude Code runs project-local hooks (`.claude/settings.json`) and `.mcp.json` servers from its cwd. An app-owned, content-controlled directory prevents **project-local** hooks only. User-level settings remain the user's own business (C21 wording). Interactive sessions show Claude Code's workspace-trust dialog for the new folder the first time; that is expected.
 
@@ -146,7 +159,7 @@ These traps concern only a future Mode B or any headless use. They are recorded 
   - use an app-owned, empty-except-brief cwd;
   - pass `--strict-mcp-config` and `--tools ""` (or `--restricted`);
   - never run inside a footage or project folder.
-- **`ANTHROPIC_API_KEY` in the environment** silently switches billing to the API (auth precedence). A spawned process would have to drop it from the environment unless the user explicitly chose API mode.
+- **`ANTHROPIC_API_KEY` in the environment** is always used by `-p` when present, which silently switches billing to the API (interactive sessions ask once instead). A spawned process would have to drop it from the environment unless the user explicitly chose API mode.
 
 ## 8. Re-verify at implementation time
 
@@ -155,8 +168,8 @@ Run as part of **SP-11** and again at each release (CLI versions move fast; R-AI
 | # | Item | Why |
 |---|---|---|
 | 1 | `claude --help`, `claude mcp add --help`: `--scope user`, the `--` separator, argument passthrough for `--grant` | Syntax drift |
-| 2 | `claude auth status --json`: field names, exit codes for logged-out / API-key / expired | Detection correctness (§3) |
-| 3 | `claude mcp get/list`: output shape and exit codes; whether it spawns the shim (it health-checks) | Status card and paste detection |
+| 2 | `claude auth status --json`: field names, exit codes, and the `authMethod` and `subscriptionType` values for subscription, Console, API key, cloud provider (Bedrock, Google Cloud, Foundry), gateway, logged-out and expired. Record them as the classification table. | Auth classification (§3) |
+| 3 | `claude mcp get` and `claude mcp list`: output shape and exit codes; confirm that the health check spawns the shim, so it proves reachability only | Status card, paste detection, reachable vs client round-trip |
 | 4 | MCP protocol negotiation over **stdio** in the v2 client runtime (2026-07-28 vs 2025-11-25; `MCP_SDK_GENERATION`, `MCP_PROTOCOL_NEGOTIATION`) | Both revisions must work (MVP #14) |
 | 5 | Image content in tool results and the `MAX_MCP_OUTPUT_TOKENS` default (25 k); the 50 k-char file-spill rule | Contact-sheet sizing |
 | 6 | `_meta["anthropic/requiresUserInteraction"]` still honoured | `render_final` double confirmation |

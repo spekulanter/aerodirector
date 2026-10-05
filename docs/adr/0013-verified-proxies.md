@@ -12,7 +12,9 @@ Browse vs timeline roles; generated 720p default codec chosen in SP-07. Full rat
 
 ## Alternatives
 
-LRF always timeline-ready; assumed frame-index equivalence; fixed codec without measurement.
+- **Always treating LRF as timeline-ready:** rejected because it assumes unverified timing and color equivalence.
+- **Frame-index equivalence without rational mapping:** rejected because it misses timebase and preconform differences.
+- **A fixed proxy codec without measurement:** rejected because it can miss seek, decode-cost or precision gates.
 
 ## Consequences
 
@@ -22,5 +24,5 @@ Ungraded proxy manifests pin timing/color/conform/chroma state; unknown LRF rema
 
 SP-07 codec/mapping/precision gates; pick measured cheaper proxy with declared approximation if necessary.
 
-Evidence: [Claude response, C11](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C11](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

@@ -8,11 +8,12 @@ Prompt injection and valid agent grants must not authorize irreversible user act
 
 ## Decision
 
-Human-only accept/main undo/settings/trusted-mode controls; final agent export requires confirmation. Agent mutations remain owned drafts with server-enforced budgets and cancelled-task rejection.
+Human-only draft acceptance, main undo, settings and trusted-mode controls. Final agent export requires in-app confirmation by default. Brief §45 retains an optional per-project trusted mode, off by default and shown with a visible badge: it skips confirmation only for `render_final` writing a new file into that project's `exports/` folder. It never permits overwriting an existing file, never skips draft acceptance and never authorizes another destructive or irreversible operation. Agent mutations remain owned drafts with server-enforced budgets and cancelled-task rejection.
 
 ## Alternatives
 
-Agent actor claims; blanket trusted bypass; direct agent main edits.
+- **Caller-supplied actor claims:** rejected because the approach allows an agent to impersonate a human or system actor.
+- **Direct agent main edits:** rejected because the approach bypasses draft review and strict acceptance.
 
 ## Consequences
 
@@ -20,7 +21,7 @@ Defense at registry and CommandBus. Later out-of-root import requires human appr
 
 ## Overturned-by-spike
 
-SP-10 forged actor/ownership/cancel; SP-11 review/export confirmation.
+SP-10 forged actor, ownership and cancellation tests; SP-11 draft review and default export confirmation, plus trusted-mode scope, badge, collision and out-of-root rejection tests.
 
-Evidence: [Claude response, C17/C19](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C17/C19](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

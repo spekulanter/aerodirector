@@ -12,7 +12,8 @@ Locator → sampled BLAKE3 → full BLAKE3 identity; provisional cache namespace
 
 ## Alternatives
 
-Sample digest as content address; silent weak-match relink/export.
+- **Sampled digest as content address:** rejected because it cannot detect changes outside sampled windows.
+- **Silent weak-match relink or export:** rejected because it can bind the edit to different media without strong verification or human override.
 
 ## Consequences
 
@@ -22,5 +23,5 @@ Hash after proxy on volume budget; weak manual relink Verifying then confirm/off
 
 SP-07 sampled-identical/full-different fixtures and hash cost; warm cache benefit unverified.
 
-Evidence: [Claude response, C06](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C06](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

@@ -12,7 +12,8 @@ All edits are typed Commands compiled to invertible Ops through a single-writer 
 
 ## Alternatives
 
-Independent UI/MCP edit logic; agent raw Ops or FFmpeg arguments.
+- **Independent UI and MCP edit logic:** rejected because it duplicates validation and can diverge on undo semantics.
+- **Agent-supplied raw Ops or FFmpeg arguments:** rejected because it bypasses typed Command validation and exposes low-level execution.
 
 ## Consequences
 
@@ -22,5 +23,5 @@ Persist Command intent and footprints alongside Ops/inverses; authorize at the b
 
 SP-09 must establish atomicity and inverse correctness; no alternate mutation path.
 
-Evidence: [Claude response, C02–C05](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C02–C05](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

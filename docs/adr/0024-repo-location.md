@@ -12,7 +12,9 @@ Ruling 4 moves development repo to C:\dev\aerodirector before SP-01/first code, 
 
 ## Alternatives
 
-Build in synchronized planning root; separate-clone wording as governing rule; Linux release build.
+- **Build in the synchronized planning root:** rejected because it exposes build outputs and live SQLite/WAL to synchronization.
+- **A separate clone as the governing requirement:** rejected because it is superseded by the owner-directed move to the unsynced checkout.
+- **Linux release builds:** rejected because it cannot certify Windows-native platform and packaging behavior.
 
 ## Consequences
 
@@ -22,5 +24,5 @@ Separate target/node_modules per OS; typed win.ps1 bridge; no move performed by 
 
 Owner veto only; SP-01 verifies documented unsynced Windows build path.
 
-Evidence: [Claude response, C25 + Ruling 4](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C25 + Ruling 4](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

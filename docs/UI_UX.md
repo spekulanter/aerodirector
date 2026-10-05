@@ -21,7 +21,7 @@
 
 ## 2. Design tokens
 
-Tokens live in one file (`ui/src/theme/tokens.css` + a TS mirror). Components use semantic tokens only, never raw hex values. **v1 is dark-only.**
+Tokens live in one file (`apps/desktop/ui/src/theme/tokens.css` + a TS mirror). Components use semantic tokens only, never raw hex values. **v1 is dark-only.**
 
 ### 2.1 Color
 
@@ -86,11 +86,11 @@ AI amber, warning orange and egress violet are kept deliberately separate, so th
 - background-tasks chip;
 - Export.
 
-Persistent badges sit beside the project name: *Sync folder*, *Trusted mode*, *Dev build*.
+Persistent badges sit beside the project name: *Sync folder*, *Trusted mode* (only while the project's trusted mode is on; §7), *Dev build*.
 
 **Panels:**
 
-- **Left panel** tabs: Media, Project, Music, Effects, Transitions, Titles, Telemetry (Phase 2).
+- **Left panel** tabs: Media, Project, Music, Effects, Transitions, Titles, Telemetry (Phase 2). The Media tab sorts by name, capture date, duration or rating (V1) and has the brief §43 filters.
 - **Right inspector:** Clip, Color, Audio, Effects, **AI** (the AI Director panel).
 - **Bottom:** the timeline. Panels resize; the minimum preview width is 480 px.
 
@@ -116,7 +116,8 @@ Persistent badges sit beside the project name: *Sync folder*, *Trusted mode*, *D
 | **Export dialog** | Preset list (YouTube 4K, YouTube 1080p, Social 9:16, High Quality Archive, Custom). Shows the resolved **validated route** ("HEVC Main10 · NVENC · validated 2 days ago"). Estimated size (bitrate × duration, or a range for CQ). Range, destination (folder picker → `UserChosenExportDir`), [Export]. Progress moves to the tasks drawer. Unavailable codec → the E-3 choice (§9). Clips with an approximate-color flag never show "matches preview". | V0 → V1 |
 | **Settings → General / Storage & Cache** | Cache location (refused inside sync folders unless overridden), cache size, *Clear cache* (only our indexed artifacts; never globs), backups | V1 |
 | **Settings → Video Engine** | Capability table: route (decode/encode × codec × bit depth × adapter), status (validated / failed / unknown; *unknown ≠ failed*), last validated, [Re-test]. Default proxy mode Off/540p/720p/1080p. Adapter binding on hybrid laptops. FFmpeg build id and licence profile. | V1 |
-| **Settings → AI Providers** | One card per provider × environment. Detail in §4.1. | V1 (status/connect), V2 (launch) |
+| **Settings → AI Providers** | One card per provider × environment. Detail in §4.1. Per-grant budget ceilings (§4.1). | V1 (status, connect, ceilings), V2 (launch) |
+| **Project settings → AI** | **Trusted mode** toggle, off by default (§7). Turning it on needs a confirmation that explains exactly what it skips. | V2 |
 | **Settings → Privacy** | Frames: Ask (once per task) / Always / Never per grant. Precise-location toggle per project (off). Debug argument logging (off; 24 h retention). Diagnostics export with a preview. | V1 |
 | **Settings → Shortcuts** | Read-only list in the MVP; rebinding later | V1 |
 | **Background Tasks** (drawer + chip) | Rows such as `Proxy DJI_0033 72% · 4.1× · ETA 1:10 [Pause][×]` and `Waveform music.wav ✓`. States: queued, running, paused, done, failed (with *View details*), cancelled (never shown as a failure). Agent-initiated jobs carry the grant label. | V0 |
@@ -126,17 +127,35 @@ Persistent badges sit beside the project name: *Sync folder*, *Trusted mode*, *D
 ### 4.1 AI Providers card
 
 ```
-Claude Code · Windows      2.1.286 ✓ installed · ✓ signed in (subscription) · ✓ MCP configured · ✓ reachable · ✓ tool round-trip
+Claude Code · Windows      2.1.286 ✓ installed · ✓ signed in (subscription) · ✓ MCP configured · ✓ reachable · ✓ client tool round-trip
 [Copy setup command] [Test] [Open in Claude Code] [Revoke access]
 ```
 
 - One card per provider × environment, e.g. Claude Code · Windows, Claude Code · WSL Ubuntu, Codex · Windows, Codex · WSL Ubuntu.
-- Each status item is tracked **separately**: installed / version, signed in (method only), MCP configured, reachable, tool round-trip OK.
+- Each status item is tracked **separately**: installed and version; signed in, shown as an auth class (subscription, API, cloud or unknown) and never with account details; MCP configured; **reachable** (the shim connected on this grant); and **client tool round-trip** (the CLI itself sent a tool call that succeeded). *Reachable* can be green while the round-trip is still pending; the card then shows the one line to type into the CLI ([CLAUDE_CODE_INTEGRATION.md §2](CLAUDE_CODE_INTEGRATION.md)).
 - Buttons: [Copy setup command], [Test], [Open in …], [Revoke access].
 - **Several installs** (e.g. two Codex binaries) are all listed, and the user chooses one.
-- The card shows a warning when the CLI reports API-key auth or `ANTHROPIC_API_KEY` is present.
-- Grants are listed with label, last used and [Revoke].
+- The card shows a warning when the CLI reports API billing, and a softer *may override* hint when an API-key or cloud-provider variable is present in the environment AeroDirector can observe.
+- Grants are listed with label, last used, the per-task budget ceiling ([Edit]) and [Revoke].
 - Detail: [CLAUDE_CODE_INTEGRATION.md](CLAUDE_CODE_INTEGRATION.md).
+
+### 4.2 Inspector controls for the MVP effect nodes (V1)
+
+Each item has a linear chain of nodes. The inspector shows one collapsible group per node, in chain order, with *[Reset]* and *[Bypass]* per group. Animatable parameters have a keyframe toggle; the curve editor is Phase 5.
+
+| Inspector tab | Node | Controls |
+|---|---|---|
+| Clip | `aero.transform@1` | Position X and Y, scale (uniform, with an unlink toggle), rotation; all animatable |
+| Clip | `aero.crop@1` | Left, right, top, bottom; animatable, which is how a keyframed crop for reframing is built |
+| Clip | `aero.opacity@1` | Opacity (0–100 %), fade in and fade out durations |
+| Clip | Speed | Constant speed 0.25–4×, conform choice for high-fps sources |
+| Color | `aero.color.source_adjust@1`, `aero.input_transform@1`, `aero.color.basic@1`, `aero.color.lut@1` | Exposure (log, approximate); technical transform with *Bypass* only; the brief §13 sliders; creative LUT with intensity ([DJI_MEDIA.md §6](DJI_MEDIA.md)) |
+| Effects | `aero.blur@1` | Radius |
+| Effects | `aero.sharpen@1` | Amount, radius |
+| Effects | `aero.vignette@1` | Amount, size, softness |
+| Audio | Audio item | Gain, fade in and fade out, mute, normalize |
+
+The node ids follow the `effect_list_types` registry, which is the source of truth for ranges and defaults. Reverse, freeze frame, speed ramps and ducking are Phase 2; the other brief §14 effects are Phase 5 ([PRODUCT_SPEC.md §5](PRODUCT_SPEC.md)).
 
 ## 5. Timeline behaviours
 
@@ -214,17 +233,22 @@ All shortcuts live in one keymap file, and conflicts are checked by a unit test.
 **Other review behaviour:**
 
 - **Drafts list:** open, submitted, accepted and discarded drafts per task. Accepted drafts keep their log for audit.
-- **Render confirmation:** an agent's `render_final` raises a modal (through the preview handshake) showing the revision, preset, destination and estimated size, with *[Render] [Decline]*. **Trusted mode** (per project, off by default, persistent amber-outlined badge) skips this modal only for renders into `exports/`.
+- **Render confirmation:** an agent's `render_final` raises a modal (through the preview handshake) showing the revision, preset, destination and estimated size, with *[Render] [Decline]*.
+- **Trusted mode** is the only exception to that modal. It is set per project, off by default, and shown by a persistent amber-outlined badge while it is on. It skips the confirmation **only** for `render_final` into the project's `exports/` folder. It never overwrites an existing file (every export is create-new with a numbered suffix), and it never skips draft acceptance: accepting a draft stays a human action in the review card.
 
 ## 8. Data-leaves-computer indicator
 
+Every tool result reaches the connected client, so the chip shows **two counts, metadata and pixels**, for the current task ([MCP_DESIGN.md §7.1](MCP_DESIGN.md)).
+
 - **Top-bar chip**, `--ad-egress` violet, with an upward-arrow glyph:
   - *No AI client connected:* hidden.
-  - *Client bound, nothing sent:* "AI connected · metadata only" in neutral text, with a violet outline.
-  - *Frames sent this task:* "↑ 7 frames · 2.1 MB" with a violet fill.
-  - Clicking the chip opens the **egress ledger**: a thumbnail strip of what was sent, tool, grant, task, bytes and time.
-- **Consent prompt** (first image request under *Ask*), using the C20 text: *"Allow sending frames/metadata **to the connected AI client** (which may upload them to its provider)?"* Buttons: *[Allow for this task] [Always for this client] [Deny]*. While the prompt is open, the call waits up to the client timeout and then returns `PRIVACY_BLOCKED` with a hint.
-- **Activity rows** that sent pixels carry the same violet ↑ marker.
+  - *Client bound, no results sent yet:* "AI connected" in neutral text, with a violet outline.
+  - *Metadata only:* "↑ metadata · 14 reads · 38 KB" in neutral text, with a violet outline.
+  - *Pixels sent this task:* "↑ 7 frames · 2.1 MB · metadata 14 reads" with a violet fill. Pixels always take the filled style, so they cannot be mistaken for metadata.
+  - Clicking the chip opens the **egress ledger**, one row per result: kind (metadata or pixels), tool, grant, task, media, bytes and time, with a thumbnail strip for pixel rows.
+- **Consent prompt** (first pixel request in a task under *Ask*): *"Allow sending frames **to the connected AI client** (which may upload them to its provider)?"* Buttons: *[Allow for this task] [Always for this client] [Deny]*. The answer is stored with the task, so a reconnect does not ask again; a new task does. While the prompt is open, the call waits up to the client timeout and then returns `PRIVACY_BLOCKED` with a hint.
+- **Metadata** needs no per-task prompt. The project-approval prompt says that the client receives minimized metadata, which reaches its provider.
+- **Activity rows** that sent pixels carry the filled violet ↑ marker; metadata rows carry an outlined one.
 - **Settings and setup** state the boundary: *"AeroDirector controls what its own tools send. Your AI CLI's own file and web tools are governed by that CLI."*
 
 ## 9. Error UX
@@ -242,7 +266,7 @@ Every failure is a typed `UserError {title, message, actions[], technical_detail
 | Project in a sync folder | Persistent badge *"In OneDrive — may corrupt while open"*; *[Move project…] [Export sync-safe package]* |
 | Decoder worker crashed | Toast: *"Decoder restarted"*; recovery ≤1 s |
 | Normalization pending | Item badge; the export dialog says *"Waiting for loudness measurement"* |
-| Agent call outside policy | Activity row with the reason (`BUDGET_EXHAUSTED`, `PRIVACY_BLOCKED`, `TASK_CANCELLED`); nothing is modal unless the user's input is needed |
+| Agent call outside policy | Activity row with the reason (`BUDGET_EXHAUSTED`, `PRIVACY_BLOCKED`, `TASK_CANCELLED`, `LINT_UNRESOLVED`, `TOOL_NOT_IN_TASK_TYPE`); the task card offers **+1 iteration** on exhaustion; nothing is modal unless the user's input is needed |
 | Second instance | *"This project is open in another AeroDirector window. [Switch to it]"* |
 
 Logs are written so a human or a Troubleshooting task (Phase 3) can use them: diagnostics come from an allow-listed schema, with paths, GPS and secrets removed (C20).

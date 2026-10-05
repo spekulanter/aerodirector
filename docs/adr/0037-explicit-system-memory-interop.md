@@ -12,7 +12,8 @@ No v1 zero-copy claim; downloaded/uploaded system-memory originals and encoder i
 
 ## Alternatives
 
-Assumed zero-copy; hidden cross-adapter transfer.
+- **Assumed zero-copy:** rejected because it does not prove cross-API device and format compatibility.
+- **Hidden cross-adapter transfer:** rejected because it conceals copy cost and invalidates route-specific performance claims.
 
 ## Consequences
 
@@ -22,5 +23,5 @@ Cross-adapter paths labeled, backend/driver included in plan hash. Shared-memory
 
 G7 later, not SP-03 v1 pass requirement; SP-02/SP-03 measure current route.
 
-Evidence: [Claude response, C08](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C08](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

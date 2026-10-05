@@ -12,7 +12,9 @@ Low-IL worker no-write-up plus parent OutputCapability: handle-relative create-n
 
 ## Alternatives
 
-String-only canonicalization/fs guard; unrestricted child file writes; CI grep as enforcement.
+- **String-only canonicalization or filesystem guards:** rejected because it cannot stop hardlink and reparse races.
+- **Unrestricted child file writes:** rejected because it exposes sources and unowned outputs to compromised decoders.
+- **CI text searches as enforcement:** rejected because it cannot enforce runtime file identity and handle ownership.
 
 ## Consequences
 
@@ -22,5 +24,5 @@ Inherited input/output handles for native workers; FFmpeg path jobs use low stag
 
 SP-10 hardlink/junction/source-write/finalization tests. Medium-IL GPU fallback has disclosed weaker boundary.
 
-Evidence: [Claude response, C18](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C18](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

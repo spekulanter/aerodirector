@@ -12,7 +12,9 @@ Persist integer flicks at whitelisted rational rates, frame/sample-aligned and â
 
 ## Alternatives
 
-Persist sequence frame/sample indices; rounded source flicks; nearest-frame remap.
+- **Persist sequence frame and sample indices separately:** rejected because it requires coordinating two storage domains instead of one exact flick lattice.
+- **Rounded source flicks:** rejected because it loses native rational PTS precision.
+- **Nearest-frame remapping:** rejected because it violates half-open source containment at boundaries.
 
 ## Consequences
 
@@ -22,5 +24,5 @@ Large source ticks serialize as strings. Sequence conform is explicit. Ruling 3 
 
 SP-09 exactness properties / SP-07 source fixtures; any failure requires corrected model, not relaxed selection.
 
-Evidence: [Claude response, C01](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md). Implementation details: [architecture](../ARCHITECTURE.md), [engine](../VIDEO_ENGINE.md), [project format](../PROJECT_FORMAT.md), [security](../SECURITY.md), [roadmap](../ROADMAP.md).
+Evidence: [Claude response, C01](../proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), [Polly rulings](../proposal/POLLY_SYNTHESIS.md).
 

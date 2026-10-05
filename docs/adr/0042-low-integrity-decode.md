@@ -12,7 +12,9 @@ Decode only verified app-generated proxies in-process. All user-supplied media p
 
 ## Alternatives
 
-In-process originals until a crash is observed; Job Object alone as sandbox; spawning a fresh process for each still.
+- **In-process originals until a crash is observed:** rejected because it exposes the host to untrusted parsing before containment.
+- **Job Object alone as a sandbox:** rejected because it bounds process lifetime and resources without a source-write boundary.
+- **Fresh process for every still:** rejected because it adds interactive startup cost instead of a bounded persistent frame worker.
 
 ## Consequences
 
