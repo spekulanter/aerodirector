@@ -1,0 +1,455 @@
+//! Typed Commands and their compilation to invertible Ops (ADR 0002).
+//!
+//! `compile` is pure: (Command, Project, MediaRegistry) → OpGroup. It emits
+//! Ops against a working copy, then validates every timeline invariant on the
+//! result, so a Command either yields a valid next state or a typed error.
+//!
+//! Magnetic-track (V1) semantics: items stay packed from 0, so inserting
+//! pushes later items right, removing pulls them left, and trims ripple.
+//! Free tracks (V2, T1, A1–A3) place items freely but forbid overlaps.
+
+use serde::{Deserialize, Serialize};
+
+use crate::ids::{ClipId, TrackId};
+use crate::model::{Clip, ClipContent, MediaRegistry, Project, ValidationError, validate};
+use crate::op::{Op, OpGroup};
+use crate::time::{SeqRange, SeqTime};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Edge {
+    In,
+    Out,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    /// Place a new item. On a magnetic track `start` must be an item boundary
+    /// (or the track end) and later items shift right by `duration`.
+    AddClip {
+        track: TrackId,
+        clip_id: ClipId,
+        content: ClipContent,
+        start: SeqTime,
+        duration: SeqTime,
+    },
+    /// Remove an item. On a magnetic track later items close the gap.
+    RemoveClip { clip: ClipId },
+    /// Move an item to `start` on `track` (same or another compatible track).
+    /// A magnetic source closes the gap; a magnetic destination inserts at a
+    /// boundary of the track as it is after removal.
+    MoveClip {
+        clip: ClipId,
+        track: TrackId,
+        start: SeqTime,
+    },
+    /// Move one edge by `delta` (positive = later). Source in follows the in
+    /// edge exactly. On a magnetic track the item keeps its start and later
+    /// items ripple.
+    TrimClip {
+        clip: ClipId,
+        edge: Edge,
+        delta: SeqTime,
+    },
+    /// Split at `at` (strictly inside); the right part gets `new_clip_id`.
+    SplitClip {
+        clip: ClipId,
+        at: SeqTime,
+        new_clip_id: ClipId,
+    },
+    /// Remove `range` from a magnetic track and close the gap. Items crossing
+    /// one range edge are trimmed; a range strictly inside one item is
+    /// rejected (split first).
+    RippleDelete { track: TrackId, range: SeqRange },
+    /// Move an item to position `to_index` in a magnetic track's order.
+    Reorder { clip: ClipId, to_index: usize },
+}
+
+impl Command {
+    /// Short stable name for logs and receipts.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::AddClip { .. } => "add_clip",
+            Command::RemoveClip { .. } => "remove_clip",
+            Command::MoveClip { .. } => "move_clip",
+            Command::TrimClip { .. } => "trim_clip",
+            Command::SplitClip { .. } => "split_clip",
+            Command::RippleDelete { .. } => "ripple_delete",
+            Command::Reorder { .. } => "reorder",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum CommandError {
+    #[error("unknown track {0}")]
+    UnknownTrack(TrackId),
+    #[error("unknown clip {0}")]
+    UnknownClip(ClipId),
+    #[error("clip id {0} is already in use")]
+    ClipIdInUse(ClipId),
+    #[error("track {0} is not magnetic")]
+    NotMagneticTrack(TrackId),
+    #[error("{at} is not an item boundary on magnetic track {track}")]
+    NotOnBoundary { track: TrackId, at: SeqTime },
+    #[error("split point {at} is not strictly inside {clip}")]
+    SplitOutsideClip { clip: ClipId, at: SeqTime },
+    #[error("ripple-delete range lies strictly inside {clip}; split it first")]
+    RangeInsideClip { clip: ClipId },
+    #[error("range is empty")]
+    EmptyRange,
+    #[error("duration must be positive")]
+    NonPositiveDuration,
+    #[error("index {index} is out of range for {len} items")]
+    IndexOutOfRange { index: usize, len: usize },
+    #[error("source offset is not an integral number of ticks in {clip}'s time base")]
+    SourceTimeNotRepresentable { clip: ClipId },
+    #[error("time arithmetic overflow")]
+    Overflow,
+    #[error("command changes nothing")]
+    NoChange,
+    #[error(transparent)]
+    Invalid(#[from] ValidationError),
+}
+
+/// Compile `cmd` against `project` into Ops whose application yields a valid
+/// state. `project` must itself be valid.
+pub fn compile(
+    cmd: &Command,
+    project: &Project,
+    media: &MediaRegistry,
+) -> Result<OpGroup, CommandError> {
+    let mut c = Compiler {
+        work: project.clone(),
+        ops: Vec::new(),
+    };
+    c.command(cmd)?;
+    if c.ops.is_empty() {
+        return Err(CommandError::NoChange);
+    }
+    validate(&c.work, media)?;
+    if c.work == *project {
+        return Err(CommandError::NoChange);
+    }
+    Ok(OpGroup { ops: c.ops })
+}
+
+struct Compiler {
+    work: Project,
+    ops: Vec<Op>,
+}
+
+fn add(a: SeqTime, b: SeqTime) -> Result<SeqTime, CommandError> {
+    a.checked_add(b).ok_or(CommandError::Overflow)
+}
+
+fn sub(a: SeqTime, b: SeqTime) -> Result<SeqTime, CommandError> {
+    a.checked_sub(b).ok_or(CommandError::Overflow)
+}
+
+/// Advance a clip's source in by `delta` (exactly) for an in-edge change.
+fn shift_source(
+    content: &ClipContent,
+    id: ClipId,
+    delta: SeqTime,
+) -> Result<ClipContent, CommandError> {
+    Ok(match content {
+        ClipContent::Media { media, src_in } => ClipContent::Media {
+            media: *media,
+            src_in: src_in
+                .checked_add_seq(delta)
+                .ok_or(CommandError::SourceTimeNotRepresentable { clip: id })?,
+        },
+        ClipContent::Title { .. } => content.clone(),
+    })
+}
+
+impl Compiler {
+    fn emit(&mut self, op: Op) {
+        op.apply(&mut self.work)
+            .expect("compiler emits ops against its own working copy");
+        self.ops.push(op);
+    }
+
+    fn update(&mut self, track: TrackId, before: &Clip, after: Clip) {
+        if *before != after {
+            self.emit(Op::UpdateClip {
+                track,
+                before: before.clone(),
+                after,
+            });
+        }
+    }
+
+    fn locate(&self, clip: ClipId) -> Result<(TrackId, bool, Clip), CommandError> {
+        let (track, c) = self
+            .work
+            .find_clip(clip)
+            .ok_or(CommandError::UnknownClip(clip))?;
+        Ok((track.id, track.magnetic, c.clone()))
+    }
+
+    fn track_info(&self, track: TrackId) -> Result<bool, CommandError> {
+        self.work
+            .track(track)
+            .map(|t| t.magnetic)
+            .ok_or(CommandError::UnknownTrack(track))
+    }
+
+    /// Shift every item on `track` starting at or after `from` by `delta`,
+    /// excluding `except`.
+    fn shift_from(
+        &mut self,
+        track: TrackId,
+        from: SeqTime,
+        delta: SeqTime,
+        except: Option<ClipId>,
+    ) -> Result<(), CommandError> {
+        if delta == SeqTime::ZERO {
+            return Ok(());
+        }
+        let affected: Vec<Clip> = self
+            .work
+            .track(track)
+            .ok_or(CommandError::UnknownTrack(track))?
+            .clips
+            .values()
+            .filter(|c| c.seq.start >= from && Some(c.id) != except)
+            .cloned()
+            .collect();
+        for before in affected {
+            let mut after = before.clone();
+            after.seq = before
+                .seq
+                .checked_shift(delta)
+                .ok_or(CommandError::Overflow)?;
+            self.update(track, &before, after);
+        }
+        Ok(())
+    }
+
+    /// Item starts plus the end, i.e. every legal magnetic insert point.
+    fn boundaries(&self, track: TrackId) -> Vec<SeqTime> {
+        let t = self.work.track(track).expect("track checked by caller");
+        let mut b: Vec<SeqTime> = t.clips.values().map(|c| c.seq.start).collect();
+        b.push(t.end());
+        b
+    }
+
+    fn command(&mut self, cmd: &Command) -> Result<(), CommandError> {
+        match cmd {
+            Command::AddClip {
+                track,
+                clip_id,
+                content,
+                start,
+                duration,
+            } => {
+                if self.work.contains_clip(*clip_id) {
+                    return Err(CommandError::ClipIdInUse(*clip_id));
+                }
+                if *duration <= SeqTime::ZERO {
+                    return Err(CommandError::NonPositiveDuration);
+                }
+                let clip = Clip {
+                    id: *clip_id,
+                    seq: SeqRange::from_start_duration(*start, *duration)
+                        .ok_or(CommandError::Overflow)?,
+                    content: content.clone(),
+                };
+                self.insert(*track, clip)
+            }
+            Command::RemoveClip { clip } => {
+                let (track, _, c) = self.locate(*clip)?;
+                self.remove(track, &c)
+            }
+            Command::MoveClip { clip, track, start } => {
+                let (from, from_magnetic, c) = self.locate(*clip)?;
+                let to_magnetic = self.track_info(*track)?;
+                let mut moved = c.clone();
+                moved.seq = SeqRange::from_start_duration(*start, c.duration())
+                    .ok_or(CommandError::Overflow)?;
+                if from == *track && !from_magnetic && !to_magnetic {
+                    self.update(from, &c, moved);
+                    Ok(())
+                } else {
+                    self.remove(from, &c)?;
+                    self.insert(*track, moved)
+                }
+            }
+            Command::TrimClip { clip, edge, delta } => self.trim(*clip, *edge, *delta),
+            Command::SplitClip {
+                clip,
+                at,
+                new_clip_id,
+            } => {
+                let (track, _, c) = self.locate(*clip)?;
+                if self.work.contains_clip(*new_clip_id) {
+                    return Err(CommandError::ClipIdInUse(*new_clip_id));
+                }
+                if !(c.seq.start < *at && *at < c.seq.end) {
+                    return Err(CommandError::SplitOutsideClip {
+                        clip: *clip,
+                        at: *at,
+                    });
+                }
+                let offset = sub(*at, c.seq.start)?;
+                let right = Clip {
+                    id: *new_clip_id,
+                    seq: SeqRange::new(*at, c.seq.end),
+                    content: shift_source(&c.content, c.id, offset)?,
+                };
+                let mut left = c.clone();
+                left.seq.end = *at;
+                self.update(track, &c, left);
+                self.emit(Op::InsertClip { track, clip: right });
+                Ok(())
+            }
+            Command::RippleDelete { track, range } => self.ripple_delete(*track, *range),
+            Command::Reorder { clip, to_index } => {
+                let (track, magnetic, _) = self.locate(*clip)?;
+                if !magnetic {
+                    return Err(CommandError::NotMagneticTrack(track));
+                }
+                let t = self.work.track(track).expect("located");
+                let mut order: Vec<Clip> = t.ordered().into_iter().cloned().collect();
+                if *to_index >= order.len() {
+                    return Err(CommandError::IndexOutOfRange {
+                        index: *to_index,
+                        len: order.len(),
+                    });
+                }
+                let from_index = order.iter().position(|c| c.id == *clip).expect("located");
+                let moving = order.remove(from_index);
+                order.insert(*to_index, moving);
+                let mut cursor = SeqTime::ZERO;
+                for before in order {
+                    let end = add(cursor, before.duration())?;
+                    let mut after = before.clone();
+                    after.seq = SeqRange::new(cursor, end);
+                    self.update(track, &before, after);
+                    cursor = end;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn insert(&mut self, track: TrackId, mut clip: Clip) -> Result<(), CommandError> {
+        if self.track_info(track)? {
+            let at = clip.seq.start;
+            if !self.boundaries(track).contains(&at) {
+                return Err(CommandError::NotOnBoundary { track, at });
+            }
+            self.shift_from(track, at, clip.duration(), Some(clip.id))?;
+            clip.seq =
+                SeqRange::from_start_duration(at, clip.duration()).ok_or(CommandError::Overflow)?;
+        }
+        self.emit(Op::InsertClip { track, clip });
+        Ok(())
+    }
+
+    fn remove(&mut self, track: TrackId, clip: &Clip) -> Result<(), CommandError> {
+        let magnetic = self.track_info(track)?;
+        self.emit(Op::DeleteClip {
+            track,
+            clip: clip.clone(),
+        });
+        if magnetic {
+            let back = clip
+                .duration()
+                .checked_neg()
+                .ok_or(CommandError::Overflow)?;
+            self.shift_from(track, clip.seq.end, back, None)?;
+        }
+        Ok(())
+    }
+
+    fn trim(&mut self, id: ClipId, edge: Edge, delta: SeqTime) -> Result<(), CommandError> {
+        if delta == SeqTime::ZERO {
+            return Err(CommandError::NoChange);
+        }
+        let (track, magnetic, c) = self.locate(id)?;
+        let mut after = c.clone();
+        // Signed change of the item's duration.
+        let growth = match edge {
+            Edge::In => {
+                after.content = shift_source(&c.content, id, delta)?;
+                if !magnetic {
+                    after.seq.start = add(c.seq.start, delta)?;
+                } else {
+                    after.seq.end = sub(c.seq.end, delta)?;
+                }
+                delta.checked_neg().ok_or(CommandError::Overflow)?
+            }
+            Edge::Out => {
+                after.seq.end = add(c.seq.end, delta)?;
+                delta
+            }
+        };
+        if after.seq.is_empty() {
+            return Err(ValidationError::EmptyClip { clip: id }.into());
+        }
+        if magnetic {
+            // Shift later items first so the trimmed item never overlaps them.
+            self.shift_from(track, c.seq.end, growth, Some(id))?;
+        }
+        self.update(track, &c, after);
+        Ok(())
+    }
+
+    fn ripple_delete(&mut self, track: TrackId, range: SeqRange) -> Result<(), CommandError> {
+        if !self.track_info(track)? {
+            return Err(CommandError::NotMagneticTrack(track));
+        }
+        if range.is_empty() {
+            return Err(CommandError::EmptyRange);
+        }
+        let len = range.duration();
+        let neg_len = len.checked_neg().ok_or(CommandError::Overflow)?;
+        let items: Vec<Clip> = self
+            .work
+            .track(track)
+            .expect("checked")
+            .ordered()
+            .into_iter()
+            .cloned()
+            .collect();
+        let mut changed = false;
+        for c in items {
+            let s = c.seq;
+            if s.end <= range.start {
+                continue; // entirely before
+            }
+            changed = true;
+            if s.start >= range.end {
+                let mut after = c.clone();
+                after.seq = s.checked_shift(neg_len).ok_or(CommandError::Overflow)?;
+                self.update(track, &c, after);
+            } else if s.start >= range.start && s.end <= range.end {
+                self.emit(Op::DeleteClip { track, clip: c });
+            } else if s.start < range.start && s.end > range.end {
+                return Err(CommandError::RangeInsideClip { clip: c.id });
+            } else if s.start < range.start {
+                // crosses the range start: keep the head
+                let mut after = c.clone();
+                after.seq.end = range.start;
+                self.update(track, &c, after);
+            } else {
+                // crosses the range end: keep the tail, moved to range.start
+                let cut = sub(range.end, s.start)?;
+                let after = Clip {
+                    id: c.id,
+                    seq: SeqRange::new(range.start, sub(s.end, len)?),
+                    content: shift_source(&c.content, c.id, cut)?,
+                };
+                self.update(track, &c, after);
+            }
+        }
+        if !changed {
+            return Err(CommandError::NoChange);
+        }
+        Ok(())
+    }
+}
