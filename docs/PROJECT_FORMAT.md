@@ -75,6 +75,56 @@ Every mutating tool and job start requires a ≤64-character `request_id`, uniqu
 
 Atomic commit includes head + Ops/inverses + receipt + required jobs as pending outbox rows. Dispatcher starts jobs after commit; on open, reconcile pending/running jobs and owned partial outputs before retrying. Publish ArcSwap snapshots/events only after success. Loss of a reply after commit is recovered by its receipt, not by inferring from stale revisions.
 
+
+### Pure SP-09 receipt policy prototype
+
+`aero_core::receipts` implements typed request identity and retry lookup only.
+`RequestId` accepts 1–64 Unicode scalar values (at most 256 UTF-8 bytes), rejects
+Unicode controls and format/bidi characters (category Cf), and never trims, case-folds or normalizes identity. Bootstrap
+scope is `(project, grant)`; edit scope is `(project, grant, task)`. The project
+scope is implied by the per-project database. IDs are
+identifiers, not authentication grants. `Request::task_start` resolves an
+omitted type to `footage_search`; `Request::timeline_apply` carries a draft,
+expected revision and 1–50 existing typed Commands. No raw Ops, JSON input,
+job kinds, paths or process fragments are accepted. Unsupported operations
+and unsupported task types are refused. Task-start titles have a prototype
+transport bound of 256 Unicode scalar values without controls; this is not a
+new authority or task-budget policy. Media-clip source data is validated on
+construction and restore: offsets must be reduced with a positive denominator and
+time bases valid, so equal values always yield the same digest (non-canonical
+values are rejected, not normalized).
+
+The BLAKE3 input digest uses `aerodirector/mutation-input/v1\n` plus a versioned,
+compact typed JSON envelope. Declaration field order is fixed, there are no
+unordered maps, and command order is significant. It includes scope, request
+ID, operation, target and semantic inputs, including expected revision.
+Revisions, sequence times and reorder indices in the receipt wire format are
+canonical decimal strings (`to_index` as a `usize` decimal string is technically
+platform-width dependent, which is fine for our x64-only target); nested native ticks and exact offsets retain their
+existing decimal-string encoding. This differs from the MCP/Command JSON wire
+format, so any Command field changes require a digest version bump.
+The typed command wire adapter does not
+compile or apply edits. A versioned `Receipt` stores the typed request, digest
+and bounded `SavedEffect`; restore recomputes the digest and validates effect
+kind, task type or draft target and checked next revision. Note that the effect
+invariant `rev == expected_rev + 1` assumes exactly one draft revision per
+`timeline_apply` batch; any future draft-rev model changing this must bump `RECEIPT_VERSION`.
+This provides
+structural consistency, never proof that an effect committed or authorization.
+
+The future actor must **authorize and check grant revocation first**, then call
+`lookup_after_authorization`. Matching saved input returns `Replay` before
+mutation revision/precondition checks; no receipt returns `Execute`. Same ID
+and changed target, Commands or expected revision returns `RequestIdReused`;
+a supplied row from another scope/key is rejected rather than exposed. The
+bootstrap effect returns the saved task handle without allocating a task.
+Effects are projected handles only, not the final MCP response/budget model.
+
+There is no persistence, ledger, actor, auth enforcement, outbox, timestamp or
+retention implementation. Atomic effect+receipt storage, commit/disconnect/
+restart races and task+30-day/draft-lifetime retention remain SP-09 gates.
+Receipts are control state outside editable snapshots and undo (ADR 0032).
+
 ## Autosave and crash recovery
 
 Use `journal_mode=WAL`, `synchronous=FULL`, `wal_autocheckpoint=0`; actor idle ≥2 s or WAL >64 MiB triggers PASSIVE checkpoint, close triggers TRUNCATE. Each committed edit is autosaved. Acknowledged edits survive app crash and power loss on local NTFS storage honoring flushes. A future NORMAL mode requires a new ADR and a weaker UI promise. Disk-full/IO failure returns a typed error, publishes nothing and shows **Not saved**.
