@@ -1,0 +1,2564 @@
+# AERODIRECTOR
+## AI Drone Video Studio
+
+You are working as a multi-agent product, UX, video-engineering and software-architecture team.
+
+The project codename and working product name is:
+
+**AeroDirector**
+
+Product subtitle:
+
+**AI Drone Video Studio**
+
+The application is a Windows-first desktop video editor designed primarily for footage recorded by DJI drones.
+
+The long-term vision is NOT to recreate Adobe Premiere Pro or DaVinci Resolve.
+
+The goal is to create a focused, elegant, fast, local-first drone video editor that combines:
+
+- the simplicity of LightCut-style editing,
+- a professional but approachable timeline,
+- DJI/drone-specific functionality,
+- local GPU accelerated video processing,
+- automatic cinematic editing,
+- AI-assisted editing,
+- Claude Code integration,
+- OpenAI Codex integration,
+- MCP,
+- non-destructive editing,
+- AI-generated/custom effects,
+- and natural-language control of the entire editing workflow.
+
+The product should feel like:
+
+**“A premium DJI-oriented desktop editor where the user can either edit manually or simply tell an AI director what the final video should look like.”**
+
+---
+
+# 1. MULTI-AGENT WORKFLOW
+
+This project is being planned inside Omni/Omnigent using Polly with access to Claude and Codex.
+
+Use both agents actively.
+
+Do not allow one model to design the entire architecture without review.
+
+Suggested responsibility split:
+
+## Claude
+
+Focus particularly on:
+
+- product architecture
+- user experience
+- AI workflows
+- MCP tool design
+- agent interaction
+- video analysis strategy
+- product simplicity
+- creative editing workflows
+- UX consistency
+- human/AI collaboration
+
+## Codex
+
+Focus particularly on:
+
+- implementation feasibility
+- Windows architecture
+- FFmpeg pipeline
+- GPU acceleration
+- filesystem architecture
+- Tauri/Rust/TypeScript architecture
+- timeline data structures
+- process management
+- Claude/Codex CLI bridges
+- MCP implementation
+- concurrency
+- performance
+- testing
+- security
+- packaging
+
+These are not hard boundaries.
+
+Both agents must review important decisions.
+
+For important architecture choices:
+
+1. Claude proposes.
+2. Codex reviews and challenges.
+3. Codex may propose alternatives.
+4. Claude reviews the alternatives.
+5. Polly synthesizes the best solution.
+
+Do NOT begin large-scale implementation immediately.
+
+First perform a proper planning and feasibility phase.
+
+Minor proof-of-concept code is allowed when necessary to validate architecture.
+
+---
+
+# 2. PRIMARY DEVELOPMENT ENVIRONMENT
+
+Primary target OS:
+
+**Windows 11 x64**
+
+Development environment may include:
+
+- Windows 11
+- WSL2
+- VS Code
+- Git
+- GitHub
+- Omni/Omnigent
+- Claude Code
+- Codex CLI
+
+The source repository may initially live inside WSL.
+
+However, AeroDirector itself must ultimately be a proper Windows desktop application.
+
+The plan must explicitly solve:
+
+- development from WSL
+- Windows-native builds
+- debugging
+- media access to Windows drives
+- Windows paths versus WSL paths
+- calling Windows and/or WSL AI CLIs
+- packaging
+- signing readiness
+- .exe/MSI installer generation
+
+Do not assume that because development happens in WSL, the production application can simply remain a Linux application.
+
+---
+
+# 3. TECHNOLOGY STACK
+
+Start with the following candidate architecture, but DO NOT blindly commit to it without technical evaluation:
+
+Frontend:
+
+- React
+- TypeScript
+- Vite
+- Tailwind CSS
+- Zustand or another lightweight state store
+- modern component architecture
+
+Desktop shell:
+
+- Tauri 2
+
+Native/backend layer:
+
+- Rust
+
+Video processing:
+
+- FFmpeg
+- FFprobe
+
+Metadata:
+
+- FFprobe
+- possibly ExifTool where useful
+- custom DJI metadata/SRT parsers
+
+Storage:
+
+- SQLite
+- structured project files
+- JSON for portable timeline/effect schemas where appropriate
+
+AI integration:
+
+- local MCP server
+- Claude Code bridge
+- Codex CLI bridge
+- optional future API provider adapters
+- optional future local LLM provider
+
+Possible optional technologies:
+
+- Remotion for template/title generation
+- WebGPU/WGSL for GPU effects
+- OpenCV for analysis
+- ONNX Runtime for local vision models
+- Whisper or whisper.cpp for transcription
+- MapLibre for flight-map visualizations
+
+Before committing to Tauri as the final video UI platform, investigate whether it can provide sufficiently smooth professional timeline preview for:
+
+- H.264
+- H.265 / HEVC
+- 10-bit footage
+- 4K
+- 5.1K+
+- high frame rate footage
+
+Do not rely exclusively on a WebView `<video>` element if codec support or seeking accuracy is insufficient.
+
+Perform an architecture comparison for the preview layer, including candidates such as:
+
+- WebCodecs
+- libmpv / mpv
+- FFmpeg decoding
+- GStreamer
+- native Windows Media Foundation
+- other reasonable engines
+
+The application shell may still be Tauri even if preview playback requires a native video component.
+
+This decision deserves an early technical spike.
+
+---
+
+# 4. PRODUCT PHILOSOPHY
+
+AeroDirector is NOT a generic editor with “drone” written on the home screen.
+
+Drone video must influence the entire product.
+
+The editor should understand concepts such as:
+
+- reveal shot
+- orbit
+- flyover
+- pull-away
+- push-in
+- top-down shot
+- tracking shot
+- panorama
+- landscape reveal
+- point-of-interest orbit
+- FPV sequence
+- smooth gimbal movement
+- horizon
+- altitude
+- speed
+- camera movement
+- drone telemetry
+- high frame rate footage
+- D-Log / D-Log M
+- HLG
+- Rec.709
+- cinematic drone pacing
+
+The user should feel that AeroDirector understands aerial footage.
+
+---
+
+# 5. DJI SUPPORT
+
+DJI footage is the primary target.
+
+Do not artificially restrict the editor to DJI files, but optimize the experience for DJI.
+
+Investigate and plan support for common DJI recording characteristics including:
+
+- MP4
+- MOV
+- H.264
+- H.265 / HEVC
+- 8-bit
+- 10-bit
+- 4K
+- 5.1K
+- 5.3K where relevant
+- 24 fps
+- 25 fps
+- 30 fps
+- 50 fps
+- 60 fps
+- high frame rates
+- Normal color
+- D-Log
+- D-Log M
+- HLG
+
+Do not assume all DJI models expose identical metadata.
+
+Build DJI metadata support as an extensible parser architecture.
+
+Where available, detect:
+
+- drone model
+- camera model
+- resolution
+- codec
+- color profile
+- bitrate
+- framerate
+- creation time
+- GPS information
+- altitude
+- speed
+- heading
+- camera/gimbal information
+- SRT telemetry
+- other useful metadata
+
+Media cards should make important drone information immediately visible.
+
+Example:
+
+DJI_0048.MP4
+
+- DJI Mini 4 Pro
+- 4K / 50 fps
+- H.265
+- 10-bit
+- D-Log M
+- 01:42
+- Telemetry available
+
+---
+
+# 6. UI / VISUAL DESIGN
+
+The application should be visually inspired by the philosophy of DJI products:
+
+- premium
+- technical
+- restrained
+- minimal
+- clean
+- modern
+- dark
+- precise
+- camera/drone oriented
+
+However:
+
+DO NOT clone DJI's copyrighted UI assets.
+
+DO NOT use DJI logos.
+
+DO NOT pretend that AeroDirector is an official DJI application.
+
+DO NOT make a pixel-for-pixel copy of DJI Fly or LightCut.
+
+Create an original visual identity.
+
+The visual language should combine:
+
+- DJI-like industrial minimalism
+- modern professional NLE
+- camera monitor interface
+- subtle telemetry aesthetics
+
+Prefer:
+
+- charcoal / near-black background
+- neutral gray panels
+- white typography
+- restrained accent color
+- minimal borders
+- subtle shadows
+- crisp icons
+- high information density without visual clutter
+
+Avoid:
+
+- excessive gradients
+- gaming-style RGB
+- neon cyberpunk styling
+- oversized SaaS cards
+- childish AI graphics
+- excessive glassmorphism
+
+Typography should feel technical and premium.
+
+Animations should be subtle and functional.
+
+---
+
+# 7. MAIN APPLICATION LAYOUT
+
+Design the primary editing workspace roughly around:
+
+TOP BAR
+
+- project
+- save state
+- undo / redo
+- workspace selector
+- AI status
+- proxy/render status
+- export
+
+LEFT PANEL
+
+Tabs such as:
+
+- Media
+- Project
+- Music
+- Effects
+- Transitions
+- Titles
+- Telemetry
+
+CENTER
+
+Large video preview.
+
+Optional overlays:
+
+- safe areas
+- center marker
+- horizon
+- telemetry
+- crop framing
+- AI detected subject
+- clipping indicators
+
+RIGHT PANEL
+
+Context-sensitive inspector.
+
+Switchable between:
+
+- Clip Inspector
+- Color
+- Audio
+- Effects
+- AI Director
+
+BOTTOM
+
+Professional timeline.
+
+---
+
+# 8. TIMELINE
+
+The timeline must eventually support:
+
+- video tracks
+- audio tracks
+- title tracks
+- overlays
+- draggable clips
+- trim handles
+- split
+- ripple delete
+- reorder
+- snapping
+- selection
+- multi-select
+- copy/paste
+- timeline zoom
+- playhead
+- keyboard shortcuts
+- waveform
+- thumbnails
+- markers
+- transitions
+- speed indicators
+- effect indicators
+- AI change indicators
+
+MVP does not need twenty tracks.
+
+Start simple but architect for future expansion.
+
+Suggested MVP:
+
+- 2 video tracks
+- 3-4 audio tracks
+- title/overlay track
+
+---
+
+# 9. NON-DESTRUCTIVE EDITING
+
+This is mandatory.
+
+Never modify original DJI source files.
+
+All edits operate as project metadata.
+
+Source media is read-only.
+
+A timeline operation should produce structured state.
+
+Example conceptual model:
+
+Project
+→ Timeline
+→ Tracks
+→ Clips
+→ Effects
+→ Keyframes
+→ Audio
+→ Titles
+
+Implement reliable:
+
+- undo
+- redo
+- autosave
+- project revisions
+
+AI modifications must be especially safe.
+
+Every significant AI edit should create a revision.
+
+Example:
+
+Revision 31
+
+Claude changed:
+
+- DJI_0034 trim
+- DJI_0037 removed
+- DJI_0040 moved
+- speed ramp added
+- transition changed
+- color preset added
+
+UI should provide:
+
+- Review changes
+- Accept
+- Undo
+- Revert revision
+- Compare versions
+
+Consider immutable AI-generated timeline revisions.
+
+---
+
+# 10. PROJECT STORAGE
+
+Design a robust project format.
+
+Do NOT duplicate multi-gigabyte source footage.
+
+Store references to originals.
+
+Possible layout:
+
+Project/
+- project metadata
+- SQLite database
+- timeline
+- revisions
+- proxies
+- thumbnails
+- waveforms
+- analysis cache
+- generated frames
+- AI metadata
+- renders
+- logs
+
+Support:
+
+- autosave
+- crash recovery
+- missing media detection
+- relink media
+- move project
+- clear cache safely
+- configurable proxy/cache location
+
+Original media must remain untouched.
+
+---
+
+# 11. PROXY WORKFLOW
+
+Proxy media is a core feature, not an afterthought.
+
+Example:
+
+Original:
+
+DJI_0042.MP4
+5.1K
+H.265 10-bit
+4 GB
+
+Proxy:
+
+720p or configurable
+H.264 / low complexity codec
+small
+optimized for seeking
+
+Editing and AI analysis should use proxies where appropriate.
+
+Final render must use originals.
+
+Build:
+
+- background proxy generation
+- progress display
+- cancellation
+- pause/resume if practical
+- proxy status
+- automatic source/proxy switching
+- cache cleanup
+
+Allow:
+
+- Proxy Off
+- 540p
+- 720p
+- 1080p
+
+depending on system performance.
+
+---
+
+# 12. GPU ACCELERATION
+
+Windows GPU acceleration is important.
+
+Detect available hardware.
+
+Support or investigate:
+
+NVIDIA:
+
+- NVDEC
+- NVENC
+
+Intel:
+
+- Quick Sync / QSV
+
+AMD:
+
+- AMF
+
+Fallback:
+
+- software FFmpeg
+
+At application startup or first export, run capability detection.
+
+Do not assume an encoder exists simply because the GPU vendor exists.
+
+Store validated capabilities.
+
+Expose them in:
+
+Settings → Video Engine.
+
+---
+
+# 13. COLOR WORKFLOW
+
+Drone video frequently needs color processing.
+
+Support basic controls:
+
+- exposure
+- contrast
+- highlights
+- shadows
+- whites
+- blacks
+- saturation
+- temperature
+- tint
+- sharpness
+- vignette
+
+Support:
+
+- `.cube` LUT import
+- LUT intensity
+- per-clip color settings
+
+Plan convenient workflows for:
+
+- DJI D-Log
+- DJI D-Log M
+- HLG
+- Rec.709
+
+Do not bundle proprietary DJI assets unless redistribution rights allow it.
+
+Allow users to import official LUTs themselves where necessary.
+
+Eventually support:
+
+- scopes
+- histogram
+- waveform
+- vectorscope
+
+but these are not required for initial MVP.
+
+---
+
+# 14. BASIC EFFECTS
+
+Initial effect library should include concepts such as:
+
+- Crop
+- Transform
+- Position
+- Scale
+- Rotation
+- Zoom
+- Pan
+- Blur
+- Glow
+- Bloom
+- Vignette
+- Sharpen
+- Film grain
+- Motion blur
+- Lens distortion
+- Chromatic aberration
+- Camera shake
+- Freeze frame
+- Fade
+- Flash
+
+Transitions:
+
+- Cut
+- Crossfade
+- Dip to black
+- Dip to white
+- Zoom transition
+- Whip transition
+- Motion transition
+
+Drone-specific presets should be considered.
+
+---
+
+# 15. SPEED TOOLS
+
+Drone videos benefit heavily from speed manipulation.
+
+Support:
+
+- constant speed
+- slow motion
+- fast motion
+- reverse later
+- freeze frame
+- speed ramp
+
+Provide a visual speed curve eventually.
+
+AI should be capable of creating speed ramps.
+
+Example natural-language request:
+
+“Slow the reveal down, then accelerate as the drone passes the building.”
+
+---
+
+# 16. EFFECT GRAPH
+
+Design effects internally so they can eventually be represented as a graph.
+
+Example:
+
+Clip
+→ SpeedRamp
+→ Transform
+→ MotionBlur
+→ ColorGrade
+→ Output
+
+The graph should be machine-editable through structured operations.
+
+This will allow AI agents to create complex combinations without requiring one hardcoded preset for every possible style.
+
+Do not expose arbitrary unsafe code as the first implementation.
+
+Start with validated nodes.
+
+---
+
+# 17. FUTURE CUSTOM SHADER EFFECTS
+
+A later advanced feature should allow AI to generate custom visual effects.
+
+Possible technology:
+
+- WGSL
+- WebGPU
+- GLSL
+- another safe GPU shader environment
+
+Workflow:
+
+AI generates effect
+→ validate
+→ compile in sandbox
+→ render short preview
+→ detect failure
+→ user approves
+→ save as custom effect
+
+Never let an AI-generated effect execute unrestricted system code.
+
+Shader/effect execution must be sandboxed.
+
+---
+
+# 18. MUSIC
+
+Provide music track support.
+
+Functions:
+
+- add song
+- waveform
+- trim
+- volume
+- fade in/out
+- mute
+- normalize
+- ducking
+
+Important AI feature:
+
+**beat detection**
+
+Detect:
+
+- beats
+- strong beats
+- downbeats
+- drops
+- sections
+- approximate energy
+
+This enables:
+
+- cut on beat
+- transition on beat
+- speed ramp around drop
+- intro/build/drop structure
+
+Do this locally wherever practical.
+
+---
+
+# 19. AUTO EDIT / AI QUICK EDIT
+
+One of the hero features is:
+
+**AI Auto Edit**
+
+User imports drone footage.
+
+Then chooses something like:
+
+Style:
+
+- Cinematic
+- Travel
+- Landscape
+- Action
+- FPV
+- Real Estate
+- Social
+- Custom
+
+Duration:
+
+- 15 seconds
+- 30 seconds
+- 60 seconds
+- 90 seconds
+- custom
+
+Aspect ratio:
+
+- 16:9
+- 9:16
+- 1:1
+
+Optional music.
+
+Then AeroDirector analyses footage and proposes a timeline.
+
+AI should NOT simply choose random clips.
+
+---
+
+# 20. FOOTAGE ANALYSIS
+
+Design a “Footage Intelligence” layer.
+
+Possible analysis attributes:
+
+Technical:
+
+- blur
+- sharpness
+- underexposure
+- overexposure
+- clipping
+- noise
+- stability
+- excessive vibration
+- horizon issues
+- duplicate frames
+
+Composition:
+
+- subject
+- landscape
+- people
+- vehicle
+- building
+- water
+- mountain
+- forest
+- urban
+- sunset
+- etc.
+
+Drone movement:
+
+- static hover
+- forward flight
+- backward flight
+- rise
+- descend
+- orbit
+- pan
+- tilt
+- reveal
+- top-down
+- tracking
+- lateral flight
+- fly-through
+- fast FPV movement
+
+Creative metrics:
+
+- aesthetic score
+- motion score
+- uniqueness
+- visual interest
+- opening-shot suitability
+- closing-shot suitability
+- transition suitability
+
+Do not make a cloud LLM analyse every frame.
+
+Use a hierarchical strategy.
+
+Example:
+
+Original video
+→ local metadata
+→ local heuristics
+→ scene segmentation
+→ selected keyframes
+→ contact sheets
+→ optional AI vision analysis
+
+Cache results.
+
+Never pay/recompute analysis unnecessarily.
+
+---
+
+# 21. CONTACT SHEETS FOR AI
+
+Do not send an entire 5 GB file to an AI model.
+
+Create tools such as:
+
+- generate contact sheet
+- sample frames
+- get thumbnail
+- inspect time range
+- render short preview
+
+Example:
+
+get_contact_sheet(
+ clip,
+ start,
+ end,
+ frame_count
+)
+
+An AI agent should be able to inspect representative frames.
+
+If more detail is needed:
+
+get_frames(
+ clip,
+ start,
+ end,
+ fps
+)
+
+This minimizes:
+
+- token usage
+- upload size
+- latency
+- privacy exposure
+
+---
+
+# 22. LOCAL-FIRST PRIVACY
+
+AeroDirector should be local-first.
+
+By default:
+
+- originals stay local
+- proxy stays local
+- final renders stay local
+- project database stays local
+
+Only send data to an AI provider when needed.
+
+Prefer sending:
+
+- selected keyframes
+- contact sheets
+- structured metadata
+- timeline JSON
+- low resolution previews
+
+The UI should clearly indicate when media leaves the computer.
+
+---
+
+# 23. THE AI DIRECTOR
+
+A central product feature is an integrated side panel:
+
+**AI Director**
+
+Example user request:
+
+“Create a 45 second cinematic edit. Start slowly with the sunrise shots. After the music drop use shorter clips. Use the castle orbit as the hero shot and finish on the pull-away clip.”
+
+The AI Director must not merely answer with instructions.
+
+It should be able to operate the editor.
+
+Possible actions:
+
+- search footage
+- inspect footage
+- create timeline
+- add clip
+- remove clip
+- reorder
+- trim
+- split
+- add transition
+- change speed
+- create speed ramp
+- add effect
+- adjust effect
+- color grade
+- add music
+- align edits to beat
+- add title
+- render preview
+- inspect result
+- revise result
+
+---
+
+# 24. MCP IS A FIRST-CLASS FEATURE
+
+AeroDirector should expose its editing engine as an MCP server.
+
+This is not an optional hack.
+
+It is part of the architecture.
+
+The same internal commands used by the UI should power MCP tools.
+
+Avoid separate implementations for:
+
+“UI edit”
+
+and
+
+“AI edit”.
+
+Both should use the same underlying command layer.
+
+Example conceptual MCP tool namespaces:
+
+project.*
+media.*
+analysis.*
+timeline.*
+effect.*
+transition.*
+color.*
+audio.*
+text.*
+preview.*
+render.*
+revision.*
+
+Possible tools:
+
+project.get_info
+
+project.save
+
+media.list
+
+media.get_info
+
+media.search
+
+media.generate_proxy
+
+media.get_thumbnail
+
+media.get_frames
+
+media.get_contact_sheet
+
+analysis.get
+
+analysis.run
+
+analysis.search_moments
+
+timeline.get
+
+timeline.add_clip
+
+timeline.remove_clip
+
+timeline.move_clip
+
+timeline.trim_clip
+
+timeline.split_clip
+
+timeline.set_speed
+
+timeline.add_speed_ramp
+
+timeline.add_marker
+
+transition.add
+
+transition.remove
+
+effect.list
+
+effect.add
+
+effect.remove
+
+effect.set_parameter
+
+effect.add_keyframe
+
+color.adjust
+
+color.apply_lut
+
+audio.add
+
+audio.trim
+
+audio.set_volume
+
+audio.detect_beats
+
+audio.normalize
+
+audio.duck
+
+text.add
+
+preview.render
+
+preview.get_frame
+
+revision.list
+
+revision.diff
+
+revision.restore
+
+render.preview
+
+render.final
+
+These names are examples.
+
+Design a clean, coherent schema.
+
+---
+
+# 25. MCP SAFETY
+
+MCP tools should NOT expose arbitrary shell execution.
+
+The AI should request structured actions.
+
+Bad:
+
+execute_ffmpeg("-whatever arbitrary shell command")
+
+Better:
+
+timeline.set_speed({
+ clip_id,
+ speed
+})
+
+or:
+
+render.final({
+ revision,
+ codec,
+ resolution,
+ hardware_encoder
+})
+
+The application then generates safe internal FFmpeg operations.
+
+Mutating MCP tools should participate in revision history.
+
+Potentially destructive filesystem operations require strict control.
+
+---
+
+# 26. EXTERNAL CLAUDE CODE INTEGRATION
+
+This is a major requirement.
+
+The user already uses Claude Code with a Claude subscription.
+
+AeroDirector should allow Claude Code to control AeroDirector without requiring a separate Anthropic API key whenever the supported official Claude Code authentication path allows it.
+
+IMPORTANT:
+
+Do NOT scrape Claude credentials.
+
+Do NOT steal OAuth tokens.
+
+Do NOT reverse-engineer private Claude APIs.
+
+Use supported Claude Code functionality.
+
+Research the CURRENT official Claude Code behavior before implementation because it may change over time.
+
+Preferred architecture:
+
+User installs Claude Code normally.
+
+User logs into Claude Code using their Claude subscription.
+
+AeroDirector detects the CLI.
+
+Then either:
+
+A. Claude Code connects externally to the AeroDirector MCP server,
+
+and/or
+
+B. AeroDirector provides an optional local Claude CLI bridge using supported non-interactive Claude Code functionality.
+
+Investigate supported commands such as Claude's print/non-interactive mode and structured output.
+
+Do not hardcode stale CLI flags without checking installed version/help/documentation.
+
+Settings should provide something like:
+
+AI PROVIDERS
+
+Claude Code
+
+Status:
+✓ CLI installed
+✓ authenticated
+✓ MCP connected
+
+[Configure]
+[Test connection]
+[Open Claude]
+[Copy MCP setup command]
+
+---
+
+# 27. EXTERNAL CODEX INTEGRATION
+
+Provide equivalent support for OpenAI Codex.
+
+The user should be able to use Codex through the locally installed Codex CLI authenticated with their ChatGPT subscription where officially supported.
+
+IMPORTANT:
+
+Do NOT scrape ChatGPT cookies.
+
+Do NOT extract tokens.
+
+Do NOT emulate private APIs.
+
+Use supported Codex CLI login and execution mechanisms.
+
+Research CURRENT official Codex documentation before implementation.
+
+Potential architecture:
+
+User installs Codex CLI.
+
+User signs in with ChatGPT.
+
+AeroDirector detects:
+
+- executable
+- version
+- authentication state where detectable
+- supported commands
+
+Then:
+
+A. Codex connects to AeroDirector's MCP server,
+
+and/or
+
+B. AeroDirector can optionally invoke supported Codex automation/non-interactive execution.
+
+Investigate current `codex exec` capabilities and current MCP capabilities instead of assuming a particular historical CLI syntax.
+
+Settings should provide something similar to:
+
+Codex
+
+Status:
+✓ CLI installed
+✓ signed in with ChatGPT
+✓ MCP connected
+
+[Configure]
+[Test connection]
+[Open Codex]
+[Copy MCP setup command]
+
+---
+
+# 28. SUBSCRIPTION-FIRST AI
+
+A key product principle is:
+
+**Allow the user's existing Claude and ChatGPT/Codex subscriptions to be useful whenever officially supported.**
+
+Do not design the application so that a paid API key is mandatory for basic AI integration if locally authenticated Claude Code or Codex can perform the job.
+
+However:
+
+subscription usage and API usage are not assumed to be identical.
+
+The architecture must support multiple modes.
+
+AI PROVIDERS:
+
+1. Claude Code — subscription/local CLI
+2. Codex — ChatGPT subscription/local CLI
+3. Anthropic API — optional
+4. OpenAI API — optional
+5. Local Model — future
+6. External MCP client only
+
+If official product limitations prevent a specific in-app subscription workflow, do not hack around it.
+
+Use the supported fallback:
+
+external Claude/Codex → AeroDirector MCP.
+
+---
+
+# 29. WSL + WINDOWS AI BRIDGE
+
+Because development and AI tooling may run in WSL while AeroDirector is a Windows application, explicitly design path and process interoperability.
+
+Handle concepts such as:
+
+Windows:
+
+C:\Users\...\Videos\Project
+
+WSL:
+
+/mnt/c/Users/.../Videos/Project
+
+Potential configurations:
+
+- Claude installed in WSL
+- Codex installed in WSL
+- Claude installed natively on Windows
+- Codex installed natively on Windows
+
+Do not scatter path conversion logic throughout the codebase.
+
+Create an abstraction for:
+
+- execution environment
+- path conversion
+- agent process launch
+- filesystem roots
+- MCP transport
+
+---
+
+# 30. IN-APP AI CHAT
+
+Provide an AI Director panel directly inside AeroDirector.
+
+Provider dropdown:
+
+- Claude
+- Codex
+- Auto
+
+Potential future:
+
+- Local
+- API
+
+Chat must maintain project context without repeatedly dumping the entire project into the prompt.
+
+The model should obtain information through tools.
+
+UI should show:
+
+User:
+“Make the second half more dynamic.”
+
+AI Director:
+“I'm shortening 4 clips, moving the orbit shot before the reveal, and adding two beat-aligned cuts.”
+
+Then show proposed/applied changes.
+
+Provide:
+
+- Stop
+- Undo AI changes
+- Review
+- Accept
+- Compare
+
+---
+
+# 31. AI AGENT ACTIVITY
+
+Never hide what the agent is doing.
+
+Provide an Agent Activity panel/log.
+
+Example:
+
+Claude
+
+✓ analysed 12 clips
+✓ selected 8 candidate shots
+✓ detected music beats
+✓ created timeline revision 18
+✓ rendered preview
+
+This builds trust.
+
+Do not expose unnecessary internal reasoning.
+
+Show actions and results.
+
+---
+
+# 32. AI PREVIEW LOOP
+
+One of the advanced goals is an autonomous review loop.
+
+Example:
+
+User request
+→ AI inspects footage
+→ AI creates edit
+→ preview render
+→ AI inspects preview frames/contact sheet
+→ AI detects issue
+→ AI modifies timeline
+→ second preview
+→ user review
+
+The AI should be able to iterate, but enforce sane limits.
+
+Avoid endless autonomous loops.
+
+---
+
+# 33. AUTO EDIT STYLES
+
+Design built-in editing strategies.
+
+### Cinematic Flight
+
+- longer shots
+- smooth pacing
+- reveals
+- landscapes
+- gentle transitions
+- cinematic grading
+
+### Travel
+
+- variety
+- locations
+- medium pacing
+- story-oriented structure
+
+### Action
+
+- short clips
+- stronger beat alignment
+- speed ramps
+- hard cuts
+- high-energy movement
+
+### FPV
+
+- preserve motion continuity
+- avoid unnecessary chopping
+- emphasize fly-through sequences
+
+### Landscape
+
+- scenic shots
+- wide compositions
+- slower pace
+
+### Real Estate
+
+- establishing shot
+- location context
+- approach
+- property reveal
+- orbit/details
+- pull-away closing shot
+
+### Social
+
+- short
+- immediate hook
+- 9:16
+- fast pacing
+- mobile safe areas
+
+Allow custom natural-language briefs.
+
+---
+
+# 34. VERTICAL VIDEO
+
+Do not implement 9:16 as simply:
+
+“crop the center.”
+
+Design intelligent reframing.
+
+Eventually use subject tracking.
+
+For drone landscape footage where vertical crop would destroy composition, provide options:
+
+- intelligent crop
+- keyframed crop
+- blurred background
+- letterbox/design layout
+- manual framing
+
+---
+
+# 35. DJI TELEMETRY
+
+Where footage or sidecar data provides telemetry, expose it as an editing feature.
+
+Possible data:
+
+- altitude
+- speed
+- GPS
+- distance
+- heading
+- timestamp
+- camera data
+
+Possible overlays:
+
+ALT 84 m
+SPD 12.4 m/s
+DIST 425 m
+
+Potential later feature:
+
+animated flight route map.
+
+Do not make telemetry mandatory because not all recordings contain it.
+
+---
+
+# 36. EXPORT
+
+Design a professional but simple export screen.
+
+Presets:
+
+YouTube 4K
+
+YouTube 1080p
+
+Social 9:16
+
+High Quality Archive
+
+Custom
+
+Supported targets should include:
+
+- H.264
+- H.265 / HEVC
+
+Evaluate later:
+
+- AV1
+- ProRes-compatible workflows
+
+Settings:
+
+- resolution
+- framerate
+- encoder
+- bitrate / quality
+- audio bitrate
+- hardware acceleration
+
+Provide estimated output size when practical.
+
+Show clear render progress.
+
+Allow cancellation.
+
+Save render logs.
+
+---
+
+# 37. RENDER ENGINE
+
+The timeline should compile into a deterministic render plan.
+
+Do not allow AI directly to invent the final FFmpeg command every time.
+
+Preferred conceptual flow:
+
+Project state
+→ validated timeline
+→ render graph
+→ FFmpeg operations
+→ output
+
+The render system must be reproducible.
+
+Same project revision + same render settings should generate equivalent results.
+
+Log commands and errors for debugging.
+
+---
+
+# 38. PERFORMANCE
+
+Large drone footage is normal.
+
+AeroDirector must not assume users are editing 100 MB clips.
+
+Expect:
+
+- tens of GB
+- many 4K files
+- H.265
+- high bitrate
+- long sessions
+
+Avoid loading complete videos into RAM.
+
+Use:
+
+- streaming
+- proxies
+- thumbnails
+- caching
+- background jobs
+- bounded concurrency
+
+Provide job scheduling for:
+
+- proxies
+- thumbnails
+- waveform
+- footage analysis
+- preview render
+- export
+
+---
+
+# 39. BACKGROUND TASK MANAGER
+
+The UI should expose background work.
+
+Example:
+
+BACKGROUND TASKS
+
+Proxy DJI_0033  72%
+Proxy DJI_0034  41%
+Analyse DJI_0031  complete
+Waveform music.wav complete
+
+Allow cancellation where safe.
+
+Do not freeze the UI during FFmpeg operations.
+
+---
+
+# 40. ERROR HANDLING
+
+Errors must be user-friendly.
+
+Bad:
+
+Process exited 1.
+
+Better:
+
+“Hardware H.265 encoding failed using NVENC. AeroDirector can retry with software encoding.”
+
+Provide technical details through:
+
+View details.
+
+Keep logs suitable for troubleshooting by Claude/Codex.
+
+---
+
+# 41. AI-ASSISTED TROUBLESHOOTING
+
+Because Claude and Codex are integrated, add a future option:
+
+“Ask AI to diagnose.”
+
+It may inspect:
+
+- application logs
+- FFmpeg logs
+- project metadata
+- render settings
+
+without exposing unrelated user files.
+
+---
+
+# 42. KEYBOARD WORKFLOW
+
+Even though the product targets simplicity, keyboard editing should be efficient.
+
+Plan shortcuts for:
+
+- Space — play/pause
+- S — split
+- Delete
+- ripple delete
+- J/K/L style playback where feasible
+- frame step
+- timeline zoom
+- undo/redo
+
+Avoid conflicts.
+
+Allow configurable shortcuts later.
+
+---
+
+# 43. MEDIA MANAGEMENT
+
+Media browser should support:
+
+- folder import
+- multi-file import
+- drag/drop
+- DJI card/folder import
+- sorting
+- filtering
+
+Filters:
+
+- drone
+- resolution
+- FPS
+- color profile
+- rating
+- analysed
+- favourites
+- rejected
+
+Potential AI labels:
+
+- Reveal
+- Orbit
+- Tracking
+- Landscape
+- Building
+- Sunset
+- Fast
+- Smooth
+
+---
+
+# 44. FOOTAGE REVIEW MODE
+
+Create a dedicated footage review workflow.
+
+Allow user to quickly:
+
+- preview clips
+- mark favourite
+- reject
+- set in/out
+- rate
+- add marker
+
+AI recommendations should coexist with manual ratings.
+
+Never override manual user decisions silently.
+
+---
+
+# 45. HUMAN CONTROL
+
+Fundamental rule:
+
+AI assists.
+
+The user remains the editor/director.
+
+Do not automatically publish or overwrite final outputs.
+
+A final render initiated by an external agent should require suitable confirmation or a clearly configured trusted mode.
+
+Keep AI actions reversible.
+
+---
+
+# 46. SECURITY
+
+Treat AI integrations as untrusted automation.
+
+MCP must use narrow, validated tools.
+
+Protect against:
+
+- arbitrary path traversal
+- arbitrary shell execution
+- accidental deletion
+- source video overwrite
+- unsafe generated shader code
+- malicious filenames
+- malformed media
+- command injection
+
+Quote paths safely.
+
+Never build shell commands through uncontrolled string concatenation.
+
+Use subprocess argument arrays where possible.
+
+---
+
+# 47. EXTERNAL PROJECT RESEARCH
+
+Research existing projects before implementation.
+
+In particular, inspect the public project:
+
+**smhunt/skycut-drone-video-pipeline**
+
+It appears to explore concepts such as:
+
+- drone footage indexing
+- proxy creation
+- keyframe analysis
+- AI footage graph
+- MCP tools
+- immutable timeline revisions
+- AI-created cuts
+- preview/final rendering
+
+IMPORTANT:
+
+Use it as architectural research.
+
+Do not copy source code until its actual repository license and reuse permissions have been verified.
+
+If there is no usable license, treat it strictly as conceptual inspiration and independently implement AeroDirector.
+
+Also research:
+
+- modern open-source NLE architecture
+- FFmpeg-based editors
+- Remotion
+- WebCodecs
+- libmpv
+- Rust video libraries
+- current MCP SDK
+- current Claude Code MCP support
+- current Codex MCP support
+
+Prefer primary/current documentation.
+
+---
+
+# 48. BRANDING
+
+Working brand:
+
+AeroDirector
+
+Subtitle:
+
+AI Drone Video Studio
+
+Do not include DJI in the application name.
+
+We may describe compatibility as:
+
+“Optimized for DJI footage”
+
+where legally and factually appropriate.
+
+Possible logo direction:
+
+abstract combination of:
+
+- camera frame
+- flight path
+- horizon
+- play symbol
+
+Minimal.
+
+No drone clipart.
+
+No DJI logo imitation.
+
+---
+
+# 49. FIRST-RUN EXPERIENCE
+
+Ideal first launch:
+
+Welcome to AeroDirector.
+
+Buttons:
+
+New Project
+Open Project
+
+Then:
+
+Import drone footage.
+
+After import:
+
+AeroDirector detects media and displays:
+
+12 clips
+28 min footage
+4K / 50 fps
+H.265
+D-Log M
+10-bit
+
+Recommendation:
+
+“Generate editing proxies?”
+
+Then:
+
+“Analyse footage with AI?”
+
+Allow user choice.
+
+---
+
+# 50. AI FIRST-RUN SETUP
+
+Settings wizard:
+
+AI DIRECTOR
+
+Connect an AI provider.
+
+Claude Code
+[Detect]
+
+Codex
+[Detect]
+
+Optional:
+API providers later.
+
+For Claude/Codex:
+
+AeroDirector should explain that it can use the locally installed authenticated CLI where officially supported.
+
+Never ask the user to paste subscription cookies or OAuth tokens.
+
+---
+
+# 51. MODEL INDEPENDENCE
+
+Do not deeply couple the project state to a specific AI provider.
+
+Define an internal AI/agent adapter.
+
+Conceptually:
+
+AgentProvider
+
+- checkAvailability()
+- getCapabilities()
+- runTask()
+- cancel()
+- resumeSession()
+- streamEvents()
+
+Adapters:
+
+ClaudeCodeProvider
+
+CodexProvider
+
+future:
+
+OpenAIAPIProvider
+
+AnthropicAPIProvider
+
+LocalProvider
+
+AI agents should operate through the same AeroDirector tool contract.
+
+---
+
+# 52. SESSION MANAGEMENT
+
+Investigate how Claude Code and Codex currently handle persistent/non-interactive sessions.
+
+Where supported, preserve an AI project session.
+
+Do not start every request completely stateless if unnecessary.
+
+However, AeroDirector itself must remain the source of truth.
+
+Do not depend on the AI remembering project state.
+
+---
+
+# 53. PROVIDER FAILOVER
+
+If one provider reaches a limit or fails:
+
+Do not lose edits.
+
+Show:
+
+Claude unavailable / limit reached.
+
+Options:
+
+- retry
+- switch to Codex
+- continue manually
+
+Project state remains independent of the model.
+
+---
+
+# 54. AI TASK TYPES
+
+Do not treat every AI request the same.
+
+Consider structured task categories:
+
+Footage Search
+
+Edit
+
+Creative Direction
+
+Color Suggestion
+
+Effect Creation
+
+Troubleshooting
+
+Project Analysis
+
+Example:
+
+“Find the best orbit of the church.”
+
+should primarily search analysis metadata.
+
+It should not invoke an expensive full-video reasoning process.
+
+---
+
+# 55. TESTING
+
+Develop a serious test strategy.
+
+Unit tests:
+
+- timeline math
+- trim boundaries
+- revision logic
+- project serialization
+- path conversion
+- effect validation
+
+Integration:
+
+- FFmpeg
+- proxy generation
+- preview render
+- final render
+- hardware encoder detection
+- MCP calls
+- Claude bridge
+- Codex bridge
+
+UI:
+
+- timeline interactions
+- undo/redo
+- import
+- settings
+- AI changes
+
+Create synthetic test videos where possible.
+
+Do not require copyrighted DJI footage in automated tests.
+
+Optionally maintain a small manually supplied DJI sample set outside the public repository.
+
+---
+
+# 56. OBSERVABILITY
+
+Log:
+
+- app events
+- FFmpeg execution
+- render graph
+- AI provider calls at metadata level
+- MCP tool invocation
+- failures
+- timings
+
+Do not log secrets.
+
+Provide a diagnostics export that users can voluntarily share for debugging.
+
+---
+
+# 57. DOCUMENTATION
+
+Before major implementation, create at least:
+
+README.md
+
+docs/PRODUCT_SPEC.md
+
+docs/ARCHITECTURE.md
+
+docs/VIDEO_ENGINE.md
+
+docs/AI_DIRECTOR.md
+
+docs/MCP_DESIGN.md
+
+docs/CLAUDE_CODE_INTEGRATION.md
+
+docs/CODEX_INTEGRATION.md
+
+docs/DJI_MEDIA.md
+
+docs/UI_UX.md
+
+docs/PROJECT_FORMAT.md
+
+docs/SECURITY.md
+
+docs/TESTING.md
+
+docs/ROADMAP.md
+
+docs/DECISIONS.md
+
+AGENTS.md
+
+If Claude-specific repository instructions are useful:
+
+CLAUDE.md
+
+Keep them synchronized conceptually, without duplicating huge amounts of documentation.
+
+---
+
+# 58. PLANNING DELIVERABLE
+
+Before substantial implementation, Polly + Claude + Codex must produce a consolidated plan covering:
+
+## Product
+
+- target user
+- core workflows
+- MVP
+- future features
+
+## UX
+
+- screens
+- navigation
+- workspace layout
+- timeline behavior
+- AI interaction
+
+## Architecture
+
+- frontend
+- backend
+- video engine
+- preview engine
+- project storage
+- render engine
+- background tasks
+
+## DJI
+
+- metadata
+- codec support
+- color profiles
+- telemetry
+
+## AI
+
+- footage intelligence
+- AI Director
+- Claude subscription path
+- Codex subscription path
+- MCP architecture
+- provider abstraction
+
+## Performance
+
+- proxy workflow
+- GPU acceleration
+- cache
+
+## Security
+
+- agent permissions
+- MCP validation
+- filesystem safety
+
+## Testing
+
+- unit
+- integration
+- media fixtures
+
+## Delivery
+
+- Windows dev workflow
+- Windows packaging
+- installer
+- update strategy later
+
+---
+
+# 59. PHASED ROADMAP
+
+Do not attempt every feature simultaneously.
+
+Create a realistic phased roadmap.
+
+Suggested direction:
+
+## Phase 0 — Architecture spikes
+
+Validate:
+
+- Tauri/Windows architecture
+- preview engine
+- FFmpeg
+- H.265/10-bit handling
+- hardware decode/encode
+- timeline render proof of concept
+- Claude CLI integration
+- Codex CLI integration
+- MCP
+- WSL/Windows interoperability
+
+No polished UI required.
+
+## Phase 1 — Editor MVP
+
+- create/open project
+- import footage
+- metadata
+- proxy
+- thumbnails
+- preview
+- basic timeline
+- trim
+- split
+- reorder
+- music
+- basic transitions
+- basic color
+- H.264/H.265 export
+- undo/redo
+
+## Phase 2 — Drone Intelligence
+
+- scene analysis
+- quality scoring
+- contact sheets
+- drone shot classification
+- searchable footage
+- telemetry parser
+
+## Phase 3 — AI Director
+
+- MCP server
+- Claude
+- Codex
+- natural-language editing
+- revision review
+- preview loop
+
+## Phase 4 — Auto Edit
+
+- cinematic templates
+- beat detection
+- automatic shot selection
+- pacing
+- automatic timeline proposals
+
+## Phase 5 — Advanced Effects
+
+- effect graph
+- advanced speed ramps
+- motion tracking
+- custom shader effects
+- AI effect generation
+
+## Phase 6 — Advanced Drone Features
+
+- telemetry overlays
+- flight route
+- smart reframing
+- advanced color
+- stabilization
+- more camera/drone profiles
+
+Polly may modify these phases after architecture review.
+
+---
+
+# 60. MVP SUCCESS CRITERIA
+
+The first genuinely useful AeroDirector version should be able to:
+
+1. Launch as a Windows desktop app.
+
+2. Create a project.
+
+3. Import real DJI H.264/H.265 footage.
+
+4. Read useful metadata.
+
+5. Generate proxies.
+
+6. Smoothly preview footage.
+
+7. Place clips on timeline.
+
+8. Trim/split/reorder clips.
+
+9. Add music.
+
+10. Add basic transitions.
+
+11. Perform basic color/LUT adjustment.
+
+12. Export using hardware acceleration where available.
+
+13. Save/reopen the project.
+
+14. Expose the project through MCP.
+
+15. Allow Claude Code to inspect and edit a project.
+
+16. Allow Codex to inspect and edit a project.
+
+17. Use supported locally authenticated subscription-based CLI workflows wherever officially possible.
+
+18. Keep every AI timeline edit reversible.
+
+If we achieve this reliably, AeroDirector already has real value.
+
+---
+
+# 61. QUALITY BAR
+
+Do not produce a toy demo disguised as an application.
+
+Prioritize:
+
+correctness
+> performance
+> reliability
+> architecture
+> UX polish
+> feature count
+
+AeroDirector handling a few things extremely well is better than having 100 broken buttons.
+
+Video editors fail when the underlying playback/render/timeline model is weak.
+
+Build the foundation carefully.
+
+---
+
+# 62. AVOID OVERENGINEERING
+
+At the same time, do not spend months designing imaginary future abstractions.
+
+Use architecture that supports growth but keep the first implementation practical.
+
+Do not implement:
+
+- collaboration
+- cloud storage
+- user accounts
+- marketplace
+- plugins marketplace
+- mobile app
+- Premiere replacement features
+
+until the core local Windows editing workflow is excellent.
+
+---
+
+# 63. DECISION RECORDS
+
+For major architecture decisions create concise ADR/decision entries.
+
+Examples:
+
+Why Tauri?
+
+Why libmpv vs WebCodecs?
+
+Why SQLite?
+
+Why FFmpeg?
+
+Why this project schema?
+
+Why stdio MCP?
+
+Why this Claude integration?
+
+Why this Codex integration?
+
+This helps future agents understand the reasoning.
+
+---
+
+# 64. INITIAL TASK
+
+Start NOW with planning and research.
+
+Do NOT begin by generating the entire application.
+
+Perform the following:
+
+1. Restate the product vision in precise engineering terms.
+
+2. Research the current state of:
+   - Claude Code subscription authentication
+   - Claude Code non-interactive/automation support
+   - Claude Code MCP
+   - Codex ChatGPT subscription authentication
+   - Codex non-interactive/automation support
+   - Codex MCP
+   - Tauri 2 video limitations
+   - suitable Windows preview engines
+   - FFmpeg GPU acceleration
+   - DJI video metadata / SRT / color workflows
+   - existing SkyCut project
+   - current relevant open-source video editor architectures
+
+3. Have Claude create an architecture proposal.
+
+4. Have Codex independently critique the proposal.
+
+5. Resolve disagreements.
+
+6. Identify risky assumptions.
+
+7. Run small technical spikes when a decision cannot reliably be made from documentation alone.
+
+8. Produce the complete planning document set.
+
+9. Produce the phased implementation plan.
+
+10. Define Phase 0 proof-of-concept tests.
+
+11. Define concrete acceptance criteria for Phase 0 and MVP.
+
+12. Present a final consolidated architecture and implementation plan before large-scale production coding begins.
+
+Do not ask the user minor implementation questions.
+
+Make sensible professional assumptions and document them.
+
+Only surface questions that would materially change the product direction.
+
+The final goal is:
+
+**AeroDirector — a premium local-first Windows drone video editor optimized for DJI footage, combining manual editing, intelligent drone-footage analysis, automatic cinematic editing, and direct controllability by Claude and Codex through MCP and supported subscription-authenticated local CLI workflows.**
