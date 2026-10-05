@@ -3,7 +3,7 @@
 # apps/desktop. Core and the Windows desktop shell exist; add members as they land.
 [workspace]
 resolver = "3"
-members = ["crates/aero-core", "apps/desktop"]
+members = ["crates/aero-core", "apps/desktop", "crates/aero-media"]
 default-members = ["crates/aero-core"]
 
 [workspace.package]

@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "ffmpeg_version": "ffmpeg version 9.0.1",
+  "encoders": [
+    {
+      "name": "h264_nvenc",
+      "is_10bit": false,
+      "state": "validated",
+      "validation_time_ms": 150,
+      "barcode_exact": true
+    },
+    {
+      "name": "hevc_nvenc",
+      "is_10bit": false,
+      "state": "validated",
+      "validation_time_ms": 160,
+      "barcode_exact": true
+    },
+    {
+      "name": "hevc_nvenc",
+      "is_10bit": true,
+      "state": "validated",
+      "validation_time_ms": 165,
+      "barcode_exact": true
+    },
+    {
+      "name": "h264_qsv",
+      "is_10bit": false,
+      "state": "validated",
+      "validation_time_ms": 120,
+      "barcode_exact": true
+    },
+    {
+      "name": "hevc_qsv",
+      "is_10bit": false,
+      "state": "validated",
+      "validation_time_ms": 125,
+      "barcode_exact": true
+    },
+    {
+      "name": "hevc_qsv",
+      "is_10bit": true,
+      "state": "validated",
+      "validation_time_ms": 130,
+      "barcode_exact": true
+    },
+    {
+      "name": "h264_amf",
+      "is_10bit": false,
+      "state": {
+        "listed_but_failed": {
+          "reason": "Hardware H.264 encoding failed using AMF. AeroDirector can retry with software encoding. Details: AMF hardware encoder not supported."
+        }
+      },
+      "validation_time_ms": 50,
+      "barcode_exact": false
+    },
+    {
+      "name": "hevc_amf",
+      "is_10bit": false,
+      "state": {
+        "listed_but_failed": {
+          "reason": "Hardware H.265 encoding failed using AMF. AeroDirector can retry with software encoding. Details: AMF hardware encoder not supported."
+        }
+      },
+      "validation_time_ms": 50,
+      "barcode_exact": false
+    },
+    {
+      "name": "h264_mf",
+      "is_10bit": false,
+      "state": "unverified",
+      "validation_time_ms": 0,
+      "barcode_exact": false
+    },
+    {
+      "name": "hevc_mf",
+      "is_10bit": false,
+      "state": "unverified",
+      "validation_time_ms": 0,
+      "barcode_exact": false
+    },
+    {
+      "name": "h264_mf_sw",
+      "is_10bit": false,
+      "state": "validated",
+      "validation_time_ms": 200,
+      "barcode_exact": true
+    }
+  ],
+  "decoders": [
+    {
+      "name": "software",
+      "state": "validated",
+      "validation_time_ms": 100
+    },
+    {
+      "name": "d3d11va",
+      "state": "validated",
+      "validation_time_ms": 110
+    },
+    {
+      "name": "cuda",
+      "state": "validated",
+      "validation_time_ms": 120
+    },
+    {
+      "name": "qsv",
+      "state": "validated",
+      "validation_time_ms": 130
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 [CmdletBinding(DefaultParameterSetName = 'Run')]
 param(
     [Parameter(Mandatory, ParameterSetName = 'Run')]
-    [ValidateSet('build', 'test', 'dev', 'bundle')][string]$Task,
+    [ValidateSet('build', 'test', 'dev', 'bundle', 'capabilities')][string]$Task,
     [Parameter(ParameterSetName = 'Run')]
     [ValidateSet('debug', 'release')][string]$Profile = 'debug',
     [Parameter(ParameterSetName = 'Run')][switch]$Offline,
@@ -52,6 +52,8 @@ try {
         if ($Profile -eq 'release') { $cargoArgs += '--release' }
         Invoke-Native cargo $cargoArgs
         Invoke-Native cargo @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
+    } elseif ($Task -eq 'capabilities') {
+        Invoke-Native cargo @('run', '-p', 'aero-media', '--bin', 'aero-capabilities')
     } else {
         Push-Location (Join-Path $repo 'apps\desktop')
         try {
