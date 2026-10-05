@@ -33,13 +33,13 @@
 
 | Environment | Candidate | Version | Notes |
 |---|---|---|---|
-| WSL Linux | `/home/maros/.local/bin/codex` | `codex-cli 0.160.0` | Resolves to `/home/maros/.codex/packages/standalone/releases/0.160.0-x86_64-unknown-linux-musl/bin/codex`; ELF executable. |
-| WSL Linux | `/home/maros/.local/bin/claude` | `2.1.289 (Claude Code)` | Resolves to `/home/maros/.local/share/claude/versions/2.1.289`; ELF executable. |
-| Windows native, first PowerShell match | `C:\Users\maros\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe` | `codex-cli 0.159.0` | Preferred over the older npm shim in the observed Windows PATH. |
-| Windows npm alternative | `C:\Users\maros\AppData\Roaming\npm\codex.cmd` | `codex-cli 0.157.0` | `codex.ps1` and extensionless `codex` also exist in this directory. Version obtained by invoking this specific `.cmd`. |
-| Windows native | `C:\Users\maros\.local\bin\claude.exe` | `2.1.286 (Claude Code)` | Native executable, distinct from Linux installation. |
+| WSL Linux | `/home/<user>/.local/bin/codex` | `codex-cli 0.160.0` | Resolves to `/home/<user>/.codex/packages/standalone/releases/0.160.0-x86_64-unknown-linux-musl/bin/codex`; ELF executable. |
+| WSL Linux | `/home/<user>/.local/bin/claude` | `2.1.289 (Claude Code)` | Resolves to `/home/<user>/.local/share/claude/versions/2.1.289`; ELF executable. |
+| Windows native, first PowerShell match | `C:\Users\<user>\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe` | `codex-cli 0.159.0` | Preferred over the older npm shim in the observed Windows PATH. |
+| Windows npm alternative | `C:\Users\<user>\AppData\Roaming\npm\codex.cmd` | `codex-cli 0.157.0` | `codex.ps1` and extensionless `codex` also exist in this directory. Version obtained by invoking this specific `.cmd`. |
+| Windows native | `C:\Users\<user>\.local\bin\claude.exe` | `2.1.286 (Claude Code)` | Native executable, distinct from Linux installation. |
 
-**VERIFIED (command):** `C:\Users\maros\.local\bin\codex.exe` and `%APPDATA%\npm\claude.cmd` were absent. This is a targeted discovery result, not an exhaustive disk inventory.
+**VERIFIED (command):** `C:\Users\<user>\.local\bin\codex.exe` and `%APPDATA%\npm\claude.cmd` were absent. This is a targeted discovery result, not an exhaustive disk inventory.
 
 **VERIFIED (commands):** Linux `node` was not on the probe PATH. `npm` resolved to `/mnt/c/Program Files/nodejs/npm`, reporting `11.16.0`. Windows `node.exe` and npm candidates existed in `C:\Program Files\nodejs` and a Hermes-managed directory. The detected Linux agents are standalone executables; finding Windows npm in a WSL PATH does not establish a Linux npm installation.
 
@@ -52,7 +52,7 @@
 | WSL `claude auth status` | Exit `0`; selected JSON: `loggedIn=true`, `authMethod=claude.ai`, `apiProvider=firstParty`, `subscriptionType=pro` | **VERIFIED (command):** Claude subscription login state detected. |
 | Native `claude.exe auth status` | Same selected fields; exit `0` | **VERIFIED (command):** native Claude subscription login state detected. |
 
-**VERIFIED (command):** Claude reported config directories `/home/maros/.claude` and `C:\Users\maros\.claude` respectively. Account identifiers and emails were suppressed from probe output. No `auth.json`, Claude credential file, token value or keychain entry was read by the researcher.
+**VERIFIED (command):** Claude reported config directories `/home/<user>/.claude` and `C:\Users\<user>\.claude` respectively. Account identifiers and emails were suppressed from probe output. No `auth.json`, Claude credential file, token value or keychain entry was read by the researcher.
 
 **UNVERIFIED — unresolved:** current inference entitlement, token validity against the service, quota, model availability, actual MCP connection and editor integration. Status success is not a successful inference turn. No billable/subscription-consuming connection test was run.
 
@@ -67,7 +67,7 @@
 | Linux `uname -r` | `6.18.40.1-microsoft-standard-WSL2` |
 | `/etc/os-release` | Ubuntu `26.04.1 LTS`, Resolute Raccoon |
 | `wslinfo --networking-mode` | `nat`, exit `0` |
-| `%USERPROFILE%\.wslconfig` existence, checked from both OS sides | `C:\Users\maros\.wslconfig` absent |
+| `%USERPROFILE%\.wslconfig` existence, checked from both OS sides | `C:\Users\<user>\.wslconfig` absent |
 | `/etc/wsl.conf` | `systemd=true`; default user `maros` |
 | `ip route show default` | Default gateway `172.23.208.1`, interface `eth0` |
 | `/proc/sys/fs/binfmt_misc/WSLInterop` | Enabled, interpreter `/init` |
@@ -76,10 +76,10 @@
 **VERIFIED (commands):** both launch directions work for version probes:
 
 ```text
-wsl.exe -d Ubuntu -e /home/maros/.local/bin/codex --version
-wsl.exe -d Ubuntu -e /home/maros/.local/bin/claude --version
-/mnt/c/Users/maros/AppData/Local/Programs/OpenAI/Codex/bin/codex.exe --version
-/mnt/c/Users/maros/.local/bin/claude.exe --version
+wsl.exe -d Ubuntu -e /home/<user>/.local/bin/codex --version
+wsl.exe -d Ubuntu -e /home/<user>/.local/bin/claude --version
+/mnt/c/Users/<user>/AppData/Local/Programs/OpenAI/Codex/bin/codex.exe --version
+/mnt/c/Users/<user>/.local/bin/claude.exe --version
 ```
 
 **UNVERIFIED — unresolved:** a production stdio shim's streaming performance, MCP interoperability, firewall behavior, networking round trip and Linux process cleanup. Version probes establish invocation only.
@@ -194,17 +194,17 @@ Native executable:
   codex.exe
 argv:
   exec --json --color never --sandbox read-only
-  -C C:\Users\maros\Videos\Project --skip-git-repo-check
-  --output-schema C:\Users\maros\AppData\Local\AeroDirector\task.schema.json -
+  -C C:\Users\<user>\Videos\Project --skip-git-repo-check
+  --output-schema C:\Users\<user>\AppData\Local\AeroDirector\task.schema.json -
 
 WSL executable:
   C:\Windows\System32\wsl.exe
 argv:
-  -d Ubuntu --cd /mnt/c/Users/maros/Videos/Project
-  -e /home/maros/.local/bin/codex
+  -d Ubuntu --cd /mnt/c/Users/<user>/Videos/Project
+  -e /home/<user>/.local/bin/codex
   exec --json --color never --sandbox read-only
-  -C /mnt/c/Users/maros/Videos/Project --skip-git-repo-check
-  --output-schema /mnt/c/Users/maros/AppData/Local/AeroDirector/task.schema.json -
+  -C /mnt/c/Users/<user>/Videos/Project --skip-git-repo-check
+  --output-schema /mnt/c/Users/<user>/AppData/Local/AeroDirector/task.schema.json -
 
 Resume (cwd/sandbox parent options stay before the subcommand):
   codex exec --sandbox read-only -C <agent-cwd> --json
@@ -442,12 +442,12 @@ ProcessSupervisor: ownedProcess, jobHandle, LinuxSupervisorHandle?, IO, deadline
 **VERIFIED (commands):**
 
 ```text
-wslpath -u 'C:\Users\maros\Videos\Project'
-  => /mnt/c/Users/maros/Videos/Project
-wslpath -w /home/maros
+wslpath -u 'C:\Users\<user>\Videos\Project'
+  => /mnt/c/Users/<user>/Videos/Project
+wslpath -w /home/<user>
   => \\wsl.localhost\Ubuntu\home\maros
 wslpath -w '<current-workspace-linux-path>'
-  => C:\Users\maros\Nextcloud\Projekty Programovanie\Windows Instalacky\AI Drone Video Studio
+  => C:\Users\<user>\Nextcloud\Projekty Programovanie\Windows Instalacky\AI Drone Video Studio
 ```
 
 **VERIFIED (Microsoft docs):** Windows can access WSL files through `\\wsl$`; WSL can invoke Windows executables, and arguments passed to a Windows binary are not automatically converted. Mounted-drive roots are configurable, so `/mnt/c` is not a universal conversion rule. [File/command interoperability](https://learn.microsoft.com/en-us/windows/wsl/filesystems), [WSL interop](https://learn.microsoft.com/en-us/windows/dev-environment/wsl-interop).
