@@ -19,8 +19,10 @@ Branch `spike/sp-09-core-model`.
   - A frame and a sample are each a whole number of flicks, so index↔flick conversions are exact.
   - The sample index is `ceil(t / sample_flicks)` (VIDEO_ENGINE A-2). Per-frame sample counts come
     from absolute endpoints.
-  - Source time is `SrcTime { ticks, time_base: Rational32 }`. Comparison uses i128
-    cross-products. Ticks serialize as canonical decimal strings.
+  - Source time is `SrcTime { ticks, time_base: Rational32 }`. Exact comparisons go through
+    `cmp_fractions`, a continued-fraction descent that never forms a cross-product, so it cannot
+    overflow for any i128 input. They return `None` for a non-positive time base. Ticks serialize
+    as canonical decimal strings.
   - A sequence offset converts to source ticks only when the result is exact. Otherwise the result
     is `None`; it is never rounded.
   - All ranges are half-open.
@@ -41,6 +43,9 @@ Branch `spike/sp-09-core-model`.
     - V1 is packed from 0 with no gaps;
     - video and title boundaries sit on the frame grid, and audio boundaries on the 48 kHz grid;
     - content kind matches the track kind;
+    - the media row is well formed: a strictly positive time base shared by both available
+      endpoints, and `available_start <= available_end` (`InvalidTimeBase`,
+      `InvalidAvailableRange`);
     - the time base matches the media stream;
     - `available_start <= src_in` and `src_in + duration <= available_end`, both checked exactly;
     - durations are positive, starts are not negative, and the sequence fits in 24 h.
@@ -54,8 +59,11 @@ Branch `spike/sp-09-core-model`.
   - `compile` is pure. It emits the Ops `InsertClip`, `DeleteClip` and `UpdateClip { before, after }`
     against a working copy, then validates the result.
   - `CommandError` is a typed enum: unknown track or clip, ID in use, not magnetic, not on a
-    boundary, split outside the clip, range inside the clip, `SourceTimeNotRepresentable`,
-    overflow, `NoChange`, or a wrapped `ValidationError`.
+    boundary, split outside the clip, range inside the clip, `RangeOutOfBounds`,
+    `RangeMisaligned`, `SourceTimeNotRepresentable`, overflow, `NoChange`, or a wrapped
+    `ValidationError`.
+  - Untrusted times use checked arithmetic. A `RippleDelete` range is checked for bounds and frame
+    alignment before any arithmetic on it.
   - Every Op checks its exact precondition. `OpGroup::apply` is atomic and rolls back on failure.
     The inverse of a group is its reversed inverse Ops.
 - **`history`** (ADR 0004, ADR 0032).
@@ -78,34 +86,45 @@ The gates were run in WSL (Ubuntu 26.04, rustc 1.99.0) with
 ```text
 cargo fmt --all --check                              → exit 0
 cargo clippy --workspace --all-targets -- -D warnings → exit 0
-cargo test --workspace                               → 41 passed, 0 failed
+cargo test --workspace                               → 50 passed, 0 failed
 ```
 
-The 41 test functions break down as follows:
+The 50 test functions break down as follows:
 
-- 11 unit tests in `src/` (time and IDs).
-- 19 example tests in `tests/commands.rs`.
+- 12 unit tests in `src/` (time and IDs).
+- 23 example tests in `tests/commands.rs`.
 - 4 property tests in `tests/edit_props.rs`.
-- 7 property tests in `tests/time_props.rs`.
+- 11 property tests in `tests/time_props.rs`.
 
-Each of the **11 property tests runs 1000 generated cases**, which makes 11,000 generated cases per
+Each of the **15 property tests runs 1000 generated cases**, which makes 15,000 generated cases per
 run. `random_generator_exercises_every_command` adds 1000 more seeded random edit sequences. It
 fails if any Command kind commits fewer than 200 times. The tally at the time of writing, as
 committed/attempted:
 
 | Command | Committed / attempted |
 |---|---|
-| add | 6248 / 6788 |
-| move | 740 / 1909 |
-| trim | 1996 / 2812 |
-| split | 1474 / 1916 |
-| ripple_delete | 404 / 1102 |
-| reorder | 606 / 1468 |
-| remove | 918 / 918 |
-| undo | 5961 / 7719 |
-| redo | 3422 / 6458 |
+| add | 3421 / 6490 |
+| move | 574 / 1656 |
+| trim | 1439 / 2327 |
+| split | 980 / 1656 |
+| ripple_delete | 218 / 1307 |
+| reorder | 219 / 1069 |
+| remove | 708 / 708 |
+| undo | 4874 / 7955 |
+| redo | 2987 / 6556 |
 
-Properties (random histories over all 13 frame rates and a synthetic registry):
+Attempts include boundary-biased "wild" Commands and malformed media, which are meant to be
+rejected.
+
+Properties (random histories over all 13 frame rates and a synthetic registry). The generators
+are boundary-biased:
+
+- times: `i64::MIN`/`MAX` and their neighbours, ±24 h, and grid points just below the 24 h cap;
+- media: an extreme valid row with ticks near `i64::MAX` in a 1001/2e9 time base;
+- malformed media rows: 1/0, -1/n and 0/1 time bases, a reversed range, and mixed endpoint bases.
+
+The independent oracle (`check_invariants`) also checks grid alignment from first principles and
+the 24 h cap.
 
 | Property | Test |
 |---|---|
@@ -119,10 +138,38 @@ Properties (random histories over all 13 frame rates and a synthetic registry):
 | Frame↔flick and sample↔flick round-trips; half-open floor containment; ceil and floor brackets | `time_props.rs` |
 | Per-frame sample counts sum to the absolute span. The 29.97/48k pattern is 1602, 1602, 1601, 1602, 1601 (8008 per 5 frames, checked over one hour) | `per_frame_samples_sum_to_span`, `ntsc_48k_sample_pattern_is_8008_per_five_frames` |
 | Source tick conversion is exact or reports that the instant lies strictly between two ticks | `seq_to_ticks_is_exact` |
+| `cmp_exact`, `cmp_exact_plus_seq` and `cmp_fractions` agree with an arbitrary-precision big-integer oracle at full i64 and i128 extremes | `*_matches_bigint_oracle` |
+| A non-positive time base yields `None` and is never compared | `invalid_time_bases_are_rejected` |
 
 A sanity mutation check was done by hand. Removing the head check in strict accept, or dropping
 the source shift in split, makes the property tests fail. Dropping the V1 trim ripple makes the
 example test fail. The property tests allow it, because the broken trims are only rejected.
+
+## Cross-review fixes (Codex review of a70c316)
+
+| Finding | Fix | Regression tests |
+|---|---|---|
+| **R1 (major).** `cmp_exact_plus_seq` could overflow i128: ticks = `i64::MAX` in a 1001/2e9 base needs about 134 bits | Replaced the cross-products with `cmp_fractions`. The numerator stays below 2^125, and the comparison works on quotients and remainders only, with no floats. Both comparison functions now return `Option<Ordering>` | `extreme_plus_seq_comparison_does_not_overflow`, plus three big-integer oracle properties |
+| **R2 (major).** `RippleDelete` computed an unchecked range duration, so `[i64::MIN, i64::MAX)` overflowed | Bounds (`RangeOutOfBounds`) and frame alignment (`RangeMisaligned`) are checked first, then `checked_duration`. `SeqRange::duration` saturates | `extreme_ripple_ranges_are_rejected_without_side_effects` (head, hash and undo/redo depth unchanged), `extreme_times_in_other_commands_are_rejected`. The edit property also asserts unchanged stack depths on every rejection |
+| **R3 (major).** Time base positivity was never validated | `MediaInfo::validate` runs before any source comparison, with typed `InvalidTimeBase` and `InvalidAvailableRange` errors | `malformed_media_is_rejected_with_typed_errors`, plus malformed rows in the random registry |
+| **R4 (minor).** Generators missed extremes, and the oracle missed grid alignment and the cap | Added boundary-biased `Wild` acts and `Tv` values (raw extremes, near the 24 h cap), malformed and extreme media, and oracle checks for grid alignment and the 24 h cap | `clips_may_end_at_but_not_past_the_24h_cap`, all properties |
+
+## Recommended target model for slice 2 (not implemented)
+
+These are the reviewer's recommendations, adopted by Polly ruling. Both are to land **before Ops
+are persisted**.
+
+- **Source time.** A clip's source becomes a native PTS anchor plus an exact rational offset or
+  time map.
+  - The source frame is selected by `pts_i <= mapped_time < pts_(i+1)`.
+  - Trims and splits on the sequence grid preserve the mapping phase instead of snapping the
+    source start on its own.
+  - This removes the temporary `SourceTimeNotRepresentable` limitation.
+- **Persistence-ready history.** `Branch::execute` and `accept` should return a *prepared
+  transaction* (effects, the stack changes, and the new head) instead of mutating in place. Branch
+  and draft also need restore APIs (around `history.rs` `execute` and `undo`). Together these let
+  the SQLite actor persist effects, receipts and undo/redo stack changes atomically in one
+  transaction.
 
 ## What is NOT proven yet (later SP-09 slices)
 
@@ -141,10 +188,10 @@ example test fail. The property tests allow it, because the broken trims are onl
   - 500-item scale and derived churn;
   - a Windows-native build of this crate. The WSL run passes; the Windows MSVC build is pending
     the Windows toolchain.
-- **Known limitation.** A trim, split or ripple-delete that would move `src_in` by a time that is
+- **Known limitation (temporary, by Polly ruling).** A trim, split or ripple-delete that would move `src_in` by a time that is
   not a whole number of ticks is rejected with `SourceTimeNotRepresentable`. One example is a
-  29.97 fps frame against a 1/1000 time base. This keeps source time exact and unrounded, but the
-  UX for such media needs a decision before V0.
+  29.97 fps frame against a 1/1000 time base. This keeps source time exact and unrounded. The
+  slice-2 source model above replaces it.
 
 ## Dependencies and licenses
 
