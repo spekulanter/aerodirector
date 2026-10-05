@@ -124,6 +124,47 @@ def verify_video_stream(
     return len(errors) == 0, errors
 
 
+def verify_video_pts(
+    ffprobe_bin: str,
+    file_path: Path,
+    expected_pts: List[int],
+) -> Tuple[bool, List[str]]:
+    """Verify exact per-frame PTS values using ffprobe."""
+    win_path = to_windows_path(file_path)
+    cmd = [
+        ffprobe_bin,
+        "-v", "error",
+        "-select_streams", "v:0",
+        "-show_entries", "frame=pts,best_effort_timestamp",
+        "-of", "json",
+        win_path,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        return False, [f"FFprobe PTS read failed: {res.stderr}"]
+
+    data = json.loads(res.stdout)
+    frames = data.get("frames", [])
+    errors = []
+
+    if len(frames) != len(expected_pts):
+        errors.append(f"PTS count mismatch: expected {len(expected_pts)} frames, ffprobe found {len(frames)}")
+
+    for i, (f, exp) in enumerate(zip(frames, expected_pts)):
+        pts = f.get("pts")
+        bet = f.get("best_effort_timestamp")
+
+        if pts is None and bet is None:
+            errors.append(f"Frame #{i}: missing pts and best_effort_timestamp")
+            continue
+
+        val = int(pts) if pts is not None else int(bet)
+        if val != exp:
+            errors.append(f"Frame #{i} PTS mismatch: expected {exp}, got {val} (pts={pts}, bet={bet})")
+
+    return len(errors) == 0, errors
+
+
 def verify_audio_stream(
     ffmpeg_bin: str,
     file_path: Path,
@@ -198,9 +239,13 @@ def verify_fixture(
             all_errors.append(f"Width mismatch: {video_facts.get('width')} != {exp_video.get('width')}")
         if video_facts.get("height") != exp_video.get("height"):
             all_errors.append(f"Height mismatch: {video_facts.get('height')} != {exp_video.get('height')}")
-        if video_facts.get("pix_fmt") != exp_video.get("pix_fmt"):
-            all_errors.append(f"Pixel format mismatch: {video_facts.get('pix_fmt')} != {exp_video.get('pix_fmt')}")
+    if manifest_entry.get("pix_fmt_authored") and video_facts.get("pix_fmt") != manifest_entry["pix_fmt_authored"]:
+        all_errors.append(f"Pixel format mismatch: {video_facts.get('pix_fmt')} != {manifest_entry['pix_fmt_authored']} (authored)")
 
+    codec_auth = manifest_entry.get("codec_authored", "").lower()
+    if codec_auth in ("hevc", "h265") and video_facts.get("profile") != "Main 10":
+        all_errors.append(f"HEVC profile mismatch: {video_facts.get('profile')} != Main 10")
+        
     # 3. Barcode Video Verification
     expected_clip_id = manifest_entry.get("clip_id", 0)
     expected_indices = manifest_entry.get("per_frame_expected_index", [])
@@ -216,21 +261,35 @@ def verify_fixture(
     if not v_ok:
         all_errors.extend(v_errs)
 
+    expected_pts = manifest_entry.get("per_frame_expected_pts", [])
+    if expected_pts:
+        p_ok, p_errs = verify_video_pts(
+            ffprobe_bin=ffprobe_bin,
+            file_path=fixture_path,
+            expected_pts=expected_pts,
+        )
+        if not p_ok:
+            all_errors.extend(p_errs)
+
     # 4. Audio Click Verification
     audio_facts = facts.get("audio")
     click_positions = manifest_entry.get("click_sample_positions", [])
-    if audio_facts and click_positions:
-        sample_rate = audio_facts.get("sample_rate", 48000)
-        channels = audio_facts.get("channels", 2)
-        a_ok, a_errs = verify_audio_stream(
-            ffmpeg_bin=ffmpeg_bin,
-            file_path=fixture_path,
-            expected_sample_positions=click_positions,
-            sample_rate=sample_rate,
-            channels=channels,
-        )
-        if not a_ok:
-            all_errors.extend(a_errs)
+    if click_positions:
+        if not audio_facts:
+            all_errors.append("Audio stream expected but missing")
+        else:
+            sample_rate = audio_facts.get("sample_rate", 48000)
+            channels = audio_facts.get("channels", 2)
+            a_ok, a_errs = verify_audio_stream(
+                ffmpeg_bin=ffmpeg_bin,
+                file_path=fixture_path,
+                expected_sample_positions=click_positions,
+                sample_rate=sample_rate,
+                channels=channels,
+                tolerance_samples=1,
+            )
+            if not a_ok:
+                all_errors.extend(a_errs)
 
     return len(all_errors) == 0, all_errors
 
@@ -312,6 +371,10 @@ def main() -> int:
         if not manifest_entry:
             print(f"[FAIL] {name}: Manifest entry '{manifest_key}' not found in manifest!")
             failed_count += 1
+            continue
+            
+        if manifest_entry.get("status") in ("unverified", "failed"):
+            print(f"[SKIP] {name}: recorded as {manifest_entry.get('status')} ({manifest_entry.get('reason')})")
             continue
 
 

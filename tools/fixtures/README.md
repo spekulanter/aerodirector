@@ -3,6 +3,7 @@
 Synthetic video fixture generator and independent verification oracle supporting Phase 0 spikes (**SP-02**, **SP-03**, **SP-05**, **SP-06**, **SP-07**) and downstream NLE acceptance tests.
 
 Project license: **Apache-2.0**. Pure Python 3 standard library only (no pip dependencies).
+Note: `libx264` and `libx265` are used as dev-only GPL encoders for fixture generation only (ADR 0043) and are never part of the app artifact.
 
 ---
 
@@ -64,36 +65,31 @@ Generate all fixtures into default `%LOCALAPPDATA%\AeroDirector\fixtures`:
 python3 tools/fixtures/gen_fixtures.py
 ```
 
-Force overwrite existing fixtures:
-```bash
-python3 tools/fixtures/gen_fixtures.py --force
-```
-
 Generate only HEVC clips:
 ```bash
-python3 tools/fixtures/gen_fixtures.py -f hevc --force
+python3 tools/fixtures/gen_fixtures.py -f hevc
 ```
 
 Generate to a custom directory:
 ```bash
-python3 tools/fixtures/gen_fixtures.py -o /mnt/c/Users/maros/AppData/Local/AeroDirector/custom_fixtures --force
+python3 tools/fixtures/gen_fixtures.py -o /mnt/c/Users/<user>/AppData/Local/AeroDirector/custom_fixtures
 ```
 
 Verify all fixtures against `manifest.json`:
 ```bash
-python3 tools/fixtures/verify_fixture.py /mnt/c/Users/maros/AppData/Local/AeroDirector/fixtures
+python3 tools/fixtures/verify_fixture.py /mnt/c/Users/<user>/AppData/Local/AeroDirector/fixtures
 ```
 
 Verify a single fixture file:
 ```bash
-python3 tools/fixtures/verify_fixture.py /mnt/c/Users/maros/AppData/Local/AeroDirector/fixtures/h264_1080p_60fps_48k_stereo.mp4
+python3 tools/fixtures/verify_fixture.py /mnt/c/Users/<user>/AppData/Local/AeroDirector/fixtures/h264_1080p_60fps_48k_stereo.mp4
 ```
 
 ### From Windows (PowerShell / Command Prompt)
 
 ```powershell
 # Generation
-python tools\fixtures\gen_fixtures.py --force
+python tools\fixtures\gen_fixtures.py
 
 # Verification
 python tools\fixtures\verify_fixture.py $env:LOCALAPPDATA\AeroDirector\fixtures
@@ -163,3 +159,7 @@ Integration tests verify end-to-end fixture generation, manifest emission, and c
 ```bash
 python3 -m unittest discover tools/fixtures
 ```
+
+## Licensing
+
+AeroDirector uses `libx264` and `libx265` as development-only encoders for generating synthetic test fixtures. These encoders are licensed under the GPL. They are used **only** during development for fixture generation (per ADR 0043) and are **never** linked into, distributed with, or shipped as part of the default `lgpl` app artifact.

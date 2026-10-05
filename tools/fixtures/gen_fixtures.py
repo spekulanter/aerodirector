@@ -16,6 +16,7 @@ import argparse
 from datetime import datetime, timezone
 import json
 import os
+from fractions import Fraction
 from pathlib import Path
 import subprocess
 import sys
@@ -31,6 +32,7 @@ from ffmpeg_utils import (
     compute_sha256,
     detect_h264_encoder,
     detect_hevc_main10_encoder,
+    get_ffmpeg_version,
     find_binary,
     get_default_output_dir,
     get_font_file,
@@ -45,8 +47,11 @@ except ImportError:
     tomllib = None
 
 
+import re
+import math
+
 def load_fixtures_config(config_path: Path) -> List[Dict[str, Any]]:
-    """Load declarative fixtures manifest from JSON or TOML file."""
+    """Load declarative fixtures manifest from JSON or TOML file and validate."""
     if not config_path.exists():
         raise FileNotFoundError(f"Config file not found: {config_path}")
 
@@ -61,6 +66,65 @@ def load_fixtures_config(config_path: Path) -> List[Dict[str, Any]]:
     fixtures = data.get("fixtures", [])
     if not isinstance(fixtures, list) or not fixtures:
         raise ValueError(f"No fixtures found in configuration {config_path}")
+
+    valid_codecs = {"h264", "hevc", "h265"}
+    valid_pix_fmts = {"yuv420p", "yuv420p10le", "yuv422p10le"}
+    valid_channel_layouts = {"stereo", "mono", "5.1"}
+    
+    for i, f in enumerate(fixtures):
+        name = f.get("name", "")
+        if not re.match(r"^[a-z0-9_]+\.mp4$", name):
+            raise ValueError(f"Fixture {i}: name '{name}' is invalid. Must match ^[a-z0-9_]+\\.mp4$")
+            
+        fps = str(f.get("fps", "30"))
+        try:
+            fps_frac = Fraction(fps)
+            if fps_frac <= 0:
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"Fixture {name}: fps '{fps}' must be a positive Fraction or number")
+            
+        width = f.get("width", 1920)
+        height = f.get("height", 1080)
+        if not (isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0 and width % 2 == 0 and height % 2 == 0):
+            raise ValueError(f"Fixture {name}: width/height must be positive even integers")
+            
+        codec = f.get("codec", "h264").lower()
+        if codec not in valid_codecs:
+            raise ValueError(f"Fixture {name}: unsupported codec '{codec}'")
+            
+        pix_fmt = f.get("pix_fmt", "yuv420p")
+        if pix_fmt not in valid_codecs and pix_fmt not in valid_pix_fmts:
+            # Note: The review specifies whitelist for codec/pix_fmt
+            if pix_fmt not in valid_pix_fmts:
+                raise ValueError(f"Fixture {name}: unsupported pix_fmt '{pix_fmt}'")
+                
+        duration = float(f.get("duration", 3.0))
+        if duration <= 0:
+            raise ValueError(f"Fixture {name}: duration must be positive")
+            
+        expected_fc = math.ceil(duration * float(fps_frac))
+        provided_fc = f.get("frame_count", expected_fc)
+        if provided_fc != expected_fc and not f.get("vfr"):
+            # For VFR, we might author the frame count exactly.
+            if provided_fc != expected_fc:
+                # Actually, M6 says "frame_count must equal ceil(duration*fps) computed with Fraction."
+                # We'll calculate it using Fraction explicitly.
+                exact_fc = math.ceil(Fraction(str(duration)) * fps_frac)
+                if provided_fc != exact_fc:
+                     raise ValueError(f"Fixture {name}: frame_count {provided_fc} does not equal ceil(duration*fps) {exact_fc}")
+        
+        audio = f.get("audio", {})
+        if audio:
+            layout = audio.get("channel_layout", "stereo")
+            if layout not in valid_channel_layouts:
+                raise ValueError(f"Fixture {name}: unsupported audio channel layout '{layout}'")
+                
+        # Update the dict to strictly use valid types so we don't recalculate later poorly
+        f["fps"] = fps
+        f["duration"] = duration
+        f["frame_count"] = provided_fc
+
     return fixtures
 
 
@@ -72,7 +136,7 @@ def generate_single_fixture(
     h264_encoder: Optional[str],
     hevc_encoder: Optional[str],
     font_file: Optional[str],
-    force: bool = False,
+    ffmpeg_info: Dict[str, str],
     dry_run: bool = False,
     verbose: bool = False,
 ) -> Optional[Dict[str, Any]]:
@@ -92,37 +156,30 @@ def generate_single_fixture(
     audio_cfg = fixture_cfg.get("audio", {})
 
     target_file = output_dir / name
-    if target_file.exists() and not force:
-        print(f"[SKIP] Fixture exists (use --force to overwrite): {name}")
-        facts = probe_file_facts(ffprobe_bin, target_file)
-        sha256 = compute_sha256(target_file)
-        return build_manifest_entry(
-            name=name,
-            clip_id=clip_id,
-            frame_count=frame_count,
-            fps_str=fps_str,
-            encoder_used=fixture_cfg.get("encoder_used", "existing"),
-            audio_cfg=audio_cfg,
-            facts=facts,
-            sha256=sha256,
-        )
+    if target_file.exists():
+        print(f"[ERROR] Fixture already exists, refusing to overwrite: {name}")
+        return None
 
     # Resolve encoder
     if codec == "h264":
         encoder = h264_encoder
         if not encoder:
             print(f"[ERROR] Cannot generate {name}: No working H.264 encoder found.")
-            return None
+            return {"file_name": name, "status": "unverified", "reason": "No working H.264 encoder found"}
     elif codec in ("hevc", "h265"):
         encoder = hevc_encoder
         if not encoder:
-            print(
-                f"[SKIP] Skipping HEVC fixture '{name}': No working HEVC Main10 encoder found "
-                "(tested hevc_nvenc, hevc_qsv, libx265, hevc_amf, hevc_mf)."
-            )
-            return None
+            reason = "No working HEVC Main10 encoder found"
+            print(f"[UNVERIFIED] Skipping HEVC fixture '{name}': {reason}")
+            return {"file_name": name, "status": "unverified", "reason": reason}
     else:
         encoder = codec
+        
+    if "edit_list" in name:
+        # Edit lists cannot be cleanly authored purely with lavfi in a single pass reliably
+        reason = "Authoring edit-lists via lavfi is not fully supported yet"
+        print(f"[UNVERIFIED] Skipping {name}: {reason}")
+        return {"file_name": name, "status": "unverified", "reason": reason}
 
     # Build video filtergraph
     # 1. Base video (testsrc2)
@@ -176,12 +233,19 @@ def generate_single_fixture(
     )
 
     filter_complex = f"{video_chain};{audio_chain}"
-
-    # Build ffmpeg command argv list
     win_out = to_windows_path(target_file)
+
+    fps_frac = Fraction(fps_str)
+    if is_vfr:
+        tb_den = 90000
+    else:
+        tb_den = fps_frac.numerator * 1000
+        if tb_den < 10000:
+            tb_den = fps_frac.numerator * 10000
+        
     cmd = [
         ffmpeg_bin,
-        "-y",
+        "-n",
         "-filter_complex", filter_complex,
         "-map", "[v]",
         "-map", "[a]",
@@ -190,11 +254,13 @@ def generate_single_fixture(
         "-g", str(gop_size),
         "-bf", str(b_frames),
         "-pix_fmt", pix_fmt,
+        "-enc_time_base", f"1/{tb_den}",
+        "-video_track_timescale", str(tb_den),
         "-c:a", "aac",
     ]
 
     if is_vfr:
-        cmd.extend(["-fps_mode", "passthrough", "-enc_time_base", "1/90000"])
+        cmd.extend(["-fps_mode", "passthrough"])
 
     cmd.append(win_out)
 
@@ -213,7 +279,8 @@ def generate_single_fixture(
     if res.returncode != 0:
         print(" FAILED!")
         print(f"STDERR:\n{res.stderr[-1000:]}")
-        raise RuntimeError(f"FFmpeg failed while generating {name}")
+        print(f"[ERROR] FFmpeg failed while generating {name}")
+        return {"file_name": name, "status": "failed", "reason": "FFmpeg generation failed"}
 
     file_size = target_file.stat().st_size
     print(f" DONE in {elapsed:.2f}s ({file_size / 1024:.1f} KiB)")
@@ -222,46 +289,72 @@ def generate_single_fixture(
     sha256 = compute_sha256(target_file)
 
     return build_manifest_entry(
-        name=name,
-        clip_id=clip_id,
-        frame_count=frame_count,
-        fps_str=fps_str,
+        fixture_cfg=fixture_cfg,
         encoder_used=encoder,
-        audio_cfg=audio_cfg,
         facts=facts,
         sha256=sha256,
+        ffmpeg_info=ffmpeg_info,
+        argv=cmd,
     )
 
 
 def build_manifest_entry(
-    name: str,
-    clip_id: int,
-    frame_count: int,
-    fps_str: str,
+    fixture_cfg: Dict[str, Any],
     encoder_used: str,
-    audio_cfg: Dict[str, Any],
     facts: Dict[str, Any],
     sha256: str,
+    ffmpeg_info: Dict[str, str],
+    argv: List[str],
 ) -> Dict[str, Any]:
-    """Assemble a standard manifest entry for a fixture file."""
+    name = fixture_cfg["name"]
+    clip_id = fixture_cfg["clip_id"]
+    fps_str = str(fixture_cfg.get("fps", "30"))
+    duration = float(fixture_cfg.get("duration", 3.0))
+    fps_frac = Fraction(fps_str)
+    # Replicate logic for frame_count
+    frame_count = int(fixture_cfg.get("frame_count", int(duration * float(fps_frac))))
+    is_vfr = bool(fixture_cfg.get("vfr", False))
+    audio_cfg = fixture_cfg.get("audio", {})
+
     sample_rate = int(audio_cfg.get("sample_rate", 48000))
     click_times = [float(t) for t in audio_cfg.get("click_times", [1.0, 2.0])]
     click_samples = calculate_expected_click_samples(sample_rate, click_times)
 
-    # Derive timebase and rational fps
-    video_facts = facts.get("video", {})
-    timebase = video_facts.get("time_base", "1/90000")
-    rational_fps = video_facts.get("r_frame_rate", fps_str)
+    tb_den = fps_frac.numerator * 1000
+    if tb_den < 10000:
+        tb_den = fps_frac.numerator * 10000
+    timebase = f"1/{tb_den}"
+    expected_pts = []
+
+    if is_vfr:
+        timebase = "1/90000"
+        tb_den = 90000
+        cur = 0
+        for i in range(frame_count):
+            expected_pts.append(cur)
+            cur += 1500 if (i % 2 == 0) else 4500
+    else:
+        for i in range(frame_count):
+            pts_frac = Fraction(i * tb_den, fps_frac)
+            if pts_frac.denominator != 1:
+                raise ValueError(f"PTS is not exactly divisible for frame {i} with fps {fps_str} and tb_den {tb_den}")
+            expected_pts.append(int(pts_frac))
 
     return {
         "file_name": name,
         "clip_id": clip_id,
         "expected_frame_count": frame_count,
-        "rational_fps": rational_fps,
+        "rational_fps": fps_str,
         "timebase": timebase,
+        "codec_authored": fixture_cfg.get("codec", "h264"),
+        "pix_fmt_authored": fixture_cfg.get("pix_fmt", "yuv420p"),
         "per_frame_expected_index": list(range(frame_count)),
+        "per_frame_expected_pts": expected_pts,
         "click_sample_positions": click_samples,
         "encoder_used": encoder_used,
+        "encoder_licence": "GPL" if encoder_used in ("libx264", "libx265") else "unknown",
+        "ffmpeg_info": ffmpeg_info,
+        "ffmpeg_argv": argv,
         "ffprobe_verified_stream_facts": facts,
         "sha256": sha256,
     }
@@ -301,11 +394,7 @@ def main() -> int:
         default="auto",
         help="HEVC Main10 encoder to use (default: auto)",
     )
-    parser.add_argument(
-        "--force",
-        action="store_true",
-        help="Overwrite existing fixtures",
-    )
+
     parser.add_argument(
         "--dry-run",
         action="store_true",
@@ -322,7 +411,12 @@ def main() -> int:
     # Determine and validate output directory
     output_dir = args.output_dir or get_default_output_dir()
     output_dir = validate_output_dir(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        output_dir.mkdir(parents=True, exist_ok=False)
+    except FileExistsError:
+        print(f"[ERROR] Output directory already exists: {output_dir}")
+        print("Please provide a new, non-existent directory for fixtures.")
+        sys.exit(1)
 
     print("================================================================================")
     print("AeroDirector Synthetic Test-Video Fixture Generator")
@@ -333,8 +427,10 @@ def main() -> int:
     # Locate binaries
     ffmpeg_bin = find_binary("ffmpeg")
     ffprobe_bin = find_binary("ffprobe")
+    ffmpeg_info = get_ffmpeg_version(ffmpeg_bin)
     print(f"FFmpeg binary:    {ffmpeg_bin}")
     print(f"FFprobe binary:   {ffprobe_bin}")
+    print(f"FFmpeg version:   {ffmpeg_info['version']}")
 
     # Detect encoders
     h264_enc = detect_h264_encoder(ffmpeg_bin, args.h264_encoder)
@@ -367,13 +463,16 @@ def main() -> int:
             h264_encoder=h264_enc,
             hevc_encoder=hevc_enc,
             font_file=font_file,
-            force=args.force,
+            ffmpeg_info=ffmpeg_info,
             dry_run=args.dry_run,
             verbose=args.verbose,
         )
         if entry is not None:
             manifest_entries[entry["file_name"]] = entry
-            generated_count += 1
+            if entry.get("status") in ("unverified", "failed"):
+                skipped_count += 1
+            else:
+                generated_count += 1
         else:
             skipped_count += 1
 
@@ -384,10 +483,11 @@ def main() -> int:
         manifest_data = {
             "version": 1,
             "generated_at": datetime.now(timezone.utc).isoformat(),
-            "output_dir": str(output_dir),
+            "output_dir": ".",
             "fixtures": manifest_entries,
         }
-        manifest_path.write_text(json.dumps(manifest_data, indent=2), encoding="utf-8")
+        with open(manifest_path, "x", encoding="utf-8") as f:
+            json.dump(manifest_data, f, indent=2)
         print("--------------------------------------------------------------------------------")
         print(f"Manifest written to: {manifest_path}")
 

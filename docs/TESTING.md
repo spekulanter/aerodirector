@@ -16,7 +16,7 @@ Select suites explicitly and fail if an intended suite collects **zero cases**. 
 
 ## Synthetic lavfi fixtures and private corpus
 
-Use lavfi generators for numbered/barcode/color frames, distinct clip IDs, sky/foliage/motion/range ramps, alpha/crossfade patches and synchronized flashes/audio clicks. Include rational 29.97/59.94, long GOP/B frames, VFR, odd timescales, negative PTS, MP4 edit lists/moov placement, 4:2:2, rotation/SAR, AAC priming, and 44.1/48/96 kHz mono/stereo/5.1. Expected source frame IDs and click times come from fixture manifests/independent generators, not the renderer under test.
+See [tools/fixtures/README.md](../tools/fixtures/README.md) for the synthetic lavfi generator and verify script. Use lavfi generators for numbered/barcode/color frames, distinct clip IDs, sky/foliage/motion/range ramps, alpha/crossfade patches and synchronized flashes/audio clicks. Include rational 29.97/59.94, long GOP/B frames, VFR, odd timescales, negative PTS, MP4 edit lists/moov placement, 4:2:2, rotation/SAR, AAC priming, and 44.1/48/96 kHz mono/stereo/5.1. Expected source frame IDs and click times come from fixture manifests/independent generators, not the renderer under test.
 
 Check in ≤4 MB total tiny bitstreams covering H.264, HEVC Main10, VFR/edit list, 4:2:2 and AAC priming with provenance, encoder/version/parameters and SHA-256. Main10 may be encoded once with dev NVENC/QSV or a dev-only tool; shipping LGPL cannot be assumed to reproduce it. Larger media is generated/downloaded privately and hash-pinned. Fuzz each SRT family for ten minutes in SP-08 and parser/command schemas in scheduled fuzz smoke.
 

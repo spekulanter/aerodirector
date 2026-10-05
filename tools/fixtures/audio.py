@@ -6,16 +6,30 @@ integer second positions (t = 1.0s, 2.0s, etc.). The cosine peak mathematically 
 at t = t_click, and AAC psychoacoustic encoding preserves the peak sample with <= 1 sample error.
 """
 
+from fractions import Fraction
 import struct
-from typing import List, Optional, Tuple
+from typing import List, Optional, Tuple, Union
+
+
+def parse_click_time(val: Union[float, int, str]) -> Fraction:
+    if isinstance(val, str) and "/" in val:
+        return Fraction(val)
+    return Fraction(str(val))
 
 
 def calculate_expected_click_samples(
     sample_rate: int,
-    click_times: List[float],
+    click_times: List[Union[float, int, str]],
 ) -> List[int]:
-    """Calculate the exact sample index for each click timestamp."""
-    return [round(t * sample_rate) for t in click_times]
+    """Calculate the exact sample index for each click timestamp, asserting it is an exact integer."""
+    samples = []
+    for t_val in click_times:
+        t = parse_click_time(t_val)
+        sample_frac = t * sample_rate
+        if sample_frac.denominator != 1:
+            raise ValueError(f"Click time {t_val} at {sample_rate}Hz does not land on a whole sample (got {sample_frac})")
+        samples.append(int(sample_frac))
+    return samples
 
 
 def get_lavfi_audio_filter(
@@ -23,7 +37,7 @@ def get_lavfi_audio_filter(
     channels: int = 2,
     channel_layout: str = "stereo",
     duration: float = 3.0,
-    click_times: Optional[List[float]] = None,
+    click_times: Optional[List[Union[float, int, str]]] = None,
 ) -> str:
     """Generate FFmpeg lavfi audio filter string using aevalsrc.
 
@@ -39,19 +53,20 @@ def get_lavfi_audio_filter(
 
     # Window width is 10ms (+/- 5ms from center)
     window_half = 0.005
-    between_conds = []
-    for ct in click_times:
-        t_start = ct - window_half
-        t_end = ct + window_half
-        between_conds.append(f"between(t\\, {t_start:.4f}\\, {t_end:.4f})")
+    expr_parts = []
+    for t_val in click_times:
+        t = parse_click_time(t_val)
+        t_float = float(t)
+        t_start = t_float - window_half
+        t_end = t_float + window_half
+        # Cosine burst centered exactly at t_float
+        part = (
+            f"if(between(t\\, {t_start:.5f}\\, {t_end:.5f})\\, "
+            f"cos(2*PI*1000*(t - {t_float:.5f})) * (1 - abs(t - {t_float:.5f}) / {window_half})\\, 0)"
+        )
+        expr_parts.append(part)
 
-    cond_str = " + ".join(between_conds)
-    # Cosine burst centered at each click: cos(2*PI*1000*(t-round(t))) * (1 - abs(t-round(t))/0.005)
-    expr = (
-        rf"if({cond_str}\, "
-        rf"cos(2*PI*1000*(t - round(t))) * (1 - abs(t - round(t)) / {window_half})\, 0)"
-    )
-
+    expr = " + ".join(expr_parts)
     filt = (
         f"aevalsrc='{expr}':s={sample_rate}:d={duration}:channel_layout={channel_layout}[a]"
     )

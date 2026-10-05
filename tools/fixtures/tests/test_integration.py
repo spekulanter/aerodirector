@@ -42,11 +42,8 @@ class TestFixtureIntegration(unittest.TestCase):
             raise unittest.SkipTest(f"FFmpeg or FFprobe not found: {e}")
 
     def setUp(self):
-        # Use a temporary directory outside the repo
-        # Default output parent dir or tempdir
-        base_dir = get_default_output_dir().parent
-        base_dir.mkdir(parents=True, exist_ok=True)
-        self.temp_dir = Path(tempfile.mkdtemp(prefix="test_fixtures_", dir=base_dir))
+        # Use a temporary directory
+        self.temp_dir = Path(tempfile.mkdtemp(prefix="test_fixtures_"))
 
     def tearDown(self):
         if self.temp_dir.exists():
@@ -84,8 +81,7 @@ class TestFixtureIntegration(unittest.TestCase):
             h264_encoder=self.h264_enc,
             hevc_encoder=None,
             font_file=self.font_file,
-            force=True,
-
+            ffmpeg_info={"version": "1.0", "buildconf": ""},
             dry_run=False,
             verbose=False,
         )
@@ -135,8 +131,7 @@ class TestFixtureIntegration(unittest.TestCase):
             h264_encoder=self.h264_enc,
             hevc_encoder=None,
             font_file=self.font_file,
-            force=True,
-
+            ffmpeg_info={"version": "1.0", "buildconf": ""},
             dry_run=False,
             verbose=False,
         )
@@ -172,6 +167,75 @@ class TestFixtureIntegration(unittest.TestCase):
         self.assertTrue(
             "sequence error" in error_text or "Frame count mismatch" in error_text,
             f"Expected sequence or frame count error in: {errors}"
+        )
+
+    def test_retimed_fails_verification(self):
+        """Deliberately retime a fixture; verify that PTS verification catches it."""
+        fixture_cfg = {
+            "name": "test_to_retime.mp4",
+            "clip_id": 43,
+            "codec": "h264",
+            "pix_fmt": "yuv420p",
+            "width": 640,
+            "height": 360,
+            "fps": "30000/1001",
+            "duration": 1.0,
+            "frame_count": 30,
+            "gop_size": 15,
+            "b_frames": 2,
+            "vfr": False,
+            "audio": {
+                "codec": "aac",
+                "sample_rate": 48000,
+                "channels": 2,
+                "channel_layout": "stereo",
+                "click_times": [],
+            },
+        }
+
+        entry = generate_single_fixture(
+            fixture_cfg=fixture_cfg,
+            output_dir=self.temp_dir,
+            ffmpeg_bin=self.ffmpeg_bin,
+            ffprobe_bin=self.ffprobe_bin,
+            h264_encoder=self.h264_enc,
+            hevc_encoder=None,
+            font_file=self.font_file,
+            ffmpeg_info={"version": "1.0", "buildconf": ""},
+            dry_run=False,
+            verbose=False,
+        )
+        self.assertIsNotNone(entry)
+        orig_file = self.temp_dir / "test_to_retime.mp4"
+        corrupted_file = self.temp_dir / "corrupted_retimed.mp4"
+
+        # Retime to exactly 30 fps
+        drop_cmd = [
+            self.ffmpeg_bin,
+            "-y",
+            "-i", to_windows_path(orig_file),
+            "-vf", "setpts=N/30/TB",
+            "-r", "30",
+            "-c:v", self.h264_enc,
+            "-an",
+            to_windows_path(corrupted_file),
+        ]
+        res = subprocess.run(drop_cmd, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, f"FFmpeg retime failed: {res.stderr}")
+
+        ok, errors = verify_fixture(
+            fixture_path=corrupted_file,
+            manifest_entry=entry,
+            ffmpeg_bin=self.ffmpeg_bin,
+            ffprobe_bin=self.ffprobe_bin,
+            skip_sha=True,
+        )
+        self.assertFalse(ok, "Verification should have failed on retimed file!")
+        self.assertGreater(len(errors), 0)
+        error_text = " ".join(errors)
+        self.assertTrue(
+            "PTS mismatch" in error_text,
+            f"Expected PTS mismatch error in: {errors}"
         )
 
 

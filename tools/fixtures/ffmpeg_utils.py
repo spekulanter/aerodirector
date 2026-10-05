@@ -47,12 +47,26 @@ def to_windows_path(path: str | Path) -> str:
             return f"{drive}:{rest}"
         return abs_path
 
+def get_ffmpeg_version(ffmpeg_bin: str) -> Dict[str, str]:
+    """Get ffmpeg version and buildconf."""
+    version = ""
+    buildconf = ""
+    try:
+        res1 = subprocess.run([ffmpeg_bin, "-version"], capture_output=True, text=True, check=True)
+        version = res1.stdout.splitlines()[0] if res1.stdout else ""
+        res2 = subprocess.run([ffmpeg_bin, "-buildconf"], capture_output=True, text=True, check=True)
+        buildconf = res2.stdout.strip()
+    except Exception:
+        pass
+    return {"version": version, "buildconf": buildconf}
+
 
 def get_repo_root() -> Optional[Path]:
-    """Find the root directory of the current git repository."""
+    """Find the root directory of the current git repository from this file's location."""
     try:
         res = subprocess.run(
             ["git", "rev-parse", "--show-toplevel"],
+            cwd=str(Path(__file__).parent),
             capture_output=True,
             text=True,
             check=True,
@@ -72,25 +86,31 @@ def validate_output_dir(output_dir: Path) -> Path:
     Raises ValueError on violation.
     """
     resolved = output_dir.resolve()
-    resolved_str = str(resolved).lower()
-
-    if "nextcloud" in resolved_str:
-        raise ValueError(
-            f"Security violation: Output directory cannot be located under Nextcloud: {output_dir}"
-        )
+    win_path = to_windows_path(resolved)
+    
+    # Case folded string paths for checking
+    paths_to_check = [str(resolved).lower(), win_path.lower()]
+    
+    for p in paths_to_check:
+        if "nextcloud" in p.replace("\\", "/").split("/"):
+            raise ValueError(f"Security violation: Output directory cannot be located under Nextcloud: {output_dir}")
 
     repo_root = get_repo_root()
     if repo_root:
-        try:
-            resolved.relative_to(repo_root)
+        repo_root_norm = os.path.normcase(str(repo_root))
+        res_norm = os.path.normcase(str(resolved))
+        if res_norm.startswith(repo_root_norm) and (len(res_norm) == len(repo_root_norm) or res_norm[len(repo_root_norm)] in (os.sep, os.altsep)):
             raise ValueError(
                 f"Policy violation: Output directory cannot be located inside the git repository: {output_dir}"
             )
-        except ValueError as e:
-            if "Output directory cannot be located inside" in str(e):
-                raise
-            # Not relative to repo_root -> valid!
-            pass
+            
+        win_repo = to_windows_path(repo_root)
+        win_repo_norm = os.path.normcase(win_repo)
+        win_res_norm = os.path.normcase(win_path)
+        if win_res_norm.startswith(win_repo_norm) and (len(win_res_norm) == len(win_repo_norm) or win_res_norm[len(win_repo_norm)] in ("\\", "/")):
+            raise ValueError(
+                f"Policy violation: Output directory cannot be located inside the git repository (Windows path collision): {output_dir}"
+            )
 
     return resolved
 
@@ -222,7 +242,6 @@ def probe_encoder(ffmpeg_bin: str, encoder_name: str, pix_fmt: str) -> bool:
     """Test if an encoder is available and can encode a test frame with the specified pixel format."""
     cmd = [
         ffmpeg_bin,
-        "-y",
         "-f", "lavfi",
         "-i", "nullsrc=s=320x240:d=0.1:r=10",
         "-c:v", encoder_name,
