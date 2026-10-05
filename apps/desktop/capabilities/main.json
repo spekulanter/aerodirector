@@ -1,0 +1,7 @@
+{
+  "identifier": "main",
+  "description": "Local main window may query shell version and pure core linkage only.",
+  "windows": ["main"],
+  "platforms": ["windows"],
+  "permissions": ["allow-shell-info"]
+}

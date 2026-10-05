@@ -67,3 +67,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and
 | [docs/research/](docs/research/) | Phase 0 research reports with evidence |
 | [docs/proposal/](docs/proposal/) | Proposal → critique → response → synthesis trail |
 | [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md) | Instructions for coding agents |
+
+## License
+
+Apache-2.0 (see [LICENSE](LICENSE) and [ADR 0043](docs/adr/0043-open-source-license.md)). Not affiliated with or endorsed by DJI.

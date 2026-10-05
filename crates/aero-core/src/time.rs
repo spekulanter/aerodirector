@@ -5,7 +5,7 @@
 //!   of flicks per frame/sample, so frame and sample indices convert exactly.
 //! * Source time is native rational PTS (`SrcTime`): integer ticks in the
 //!   stream's own `time_base`. It is never rounded to flicks; comparisons use
-//!   i128 cross-products.
+//!   overflow-safe rational comparisons.
 //! * Ranges are half-open `[start, end)`.
 //!
 //! No floating point is used anywhere (enforced by `clippy::float_arithmetic`).
@@ -83,8 +83,15 @@ impl SeqRange {
         Some(SeqRange::new(start, start.checked_add(duration)?))
     }
 
-    pub fn duration(self) -> SeqTime {
-        SeqTime(self.end.0 - self.start.0)
+    /// `end - start`, or `None` on overflow (e.g. untrusted extreme ranges).
+    pub fn checked_duration(self) -> Option<SeqTime> {
+        self.end.checked_sub(self.start)
+    }
+
+    /// `end - start` for ranges already known to be in bounds; saturates
+    /// instead of overflowing on untrusted input.
+    pub fn saturating_duration(self) -> SeqTime {
+        SeqTime(self.end.0.saturating_sub(self.start.0))
     }
 
     pub fn is_empty(self) -> bool {
@@ -151,16 +158,19 @@ impl SrcTime {
         SrcTime { ticks, time_base }
     }
 
-    /// Exact comparison across arbitrary time bases (i128 cross-products).
-    pub fn cmp_exact(self, other: SrcTime) -> Ordering {
-        // a.ticks * a.num / a.den  vs  b.ticks * b.num / b.den, both den > 0.
-        let lhs = i128::from(self.ticks)
-            * i128::from(self.time_base.num)
-            * i128::from(other.time_base.den);
-        let rhs = i128::from(other.ticks)
-            * i128::from(other.time_base.num)
-            * i128::from(self.time_base.den);
-        lhs.cmp(&rhs)
+    /// Exact comparison across arbitrary time bases. `None` if either time
+    /// base is not strictly positive.
+    pub fn cmp_exact(self, other: SrcTime) -> Option<Ordering> {
+        if !(self.time_base.is_valid_time_base() && other.time_base.is_valid_time_base()) {
+            return None;
+        }
+        // |ticks * num| < 2^63 * 2^31 = 2^94: fits i128.
+        Some(cmp_fractions(
+            i128::from(self.ticks) * i128::from(self.time_base.num),
+            i128::from(self.time_base.den),
+            i128::from(other.ticks) * i128::from(other.time_base.num),
+            i128::from(other.time_base.den),
+        ))
     }
 
     /// Advance by a sequence duration (speed 1). Returns `None` when the
@@ -172,22 +182,61 @@ impl SrcTime {
     }
 
     /// Exact comparison of `self + delta` (speed 1) against `other`, without
-    /// requiring `delta` to be representable in ticks.
-    pub fn cmp_exact_plus_seq(self, delta: SeqTime, other: SrcTime) -> Ordering {
-        // (t1*n1/d1 + delta/F) vs t2*n2/d2, multiply by d1*d2*F (> 0).
+    /// requiring `delta` to be representable in ticks. `None` if either time
+    /// base is not strictly positive.
+    pub fn cmp_exact_plus_seq(self, delta: SeqTime, other: SrcTime) -> Option<Ordering> {
+        if !(self.time_base.is_valid_time_base() && other.time_base.is_valid_time_base()) {
+            return None;
+        }
         let f = i128::from(FLICKS_PER_SECOND);
         let (n1, d1) = (
             i128::from(self.time_base.num),
             i128::from(self.time_base.den),
         );
-        let (n2, d2) = (
-            i128::from(other.time_base.num),
+        // self + delta = (t1*n1*F + delta*d1) / (d1*F). Bounds, with |t|,|delta|
+        // <= 2^63, n,d < 2^31 and F < 2^30: |t1*n1*F| < 2^124 and
+        // |delta*d1| < 2^94, so the numerator is < 2^125; d1*F < 2^61. No
+        // product of the two sides is ever formed (see `cmp_fractions`).
+        let lhs_num = i128::from(self.ticks) * n1 * f + i128::from(delta.0) * d1;
+        Some(cmp_fractions(
+            lhs_num,
+            d1 * f,
+            i128::from(other.ticks) * i128::from(other.time_base.num),
             i128::from(other.time_base.den),
-        );
-        // |t| < 2^63, n,d < 2^31, F < 2^30: each product < 2^125.
-        let lhs = i128::from(self.ticks) * n1 * d2 * f + i128::from(delta.0) * d1 * d2;
-        let rhs = i128::from(other.ticks) * n2 * d1 * f;
-        lhs.cmp(&rhs)
+        ))
+    }
+}
+
+/// Exactly compare `a_num / a_den` with `b_num / b_den` (dens > 0) without
+/// cross-multiplying, so it cannot overflow for any i128 inputs. Uses the
+/// continued-fraction descent: compare integer parts, then the reciprocals of
+/// the fractional parts (with the order reversed). Every intermediate value is
+/// bounded by the inputs' magnitudes; it terminates like Euclid's algorithm.
+pub fn cmp_fractions(a_num: i128, a_den: i128, b_num: i128, b_den: i128) -> Ordering {
+    assert!(
+        a_den > 0 && b_den > 0,
+        "cmp_fractions needs positive denominators"
+    );
+    let (mut an, mut ad, mut bn, mut bd) = (a_num, a_den, b_num, b_den);
+    let mut flipped = false;
+    loop {
+        let (aq, ar) = (an.div_euclid(ad), an.rem_euclid(ad));
+        let (bq, br) = (bn.div_euclid(bd), bn.rem_euclid(bd));
+        let ord = match aq.cmp(&bq) {
+            Ordering::Equal => match (ar == 0, br == 0) {
+                (true, true) => Ordering::Equal,
+                (true, false) => Ordering::Less,
+                (false, true) => Ordering::Greater,
+                (false, false) => {
+                    // ar/ad vs br/bd  <=>  bd/br vs ad/ar  (all positive)
+                    (an, ad, bn, bd) = (ad, ar, bd, br);
+                    flipped = !flipped;
+                    continue;
+                }
+            },
+            other => other,
+        };
+        return if flipped { ord.reverse() } else { ord };
     }
 }
 
@@ -547,11 +596,55 @@ mod tests {
         let a = SrcTime::new(90_000, Rational32::new(1, 90_000)); // 1 s
         let b = SrcTime::new(1_000, Rational32::new(1, 1_000)); // 1 s
         let c = SrcTime::new(1_001, Rational32::new(1, 1_000));
-        assert_eq!(a.cmp_exact(b), Ordering::Equal);
-        assert_eq!(a.cmp_exact(c), Ordering::Less);
+        assert_eq!(a.cmp_exact(b), Some(Ordering::Equal));
+        assert_eq!(a.cmp_exact(c), Some(Ordering::Less));
         let big = SrcTime::new(i64::MAX, Rational32::new(i32::MAX, 1));
         let small = SrcTime::new(i64::MIN, Rational32::new(i32::MAX, 1));
-        assert_eq!(big.cmp_exact(small), Ordering::Greater);
+        assert_eq!(big.cmp_exact(small), Some(Ordering::Greater));
+    }
+
+    /// R1 regression: ticks = i64::MAX in a 1001/2e9 time base needs ~134
+    /// bits when cross-multiplied with flicks; the comparison must not overflow.
+    #[test]
+    fn extreme_plus_seq_comparison_does_not_overflow() {
+        let tb = Rational32::new(1001, 2_000_000_000);
+        let max = SrcTime::new(i64::MAX, tb);
+        assert_eq!(
+            max.cmp_exact_plus_seq(SeqTime::ZERO, max),
+            Some(Ordering::Equal)
+        );
+        assert_eq!(
+            max.cmp_exact_plus_seq(SeqTime(1), max),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            max.cmp_exact_plus_seq(SeqTime(-1), max),
+            Some(Ordering::Less)
+        );
+        assert_eq!(
+            max.cmp_exact_plus_seq(SeqTime(i64::MIN), max),
+            Some(Ordering::Less)
+        );
+        let min = SrcTime::new(i64::MIN, Rational32::new(i32::MAX, 1));
+        let other = SrcTime::new(i64::MAX, Rational32::new(i32::MAX, 1));
+        assert_eq!(
+            min.cmp_exact_plus_seq(SeqTime(i64::MAX), other),
+            Some(Ordering::Less)
+        );
+        assert_eq!(
+            other.cmp_exact_plus_seq(SeqTime(i64::MAX), other),
+            Some(Ordering::Greater)
+        );
+        // Fractions closer than 1/(d1*d2) apart still order correctly.
+        assert_eq!(
+            cmp_fractions(i128::MAX, i128::MAX - 1, i128::MAX - 1, i128::MAX - 2),
+            Ordering::Less
+        );
+        assert_eq!(cmp_fractions(i128::MIN, 1, i128::MIN, 1), Ordering::Equal);
+        // Invalid time bases are never compared.
+        let zero_den = SrcTime::new(0, Rational32::new(1, 0));
+        assert_eq!(zero_den.cmp_exact(zero_den), None);
+        assert_eq!(zero_den.cmp_exact_plus_seq(SeqTime(1), zero_den), None);
     }
 
     #[test]
@@ -572,9 +665,9 @@ mod tests {
         let a = SrcTime::new(10, Rational32::new(1, 1_000));
         let end = SrcTime::new(43, Rational32::new(1, 1_000));
         // 10 ms + 33.366 ms = 43.366 ms > 43 ms
-        assert_eq!(a.cmp_exact_plus_seq(frame, end), Ordering::Greater);
+        assert_eq!(a.cmp_exact_plus_seq(frame, end), Some(Ordering::Greater));
         let end = SrcTime::new(44, Rational32::new(1, 1_000));
-        assert_eq!(a.cmp_exact_plus_seq(frame, end), Ordering::Less);
+        assert_eq!(a.cmp_exact_plus_seq(frame, end), Some(Ordering::Less));
     }
 
     #[test]

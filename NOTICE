@@ -1,0 +1,6 @@
+AeroDirector
+Copyright 2026 Maros Abel and AeroDirector contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+Binary distributions bundle third-party components under their own licences;
+see the third-party notices shipped with each build profile (docs/adr/0043-open-source-license.md).
