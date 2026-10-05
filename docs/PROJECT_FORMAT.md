@@ -1,0 +1,94 @@
+# AeroDirector project format
+
+Contract from [C01–C06](proposal/CLAUDE_RESPONSE.md#1-verdicts-per-critique-item), amended by [Rulings 2–4](proposal/POLLY_SYNTHESIS.md). The on-disk schema is planning, not a shipped format.
+
+## Folder and ownership
+
+```text
+Iceland 2026.aerodir/                folder, opened through project.aerodir
+  project.aerodir                   small JSON manifest: format_version,
+                                   project_id/name, app_version/created,
+                                   media roots, optional cache override
+  project.db                       authoritative SQLite store
+  project.db-wal / project.db-shm   transient SQLite companions
+  project.lock                     OS lock; diagnostic metadata at offset 4096
+  assets/luts/<sha256>.cube         copied user assets
+  assets/fonts/<sha256>.<ext>       copied/licensed project fonts
+  exports/                         default user-selected output root
+  previews/                        disposable revision/plan-keyed renders
+  logs/                            sanitized, rotated job logs
+  backups/                         consistent SQLite online backups
+
+%LOCALAPPDATA%/AeroDirector/
+  settings.json / capabilities.json
+  MediaCache/                      configurable global derived cache + index
+  lut-library/ / models/           user LUT mappings / later pinned models
+  agent-workdirs/ / logs/
+```
+
+Originals and DJI sidecars are external read-only references, even if physically inside a project/cache root. Project assets use SHA-256; full media content identities use BLAKE3. Secrets live in Windows Credential Manager, never the manifest/database. Project-local caches are optional derived data; deleting them cannot change edits. [OutputCapability](SECURITY.md#source-file-protection--c18) owns creation/publication/deletion.
+
+## SQLite schema areas and state domains
+
+| Domain | Planned areas | Revision/undo policy |
+|---|---|---|
+| Editable | `branches`, `revisions`, `transactions`, Commands/Ops/inverses/footprints; full JSON `snapshots`; timeline tracks/items/transitions/markers; sequence settings; interpretation overrides; asset hash references | Branch-local, revisioned and undoable. |
+| Registry | `media`, stream/probe metadata, locator/content identities, source generations, paths/roots, relink history, DJI claims/provenance/telemetry | Project-global, audited, not undoable. |
+| Derived | proxies/thumbnails/waveforms/analysis, capabilities, jobs and outbox | Never advances editable head; emits status events. |
+| Control/audit | drafts/ownership/tasks, receipts, undo/redo stacks, grant/task budget and consent references, tool audit/egress ledger | Durable control state; excluded from editable snapshots. |
+
+The global cache index separately stores artifact keys, strong/provisional aliases, file IDs, leases and LRU metadata. Snapshots contain **all editable state**, including interpretation and immutable asset references. Derived normalization measurements are cached separately; editable normalize intent references them by their measurement key. A job manifest pins branch@revision, snapshot hash, each media source generation and locator/content ID, LUT/font hashes, node/engine/FFmpeg/encoder-route versions and settings. A changed pin at job start fails `SOURCE_CHANGED`.
+
+## Exact time model (Ruling 3 / C01)
+
+Sequence positions persist as `SeqTime(i64 flicks)`; 1 second = 705,600,000 flicks. Supported rates are exact rationals: 24000/1001, 24, 25, 30000/1001, 30, 48, 50, 60000/1001, 60, 100, 120000/1001, 120, 240 fps. Video item starts/durations are sequence-frame multiples; audio item boundaries are 48 kHz sample multiples (14,700 flicks). Sequence duration is at most 24 hours, keeping sequence values below 2^53 for JSON numbers.
+
+Canonical frame-index and sample-index conversions live in the model API with exact round-trip property tests at every supported rate. A position in one lattice need not lie in the other: A/V sampling uses exact rational conversion and explicit boundary rules. **No floating-point time arithmetic.** Decimal seconds inputs are parsed as exact rationals, snapped to a frame, and report the snap. Sequence rate change is an explicit conform Command that reports re-quantized positions.
+
+Sources retain `SrcTime {ticks: i64, time_base: Rational32}` per stream; source selection never rounds to flicks. `src_in` uses the chosen video stream's native timebase and pins its source generation. Compare time with i128 rational cross-products. For A/V, origin is the first presented video PTS after edit lists/skip-samples; preserve audio's offset. Audio-only origin is its first presented sample. Normalize negative/preroll PTS against that origin.
+
+Every range is half-open `[in,out)`. Output frame k samples the sequence at its start `k * frame_duration`; map through the item's time map and select source i where `pts_i <= s < pts_(i+1)`. Last interval ends at last PTS + packet duration, else 1/average frame rate. Playback, export, remap and thumbnails use that containment rule. Native source PTS handles VFR and unusual timescales without frame-rate guesses.
+
+Agent/UI schemas distinguish `SeqTimeArg` and `SrcTimeArg` (`frames | tc | seconds`); frame indices refer to their respective domains. Return frames/timecode and audio-bearing sample positions. 29.97/59.94 default to drop-frame display; embedded source tmcd is display metadata, never identity. Source ticks and other potentially >2^53 fields serialize as strings, including in generated TS types; sequence flicks serialize as bounded numbers.
+
+## OTIO-shaped editable model
+
+Tracks hold Clip/Title/Gap items and transitions with explicit handles. Clip source range and media available range follow OTIO; transitions overlap neighbors without lengthening the track. Source out is derived from source in plus the time-map integral. Magnetic video track V1 has no implicit gaps/overlaps; other tracks allow free placement. This is Command policy, not a separate model.
+
+Versioned effect graphs exist from v1; the validator permits only a linear single-input chain. Node parameters/keyframes and interpolation have one engine definition. Constant rational speed and high-rate conform ship in MVP; reserved speed-curve variants are rejected until Phase 2. Phase 2 OTIO JSON export needs no C++ OTIO dependency: map rational ranges, generate gaps, emit `LinearTimeWarp`, and preserve unsupported color/effects/ramps in `metadata.aerodirector` with an explicit loss report. Use original media references only in the user-requested interchange artifact. OTIO import is deferred.
+
+## Revisions, undo and drafts
+
+Commands compile to Ops, inverses and `(entity,field)` read/write footprints including `layout(track_id)` tokens. Store intent as well as compiled effects. Append transactions and periodic full editable snapshots; revision IDs identify editable state, not proxy/job readiness.
+
+Per-branch undo/redo stacks contain eligible edit/accept/revert transaction IDs. Undo appends an inverse transaction and moves the original ID to redo; redo reapplies it; a new eligible edit clears redo. Accepting a draft is one undo step. Revert-to-revision constructs a whole-state draft against current main for human review; selective revert is Phase 2.
+
+**MVP strict accept:** inside the actor transaction, require `main.editable_head == draft.base_rev`. Commit exactly the Ops compiled against that base. If stale, offer **Regenerate** on current main or **Review only** for A/B. Never replay stale compiled Ops, silently overwrite, or accept an unchecked subset. Only the human UI can accept.
+
+Conservative rebase into a **new** draft is a V2 stretch goal, first cut if late. If built, exclude commands whose read/write footprints overlap main changes and transitively exclude their dependents; recompute/review **current main → new draft**, then apply the same strict accept test. Partial acceptance requires that recomputation; no unchecked “accept the rest.” Footprint completeness and the three conflict scenarios in **SP-09** gate the stretch feature, not MVP exit.
+
+## Mutation receipts and durable jobs
+
+Every mutating tool and job start requires a ≤64-character `request_id`, unique per task; UI uses minted IDs through the same path. Persist `receipts(grant_id,task_id,request_id,input_digest,target,result_json,txn_id|job_id,created_at)` in the transaction containing the effect. Matching retry returns the saved result **before** revision/other preconditions; digest mismatch returns `REQUEST_ID_REUSED`. Draft edits require `draft_id` and `expected_rev`; create cannot require a nonexistent draft ID, and job tools carry their explicit target/ownership handles. A task-creating draft request uses a per-grant bootstrap receipt namespace, creates task/draft/receipt atomically and returns both handles; retry resolves the same result before allocating another task (see [MCP contract](MCP_DESIGN.md#24-idempotency-c03)). `request_get_receipt` supports recovery. Keep receipts through task lifetime +30 days and at least the draft lifetime.
+
+Atomic commit includes head + Ops/inverses + receipt + required jobs as pending outbox rows. Dispatcher starts jobs after commit; on open, reconcile pending/running jobs and owned partial outputs before retrying. Publish ArcSwap snapshots/events only after success. Loss of a reply after commit is recovered by its receipt, not by inferring from stale revisions.
+
+## Autosave and crash recovery
+
+Use `journal_mode=WAL`, `synchronous=FULL`, `wal_autocheckpoint=0`; actor idle ≥2 s or WAL >64 MiB triggers PASSIVE checkpoint, close triggers TRUNCATE. Each committed edit is autosaved. Acknowledged edits survive app crash and power loss on local NTFS storage honoring flushes. A future NORMAL mode requires a new ADR and a weaker UI promise. Disk-full/IO failure returns a typed error, publishes nothing and shows **Not saved**.
+
+Hold an exclusive `LockFileEx` byte-0 lock on `project.lock` for the session; explanatory JSON `{pid,instance_id,host,started}` at offset 4096 is not authority. Process death releases the lock; never infer staleness from PID reuse. A second opener routes to the existing window, never creates a second writer.
+
+Refuse network/redirected project volumes. Show a persistent warning for sync folders with Move project and Export sync-safe package (SQLite online backup + manifest/assets, closed and consistent); live-sync of an open project is unsupported. Back up on open and every 30 minutes of activity; retain ten online backups. Recovery verifies store integrity, reconstructs latest editable snapshot/log, checks source pins and reconciles outbox. **SP-09** proves kill/power-cut/disk-full/lock behavior and commit latency.
+
+## Content-keyed cache and relink
+
+Identity tiers are locator `(volume serial,128-bit file ID,size,mtime)` → sampled BLAKE3 `(size + 3×1 MiB + 16×64 KiB stride windows)` → full-stream BLAKE3 `content_id`. Schedule full hash immediately after proxy work on the same volume's budget; page-cache benefit remains **SP-07**. Locator/sample changes increment `source_generation` and invalidate its derived artifacts.
+
+Artifact key: `(content_or_provisional_id,stream_index,timing_map_hash,color_interpretation,artifact_kind,params_hash,generator_version)`. Provisional artifacts use locator/sample namespace. Full verification promotes index aliases to `cid:` without rewriting bytes. Only strong matches authorize cross-file dedup, cross-project reuse or automatic relink acceptance. Leases protect running jobs/other projects from eviction; publication and simultaneous generation are atomic; cache clear targets only indexed owned file identities.
+
+Relink searches saved relative/absolute roots and candidate fingerprints. A user-selected weak candidate may play with **Verifying**; full hash confirms it or returns it offline with an alert. Relinked media needs strong verification for normal export. An unchanged imported locator is sufficient under C06's tiered contract; otherwise show Verify sources / Export anyway as an explicit human override. Overrides pin the newly chosen generation and never permit a source changing during a job. MCP cannot silently bypass that confirmation.
+
+## Versions and migrations
+
+Manifest format version and snapshot schema version are explicit. Pure `vN → vN+1` migrations have golden fixtures; create a consistent backup first, migrate transactionally, write a new checkpoint, archive older Ops from replay, reset undo/redo and tell the user. Refuse newer schemas, never silently downgrade. Agent input rejects unknown fields; persisted unknown fields pass only through deliberate migrations. Keep old node versions available so unchanged projects retain render behavior.
