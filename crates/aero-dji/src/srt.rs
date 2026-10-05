@@ -20,48 +20,33 @@ pub fn parse_srt(text: &str, budget: ReadBudget) -> Vec<SrtCue> {
     let mut cues = Vec::new();
     let mut claims_left = budget.max_claims;
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-    let lines = normalized
-        .trim_start_matches('\u{feff}')
-        .lines()
-        .collect::<Vec<_>>();
-    for block in lines.split(|line| line.trim().is_empty()) {
+    // Stream cue blocks: a newline-dense input must not allocate one fat
+    // pointer per line. Only the current cue's text is accumulated.
+    let mut lines = normalized.trim_start_matches('\u{feff}').lines();
+    loop {
         if cues.len() >= budget.max_samples || claims_left == 0 {
             break;
         }
-        let mut lines = block.iter().copied().filter(|line| !line.trim().is_empty());
-        let Some(index) = lines.next().and_then(|s| s.trim().parse::<u64>().ok()) else {
+        let mut block = lines.by_ref().take_while(|line| !line.trim().is_empty());
+        let Some(first) = block.next() else {
+            if lines.clone().next().is_none() {
+                break;
+            }
             continue;
         };
-        let Some((start, end)) = lines.next().and_then(|s| s.split_once("-->")) else {
-            continue;
-        };
-        let Some(start) = timestamp(start.trim()) else {
-            continue;
-        };
-        let Some(end) = end.split_whitespace().next().and_then(timestamp) else {
-            continue;
-        };
-        if end < start {
-            continue;
-        }
-        let start = SourceTime {
-            ticks: start,
-            timescale: 1000,
-        };
-        let end = SourceTime {
-            ticks: end,
-            timescale: 1000,
-        };
-        let text = lines.collect::<Vec<_>>().join(" ");
-        let claims = parse_telemetry_text(
-            &text,
+        let cue = parse_cue(first, &mut block, claims_left, budget);
+        // Invalid headers still consume their entire block so payload lines
+        // cannot be mistaken for a new cue without a blank separator.
+        block.for_each(drop);
+        let Some(SrtCue {
+            index,
             start,
-            &format!("SRT cue {index}"),
-            ReadBudget {
-                max_claims: claims_left,
-                ..budget
-            },
-        );
+            end,
+            claims,
+        }) = cue
+        else {
+            continue;
+        };
         claims_left -= claims.len();
         cues.push(SrtCue {
             index,
@@ -72,15 +57,60 @@ pub fn parse_srt(text: &str, budget: ReadBudget) -> Vec<SrtCue> {
     }
     cues
 }
-fn timestamp(s: &str) -> Option<i64> {
-    let parts = s.split([':', ',', '.']).collect::<Vec<_>>();
-    if parts.len() != 4 || parts[3].len() != 3 {
+fn parse_cue<'a>(
+    first: &str,
+    lines: &mut impl Iterator<Item = &'a str>,
+    claims_left: usize,
+    budget: ReadBudget,
+) -> Option<SrtCue> {
+    let index = first.trim().parse::<u64>().ok()?;
+    let (start, end) = lines.next()?.split_once("-->")?;
+    let start = timestamp(start.trim())?;
+    let end = end.split_whitespace().next().and_then(timestamp)?;
+    if end < start {
         return None;
     }
-    let h = parts[0].parse::<i64>().ok()?;
-    let m = parts[1].parse::<i64>().ok()?;
-    let sec = parts[2].parse::<i64>().ok()?;
-    let ms = parts[3].parse::<i64>().ok()?;
+    let start = SourceTime {
+        ticks: start,
+        timescale: 1000,
+    };
+    let end = SourceTime {
+        ticks: end,
+        timescale: 1000,
+    };
+    let mut text = String::new();
+    for line in lines {
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(line);
+    }
+    let claims = parse_telemetry_text(
+        &text,
+        start,
+        &format!("SRT cue {index}"),
+        ReadBudget {
+            max_claims: claims_left,
+            ..budget
+        },
+    );
+    Some(SrtCue {
+        index,
+        start,
+        end,
+        claims,
+    })
+}
+fn timestamp(s: &str) -> Option<i64> {
+    let mut parts = s.split([':', ',', '.']);
+    let h = parts.next()?.parse::<i64>().ok()?;
+    let m = parts.next()?.parse::<i64>().ok()?;
+    let sec = parts.next()?.parse::<i64>().ok()?;
+    let millis = parts.next()?;
+    if millis.len() != 3 || parts.next().is_some() {
+        return None;
+    }
+    let ms = millis.parse::<i64>().ok()?;
     if h < 0 || !(0..60).contains(&m) || !(0..60).contains(&sec) || !(0..1000).contains(&ms) {
         return None;
     }
@@ -156,19 +186,22 @@ pub fn parse_telemetry_text(
             _ => {}
         }
     }
-    let tokens = clean
+    let mut tokens = clean
         .split(|c: char| c.is_whitespace() || "[]:,()=;\0".contains(c))
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>();
-    let single_line = tokens.iter().any(|s| s.starts_with("F/")) || tokens.contains(&"SS");
-    let modern = tokens.contains(&"FrameCnt");
-    let legacy_mini = tokens.contains(&"DZOOM");
+        .filter(|s| !s.is_empty());
+    let single_line =
+        tokens.clone().any(|s| s.starts_with("F/")) || tokens.clone().any(|s| s == "SS");
+    let modern = tokens.clone().any(|s| s == "FrameCnt");
+    let legacy_mini = tokens.clone().any(|s| s == "DZOOM");
     let mut out = Vec::new();
-    for (i, token) in tokens.iter().enumerate() {
+    while let Some(token) = tokens.next() {
+        // At most three borrowed tokens are needed for GPS/attitude tuples.
+        let mut lookahead = tokens.clone();
+        let following = [lookahead.next(), lookahead.next(), lookahead.next()];
         if out.len() >= budget.max_claims {
             break;
         }
-        let field_unit = match *token {
+        let field_unit = match token {
             "latitude" => Some((Field::Latitude, Unit::Degrees)),
             "longitude" => Some((Field::Longitude, Unit::Degrees)),
             "rel_alt" => Some((Field::RelativeAltitude, Unit::Meters)),
@@ -188,9 +221,9 @@ pub fn parse_telemetry_text(
             _ => None,
         };
         if let Some((field, unit)) = field_unit
-            && let Some(mut v) = tokens.get(i + 1).and_then(|s| Rational::decimal(s))
+            && let Some(mut v) = following[0].and_then(Rational::decimal)
         {
-            let normalized = if *token == "SS" && !tokens[i + 1].contains('/') {
+            let normalized = if token == "SS" && !following[0].is_some_and(|s| s.contains('/')) {
                 if v.numerator <= 0 {
                     None
                 } else {
@@ -224,8 +257,8 @@ pub fn parse_telemetry_text(
                 "F",
             );
         }
-        if matches!(*token, "GPS" | "HOME" | "F.PRY" | "G.PRY") {
-            let fields = match *token {
+        if matches!(token, "GPS" | "HOME" | "F.PRY" | "G.PRY") {
+            let fields = match token {
                 "GPS" if single_line && legacy_mini => {
                     [Field::Longitude, Field::Latitude, Field::GpsThird]
                 }
@@ -245,7 +278,7 @@ pub fn parse_telemetry_text(
                 _ => [Field::GimbalPitch, Field::GimbalRoll, Field::GimbalYaw],
             };
             for (j, field) in fields.into_iter().enumerate() {
-                if let Some(v) = tokens.get(i + 1 + j).and_then(|s| Rational::decimal(s)) {
+                if let Some(v) = following[j].and_then(Rational::decimal) {
                     let unit = if matches!(field, Field::GpsAltitude | Field::HomeAltitude) {
                         Unit::Meters
                     } else {
@@ -259,8 +292,8 @@ pub fn parse_telemetry_text(
                 }
             }
         }
-        if *token == "color_md" {
-            let mode = match tokens.get(i + 1).copied() {
+        if token == "color_md" {
+            let mode = match following[0] {
                 Some("default" | "normal") => Some(ColorProfile::Normal),
                 Some("hlg") => Some(ColorProfile::Hlg),
                 Some("dlog_m") => Some(ColorProfile::DLogM),

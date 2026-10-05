@@ -224,8 +224,8 @@ cargo test --manifest-path tools/spikes/sp08/Cargo.toml
 Workspace checks cover `crates/aero-core` (existing, unchanged) and
 `crates/aero-dji/src/{lib,capabilities,mp4,srt}.rs`,
 `crates/aero-dji/tests/{parsers,no_panic}.rs` and the synthetic fixtures.
-The DJI suite has 17 example/regression test functions (one in `lib.rs` and
-16 in `tests/parsers.rs`) and seven property test functions. Six property
+The DJI suite has 19 example/regression test functions (one in `lib.rs` and
+18 in `tests/parsers.rs`) and seven property test functions. Six property
 functions have **10,000 generated cases each** (20,000 SRT and 40,000 MP4/sample
 cases). A seventh generates **128** slash/dot tokens of 64–128 KiB, accepted
 under the default ReadBudget. This meets the slice's ≥10k no-panic gate; it is
@@ -300,8 +300,8 @@ SS integers/decimals are reciprocals; SS fractions already denote seconds.
 Capability inference is a separate post-model-resolution function in
 `capabilities.rs`, with provenance `dji.capabilities@1`; `udta` emits no color
 claim. The inspector runs that step after resolving its supported model.
-`DJI_MEDIA.md` needs the `dji.capabilities@1` extractor registered by Polly;
-that planning document is unchanged in this PR. ISO 6709 accepts lat/lon with
+`DJI_MEDIA.md` now registers the post-model-resolution `dji.capabilities@1`
+extractor and its High-confidence capability provenance. ISO 6709 accepts lat/lon with
 optional signed altitude, which is ignored pending datum validation. SRT cues
 split on whitespace-only lines and support LF, CRLF and bare CR. The inspector
 uses one lookahead claim to detect actual truncation and permits exact fits.
@@ -310,3 +310,28 @@ SRT fixtures use distinct nonzero lat/lon to catch order swaps.
 ## Corpus preservation evidence
 
 6/6 files unchanged before = after (size, mtime, SHA-256), verified 2026-10-05; evidence kept privately.
+
+## Review round 2 — bounded SRT allocation
+
+Gemini 3.1 Pro (High) closed B1/B2/M1 and requested M2: the whole-file
+line vector amplified a newline-dense 16 MiB SRT into hundreds of MiB of
+pointer storage. Cue blocks now stream through the line iterator; malformed
+headers consume their complete block. Cue text accumulates without a line
+vector. The telemetry tokenizer uses cloned iterators with three-token
+lookahead, and timestamp parsing reads four components without a vector.
+Thus short-token and timestamp-delimiter floods cannot recreate that pointer
+amplification in adjacent parser paths. All six family semantics, blank-line
+recovery, LF/CRLF/bare-CR handling and exact timestamps are preserved.
+
+Two new regression tests exercise the default 16 MiB budget: pure newlines,
+blank-line prefixes followed by valid cues, a long cue of short unknown tokens
+followed by an ISO claim, malformed blocks and a million-delimiter timestamp.
+Workspace tests: **67 passed, 0 failed**; inspector tests: **4 passed, 0 failed**.
+Workspace and inspector fmt/Clippy (-D warnings) remain required gates.
+
+A separate WSL debug process parsed an authored 16,777,216-byte newline input
+before and after the change. `/usr/bin/time -v` recorded peak RSS **313,492 KiB
+before**, **51,096 KiB after** (process totals include the input and normalized
+copies). These are single synthetic pure-parser observations, not Windows
+media evidence, allocator guarantees or full SP-08 performance gates. No
+private footage was read for this fix.

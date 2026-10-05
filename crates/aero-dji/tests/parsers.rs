@@ -370,3 +370,32 @@ fn capability_step_consumes_only_resolved_supported_model() {
     let code = claims.iter().find(|c| c.field == Field::ModelCode).unwrap();
     assert!(capability_claims(code).is_empty());
 }
+
+#[test]
+fn default_budget_newline_and_short_token_stress_preserves_cues() {
+    let budget = ReadBudget::default();
+    assert!(parse_srt(&"\n".repeat(budget.max_bytes), budget).is_empty());
+    let mut text = "\n".repeat(budget.max_bytes - FAMILIES[0].len());
+    text.push_str(FAMILIES[0]);
+    assert_eq!(parse_srt(&text, budget), parse_srt(FAMILIES[0], budget));
+    let header = "1\n00:00:00,000 --> 00:00:01,000\n";
+    let mut text = header.to_string();
+    text.push_str(&"x\n".repeat((budget.max_bytes - header.len() - 14) / 2));
+    text.push_str("[iso: 100]\n");
+    assert!(text.len() <= budget.max_bytes);
+    let cues = parse_srt(&text, budget);
+    assert_eq!(cues.len(), 1);
+    assert_eq!(rational(&cues[0].claims, Field::Iso), n(100, 1));
+}
+#[test]
+fn malformed_srt_block_does_not_reinterpret_payload_as_cue() {
+    let invalid = "bad index\n1\n00:00:00,000 --> 00:00:01,000\n[iso: 200]\n\n";
+    let text = format!("{invalid}{}", FAMILIES[0]);
+    assert_eq!(parse_srt(&text, BUDGET), parse_srt(FAMILIES[0], BUDGET));
+    let text = format!(
+        "1\n{}\n[iso: 200]\n\n{}",
+        ":".repeat(1_000_000),
+        FAMILIES[0]
+    );
+    assert_eq!(parse_srt(&text, BUDGET), parse_srt(FAMILIES[0], BUDGET));
+}
