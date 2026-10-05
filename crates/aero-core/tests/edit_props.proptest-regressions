@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 048e610d7b941f68d358984cff52fd1288a15b526aadeb3bb821e9991079df54 # shrinks to rate = Fps23_976, main_prefix = [], draft_acts = [], main_moves = [Add { track: 0, media: 35, src_permille: 0, units: 1, pos: 0 }]

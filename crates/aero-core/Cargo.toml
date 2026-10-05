@@ -1,0 +1,20 @@
+[package]
+name = "aero-core"
+version = "0.1.0"
+description = "Pure AeroDirector core: IDs, exact time, timeline model, Commands and invertible Ops"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Pure crate: no IO, SQLite, Win32, GPU or FFmpeg dependencies (ADR 0036).
+[dependencies]
+blake3 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

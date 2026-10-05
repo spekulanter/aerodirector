@@ -1,0 +1,372 @@
+//! Editable timeline model and the Registry view it validates against.
+//!
+//! `Project` is the whole editable state (PROJECT_FORMAT "Editable" domain);
+//! its canonical serialization is the snapshot. `MediaRegistry` is the
+//! project-global, non-undoable Registry domain (ADR 0032): Commands read it
+//! for validation but never mutate it, so it is not part of the snapshot.
+
+use crate::source::{SourceMap, SourceMapError, SrcRange};
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::ids::{ClipId, MediaId, ProjectId, TrackId};
+use crate::time::{
+    FrameRate, MAX_SEQUENCE_FLICKS, Rational32, SampleRate, SeqRange, SeqTime, SrcTime,
+};
+
+/// Audio item boundaries are 48 kHz sample multiples (14,700 flicks).
+pub const AUDIO_GRID: SampleRate = SampleRate::Hz48000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackKind {
+    Video,
+    Audio,
+    Title,
+}
+
+/// What a timeline item shows.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ClipContent {
+    /// Source map is relative to local clip zero, independent of placement.
+    Media { media: MediaId, source: SourceMap },
+    /// A minimal title on a title track.
+    Title { text: String },
+}
+
+/// A timeline item with a half-open sequence range.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Clip {
+    pub id: ClipId,
+    pub seq: SeqRange,
+    pub content: ClipContent,
+}
+
+impl Clip {
+    pub fn duration(&self) -> SeqTime {
+        self.seq.saturating_duration()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Track {
+    pub id: TrackId,
+    pub name: String,
+    pub kind: TrackKind,
+    /// Magnetic tracks (V1) hold items packed from 0 with no gaps or overlaps.
+    pub magnetic: bool,
+    /// Keyed by ID so canonical order is independent of edit history.
+    pub clips: BTreeMap<ClipId, Clip>,
+}
+
+impl Track {
+    pub fn new(id: TrackId, name: &str, kind: TrackKind, magnetic: bool) -> Self {
+        Track {
+            id,
+            name: name.to_owned(),
+            kind,
+            magnetic,
+            clips: BTreeMap::new(),
+        }
+    }
+
+    /// Items ordered by sequence start (then ID, for a total order).
+    pub fn ordered(&self) -> Vec<&Clip> {
+        let mut v: Vec<&Clip> = self.clips.values().collect();
+        v.sort_by_key(|c| (c.seq.start, c.seq.end, c.id));
+        v
+    }
+
+    /// End of the last item, or 0 for an empty track.
+    pub fn end(&self) -> SeqTime {
+        self.clips
+            .values()
+            .map(|c| c.seq.end)
+            .max()
+            .unwrap_or(SeqTime::ZERO)
+    }
+}
+
+/// Whole editable project state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Project {
+    pub id: ProjectId,
+    pub frame_rate: FrameRate,
+    pub tracks: Vec<Track>,
+}
+
+/// Fixed MVP track IDs: V1, V2, T1, A1, A2, A3.
+pub const V1: TrackId = TrackId(1);
+pub const V2: TrackId = TrackId(2);
+pub const T1: TrackId = TrackId(3);
+pub const A1: TrackId = TrackId(4);
+pub const A2: TrackId = TrackId(5);
+pub const A3: TrackId = TrackId(6);
+
+impl Project {
+    /// The MVP layout: magnetic V1, free V2, one title track, three audio tracks.
+    pub fn new_mvp(id: ProjectId, frame_rate: FrameRate) -> Self {
+        Project {
+            id,
+            frame_rate,
+            tracks: vec![
+                Track::new(V1, "V1", TrackKind::Video, true),
+                Track::new(V2, "V2", TrackKind::Video, false),
+                Track::new(T1, "T1", TrackKind::Title, false),
+                Track::new(A1, "A1", TrackKind::Audio, false),
+                Track::new(A2, "A2", TrackKind::Audio, false),
+                Track::new(A3, "A3", TrackKind::Audio, false),
+            ],
+        }
+    }
+
+    pub fn track(&self, id: TrackId) -> Option<&Track> {
+        self.tracks.iter().find(|t| t.id == id)
+    }
+
+    pub fn track_mut(&mut self, id: TrackId) -> Option<&mut Track> {
+        self.tracks.iter_mut().find(|t| t.id == id)
+    }
+
+    /// Find a clip and the track holding it.
+    pub fn find_clip(&self, id: ClipId) -> Option<(&Track, &Clip)> {
+        self.tracks
+            .iter()
+            .find_map(|t| t.clips.get(&id).map(|c| (t, c)))
+    }
+
+    pub fn contains_clip(&self, id: ClipId) -> bool {
+        self.find_clip(id).is_some()
+    }
+
+    pub fn clip_count(&self) -> usize {
+        self.tracks.iter().map(|t| t.clips.len()).sum()
+    }
+
+    /// Boundary grid for items on a track of this kind, in flicks.
+    pub fn grid(&self, kind: TrackKind) -> i64 {
+        match kind {
+            TrackKind::Video | TrackKind::Title => self.frame_rate.frame_flicks(),
+            TrackKind::Audio => AUDIO_GRID.sample_flicks(),
+        }
+    }
+}
+
+/// Registry facts about one media file needed for edit validation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaInfo {
+    pub id: MediaId,
+    /// Native time base of the chosen stream.
+    pub time_base: Rational32,
+    /// Half-open available source range, in `time_base` ticks.
+    pub available_start: SrcTime,
+    pub available_end: SrcTime,
+    pub has_video: bool,
+    pub has_audio: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaRegistry {
+    pub media: BTreeMap<MediaId, MediaInfo>,
+}
+
+impl MediaInfo {
+    /// Check the Registry facts edits rely on: a strictly positive time base
+    /// shared by both available endpoints, and `available_start <= available_end`.
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        let media = self.id;
+        if !self.time_base.is_valid_time_base() {
+            return Err(ValidationError::InvalidTimeBase { media });
+        }
+        if self.available_start.time_base != self.time_base
+            || self.available_end.time_base != self.time_base
+        {
+            return Err(ValidationError::InvalidAvailableRange { media });
+        }
+        match self.available_start.cmp_exact(self.available_end) {
+            Some(Ordering::Less | Ordering::Equal) => Ok(()),
+            _ => Err(ValidationError::InvalidAvailableRange { media }),
+        }
+    }
+}
+
+impl MediaRegistry {
+    pub fn insert(&mut self, info: MediaInfo) {
+        self.media.insert(info.id, info);
+    }
+
+    pub fn get(&self, id: MediaId) -> Option<&MediaInfo> {
+        self.media.get(&id)
+    }
+}
+
+/// A timeline invariant violation. Every committed state must be free of
+/// these; Commands that would produce one are rejected.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ValidationError {
+    #[error("{clip} has an empty or negative duration")]
+    EmptyClip { clip: ClipId },
+    #[error("{clip} starts before sequence zero")]
+    NegativeStart { clip: ClipId },
+    #[error("{clip} ends after the 24 h sequence limit")]
+    SequenceTooLong { clip: ClipId },
+    #[error("{clip} boundary {at} is not on the track's frame/sample grid")]
+    Misaligned { clip: ClipId, at: SeqTime },
+    #[error("{clip} content is not allowed on track {track}")]
+    IncompatibleTrack { clip: ClipId, track: TrackId },
+    #[error("{clip} references unknown media {media}")]
+    UnknownMedia { clip: ClipId, media: MediaId },
+    #[error("{clip} source time base does not match its media stream")]
+    TimeBaseMismatch { clip: ClipId },
+    #[error("media {media} has a non-positive time base")]
+    InvalidTimeBase { media: MediaId },
+    #[error("media {media} has an inconsistent or reversed available range")]
+    InvalidAvailableRange { media: MediaId },
+    #[error("{clip} source map is invalid: {error}")]
+    InvalidSourceMap { clip: ClipId, error: SourceMapError },
+    #[error("{clip} source range lies outside the media's available range")]
+    SourceOutOfMediaRange { clip: ClipId },
+    #[error("{a} and {b} overlap on track {track}")]
+    Overlap {
+        track: TrackId,
+        a: ClipId,
+        b: ClipId,
+    },
+    #[error("magnetic track {track} has a gap at {at}")]
+    MagneticGap { track: TrackId, at: SeqTime },
+    #[error("{clip} appears on more than one track")]
+    DuplicateClipId { clip: ClipId },
+    #[error("clip key {key} does not match its clip id {clip}")]
+    KeyMismatch { key: ClipId, clip: ClipId },
+    #[error("duplicate track {track}")]
+    DuplicateTrack { track: TrackId },
+}
+
+/// Check every timeline invariant.
+pub fn validate(project: &Project, media: &MediaRegistry) -> Result<(), ValidationError> {
+    let mut seen_tracks = std::collections::BTreeSet::new();
+    let mut seen_clips = std::collections::BTreeSet::new();
+    for track in &project.tracks {
+        if !seen_tracks.insert(track.id) {
+            return Err(ValidationError::DuplicateTrack { track: track.id });
+        }
+        let grid = project.grid(track.kind);
+        for (key, clip) in &track.clips {
+            if *key != clip.id {
+                return Err(ValidationError::KeyMismatch {
+                    key: *key,
+                    clip: clip.id,
+                });
+            }
+            if !seen_clips.insert(clip.id) {
+                return Err(ValidationError::DuplicateClipId { clip: clip.id });
+            }
+            validate_clip(track, clip, grid, media)?;
+        }
+        let ordered = track.ordered();
+        for pair in ordered.windows(2) {
+            if pair[0].seq.overlaps(pair[1].seq) {
+                return Err(ValidationError::Overlap {
+                    track: track.id,
+                    a: pair[0].id,
+                    b: pair[1].id,
+                });
+            }
+        }
+        if track.magnetic {
+            let mut cursor = SeqTime::ZERO;
+            for clip in &ordered {
+                if clip.seq.start != cursor {
+                    return Err(ValidationError::MagneticGap {
+                        track: track.id,
+                        at: cursor,
+                    });
+                }
+                cursor = clip.seq.end;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_clip(
+    track: &Track,
+    clip: &Clip,
+    grid: i64,
+    media: &MediaRegistry,
+) -> Result<(), ValidationError> {
+    let id = clip.id;
+    if clip.seq.is_empty() {
+        return Err(ValidationError::EmptyClip { clip: id });
+    }
+    if clip.seq.start < SeqTime::ZERO {
+        return Err(ValidationError::NegativeStart { clip: id });
+    }
+    if clip.seq.end.flicks() > MAX_SEQUENCE_FLICKS {
+        return Err(ValidationError::SequenceTooLong { clip: id });
+    }
+    for at in [clip.seq.start, clip.seq.end] {
+        if !at.is_multiple_of(grid) {
+            return Err(ValidationError::Misaligned { clip: id, at });
+        }
+    }
+    match &clip.content {
+        ClipContent::Title { .. } => {
+            if track.kind != TrackKind::Title {
+                return Err(ValidationError::IncompatibleTrack {
+                    clip: id,
+                    track: track.id,
+                });
+            }
+        }
+        ClipContent::Media {
+            media: media_id,
+            source,
+        } => {
+            let info = media.get(*media_id).ok_or(ValidationError::UnknownMedia {
+                clip: id,
+                media: *media_id,
+            })?;
+            info.validate()?;
+            let compatible = match track.kind {
+                TrackKind::Video => info.has_video,
+                TrackKind::Audio => info.has_audio,
+                TrackKind::Title => false,
+            };
+            if !compatible {
+                return Err(ValidationError::IncompatibleTrack {
+                    clip: id,
+                    track: track.id,
+                });
+            }
+            if source.anchor.time_base != info.time_base {
+                return Err(ValidationError::TimeBaseMismatch { clip: id });
+            }
+            let inside = SrcRange {
+                start: info.available_start,
+                end: info.available_end,
+            }
+            .contains_mapped_range(
+                *source,
+                clip.seq
+                    .checked_duration()
+                    .ok_or(ValidationError::InvalidSourceMap {
+                        clip: id,
+                        error: SourceMapError::Overflow,
+                    })?,
+            )
+            .map_err(|error| ValidationError::InvalidSourceMap { clip: id, error })?;
+            if !inside {
+                return Err(ValidationError::SourceOutOfMediaRange { clip: id });
+            }
+        }
+    }
+    Ok(())
+}

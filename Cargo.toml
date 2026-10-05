@@ -1,0 +1,19 @@
+# AeroDirector Rust workspace. ARCHITECTURE.md plans seven packages:
+# aero-core, aero-dji, aero-media, aero-engine, aero-platform, aero-mcp and
+# apps/desktop. The pure core, DJI parser and Windows desktop shell exist; add other members as they land.
+[workspace]
+resolver = "3"
+members = ["crates/aero-core", "crates/aero-dji", "apps/desktop"]
+default-members = ["crates/aero-core"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+# AGENTS.md: never use floating point for time arithmetic.
+float_arithmetic = "deny"

@@ -47,11 +47,11 @@ Sequence positions persist as `SeqTime(i64 flicks)`; 1 second = 705,600,000 flic
 
 Canonical frame-index and sample-index conversions live in the model API with exact round-trip property tests at every supported rate. A position in one lattice need not lie in the other: A/V sampling uses exact rational conversion and explicit boundary rules. **No floating-point time arithmetic.** Decimal seconds inputs are parsed as exact rationals, snapped to a frame, and report the snap. Sequence rate change is an explicit conform Command that reports re-quantized positions.
 
-Sources retain `SrcTime {ticks: i64, time_base: Rational32}` per stream; source selection never rounds to flicks. `src_in` uses the chosen video stream's native timebase and pins its source generation. Compare time with i128 rational cross-products. For A/V, origin is the first presented video PTS after edit lists/skip-samples; preserve audio's offset. Audio-only origin is its first presented sample. Normalize negative/preroll PTS against that origin.
+Sources retain `SrcTime {ticks: i64, time_base: Rational32}` per stream; source selection never rounds to flicks. At speed 1, media clips use `SourceMap {anchor: SrcTime, offset: ExactTime}`: the anchor preserves the chosen stream's native timebase identity, and `ExactTime {num: i128, den: i128}` is a reduced rational offset in seconds with a positive denominator (zero is `0/1`). At clip-local sequence time `t`, source seconds are `anchor.ticks * anchor.time_base + offset + t / 705600000`. Trims, splits and partial ripple deletes advance the offset exactly; moving or repacking a clip preserves the map. Available source endpoints remain explicit native PTS. Source generation pinning remains the later Registry/store contract. Comparisons use overflow-safe continued-fraction descent rather than overflowing cross-products; checked rational addition rejects intermediate or result overflow with a typed error. Frame selection requires caller-supplied ordered presentation timestamps and an explicit last packet end, with `pts_i <= mapped_time < pts_(i+1)` and no guessed VFR cadence. For A/V, origin is the first presented video PTS after edit lists/skip-samples; preserve audio's offset. Audio-only origin is its first presented sample. Normalize negative/preroll PTS against that origin.
 
 Every range is half-open `[in,out)`. Output frame k samples the sequence at its start `k * frame_duration`; map through the item's time map and select source i where `pts_i <= s < pts_(i+1)`. Last interval ends at last PTS + packet duration, else 1/average frame rate. Playback, export, remap and thumbnails use that containment rule. Native source PTS handles VFR and unusual timescales without frame-rate guesses.
 
-Agent/UI schemas distinguish `SeqTimeArg` and `SrcTimeArg` (`frames | tc | seconds`); frame indices refer to their respective domains. Return frames/timecode and audio-bearing sample positions. 29.97/59.94 default to drop-frame display; embedded source tmcd is display metadata, never identity. Source ticks and other potentially >2^53 fields serialize as strings, including in generated TS types; sequence flicks serialize as bounded numbers.
+Agent/UI schemas distinguish `SeqTimeArg` and `SrcTimeArg` (`frames | tc | seconds`); frame indices refer to their respective domains. Return frames/timecode and audio-bearing sample positions. 29.97/59.94 default to drop-frame display; embedded source tmcd is display metadata, never identity. Source ticks, both exact offset components and other potentially >2^53 fields serialize as canonical decimal strings, including in generated TS types; sequence flicks serialize as bounded numbers.
 
 ## OTIO-shaped editable model
 
@@ -68,6 +68,70 @@ Per-branch undo/redo stacks contain eligible edit/accept/revert transaction IDs.
 **MVP strict accept:** inside the actor transaction, require `main.editable_head == draft.base_rev`. Commit exactly the Ops compiled against that base. If stale, offer **Regenerate** on current main or **Review only** for A/B. Never replay stale compiled Ops, silently overwrite, or accept an unchecked subset. Only the human UI can accept.
 
 Conservative rebase into a **new** draft is a V2 stretch goal, first cut if late. If built, exclude commands whose read/write footprints overlap main changes and transitively exclude their dependents; recompute/review **current main → new draft**, then apply the same strict accept test. Partial acceptance requires that recomputation; no unchecked “accept the rest.” Footprint completeness and the three conflict scenarios in **SP-09** gate the stretch feature, not MVP exit.
+
+### Pure prepared history prototype (SP-09 slice 2b)
+
+`aero-core::history` exposes `Branch::prepare_execute`, `prepare_undo`,
+`prepare_redo`, `prepare_accept` and `Draft::prepare_execute`. They compile
+Commands against private working copies and return opaque `PreparedBranch` /
+`PreparedDraft` objects. Read-only accessors expose transaction kind, expected
+state/head/identity/hash, effects, inverses and complete intended next state
+including ordered stacks. Preparation leaves the live snapshot and history
+unchanged. `prepare_undo`/`prepare_redo` take the current `MediaRegistry` and
+validate the candidate next state, because Registry is project-global and
+non-undoable (ADR 0032); restoring a clip against deleted or shortened media
+returns a typed `HistoryError::Invalid` and leaves the branch unchanged.
+`publish(&mut prepared)` installs that next state once, rejecting stale state,
+another target instance (including equal-state clones/restores), and a second
+publication atomically. Revision increments use checked `u64` arithmetic and
+exhaustion returns a typed error. Existing in-memory convenience
+`execute`/`undo`/`redo`/`accept` methods only wrap preparation and publication
+and now pass the registry to undo/redo paths.
+
+The future actor must keep the registry/source-generation snapshot unchanged
+between prepare and publish. The pure core validates against the registry the
+caller supplies at preparation time; it cannot detect a registry change that
+occurs between prepare and publish. Rejected history must not be silently lost:
+the live stacks remain intact and the caller can retry after restoring or
+re-importing media.
+
+The future actor must keep the same target under its exclusive single writer,
+prepare, durably commit effects/inverses + next head/stacks + receipt + outbox in
+one SQLite transaction, then publish snapshots/events and acknowledge. On failed
+commit it drops the preparation. Publication failure after commit is an actor
+ordering fault requiring recovery, never permission to acknowledge or apply the
+prepared effects elsewhere. This prototype has no SQLite, actor, receipts,
+outbox, IO or durable-commit proof. Human authorization of draft acceptance stays
+at the actor/UI boundary; the pure core enforces strict head, branch identity,
+base hash, nonempty draft and exact result checks, making acceptance one undo
+step. Registry/Derived are outside exported editable/control state and never
+advance this editable head.
+
+`BranchState` and `DraftState` are versioned serializable control-state envelopes
+(`HISTORY_STATE_VERSION = 1`, independent of editable snapshot schema v2).
+Revision numbers serialize as canonical decimal strings to preserve full `u64`
+values. Branch state includes `BranchId`, project, head and oldest-first undo /
+next-redo-last stacks. Draft state includes `DraftId`, base branch/revision/hash,
+full base project, working project, draft-local head and ordered compiled edits.
+Actor-minted branch IDs must be unique within their project. `Branch::new` is a
+single-main convenience deriving identity from project ID; multi-branch callers
+use `with_id`. Private runtime instance tokens are separate from these persisted
+IDs and are never serialized. Cloning or restoring creates a fresh publication
+target; outstanding preparations cannot cross that boundary.
+
+`Branch::restore(state, registry)` validates the current snapshot, walks undo
+inverses back through every preceding valid snapshot, recompiles each stored
+Command intent and checks its exact Ops, then walks redo in actual application
+order with the same checks. `Draft::restore(state, &owner_branch, registry)`
+validates the base identity/hash/revision and both snapshots, replays all command
+intents and compares the complete result. It binds the draft to the restored
+owner instance. A stale draft remains restorable for review but cannot be
+accepted. Unsupported versions, malformed snapshots/maps/media references,
+inconsistent stacks/intents/Ops/base hashes and impossible revision counts
+return typed errors; history is never silently discarded. Validation includes
+media referenced only by preceding snapshots or redo. Restore checks structural
+consistency, not authenticated ownership or provenance of an untrusted store;
+provider grants and project store access belong to the future actor.
 
 ## Mutation receipts and durable jobs
 
@@ -94,3 +158,17 @@ Relink searches saved relative/absolute roots and candidate fingerprints. A user
 ## Versions and migrations
 
 Manifest format version and snapshot schema version are explicit. Pure `vN → vN+1` migrations have golden fixtures; create a consistent backup first, migrate transactionally, write a new checkpoint, archive older Ops from replay, reset undo/redo and tell the user. Refuse newer schemas, never silently downgrade. Agent input rejects unknown fields; persisted unknown fields pass only through deliberate migrations. Keep old node versions available so unchanged projects retain render behavior.
+
+## Pure-core snapshot prototype (SP-09 slice 2a)
+
+The current `aero-core` prototype writes schema 2 as compact JSON
+`{"schema_version":2,"project":...}`. Deterministic field order and ordered ID maps
+remain unchanged; BLAKE3 hashes use domain `aerodirector/editable-snapshot/v2\n`.
+The old slice-1 bare project JSON and unsupported version envelopes are rejected.
+There is no persisted project store yet, so no migration ships in this slice. A
+future persisted migration must explicitly turn `src_in` into an anchor with
+zero offset and meet the migration/backup gates above. Snapshot parsing checks
+shape/version; callers must validate project invariants against the Registry
+before using decoded editable state. Malformed maps and arithmetic overflow
+are typed validation/Command errors; rejected edits leave branch head, hash
+and both history stacks unchanged. This prototype implements speed 1 only.

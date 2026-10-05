@@ -1,0 +1,3 @@
+# Vite owns frontend watching; do not rebuild Rust for JS dependencies/output.
+ui/
+gen/
