@@ -1,5 +1,8 @@
 //! Read-only spike harness. Never creates outputs or launches a process.
-use aero_dji::{Claim, Field, ReadBudget, capability_claims, parse_moov, parse_text_sample};
+use aero_dji::{
+    Claim, Field, ReadBudget, ResolveInput, UserOverrides, build_telemetry_series,
+    capability_claims, parse_ffprobe_json, parse_moov, parse_text_sample, resolve_summary,
+};
 use serde::Serialize;
 use std::{
     error::Error,
@@ -30,17 +33,24 @@ struct Report {
     tracks: Vec<TrackSummary>,
 }
 fn main() -> Result<(), Box<dyn Error>> {
+    const USAGE: &str = "usage: sp08-dji-inspect FILE [--include-location] \
+        [--summary [--ffprobe-json FILE]]";
     let mut args = std::env::args_os().skip(1);
-    let path = args
-        .next()
-        .ok_or("usage: sp08-dji-inspect FILE [--include-location]")?;
-    let include_location = match args.next() {
-        Some(arg) if arg == "--include-location" => true,
-        Some(_) => return Err("unknown option".into()),
-        None => false,
-    };
-    if args.next().is_some() {
-        return Err("too many arguments".into());
+    let path = args.next().ok_or(USAGE)?;
+    let (mut include_location, mut summary, mut ffprobe_json) = (false, false, None);
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--include-location") => include_location = true,
+            Some("--summary") => summary = true,
+            Some("--ffprobe-json") => ffprobe_json = Some(args.next().ok_or(USAGE)?),
+            _ => return Err("unknown option".into()),
+        }
+    }
+    if ffprobe_json.is_some() && !summary {
+        return Err("--ffprobe-json requires --summary".into());
+    }
+    if summary && include_location {
+        return Err("--summary never contains locations".into());
     }
     let mut file = File::open(path)?;
     let budget = ReadBudget::default();
@@ -60,6 +70,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         report.claims.extend(capabilities);
     }
+    let mut timed_claims = Vec::new();
     let mut bytes_left = budget.max_bytes;
     let mut claims_left = budget.max_claims.saturating_sub(report.claims.len());
     for track in movie.tracks {
@@ -97,6 +108,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 append_claims(&mut claims, parsed, &mut claims_left)?;
             }
         }
+        if summary {
+            timed_claims.extend(claims.iter().cloned());
+        }
         redact(&mut claims, include_location);
         report.tracks.push(TrackSummary {
             id: track.id,
@@ -106,6 +120,32 @@ fn main() -> Result<(), Box<dyn Error>> {
             samples: track.samples.len(),
             claims,
         });
+    }
+    if summary {
+        // Read-only: the ffprobe JSON is produced by the operator beforehand.
+        let facts = match ffprobe_json {
+            Some(json) => {
+                let mut file = File::open(json)?;
+                if file.metadata()?.len() > budget.max_bytes as u64 {
+                    return Err("ffprobe JSON exceeds byte budget".into());
+                }
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes)?;
+                Some(parse_ffprobe_json(&bytes, budget)?)
+            }
+            None => None,
+        };
+        let series = build_telemetry_series(&timed_claims, budget);
+        // Slice-1 claims carry the capability step already; the resolver adds
+        // its own from the recorded model, and agreeing duplicates are harmless.
+        let summary = resolve_summary(ResolveInput {
+            claims: &report.claims,
+            ffprobe: facts.as_ref(),
+            telemetry: Some(&series),
+            overrides: &UserOverrides::default(),
+        });
+        serde_json::to_writer_pretty(std::io::stdout().lock(), &summary)?;
+        return Ok(());
     }
     redact(&mut report.claims, include_location);
     serde_json::to_writer_pretty(std::io::stdout().lock(), &report)?;

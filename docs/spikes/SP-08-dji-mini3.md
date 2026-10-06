@@ -1,7 +1,8 @@
 # SP-08 slice 1 — DJI Mini 3 on owner footage
 
-Status: slice 1 implemented and validated on 2026-10-05; **full SP-08 remains
-open**. Base: `spike/sp-09-core-model` at `a70c316`. The six owner-identified
+Status: slice 1 implemented and validated on 2026-10-05; slice 2 (resolver,
+ffprobe JSON, telemetry series, fuzz gate) is documented at the end of this file;
+**full SP-08 remains open**. Base: `spike/sp-09-core-model` at `a70c316`. The six owner-identified
 Mini 3 originals were opened read-only in their existing private folder. No
 footage, original boxes, thumbnails, coordinates, serials, owner paths or raw
 probe output are committed. `aero-core` is unchanged.
@@ -335,3 +336,146 @@ before**, **51,096 KiB after** (process totals include the input and normalized
 copies). These are single synthetic pure-parser observations, not Windows
 media evidence, allocator guarantees or full SP-08 performance gates. No
 private footage was read for this fix.
+
+## Slice 2 — media summary resolver, telemetry series, SRT fuzz gate
+
+Base: `main` at `f9aaf30` (PR #3 merged; this slice does not depend on the still
+unmerged `aero-media`, which is untouched). `aero-dji` stays pure: the only new
+dependency is `serde_json`, already in the license table above (MIT OR
+Apache-2.0, Apache-2.0 chosen), now a production dependency of `aero-dji`.
+No `aero-core`, SQLite/receipt or fixture code changed.
+
+### What was added
+
+- `ffprobe.rs`, `parse_ffprobe_json`: pure, bounded (`ReadBudget::max_bytes`,
+  serde_json's 128-level nesting limit) parser of `ffprobe -show_streams
+  -show_format -of json` text. Typed errors `Budget`, `Utf8`, `Syntax`,
+  `NoVideoStream`, `MissingCodec`; the serde message is dropped because it can
+  quote input. It reads the first non-thumbnail video stream: codec, profile,
+  `pix_fmt` → exact bit depth (unknown formats such as `yuv420p11le` stay
+  unknown), size, `r_frame_rate`/`avg_frame_rate` as reduced rationals (`0/0`
+  is "no rate"), color primaries/transfer/matrix (`unknown` → `None`),
+  video-stream and container duration/bit rate, and a validated container
+  creation time. Location/serial/comment tags are never read.
+- `resolver.rs`, `resolve_summary`: one `MediaSummary` per clip with model code
+  and friendly model, resolution, exact rational fps, codec, bit depth, color
+  profile, duration, bit rate, creation time and telemetry availability. Every
+  field carries confidence, origin and provenance. Precedence is user override >
+  Certain source > High source > capability > Guess (rules in
+  [DJI_MEDIA §4](../DJI_MEDIA.md)); equal-rank disagreement is reported as a
+  `Conflict` and the field stays unknown. Probe fields without a probe stay
+  unknown.
+- `telemetry.rs`, `build_telemetry_series`: time series keyed by exact rational
+  source time from the claims of SRT cues / legacy text samples. Speed, heading
+  and cumulative distance are derived from consecutive fixes with integer
+  arithmetic only (local tangent plane on the mean-radius sphere, 1° cosine
+  table with interpolation, 1/256 arctangent table; formula, units and error
+  bounds are in the module docs) and are always `Derivation::Derived`. Gaps
+  (> 5 s), duplicate claims, glitch jumps (> 100 m/s), zero motion (no heading
+  below 0.5 m) and antimeridian crossings are handled and counted.
+- Inspector: `--summary [--ffprobe-json FILE]` prints the `MediaSummary` JSON.
+  It never includes coordinates and refuses `--include-location`; the tool still
+  launches no process (the operator supplies the ffprobe JSON).
+
+### Real-corpus aggregate (6 owner Mini 3 clips, read-only)
+
+Windows-native ffprobe 9.0.1 (`-v error -show_format -show_streams -of json`)
+and the inspector's `--summary` ran on all six originals. Raw ffprobe JSON and
+summaries were written only to the private LocalAppData corpus folder. Outcome
+(6 of 6 files in each row, 0 conflicts, 0 tool errors):
+
+| Field | Result | Confidence / origin |
+|---|---|---|
+| Model code / model | `FC3682` / DJI Mini 3 (6/6) | Certain (udta) / High (corpus map v1) |
+| Resolution | 3840×2160 | Certain (ffprobe) |
+| Frame rate | 30000/1001 exactly (`r_frame_rate`) | Certain (ffprobe) |
+| Codec / depth | H.264 High / 8-bit | Certain (ffprobe) |
+| Color profile | Normal | **High, capability** — not a Certain detection |
+| Duration | 46.48–114.21 s, from the video stream | Certain (ffprobe) |
+| Video bit rate | 99.9–100.1 Mbit/s, from the video stream | Certain (ffprobe) |
+| Creation time | present | Certain (ffprobe) |
+| Telemetry | present, GPS fix in every sample: 82, 47, 115, 54, 48, 76 samples (422 total) | recorded |
+
+The video durations and bit rates equal the slice-1 values, and the sample
+counts equal slice 1's. A real-data finding fixed in this slice: the container
+duration is rounded up to whole seconds by the subtitle track (for example
+82 s against a 81.15 s video) and the container bit rate counts the data and
+subtitle tracks, so the resolver prefers the video stream's figures and records
+which was used. The color result is still the 6/6 capability-consistent
+outcome of slice 1; zero real samples carry SRT `color_md` or djmd ColorMode,
+so the roadmap's color gate remains **not passable** from this corpus.
+
+### Fuzz gate
+
+`cargo-fuzz` is not installed here and only stable toolchains are installed
+(`cargo fuzz` → "no such command"), so it was not attempted. The gate is
+`crates/aero-dji/tests/fuzz_gate.rs`: a seeded, deterministic mutation runner
+(bit flips, byte replacement, deletion, chunk duplication, grammar tokens,
+cross-family splices, truncation, random Unicode) over the six synthetic family
+fixtures. Each iteration parses with `parse_srt` and `parse_telemetry_text`,
+then builds the telemetry series and resolves a summary; a panic is caught,
+printed with seed and iteration, and fails the run. It is `#[ignore]`d in normal
+test runs. Command (one process per family, release build, seed `0x5EED0008`
+= 1592590344):
+
+```bash
+AERO_FUZZ_FAMILY=<1|2|2b|2c|3|3b> AERO_FUZZ_SECONDS=600 \
+  cargo test --release -p aero-dji --test fuzz_gate -- --ignored --nocapture
+```
+
+The six families ran in parallel in WSL2 (24 logical CPUs) against the final
+committed library sources; actual wall-clock time per family was **600.0 s**:
+
+| Family | Iterations | Panics | Exit |
+|---|---:|---:|---|
+| 1 | 13,808,448 | 0 | 0 |
+| 2 | 15,223,744 | 0 | 0 |
+| 2b | 20,688,640 | 0 | 0 |
+| 2c | 11,443,200 | 0 | 0 |
+| 3 | 10,405,504 | 0 | 0 |
+| 3b | 10,800,960 | 0 | 0 |
+| **Total** | **82,370,496** | **0** | |
+
+Iteration rates differ by family and were shared with a concurrent native
+Windows build for part of the window; they are not a performance benchmark. An
+earlier run of the same harness was stopped after about three minutes, before
+this result, because a resolver change followed from the real-corpus finding
+above; it is not counted. The campaign is a random-mutation search, not
+coverage-guided: it demonstrates no panic in 82 million inputs, not absence of
+bugs. It covers the SRT/text, telemetry and resolver paths only. The MP4 box
+parser and ffprobe parser are covered by 10,000-case property tests, not a
+ten-minute campaign, and there is no djmd decoder to fuzz.
+
+### Validation
+
+Commands and observed results (Rust 1.99.0, `CARGO_TARGET_DIR=$HOME/.cache/aerodirector/target-sp08-s2`):
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check` | exit 0 |
+| `cargo clippy -p aero-core -p aero-dji --all-targets -- -D warnings` | exit 0 |
+| `cargo test -p aero-core -p aero-dji` | all pass: aero-core 81 test functions (14+23+4+19+3+7+11); aero-dji 33 unit + 18 `parsers` + 10 `no_panic` test functions, plus 1 `fuzz_gate` ignored |
+| inspector `cargo fmt/clippy -D warnings/test --manifest-path tools/spikes/sp08/Cargo.toml` | exit 0 / 0 / 6 passed (2 unit + 4 integration) |
+| native Windows `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/win.ps1 -Task test` | exit 0 in 283.24 s: pnpm typecheck and lint, `cargo test --workspace --all-targets --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`; aero-dji 33/18/10 passed, 1 ignored |
+| native Windows inspector fmt/clippy/test (separate workspace, target outside the repo) | exit 0 / 0 / 6 passed |
+
+`no_panic` now has 10 property test functions: 9 × 10,000 generated cases plus
+128 long-token cases, i.e. 90,128 cases (the three new ones cover arbitrary
+ffprobe bytes, mutated ffprobe JSON, and arbitrary/extreme claims through the
+series and resolver with ordering, derived-marking, monotone-distance and
+override invariants).
+
+### Limits and unverified
+
+- Derived speed/heading/distance are validated only against synthetic tracks
+  with known answers, **not** against the real clips (no real run compared
+  them with recorded `H.S`), and no djmd, `color_md`, LRF or real SRT sidecar
+  was available. Full SP-08 gates (djmd GPS/altitude, 100% color where
+  supported, LRF classification) remain open.
+- The ffprobe JSON parser has been exercised on real Windows ffprobe 9.0.1
+  output for six Mini 3 files only. HEVC/HLG and 4:2:2 behavior is covered by
+  authored synthetic JSON, not real files.
+- User overrides cover model and color profile only; storing them
+  (Editable-domain, undoable) is outside this crate.
+- The 5 s gap, 100 m/s glitch and 0.5 m heading thresholds are conservative
+  engineering defaults, not tuned on real flights.

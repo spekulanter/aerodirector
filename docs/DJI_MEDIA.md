@@ -65,6 +65,8 @@ struct Claim { field: Field, value: Value,
 | `dji.lrf` | `aero-dji` (matcher), `aero-media` (validator) | Sibling `.LRF` | The pure matcher pairs files; the validator compares probes (§5) |
 | `exiftool` | `aero-media` (output parser), `aero-platform` (process) | `-ee` djmd/dbgi | **Optional, off by default.** A separate process at version ≥13.59, using a user-pointed install (not bundled in the MVP; the bundling decision belongs to the licence audit). It fills gaps for models our djmd reader doesn't know yet. |
 
+**ffprobe text vs ffprobe process (SP-08 slice 2):** `aero-dji::parse_ffprobe_json` is the *pure* part of the `ffprobe` extractor. Its input is the bounded text of `ffprobe -show_streams -show_format -of json`, produced elsewhere (the worker adapter in `aero-media`, or an operator for the inspector); it never launches anything. It returns facts, not claims: codec/profile, `pix_fmt` → bit depth, size, `r_frame_rate`/`avg_frame_rate` as reduced rationals, color primaries/transfer/matrix tags, video-stream and container duration and bit rate, and the container creation time. Missing, `N/A`, `unknown` and implausible values are `None`. Tags that can carry identity (location, serial comment) are never read.
+
 **Safety:**
 
 - Fuzz targets: SRT tokenizer, djmd decoder, `.cube` parser.
@@ -100,6 +102,7 @@ The two names are deliberate: **recorded** telemetry is what the drone wrote, an
 **Derived channels:**
 
 - Speed, heading and distance-from-home are **derived** from GPS deltas (1 s smoothing; home = first fix unless a HOME field exists) when the file did not record them.
+  - *Implemented in `aero-dji::telemetry` (slice 2):* speed (m/s), heading (° clockwise from true north, direction of travel, not yaw) and cumulative distance (m) from **consecutive** fixes with exact rational times and integer arithmetic only (formula and units in the module docs). Every such value carries `Derivation::Derived`, never `Certain`. No smoothing is applied yet (at 1 Hz consecutive fixes already are the 1 s window); distance-from-home is not derived yet. Recorded `H.S`/`V.S` stay separate fields. Fixes more than 5 s apart are a gap (nothing derived across it), steps faster than 100 m/s are rejected as GPS glitches, and steps under 0.5 m have speed and distance but no heading.
 - Derived channels live only in `DerivedTelemetry`, so the UI and agents can never present them as recorded. Every value shown or returned says *recorded* or *derived*.
 
 **Storage** (state domains as in [PROJECT_FORMAT.md](PROJECT_FORMAT.md)):
@@ -133,6 +136,14 @@ Evaluated in order; stops at the first **Certain** answer. Each step emits a Cla
 - **D-Log M decode is provisional.** It is decoded as limited-range BT.709 matrix until the corpus says otherwise (C10 C-1).
 - **User overrides are permanent.** An override is an **interpretation override in the Editable domain** (undoable, C04). It **always wins** and is never overwritten by re-probe, analysis or an agent. Agents can propose a different profile only inside a draft.
 - **Accuracy targets:** 100% correct where SRT or djmd is populated; heuristic accuracy is reported, not gated (SP-08).
+
+**Resolver as implemented (`aero-dji::resolve_summary`, SP-08 slice 2):**
+
+- Per field, candidates are ranked: permanent user override, then Certain source claims (recorded metadata or probe), then High source claims, then capability claims (`dji.capabilities`), then Guess. The best rank wins and keeps its confidence, origin and first provenance; `superseded` counts lower-ranked candidates that disagreed.
+- Two or more candidates of the *best* rank with different values are a **conflict**: the field stays unknown and a `Conflict` is reported. Nothing breaks a tie by guessing; a user override resolves it.
+- Capability color is derived only from the *recorded* model, never from a user model override, and unknown or Guess models give none. VUI transfer is trusted only for `arib-std-b67` → HLG at High (step 3); BT.709 tags prove nothing and PQ is not mapped. Unknown stays unknown.
+- Only model and color profile accept overrides today. The raw model code is a recorded fact and is not overridden.
+- Media-card duration and bit rate are the **video stream's** values; the container's cover the data and subtitle tracks (DJI rounds subtitle coverage up to whole seconds, so a container duration can exceed the video) and are used only when the stream has none. The provenance says which one was used.
 
 ## 5. LRF as proxies
 
