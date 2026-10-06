@@ -297,6 +297,43 @@ proptest is built with `default-features = false, features = ["std"]`, which dro
 fork and tempfile dependencies.
 
 
+## Independent receipt policy preparation (source-map base)
+
+This pure slice at source-map checkpoint `785c98e` adds validated request IDs,
+project/grant bootstrap versus project/grant/task namespaces, typed task-start
+and draft-edit input, versioned domain-separated digests, bounded effect
+handles and retry-first lookup. Restore rejects unsupported versions, digest
+mismatch, inconsistent effect/target/revision and malformed transport inputs.
+It uses existing serde/BLAKE3 and typed Commands, without a prepared-history
+API dependency or new dependencies. See the prototype contract in
+[PROJECT_FORMAT](../PROJECT_FORMAT.md#pure-sp-09-receipt-policy-prototype).
+
+Authorize before receipt lookup; matching replay precedes mutation preconditions.
+No SQLite, in-memory dedup ledger, task allocation, edit compilation, actor,
+auth enforcement, outbox, expiry or restart/durability proof is implemented.
+Receipts remain non-undoable control state. Saved effects are typed handles,
+not complete MCP result payloads or budget-policy enforcement.
+
+Tests include a manually specified canonical-byte/digest oracle, reordered
+JSON field normalization, all seven Command wire roundtrips, command-order
+and argument/source-map sensitivity, large integer strings, Unicode identity,
+namespace/key isolation, bootstrap handle reuse, changed expected revision,
+strict malformed record restore, operation/target/revision/overflow rejection,
+and one independent 1000-case retry/restore property. Pure WSL validation only;
+Windows/store/authorization/concurrency/retention gates remain unverified.
+
+
+Receipt validation also rejects media-clip source data that is not canonical
+(unreduced or non-positive-denominator offsets, invalid time bases) and request
+IDs containing Unicode controls or format/bidi characters. The effect invariant
+`rev == expected_rev + 1` assumes one draft revision per `timeline_apply` batch
+(MCP section 5.5); the future draft-revision model must match it or bump
+`RECEIPT_VERSION`. Any `Command` field change requires a `DIGEST_VERSION` bump.
+
+Validation after the review fixes and merge with main: see the pull request for
+exact gate commands and counts (WSL `aero-core` plus native Windows workspace).
+The coordinator must obtain an independent re-review. No full SP-09 pass is claimed.
+
 ## Slice 2b — prepared publication and validated restore
 
 This pure follow-up implements the adopted history direction without adding IO,

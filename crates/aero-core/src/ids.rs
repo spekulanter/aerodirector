@@ -91,6 +91,21 @@ typed_id!(
     DraftId,
     "dft"
 );
+typed_id!(
+    /// An authorization grant.
+    GrantId,
+    "grt"
+);
+typed_id!(
+    /// An async task.
+    TaskId,
+    "tsk"
+);
+typed_id!(
+    /// A committed timeline transaction.
+    TransactionId,
+    "txn"
+);
 
 #[cfg(test)]
 mod tests {
