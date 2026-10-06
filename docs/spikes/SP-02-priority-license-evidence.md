@@ -7,13 +7,12 @@ SP-02, certify redistribution, or modify the accepted [packaging
 ADR](../adr/0010-ffmpeg-artifact.md), [licensing ADR](../adr/0026-lgpl-default.md),
 or [profile ADR](../adr/0043-open-source-license.md). Shipping remains **NO-GO**.
 
-Evidence is archived outside the repository at
-`/mnt/c/dev/aerodirector-artifact-qualification/sp02-license-priority/`
-(`REPORT.md`, `EVIDENCE.tsv`, `ADDENDUM-packet2.md`, `ADDENDUM-packet3.md`,
-`btbn/`, `licenses/`, `patches/aribb24/`, `notes/`, `mbedtls/`). This page
-commits no upstream license, source or patch blobs; it links exact primary
-records and reports full SHA-256 digests and access timestamps of the fetched
-text.
+Evidence is archived outside the repository in the SP-02 off-repository
+evidence cache (`REPORT.md`, `EVIDENCE.tsv`, `ADDENDUM-packet2.md`,
+`ADDENDUM-packet3.md`, `btbn/`, `licenses/`, `patches/aribb24/`, `notes/`,
+`mbedtls/`); its location is not part of this public record. This page commits
+no upstream license, source or patch blobs; it links exact primary records and
+reports full SHA-256 digests and access timestamps of the fetched text.
 
 ## 1. Recipe candidate vs proven build (do not conflate)
 
@@ -38,7 +37,7 @@ All recipe files below are at
 |---|---|---|---|---|---|
 | 1. gmp | `scripts.d/25-gmp.sh` | `github.com/BtbN/gmplib` (third-party mirror) | commit `763b40df71c0f4d5f5d7b33dc55038c8c9377ecf` | `README` grants **LGPL-3.0-or-later OR GPL-2.0-or-later**, "or both in parallel" — `5e9f9325fd702bc4bcda27d7a78fea88a2a09fa39b4b15ac7b9b205e0863dc7e`; `COPYING.LESSERv3` = LGPL v3 text — `a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c` | `COPYING` at mirror root returned HTTP 404; mirror commit to GNU gmp release/VCS mapping **unresolved** |
 | 2. libaribb24 | `scripts.d/50-libaribb24.sh` | `github.com/nkoriyama/aribb24` | commit `5e9be272f96e00f15a2f3c5f8ba7e124862aec38` | repo `COPYING` = LGPL v3 text — `da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768`; `src/drcs.h` header grant = **LGPL-2.1-or-later** — `52747dd5b9a8ee8ea694107a286d753d93de593a5b5661015a6dff8816af45a9`; `configure.ac` carries **no** license grant — `6a282073451686c92b647898a62a2d6fdb309dfb959cb6bf204c7c257f745f85` | grants differ by scope; no single component-wide SPDX asserted (see §3); recipe applies `patches/aribb24/{12,13,17}.patch` (code-only, §4) and bumps 1.0.3→1.0.4 |
-| 3. libopencore-amrnb + libopencore-amrwb | `scripts.d/50-opencore-amr.sh` | `git.code.sf.net/p/opencore-amr/code` (SourceForge git commit) | commit `7dba8c32238418ce0b316a852b2224df586ca896` | `LICENSE` = **Apache-2.0** — `8b3f1762349248d444ab9acbafe73941254e36e1064954da56bb9ddbd5873ddb` | **one** upstream revision and license cover **both** nb+wb; build enables `--enable-amrnb-encoder --enable-amrnb-decoder` |
+| 3. libopencore-amrnb + libopencore-amrwb | `scripts.d/50-opencore-amr.sh` | `git.code.sf.net/p/opencore-amr/code` (SourceForge git commit) | commit `7dba8c32238418ce0b316a852b2224df586ca896` | root `LICENSE` = **Apache-2.0** — `8b3f1762349248d444ab9acbafe73941254e36e1064954da56bb9ddbd5873ddb` | **one shared** recipe pin and **examined root `LICENSE`** cover **both** nb+wb; per-file grants not fully audited; build enables `--enable-amrnb-encoder --enable-amrnb-decoder` |
 | 4. librist (host of mbedtls) | `scripts.d/50-librist/50-librist.sh` | `code.videolan.org/rist/librist` | commit `4f45ef8f78983892d52ccd52d9f675435b23738f` | `COPYING` = **BSD-2-Clause** — `b9841591a3452ee30033d8e3586c7b1244a0b2fc1dc6cb04576957c313cb2792` | builds `-Duse_mbedtls=true -Dbuiltin_mbedtls=false`, static default-library; consumes external mbedtls |
 | 5. mbedtls (transitive via librist) | `scripts.d/50-librist/40-mbedtls.sh` | `github.com/Mbed-TLS/mbedtls` (was `ARMmbed/mbedtls`) | **tag** `v4.2.0` (not a commit; `SCRIPT_TAGFILTER="v4.*"`) | `LICENSE` = **dual Apache-2.0 OR GPL-2.0-or-later** — `9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b` | tag→commit resolution and submodule pins observed (§5); actual build bytes not proven |
 
@@ -55,9 +54,11 @@ component-wide label, are recorded:
   any later version" → LGPL-2.1-or-later.
 - `configure.ac`: build metadata only, no grant.
 
-No single authoritative project notice resolves the intended expression.
-A component-wide SPDX (e.g. `LGPL-2.1-or-later` vs `LGPL-3.0-only`) is **not
-asserted** here; the exact permitted expression stays an exact unknown.
+Among the files examined, no single authoritative project notice resolves the
+intended expression (the fetched `README.md` contains no license statement, so
+absence in files outside this examined set is not claimed). A component-wide
+SPDX (e.g. `LGPL-2.1-or-later` vs `LGPL-3.0-only`) is **not asserted** here;
+the exact permitted expression stays an exact unknown.
 
 ## 4. Recipe patches (libaribb24) — code-only
 
@@ -83,7 +84,7 @@ evidence cache.
   (tree JSON digest `08a0afd68e86e042bd19926155da4acc228c8ad03bc580dfbf6b10f8a666e822`).
   `git submodule update` checks out these exact SHAs, so submodule revisions are
   **pinned by gitlinks**, not floating HEAD.
-- `.gitmodules` at `ece41aa8…` (`b380594c1a9ddedd2a43f1546a4c6c29d8ead40ca6d2fe81472feee9dd5a6014`):
+- `.gitmodules` at `ece41aa84d7879d7e55c59e955a5884b541f7f3b` (`b380594c1a9ddedd2a43f1546a4c6c29d8ead40ca6d2fe81472feee9dd5a6014`):
   `framework` → `Mbed-TLS/mbedtls-framework`, `tf-psa-crypto` → `Mbed-TLS/TF-PSA-Crypto.git`.
   Submodule `LICENSE` files at the pinned gitlink commits both declare **dual
   Apache-2.0 OR GPL-2.0-or-later**
@@ -116,8 +117,12 @@ The following statements from earlier notes are corrected and must not be cited:
   notice archive is shipped by the BtbN release; the binary↔revision
   correspondence is unproven (needs static inspection, out of scope here).
 - **Notices/relink:** the artifact contains no third-party notices (only FFmpeg
-  `LICENSE.txt`, LGPL v3); LGPL relink/source-offer obligations and the
-  statically-linked third-party components are not audited here.
+  `LICENSE.txt`, LGPL v3); LGPL relink/source-offer obligations for any
+  third-party components that may be linked are not audited here, and the exact
+  linkage of third-party components remains unverified.
+- **Full qualification:** complete component closure, native ABI checks, runtime
+  behavior and encode/decode quality all remain unverified (separate SP-02
+  gates, out of scope for this evidence record).
 - **libaribb24 intended SPDX** unresolved (per-file grants recorded instead).
 - **gmp** mirror→GNU mapping unresolved; `COPYING` text absent at mirror root.
 - **mbedtls** nested submodules under `framework` / `tf-psa-crypto` not
@@ -131,25 +136,26 @@ Accessed 2026-10-06 (packet windows: 21:38:00–21:39:17Z, 21:39:30–21:40:58Z,
 
 | Component | Primary record (URL at pinned ref) | Result | SHA-256 |
 |---|---|---|---|
-| gmp | `raw.githubusercontent.com/BtbN/gmplib/763b40d…/README` | 200 | `5e9f9325fd702bc4bcda27d7a78fea88a2a09fa39b4b15ac7b9b205e0863dc7e` |
-| gmp | `…/BtbN/gmplib/763b40d…/COPYING.LESSERv3` | 200 | `a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c` |
-| gmp | `…/BtbN/gmplib/763b40d…/COPYING` | 404 | — (failed fetch) |
-| libaribb24 | `…/nkoriyama/aribb24/5e9be27…/COPYING` | 200 | `da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768` |
-| libaribb24 | `…/nkoriyama/aribb24/5e9be27…/src/drcs.h` | 200 | `52747dd5b9a8ee8ea694107a286d753d93de593a5b5661015a6dff8816af45a9` |
-| libaribb24 | `…/nkoriyama/aribb24/5e9be27…/README.md` | 200 | `a9d5a0c8c8824d792cc57198f251c723b7ce69183efbc3a80de6384e0e60002c` |
-| libaribb24 | `…/nkoriyama/aribb24/5e9be27…/configure.ac` | 200 | `6a282073451686c92b647898a62a2d6fdb309dfb959cb6bf204c7c257f745f85` |
-| libaribb24 (recipe) | `…/patches/aribb24/12.patch`, `13.patch`, `17.patch` | 200 ×3 | `9059639e…`, `4812661f…`, `1a4fc77f…` (full digests in §4) |
-| opencore-amr | `sourceforge.net/p/opencore-amr/code/ci/7dba8c32…/tree/LICENSE?format=raw` | 200 | `8b3f1762349248d444ab9acbafe73941254e36e1064954da56bb9ddbd5873ddb` |
-| librist | `code.videolan.org/rist/librist/-/raw/4f45ef8…/COPYING` | 200 | `b9841591a3452ee30033d8e3586c7b1244a0b2fc1dc6cb04576957c313cb2792` |
-| mbedtls | `…/Mbed-TLS/mbedtls/v4.2.0/LICENSE` (tag URL) | 200 | `9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b` |
-| mbedtls | `api.github.com/repos/Mbed-TLS/mbedtls/commits/v4.2.0` | 200 | `10783287d772239348721d4caf93e49b8df232d1b0f3d7c15da2d50cd794d80c` |
-| mbedtls | `api.github.com/…/trees/d15ad46c…?recursive=1` (gitlinks) | 200 | `08a0afd68e86e042bd19926155da4acc228c8ad03bc580dfbf6b10f8a666e822` |
-| mbedtls | `…/Mbed-TLS/mbedtls/ece41aa8…/.gitmodules` | 200 | `b380594c1a9ddedd2a43f1546a4c6c29d8ead40ca6d2fe81472feee9dd5a6014` |
-| mbedtls-framework | `…/Mbed-TLS/mbedtls-framework/dde0c4a0…/LICENSE` | 200 | `11402351e38392230bb8934ba1095c0c0049a296c0f8821f76e4672dff54b490` |
-| TF-PSA-Crypto | `…/Mbed-TLS/TF-PSA-Crypto/73c5da56…/LICENSE` | 200 | `da8c58f05f135a9d15e9ffad4ecf854cfcc1f014c8abfd75ba05f62630ccc118` |
+| gmp | `raw.githubusercontent.com/BtbN/gmplib/763b40df71c0f4d5f5d7b33dc55038c8c9377ecf/README` | 200 | `5e9f9325fd702bc4bcda27d7a78fea88a2a09fa39b4b15ac7b9b205e0863dc7e` |
+| gmp | `raw.githubusercontent.com/BtbN/gmplib/763b40df71c0f4d5f5d7b33dc55038c8c9377ecf/COPYING.LESSERv3` | 200 | `a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c` |
+| gmp | `raw.githubusercontent.com/BtbN/gmplib/763b40df71c0f4d5f5d7b33dc55038c8c9377ecf/COPYING` | 404 | — (failed fetch) |
+| libaribb24 | `raw.githubusercontent.com/nkoriyama/aribb24/5e9be272f96e00f15a2f3c5f8ba7e124862aec38/COPYING` | 200 | `da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768` |
+| libaribb24 | `raw.githubusercontent.com/nkoriyama/aribb24/5e9be272f96e00f15a2f3c5f8ba7e124862aec38/src/drcs.h` | 200 | `52747dd5b9a8ee8ea694107a286d753d93de593a5b5661015a6dff8816af45a9` |
+| libaribb24 | `raw.githubusercontent.com/nkoriyama/aribb24/5e9be272f96e00f15a2f3c5f8ba7e124862aec38/README.md` | 200 | `a9d5a0c8c8824d792cc57198f251c723b7ce69183efbc3a80de6384e0e60002c` |
+| libaribb24 | `raw.githubusercontent.com/nkoriyama/aribb24/5e9be272f96e00f15a2f3c5f8ba7e124862aec38/configure.ac` | 200 | `6a282073451686c92b647898a62a2d6fdb309dfb959cb6bf204c7c257f745f85` |
+| libaribb24 (recipe) | `raw.githubusercontent.com/BtbN/FFmpeg-Builds/9acad4a9ef1583096af7836cc1e9c8cbcb4d3950/patches/aribb24/12.patch`, `raw.githubusercontent.com/BtbN/FFmpeg-Builds/9acad4a9ef1583096af7836cc1e9c8cbcb4d3950/patches/aribb24/13.patch`, `raw.githubusercontent.com/BtbN/FFmpeg-Builds/9acad4a9ef1583096af7836cc1e9c8cbcb4d3950/patches/aribb24/17.patch` | 200 ×3 | `9059639e9577b123ac4ab3b53771e947b791c42d07b0444cf90e82f563d6d261`, `4812661f1c77ec06a5a12548f166ac8646d4c7c1574848a005f0578f3d8cfc7c`, `1a4fc77f677a6ff87d024e3a218186160b23620c84dbd791ec5c425de0a8e6c2` |
+| opencore-amr | `sourceforge.net/p/opencore-amr/code/ci/7dba8c32238418ce0b316a852b2224df586ca896/tree/LICENSE?format=raw` | 200 | `8b3f1762349248d444ab9acbafe73941254e36e1064954da56bb9ddbd5873ddb` |
+| librist | `code.videolan.org/rist/librist/-/raw/4f45ef8f78983892d52ccd52d9f675435b23738f/COPYING` | 200 | `b9841591a3452ee30033d8e3586c7b1244a0b2fc1dc6cb04576957c313cb2792` |
+| mbedtls | `raw.githubusercontent.com/Mbed-TLS/mbedtls/ece41aa84d7879d7e55c59e955a5884b541f7f3b/LICENSE` (content fetched via the tag `v4.2.0`, which resolves to that commit) | 200 | `9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b` |
+| mbedtls | `api.github.com/repos/Mbed-TLS/mbedtls/commits/v4.2.0` (tag→commit resolution) | 200 | `10783287d772239348721d4caf93e49b8df232d1b0f3d7c15da2d50cd794d80c` |
+| mbedtls | `api.github.com/repos/Mbed-TLS/mbedtls/git/trees/d15ad46c81b45b3ce8ffeb42c74e32ffa4573716?recursive=1` (gitlinks) | 200 | `08a0afd68e86e042bd19926155da4acc228c8ad03bc580dfbf6b10f8a666e822` |
+| mbedtls | `raw.githubusercontent.com/Mbed-TLS/mbedtls/ece41aa84d7879d7e55c59e955a5884b541f7f3b/.gitmodules` | 200 | `b380594c1a9ddedd2a43f1546a4c6c29d8ead40ca6d2fe81472feee9dd5a6014` |
+| mbedtls-framework | `raw.githubusercontent.com/Mbed-TLS/mbedtls-framework/dde0c4a0e448a0552f18817dcea633bb851fd288/LICENSE` | 200 | `11402351e38392230bb8934ba1095c0c0049a296c0f8821f76e4672dff54b490` |
+| TF-PSA-Crypto | `raw.githubusercontent.com/Mbed-TLS/TF-PSA-Crypto/73c5da561c8e5253db7b1fb440eda86fde8d8024/LICENSE` | 200 | `da8c58f05f135a9d15e9ffad4ecf854cfcc1f014c8abfd75ba05f62630ccc118` |
 
-Full URLs for truncated-path rows are in `EVIDENCE.tsv` / addenda in the
-evidence cache. No emails or personal identifiers are reproduced.
+The ledger URLs above are self-contained and use full pinned-revision SHAs;
+resolving them does not depend on any uncommitted file. No emails or personal
+identifiers are reproduced.
 
 ## 9. Scope of this document and review
 
