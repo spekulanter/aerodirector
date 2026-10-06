@@ -10,8 +10,10 @@ use the same project, timeline and video engine:
   Codex, connected through AeroDirector's MCP server — builds it as a
   reviewable, reversible draft.
 
-> **Status: planning complete, Phase 0 (architecture spikes) not started.**
-> There is no application code yet. Start with [`docs/PLAN.md`](docs/PLAN.md).
+> **Status: Phase 0 (architecture spikes) in progress.** Partial slices of
+> SP-01, SP-02, SP-08 and SP-09 are on `main`; no spike has passed its full
+> gate yet. Start with [`docs/PLAN.md`](docs/PLAN.md) §7 for the dated
+> snapshot.
 
 AeroDirector is an independent product. It is not affiliated with or endorsed by
 SZ DJI Technology Co., Ltd. The phrase "Optimized for DJI footage" describes
