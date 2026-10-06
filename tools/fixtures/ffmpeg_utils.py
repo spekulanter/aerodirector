@@ -87,10 +87,10 @@ def validate_output_dir(output_dir: Path) -> Path:
     """
     resolved = output_dir.resolve()
     win_path = to_windows_path(resolved)
-    
+
     # Case folded string paths for checking
     paths_to_check = [str(resolved).lower(), win_path.lower()]
-    
+
     for p in paths_to_check:
         if "nextcloud" in p.replace("\\", "/").split("/"):
             raise ValueError(f"Security violation: Output directory cannot be located under Nextcloud: {output_dir}")
@@ -103,7 +103,7 @@ def validate_output_dir(output_dir: Path) -> Path:
             raise ValueError(
                 f"Policy violation: Output directory cannot be located inside the git repository: {output_dir}"
             )
-            
+
         win_repo = to_windows_path(repo_root)
         win_repo_norm = os.path.normcase(win_repo)
         win_res_norm = os.path.normcase(win_path)

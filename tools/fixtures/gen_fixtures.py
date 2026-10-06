@@ -70,12 +70,12 @@ def load_fixtures_config(config_path: Path) -> List[Dict[str, Any]]:
     valid_codecs = {"h264", "hevc", "h265"}
     valid_pix_fmts = {"yuv420p", "yuv420p10le", "yuv422p10le"}
     valid_channel_layouts = {"stereo", "mono", "5.1"}
-    
+
     for i, f in enumerate(fixtures):
         name = f.get("name", "")
         if not re.match(r"^[a-z0-9_]+\.mp4$", name):
             raise ValueError(f"Fixture {i}: name '{name}' is invalid. Must match ^[a-z0-9_]+\\.mp4$")
-            
+
         fps = str(f.get("fps", "30"))
         try:
             fps_frac = Fraction(fps)
@@ -83,24 +83,24 @@ def load_fixtures_config(config_path: Path) -> List[Dict[str, Any]]:
                 raise ValueError
         except ValueError:
             raise ValueError(f"Fixture {name}: fps '{fps}' must be a positive Fraction or number")
-            
+
         width = f.get("width", 1920)
         height = f.get("height", 1080)
         if not (isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0 and width % 2 == 0 and height % 2 == 0):
             raise ValueError(f"Fixture {name}: width/height must be positive even integers")
-            
+
         codec = f.get("codec", "h264").lower()
         if codec not in valid_codecs:
             raise ValueError(f"Fixture {name}: unsupported codec '{codec}'")
-            
+
         pix_fmt = f.get("pix_fmt", "yuv420p")
         if pix_fmt not in valid_pix_fmts:
             raise ValueError(f"Fixture {name}: unsupported pix_fmt '{pix_fmt}'")
-                
+
         duration = float(f.get("duration", 3.0))
         if duration <= 0:
             raise ValueError(f"Fixture {name}: duration must be positive")
-            
+
         expected_fc = math.ceil(duration * float(fps_frac))
         provided_fc = f.get("frame_count", expected_fc)
         if provided_fc != expected_fc and not f.get("vfr"):
@@ -111,13 +111,13 @@ def load_fixtures_config(config_path: Path) -> List[Dict[str, Any]]:
                 exact_fc = math.ceil(Fraction(str(duration)) * fps_frac)
                 if provided_fc != exact_fc:
                      raise ValueError(f"Fixture {name}: frame_count {provided_fc} does not equal ceil(duration*fps) {exact_fc}")
-        
+
         audio = f.get("audio", {})
         if audio:
             layout = audio.get("channel_layout", "stereo")
             if layout not in valid_channel_layouts:
                 raise ValueError(f"Fixture {name}: unsupported audio channel layout '{layout}'")
-                
+
         clip_id = f.get("clip_id")
         if not (isinstance(clip_id, int) and not isinstance(clip_id, bool) and 0 <= clip_id <= 255):
             raise ValueError(f"Fixture {name}: clip_id must be an integer in 0..255")
@@ -188,7 +188,7 @@ def generate_single_fixture(
             return {"file_name": name, "status": "unverified", "reason": reason}
     else:
         encoder = codec
-        
+
     declared_reason = fixture_cfg.get("unverified_reason")
     if declared_reason:
         # Route declared as not authorable with the installed tools: recorded, never silently passed.
@@ -256,7 +256,7 @@ def generate_single_fixture(
         tb_den = fps_frac.numerator * 1000
         if tb_den < 10000:
             tb_den = fps_frac.numerator * 10000
-        
+
     cmd = [
         ffmpeg_bin,
         "-n",

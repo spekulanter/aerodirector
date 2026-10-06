@@ -245,7 +245,7 @@ def verify_fixture(
     codec_auth = manifest_entry.get("codec_authored", "").lower()
     if codec_auth in ("hevc", "h265") and video_facts.get("profile") != "Main 10":
         all_errors.append(f"HEVC profile mismatch: {video_facts.get('profile')} != Main 10")
-        
+
     # 3. Barcode Video Verification
     expected_clip_id = manifest_entry.get("clip_id", 0)
     expected_indices = manifest_entry.get("per_frame_expected_index", [])
@@ -378,7 +378,7 @@ def main() -> int:
             print(f"[FAIL] {name}: Manifest entry '{manifest_key}' not found in manifest!")
             failed_count += 1
             continue
-            
+
         if manifest_entry.get("status") in ("unverified", "failed"):
             print(f"[UNVERIFIED] {name}: recorded as {manifest_entry.get('status')} ({manifest_entry.get('reason')})")
             unverified_count += 1
