@@ -312,10 +312,11 @@ Missing/unverified (explicit gaps):
   completion is claimed or tested here. (It remains a legitimate
   dev-probe/reference artifact, like the installed GPL gyan build.)
 - **Consequence (per ROADMAP SP-02 failure rule: "No artifact → own CI
-  build"):** the default profile requires a **reproducible own-CI build from
-  pinned FFmpeg source** (§7) — the accepted release requirement and the
-  recommended path, not a proof that the published candidate can never
-  satisfy a coherent audited set. The optional `gpl` profile (x264/x265) is
+  build"):** the default profile proposes a **reproducible own-CI build from
+  pinned FFmpeg source** (§7) as a recommended option, alongside any coherent
+  inspected pinned publisher artifact that can satisfy the same gates.
+  ADR 0010 mandates a coherent audited artifact, not exclusively an own-CI build.
+  The optional `gpl` profile (x264/x265) is
   built and audited separately per ADR 0043 and is never part of this
   default-profile evidence; BtbN's `gpl 9.0` variant is at most a
   configuration reference for that separate profile.
