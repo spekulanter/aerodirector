@@ -9,10 +9,10 @@ We need a way to declare statically linked or embedded third-party components (s
 ## Current Schema Facts
 
 Based on the stdlib-only Python validator in `tools/artifact_manifest/validator.py`:
-- A third-party source is reachable only via a component or a non-EXE file (EXEs must use the `upstream_source_id`): `validator.py:234` and `validator.py:226`.
+- A third-party source is reachable only via a component or a non-EXE file (EXEs must use the `upstream_source_id`): `validator.py:234`, `validator.py:226`, and for the component-source path `validator.py:252`.
 - Components require exactly one DLL, one import library, and at least one header: `validator.py:213` and `validator.py:250-251`.
 - Files are globally name-unique: `validator.py:221-223`.
-- A zero-file component is unrepresentable because of the file requirement above, and its unreferenced source would fail the `UNREFERENCED_SOURCE` check: `validator.py:254`.
+- A zero-file component is unrepresentable because it would fail `COMPONENT_INVENTORY` at `validator.py:250-251` (each component needs one DLL, one import library and at least one header), which short-circuits before `UNREFERENCED_SOURCE`.
 - Notice/relink evidence and shipped hash live only on `files[]`, with no multi-host or component-scoped carrier: `validator.py:219`.
 - `archive_sha256` is a mandatory 64-hex string for all sources: `validator.py:182`.
 
