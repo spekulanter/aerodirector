@@ -1,4 +1,8 @@
 .polly/
+__pycache__/
+*.py[cod]
+*$py.class
+
 /target/
 
 # Windows-only desktop dependencies and generated assets.
