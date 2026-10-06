@@ -60,7 +60,16 @@ pub enum Intent {
         draft: DraftId,
         commands: Vec<Command>,
     },
+    /// 1..=`MAX_BATCH_COMMANDS` Commands applied atomically as one draft
+    /// revision. Legal only in Draft history (v2); acceptance flattens it into
+    /// `AcceptDraft`, so Branch history never contains it.
+    EditBatch {
+        commands: Vec<Command>,
+    },
 }
+
+/// Maximum Commands in one `timeline_apply` batch.
+pub const MAX_BATCH_COMMANDS: usize = 50;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -111,12 +120,37 @@ pub enum AcceptError {
     Corrupt(#[from] OpError),
     #[error("draft effects differ from its snapshot")]
     SnapshotMismatch,
+    #[error("draft contains a non-edit intent")]
+    InvalidDraftIntent,
+    #[error(transparent)]
+    Publication(#[from] PublishError),
+}
+
+/// Failure of an atomic draft batch. Every failure leaves the draft unchanged.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum BatchError {
+    #[error("batch has no commands")]
+    Empty,
+    #[error("batch has {count} commands; the maximum is {max}")]
+    TooMany { count: usize, max: usize },
+    #[error("stale draft revision: expected {expected:?}, draft is at {actual:?}")]
+    StaleRevision { expected: Rev, actual: Rev },
+    #[error("editable revision exhausted")]
+    RevisionExhausted,
+    /// Zero-based index of the first failing Command, compiled progressively
+    /// against the state produced by the Commands before it.
+    #[error("command {index} failed: {error}")]
+    Command { index: usize, error: CommandError },
     #[error(transparent)]
     Publication(#[from] PublishError),
 }
 
 /// Pure control-state format, independent of the editable snapshot schema.
-pub const HISTORY_STATE_VERSION: u32 = 1;
+/// Always exported; v1 states are accepted by restore and normalized to v2.
+/// v2 adds `Intent::EditBatch` to Draft history.
+pub const HISTORY_STATE_VERSION: u32 = 2;
+/// Previous control-state format, restorable via lossless normalization.
+pub const LEGACY_HISTORY_STATE_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -145,6 +179,43 @@ pub struct DraftState {
     pub edits: Vec<Transaction>,
 }
 
+impl BranchState {
+    /// Pure, lossless version normalization: v1 becomes v2 with every other
+    /// field unchanged; v2 is returned as is. No other validation happens here.
+    pub fn normalize(mut self) -> Result<Self, RestoreError> {
+        let batch = self
+            .undo
+            .iter()
+            .chain(&self.redo)
+            .any(|t| matches!(t.intent, Intent::EditBatch { .. }));
+        self.version = normalized_version(self.version, batch)?;
+        Ok(self)
+    }
+}
+
+impl DraftState {
+    /// See [`BranchState::normalize`]. A v1 state containing `EditBatch` is
+    /// rejected, since v1 had no batch intent.
+    pub fn normalize(mut self) -> Result<Self, RestoreError> {
+        let batch = self
+            .edits
+            .iter()
+            .any(|t| matches!(t.intent, Intent::EditBatch { .. }));
+        self.version = normalized_version(self.version, batch)?;
+        Ok(self)
+    }
+}
+
+fn normalized_version(version: u32, has_batch: bool) -> Result<u32, RestoreError> {
+    match version {
+        LEGACY_HISTORY_STATE_VERSION if has_batch => {
+            Err(RestoreError::BatchIntentInLegacyVersion(version))
+        }
+        LEGACY_HISTORY_STATE_VERSION | HISTORY_STATE_VERSION => Ok(HISTORY_STATE_VERSION),
+        other => Err(RestoreError::UnsupportedVersion(other)),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RestoreError {
     #[error("unsupported history state version {0}")]
@@ -155,6 +226,12 @@ pub enum RestoreError {
     Operations(#[from] OpError),
     #[error("invalid command intent: {0}")]
     Command(#[from] CommandError),
+    #[error("batch command {index} is invalid: {error}")]
+    BatchCommand { index: usize, error: CommandError },
+    #[error("batch has {0} commands; expected 1..=50")]
+    BatchSize(usize),
+    #[error("batch intents require history state version 2, found {0}")]
+    BatchIntentInLegacyVersion(u32),
     #[error("inconsistent history state: {0}")]
     Inconsistent(&'static str),
 }
@@ -289,7 +366,7 @@ impl Branch {
         self.state.clone()
     }
     pub fn restore(state: BranchState, media: &MediaRegistry) -> Result<Self, RestoreError> {
-        check_version(state.version)?;
+        let state = state.normalize()?;
         validate(&state.project, media)?;
         let depth = state
             .undo
@@ -308,11 +385,11 @@ impl Branch {
             txn.ops.inverse().apply(&mut past)?;
             validate(&past, media)?;
             let mut replay = past.clone();
-            verify_transaction(txn, &mut replay, media, true)?;
+            verify_transaction(txn, &mut replay, media, Scope::Branch)?;
         }
         let mut future = state.project.clone();
         for txn in state.redo.iter().rev() {
-            verify_transaction(txn, &mut future, media, true)?;
+            verify_transaction(txn, &mut future, media, Scope::Branch)?;
         }
         Ok(Self {
             state,
@@ -409,15 +486,14 @@ impl Branch {
         if next.project != draft.state.project {
             return Err(AcceptError::SnapshotMismatch);
         }
-        let commands = draft
-            .state
-            .edits
-            .iter()
-            .filter_map(|t| match &t.intent {
-                Intent::Edit { command } => Some(command.clone()),
-                _ => None,
-            })
-            .collect();
+        let mut commands = Vec::new();
+        for txn in &draft.state.edits {
+            match &txn.intent {
+                Intent::Edit { command } => commands.push(command.clone()),
+                Intent::EditBatch { commands: batch } => commands.extend(batch.iter().cloned()),
+                Intent::AcceptDraft { .. } => return Err(AcceptError::InvalidDraftIntent),
+            }
+        }
         next.undo.push(Transaction {
             intent: Intent::AcceptDraft {
                 draft: draft.id(),
@@ -529,7 +605,7 @@ impl Draft {
         branch: &Branch,
         media: &MediaRegistry,
     ) -> Result<Self, RestoreError> {
-        check_version(state.version)?;
+        let state = state.normalize()?;
         if state.base_branch != branch.id()
             || state.base_project.id != branch.project().id
             || state.base_rev > branch.head()
@@ -551,7 +627,7 @@ impl Draft {
         validate(&state.project, media)?;
         let mut replay = state.base_project.clone();
         for txn in &state.edits {
-            verify_transaction(txn, &mut replay, media, false)?;
+            verify_transaction(txn, &mut replay, media, Scope::Draft)?;
         }
         if replay != state.project {
             return Err(RestoreError::Inconsistent("draft result snapshot"));
@@ -589,6 +665,67 @@ impl Draft {
             kind: PreparedKind::DraftEdit,
         })
     }
+    /// Atomically apply 1..=`MAX_BATCH_COMMANDS` Commands as one draft
+    /// transaction and one revision. Commands compile progressively, each
+    /// against the state produced by its predecessors and the supplied
+    /// registry. `expected_rev` must equal the draft's head. Check order: batch
+    /// size, revision, revision headroom, then Commands in order; the first
+    /// failure is reported with its index and nothing is mutated. Each Command
+    /// keeps its own `NoChange` rule; a batch whose net effect is identity is
+    /// valid.
+    pub fn prepare_apply(
+        &self,
+        expected_rev: Rev,
+        commands: Vec<Command>,
+        media: &MediaRegistry,
+    ) -> Result<PreparedDraft, BatchError> {
+        match commands.len() {
+            0 => return Err(BatchError::Empty),
+            n if n > MAX_BATCH_COMMANDS => {
+                return Err(BatchError::TooMany {
+                    count: n,
+                    max: MAX_BATCH_COMMANDS,
+                });
+            }
+            _ => {}
+        }
+        if expected_rev != self.head() {
+            return Err(BatchError::StaleRevision {
+                expected: expected_rev,
+                actual: self.head(),
+            });
+        }
+        let head = Rev(self
+            .head()
+            .0
+            .checked_add(1)
+            .ok_or(BatchError::RevisionExhausted)?);
+        let mut work = self.state.project.clone();
+        let mut compiled = Vec::with_capacity(commands.len());
+        for (index, command) in commands.iter().enumerate() {
+            let step = compile(command, &work, media).and_then(|ops| {
+                ops.apply(&mut work)?;
+                validate(&work, media)?;
+                Ok(ops)
+            });
+            compiled.push(step.map_err(|error| BatchError::Command { index, error })?);
+        }
+        let effects = OpGroup::concat(compiled.iter());
+        let mut next = self.state.clone();
+        next.project = work;
+        next.head = head;
+        next.edits.push(Transaction {
+            intent: Intent::EditBatch { commands },
+            ops: effects.clone(),
+        });
+        Ok(PreparedDraft {
+            target: self.instance.clone(),
+            expected: self.state.clone(),
+            next: Some(next),
+            effects,
+            kind: PreparedKind::DraftEdit,
+        })
+    }
     pub fn publish(&mut self, prepared: &mut PreparedDraft) -> Result<Rev, PublishError> {
         if prepared.next.is_none() {
             return Err(PublishError::AlreadyPublished);
@@ -607,31 +744,67 @@ impl Draft {
         self.publish(&mut p)?;
         Ok(())
     }
+    pub fn apply(
+        &mut self,
+        expected_rev: Rev,
+        commands: Vec<Command>,
+        media: &MediaRegistry,
+    ) -> Result<Rev, BatchError> {
+        let mut p = self.prepare_apply(expected_rev, commands, media)?;
+        Ok(self.publish(&mut p)?)
+    }
 }
 
-fn check_version(version: u32) -> Result<(), RestoreError> {
-    if version != HISTORY_STATE_VERSION {
-        return Err(RestoreError::UnsupportedVersion(version));
-    }
-    Ok(())
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    /// Edit and AcceptDraft only; `EditBatch` is flattened on acceptance.
+    Branch,
+    /// Edit and EditBatch only.
+    Draft,
 }
+
 fn verify_transaction(
     txn: &Transaction,
     project: &mut Project,
     media: &MediaRegistry,
-    allow_accept: bool,
+    scope: Scope,
 ) -> Result<(), RestoreError> {
-    let commands: Vec<&Command> = match &txn.intent {
-        Intent::Edit { command } => vec![command],
-        Intent::AcceptDraft { commands, .. } if allow_accept && !commands.is_empty() => {
-            commands.iter().collect()
+    let (commands, batch): (Vec<&Command>, bool) = match &txn.intent {
+        Intent::Edit { command } => (vec![command], false),
+        Intent::AcceptDraft { commands, .. } if scope == Scope::Branch && !commands.is_empty() => {
+            (commands.iter().collect(), false)
+        }
+        Intent::EditBatch { commands } if scope == Scope::Draft => {
+            if commands.is_empty() || commands.len() > MAX_BATCH_COMMANDS {
+                return Err(RestoreError::BatchSize(commands.len()));
+            }
+            (commands.iter().collect(), true)
+        }
+        Intent::EditBatch { .. } => {
+            return Err(RestoreError::Inconsistent("batch intent in branch history"));
         }
         _ => return Err(RestoreError::Inconsistent("invalid transaction intent")),
     };
     let mut compiled = Vec::new();
-    for command in commands {
-        let ops = compile(command, project, media)?;
-        ops.apply(project)?;
+    for (index, command) in commands.into_iter().enumerate() {
+        // Batch failures carry their index; legacy intents keep their typed errors.
+        let ops = compile(command, project, media).map_err(|error| {
+            if batch {
+                RestoreError::BatchCommand { index, error }
+            } else {
+                RestoreError::Command(error)
+            }
+        })?;
+        ops.apply(project).map_err(|error| {
+            if batch {
+                RestoreError::BatchCommand {
+                    index,
+                    error: error.into(),
+                }
+            } else {
+                RestoreError::Operations(error)
+            }
+        })?;
         compiled.push(ops);
     }
     if OpGroup::concat(compiled.iter()) != txn.ops {
@@ -684,6 +857,47 @@ mod tests {
         assert!(matches!(
             branch.prepare_accept(&draft, &media),
             Err(AcceptError::Corrupt(_))
+        ));
+        assert_eq!(branch.export_state(), saved);
+    }
+    #[test]
+    fn batch_revision_exhaustion_is_typed_and_checked_after_staleness() {
+        let media = MediaRegistry::default();
+        let branch = Branch::new(Project::new_mvp(ProjectId(1), FrameRate::Fps25), &media).unwrap();
+        let mut draft = branch.create_draft(DraftId(1));
+        draft.state.head = Rev(u64::MAX);
+        let before = draft.export_state();
+        assert_eq!(
+            draft
+                .prepare_apply(Rev(u64::MAX), vec![add()], &media)
+                .unwrap_err(),
+            BatchError::RevisionExhausted
+        );
+        assert_eq!(
+            draft
+                .prepare_apply(Rev(0), vec![add()], &media)
+                .unwrap_err(),
+            BatchError::StaleRevision {
+                expected: Rev(0),
+                actual: Rev(u64::MAX)
+            }
+        );
+        assert_eq!(draft.export_state(), before);
+    }
+    #[test]
+    fn accept_rejects_non_edit_draft_intents_atomically() {
+        let media = MediaRegistry::default();
+        let branch = Branch::new(Project::new_mvp(ProjectId(1), FrameRate::Fps25), &media).unwrap();
+        let mut draft = branch.create_draft(DraftId(1));
+        draft.execute(add(), &media).unwrap();
+        draft.state.edits[0].intent = Intent::AcceptDraft {
+            draft: DraftId(1),
+            commands: vec![add()],
+        };
+        let saved = branch.export_state();
+        assert!(matches!(
+            branch.prepare_accept(&draft, &media),
+            Err(AcceptError::InvalidDraftIntent)
         ));
         assert_eq!(branch.export_state(), saved);
     }

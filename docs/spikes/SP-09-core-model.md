@@ -317,7 +317,7 @@ Convenience methods wrap these APIs and now pass the registry to undo/redo.
 `u64` revisions use checked addition; serialized revisions are lossless canonical
 decimal strings.
 
-`BranchState` / `DraftState` export control-state version 1 with explicit branch
+`BranchState` / `DraftState` exported control-state version 1 at this slice (now version 2, see slice 2c) with explicit branch
 identity and ordered history. The actor should mint unique `BranchId`s through
 `with_id`; single-main `new` derives it from project ID. Private instance tokens
 are separate: cloning/restoring changes publication target, and restored drafts
@@ -375,3 +375,46 @@ Future store gates still require atomic SQLite head/Ops/inverses/receipt/outbox,
 commit-before-publication, crash/reply-loss recovery, kills/power cuts/disk-full,
 writer locks and authoritative Windows durability/latency evidence. No complete
 SP-09 pass is claimed.
+
+## Slice 2c — atomic draft batch (pure core)
+
+Pure follow-up to slice 2b; no SQLite, actor, IO, receipts, dependencies or
+`Cargo.lock` change. It supplies the history primitive that the future
+`timeline_apply` tool needs; receipt integration and tool/design status updates
+wait for the pending PRs that own those documents.
+
+Contract implemented in `aero-core::history` (behavior in
+[PROJECT_FORMAT](../PROJECT_FORMAT.md#atomic-draft-batch-timeline_apply-core)):
+
+- `Draft::prepare_apply(expected_rev, Vec<Command>, &MediaRegistry)` and the
+  `Draft::apply` wrapper: 1–50 Commands, one draft transaction/revision,
+  progressive compilation, `expected_rev` against the draft head, checked
+  arithmetic, `BatchError` with indexed typed failures, no live mutation on
+  failure. Per-Command `NoChange` is preserved; there is no net-identity
+  rejection.
+- `Intent::EditBatch` (`edit_batch`), draft-only. `prepare_execute` still emits
+  the legacy `Intent::Edit`. `prepare_accept` flattens `Edit` and `EditBatch` in
+  order into one `AcceptDraft` main undo step.
+- Restore validates batch count (1..=50), exact effects and progressive replay,
+  and rejects `EditBatch` in Branch history.
+- `HISTORY_STATE_VERSION = 2`; v1 Branch/Draft states normalize losslessly and
+  restore (golden fixtures from the v1 code), exports are always v2, `EditBatch`
+  in v1 and unsupported versions are rejected, `deny_unknown_fields` unchanged.
+  Old readers may reject `edit_batch` with an untyped serde unknown-variant error
+  before any version check; this slice does not make them return typed errors.
+
+Tests (`tests/atomic_batch.rs`, 22 functions incl. one 1000-case property, plus
+2 new unit tests in `history.rs`): batch sizes 0/1/2/50/51; middle/late atomic
+failures with index; progressive dependence; stale `expected_rev`; revision
+exhaustion and Command overflow; net-identity success; legacy singleton output
+and singleton-batch effect equivalence; inverse; mixed Edit/EditBatch accept and
+undo/redo with a golden accepted-branch fixture; restore round trip and
+command/order/ops/count corruption; Branch rejection; v1 golden migration, v2
+golden, v1-with-batch, newer-version and unknown-field rejection; publish
+stale/wrong-target/already-published; registry validation at index and on
+restore; property: a batch equals the sequential edits it replaces, round-trips
+and accepts/undoes.
+
+Still not proven: durable atomic commit of a batch, receipts/idempotency for
+`timeline_apply`, actor serialization, and any Windows durability or latency
+result. Design status stays unchanged until the integrating PRs merge.
