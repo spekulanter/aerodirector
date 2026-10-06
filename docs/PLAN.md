@@ -123,16 +123,19 @@ Merged into `main` — partial slices, no spike closed by any of them:
 | [#6](https://github.com/spekulanter/aerodirector/pull/6) | SP-09 slice 2b, prepared history, strict accept, export/restore (pure) | as above |
 | [#7](https://github.com/spekulanter/aerodirector/pull/7) | SP-02 prep, declarative FFmpeg artifact-manifest validator (structural) | coherent artifact, decode/encode and encoder gates |
 
-Open at the snapshot: #9 (SP-09 slice 2c, pure receipt policy) and #10
-(SP-02 slice 1, codec capability matrix) are cross-vendor reviewed and
-gate-green for their slices, awaiting the owner's merge; #4 (synthetic
-fixture generator) is in a change-request fix pass; docs PRs #11 (SP-09
-SQLite durability design proposal) and #12 (SP-02 artifact provenance audit)
-await review. #8 (an earlier SP-02 capability-matrix attempt) was closed
-unmerged; #10 replaces it. SP-08 slice 2 continues on its own branch.
+Open at the snapshot (later same day, 2026-10-06), all mergeable and
+awaiting the owner's merge after independent cross-vendor review: #9 (SP-09
+slice 2c, pure receipt policy), #10 (SP-02 slice 1, codec capability matrix)
+and #4 (synthetic fixture generator; the earlier change request is fixed and
+the head is approved — some native Windows paths remain unverified). #11
+(SP-09 SQLite durability design proposal) is approved as a design only: its
+merge implements and certifies no durability gate. #12 (SP-02 artifact
+provenance audit) still awaits correction and review. #8 (an earlier SP-02
+capability-matrix attempt) was closed unmerged; #10 replaces it. SP-08 slice
+2 continues on its own branch.
 
-Next sequence: clear the PR backlog (#4 to green, owner merges of #9 and
-#10), then SP-08 slice 2. The SP-02 native-artifact and encode/decode work
-and a reviewed SP-09 durability design plus dependency/license audit
-precede any SP-09 durability code. See [ROADMAP §Phase 0](ROADMAP.md#phase-0--prove-the-boundaries)
+Next sequence: owner merges of the approved backlog (#4, #9, #10, #11), then
+SP-08 slice 2. The SP-02 native-artifact and encode/decode work precedes any
+SP-02 pass claim, and SP-09 durability code is gated on resolving the open
+choices of the reviewed design plus a dependency/license audit. See [ROADMAP §Phase 0](ROADMAP.md#phase-0--prove-the-boundaries)
 for the unchanged gate definitions.
