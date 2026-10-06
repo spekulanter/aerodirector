@@ -11,7 +11,7 @@ Both pull requests are **open and not merged**. Nothing in this repository's `ma
 | PR9 | [#9](https://github.com/spekulanter/aerodirector/pull/9) `spike/sp-09-receipt-policy` | `0d7f0c810afbcd5f06256364ad91fb9ce1431345` | `crates/aero-core/src/receipts.rs`, `tests/receipts.rs`. Cited as `PR9:path:line`. |
 | PR11 | [#11](https://github.com/spekulanter/aerodirector/pull/11) `polly/sp09-durability-design` | `cb8d61b5894cc030273d2c52a039fab3333d75c0` | `docs/spikes/SP-09-durability-design.md`. Cited as `PR11 §n`. |
 
-PR #15 (`polly/sp09-atomic-batch`) is frozen and not referenced. If either head moves, re-verify the line numbers.
+If either head moves, re-verify the line numbers.
 
 Labels: **[A]** accepted, with source on `main`; **[P]** this proposal; **[U]** unresolved; **[D]** needs a decision because it would amend an accepted contract.
 
@@ -43,7 +43,7 @@ Smallest slice that is meaningful without any human-main namespace, actor type o
 **Input.** `Input::DraftCreate { title, intent, base_rev: Option<Rev> }`, valid only in `Namespace::Task`. Anything else is `OperationNamespaceMismatch`.
 
 - **`base_rev` stays unresolved in the digest.** `None` and `Some(n)` hash differently. This differs from `task_type` on purpose: the default (main head) changes over time, so resolving it before hashing would turn a legitimate retry after main moved into `REQUEST_ID_REUSED`.
-- `title` is bounded like `task_start` (≤256 scalar values, no controls), not trimmed. `intent` bounds are unspecified [A]; propose a bound plus control-character rule as a routine encoding choice, recorded with the constructor.
+- `title` is bounded like `task_start` (≤256 scalar values, no controls), not trimmed. **[U]** No accepted document bounds `intent`; the `draft_create` row only names the field. **[P]** a length bound and control-character rule, chosen with the constructor as a routine encoding detail.
 - Revision encoded as the existing canonical decimal string; `Option` uses an adapter that rejects non-canonical text.
 
 **Saved effect.** `SavedEffect::DraftCreated { draft, base_rev, rev, snapshot_hash }`, where `base_rev` is the **resolved** value and `rev` is `0`. Caller supplies the `DraftId`; construction allocates nothing.
@@ -65,13 +65,11 @@ Smallest slice that is meaningful without any human-main namespace, actor type o
 
 ### Digest and format compatibility
 
-- **Existing goldens stay byte-identical.** Adding an enum variant does not change how `TaskStart` or `TimelineApply` serialize. The unchanged `PR9:tests/receipts.rs:293-296` golden must still pass; that is the compatibility gate.
-- **Additive does not mean no version bump.** Old readers reject an unknown `operation`, `kind` or `namespace` tag (`deny_unknown_fields`, tagged enums). A record with a new variant, opened by an older build, fails as a serde error. [PR11 §3 step 2](#0-inspected-unmerged-references) treats a restore failure as `StoreCorrupt`, so a downgrade would present as corruption rather than "newer format".
-- **[P] Assessment to be made deliberately before the first store release**, with these options:
-  1. Write `receipt_version = 2` only for records using new variants; v1 records stay byte-identical; old readers get typed `UnsupportedVersion`. Keep `DIGEST_VERSION = 1` while old-input digests are unchanged.
-  2. Keep version 1 and accept that old readers misreport new rows as corrupt.
-  3. Bump both versions and re-hash.
-- Recommendation: option 1. No receipt store exists on `main`, so there are no persisted rows today; the cost is lowest now. This is a format choice for the slice's author and reviewer, not an owner gate, unless it changes an accepted persisted format.
+- **Existing goldens stay byte-identical.** Adding an enum variant does not change how `TaskStart` or `TimelineApply` serialize. The unchanged `PR9:tests/receipts.rs:293-296` golden must still pass, and any new-format golden is a separate fixture; old goldens are never regenerated.
+- **Old-reader limit [fact about PR9 as written].** `Receipt` deserializes through `RecordWire`, whose `request` and `effect` fields are tagged enums with `deny_unknown_fields`. A new `operation`, `kind` or `namespace` tag therefore fails in serde **before** `Receipt::try_from` runs its `receipt_version` check (`PR9:receipts.rs:315-347`). Bumping `receipt_version` cannot make an already-shipped reader return `UnsupportedVersion` for such a record. This proposal asserts no old-reader behavior beyond "fails to deserialize"; with [PR11 §3 step 2](#0-inspected-unmerged-references), a store built on that reader would report `StoreCorrupt`. Whether any reader ships before this is settled is **[U]**: no receipt store exists on `main`, so no rows are persisted today.
+- **[P] Future outer version dispatch (new readers only).** Before a store release, restore should first read a small versioned envelope (`receipt_version` and nothing else, ignoring unknown fields), then dispatch to the body deserializer for that version. A reader then returns typed `UnsupportedVersion` for any newer version, and records written under a given version use only that version's variants. This protects readers built after the change; it does not change readers built before it.
+- **[P] Versions.** New-variant records are written under a new `receipt_version`; v1 records keep their bytes. `DIGEST_VERSION` stays 1 for inputs whose canonical bytes are unchanged. Re-hashing existing inputs under a new digest version is out of scope: an accepted successful receipt must stay replayable after restart and must never become `RequestIdReused` because its digest was recomputed under different rules. If a digest rule ever changes, it needs an explicit migration that keeps the stored v1 digest authoritative for v1 records and a decision recorded for that change.
+- These are format choices for the slice author and reviewer, not an owner gate, unless a change alters an accepted persisted shape.
 
 ## 4. Proposal B: human operations and actor ordering [P/D]
 
@@ -120,10 +118,10 @@ Not part of the small slice. Dependencies are listed so the slice does not assum
 ## 6. Budget and atomicity effects [P unless marked]
 
 - **[A]** Calls count even when rejected; replays and `BUDGET_EXHAUSTED` calls do not count; mutations count Commands in a committed `timeline_apply` ([MCP_DESIGN §8:269-272](../MCP_DESIGN.md#8-budgets)).
-- **[U]** Does a committed `draft_create` consume any budget beyond one call? It is not a Command, so under the accepted rule it consumes zero mutations. **[P]** Keep that: one call, zero mutations.
-- **[U]** Whether the call debit and the draft/receipt rows commit in one transaction is not specified. **[P]** One transaction, so a crash cannot leave a draft with no debit, or a debit with no receipt.
-- **[U]** Human-created tasks and budgets: assisted launch seeds the task type's default budgets ([AI_DIRECTOR:39-41](../AI_DIRECTOR.md)); whether human operations debit any budget is unspecified. **[P]** None; budgets bound agents.
-- Every item here stays a proposal until the store slice and an owner confirmation.
+- **[A, derived]** `draft_create` is not a Command, so it adds **zero** mutations; it is one call (a retry that replays does not count). This follows from the counting rules above and needs no further decision.
+- **[P]** The call debit and the draft/receipt rows commit in one transaction, so a crash cannot leave a draft with no debit or a debit with no receipt. The accepted text does not specify this atomicity.
+- **[U]** Human-created tasks and budgets: assisted launch seeds the task type's default budgets ([AI_DIRECTOR:39-41](../AI_DIRECTOR.md)); whether human operations debit any budget is unspecified. **[P]** None, since budgets bound agents.
+- The proposals in this section are for the store slice to confirm. The interplay of budget exhaustion with replay remains **[U]** (§5).
 
 ## 7. Test contracts (specification only; none run)
 
@@ -139,7 +137,9 @@ Not part of the small slice. Dependencies are listed so the slice does not assum
 
 **Migration / compatibility**
 - A frozen v1 record (`task_start`, `timeline_apply`) restores byte-for-byte under the new code.
-- Per the chosen §3 option: a new-variant record is rejected with a typed `UnsupportedVersion` or, if option 2 is chosen, a test records the misreport so it is a known, documented behavior.
+- With outer version dispatch: a record with a newer `receipt_version` returns typed `UnsupportedVersion` before its body is parsed; a v1 record restores unchanged. A v2 record with a v1-only body is refused.
+- A successful v1 receipt restores and replays after a simulated restart; its stored digest is never recomputed into a different value.
+- No test asserts behavior of an already-shipped reader; the PR9 reader's serde-before-version failure is recorded as a documented limit.
 
 **Auth and budget (store-level, later slice)**
 - Grant revoked after commit: the retry returns `GRANT_REVOKED`, never `Replay`.
@@ -157,7 +157,7 @@ Not part of the small slice. Dependencies are listed so the slice does not assum
 | D2 | Cancelled/type/budget ordering (§5) | Reinterprets accepted wording |
 | D3 | *Continue in…* atomicity | Accepted text silent; affects receipts |
 
-Routine, no owner gate: `intent` bounds, field names, error-code choice for an unsupported `base_rev`, decimal adapters, and the §3 version option when no store exists.
+Routine, no owner gate: `intent` bounds, field names, error-code choice for an unsupported `base_rev`, decimal adapters, and the version-dispatch encoding.
 
 ## 9. Gates for this PR
 
