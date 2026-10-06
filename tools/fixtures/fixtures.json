@@ -286,7 +286,7 @@
       "height": 1080,
       "fps": "60",
       "duration": 3.0,
-      "frame_count": 120,
+      "frame_count": 90,
       "gop_size": 60,
       "b_frames": 2,
       "vfr": true,
@@ -300,7 +300,7 @@
           2.0
         ]
       },
-      "description": "H.264 1080p Variable Frame Rate (VFR) with alternating frame durations, 48kHz stereo"
+      "description": "H.264 1080p Variable Frame Rate (VFR) with alternating frame durations, 48kHz stereo (90 frames: 45 x (1500+4500) ticks of 1/90000 s = exactly 3.0 s, matching the 3.0 s audio)"
     },
     {
       "name": "h264_1080p_30fps_yuv422p10le.mp4",

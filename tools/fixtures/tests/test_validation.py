@@ -312,5 +312,146 @@ class TestManifestPrivacy(unittest.TestCase):
             self.assertFalse((Path(tmp) / "x.mp4").exists())
 
 
+class TestFrameCountExactness(unittest.TestCase):
+    """Frame counts come from Fraction math on the authored decimal text, never floats.
+
+    Observed boundary: duration 1.1 s at 50 fps. float(1.1)*50.0 = 55.00000000000001
+    so a float ceil gives 56, while exactly 11/10*50 = 55.
+    """
+
+    def _load(self, fixture):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "c.json"
+            cfg.write_text(json.dumps({"fixtures": [fixture]}), encoding="utf-8")
+            return load_fixtures_config(cfg)[0]
+
+    def _fx(self, **kw):
+        base = {"name": "a.mp4", "clip_id": 1, "fps": "50", "duration": 1.1}
+        base.update(kw)
+        return base
+
+    def test_float_boundary_premise(self):
+        import math
+        self.assertEqual(math.ceil(1.1 * 50.0), 56)  # the float trap
+        self.assertEqual(math.ceil(Fraction("1.1") * 50), 55)
+
+    def test_exact_count_accepted(self):
+        self.assertEqual(self._load(self._fx(frame_count=55))["frame_count"], 55)
+
+    def test_float_trap_count_rejected(self):
+        with self.assertRaises(ValueError):
+            self._load(self._fx(frame_count=56))
+
+    def test_missing_count_defaults_to_exact(self):
+        self.assertEqual(self._load(self._fx())["frame_count"], 55)
+
+    def test_non_integer_count_rejected(self):
+        for bad in (55.0, "55", True):
+            with self.assertRaises(ValueError):
+                self._load(self._fx(frame_count=bad))
+
+    def test_manifest_builder_default_is_exact(self):
+        from tools.fixtures.gen_fixtures import authored_frame_count
+        self.assertEqual(authored_frame_count({"fps": "50", "duration": 1.1}), 55)
+        self.assertEqual(authored_frame_count({"fps": "30000/1001", "duration": 3.0}), 90)
+
+
+class TestVfrConsistency(unittest.TestCase):
+    """Authored VFR schedule span must equal the authored duration (and so the audio length)."""
+
+    def _cfg(self, **kw):
+        import json
+        fx = {"name": "v.mp4", "clip_id": 12, "fps": "60", "duration": 3.0, "vfr": True,
+              "audio": {"sample_rate": 48000, "channels": 2, "channel_layout": "stereo", "click_times": [1.0, 2.0]}}
+        fx.update(kw)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        p = Path(tmp.name) / "c.json"
+        p.write_text(json.dumps({"fixtures": [fx]}), encoding="utf-8")
+        return p
+
+    def test_schedule_span_matches_duration(self):
+        from tools.fixtures.gen_fixtures import vfr_pts, vfr_span
+        fc = load_fixtures_config(self._cfg(frame_count=90))[0]["frame_count"]
+        self.assertEqual(fc, 90)
+        self.assertEqual(vfr_span(fc), Fraction(3))
+        pts = vfr_pts(fc)
+        self.assertEqual(pts[:4], [0, 1500, 6000, 7500])
+        self.assertEqual(pts[-1] + 4500, 3 * 90000)
+
+    def test_old_inconsistent_count_rejected(self):
+        # 120 frames of this schedule span 4 s, not the authored 3 s.
+        with self.assertRaises(ValueError):
+            load_fixtures_config(self._cfg(frame_count=120))
+
+    def test_missing_count_derived_from_schedule(self):
+        self.assertEqual(load_fixtures_config(self._cfg())[0]["frame_count"], 90)
+
+    def test_duration_not_whole_period_rejected(self):
+        with self.assertRaises(ValueError):
+            load_fixtures_config(self._cfg(duration=0.05))
+
+    def test_click_beyond_audio_rejected(self):
+        with self.assertRaises(ValueError):
+            load_fixtures_config(self._cfg(frame_count=90, audio={
+                "sample_rate": 48000, "channels": 2, "channel_layout": "stereo", "click_times": [3.0]}))
+
+    def test_shipped_config_vfr_is_consistent(self):
+        from tools.fixtures.gen_fixtures import vfr_span
+        shipped = Path(__file__).resolve().parents[1] / "fixtures.json"
+        for fx in load_fixtures_config(shipped):
+            if fx.get("vfr"):
+                self.assertEqual(vfr_span(fx["frame_count"]), Fraction(str(fx["duration"])))
+
+
+class TestFindBinaryProfiles(unittest.TestCase):
+    """find_binary must never pick an executable out of another Windows user's profile."""
+
+    def test_other_profiles_never_globbed(self):
+        from unittest import mock
+        from tools.fixtures import ffmpeg_utils
+        with tempfile.TemporaryDirectory() as tmp:
+            users = Path(tmp) / "Users"
+            for u in ("me", "other"):
+                d = users / u / "scoop" / "apps" / "ffmpeg" / "current" / "bin"
+                d.mkdir(parents=True)
+                (d / "ffmpeg.exe").write_bytes(b"")
+            with mock.patch.object(ffmpeg_utils.sys, "platform", "linux"), \
+                 mock.patch.object(ffmpeg_utils.shutil, "which", return_value=None), \
+                 mock.patch.object(ffmpeg_utils.subprocess, "run", side_effect=FileNotFoundError), \
+                 mock.patch.object(ffmpeg_utils, "_current_windows_profile", return_value=users / "me"):
+                found = ffmpeg_utils.find_binary("ffmpeg")
+                self.assertEqual(Path(found), users / "me" / "scoop" / "apps" / "ffmpeg" / "current" / "bin" / "ffmpeg.exe")
+            # Without a resolvable current profile, other users' binaries are NOT found.
+            with mock.patch.object(ffmpeg_utils.sys, "platform", "linux"), \
+                 mock.patch.object(ffmpeg_utils.shutil, "which", return_value=None), \
+                 mock.patch.object(ffmpeg_utils.subprocess, "run", side_effect=FileNotFoundError), \
+                 mock.patch.object(ffmpeg_utils, "_current_windows_profile", return_value=None), \
+                 mock.patch.object(ffmpeg_utils.glob, "glob", wraps=ffmpeg_utils.glob.glob) as g:
+                with self.assertRaises(FileNotFoundError):
+                    ffmpeg_utils.find_binary("ffmpeg")
+                for call in g.call_args_list:
+                    self.assertNotIn("/Users/", call.args[0])
+
+    def test_ffprobe_uses_same_discovery(self):
+        from unittest import mock
+        from tools.fixtures import ffmpeg_utils
+        with mock.patch.object(ffmpeg_utils.shutil, "which", side_effect=lambda n: "/x/" + n):
+            self.assertEqual(ffmpeg_utils.find_binary("ffprobe"), "/x/ffprobe")
+
+
+class TestFontPathSanitised(unittest.TestCase):
+    def test_embedded_font_paths_replaced(self):
+        from tools.fixtures.gen_fixtures import sanitize_argv
+        fc = "[v]drawtext=fontfile='C\\:/Users/<user>/f.ttf':text='x':fontsize=48[o]"
+        for font in ("C\\:/Windows/Fonts/arial.ttf", "/usr/share/fonts/a.ttf", "C\\:/Users/<user>/f.ttf"):
+            arg = fc.replace("C\\:/Users/<user>/f.ttf", font)
+            safe = sanitize_argv(["/a/ffmpeg.exe", "-filter_complex", arg, "C:\\o\\a.mp4"], "a.mp4")
+            self.assertEqual(safe[2], "[v]drawtext=fontfile='<fontfile>':text='x':fontsize=48[o]")
+            self.assertEqual(safe[0], "ffmpeg")
+            self.assertEqual(safe[3], "a.mp4")
+
+
 if __name__ == "__main__":
     unittest.main()

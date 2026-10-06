@@ -165,6 +165,21 @@ def get_default_output_dir() -> Path:
     )
 
 
+def _current_windows_profile() -> Optional[Path]:
+    """WSL path of the current Windows user's profile (%USERPROFILE%), or None if unavailable."""
+    try:
+        res = subprocess.run(["cmd.exe", "/c", "echo", "%USERPROFILE%"], capture_output=True, text=True)
+        win = res.stdout.strip()
+        if res.returncode != 0 or not win or win.startswith("%"):
+            return None
+        conv = subprocess.run(["wslpath", "-u", win], capture_output=True, text=True)
+        if conv.returncode == 0 and conv.stdout.strip():
+            return Path(conv.stdout.strip())
+    except Exception:
+        pass
+    return None
+
+
 def find_binary(name: str) -> str:
     """Locate binary (e.g. ffmpeg, ffprobe) on Windows or WSL.
 
@@ -202,15 +217,21 @@ def find_binary(name: str) -> str:
         except Exception:
             pass
 
-        # 3. Check common Windows install locations in WSL
+        # 3. Check common Windows install locations in WSL: machine-wide dirs and the
+        #    CURRENT user's profile only. Never glob other users' profiles.
         exe_name = f"{name}.exe"
         common_patterns = [
-            "/mnt/c/Users/*/AppData/Local/Microsoft/WinGet/Packages/Gyan.FFmpeg_*/ffmpeg-*/bin/" + exe_name,
             "/mnt/c/Program Files/ffmpeg/bin/" + exe_name,
             "/mnt/c/ffmpeg/bin/" + exe_name,
             "/mnt/c/ProgramData/chocolatey/bin/" + exe_name,
-            "/mnt/c/Users/*/scoop/apps/ffmpeg/current/bin/" + exe_name,
         ]
+        profile = _current_windows_profile()
+        if profile is not None:
+            base = glob.escape(str(profile))
+            common_patterns += [
+                base + "/AppData/Local/Microsoft/WinGet/Packages/Gyan.FFmpeg_*/ffmpeg-*/bin/" + exe_name,
+                base + "/scoop/apps/ffmpeg/current/bin/" + exe_name,
+            ]
         for pat in common_patterns:
             matches = glob.glob(pat)
             if matches:

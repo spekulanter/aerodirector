@@ -50,6 +50,44 @@ except ImportError:
 import re
 import math
 
+VFR_TIMEBASE_DEN = 90000
+VFR_DURATION_PATTERN = (1500, 4500)  # alternating frame durations, in 1/90000 s ticks
+
+
+def authored_duration(fixture_cfg: Dict[str, Any]) -> Fraction:
+    """Authored duration as an exact Fraction (decimal text is parsed, never float-multiplied)."""
+    raw = fixture_cfg.get("duration", 3.0)
+    if isinstance(raw, bool):
+        raise ValueError("duration must be a number")
+    return Fraction(str(raw))
+
+
+def vfr_pts(frame_count: int) -> List[int]:
+    """Authored VFR PTS schedule (ticks of 1/90000 s): alternating 1500/4500-tick frame durations."""
+    pts, cur = [], 0
+    for i in range(frame_count):
+        pts.append(cur)
+        cur += VFR_DURATION_PATTERN[i % 2]
+    return pts
+
+
+def vfr_span(frame_count: int) -> Fraction:
+    """Total presentation span of the VFR schedule including the last frame's duration."""
+    return Fraction(sum(VFR_DURATION_PATTERN[i % 2] for i in range(frame_count)), VFR_TIMEBASE_DEN)
+
+
+def authored_frame_count(fixture_cfg: Dict[str, Any]) -> int:
+    """Exact frame count from authored config: CFR is ceil(duration*fps); VFR is the schedule whose span equals duration."""
+    duration = authored_duration(fixture_cfg)
+    if fixture_cfg.get("vfr"):
+        pair = Fraction(sum(VFR_DURATION_PATTERN), VFR_TIMEBASE_DEN)
+        pairs = duration / pair
+        if pairs.denominator != 1:
+            raise ValueError(f"VFR duration {duration} s is not a whole number of {pair} s schedule periods")
+        return 2 * int(pairs)
+    return math.ceil(duration * Fraction(str(fixture_cfg.get("fps", "30"))))
+
+
 def load_fixtures_config(config_path: Path) -> List[Dict[str, Any]]:
     """Load declarative fixtures manifest from JSON or TOML file and validate."""
     if not config_path.exists():
@@ -97,20 +135,23 @@ def load_fixtures_config(config_path: Path) -> List[Dict[str, Any]]:
         if pix_fmt not in valid_pix_fmts:
             raise ValueError(f"Fixture {name}: unsupported pix_fmt '{pix_fmt}'")
 
-        duration = float(f.get("duration", 3.0))
-        if duration <= 0:
+        try:
+            duration_frac = authored_duration(f)
+        except (ValueError, ZeroDivisionError):
+            raise ValueError(f"Fixture {name}: duration must be a positive decimal or rational")
+        if duration_frac <= 0:
             raise ValueError(f"Fixture {name}: duration must be positive")
+        duration = f.get("duration", 3.0)
 
-        expected_fc = math.ceil(duration * float(fps_frac))
+        expected_fc = authored_frame_count(f)
         provided_fc = f.get("frame_count", expected_fc)
-        if provided_fc != expected_fc and not f.get("vfr"):
-            # For VFR, we might author the frame count exactly.
-            if provided_fc != expected_fc:
-                # Actually, M6 says "frame_count must equal ceil(duration*fps) computed with Fraction."
-                # We'll calculate it using Fraction explicitly.
-                exact_fc = math.ceil(Fraction(str(duration)) * fps_frac)
-                if provided_fc != exact_fc:
-                     raise ValueError(f"Fixture {name}: frame_count {provided_fc} does not equal ceil(duration*fps) {exact_fc}")
+        if isinstance(provided_fc, bool) or not isinstance(provided_fc, int) or provided_fc != expected_fc:
+            if f.get("vfr"):
+                raise ValueError(
+                    f"Fixture {name}: frame_count {provided_fc} does not match the authored VFR schedule "
+                    f"({expected_fc} frames span exactly {duration_frac} s)"
+                )
+            raise ValueError(f"Fixture {name}: frame_count {provided_fc} does not equal ceil(duration*fps) {expected_fc}")
 
         audio = f.get("audio", {})
         if audio:
@@ -130,9 +171,13 @@ def load_fixtures_config(config_path: Path) -> List[Dict[str, Any]]:
             if not (isinstance(ch, int) and 1 <= ch <= 8):
                 raise ValueError(f"Fixture {name}: unsupported channel count {ch}")
             try:
-                calculate_expected_click_samples(sr, audio.get("click_times", []))
+                click_samples = calculate_expected_click_samples(sr, audio.get("click_times", []))
             except (ValueError, ZeroDivisionError) as e:
                 raise ValueError(f"Fixture {name}: invalid click_times: {e}")
+            audio_samples = duration_frac * sr
+            for cs in click_samples:
+                if cs < 0 or cs >= audio_samples:
+                    raise ValueError(f"Fixture {name}: click at sample {cs} lies outside the {duration_frac} s audio")
 
         # Update the dict to strictly use valid types so we don't recalculate later poorly
         f["fps"] = fps
@@ -162,8 +207,8 @@ def generate_single_fixture(
     width = fixture_cfg.get("width", 1920)
     height = fixture_cfg.get("height", 1080)
     fps_str = str(fixture_cfg.get("fps", "30"))
-    duration = float(fixture_cfg.get("duration", 3.0))
-    frame_count = int(fixture_cfg.get("frame_count", int(duration * 30)))
+    duration = float(authored_duration(fixture_cfg))
+    frame_count = int(fixture_cfg.get("frame_count", authored_frame_count(fixture_cfg)))
     gop_size = int(fixture_cfg.get("gop_size", 60))
     b_frames = int(fixture_cfg.get("b_frames", 2))
     is_vfr = bool(fixture_cfg.get("vfr", False))
@@ -317,6 +362,8 @@ def sanitize_argv(cmd: List[str], output_name: str) -> List[str]:
     safe = list(cmd)
     safe[0] = Path(safe[0].replace("\\", "/")).name.removesuffix(".exe")
     safe[-1] = output_name
+    # Embedded drawtext font paths (possibly Windows drive paths with escaped colons) are machine-specific.
+    safe = [re.sub(r"fontfile='[^']*'", "fontfile='<fontfile>'", a) for a in safe]
     return safe
 
 
@@ -331,10 +378,8 @@ def build_manifest_entry(
     name = fixture_cfg["name"]
     clip_id = fixture_cfg["clip_id"]
     fps_str = str(fixture_cfg.get("fps", "30"))
-    duration = float(fixture_cfg.get("duration", 3.0))
     fps_frac = Fraction(fps_str)
-    # Replicate logic for frame_count
-    frame_count = int(fixture_cfg.get("frame_count", int(duration * float(fps_frac))))
+    frame_count = int(fixture_cfg.get("frame_count", authored_frame_count(fixture_cfg)))
     is_vfr = bool(fixture_cfg.get("vfr", False))
     audio_cfg = fixture_cfg.get("audio", {})
 
@@ -351,10 +396,7 @@ def build_manifest_entry(
     if is_vfr:
         timebase = "1/90000"
         tb_den = 90000
-        cur = 0
-        for i in range(frame_count):
-            expected_pts.append(cur)
-            cur += 1500 if (i % 2 == 0) else 4500
+        expected_pts = vfr_pts(frame_count)
     else:
         for i in range(frame_count):
             pts_frac = Fraction(i * tb_den, fps_frac)
