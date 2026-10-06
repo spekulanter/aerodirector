@@ -376,7 +376,8 @@
           2.0
         ]
       },
-      "description": "MP4 edit list test"
+      "description": "MP4 edit list test",
+      "unverified_reason": "MP4 edit-list authoring/verification is not implemented: the lavfi single-pass route cannot author an offset edit list with an independent expected mapping, so this route is reported unverified"
     }
   ]
 }

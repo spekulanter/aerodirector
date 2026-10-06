@@ -290,5 +290,27 @@ class TestPathGuardAndWaveform(unittest.TestCase):
                 load_fixtures_config(cfg)
 
 
+class TestManifestPrivacy(unittest.TestCase):
+    """M8: the manifest must not record absolute binary or output paths."""
+
+    def test_sanitize_argv_strips_absolute_paths(self):
+        from tools.fixtures.gen_fixtures import sanitize_argv
+        cmd = ["/mnt/c/Users/<user>/bin/ffmpeg.exe", "-n", "-c:v", "libx264",
+               "C:\\Users\\<user>\\AppData\\out\\a.mp4"]
+        safe = sanitize_argv(cmd, "a.mp4")
+        self.assertEqual(safe, ["ffmpeg", "-n", "-c:v", "libx264", "a.mp4"])
+        self.assertEqual(cmd[0], "/mnt/c/Users/<user>/bin/ffmpeg.exe")  # input not mutated
+
+    def test_declared_unverified_route_is_recorded_not_generated(self):
+        from tools.fixtures.gen_fixtures import generate_single_fixture
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = generate_single_fixture(
+                {"name": "x.mp4", "clip_id": 1, "unverified_reason": "not implemented"},
+                Path(tmp), "ffmpeg", "ffprobe", "libx264", None, None, {}, dry_run=True)
+            self.assertEqual(entry["status"], "unverified")
+            self.assertEqual(entry["reason"], "not implemented")
+            self.assertFalse((Path(tmp) / "x.mp4").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -189,11 +189,11 @@ def generate_single_fixture(
     else:
         encoder = codec
         
-    if "edit_list" in name:
-        # Edit lists cannot be cleanly authored purely with lavfi in a single pass reliably
-        reason = "Authoring edit-lists via lavfi is not fully supported yet"
-        print(f"[UNVERIFIED] Skipping {name}: {reason}")
-        return {"file_name": name, "status": "unverified", "reason": reason}
+    declared_reason = fixture_cfg.get("unverified_reason")
+    if declared_reason:
+        # Route declared as not authorable with the installed tools: recorded, never silently passed.
+        print(f"[UNVERIFIED] Not generating {name}: {declared_reason}")
+        return {"file_name": name, "status": "unverified", "reason": declared_reason}
 
     # Build video filtergraph
     # 1. Base video (testsrc2)
@@ -308,8 +308,16 @@ def generate_single_fixture(
         facts=facts,
         sha256=sha256,
         ffmpeg_info=ffmpeg_info,
-        argv=cmd,
+        argv=sanitize_argv(cmd, name),
     )
+
+
+def sanitize_argv(cmd: List[str], output_name: str) -> List[str]:
+    """Return argv safe to store in a manifest: no absolute binary or output paths."""
+    safe = list(cmd)
+    safe[0] = Path(safe[0].replace("\\", "/")).name.removesuffix(".exe")
+    safe[-1] = output_name
+    return safe
 
 
 def build_manifest_entry(
