@@ -93,7 +93,7 @@ Correcting the earlier report: these are **not** owner gates merely because Carg
 They are routine engineering inside the accepted architecture, subject to safety-review,
 lint and license gates:
 
-- Adding permissive, vetted dependencies (license gate against the project licence/build-profile policy, ADR 0043).
+- Adding permissive, vetted dependencies: license gate per `AGENTS.md:39-40` (no GPL/AGPL/non-commercial default-build dependencies; check and record the license before adding), `docs/PLAN.md:37`, `docs/adr/0026-lgpl-default.md`. ADR 0043 covers project licence/build profiles only, not dependency policy.
 - Implementing the already-planned `aero-platform` crate (ADR 0036).
 - Scoped native `unsafe` in `aero-platform`: scope the lint relaxation to that crate/module
   with `// SAFETY:` justification and review; **no blanket unsafe exemption** and
