@@ -72,7 +72,7 @@ Conservative rebase into a **new** draft is a V2 stretch goal, first cut if late
 ### Pure prepared history prototype (SP-09 slice 2b)
 
 `aero-core::history` exposes `Branch::prepare_execute`, `prepare_undo`,
-`prepare_redo`, `prepare_accept` and `Draft::prepare_execute`. They compile
+`prepare_redo`, `prepare_accept`, `Draft::prepare_execute` and `Draft::prepare_apply` (atomic batch, below). They compile
 Commands against private working copies and return opaque `PreparedBranch` /
 `PreparedDraft` objects. Read-only accessors expose transaction kind, expected
 state/head/identity/hash, effects, inverses and complete intended next state
@@ -108,9 +108,9 @@ step. Registry/Derived are outside exported editable/control state and never
 advance this editable head.
 
 `BranchState` and `DraftState` are versioned serializable control-state envelopes
-(`HISTORY_STATE_VERSION = 1`, independent of editable snapshot schema v2).
-Revision numbers serialize as canonical decimal strings to preserve full `u64`
-values. Branch state includes `BranchId`, project, head and oldest-first undo /
+(`HISTORY_STATE_VERSION = 2`, independent of editable snapshot schema v2; see
+*State versions* below). Revision numbers serialize as canonical decimal strings
+to preserve full `u64` values. Branch state includes `BranchId`, project, head and oldest-first undo /
 next-redo-last stacks. Draft state includes `DraftId`, base branch/revision/hash,
 full base project, working project, draft-local head and ordered compiled edits.
 Actor-minted branch IDs must be unique within their project. `Branch::new` is a
@@ -119,7 +119,7 @@ use `with_id`. Private runtime instance tokens are separate from these persisted
 IDs and are never serialized. Cloning or restoring creates a fresh publication
 target; outstanding preparations cannot cross that boundary.
 
-`Branch::restore(state, registry)` validates the current snapshot, walks undo
+`Branch::restore(state, registry)` normalizes the version (below), validates the current snapshot, walks undo
 inverses back through every preceding valid snapshot, recompiles each stored
 Command intent and checks its exact Ops, then walks redo in actual application
 order with the same checks. `Draft::restore(state, &owner_branch, registry)`
@@ -132,6 +132,67 @@ return typed errors; history is never silently discarded. Validation includes
 media referenced only by preceding snapshots or redo. Restore checks structural
 consistency, not authenticated ownership or provenance of an untrusted store;
 provider grants and project store access belong to the future actor.
+
+#### Atomic draft batch (`timeline_apply` core)
+
+`Draft::prepare_apply(expected_rev, Vec<Command>, &MediaRegistry)` applies 1–50
+Commands as **one** draft transaction and one draft revision (`Draft::apply` wraps
+preparation and publication). Check order: batch size (`BatchError::Empty` /
+`TooMany`), `expected_rev == draft.head()` (`StaleRevision`), checked `head + 1`
+(`RevisionExhausted`), then Commands in order. Each Command compiles against the
+state produced by its predecessors (progressive compilation, so a later Command
+may refer to a clip an earlier one created), is applied and validated against the
+supplied `MediaRegistry`; the first failure returns `BatchError::Command { index,
+error }` with a zero-based index and the typed `CommandError`. Nothing is
+mutated on failure: the live draft is untouched and no preparation exists. Each
+Command keeps its own `NoChange` rule; there is deliberately **no** per-batch
+net-identity rejection, so `[add_clip, remove_clip]` succeeds with an unchanged
+snapshot and two Ops. The stored transaction is
+`Intent::EditBatch { commands }` (JSON `{"kind":"edit_batch","commands":[…]}`)
+with the concatenation of the per-Command Ops as effects, so the inverse is the
+usual reversed list. Revisions and sizes use checked arithmetic; time overflow
+inside a Command surfaces as that Command's `CommandError::Overflow`.
+
+`Draft::prepare_execute` and `Branch::prepare_execute` are unchanged and still
+store the legacy single-command `Intent::Edit`. A one-Command batch has the same
+effects and snapshot as `prepare_execute` but is stored as `EditBatch`.
+
+`prepare_accept` flattens `Edit` and `EditBatch` intents **in draft order** into
+the single `AcceptDraft { commands }` main transaction (one strict undo step), so
+`EditBatch` never appears in Branch history. A draft containing any other intent
+is rejected (`AcceptError::InvalidDraftIntent`).
+
+Restore of a draft re-validates every `EditBatch`: 1..=50 commands
+(`RestoreError::BatchSize`), progressive recompilation against the supplied
+registry (`BatchCommand { index, error }`), and exact equality of the stored Ops
+with the concatenated compiled Ops (`Inconsistent("intent/effect mismatch")`),
+which catches reordered, dropped, edited or duplicated Commands and Ops. The
+draft revision count must still equal the number of transactions. Branch restore
+rejects `EditBatch` in either stack. Publish guards are unchanged for batch
+preparations (`AlreadyPublished`, `WrongTarget`, `Stale`).
+
+#### State versions
+
+`HISTORY_STATE_VERSION` is **2**; exports are always v2. v2 differs from v1 only
+by permitting `EditBatch` in Draft history. `BranchState::normalize` and
+`DraftState::normalize` are pure and lossless: v1 becomes v2 with every other
+field unchanged, v2 is returned as is. `restore` calls it first, so v1 Branch and
+Draft states restore and re-export as v2 (golden fixtures
+`crates/aero-core/tests/fixtures/*_v1.json` were produced by the v1 code). A v1
+state containing `EditBatch` is rejected
+(`RestoreError::BatchIntentInLegacyVersion`); versions other than 1 and 2,
+including newer ones, return `UnsupportedVersion`. History is never silently
+discarded, and `deny_unknown_fields` is unchanged on every persisted type.
+
+**Old-reader limitation.** Readers built before this change accept only
+version 1 and have no `edit_batch` variant. Because serde deserializes the whole
+envelope before `restore` checks its version, an old reader that meets a v2 draft
+containing `EditBatch` fails with an untyped serde "unknown variant" error, not
+`UnsupportedVersion`. A v2 state with no batch intent is rejected by an old
+reader's version check. Neither case silently loses data, but old readers do **not**
+return typed batch errors. Forward compatibility is not promised: downgrade
+requires exporting before upgrading or discarding drafts that hold batches.
+The durable store must record the control-state version and gate opens on it.
 
 ## Mutation receipts and durable jobs
 

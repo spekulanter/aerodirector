@@ -1,0 +1,324 @@
+{
+  "version": 1,
+  "id": "brn_000000000000002a",
+  "project": {
+    "id": "prj_0000000000000007",
+    "frame_rate": "25/1",
+    "tracks": [
+      {
+        "id": "trk_0000000000000001",
+        "name": "V1",
+        "kind": "video",
+        "magnetic": true,
+        "clips": {
+          "clp_000000000000000a": {
+            "id": "clp_000000000000000a",
+            "seq": {
+              "start": 0,
+              "end": 564480000
+            },
+            "content": {
+              "type": "media",
+              "media": "med_0000000000000001",
+              "source": {
+                "anchor": {
+                  "ticks": "0",
+                  "time_base": {
+                    "num": 1,
+                    "den": 90000
+                  }
+                },
+                "offset": {
+                  "num": "0",
+                  "den": "1"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "trk_0000000000000002",
+        "name": "V2",
+        "kind": "video",
+        "magnetic": false,
+        "clips": {}
+      },
+      {
+        "id": "trk_0000000000000003",
+        "name": "T1",
+        "kind": "title",
+        "magnetic": false,
+        "clips": {
+          "clp_0000000000000001": {
+            "id": "clp_0000000000000001",
+            "seq": {
+              "start": 0,
+              "end": 141120000
+            },
+            "content": {
+              "type": "title",
+              "text": "title 1"
+            }
+          },
+          "clp_0000000000000002": {
+            "id": "clp_0000000000000002",
+            "seq": {
+              "start": 282240000,
+              "end": 423360000
+            },
+            "content": {
+              "type": "title",
+              "text": "title 2"
+            }
+          }
+        }
+      },
+      {
+        "id": "trk_0000000000000004",
+        "name": "A1",
+        "kind": "audio",
+        "magnetic": false,
+        "clips": {}
+      },
+      {
+        "id": "trk_0000000000000005",
+        "name": "A2",
+        "kind": "audio",
+        "magnetic": false,
+        "clips": {}
+      },
+      {
+        "id": "trk_0000000000000006",
+        "name": "A3",
+        "kind": "audio",
+        "magnetic": false,
+        "clips": {}
+      }
+    ]
+  },
+  "head": "5",
+  "undo": [
+    {
+      "intent": {
+        "kind": "edit",
+        "command": {
+          "type": "add_clip",
+          "track": "trk_0000000000000003",
+          "clip_id": "clp_0000000000000001",
+          "content": {
+            "type": "title",
+            "text": "title 1"
+          },
+          "start": 0,
+          "duration": 141120000
+        }
+      },
+      "ops": [
+        {
+          "op": "insert_clip",
+          "track": "trk_0000000000000003",
+          "clip": {
+            "id": "clp_0000000000000001",
+            "seq": {
+              "start": 0,
+              "end": 141120000
+            },
+            "content": {
+              "type": "title",
+              "text": "title 1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "intent": {
+        "kind": "edit",
+        "command": {
+          "type": "add_clip",
+          "track": "trk_0000000000000001",
+          "clip_id": "clp_000000000000000a",
+          "content": {
+            "type": "media",
+            "media": "med_0000000000000001",
+            "source": {
+              "anchor": {
+                "ticks": "0",
+                "time_base": {
+                  "num": 1,
+                  "den": 90000
+                }
+              },
+              "offset": {
+                "num": "0",
+                "den": "1"
+              }
+            }
+          },
+          "start": 0,
+          "duration": 705600000
+        }
+      },
+      "ops": [
+        {
+          "op": "insert_clip",
+          "track": "trk_0000000000000001",
+          "clip": {
+            "id": "clp_000000000000000a",
+            "seq": {
+              "start": 0,
+              "end": 705600000
+            },
+            "content": {
+              "type": "media",
+              "media": "med_0000000000000001",
+              "source": {
+                "anchor": {
+                  "ticks": "0",
+                  "time_base": {
+                    "num": 1,
+                    "den": 90000
+                  }
+                },
+                "offset": {
+                  "num": "0",
+                  "den": "1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "intent": {
+        "kind": "accept_draft",
+        "draft": "dft_0000000000000007",
+        "commands": [
+          {
+            "type": "add_clip",
+            "track": "trk_0000000000000003",
+            "clip_id": "clp_0000000000000002",
+            "content": {
+              "type": "title",
+              "text": "title 2"
+            },
+            "start": 282240000,
+            "duration": 141120000
+          },
+          {
+            "type": "trim_clip",
+            "clip": "clp_000000000000000a",
+            "edge": "out",
+            "delta": -141120000
+          }
+        ]
+      },
+      "ops": [
+        {
+          "op": "insert_clip",
+          "track": "trk_0000000000000003",
+          "clip": {
+            "id": "clp_0000000000000002",
+            "seq": {
+              "start": 282240000,
+              "end": 423360000
+            },
+            "content": {
+              "type": "title",
+              "text": "title 2"
+            }
+          }
+        },
+        {
+          "op": "update_clip",
+          "track": "trk_0000000000000001",
+          "before": {
+            "id": "clp_000000000000000a",
+            "seq": {
+              "start": 0,
+              "end": 705600000
+            },
+            "content": {
+              "type": "media",
+              "media": "med_0000000000000001",
+              "source": {
+                "anchor": {
+                  "ticks": "0",
+                  "time_base": {
+                    "num": 1,
+                    "den": 90000
+                  }
+                },
+                "offset": {
+                  "num": "0",
+                  "den": "1"
+                }
+              }
+            }
+          },
+          "after": {
+            "id": "clp_000000000000000a",
+            "seq": {
+              "start": 0,
+              "end": 564480000
+            },
+            "content": {
+              "type": "media",
+              "media": "med_0000000000000001",
+              "source": {
+                "anchor": {
+                  "ticks": "0",
+                  "time_base": {
+                    "num": 1,
+                    "den": 90000
+                  }
+                },
+                "offset": {
+                  "num": "0",
+                  "den": "1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "redo": [
+    {
+      "intent": {
+        "kind": "edit",
+        "command": {
+          "type": "add_clip",
+          "track": "trk_0000000000000003",
+          "clip_id": "clp_0000000000000003",
+          "content": {
+            "type": "title",
+            "text": "title 3"
+          },
+          "start": 564480000,
+          "duration": 141120000
+        }
+      },
+      "ops": [
+        {
+          "op": "insert_clip",
+          "track": "trk_0000000000000003",
+          "clip": {
+            "id": "clp_0000000000000003",
+            "seq": {
+              "start": 564480000,
+              "end": 705600000
+            },
+            "content": {
+              "type": "title",
+              "text": "title 3"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
