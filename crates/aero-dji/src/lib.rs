@@ -1,13 +1,24 @@
 //! Pure parsers: callers supply bounded bytes, file offsets and native PTS.
 //! No source text, serial numbers or unknown atom payloads become claims.
 mod capabilities;
+mod ffprobe;
 mod mp4;
+mod resolver;
 mod srt;
+mod telemetry;
 
 pub use capabilities::capability_claims;
+pub use ffprobe::{FfprobeError, FfprobeFacts, parse_ffprobe_json};
 pub use mp4::{Atom, BoxError, Movie, Sample, Track, boxes, parse_moov, parse_udta};
+pub use resolver::{
+    Codec, Conflict, MediaSummary, Origin, Resolution, ResolveInput, Resolved,
+    TelemetryAvailability, UserOverrides, resolve_summary,
+};
 use serde::Serialize;
 pub use srt::{SrtCue, parse_srt, parse_telemetry_text, parse_text_sample};
+pub use telemetry::{
+    Derivation, DerivedMotion, GpsFix, TelemetrySample, TelemetrySeries, build_telemetry_series,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct ReadBudget {

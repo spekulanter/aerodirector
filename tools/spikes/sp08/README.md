@@ -28,6 +28,23 @@ an `mdat` payload. The pure parser handles unfragmented `stco`/`co64`, `stsc`,
 nonidentity edits and metadata composition offsets are rejected. This is a
 spike reader, not a replacement for the planned libav probe adapter.
 
+`--summary` instead prints one resolved `MediaSummary` (model, resolution, exact
+fps, codec, bit depth, color profile, duration, bit rate, creation time and
+telemetry counts, each with confidence and provenance). It never contains
+coordinates and rejects `--include-location`. The inspector launches no process,
+so ffprobe JSON is produced beforehand by the operator and passed in with
+`--ffprobe-json FILE` (at most 16 MiB; without it the probe-only fields stay
+unknown):
+
+```bash
+ffprobe -v error -show_format -show_streams -of json SOURCE.MP4 > PRIVATE/probe.json
+sp08-dji-inspect SOURCE.MP4 --summary --ffprobe-json PRIVATE/probe.json > PRIVATE/summary.json
+```
+
+Summaries of real files still contain a creation timestamp and the ffprobe JSON
+contains location and serial tags: both belong in a private folder outside the
+repository and any sync folder, never in git.
+
 Validation:
 
 ```bash
