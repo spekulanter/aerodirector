@@ -1,0 +1,22 @@
+[package]
+name = "aero-media"
+version = "0.1.0"
+description = "AeroDirector media adapters: process runner and measured FFmpeg codec capabilities"
+license = "Apache-2.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# No GPL dependencies (ADR 0026, ADR 0043). FFmpeg is launched as an external
+# measurement tool here; nothing links it.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[[bin]]
+name = "aero-capabilities"
+path = "src/bin/aero-capabilities.rs"
+
+[lints]
+workspace = true

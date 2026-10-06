@@ -1,0 +1,564 @@
+{
+  "schema": "aerodirector.capability_report",
+  "schema_version": 1,
+  "generated_at_unix_s": 1791235894,
+  "tool_version": "0.1.0",
+  "ffmpeg": {
+    "version": "ffmpeg version 9.0.1-full_build-www.gyan.dev",
+    "enable_gpl": true,
+    "enable_nonfree": false,
+    "enable_version3": true
+  },
+  "probe": {
+    "input": "lavfi testsrc2 1280x720",
+    "width": 1280,
+    "height": 720,
+    "frame_rate": "30/1",
+    "frames": 30,
+    "timeout_ms": 10000
+  },
+  "listed_hwaccels": [
+    "amf",
+    "cuda",
+    "d3d11va",
+    "d3d12va",
+    "dxva2",
+    "opencl",
+    "qsv",
+    "vaapi",
+    "vulkan"
+  ],
+  "listed_encoders": [
+    "h264_amf",
+    "h264_mf",
+    "h264_nvenc",
+    "h264_qsv",
+    "hevc_amf",
+    "hevc_mf",
+    "hevc_nvenc",
+    "hevc_qsv"
+  ],
+  "encode": [
+    {
+      "route": "h264_nvenc",
+      "encoder": "h264_nvenc",
+      "codec": "h264",
+      "bit_depth": 8,
+      "requested_pix_fmt": "yuv420p",
+      "requested_profile": "High",
+      "state": "validated",
+      "message": "H.264 (NVIDIA NVENC) works on this PC.",
+      "timings": {
+        "run_ms": 2566,
+        "verify_ms": 90
+      },
+      "observed": {
+        "codec_name": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "width": 1280,
+        "height": 720,
+        "frames": 30
+      }
+    },
+    {
+      "route": "hevc_nvenc",
+      "encoder": "hevc_nvenc",
+      "codec": "hevc",
+      "bit_depth": 8,
+      "requested_pix_fmt": "yuv420p",
+      "requested_profile": "Main",
+      "state": "validated",
+      "message": "HEVC 8-bit (NVIDIA NVENC) works on this PC.",
+      "timings": {
+        "run_ms": 360,
+        "verify_ms": 120
+      },
+      "observed": {
+        "codec_name": "hevc",
+        "profile": "Main",
+        "pix_fmt": "yuv420p",
+        "width": 1280,
+        "height": 720,
+        "frames": 30
+      }
+    },
+    {
+      "route": "hevc_nvenc_main10",
+      "encoder": "hevc_nvenc",
+      "codec": "hevc",
+      "bit_depth": 10,
+      "requested_pix_fmt": "p010le",
+      "requested_profile": "Main 10",
+      "state": "validated",
+      "message": "HEVC 10-bit (NVIDIA NVENC) works on this PC.",
+      "timings": {
+        "run_ms": 338,
+        "verify_ms": 131
+      },
+      "observed": {
+        "codec_name": "hevc",
+        "profile": "Main 10",
+        "pix_fmt": "yuv420p10le",
+        "width": 1280,
+        "height": 720,
+        "frames": 30
+      }
+    },
+    {
+      "route": "h264_qsv",
+      "encoder": "h264_qsv",
+      "codec": "h264",
+      "bit_depth": 8,
+      "requested_pix_fmt": "nv12",
+      "requested_profile": "High",
+      "state": "validated",
+      "message": "H.264 (Intel Quick Sync) works on this PC.",
+      "timings": {
+        "run_ms": 496,
+        "verify_ms": 100
+      },
+      "observed": {
+        "codec_name": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "width": 1280,
+        "height": 720,
+        "frames": 30
+      }
+    },
+    {
+      "route": "hevc_qsv",
+      "encoder": "hevc_qsv",
+      "codec": "hevc",
+      "bit_depth": 8,
+      "requested_pix_fmt": "nv12",
+      "requested_profile": "Main",
+      "state": "validated",
+      "message": "HEVC 8-bit (Intel Quick Sync) works on this PC.",
+      "timings": {
+        "run_ms": 600,
+        "verify_ms": 106
+      },
+      "observed": {
+        "codec_name": "hevc",
+        "profile": "Main",
+        "pix_fmt": "yuv420p",
+        "width": 1280,
+        "height": 720,
+        "frames": 30
+      }
+    },
+    {
+      "route": "hevc_qsv_main10",
+      "encoder": "hevc_qsv",
+      "codec": "hevc",
+      "bit_depth": 10,
+      "requested_pix_fmt": "p010le",
+      "requested_profile": "Main 10",
+      "state": "validated",
+      "message": "HEVC 10-bit (Intel Quick Sync) works on this PC.",
+      "timings": {
+        "run_ms": 650,
+        "verify_ms": 152
+      },
+      "observed": {
+        "codec_name": "hevc",
+        "profile": "Main 10",
+        "pix_fmt": "yuv420p10le",
+        "width": 1280,
+        "height": 720,
+        "frames": 30
+      }
+    },
+    {
+      "route": "h264_amf",
+      "encoder": "h264_amf",
+      "codec": "h264",
+      "bit_depth": 8,
+      "requested_pix_fmt": "nv12",
+      "requested_profile": "High",
+      "state": "listed_but_failed",
+      "kind": "runtime_missing",
+      "reason": "exit -1313558101: [AMF @ 000002740453e5c0] DLL amfrt64.dll failed to open | [h264_amf @ 00000274064469c0] Failed to create  hardware device context (AMF) : Unknown error occurred | [vost#0:0/h264_amf @ 00000274064d46c0] [enc:h264_amf @ 00000274045167c0] Error while opening encoder - maybe incorrect parameters such as bit_rate, rate, width or height. | [vf#0:0 @ 0000027406446b40] Error sending frames to consumers: Unknown error occurred",
+      "message": "H.264 (AMD AMF) is unavailable on this PC: the vendor driver or runtime it needs is not installed.",
+      "timings": {
+        "run_ms": 51
+      }
+    },
+    {
+      "route": "hevc_amf",
+      "encoder": "hevc_amf",
+      "codec": "hevc",
+      "bit_depth": 8,
+      "requested_pix_fmt": "nv12",
+      "requested_profile": "Main",
+      "state": "listed_but_failed",
+      "kind": "runtime_missing",
+      "reason": "exit -1313558101: [AMF @ 00000197108b1840] DLL amfrt64.dll failed to open | [hevc_amf @ 0000019710934300] Failed to create  hardware device context (AMF) : Unknown error occurred | [vost#0:0/hevc_amf @ 0000019710933500] [enc:hevc_amf @ 000001970e8e56c0] Error while opening encoder - maybe incorrect parameters such as bit_rate, rate, width or height. | [vf#0:0 @ 00000197109344c0] Error sending frames to consumers: Unknown error occurred",
+      "message": "HEVC 8-bit (AMD AMF) is unavailable on this PC: the vendor driver or runtime it needs is not installed.",
+      "timings": {
+        "run_ms": 48
+      }
+    },
+    {
+      "route": "h264_mf_hw",
+      "encoder": "h264_mf",
+      "codec": "h264",
+      "bit_depth": 8,
+      "requested_pix_fmt": "nv12",
+      "requested_profile": "High",
+      "state": "validated",
+      "message": "H.264 (Windows Media Foundation, hardware) works on this PC.",
+      "timings": {
+        "run_ms": 831,
+        "verify_ms": 76
+      },
+      "observed": {
+        "codec_name": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "width": 1280,
+        "height": 720,
+        "frames": 30
+      },
+      "mft": "Intel® Quick Sync Video H.264 Encoder MFT"
+    },
+    {
+      "route": "h264_mf_sw",
+      "encoder": "h264_mf",
+      "codec": "h264",
+      "bit_depth": 8,
+      "requested_pix_fmt": "nv12",
+      "requested_profile": "High",
+      "state": "validated",
+      "message": "H.264 (Windows Media Foundation, software) works on this PC.",
+      "timings": {
+        "run_ms": 160,
+        "verify_ms": 67
+      },
+      "observed": {
+        "codec_name": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "width": 1280,
+        "height": 720,
+        "frames": 30
+      },
+      "mft": "H264 Encoder MFT"
+    },
+    {
+      "route": "hevc_mf",
+      "encoder": "hevc_mf",
+      "codec": "hevc",
+      "bit_depth": 8,
+      "requested_pix_fmt": "nv12",
+      "requested_profile": "Main",
+      "state": "listed_but_failed",
+      "kind": "tool_error",
+      "reason": "exit -542398533: [hevc_mf @ 000002063d6d6580] failed processing input: 80004005 | [vost#0:0/hevc_mf @ 000002063d7646c0] [enc:hevc_mf @ 000002063b5ad6c0] Error submitting video frame to the encoder | [vost#0:0/hevc_mf @ 000002063d7646c0] [enc:hevc_mf @ 000002063b5ad6c0] Error encoding a frame: Generic error in an external library | [vost#0:0/hevc_mf @ 000002063d7646c0] Task finished with error code: -542398533 (Generic error in an external library)",
+      "message": "HEVC 8-bit (Windows Media Foundation) is unavailable on this PC: the test encode failed.",
+      "timings": {
+        "run_ms": 100
+      },
+      "mft": "HEVCVideoExtensionEncoder"
+    }
+  ],
+  "decode": [
+    {
+      "route": "software/h264_8bit",
+      "hwaccel": null,
+      "codec": "h264",
+      "bit_depth": 8,
+      "input_route": "h264_mf_sw",
+      "state": "validated",
+      "message": "H.264 8-bit software decoding works on this PC.",
+      "timings": {
+        "run_ms": 112
+      },
+      "frames": 30
+    },
+    {
+      "route": "d3d11va_0/h264_8bit",
+      "hwaccel": "d3d11va",
+      "device": "0",
+      "codec": "h264",
+      "bit_depth": 8,
+      "input_route": "h264_mf_sw",
+      "state": "validated",
+      "message": "H.264 8-bit D3D11VA hardware decoding (adapter 0) works on this PC.",
+      "timings": {
+        "run_ms": 189
+      },
+      "frames": 30,
+      "matches_software": true,
+      "devices": [
+        "8086:a788 (Intel(R) UHD Graphics)"
+      ]
+    },
+    {
+      "route": "d3d11va_1/h264_8bit",
+      "hwaccel": "d3d11va",
+      "device": "1",
+      "codec": "h264",
+      "bit_depth": 8,
+      "input_route": "h264_mf_sw",
+      "state": "validated",
+      "message": "H.264 8-bit D3D11VA hardware decoding (adapter 1) works on this PC.",
+      "timings": {
+        "run_ms": 875
+      },
+      "frames": 30,
+      "matches_software": true,
+      "devices": [
+        "10de:2d59 (NVIDIA GeForce RTX 5060 Laptop GPU)"
+      ]
+    },
+    {
+      "route": "cuda/h264_8bit",
+      "hwaccel": "cuda",
+      "codec": "h264",
+      "bit_depth": 8,
+      "input_route": "h264_mf_sw",
+      "state": "validated",
+      "message": "H.264 8-bit CUDA (NVDEC) hardware decoding works on this PC.",
+      "timings": {
+        "run_ms": 231
+      },
+      "frames": 30,
+      "matches_software": true
+    },
+    {
+      "route": "qsv/h264_8bit",
+      "hwaccel": "qsv",
+      "codec": "h264",
+      "bit_depth": 8,
+      "input_route": "h264_mf_sw",
+      "state": "validated",
+      "message": "H.264 8-bit Quick Sync hardware decoding works on this PC.",
+      "timings": {
+        "run_ms": 358
+      },
+      "frames": 30,
+      "matches_software": true,
+      "devices": [
+        "8086:a788 (Intel(R) UHD Graphics)"
+      ]
+    },
+    {
+      "route": "software/hevc_10bit",
+      "hwaccel": null,
+      "codec": "hevc",
+      "bit_depth": 10,
+      "input_route": "hevc_nvenc_main10",
+      "state": "validated",
+      "message": "HEVC 10-bit software decoding works on this PC.",
+      "timings": {
+        "run_ms": 211
+      },
+      "frames": 30
+    },
+    {
+      "route": "d3d11va_0/hevc_10bit",
+      "hwaccel": "d3d11va",
+      "device": "0",
+      "codec": "hevc",
+      "bit_depth": 10,
+      "input_route": "hevc_nvenc_main10",
+      "state": "validated",
+      "message": "HEVC 10-bit D3D11VA hardware decoding (adapter 0) works on this PC.",
+      "timings": {
+        "run_ms": 252
+      },
+      "frames": 30,
+      "matches_software": true,
+      "devices": [
+        "8086:a788 (Intel(R) UHD Graphics)"
+      ]
+    },
+    {
+      "route": "d3d11va_1/hevc_10bit",
+      "hwaccel": "d3d11va",
+      "device": "1",
+      "codec": "hevc",
+      "bit_depth": 10,
+      "input_route": "hevc_nvenc_main10",
+      "state": "validated",
+      "message": "HEVC 10-bit D3D11VA hardware decoding (adapter 1) works on this PC.",
+      "timings": {
+        "run_ms": 953
+      },
+      "frames": 30,
+      "matches_software": true,
+      "devices": [
+        "10de:2d59 (NVIDIA GeForce RTX 5060 Laptop GPU)"
+      ]
+    },
+    {
+      "route": "cuda/hevc_10bit",
+      "hwaccel": "cuda",
+      "codec": "hevc",
+      "bit_depth": 10,
+      "input_route": "hevc_nvenc_main10",
+      "state": "validated",
+      "message": "HEVC 10-bit CUDA (NVDEC) hardware decoding works on this PC.",
+      "timings": {
+        "run_ms": 254
+      },
+      "frames": 30,
+      "matches_software": true
+    },
+    {
+      "route": "qsv/hevc_10bit",
+      "hwaccel": "qsv",
+      "codec": "hevc",
+      "bit_depth": 10,
+      "input_route": "hevc_nvenc_main10",
+      "state": "validated",
+      "message": "HEVC 10-bit Quick Sync hardware decoding works on this PC.",
+      "timings": {
+        "run_ms": 413
+      },
+      "frames": 30,
+      "matches_software": true,
+      "devices": [
+        "8086:a788 (Intel(R) UHD Graphics)"
+      ]
+    }
+  ],
+  "fixtures": {
+    "oracle": "verify_fixture.py (external, barcode/frame-index/audio-click)",
+    "runs": [
+      {
+        "route": "h264_nvenc",
+        "fixture": "h264_1080p_2997fps_48k_stereo.mp4",
+        "state": "passed",
+        "encode_ms": 1102,
+        "expected_frames": 90,
+        "observed": {
+          "codec_name": "h264",
+          "profile": "High",
+          "pix_fmt": "yuv420p",
+          "width": 1920,
+          "height": 1080,
+          "frames": 90
+        },
+        "pts_identical": true,
+        "oracle_exit": 0,
+        "oracle_summary": [
+          "Verifying fixture-h264_nvenc.mp4... PASS (0.63s, 90 frames)",
+          "Verification Results: 1 PASSED, 0 FAILED in 0.63s"
+        ]
+      },
+      {
+        "route": "hevc_nvenc_main10",
+        "fixture": "hevc_1080p_2997fps_48k_stereo.mp4",
+        "state": "passed",
+        "encode_ms": 1107,
+        "expected_frames": 90,
+        "observed": {
+          "codec_name": "hevc",
+          "profile": "Main 10",
+          "pix_fmt": "yuv420p10le",
+          "width": 1920,
+          "height": 1080,
+          "frames": 90
+        },
+        "pts_identical": true,
+        "oracle_exit": 0,
+        "oracle_summary": [
+          "Verifying fixture-hevc_nvenc_main10.mp4... PASS (0.82s, 90 frames)",
+          "Verification Results: 1 PASSED, 0 FAILED in 0.82s"
+        ]
+      },
+      {
+        "route": "h264_qsv",
+        "fixture": "h264_1080p_2997fps_48k_stereo.mp4",
+        "state": "passed",
+        "encode_ms": 731,
+        "expected_frames": 90,
+        "observed": {
+          "codec_name": "h264",
+          "profile": "High",
+          "pix_fmt": "yuv420p",
+          "width": 1920,
+          "height": 1080,
+          "frames": 90
+        },
+        "pts_identical": true,
+        "oracle_exit": 0,
+        "oracle_summary": [
+          "Verifying fixture-h264_qsv.mp4... PASS (0.71s, 90 frames)",
+          "Verification Results: 1 PASSED, 0 FAILED in 0.71s"
+        ]
+      },
+      {
+        "route": "hevc_qsv_main10",
+        "fixture": "hevc_1080p_2997fps_48k_stereo.mp4",
+        "state": "passed",
+        "encode_ms": 1409,
+        "expected_frames": 90,
+        "observed": {
+          "codec_name": "hevc",
+          "profile": "Main 10",
+          "pix_fmt": "yuv420p10le",
+          "width": 1920,
+          "height": 1080,
+          "frames": 90
+        },
+        "pts_identical": true,
+        "oracle_exit": 0,
+        "oracle_summary": [
+          "Verifying fixture-hevc_qsv_main10.mp4... PASS (1.09s, 90 frames)",
+          "Verification Results: 1 PASSED, 0 FAILED in 1.09s"
+        ]
+      },
+      {
+        "route": "h264_mf_hw",
+        "fixture": "h264_1080p_2997fps_48k_stereo.mp4",
+        "state": "passed",
+        "encode_ms": 1038,
+        "expected_frames": 90,
+        "observed": {
+          "codec_name": "h264",
+          "profile": "High",
+          "pix_fmt": "yuv420p",
+          "width": 1920,
+          "height": 1080,
+          "frames": 90
+        },
+        "pts_identical": true,
+        "oracle_exit": 0,
+        "oracle_summary": [
+          "Verifying fixture-h264_mf_hw.mp4... PASS (0.50s, 90 frames)",
+          "Verification Results: 1 PASSED, 0 FAILED in 0.50s"
+        ]
+      },
+      {
+        "route": "h264_mf_sw",
+        "fixture": "h264_1080p_2997fps_48k_stereo.mp4",
+        "state": "passed",
+        "encode_ms": 403,
+        "expected_frames": 90,
+        "observed": {
+          "codec_name": "h264",
+          "profile": "High",
+          "pix_fmt": "yuv420p",
+          "width": 1920,
+          "height": 1080,
+          "frames": 90
+        },
+        "pts_identical": true,
+        "oracle_exit": 0,
+        "oracle_summary": [
+          "Verifying fixture-h264_mf_sw.mp4... PASS (0.51s, 90 frames)",
+          "Verification Results: 1 PASSED, 0 FAILED in 0.51s"
+        ]
+      }
+    ]
+  },
+  "notes": [
+    "The FFmpeg build under test was configured with --enable-gpl: it is a measurement tool only, not the shipping LGPL artifact. Results are evidence for this machine and build only.",
+    "Route validation encodes 1280x720 for 30 frames; it does not certify other sizes (fixture runs cover 1080p only)."
+  ]
+}

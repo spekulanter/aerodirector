@@ -2,12 +2,16 @@
 [CmdletBinding(DefaultParameterSetName = 'Run')]
 param(
     [Parameter(Mandatory, ParameterSetName = 'Run')]
-    [ValidateSet('build', 'test', 'dev', 'bundle')][string]$Task,
+    [ValidateSet('build', 'test', 'dev', 'bundle', 'capabilities')][string]$Task,
     [Parameter(ParameterSetName = 'Run')]
     [ValidateSet('debug', 'release')][string]$Profile = 'debug',
     [Parameter(ParameterSetName = 'Run')][switch]$Offline,
     [Parameter(ParameterSetName = 'Run')]
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$BundleVersion,
+    # capabilities only: optional barcode-fixture check through an external oracle.
+    [Parameter(ParameterSetName = 'Run')][string]$FixturesDir,
+    [Parameter(ParameterSetName = 'Run')][string]$Verifier,
+    [Parameter(ParameterSetName = 'Run')][string]$VerifierInterpreter,
     [Parameter(Mandatory, ParameterSetName = 'Bindings')][switch]$GenerateBindings
 )
 Set-StrictMode -Version Latest
@@ -38,6 +42,23 @@ try {
     }
     if ($BundleVersion -and $Task -ne 'bundle') { throw '-BundleVersion is only valid for bundle.' }
     if ($Offline -and $Task -ne 'bundle') { throw '-Offline is only valid for bundle.' }
+    if (($FixturesDir -or $Verifier -or $VerifierInterpreter) -and $Task -ne 'capabilities') { throw '-FixturesDir/-Verifier/-VerifierInterpreter are only valid for capabilities.' }
+    if ([bool]$FixturesDir -ne [bool]$Verifier) { throw '-FixturesDir and -Verifier must be given together.' }
+    if ($Task -eq 'capabilities') {
+        # SP-02: validate codec routes with the FFmpeg on PATH; report and log
+        # are created new under the Windows target directory.
+        $outDir = Join-Path $env:CARGO_TARGET_DIR 'capabilities'
+        $null = New-Item -ItemType Directory -Force $outDir
+        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+        $capArgs = @('run', '-p', 'aero-media', '--bin', 'aero-capabilities', '--locked')
+        if ($Profile -eq 'release') { $capArgs += '--release' }
+        $capArgs += @('--', '--out', (Join-Path $outDir "SP-02-capabilities-$stamp.json"), '--log', (Join-Path $outDir "SP-02-capabilities-$stamp.log"))
+        if ($FixturesDir) { $capArgs += @('--verify-fixtures', $FixturesDir, '--verifier', $Verifier) }
+        if ($VerifierInterpreter) { $capArgs += @('--verifier-interpreter', $VerifierInterpreter) }
+        Invoke-Native cargo $capArgs
+        Write-Host "Capability report and log: $outDir (stamp $stamp)"
+        return
+    }
     Push-Location $ui
     try {
         Invoke-Native pnpm @('install', '--frozen-lockfile')
