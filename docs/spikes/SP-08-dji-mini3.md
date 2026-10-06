@@ -479,4 +479,3 @@ override invariants).
   (Editable-domain, undoable) is outside this crate.
 - The 5 s gap, 100 m/s glitch and 0.5 m heading thresholds are conservative
   engineering defaults, not tuned on real flights.
-
