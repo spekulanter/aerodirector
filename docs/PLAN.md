@@ -1,7 +1,7 @@
 # AeroDirector — Consolidated Plan
 
 - **Status:** planning deliverable (brief §58 and §64.12), 2026-10-05; Phase 0
-  is now in progress (§7, snapshot 2026-10-06). No spike has passed its full
+  is now in progress (§7, snapshot 2026-10-07). No spike has passed its full
   gate: work landed so far is partial slices, and every runtime claim stays a
   hypothesis until its Phase 0 spike passes on the target Windows host.
 - **How it was made:** four research reports, then Claude's architecture
@@ -108,7 +108,7 @@ repository.
 
 ## 7. Phase 0 progress and next step
 
-Phase 0 has started. Dated snapshot: 2026-10-06, `main` at `f9aaf30`, in the
+Phase 0 has started. Dated snapshot: 2026-10-07, `main` at `5e6b5df`, in the
 `spekulanter/aerodirector` GitHub repository (the owner alone merges; live
 state is that repo's PR list).
 
@@ -119,23 +119,42 @@ Merged into `main` — partial slices, no spike closed by any of them:
 | [#1](https://github.com/spekulanter/aerodirector/pull/1) | SP-09 slice 1, pure timeline core (`aero-core`) | store, actor and durability exits |
 | [#2](https://github.com/spekulanter/aerodirector/pull/2) | SP-01 slice 1, Tauri 2 shell, `win.ps1`, NSIS installer | clean-VM install, WebView2 and non-ASCII-path runs |
 | [#3](https://github.com/spekulanter/aerodirector/pull/3) | SP-08 slice 1, Mini 3 legacy metadata and DJI SRT parsing | corpus-wide detection accuracy, djmd GPS, fuzz exits |
+| [#4](https://github.com/spekulanter/aerodirector/pull/4) | synthetic barcode/click fixture generator and verifier (tools) | some native Windows paths remain unverified; the media runs consuming the fixtures are unexecuted |
 | [#5](https://github.com/spekulanter/aerodirector/pull/5) | SP-09 slice 2a, exact native source mapping | as above |
 | [#6](https://github.com/spekulanter/aerodirector/pull/6) | SP-09 slice 2b, prepared history, strict accept, export/restore (pure) | as above |
 | [#7](https://github.com/spekulanter/aerodirector/pull/7) | SP-02 prep, declarative FFmpeg artifact-manifest validator (structural) | coherent artifact, decode/encode and encoder gates |
+| [#9](https://github.com/spekulanter/aerodirector/pull/9) | SP-09 slice 2c, pure idempotency receipt policy | as #1 |
+| [#10](https://github.com/spekulanter/aerodirector/pull/10) | SP-02 slice 1, validated codec capability matrix (`aero-media`) | as #7 |
+| [#14](https://github.com/spekulanter/aerodirector/pull/14) | SP-08 slice 2, media summary resolver, telemetry series, SRT fuzz harness | as #3; the ten-minute fuzz-per-family campaigns were not run |
+| [#15](https://github.com/spekulanter/aerodirector/pull/15) | SP-09 core, atomic draft batch and history state v2 (pure) | as #1 |
 
-Open at the snapshot (later same day, 2026-10-06), all mergeable and
-awaiting the owner's merge after independent cross-vendor review: #9 (SP-09
-slice 2c, pure receipt policy), #10 (SP-02 slice 1, codec capability matrix)
-and #4 (synthetic fixture generator; the earlier change request is fixed and
-the head is approved — some native Windows paths remain unverified). #11
-(SP-09 SQLite durability design proposal) is approved as a design only: its
-merge implements and certifies no durability gate. #12 (SP-02 artifact
-provenance audit) still awaits correction and review. #8 (an earlier SP-02
-capability-matrix attempt) was closed unmerged; #10 replaces it. SP-08 slice
-2 continues on its own branch.
+Merged docs-only rows — proposals are not accepted contracts; evidence
+records certify nothing:
 
-Next sequence: owner merges of the approved backlog (#4, #9, #10, #11), then
-SP-08 slice 2. The SP-02 native-artifact and encode/decode work precedes any
-SP-02 pass claim, and SP-09 durability code is gated on resolving the open
-choices of the reviewed design plus a dependency/license audit. See [ROADMAP §Phase 0](ROADMAP.md#phase-0--prove-the-boundaries)
+| PR | Doc | What remains open |
+|---|---|---|
+| [#11](https://github.com/spekulanter/aerodirector/pull/11) | SP-09 SQLite durability design proposal | proposal only; implements and certifies no durability gate |
+| [#12](https://github.com/spekulanter/aerodirector/pull/12) | SP-02 corrected artifact provenance audit | evidence record; no artifact adopted, shipping NO-GO |
+| [#13](https://github.com/spekulanter/aerodirector/pull/13) | plan and roadmap status refresh | status record only |
+| [#16](https://github.com/spekulanter/aerodirector/pull/16) | SP-09 storage error handling proposal | proposal only, not an accepted contract |
+| [#17](https://github.com/spekulanter/aerodirector/pull/17) | SP-09 G2 receipt scope proposal | proposal only, not an accepted contract |
+| [#18](https://github.com/spekulanter/aerodirector/pull/18) | SP-09 dependency inventory evidence | evidence record; recommended route not adopted, native MSVC compilation unverified |
+| [#19](https://github.com/spekulanter/aerodirector/pull/19) | SP-09 store/platform-boundary proposal | proposal only, not an accepted contract |
+| [#21](https://github.com/spekulanter/aerodirector/pull/21) | SP-02 pinned BtbN archive measured report and hash ledger | preparation evidence; shipping remains NO-GO |
+| [#22](https://github.com/spekulanter/aerodirector/pull/22) | SP-02 BtbN win64 build-binding evidence | evidence record; adopts no binary; shipping remains NO-GO |
+| [#23](https://github.com/spekulanter/aerodirector/pull/23) | SP-02 priority-component license/source record | evidence record; not a license review or redistribution certification; shipping remains NO-GO |
+| [#24](https://github.com/spekulanter/aerodirector/pull/24) | SP-02 FFmpeg source-recipe evidence | evidence record; not a source-correspondence proof; shipping remains NO-GO |
+
+Open at the snapshot: #25 (SP-02 embedded-component manifest contract
+proposal, docs-only) awaits review and the owner's merge; merging it would
+land a proposal, not an accepted contract. #8 (an earlier SP-02
+capability-matrix attempt) was closed unmerged and replaced by #10, which
+merged; #20 (an earlier SP-02 archive-report attempt) was closed unmerged and
+superseded by #21, which merged.
+
+Next sequence: the previously awaiting backlog (#4, #9, #10, #11) and SP-08
+slice 2 (#14) have merged; the only open PR is #25. The SP-02 native-artifact
+and encode/decode work precedes any SP-02 pass claim and shipping remains
+NO-GO, and SP-09 durability code is gated on resolving the open choices of
+the merged design proposal (#11) plus a dependency/license audit. See [ROADMAP §Phase 0](ROADMAP.md#phase-0--prove-the-boundaries)
 for the unchanged gate definitions.
