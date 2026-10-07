@@ -1,63 +1,224 @@
-import { useState, useEffect } from 'react';
-import { getTimeline, applyEdit, undo, redo } from '../api/mock';
-import type { TimelineView } from '../api/types';
+// Manual timeline: renders real ProjectState clips and forwards keyboard edits
+// as revision-checked commands. No client-side timeline mutation.
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { MouseEvent } from 'react';
+import type { TimelineClip } from '../bindings';
+import { formatId, nextId, parseId, TRACK_V1 } from '../api/ids';
+import { deriveGridFlicks, formatSeqTime, snapToFlicks } from '../api/time';
+import { useProject } from '../project/store';
 
-interface TimelineProps {
-  rev: number;
-  setRev: (updater: (r: number) => number) => void;
-  setSaveState: (s: string) => void;
+interface Box {
+  left: number;
+  width: number;
 }
 
-export function Timeline({ rev, setRev, setSaveState }: TimelineProps) {
-  const [timeline, setTimeline] = useState<TimelineView>({ clips: [] });
+function clipEnd(c: TimelineClip): number {
+  return c.sequence_start + c.duration;
+}
+
+// Integer flicks at an x position (container space) measured against rendered
+// clip boxes; between-box clicks snap to the next clip start.
+export function flicksAtX(ordered: { clip: TimelineClip; box: Box }[], x: number): number | null {
+  if (ordered.length === 0) return null;
+  const first = ordered[0];
+  const last = ordered[ordered.length - 1];
+  if (x <= first.box.left) return 0;
+  if (x >= last.box.left + last.box.width) return clipEnd(last.clip);
+  for (const { clip, box } of ordered) {
+    if (x < box.left) return clip.sequence_start;
+    if (x <= box.left + box.width) {
+      const frac = (x - box.left) / Math.max(1, box.width);
+      return Math.round(clip.sequence_start + frac * clip.duration);
+    }
+  }
+  return clipEnd(last.clip);
+}
+
+export function containerXForFlicks(ordered: { clip: TimelineClip; box: Box }[], flicks: number): number | null {
+  if (ordered.length === 0) return null;
+  const first = ordered[0];
+  const last = ordered[ordered.length - 1];
+  if (flicks <= first.clip.sequence_start) return first.box.left;
+  if (flicks >= clipEnd(last.clip)) return last.box.left + last.box.width;
+  for (const { clip, box } of ordered) {
+    if (flicks < clip.sequence_start) return box.left;
+    if (flicks <= clipEnd(clip)) return box.left + ((flicks - clip.sequence_start) / Math.max(1, clip.duration)) * box.width;
+  }
+  return null;
+}
+
+function orderedBoxes(clips: TimelineClip[], refs: Map<string, HTMLDivElement>, container: HTMLDivElement | null) {
+  if (!container) return [];
+  const contLeft = container.getBoundingClientRect().left - container.scrollLeft;
+  return clips
+    .map((clip) => {
+      const el = refs.get(clip.clip_id);
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      return { clip, box: { left: rect.left - contLeft, width: rect.width } };
+    })
+    .filter((v): v is { clip: TimelineClip; box: Box } => v !== null)
+    .sort((a, z) => a.clip.sequence_start - z.clip.sequence_start);
+}
+
+export function Timeline() {
+  const { state, busy, edit, undo, redo } = useProject();
+  const clips = state?.timeline.clips ?? [];
+  const revision = state?.revision.revision ?? '0';
   const [selected, setSelected] = useState<string | null>(null);
+  const [playhead, setPlayhead] = useState(0);
+  const [message, setMessage] = useState<string | null>(null);
+  const [markerLeft, setMarkerLeft] = useState<number | null>(null);
+  const clipRefs = useRef(new Map<string, HTMLDivElement>());
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const grid = deriveGridFlicks(clips) ?? 23543520n;
+  const gridNumber = Number(grid);
+
+  useLayoutEffect(() => {
+    const ordered = orderedBoxes(clips, clipRefs.current, containerRef.current);
+    setMarkerLeft(containerXForFlicks(ordered, playhead));
+  }, [playhead, clips, revision]);
+
   useEffect(() => {
-    getTimeline().then(setTimeline);
-  }, [rev]);
+    if (selected !== null && !clips.some((c) => c.clip_id === selected)) setSelected(null);
+  }, [clips, selected]);
+
+  const selectedClip = clips.find((c) => c.clip_id === selected) ?? null;
+
+  const mintClipId = (): string => formatId('clp', nextId('clp', clips.map((c) => c.clip_id)));
+
   useEffect(() => {
-    const handleKeyDown = async (e: KeyboardEvent) => {
-      setSaveState('Saving...');
-      if (e.key === 's' || e.key === 'S') {
-        if (selected) {
-          await applyEdit('0', {
-            type: 'split',
-            clip_id: selected,
-            at: 0,
-            right_clip_id: Date.now().toString(),
+    const handler = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && /^(input|textarea|select)$/i.test(target.tagName)) return;
+      if (busy) return;
+      const key = e.key;
+      if (key === 's' || key === 'S') {
+        e.preventDefault();
+        if (!selectedClip) {
+          setMessage('Select a clip, then press S to split at the playhead.');
+          return;
+        }
+        const at = playhead;
+        if (!(selectedClip.sequence_start < at && at < clipEnd(selectedClip))) {
+          setMessage('Playhead is outside the selected clip.');
+          return;
+        }
+        setMessage(null);
+        void edit({ type: 'split', clip_id: selectedClip.clip_id, at, right_clip_id: mintClipId() });
+      } else if (key === 'Delete' || key === 'Backspace') {
+        e.preventDefault();
+        if (!selectedClip) {
+          setMessage('Select a clip first.');
+          return;
+        }
+        setMessage(null);
+        if (e.shiftKey) {
+          void edit({
+            type: 'ripple_delete',
+            track_id: TRACK_V1,
+            range: { start: selectedClip.sequence_start, end: clipEnd(selectedClip) },
           });
+          setSelected(null);
+        } else {
+          void edit({ type: 'delete', clip_id: selectedClip.clip_id });
+          setSelected(null);
         }
-        setRev((r) => r + 1);
-      } else if (e.key === 'Delete') {
-        if (selected) {
-          if (e.shiftKey) {
-            await applyEdit('0', { type: 'ripple_delete', track_id: '0', range: { start: 0, end: 10000 } });
-          } else {
-            await applyEdit('0', { type: 'delete', clip_id: selected });
-          }
-          setRev((r) => r + 1);
+      } else if (key === '[' || key === ']') {
+        e.preventDefault();
+        if (!selectedClip) {
+          setMessage('Select a clip first.');
+          return;
         }
-      } else if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
-        if (e.shiftKey) await redo();
-        else await undo();
-        setRev((r) => r + 1);
+        const edge = key === '[' ? 'in' : 'out';
+        // Plain trims one frame away at that edge; Shift adds one frame back.
+        const shrink = edge === 'in' ? gridNumber : -gridNumber;
+        const delta = e.shiftKey ? -shrink : shrink;
+        setMessage(null);
+        void edit({ type: 'trim', clip_id: selectedClip.clip_id, edge, delta });
+      } else if (key === 'm' || key === 'M') {
+        e.preventDefault();
+        if (!selectedClip) {
+          setMessage('Select a clip, then press M to move it to the playhead.');
+          return;
+        }
+        setMessage(null);
+        void edit({ type: 'move', clip_id: selectedClip.clip_id, track_id: TRACK_V1, at: playhead });
+      } else if ((e.ctrlKey || e.metaKey) && (key === 'z' || key === 'Z')) {
+        e.preventDefault();
+        setMessage(null);
+        void (e.shiftKey ? redo() : undo());
+      } else if ((e.ctrlKey || e.metaKey) && (key === 'y' || key === 'Y')) {
+        e.preventDefault();
+        setMessage(null);
+        void redo();
+      } else if (key === ',' || key === '.') {
+        e.preventDefault();
+        const delta = key === ',' ? -gridNumber : gridNumber;
+        setPlayhead((p) => Math.max(0, Number(snapToFlicks(BigInt(p) + BigInt(delta), grid))));
       }
-      setSaveState('Saved');
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selected, setRev, setSaveState]);
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [busy, selectedClip, playhead, grid, gridNumber, edit, undo, redo]);
+
+  const setPlayheadFromClientX = (clientX: number) => {
+    const container = containerRef.current;
+    if (!container || clips.length === 0) return;
+    const rect = container.getBoundingClientRect();
+    const x = clientX - rect.left + container.scrollLeft;
+    const flicks = flicksAtX(orderedBoxes(clips, clipRefs.current, container), x);
+    if (flicks === null) return;
+    setPlayhead(Math.max(0, Number(snapToFlicks(BigInt(flicks), grid))));
+  };
+
+  const onTimelineClick = (e: MouseEvent<HTMLDivElement>) => {
+    if (clips.length === 0) return;
+    setPlayheadFromClientX(e.clientX);
+  };
+
+  const end = clips.length > 0 ? Math.max(...clips.map(clipEnd)) : 0;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
-      <div style={{ marginBottom: 'var(--space-2)' }}>Timeline (Click ruler to set playhead, click clip to select)</div>
-      <div className="Timeline">
-        {timeline.clips.map(c => (
+      <div style={{ marginBottom: 'var(--space-2)', display: 'flex', gap: 'var(--space-3)', alignItems: 'center' }}>
+        <span>Timeline — click to set playhead, click clip to select</span>
+        <span className="StatusMono">playhead {formatSeqTime(playhead, 705600000, gridNumber)}</span>
+        <span className="StatusMono">end {formatSeqTime(end, 705600000, gridNumber)}</span>
+        <span className="StatusMono">sel: {selected === null ? '—' : parseId(selected)?.value.toString(16) ?? selected}</span>
+      </div>
+      <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
+        keys: , . playhead ±1f · S split · [ ] trim edge (Shift extends) · M move to playhead · Del delete ·
+        Shift+Del ripple · Ctrl+Z/Y undo/redo
+      </div>
+      {message && <div style={{ color: 'var(--color-danger)', fontSize: '12px', marginBottom: '4px' }}>{message}</div>}
+      <div className="Timeline" onClick={onTimelineClick}>
+        {clips.map((c) => (
           <div
             key={c.clip_id}
+            ref={(el) => {
+              if (el) clipRefs.current.set(c.clip_id, el);
+              else clipRefs.current.delete(c.clip_id);
+            }}
             className={`TimelineClip ${selected === c.clip_id ? 'selected' : ''}`}
             style={{ width: `${Math.max(100, c.duration / 10000000)}px` }}
-            onClick={() => setSelected(c.clip_id)}
-          >Clip {c.clip_id}</div>
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelected(c.clip_id);
+              setPlayheadFromClientX(e.clientX);
+            }}
+            title={`clip ${c.clip_id} · media ${c.media_id} · ${formatSeqTime(c.duration, 705600000, gridNumber)}`}
+          >
+            Clip {parseId(c.clip_id)?.value.toString(16) ?? c.clip_id}
+          </div>
         ))}
+        {clips.length === 0 && (
+          <div style={{ color: 'var(--color-text-muted)', fontSize: '12px', padding: 'var(--space-2)' }}>
+            No clips — mark source in/out and press E in the Source Monitor.
+          </div>
+        )}
+        {markerLeft !== null && <div className="TimelinePlayhead" style={{ left: `${markerLeft}px` }} />}
       </div>
     </div>
   );

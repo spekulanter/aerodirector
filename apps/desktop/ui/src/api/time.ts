@@ -1,3 +1,5 @@
+import type { ExactTime, TimelineClip } from '../bindings';
+
 export const FLICKS_PER_SECOND = 705600000n;
 
 export function formatSeqTime(flicks: number, fpsNum: number, fpsDen: number): string {
@@ -17,5 +19,103 @@ export function formatSeqTime(flicks: number, fpsNum: number, fpsDen: number): s
   const s = totalSeconds % 60n;
   const ff = frames % fps;
   
+  return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}:${ff.toString().padStart(2, '0')}`;
+}
+
+export interface Rational {
+  num: bigint;
+  den: bigint;
+}
+
+export function gcd(a: bigint, b: bigint): bigint {
+  let x = a < 0n ? -a : a;
+  let y = b < 0n ? -b : b;
+  while (y !== 0n) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x;
+}
+
+export function reduceRational(num: bigint, den: bigint): Rational {
+  if (den === 0n) throw new RangeError('rational denominator is zero');
+  let n = num;
+  let d = den;
+  if (d < 0n) {
+    n = -n;
+    d = -d;
+  }
+  const g = gcd(n, d);
+  return g === 0n ? { num: 0n, den: 1n } : { num: n / g, den: d / g };
+}
+
+// Parses a supported sequence frame rate such as "30000/1001".
+export function parseFrameRate(rate: string): Rational | null {
+  const m = /^(\d+)\/(\d+)$/.exec(rate);
+  if (!m) return null;
+  const r = reduceRational(BigInt(m[1]), BigInt(m[2]));
+  return r.num === 0n || r.den === 0n ? null : r;
+}
+
+// Exact flicks per frame; throws unless the rate divides FLICKS_PER_SECOND * den.
+export function frameFlicks(rate: Rational): bigint {
+  const f = (FLICKS_PER_SECOND * rate.den) / rate.num;
+  if (f * rate.num !== FLICKS_PER_SECOND * rate.den) {
+    throw new RangeError('frame rate has no integer flick grid');
+  }
+  return f;
+}
+
+// Source time of frame index `k` at `rate`, in canonical reduced form.
+export function frameToExactTime(k: bigint, rate: Rational): ExactTime {
+  const r = reduceRational(k * rate.den, rate.num);
+  return { num: r.num.toString(), den: r.den.toString() };
+}
+
+// Floor of the frame index for a source ExactTime at `rate`.
+export function exactTimeToFrame(t: ExactTime, rate: Rational): bigint {
+  const num = BigInt(t.num);
+  const den = BigInt(t.den);
+  if (den === 0n) throw new RangeError('exact time denominator is zero');
+  return (num * rate.num) / (den * rate.den);
+}
+
+export function cmpExactTime(a: ExactTime, b: ExactTime): -1 | 0 | 1 {
+  const an = BigInt(a.num) * BigInt(b.den);
+  const bn = BigInt(b.num) * BigInt(a.den);
+  return an < bn ? -1 : an > bn ? 1 : 0;
+}
+
+export function snapToFlicks(flicks: bigint, grid: bigint): bigint {
+  if (grid <= 0n) throw new RangeError('grid must be positive');
+  const neg = flicks < 0n;
+  const abs = neg ? -flicks : flicks;
+  const snapped = ((abs + grid / 2n) / grid) * grid;
+  return neg ? -snapped : snapped;
+}
+
+// The host does not expose the project frame rate through bindings yet, so the
+// UI derives the frame grid as the gcd of clip starts and durations (exact for
+// any timeline built by frame-aligned appends/splits).
+export function deriveGridFlicks(clips: TimelineClip[]): bigint | null {
+  let g = 0n;
+  for (const c of clips) {
+    for (const v of [BigInt(c.sequence_start), BigInt(c.duration)]) {
+      if (v !== 0n) g = gcd(g, v);
+    }
+  }
+  return g > 0n ? g : null;
+}
+
+// Nominal timecode for a frame index, matching formatSeqTime's base = ceil(fps).
+export function formatFrameTimecode(frames: bigint, rate: Rational): string {
+  const fps = (rate.num + rate.den - 1n) / rate.den;
+  if (fps === 0n) return '00:00:00:00';
+  const totalSeconds = frames / fps;
+  const h = totalSeconds / 3600n;
+  const m = (totalSeconds % 3600n) / 60n;
+  const s = totalSeconds % 60n;
+  const ff = frames % fps;
   return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}:${ff.toString().padStart(2, '0')}`;
 }
