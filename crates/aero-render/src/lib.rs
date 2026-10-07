@@ -55,6 +55,8 @@ pub enum RenderError {
     MissingMedia(MediaId),
     #[error("media path is unavailable for requested quality")]
     MissingPath,
+    #[error("decode mode {0:?} is incompatible with the render graph")]
+    IncompatibleDecodeMode(DecodeMode),
     #[error("render was cancelled")]
     Cancelled,
     #[error("render process failed: {0}")]
@@ -306,9 +308,7 @@ fn filter_script_for_decode(
         let _ = path;
         if decode_mode == DecodeMode::Cuda {
             if m.frame_rate != graph.frame_rate {
-                return Err(RenderError::Process(
-                    "CUDA scale path requires matching frame rates".into(),
-                ));
+                return Err(RenderError::IncompatibleDecodeMode(decode_mode));
             }
             let resize = if m.resolution.width == width && m.resolution.height == height {
                 String::new()
@@ -536,7 +536,7 @@ pub fn export<R: ProcessRunner>(
                 last = Err(RenderError::Cancelled);
                 break 'attempts;
             }
-            let spec = build_spec_with_decode(
+            let spec = match build_spec_with_decode(
                 graph,
                 media,
                 resolver,
@@ -546,7 +546,11 @@ pub fn export<R: ProcessRunner>(
                 &temp,
                 encoder,
                 decode_mode,
-            )?;
+            ) {
+                Ok(spec) => spec,
+                Err(RenderError::IncompatibleDecodeMode(_)) => continue,
+                Err(error) => return Err(error),
+            };
             progress(RenderProgress {
                 frames_done: 0,
                 total_frames: graph.total_frames,
@@ -620,6 +624,7 @@ pub struct PreviewJob {
     pub encoder: Encoder,
     pub decode_mode: DecodeMode,
 }
+/// Render a replacement preview, retaining the existing file if rendering fails.
 #[allow(clippy::too_many_arguments)]
 pub fn render_preview<R: ProcessRunner>(
     runner: &R,
@@ -634,9 +639,6 @@ pub fn render_preview<R: ProcessRunner>(
 ) -> Result<PreviewJob, RenderError> {
     let path = cache.join("preview").join(format!("{revision}.mp4"));
     fs::create_dir_all(path.parent().ok_or(RenderError::MissingPath)?)?;
-    if path.exists() {
-        fs::remove_file(&path)?;
-    }
     let (encoder, decode_mode, wall_time) = export_preview_inner(
         runner,
         graph,
@@ -666,15 +668,19 @@ fn export_preview_inner<R: ProcessRunner>(
     mut progress: impl FnMut(RenderProgress),
 ) -> Result<(Encoder, DecodeMode, Duration), RenderError> {
     // Preview uses the same graph and temp+rename publishing policy.
-    let temp = path.with_extension("tmp.mp4");
-    let script = path.with_extension("ffscript");
+    // Requests for the same revision can overlap while cancellation takes effect.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let attempt = NEXT.fetch_add(1, Ordering::Relaxed);
+    let suffix = format!("{}-{attempt}", std::process::id());
+    let temp = path.with_extension(format!("{suffix}.tmp.mp4"));
+    let script = path.with_extension(format!("{suffix}.ffscript"));
     let start = Instant::now();
     for encoder in Encoder::FALLBACK {
         for &decode_mode in decode_modes(encoder) {
             if cancel.is_cancelled() {
                 return Err(RenderError::Cancelled);
             }
-            let spec = build_spec_with_decode(
+            let spec = match build_spec_with_decode(
                 graph,
                 media,
                 resolver,
@@ -684,7 +690,11 @@ fn export_preview_inner<R: ProcessRunner>(
                 &temp,
                 encoder,
                 decode_mode,
-            )?;
+            ) {
+                Ok(spec) => spec,
+                Err(RenderError::IncompatibleDecodeMode(_)) => continue,
+                Err(error) => return Err(error),
+            };
             let mut on_line = |line: &str| {
                 if let Some(value) = line
                     .strip_prefix("frame=")
@@ -703,6 +713,11 @@ fn export_preview_inner<R: ProcessRunner>(
                         let _ = fs::remove_file(&temp);
                         return Err(RenderError::Cancelled);
                     }
+                    // Windows rename cannot replace an existing file. Keep the last
+                    // good preview until the replacement has finished rendering.
+                    if path.exists() {
+                        fs::remove_file(path)?;
+                    }
                     fs::rename(&temp, path)?;
                     let _ = fs::remove_file(script);
                     return Ok((encoder, decode_mode, start.elapsed()));
@@ -720,7 +735,7 @@ fn export_preview_inner<R: ProcessRunner>(
     Err(RenderError::Process("all preview encoders failed".into()))
 }
 
-/// Cancels the previously returned token whenever a newer preview revision starts.
+/// Cancels the previous token when the same or a newer preview revision starts.
 #[derive(Default)]
 pub struct PreviewCoordinator {
     current: std::sync::Mutex<Option<(u64, CancellationToken)>>,
@@ -729,7 +744,7 @@ impl PreviewCoordinator {
     pub fn begin(&self, revision: u64) -> CancellationToken {
         let mut guard = self.current.lock().expect("preview mutex poisoned");
         if let Some((r, t)) = guard.as_ref()
-            && *r < revision
+            && *r <= revision
         {
             t.cancel()
         }
