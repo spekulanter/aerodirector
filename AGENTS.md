@@ -1,66 +1,91 @@
-# AGENTS.md — instructions for coding agents (Codex, Claude Code, others)
+# AGENTS.md — instructions for coding agents
+
+## Governing rule
+
+> **No infrastructure, hardening or documentation without a named user-visible need in the current
+> milestone.**
+
+Time to a useful product is the main constraint. Prefer mature libraries, simple deterministic code,
+small vertical slices and testing on real DJI Mini 3 footage.
 
 ## Read first
 
-1. `docs/PLAN.md` — the consolidated plan and the current phase.
-2. `docs/DECISIONS.md` and `docs/adr/` — decided architecture. Do not re-litigate
-   an accepted ADR inside a feature PR. Propose a new ADR instead.
-3. The topic doc for your area (see the map in `README.md`).
+1. [`docs/ROADMAP.md`](docs/ROADMAP.md) — milestones (A0 → B → D → A1 → C → R/E) and the active
+   slice.
+2. [`docs/PLAN.md`](docs/PLAN.md) — active architecture and hard boundaries.
+3. [`docs/A0_DAY1_CHECKS.md`](docs/A0_DAY1_CHECKS.md) — measured Mini 3 / MLT / encoder facts.
+4. [`docs/DJI_MEDIA.md`](docs/DJI_MEDIA.md) — DJI format reference.
+
+`docs/archive/` is history (the superseded Phase 0 plan and ADRs). Do not treat it as
+requirements, and do not restore SP-gate work.
 
 ## Hard rules
 
-These come from the product brief and the security model.
-
-- **Never modify, move, rename or delete user source media.** All writes go
-  through the guarded write path (see `docs/SECURITY.md`, source protection).
-- **All edits go through the command layer.** No UI-only or MCP-only edit
-  paths. MCP tools wrap commands; they never re-implement them.
-- **Arithmetic on time:**
+- **Never modify, move, rename or delete user source media.**
+- **`aero-api` is the only project-state mutator.** UI, One Tap, AI and MCP call it. They never
+  edit `aero-core` state directly or reimplement commands.
+- **Every logical edit is safe.** It is revision-checked, validated and undoable, and atomic
+  (`EditBatch`) when it is one action.
+- **Renderer files are generated output.** MLT XML and FFmpeg graphs are built from AeroDirector
+  state and never read back as the project.
+- **Time arithmetic:**
   - Use integer flicks for sequence time.
-  - Use native rational PTS for source time.
+  - Use exact rational source time.
   - Never use floating point.
-- **Launching processes:**
-  - Use argument arrays only, never shell strings.
-  - Never let an AI or user string become an FFmpeg filtergraph or command
-    fragment unvalidated.
-  - The app generates FFmpeg operations from the render plan.
-- **MCP tools must not expose:**
-  - shell execution,
-  - arbitrary filesystem paths,
-  - deletion of user files.
-- **Final render and other destructive or irreversible operations** require
-  in-app human confirmation, not client-side elicitation. The only exception
-  is an optional per-project trusted mode (brief section 45). It is off by
-  default and shown with a visible badge. It only skips the confirmation for
-  `render_final` writing into the project's `exports/` folder. It never skips
-  draft acceptance and never allows overwriting an existing file.
-- **AI edits are drafts.** Only a human can accept them, and accepting is
-  strict: main must be unchanged since the draft's base revision.
-- **No GPL, AGPL or non-commercial dependencies** in the default build profile.
-  Check the license before adding any crate, npm package, model or binary, and
-  record it.
-- **Never read, log or transmit Claude/Codex credentials, tokens, emails or org
-  IDs.** Detect CLI state only through the official status commands.
-- **No copyrighted DJI assets** (logos, LUTs, UI) in the repository.
-  Automated tests use synthetic fixtures; the private DJI corpus stays outside
-  the repo.
+- **Proxies keep the editorial mapping.** A proxy keeps the original's rational rate, frame count
+  and start time.
+- **Processes:**
+  - Launch processes with argument arrays only, never shell strings.
+  - The app generates renderer commands.
+  - An AI or user string never becomes a filtergraph, MLT property or command fragment.
+- **AI and MCP get no internals.** They never get raw FFmpeg/MLT arguments, shell execution,
+  arbitrary filesystem paths, or deletion of user files.
+- **Licences:**
+  - Check the licence before adding a crate, npm package or binary.
+  - No GPL/AGPL dependency may be linked into the app.
+  - A local GPL dev runtime (melt/ffmpeg subprocess) is allowed for development but must never be
+    bundled (see ROADMAP R).
+- **Privacy:**
+  - The repo is open source.
+  - Never commit owner footage, GPS, serials, owner paths, or hashes, sizes or mtimes of owner
+    files.
+  - Never read, log or transmit AI-provider credentials.
+  - No DJI logos, LUTs or other copyrighted DJI assets.
 
 ## Environment
 
-- **Platform:** the product is a Windows 11 x64 application. Windows-native
-  builds are authoritative.
-- **Repository location:** `C:\dev\aerodirector`, outside any sync folder
-  (ADR: repository location).
-- **WSL:** may be used for pure-logic Rust crates and docs. Platform, preview,
-  FFmpeg and packaging work must be built and tested on Windows.
-- **Path handling:** all Windows/WSL path conversion lives in `PathMapper`
-  (`aero-platform`). Do not convert paths anywhere else.
+- **Product:** Windows 11 x64. The repo is at `C:\dev\aerodirector` (WSL
+  `/mnt/c/dev/aerodirector`).
+- **WSL:** pure crates build and test there:
+  - `cargo test --workspace --exclude aerodirector`
+  - use an ext4 `CARGO_TARGET_DIR`, e.g. `~/.cache/aerodirector/target-<task>`
+- **Windows:** desktop, FFmpeg and MLT work run natively:
+  - `powershell.exe -File scripts/win.ps1 -Task test|dev|build`
+- **Footage:**
+  - The owner's Mini 3 footage is read-only and outside the repo.
+  - Automated tests use synthetic lavfi fixtures.
 
 ## Definition of done
 
-- Tests for the change pass: unit and property tests for model and time math;
-  integration tests with synthetic lavfi fixtures for media.
-- `cargo fmt`, `cargo clippy -D warnings`, the TypeScript typecheck and lint are
-  all clean.
-- Docs are updated when behavior or a decision changes.
-- One focused PR per task.
+- **Scope:** one focused PR per task, about 400 changed lines or fewer where practical, with an
+  explicit acceptance test.
+- **Checks:** the following are green.
+  - `cargo fmt --check`
+  - `cargo clippy -D warnings`
+  - `cargo test`
+  - TypeScript typecheck and lint, when the UI changed
+- **Tests:** keep them proportional. Unit/property tests cover time and model logic. A small smoke
+  render covers the renderer.
+- **Docs:** update ROADMAP/PLAN only when a boundary or milestone changes.
+
+## Review
+
+- **Ordinary work:** green tests plus at most one reviewer.
+- **Second strong review is required only for:**
+  - the engine boundary
+  - RenderGraph
+  - the `aero-api` contract
+  - the project file format
+  - frame/time mapping
+  - protection rules
+  - licensing/distribution

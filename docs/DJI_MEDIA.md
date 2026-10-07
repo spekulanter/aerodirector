@@ -1,8 +1,10 @@
 # AeroDirector — DJI Media
 
+> **Reference only.** The DJI format facts here are still useful. Its Phase 0 requirements (ledger, egress budgets, SQLite state domains, extractor registry) are superseded by [PLAN.md](PLAN.md).
+
 - **Status:** planning baseline, 2026-10-05. **No DJI clip has been probed yet.** Every per-model claim marked UNVERIFIED waits on the sample corpus (§8, owner **Q3**, spike **SP-08**).
-- **Sources:** [`research/dji-skycut-nle.md`](research/dji-skycut-nle.md) (R-DJI) §A; proposal §6.1–6.3 and §7; C01, C04, C06, C10, C11, C16 and D#4, D#13, D#18, D#19 in [`proposal/CLAUDE_RESPONSE.md`](proposal/CLAUDE_RESPONSE.md); brief §5, §11, §13, §35, §43.
-- **Related:** [PRODUCT_SPEC.md](PRODUCT_SPEC.md) · [AI_DIRECTOR.md §1](AI_DIRECTOR.md) (Footage Intelligence) · [UI_UX.md §4](UI_UX.md)
+- **Sources:** [`research/dji-skycut-nle.md`](archive/phase0/research/dji-skycut-nle.md) (R-DJI) §A; proposal §6.1–6.3 and §7; C01, C04, C06, C10, C11, C16 and D#4, D#13, D#18, D#19 in [`proposal/CLAUDE_RESPONSE.md`](archive/phase0/proposal/CLAUDE_RESPONSE.md); brief §5, §11, §13, §35, §43.
+- **Related:** [PRODUCT_SPEC.md](archive/phase0/PRODUCT_SPEC.md) · [AI_DIRECTOR.md §1](archive/phase0/AI_DIRECTOR.md) (Footage Intelligence) · [UI_UX.md §4](archive/phase0/UI_UX.md)
 
 > Optimize for DJI, but never restrict to it (brief §5). Non-DJI MP4/MOV goes through the same path with fewer claims.
 
@@ -26,7 +28,7 @@ The full per-model table, with links to spec pages, is in R-DJI §A.1 (VERIFIED 
 
 ## 2. Extractor plugin architecture
 
-- **Crates.** The work is split along the architecture's dependency rules ([ARCHITECTURE.md](ARCHITECTURE.md)):
+- **Crates.** The work is split along the architecture's dependency rules ([ARCHITECTURE.md](archive/phase0/ARCHITECTURE.md)):
   - **`aero-dji`** holds the pure parts: the `MetadataExtractor` trait, `Claim` types, the resolver, and the pure parsers (filename, udta atoms, SRT, djmd, LRF sibling matching). No FFmpeg, no Win32, no I/O beyond the bounded reader it is handed. Fuzzed; compiles and tests on Linux (WSL lane).
   - **`aero-media`** holds the adapters that need FFmpeg or a probe: the `ffprobe` extractor (libav probe), LRF validation against the original's probe, and the parser for the optional `exiftool` output. It implements the `aero-dji` trait.
   - **`aero-platform`** launches every process: the frame worker and, when enabled, `exiftool`. It uses argument arrays, Job Objects and Low IL. No extractor starts a process itself.
@@ -72,7 +74,7 @@ struct Claim { field: Field, value: Value,
 - Fuzz targets: SRT tokenizer, djmd decoder, `.cube` parser.
 - Reads are bounded by `ReadBudget`.
 - Malformed input yields **fewer claims, never a panic**.
-- SRT text, filenames and atom strings are untrusted. They reach agents only as typed data fields ([MCP_DESIGN.md §4](MCP_DESIGN.md)).
+- SRT text, filenames and atom strings are untrusted. They reach agents only as typed data fields ([MCP_DESIGN.md §4](archive/phase0/MCP_DESIGN.md)).
 
 ## 3. Telemetry normalization
 
@@ -105,7 +107,7 @@ The two names are deliberate: **recorded** telemetry is what the drone wrote, an
   - *Implemented in `aero-dji::telemetry` (slice 2):* speed (m/s), heading (° clockwise from true north, direction of travel, not yaw) and cumulative distance (m) from **consecutive** fixes with exact rational times and integer arithmetic only (formula and units in the module docs). Every such value carries `Derivation::Derived`, never `Certain`. No smoothing is applied yet (at 1 Hz consecutive fixes already are the 1 s window); distance-from-home is not derived yet. Recorded `H.S`/`V.S` stay separate fields. Fixes more than 5 s apart are a gap (nothing derived across it), steps faster than 100 m/s are rejected as GPS glitches, and steps under 0.5 m have speed and distance but no heading.
 - Derived channels live only in `DerivedTelemetry`, so the UI and agents can never present them as recorded. Every value shown or returned says *recorded* or *derived*.
 
-**Storage** (state domains as in [PROJECT_FORMAT.md](PROJECT_FORMAT.md)):
+**Storage** (state domains as in [PROJECT_FORMAT.md](archive/phase0/PROJECT_FORMAT.md)):
 
 - **Registry domain:** the L0 **presence + summary** (duration covered, max altitude, distance, GPS bbox) written at import, and the full `RecordedTelemetry` as a zstd columnar blob (f64/f32, with a version header), keyed by `(source_generation, extractor@version)`. Like the other DJI claims, it is project-global and audited, and never part of the undoable edit history.
 - **Derived domain:** `DerivedTelemetry`, keyed by `(recorded key, deriver@version)`. It can be deleted and recomputed at any time.
@@ -114,7 +116,7 @@ The two names are deliberate: **recorded** telemetry is what the drone wrote, an
 **Exposure:**
 
 - The telemetry UI (graphs under the viewer) and `media_get_telemetry` arrive in Phase 2. Burned-in overlays and the flight map arrive in Phase 6.
-- Toward agents, telemetry is metadata egress: location is minimized by default (2 decimals, no home point or serial numbers) and every result is recorded in the ledger ([MCP_DESIGN.md §7](MCP_DESIGN.md)).
+- Toward agents, telemetry is metadata egress: location is minimized by default (2 decimals, no home point or serial numbers) and every result is recorded in the ledger ([MCP_DESIGN.md §7](archive/phase0/MCP_DESIGN.md)).
 - **Optional:** absence of telemetry never blocks anything (brief §35).
 
 ## 4. Color-profile detection cascade
