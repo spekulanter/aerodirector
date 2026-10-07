@@ -48,6 +48,8 @@ dependencies = [
 name = "aero-media"
 version = "0.1.0"
 dependencies = [
+ "aero-core",
+ "aero-dji",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
