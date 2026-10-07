@@ -1,24 +1,28 @@
-export type MediaId = number;
-export type ClipId = number;
-export type TrackId = number;
-export type Rev = number;
+export type MediaId = string;
+export type ClipId = string;
+export type TrackId = string;
+export type ProjectId = string;
+export type Rev = string;
 
 export interface ExactTime {
-  num: number;
-  den: number;
+  num: string;
+  den: string;
 }
 
 export type SeqTime = number; // integer flicks as number
 
-export interface SrcTime {
-  ticks: number;
-  time_base: ExactTime;
-}
-
+// TODO(A0.4): replace with generated bindings
 export interface ExactTimeRational {
   num: number;
   den: number;
 }
+
+export interface SrcTime {
+  ticks: string;
+  time_base: ExactTimeRational;
+}
+
+export type FrameRate = string; // e.g. "30000/1001", "30/1"
 
 export interface Resolution {
   width: number;

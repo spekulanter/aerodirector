@@ -4,12 +4,12 @@ let revision = 0;
 let clips: TimelineClip[] = [];
 
 export const mockMedia: MediaDescriptor[] = Array.from({ length: 6 }).map((_, i) => ({
-  id: i + 1,
+  id: String(i + 1),
   original_path: `DJI_${String(i + 1).padStart(4, '0')}.MP4`,
   frame_rate: { num: 30000, den: 1001 },
   time_base: { num: 1, den: 30000 },
   frame_count: 1800,
-  duration: { ticks: 1800000, time_base: { num: 1, den: 30000 } },
+  duration: { ticks: "1800000", time_base: { num: 1, den: 30000 } },
   resolution: { width: 3840, height: 2160 },
   has_audio: false,
 }));
@@ -35,7 +35,7 @@ export async function applyEdit(_expectedRevision: Rev, request: EditRequest): P
     clips.push({
       clip_id: request.clip_id,
       media_id: request.media_id,
-      sequence_start: 0,
+      sequence_start: 0, // will be recomputed below
       duration: 1000000000,
       source_in: request.source_in,
       source_out: request.source_out,
@@ -43,24 +43,35 @@ export async function applyEdit(_expectedRevision: Rev, request: EditRequest): P
   } else if (request.type === 'delete') {
     clips = clips.filter(c => c.clip_id !== request.clip_id);
   } else if (request.type === 'split') {
-    const clip = clips.find(c => c.clip_id === request.clip_id);
-    if (clip) {
+    const clipIndex = clips.findIndex(c => c.clip_id === request.clip_id);
+    if (clipIndex !== -1) {
+        const clip = clips[clipIndex];
         const newClip = { ...clip, clip_id: request.right_clip_id };
-        clips.push(newClip);
+        clips.splice(clipIndex + 1, 0, newClip);
     }
+  } else if (request.type === 'ripple_delete') {
+    // Basic mock implementation of ripple delete
+    clips = clips.filter(c => !(c.sequence_start >= request.range.start && c.sequence_start < request.range.end));
   }
 
-  return { revision, can_undo: true, can_redo: false };
+  // Recompute sequence_start to keep contiguous
+  let currentStart = 0;
+  for (const clip of clips) {
+    clip.sequence_start = currentStart;
+    currentStart += clip.duration;
+  }
+
+  return { revision: String(revision), can_undo: true, can_redo: false };
 }
 
 export async function undo(): Promise<RevisionState> {
   revision++;
-  return { revision, can_undo: false, can_redo: true };
+  return { revision: String(revision), can_undo: false, can_redo: true };
 }
 
 export async function redo(): Promise<RevisionState> {
   revision++;
-  return { revision, can_undo: true, can_redo: false };
+  return { revision: String(revision), can_undo: true, can_redo: false };
 }
 
 export async function renderPreview(): Promise<string> {
