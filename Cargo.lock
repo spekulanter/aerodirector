@@ -54,6 +54,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "aero-render"
+version = "0.1.0"
+dependencies = [
+ "aero-api",
+ "aero-core",
+ "aero-media",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "aerodirector"
 version = "0.1.0"
 dependencies = [

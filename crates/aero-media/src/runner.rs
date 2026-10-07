@@ -123,11 +123,29 @@ pub enum RunError {
         #[source]
         source: std::io::Error,
     },
+    #[error("process cancelled")]
+    Cancelled,
 }
 
 /// Launches processes. Implemented by [`SystemRunner`] and by fakes in tests.
 pub trait ProcessRunner {
     fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, RunError>;
+
+    fn run_controlled(
+        &self,
+        spec: &ProcessSpec,
+        cancelled: &dyn Fn() -> bool,
+        on_stdout_line: &mut dyn FnMut(&str),
+    ) -> Result<ProcessOutput, RunError> {
+        if cancelled() {
+            return Err(RunError::Cancelled);
+        }
+        let output = self.run(spec)?;
+        for line in output.stdout.text().lines() {
+            on_stdout_line(line);
+        }
+        Ok(output)
+    }
 }
 
 /// Runs real processes with `std::process::Command` (no shell).
@@ -164,6 +182,94 @@ impl ProcessRunner for SystemRunner {
             stdout: join_reader(stdout),
             stderr: join_reader(stderr),
             elapsed,
+        })
+    }
+
+    fn run_controlled(
+        &self,
+        spec: &ProcessSpec,
+        cancelled: &dyn Fn() -> bool,
+        on_stdout_line: &mut dyn FnMut(&str),
+    ) -> Result<ProcessOutput, RunError> {
+        use std::io::{BufRead, BufReader};
+        use std::sync::mpsc;
+        let program = spec.program.display().to_string();
+        let start = Instant::now();
+        let mut child = Command::new(&spec.program)
+            .args(&spec.args)
+            .envs(spec.env.iter().map(|(k, v)| (k, v)))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|source| RunError::Spawn {
+                program: program.clone(),
+                source,
+            })?;
+        let stdout = child.stdout.take().expect("piped stdout");
+        let stderr = spawn_reader(child.stderr.take(), spec.capture_limit);
+        let (tx, rx) = mpsc::channel();
+        let limit = spec.capture_limit;
+        let reader = thread::spawn(move || {
+            let mut capture = Captured::default();
+            let mut r = BufReader::new(stdout);
+            let mut line = Vec::new();
+            loop {
+                line.clear();
+                match r.read_until(b'\n', &mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        let room = limit.saturating_sub(capture.bytes.len());
+                        let keep = line.len().min(room);
+                        capture.bytes.extend_from_slice(&line[..keep]);
+                        if keep < line.len() {
+                            capture.truncated = true;
+                        }
+                        if tx.send(line.clone()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            capture
+        });
+        let deadline = Instant::now() + spec.timeout;
+        let termination = loop {
+            while let Ok(bytes) = rx.try_recv() {
+                on_stdout_line(String::from_utf8_lossy(&bytes).trim_end());
+            }
+            if cancelled() {
+                let _ = child.kill();
+                child.wait().map_err(|source| RunError::Wait {
+                    program: program.clone(),
+                    source,
+                })?;
+                break Termination::Signaled;
+            }
+            if let Some(s) = child.try_wait().map_err(|source| RunError::Wait {
+                program: program.clone(),
+                source,
+            })? {
+                break s.code().map_or(Termination::Signaled, Termination::Exited);
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                child.wait().map_err(|source| RunError::Wait {
+                    program: program.clone(),
+                    source,
+                })?;
+                break Termination::TimedOut;
+            }
+            thread::sleep(POLL_INTERVAL);
+        };
+        while let Ok(bytes) = rx.try_recv() {
+            on_stdout_line(String::from_utf8_lossy(&bytes).trim_end());
+        }
+        Ok(ProcessOutput {
+            termination,
+            stdout: reader.join().unwrap_or_default(),
+            stderr: join_reader(stderr),
+            elapsed: start.elapsed(),
         })
     }
 }
