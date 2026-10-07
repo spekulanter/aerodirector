@@ -1,80 +1,103 @@
-# AeroDirector roadmap and gates
+# AeroDirector roadmap
 
-[Merged spikes and phase ordering](proposal/CLAUDE_RESPONSE.md#3-merged-phase-0-spike-list) are the baseline; [Polly's rulings](proposal/POLLY_SYNTHESIS.md) settle renderer selection, strict acceptance, time, repository location and the subscription and licensing stance. The docs-review rulings are recorded in [DECISIONS](DECISIONS.md#docs-review-rulings-applied). These are planned gates, not reported passes. As of the 2026-10-06 snapshot
-([PLAN §7](PLAN.md#7-phase-0-progress-and-next-step)) partial slices toward
-SP-01, SP-02, SP-08 and SP-09 are merged or awaiting the owner's merge; no
-gate row below is reported as passed.
-[PRODUCT_SPEC §6](PRODUCT_SPEC.md#6-mvp-acceptance-tests-brief-60-made-measurable) is the single canonical MVP acceptance table; this roadmap assigns its criteria to delivery milestones and spikes.
+**Goal:** build the smallest DJI-first video editor that is useful for personal work, and build it
+quickly. Then add One Tap, AI/MCP and Studio improvements one step at a time.
 
-## Phase 0 — prove the boundaries
+Order: **A0 → B → D → A1 → C → R / E.**
 
-Development has moved to **C:\dev\aerodirector** outside Nextcloud (Ruling 4
-done). All performance runs use release builds; API errors use debug layers. Record toolchain, artifact and driver hashes, plus host and corpus identities. Use ≥200 warm operations for percentiles, ten-minute sustained runs and thirty-minute churn. Lock gates before measuring. Missing hardware or corpus means **unverified**. A failure closes only with an **implemented passing substitute** or an **owner-approved scope change**; do not relax gates after results. Timeboxes below are engineer-day estimates, not elapsed benchmarks.
+The old Phase 0 plan (SP-01…SP-11, CK-1, V0/V1/V2, evidence gates) is **superseded**. It is
+archived in [`archive/phase0/`](archive/phase0/) for history only and does not set requirements.
 
-| ID and timebox | Experiment and measurable pass | Failure consequence |
+Governing rule: **no infrastructure, hardening or documentation without a named user-visible need
+in the current milestone.**
+
+## A0 — Personal Alpha (active)
+
+Target: about 2 calendar weeks after the Day-1 checks pass. This is not a public release.
+
+Slices run mostly one after another. Each slice is one focused PR, about 400 changed lines or
+fewer where practical.
+
+| # | Slice | Main worker |
 |---|---|---|
-| **SP-01 — 4 d** | Native Windows build via typed `win.ps1` from WSL; packaged Tauri shell loads coherent FFmpeg DLLs at startup. Per-user NSIS installation, launch, upgrade and uninstall on a clean Win11 VM, without developer PATH, including a non-ASCII install path; missing or old WebView2 and the offline installer work. Record the informational WebView2 codec and WebGPU matrix. | Repair toolchain or packaging; blocks all dependent work. |
-| **SP-02 — 8 d** | Coherent LGPL artifact without gpl or nonfree build flags; per-file license, source and hash records and startup ABI check. Barcode frame N in H.264 and HEVC Main10 decodes exactly through software and d3d11va. Test NVENC and QSV at 1080p and 4K; AMF accurately fails on the reference laptop. GPU-less `h264_mf -hw_encoding 0` exports 1080p30 and 2160p30 with correct frames, PTS, tags and AAC; aggregate SSIM ≥0.97 at preset bitrates locked beforehand, no gross banding on reviewed crops, speed recorded. HEVC and Main10 unavailability UX is correct. Measure OpenH264 and DNxHR and audit DNxHR licensing. Also build the optional `gpl` profile (x264, x265; [ADR 0043](adr/0043-open-source-license.md)) and record x265 software HEVC Main10 export speed and quality. | No artifact → own CI build; quality miss → owner selects evaluated OpenH264, Q1-gated GPL or scope. Software baseline cannot be waived. |
-| **SP-03 — 12 d** | wgpu versus D3D11 control on the **identical** fixed workload: two sources, LUT, transform, crossfade, minimal title and audio, including distant times of the same source. Add the minimal title to the D3D11 control before measuring. Composition p95 ≤8 ms at 1080p60 with two proxies, missed frames ≤0.5% over ten minutes, edit→visible p95 ≤100 ms; process-tree RAM ≤1.5 GiB, VRAM ≤2 GiB, growth <100 MiB in the last twenty minutes of churn. 4K30 HEVC Main10 export ≥15 fps; record ratio to bare decode, conversion and encode; ≤3 staging frames; cancellation and UI response ≤2 s. G9 on originals at 1080p over ≥100 frames: mean ≤1/255, p99 ≤3/255, exact boundaries plus independent oracle. Correct WARP render for thirty seconds at 1080p30 with declared measured speed. Trace optional interop; no v1 zero-copy gate. | Reject any failing renderer. If both are eligible, choose wgpu when export throughput and preview p95 are both within 15% of D3D11; otherwise choose the eligible renderer with **higher export throughput**, including when preview p95 favors the other backend. Preview p95 already has an absolute gate. If both fail, implement a passing CPU-assisted substitute or obtain an owner scope change. |
-| **SP-04 — 6 d** | Child HWND in real Tauri menus and modals: 100 operations at each 100%, 125%, 150% and 200% scale, mixed DPI and 80%, 100% and 125% web zoom, rapid resize. Settled error ≤1 physical px, updates p95 ≤one UI frame, no persistent overdraw or black frame. Space, J, K and L reach the DOM after a video click 100/100; modal freeze and restore without focus loss or stale frame. File and export dialogs, menus, Alt-Tab, minimize and restore, fullscreen, suspend and resume, and device recreation pass. | Separate owned monitor with owner UX approval; transparent layering is only separately timeboxed. |
-| **SP-05 — 8 d** | 1080p60 proxy for ten minutes, missed frames ≤0.5%, no stall >100 ms; 200 random seeks all exact, warm p95 ≤100 ms. 4K60 HEVC Main10 original through frame worker and shared memory meets G4 or deterministically switches to proxy ≤5 s; paused original p95 ≤300 ms. Two instances of the same source at distant times and thirty-minute churn without obsolete-generation presentation; enforce the SP-03 memory budget, including DPB. Worker crash recovers ≤1 s with toast. One background proxy job preserves preview gates. | Reduce live set or use cached sections; originals may become paused-only only as approved scope with a passing proxy substitute. |
-| **SP-06 — 8 d** | Three tracks at 44.1, 48 and 96 kHz, in mono, stereo and 5.1, at 25, 29.97 and 59.94 fps; externally captured A/V offset ±20 ms over ten minutes, seek resync ≤200 ms, zero steady underruns, instrumented callback never blocks. Absolute exact pre-encode counts; seek versus continuous output is sample-exact after preroll, or implement continuous export and disclose approximate preview. Repeat offline pre-encode output bit-identically; AAC round-trip click ±1 sample before resampling; duration within one frame; isolated −14 LUFS ±0.5 and ≤−1 dBTP. Hot-unplug leaves video continuous with audio gap ≤500 ms; no-device playback; Bluetooth ±40 ms. | Replace adapter or resampler policy; never hide drift by dropping audio or changing duration. |
-| **SP-07 — 7 d** | C-1…C-7, HLG and tetrahedral LUT versus independent f64 oracle: mean ≤1/255, p99 ≤3/255, monotonic ramps, no premature 8-bit Main10; real model LUT versus external reference. H.264, HEVC Main10 and DNxHR proxies at 30, 60 and 120+ fps: CPU cost, size per hour, banding, 200 seeks with 100% identity and p95 ≤100 ms. Accept equivalent rational maps across different timebases and classify LRF correctly. Record 4K HEVC → 720p throughput per stream; **NVENC ≥8× realtime is a target, not a gate**. Two files with identical sampled windows but different full content cannot reuse identity or cache. Measure full BLAKE3 with and without warm page cache. | Correct color or mapping, or choose an explicitly approximate measured proxy; matching copies of one shader are no oracle. Missing the recorded 8× target alone does not block acceptance. |
-| **SP-08 — 5 d + corpus** | **Must-support model: DJI Mini 3** (Q3 answered). The owner's private Mini 3 clips are supplied and stay outside the repo (slice 1 merged; corpus-wide gates not yet run). Detect model 100%, color 100% where SRT or populated djmd supports it, report remaining heuristic accuracy; all SRT families parse without panic and fuzz for ten minutes each; decode djmd GPS and altitude for every must-support model. | Must-support gap blocks V1; unsupported matrix rows are allowed only outside the required model list. |
-| **SP-09 — 7 d** | 500-item store, derived churn, two draft clients and a patch subscriber. Edit, undo, redo and new-edit identity; strict acceptance; accept→undo hash; three concurrent conflict scenarios reject stale acceptance with zero silent overwrite. Receipts survive commit, disconnect and restart without duplicate edits or jobs. 1000 injected kills at commit, publication and outbox, plus VM power cut under FULL: no lost acknowledged edits or required jobs. One writer, disk-full without false success, patch loss resync. Commit p95 ≤20 ms and p99 ≤100 ms on local SSD; checkpoint tails recorded. **Stretch only:** footprint completeness ≥10^5 cases and three conflicts produce correct exclusions for rebase. | Fix transactions, locking or durability; never silently switch FULL→NORMAL. Footprint failure cuts rebase; strict acceptance with regeneration remains MVP. |
-| **SP-10 — 8 d** | Other user, unpaired same-user client, forged actor, two grants and projects, cancelled task, squatter, revoked grant and focus races: zero unauthorized accepted operations or retargeting. Confirm WSL shim logon SID. Worker source write denied; test Low-IL D3D11, D3D12, NVENC and QSV or prove the disclosed I-2 fallback. Hardlink, junction, ADS, device, 8.3 alias and source-in-project tests: zero source byte or metadata changes and no unowned output overwrite or deletion. Forbidden manifest rejected; seeded secrets, GPS and paths absent in logs and diagnostics. Metadata and pixel reads independently gated and ledgered under Ask, Always or Never; Ask consent persists once per task across reconnect. Default per-task grant ceilings: 240 calls, 64 images, 6 previews, 800 mutations, 30 minutes; agents cannot raise them. Task-type exclusions return `TOOL_NOT_IN_TASK_TYPE`; repeated previews with remaining error lint return `LINT_UNRESOLVED` unless acknowledged and logged. Verify trusted mode is human-enabled, off by default and badged; only new `render_final` outputs within project `exports/` skip confirmation, never overwrites or draft acceptance. AppContainer frame worker is stretch. | Blocks V1 MCP and export publication until repaired; medium-IL fallback cannot claim Low-IL no-write equivalence. |
-| **SP-11 — 6 d** | Claude Code and Codex in Windows and WSL through packaged shim, MCP 2025-11-25 and 2026-07-28: pair, bind, `task_start`, inspect, create, edit and submit draft, then human acceptance and undo. Verify `task_start` retry returns the same task and `task_get` resumes its state and budgets; preset IDs come from `render_list_presets`. Invalid or revoked grants denied, `job_wait` ≤45 s, clean stdout, usable frames or declared resource and text fallback, reconnect budgets and task consent, offline `APP_NOT_RUNNING` catalog. Ten tasks per combination compare batch against batch plus sugar, recording success, calls and latency; adopt sugar only with ≥10 percentage-point gain. | Repair clients; HTTP mirrored alternative only if needed and proven; image fallback remains read-gated. Mode B annex is deferred until policy authorization. |
-| **CK-1 — 2 d** | **After V0:** record actual effort per spike and slice, remaining failures and revised dependency and effort estimate; short real edit on reference laptop and lower-tier host. | If fixed workload implies building an unbounded editor engine, compare GStreamer/GES or a cached-section substitute on identical tests. |
+| A0.0 | Day-1 go/no-go: Mini 3 ffprobe facts, a local MLT dev runtime renders, 4K30 H.264 encode works ([A0_DAY1_CHECKS](A0_DAY1_CHECKS.md)) | GPT |
+| A0.1 | `aero-api`: one project session over `aero-core` with revision-checked, validated, undoable edits; a media registry; save/open of a versioned project file (temp file + rename) | GPT |
+| A0.2 | Import and media prep: ffprobe with rational rates, `aero-dji` summary, SRT pairing by filename, thumbnails, ~960×540 proxies that map frame-for-frame to originals, simple background jobs | GPT |
+| A0.3 | RenderGraph and renderer adapter: `aero-core` → RenderGraph → MLT XML (or FFmpeg fallback). Low-res timeline preview from proxies; 1080p and 4K30 H.264 export from originals | GPT |
+| A0.4 | Tauri commands and typed bindings over `aero-api` | GPT |
+| A0.5 | UI: import/home, media bin, source monitor (in/out, append), one-lane timeline with keyboard editing (split, trim, move, delete/ripple, undo, redo), preview with render state, export dialog | Antigravity |
+| A0.6 | Exit test on real footage, fixing what it finds | GPT, with the owner |
 
-Progress snapshot (2026-10-06, detail in [PLAN §7](PLAN.md#7-phase-0-progress-and-next-step)): SP-01, SP-02, SP-08 and SP-09 each have merged *partial slices*; independently reviewed slices (SP-09 receipt policy, SP-02 capability matrix, synthetic fixture generator) and the approved SP-09 durability *design proposal* await the owner's merge, while the SP-02 provenance audit still awaits correction and review. None of these closes a spike row: SP-01 native clean-VM/WebView2 exits, SP-02 coherent-artifact, decode/encode and encoder gates, SP-08 corpus-wide accuracy, and SP-09 store, actor and durability exits remain unverified. Next sequence: owner merges of the approved backlog, then SP-08 slice 2; SP-02 native/artifact work precedes any SP-02 pass, and SP-09 durability code waits on resolution of the reviewed design's open choices plus a dependency/license audit.
+Preview uses one simple tier: a rendered 360p/540p timeline preview, regenerated after edits or a
+short idle, with a visible rendering state. Live native preview is reconsidered only if regeneration
+regularly takes more than about 5 s, or the owner finds the workflow unusable.
 
-Dependency order: SP-01 → SP-02 → SP-03, SP-04, SP-06 and SP-07. SP-09's pure model can start day one. SP-03 backend selection precedes SP-05; SP-10 can overlap SP-05; the grant and pipe prototype in SP-10 precedes SP-11. SP-08 has started (the Mini 3 clips now exist). This is allowed implementation parallelism, not a request to spawn more documentation workers.
+**Exit test (real DJI Mini 3 footage).** A0 is done when all of these pass:
 
-Phase 0 exit: SP-01…SP-07, SP-09 and SP-10 pass or close with the strict failure rule; SP-08 passes must-support models. SP-11 read-only and security coverage gates V1; complete edit coverage gates V2. Full SP-11 need not precede V0. CK-1 is after V0 despite being listed with Phase 0 experiments. Write evidence and decision updates into ADRs.
+1. Import a real 4K30 flight.
+2. Make a 1–2 minute manual edit.
+3. Close the app.
+4. Reopen the project and keep editing.
+5. Export 1080p.
+6. Export 4K30.
+7. Import at least one 2.7K60 clip and one 1080p60 clip.
+8. Check that every clip plays at the correct speed and that source mapping is correct.
 
-## Phase 1 — vertical slices
+## B — One Tap + Quick Adjust
 
-**V0 — One clip end to end, packaged.** Create, open, lock and reopen a project; import a real DJI clip with L0 metadata, color and identity, then play its timeline proxy with audio. Trim, split and move with undo and redo on magnetic video track V1. Export originals through the H.264 baseline and a validated hardware route. Include Low-IL workers, OutputCapability, receipts, outbox and Command harness. Exit: clean VM install, barcode-exact trim and split export, A/V ±20 ms, durability and source-protection suites, identical reopen snapshot. Run CK-1 before scaling UI and features.
+Starts as soon as the A0 media and edit pipeline is stable. It can begin as a second lane once
+proxies/sampling exist.
 
-**V1 — Real manual edit + read-only MCP.** Two video tracks, a title track and three audio tracks; magnetic V1, snapping, markers, copy and paste, and zoom. Include **W2 manual footage review: large viewer, J, K and L transport, 1–5 ratings, pick or reject, in and out points, and markers**, with ratings and selections applied through editable Commands. MVP effect nodes (`aero.transform@1`, `aero.crop@1`, `aero.opacity@1`, `aero.blur@1`, `aero.sharpen@1`, `aero.vignette@1`); media-browser sorting (name, capture date, duration, rating) and the brief §43 filters. Constant speed and conform; cuts, crossfades and dips; basic color, technical and creative LUTs; minimal titles; music and normalization. Presets with explicit unsupported-codec choice; proxies, LRF, filmstrips and waveforms; cancellation, capabilities, cache and relink. Ship MCP shim, grants, project binding and read-only tools with egress gates, plus V1 `task_start`, `task_get`, `render_list_presets` (`prs_` IDs) and `job_status`, `job_wait`, `job_cancel`. Image tools return inline within five seconds or a `job_id`; `task_start` uses per-grant bootstrap receipts and task-budgeted tools require `task_id`. Exit: canonical criteria 1–14, with criterion 7's drag placement here and agent placement in V2. W2 belongs to V1; AI review labels remain Phase 2.
+- **Analysis:** DJI SRT telemetry, FFmpeg-sampled frames, exposure, sharpness, motion, and
+  candidate windows of 3–8 s. No research-grade computer vision.
+- **Planner:** profile `Cinematic`, template `Highlight`, lengths of 30, 60, 90 s or custom. Its
+  output is a normal editable timeline, never a black-box video.
+- **Model additions, only as One Tap needs them:** dissolve, music track, gain/fades, one creative
+  look, origin/generation tags.
+- **Protection rules:** protected/manual clips, pinned timeline ranges, never-use and prefer source
+  intervals, and AI-editable regions. Manual edits are protected by default, and a split keeps
+  protection. A request like "keep the first 20 s exactly and extend to 90 s" must be representable.
+- **Quick Adjust:** duration, pacing, amount of transitions, music, replace a clip, regenerate the
+  unprotected parts.
 
-**V2 — AI-safe edit and MVP exit.** Draft Commands requiring an existing `task_id`, strict acceptance, human A/B and diff review, preview-render loop with budgets, a user-openable `preview_id` and no MCP-readable MP4, final export confirmation and the narrow per-project trusted-mode exception, assisted interactive launch, and both CLIs in Windows and WSL. Stale draft offers Regenerate or Review only. Conservative rebase is optional stretch, first cut on slip. Exit: **all 18 canonical criteria** on the reference laptop, clean Win11 VM and Intel-only or AMD host; full SP-11 passes.
+## D — MCP (external AI control)
 
-The mapping below tracks delivery and evidence for [PRODUCT_SPEC §6](PRODUCT_SPEC.md#6-mvp-acceptance-tests-brief-60-made-measurable); it does not restate or replace acceptance thresholds. NVENC 8× proxy generation remains a recorded target rather than a pass or fail criterion.
+Uses the official MCP SDK, runs local only, and goes through the same `aero-api`.
 
-| Canonical criterion | Milestone | Spike mapping |
-|---|---|---|
-| 1 — Desktop launch | V0 packaging; V1 launch UX | SP-01 |
-| 2 — Project creation | V0 store; V1 filesystem UX | SP-09 |
-| 3 — DJI import | V0 single clip; V1 corpus | SP-02, SP-08, SP-10 |
-| 4 — Metadata | V0 L0; V1 must-support models | SP-08 |
-| 5 — Proxies | V0 single clip; V1 quality tiers | SP-02, SP-05, SP-07 |
-| 6 — Preview | V0 playback; V1 full workload | SP-03, SP-04, SP-05, SP-06 |
-| 7 — Placement | V1 drag; V2 agent Commands | SP-07, SP-09, SP-11 |
-| 8 — Timeline edits | V0 trim and split; V1 ripple and reorder | SP-09 |
-| 9 — Music | V1 | SP-06 |
-| 10 — Transitions | V1 | SP-03, SP-06, SP-09 |
-| 11 — Color and LUTs | V1 | SP-03, SP-07 |
-| 12 — Validated export | V0 H.264 baseline; V1 presets | SP-02, SP-03, SP-10 |
-| 13 — Save and reopen | V0 durability; V1 full-project coverage | SP-09 |
-| 14 — Read-only MCP | V1 | SP-10, SP-11 read-only coverage |
-| 15 — Claude Code | V2 | SP-11 full edit coverage |
-| 16 — Codex | V2 | SP-11 full edit coverage |
-| 17 — Subscription CLI workflow | V2 | SP-10, SP-11 |
-| 18 — Reversible AI edits and human control | V2 | SP-09, SP-10, SP-11 |
+- **Tools:** inspect project, media and timeline; thumbnails; split, trim, move and replace;
+  protect/pin; undo/redo; run One Tap; regenerate; export.
+- **Clients first:** Claude Code, Codex, Omnigent, OpenCode.
+- **Not in D:** hosted or tunnelled MCP.
 
-## Later phases
+## A1 — Solid Studio foundation
 
-| Phase | Scope and prerequisite |
-|---|---|
-| 2 — Drone intelligence | L1–L4 analysis, search and reviewed AI labels; telemetry UI; speed-ramp **engine and UI**, OTIO export, selective revert, ID-only `media_list_import_roots`, `media_request_import` and `media_import{selection_id}` through an in-app human picker, plus measured sugar if not already adopted. No import tool accepts or returns paths; unready selections return `SELECTION_PENDING`. Reverse, freeze frame and audio ducking also ship here; the v1 validator rejects reverse and freeze-frame Commands. Migrate FFmpeg path jobs to handle-based workers after parity. |
-| 3 — AI Director | In-app API-key chat and task UX, failover and diagnose-with-AI, signed updater disabled by default. Mode B provider sessions and WSL supervisor only after written vendor clearance or a qualifying official SIWC path. |
-| 4 — Auto Edit | Multi-variant plans, coverage, beat and story constraints, local selection and human review; depends on Phase 2 labels and budgets. |
-| 5 — Advanced effects | Rich graphs, masks, effects and transitions, plus constrained custom shaders; measured sandbox and resource budgets required. |
-| 6 — Advanced drone | More telemetry and models, HDR and wide gamut, optical flow and separately proven zero-copy G7 routes. |
+- **Editing:** drag trim and drag move, snapping, zoom, constant speed of about 0.5×–2×.
+- **Project care:** simple relink of missing media, rolling backups, better export controls.
+- **Mini 3 validation:** 4K at 24/25/30, 2.7K up to 60, 1080p up to 60, mixed frame rates in one
+  project, and 4K30 export from mixed sources.
+- **Live preview:** only if the simple preview has become a measured usability problem.
 
-## Owner actions and policy letters
+## C — In-app AI Director
 
-All three owner questions were answered on 2026-10-05 ([DECISIONS](DECISIONS.md#owner-answers-2026-10-05)): **Q1** open source, Apache-2.0 code with a default `lgpl` build and an optional `gpl` profile ([ADR 0043](adr/0043-open-source-license.md)); **Q2** Mode A is the MVP subscription story; **Q3** the DJI Mini 3 is the must-support model, with private clips supplied by the owner. The repository has moved to `C:\dev\aerodirector`.
+- Uses an OpenAI-compatible endpoint, OpenRouter or a local model, with an API key the user
+  supplies.
+- Reuses the MCP tool concepts.
+- Each logical request becomes one undoable edit batch that respects protection rules.
 
-Owner requests written Anthropic and OpenAI confirmation for the exact third-party non-coding desktop workload, subscription CLI orchestration, redistribution, commercial scope and support terms before any Mode B work. Separately confirm official Sign in with ChatGPT eligibility and consent if selected under Q1. Vendor responses are policy prerequisites, not an engineering spike; neither CLI help nor login success is a policy letter. Public release also needs artifact and license notices, a signing identity and provider, and a redistribution audit; these are execution actions, not extra open product questions.
+## R — Release (before sharing externally)
+
+- Build and verify the redistributable MLT/FFmpeg runtime.
+- Audit licences and enforce a dependency/module allowlist.
+- Verify the permitted 4K encoder route.
+- Build the NSIS installer, with notices and source obligations.
+- Make sure the local dev runtime is never shipped.
+
+## E — Later (must not delay A0/B/D)
+
+Telemetry overlays, maps/flight path, beat detection, 9:16 social, more profiles/templates/looks,
+titles, a second AI provider, 4K60, HEVC, 10-bit, D-Log/D-Log M, HDR, VLM tagging, OTIO,
+transcription, multicam, stabilisation, advanced colour.
+
+## Status
+
+See `.polly/HANDOFF.md` (local, not in git) for the live task state.
