@@ -89,8 +89,11 @@ New crates are added only when their milestone needs them.
   then show it with a visible "rendering" state. There is no live frame streaming in A0.
 - **Export.** Render from originals: 1080p, and 4K30 H.264. The encoder order is chosen from the
   [Day-1 checks](A0_DAY1_CHECKS.md).
-- **Renderer.** MLT (`melt` subprocess on generated XML) is the preferred adapter. A trim+concat
-  FFmpeg adapter is the fallback behind the same RenderGraph.
+- **Renderer.** A0 uses the FFmpeg adapter, a frame-exact trim+concat over a filter script, run as
+  a subprocess. Day-1 showed MLT works only in offline mode (`real_time=-1` with an explicit frame
+  rate), so `melt` on generated XML stays an optional second adapter behind the same RenderGraph.
+  It is to be added in milestone B only if dissolves, music or looks are simpler there. See
+  [A0_DAY1_CHECKS](A0_DAY1_CHECKS.md).
 - **Dev runtime.** A development-only MLT/FFmpeg runtime may be used locally, found through config
   or an environment variable. It is never bundled. Release runtime work belongs to milestone R.
 

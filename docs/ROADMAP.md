@@ -23,7 +23,7 @@ fewer where practical.
 | A0.0 | Day-1 go/no-go: Mini 3 ffprobe facts, a local MLT dev runtime renders, 4K30 H.264 encode works ([A0_DAY1_CHECKS](A0_DAY1_CHECKS.md)) | GPT |
 | A0.1 | `aero-api`: one project session over `aero-core` with revision-checked, validated, undoable edits; a media registry; save/open of a versioned project file (temp file + rename) | GPT |
 | A0.2 | Import and media prep: ffprobe with rational rates, `aero-dji` summary, SRT pairing by filename, thumbnails, ~960×540 proxies that map frame-for-frame to originals, simple background jobs | GPT |
-| A0.3 | RenderGraph and renderer adapter: `aero-core` → RenderGraph → MLT XML (or FFmpeg fallback). Low-res timeline preview from proxies; 1080p and 4K30 H.264 export from originals | GPT |
+| A0.3 | RenderGraph and renderer adapter: `aero-core` → RenderGraph → FFmpeg (MLT optional later, see Day-1). Low-res timeline preview from proxies; 1080p and 4K30 H.264 export from originals | GPT |
 | A0.4 | Tauri commands and typed bindings over `aero-api` | GPT |
 | A0.5 | UI: import/home, media bin, source monitor (in/out, append), one-lane timeline with keyboard editing (split, trim, move, delete/ripple, undo, redo), preview with render state, export dialog | Antigravity |
 | A0.6 | Exit test on real footage, fixing what it finds | GPT, with the owner |
