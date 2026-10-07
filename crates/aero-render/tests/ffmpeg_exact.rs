@@ -4,6 +4,7 @@ use aero_core::{
     source::ExactTime,
     time::{FrameRate, Rational32, SeqTime, SrcTime},
 };
+use aero_media::runner::ProcessSpec;
 use aero_render::{
     Encoder, MediaResolver, OutputResolution, RenderGraph, RenderSegment, RenderSettings,
     build_spec,
@@ -82,6 +83,17 @@ fn tmp() -> PathBuf {
     p
 }
 
+fn force_software_decode(spec: &mut ProcessSpec) {
+    let mut i = 0;
+    while i < spec.args.len() {
+        if spec.args[i] == "-hwaccel" {
+            spec.args.drain(i..=i + 1);
+        } else {
+            i += 1;
+        }
+    }
+}
+
 #[test]
 fn ffmpeg_cut_reorder_is_frame_exact() {
     let Some(ff) = ffmpeg() else { return };
@@ -152,6 +164,7 @@ fn ffmpeg_cut_reorder_is_frame_exact() {
         Encoder::Libx264,
     )
     .unwrap();
+    force_software_decode(&mut spec);
     for i in 0..spec.args.len() {
         if spec.args[i] == "libx264" {
             spec.args[i] = "ffv1".into()
@@ -269,6 +282,7 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
         Encoder::Libx264,
     )
     .unwrap();
+    force_software_decode(&mut spec);
     for i in 0..spec.args.len() {
         if spec.args[i] == "libx264" {
             spec.args[i] = "ffv1".into()
@@ -307,5 +321,125 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
     assert!(probe.status.success());
     let s = String::from_utf8_lossy(&probe.stdout);
     assert!(s.contains("30000/1001"), "{s}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn ffmpeg_deep_seek_is_frame_exact() {
+    let Some(ff) = ffmpeg() else { return };
+    if Command::new(&ff).arg("-version").output().is_err() {
+        return;
+    }
+    let dir = tmp();
+    let source = dir.join("long.mkv");
+    run(
+        &ff,
+        &[
+            "-v".into(),
+            "error".into(),
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            "testsrc2=size=32x32:rate=30000/1001".into(),
+            "-frames:v".into(),
+            "2000".into(),
+            "-c:v".into(),
+            "ffv1".into(),
+            "-g".into(),
+            "60".into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+            source.to_string_lossy().into_owned(),
+        ],
+    );
+    let rate = FrameRate::Fps29_97;
+    let first = 1700i64;
+    let count = 15i64;
+    let segment = RenderSegment {
+        media_id: MediaId(1),
+        source_in: ExactTime::new(i128::from(first) * 1001, 30_000).unwrap(),
+        source_out: ExactTime::new(i128::from(first + count) * 1001, 30_000).unwrap(),
+        seq_start: SeqTime::ZERO,
+        duration: SeqTime(count * rate.frame_flicks()),
+        source_first_frame: first,
+        source_end_frame: first + count,
+        sequence_first_frame: 0,
+        frame_count: count as u64,
+    };
+    let graph = RenderGraph {
+        frame_rate: Rational32::new(30_000, 1001),
+        resolution: OutputResolution {
+            width: 32,
+            height: 32,
+        },
+        segments: vec![segment],
+        total_frames: count as u64,
+    };
+    let mut media = vec![descriptor(
+        &source,
+        Rational32::new(30_000, 1001),
+        Rational32::new(1, 30_000),
+    )];
+    media[0].frame_count = 2000;
+    let script = dir.join("deep.filter");
+    let output = dir.join("deep.mkv");
+    let mut spec = build_spec(
+        &graph,
+        &media,
+        &Resolver,
+        RenderSettings::Export1080p,
+        ff.clone(),
+        &script,
+        &output,
+        Encoder::Libx264,
+    )
+    .unwrap();
+    force_software_decode(&mut spec);
+    for i in 0..spec.args.len() {
+        if spec.args[i] == "libx264" {
+            spec.args[i] = "ffv1".into()
+        }
+        if spec.args[i] == "mp4" {
+            spec.args[i] = "matroska".into()
+        }
+    }
+    let child = Command::new(&spec.program)
+        .args(&spec.args)
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    let oracle_script = dir.join("deep-oracle.filter");
+    std::fs::write(&oracle_script,format!("[0:v]trim=start_frame={first}:end_frame={},setpts=PTS-STARTPTS,scale=32:32,fps=30000/1001,format=yuv420p[out]\n",first+count)).unwrap();
+    let oracle = dir.join("deep-oracle.mkv");
+    run(
+        &ff,
+        &[
+            "-v".into(),
+            "error".into(),
+            "-i".into(),
+            source.to_string_lossy().into_owned(),
+            "-/filter_complex".into(),
+            oracle_script.to_string_lossy().into_owned(),
+            "-map".into(),
+            "[out]".into(),
+            "-c:v".into(),
+            "ffv1".into(),
+            "-color_primaries".into(),
+            "bt709".into(),
+            "-color_trc".into(),
+            "bt709".into(),
+            "-colorspace".into(),
+            "bt709".into(),
+            oracle.to_string_lossy().into_owned(),
+        ],
+    );
+    let actual = frame_md5(&ff, &output);
+    let expected = frame_md5(&ff, &oracle);
+    assert_eq!(actual.len(), count as usize);
+    assert_eq!(actual, expected);
     let _ = std::fs::remove_dir_all(dir);
 }

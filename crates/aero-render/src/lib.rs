@@ -176,6 +176,24 @@ fn source_frame(t: ExactTime, fps_num: i64, fps_den: i64) -> Result<i64, RenderE
     i64::try_from(n / d).map_err(|_| RenderError::InexactBoundary)
 }
 
+fn midpoint_seek(frame: i64, fps_num: i32, fps_den: i32) -> Result<String, RenderError> {
+    if frame == 0 {
+        return Ok("0.000000000".into());
+    }
+    let numerator = i128::from(frame)
+        .checked_mul(2)
+        .and_then(|v| v.checked_sub(1))
+        .and_then(|v| v.checked_mul(i128::from(fps_den)))
+        .and_then(|v| v.checked_mul(1_000_000_000))
+        .ok_or(RenderError::InexactBoundary)?;
+    let nanos = numerator / (i128::from(fps_num) * 2);
+    Ok(format!(
+        "{}.{:09}",
+        nanos / 1_000_000_000,
+        nanos % 1_000_000_000
+    ))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderSettings {
     Preview,
@@ -186,6 +204,21 @@ pub enum RenderSettings {
 pub enum MediaQuality {
     Proxy,
     Original,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecodeMode {
+    Cuda,
+    D3d11va,
+    Software,
+}
+impl DecodeMode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cuda => "cuda",
+            Self::D3d11va => "d3d11va",
+            Self::Software => "software",
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoder {
@@ -210,6 +243,15 @@ impl Encoder {
         }
     }
 }
+fn decode_modes(encoder: Encoder) -> &'static [DecodeMode] {
+    const NVENC: &[DecodeMode] = &[DecodeMode::Cuda, DecodeMode::D3d11va, DecodeMode::Software];
+    const OTHER: &[DecodeMode] = &[DecodeMode::D3d11va, DecodeMode::Software];
+    if encoder == Encoder::Nvenc {
+        NVENC
+    } else {
+        OTHER
+    }
+}
 
 pub trait MediaResolver {
     fn resolve(&self, media: &MediaDescriptor, quality: MediaQuality) -> Option<PathBuf>;
@@ -219,10 +261,7 @@ impl MediaResolver for DescriptorResolver {
     fn resolve(&self, m: &MediaDescriptor, q: MediaQuality) -> Option<PathBuf> {
         match q {
             MediaQuality::Original => Some(m.original_path.clone()),
-            MediaQuality::Proxy => m
-                .proxy_path
-                .clone()
-                .or_else(|| Some(m.original_path.clone())),
+            MediaQuality::Proxy => m.proxy_path.clone(),
         }
     }
 }
@@ -232,6 +271,16 @@ pub fn filter_script(
     media: &[MediaDescriptor],
     resolver: &dyn MediaResolver,
     settings: RenderSettings,
+) -> Result<String, RenderError> {
+    filter_script_for_decode(graph, media, resolver, settings, DecodeMode::Software)
+}
+
+fn filter_script_for_decode(
+    graph: &RenderGraph,
+    media: &[MediaDescriptor],
+    resolver: &dyn MediaResolver,
+    settings: RenderSettings,
+    decode_mode: DecodeMode,
 ) -> Result<String, RenderError> {
     let quality = if settings == RenderSettings::Preview {
         MediaQuality::Proxy
@@ -254,9 +303,27 @@ pub fn filter_script(
         let path = resolver
             .resolve(m, quality)
             .ok_or(RenderError::MissingPath)?;
-        // The path is passed separately as an input; labels and filter operators are generated here.
         let _ = path;
-        script.push_str(&format!("[{i}:v:0]trim=start_frame={}:end_frame={},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2, fps={fpsn}/{fpsd},format=yuv420p[v{i}];\n",s.source_first_frame,s.source_end_frame));
+        if decode_mode == DecodeMode::Cuda {
+            if m.frame_rate != graph.frame_rate {
+                return Err(RenderError::Process(
+                    "CUDA scale path requires matching frame rates".into(),
+                ));
+            }
+            let resize = if m.resolution.width == width && m.resolution.height == height {
+                String::new()
+            } else {
+                format!(
+                    ",scale_cuda={width}:{height}:force_original_aspect_ratio=decrease,pad_cuda={width}:{height}:(ow-iw)/2:(oh-ih)/2"
+                )
+            };
+            script.push_str(&format!(
+                "[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS{resize}[v{i}];\n",
+                s.source_end_frame - s.source_first_frame
+            ));
+        } else {
+            script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p[v{i}];\n",s.source_end_frame-s.source_first_frame));
+        }
         labels.push(format!("[v{i}]"));
     }
     script.push_str(&format!(
@@ -300,6 +367,31 @@ pub fn build_spec(
     output: &Path,
     encoder: Encoder,
 ) -> Result<ProcessSpec, RenderError> {
+    build_spec_with_decode(
+        graph,
+        media,
+        resolver,
+        settings,
+        ffmpeg,
+        script_path,
+        output,
+        encoder,
+        DecodeMode::Software,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_spec_with_decode(
+    graph: &RenderGraph,
+    media: &[MediaDescriptor],
+    resolver: &dyn MediaResolver,
+    settings: RenderSettings,
+    ffmpeg: impl Into<PathBuf>,
+    script_path: &Path,
+    output: &Path,
+    encoder: Encoder,
+    decode_mode: DecodeMode,
+) -> Result<ProcessSpec, RenderError> {
     let quality = if settings == RenderSettings::Preview {
         MediaQuality::Proxy
     } else {
@@ -319,9 +411,24 @@ pub fn build_spec(
         let p = resolver
             .resolve(m, quality)
             .ok_or(RenderError::MissingPath)?;
-        args.extend(["-i".into(), p.into_os_string()]);
+        match decode_mode {
+            DecodeMode::Cuda => args.extend([
+                "-hwaccel".into(),
+                "cuda".into(),
+                "-hwaccel_output_format".into(),
+                "cuda".into(),
+            ]),
+            DecodeMode::D3d11va => args.extend(["-hwaccel".into(), "d3d11va".into()]),
+            DecodeMode::Software => {}
+        }
+        args.extend([
+            "-ss".into(),
+            midpoint_seek(s.source_first_frame, m.frame_rate.num, m.frame_rate.den)?.into(),
+            "-i".into(),
+            p.into_os_string(),
+        ]);
     }
-    let script = filter_script(graph, media, resolver, settings)?;
+    let script = filter_script_for_decode(graph, media, resolver, settings, decode_mode)?;
     fs::write(script_path, &script)?;
     args.extend([
         "-/filter_complex".into(),
@@ -386,7 +493,7 @@ pub fn export<R: ProcessRunner>(
     overwrite: bool,
     cancel: &CancellationToken,
     mut progress: impl FnMut(RenderProgress),
-) -> Result<(Encoder, Duration), RenderError> {
+) -> Result<(Encoder, DecodeMode, Duration), RenderError> {
     let ffmpeg = ffmpeg.into();
     if settings == RenderSettings::Preview {
         return Err(RenderError::Process(
@@ -423,79 +530,83 @@ pub fn export<R: ProcessRunner>(
     let script = parent.join(format!(".aero-render-{stamp}.ffscript"));
     let start = Instant::now();
     let mut last = Err(RenderError::Process("all encoders failed".into()));
-    for encoder in Encoder::FALLBACK {
-        if cancel.is_cancelled() {
-            last = Err(RenderError::Cancelled);
-            break;
-        }
-        let spec = build_spec(
-            graph,
-            media,
-            resolver,
-            settings,
-            ffmpeg.clone(),
-            &script,
-            &temp,
-            encoder,
-        )?;
-        progress(RenderProgress {
-            frames_done: 0,
-            total_frames: graph.total_frames,
-            encoder: Some(encoder),
-        });
-        let mut on_line = |line: &str| {
-            if let Some(value) = line
-                .strip_prefix("frame=")
-                .and_then(|v| v.trim().parse::<u64>().ok())
-            {
-                progress(RenderProgress {
-                    frames_done: value.min(graph.total_frames),
-                    total_frames: graph.total_frames,
-                    encoder: Some(encoder),
-                });
+    'attempts: for encoder in Encoder::FALLBACK {
+        for &decode_mode in decode_modes(encoder) {
+            if cancel.is_cancelled() {
+                last = Err(RenderError::Cancelled);
+                break 'attempts;
             }
-        };
-        match runner.run_controlled(&spec, &|| cancel.is_cancelled(), &mut on_line) {
-            Ok(out) if out.success() && temp.exists() => {
-                if cancel.is_cancelled() {
-                    let _ = fs::remove_file(&temp);
-                    last = Err(RenderError::Cancelled);
-                    break;
+            let spec = build_spec_with_decode(
+                graph,
+                media,
+                resolver,
+                settings,
+                ffmpeg.clone(),
+                &script,
+                &temp,
+                encoder,
+                decode_mode,
+            )?;
+            progress(RenderProgress {
+                frames_done: 0,
+                total_frames: graph.total_frames,
+                encoder: Some(encoder),
+            });
+            let mut on_line = |line: &str| {
+                if let Some(value) = line
+                    .strip_prefix("frame=")
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                {
+                    progress(RenderProgress {
+                        frames_done: value.min(graph.total_frames),
+                        total_frames: graph.total_frames,
+                        encoder: Some(encoder),
+                    });
                 }
-                if out_path.exists() {
-                    if !overwrite {
+            };
+            match runner.run_controlled(&spec, &|| cancel.is_cancelled(), &mut on_line) {
+                Ok(out) if out.success() && temp.exists() => {
+                    if cancel.is_cancelled() {
                         let _ = fs::remove_file(&temp);
-                        last = Err(RenderError::Process("output appeared during render".into()));
+                        last = Err(RenderError::Cancelled);
                         break;
                     }
-                    fs::remove_file(out_path)?;
+                    if out_path.exists() {
+                        if !overwrite {
+                            let _ = fs::remove_file(&temp);
+                            last =
+                                Err(RenderError::Process("output appeared during render".into()));
+                            break;
+                        }
+                        fs::remove_file(out_path)?;
+                    }
+                    fs::rename(&temp, out_path)?;
+                    let _ = fs::remove_file(script);
+                    progress(RenderProgress {
+                        frames_done: graph.total_frames,
+                        total_frames: graph.total_frames,
+                        encoder: Some(encoder),
+                    });
+                    return Ok((encoder, decode_mode, start.elapsed()));
                 }
-                fs::rename(&temp, out_path)?;
-                let _ = fs::remove_file(script);
-                progress(RenderProgress {
-                    frames_done: graph.total_frames,
-                    total_frames: graph.total_frames,
-                    encoder: Some(encoder),
-                });
-                return Ok((encoder, start.elapsed()));
+                Ok(_) if cancel.is_cancelled() => {
+                    last = Err(RenderError::Cancelled);
+                    break 'attempts;
+                }
+                Ok(out) => {
+                    last = Err(RenderError::Process(format!(
+                        "{}: {:?}: {}",
+                        encoder.name(),
+                        out.termination,
+                        out.stderr.text()
+                    )))
+                }
+                Err(aero_media::runner::RunError::Cancelled) => {
+                    last = Err(RenderError::Cancelled);
+                    break 'attempts;
+                }
+                Err(e) => last = Err(RenderError::Process(e.to_string())),
             }
-            Ok(_) if cancel.is_cancelled() => {
-                last = Err(RenderError::Cancelled);
-                break;
-            }
-            Ok(out) => {
-                last = Err(RenderError::Process(format!(
-                    "{}: {:?}: {}",
-                    encoder.name(),
-                    out.termination,
-                    out.stderr.text()
-                )))
-            }
-            Err(aero_media::runner::RunError::Cancelled) => {
-                last = Err(RenderError::Cancelled);
-                break;
-            }
-            Err(e) => last = Err(RenderError::Process(e.to_string())),
         }
     }
     let _ = fs::remove_file(temp);
@@ -507,6 +618,7 @@ pub struct PreviewJob {
     pub path: PathBuf,
     pub wall_time: Duration,
     pub encoder: Encoder,
+    pub decode_mode: DecodeMode,
 }
 #[allow(clippy::too_many_arguments)]
 pub fn render_preview<R: ProcessRunner>(
@@ -525,7 +637,7 @@ pub fn render_preview<R: ProcessRunner>(
     if path.exists() {
         fs::remove_file(&path)?;
     }
-    let (encoder, wall_time) = export_preview_inner(
+    let (encoder, decode_mode, wall_time) = export_preview_inner(
         runner,
         graph,
         media,
@@ -539,6 +651,7 @@ pub fn render_preview<R: ProcessRunner>(
         path,
         wall_time,
         encoder,
+        decode_mode,
     })
 }
 #[allow(clippy::too_many_arguments)]
@@ -551,52 +664,55 @@ fn export_preview_inner<R: ProcessRunner>(
     path: &Path,
     cancel: &CancellationToken,
     mut progress: impl FnMut(RenderProgress),
-) -> Result<(Encoder, Duration), RenderError> {
+) -> Result<(Encoder, DecodeMode, Duration), RenderError> {
     // Preview uses the same graph and temp+rename publishing policy.
     let temp = path.with_extension("tmp.mp4");
     let script = path.with_extension("ffscript");
     let start = Instant::now();
     for encoder in Encoder::FALLBACK {
-        if cancel.is_cancelled() {
-            return Err(RenderError::Cancelled);
-        }
-        let spec = build_spec(
-            graph,
-            media,
-            resolver,
-            RenderSettings::Preview,
-            ffmpeg.clone(),
-            &script,
-            &temp,
-            encoder,
-        )?;
-        let mut on_line = |line: &str| {
-            if let Some(value) = line
-                .strip_prefix("frame=")
-                .and_then(|v| v.trim().parse::<u64>().ok())
-            {
-                progress(RenderProgress {
-                    frames_done: value.min(graph.total_frames),
-                    total_frames: graph.total_frames,
-                    encoder: Some(encoder),
-                });
-            }
-        };
-        match runner.run_controlled(&spec, &|| cancel.is_cancelled(), &mut on_line) {
-            Ok(o) if o.success() && temp.exists() => {
-                if cancel.is_cancelled() {
-                    let _ = fs::remove_file(&temp);
-                    return Err(RenderError::Cancelled);
-                }
-                fs::rename(&temp, path)?;
-                let _ = fs::remove_file(script);
-                return Ok((encoder, start.elapsed()));
-            }
-            Ok(_) if cancel.is_cancelled() => {
+        for &decode_mode in decode_modes(encoder) {
+            if cancel.is_cancelled() {
                 return Err(RenderError::Cancelled);
             }
-            Err(aero_media::runner::RunError::Cancelled) => return Err(RenderError::Cancelled),
-            _ => {}
+            let spec = build_spec_with_decode(
+                graph,
+                media,
+                resolver,
+                RenderSettings::Preview,
+                ffmpeg.clone(),
+                &script,
+                &temp,
+                encoder,
+                decode_mode,
+            )?;
+            let mut on_line = |line: &str| {
+                if let Some(value) = line
+                    .strip_prefix("frame=")
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                {
+                    progress(RenderProgress {
+                        frames_done: value.min(graph.total_frames),
+                        total_frames: graph.total_frames,
+                        encoder: Some(encoder),
+                    });
+                }
+            };
+            match runner.run_controlled(&spec, &|| cancel.is_cancelled(), &mut on_line) {
+                Ok(o) if o.success() && temp.exists() => {
+                    if cancel.is_cancelled() {
+                        let _ = fs::remove_file(&temp);
+                        return Err(RenderError::Cancelled);
+                    }
+                    fs::rename(&temp, path)?;
+                    let _ = fs::remove_file(script);
+                    return Ok((encoder, decode_mode, start.elapsed()));
+                }
+                Ok(_) if cancel.is_cancelled() => {
+                    return Err(RenderError::Cancelled);
+                }
+                Err(aero_media::runner::RunError::Cancelled) => return Err(RenderError::Cancelled),
+                _ => {}
+            }
         }
     }
     let _ = fs::remove_file(temp);
