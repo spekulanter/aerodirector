@@ -269,11 +269,14 @@ fn quality(s: &SampleMetrics, frame: u64, total: u64, rate: FrameRate, telemetry
     if frame < edge || total.saturating_sub(frame) < edge {
         score -= 320;
     }
+    // Takeoff/landing gate in milli-metres, like the spread checks in
+    // `window_adjustment`: DJI `rel_alt` is metres, so 500 means 0.5 m over
+    // ground, not 500 m (which would penalise every real flight).
     if telemetry
         && s.telemetry
             .as_ref()
             .and_then(|t| t.altitude_m)
-            .is_some_and(|a| i128::from(a.numerator) < 500 * i128::from(a.denominator))
+            .is_some_and(|a| milli(a) < 500)
     {
         score -= 220;
     }
@@ -465,6 +468,18 @@ pub fn analyze(
         candidates,
     })
 }
+/// A cached report is reusable only when it was produced with the same schema
+/// version, the same requested frame rate and the same input frame count. The
+/// rate is part of the key because sample steps, window lengths and telemetry
+/// frame indices are all derived from it: with the same `frame_count` but a
+/// different rate (e.g. a CLI `--fps-num/--fps-den` override), the stored
+/// sample/candidate mapping refers to different source frames.
+fn cache_matches(report: &AnalysisReport, rate: FrameRate, frame_count: u64) -> bool {
+    report.version == REPORT_VERSION
+        && report.frame_rate == rate
+        && report.frame_count == frame_count
+}
+
 pub fn cached_report(
     path: &Path,
     proxy: &Path,
@@ -474,8 +489,7 @@ pub fn cached_report(
 ) -> Result<AnalysisReport, String> {
     if let Ok(bytes) = fs::read(path)
         && let Ok(report) = serde_json::from_slice::<AnalysisReport>(&bytes)
-        && report.version == REPORT_VERSION
-        && report.frame_count == frame_count
+        && cache_matches(&report, rate, frame_count)
     {
         return Ok(report);
     }
@@ -494,6 +508,10 @@ pub fn cached_report(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        env,
+        time::{SystemTime, UNIX_EPOCH},
+    };
     #[test]
     fn exact_rates_map_frames_and_telemetry_time() {
         assert_eq!(FrameRate::new(30000, 1001).unwrap().frame_at_ms(1000), 29);
@@ -550,5 +568,123 @@ mod tests {
         let c = rank_candidates(&series("ideal"), 6000, rate);
         assert!(!c.is_empty());
         assert!(c[0].score > 800);
+    }
+    fn fixture_report(rate: FrameRate) -> AnalysisReport {
+        AnalysisReport {
+            version: REPORT_VERSION,
+            frame_rate: rate,
+            frame_count: 600,
+            samples: vec![SampleMetrics {
+                frame_index: 15,
+                mean_luma: 100,
+                clipped_per_mille: 0,
+                sharpness: 20,
+                motion: 5,
+                telemetry: None,
+            }],
+            candidates: vec![Candidate {
+                source_in_frame: 30,
+                source_out_frame: 180,
+                score: 900,
+                reasons: vec!["fixture".into()],
+            }],
+        }
+    }
+    #[test]
+    fn cache_hit_requires_version_rate_and_frame_count() {
+        let rate = FrameRate::new(30000, 1001).unwrap();
+        let doubled = FrameRate::new(60000, 1001).unwrap();
+        let report = fixture_report(rate);
+        assert!(cache_matches(&report, rate, 600));
+        // Same frame count, different requested rate: the stored samples and
+        // candidate windows were derived from `rate`, so they no longer apply.
+        assert!(!cache_matches(&report, doubled, 600));
+        assert!(!cache_matches(&report, rate, 601));
+        let mut outdated = fixture_report(rate);
+        outdated.version = REPORT_VERSION - 1;
+        assert!(!cache_matches(&outdated, rate, 600));
+    }
+    #[test]
+    fn cached_report_reuses_same_rate_and_recomputes_on_rate_change() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = env::temp_dir().join(format!("aero-analysis-cache-{unique}"));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("report.json");
+        let rate = FrameRate::new(30000, 1001).unwrap();
+        fs::write(&path, serde_json::to_vec(&fixture_report(rate)).unwrap()).unwrap();
+        // The proxy does not exist: a same-rate hit must return the stored
+        // mapping without ever reaching ffmpeg.
+        let hit = cached_report(&path, Path::new("missing-proxy.mp4"), None, rate, 600).unwrap();
+        assert_eq!(hit.frame_rate, rate);
+        assert_eq!(hit.candidates[0].source_in_frame, 30);
+        // Same frame count with an overridden rate must not reuse it; the
+        // re-analysis runs and fails on the absent media instead of lying.
+        let doubled = FrameRate::new(60000, 1001).unwrap();
+        let error =
+            cached_report(&path, Path::new("missing-proxy.mp4"), None, doubled, 600).unwrap_err();
+        assert!(error.contains("ffmpeg"), "unexpected error: {error}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn same_samples_map_to_different_windows_when_rate_changes() {
+        let rate30 = FrameRate::new(30, 1).unwrap();
+        let rate60 = FrameRate::new(60, 1).unwrap();
+        let at_30 = rank_candidates(&series("ideal"), 6000, rate30);
+        let at_60 = rank_candidates(&series("ideal"), 6000, rate60);
+        assert!(!at_30.is_empty() && !at_60.is_empty());
+        let length = |c: &Candidate| c.source_out_frame - c.source_in_frame;
+        // 3/5/8 s windows are 90/150/240 frames at 30 fps and 180/300/480 at 60:
+        // no window from one mapping is valid for the other, which is why the
+        // rate gates the cache.
+        assert!(
+            at_60
+                .iter()
+                .all(|c| !at_30.iter().any(|d| length(d) == length(c))),
+            "rate 30 windows: {:?}, rate 60 windows: {:?}",
+            at_30.iter().map(length).collect::<Vec<_>>(),
+            at_60.iter().map(length).collect::<Vec<_>>()
+        );
+    }
+    #[test]
+    fn altitude_penalty_is_sub_metre_not_500_metres() {
+        let rate = FrameRate::new(30, 1).unwrap();
+        let with_altitude = |alt: (i64, u64)| SampleMetrics {
+            frame_index: 3000,
+            mean_luma: 110,
+            clipped_per_mille: 0,
+            sharpness: 40,
+            motion: 12,
+            telemetry: Some(TelemetryFeatures {
+                time_ms: 100_000,
+                altitude_m: Some(ExactValue {
+                    numerator: alt.0,
+                    denominator: alt.1,
+                }),
+                altitude_change_m: None,
+                horizontal_speed_mps: None,
+                iso: None,
+                shutter_seconds: None,
+                ev: None,
+                gimbal_pitch_deg: None,
+            }),
+        };
+        let no_telemetry = SampleMetrics {
+            telemetry: None,
+            ..with_altitude((0, 1))
+        };
+        // Mini 3 cruise altitude is a few metres above ground; that must not be
+        // penalised as takeoff/landing.
+        assert_eq!(
+            quality(&with_altitude((125, 10)), 3000, 6000, rate, true),
+            quality(&no_telemetry, 3000, 6000, rate, true)
+        );
+        // Under 0.5 m is on/near the ground and keeps the -220 penalty.
+        assert_eq!(
+            quality(&with_altitude((45, 100)), 3000, 6000, rate, true),
+            quality(&no_telemetry, 3000, 6000, rate, true) - 220
+        );
     }
 }
