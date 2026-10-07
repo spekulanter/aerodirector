@@ -1,4 +1,4 @@
-import { formatSeqTime } from './time';
+import { formatSeqTime } from './time.ts';
 
 // 30000/1001 fps
 const fpsNum = 30000;
@@ -17,9 +17,9 @@ assertEqual(formatSeqTime(0, fpsNum, fpsDen), '00:00:00:00');
 assertEqual(formatSeqTime(23543520, fpsNum, fpsDen), '00:00:00:01');
 
 // 1 hour at 30000/1001 fps.
-// nominal fps = ceil(30000/1001) = 30.
+// nominal timecode base = ceil(30000/1001) = 30.
 // 1 hour = 3600 seconds. 3600 * 30 = 108000 frames.
-// flicks = 108000 * 705600000 * 1001 / 30000 = 2542932480000
-assertEqual(formatSeqTime(2542932480000, fpsNum, fpsDen), '01:00:00:00');
+// flicks = 108000 * 705600000 * 1001 / 30000 = 108000 * 23543520 = 2542700160000
+assertEqual(formatSeqTime(2542700160000, fpsNum, fpsDen), '01:00:00:00');
 
 console.log('time.test.ts passed');
