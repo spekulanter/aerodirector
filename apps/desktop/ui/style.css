@@ -1,0 +1,80 @@
+
+:root {
+  --color-bg-base: #121212;
+  --color-bg-surface: #1e1e1e;
+  --color-bg-panel: #252525;
+  --color-text-base: #e0e0e0;
+  --color-text-muted: #9e9e9e;
+  --color-primary: #0078d4;
+  --color-primary-hover: #005a9e;
+  --color-danger: #d13438;
+  --color-border: #333333;
+  --color-focus: #ffffff;
+  
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --space-5: 32px;
+  
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  
+  --font-base: 13px;
+  --font-lg: 16px;
+  --font-xl: 24px;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--color-bg-base);
+  color: var(--color-text-base);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: var(--font-base);
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  user-select: none;
+}
+
+* { box-sizing: border-box; }
+
+.AppShell { display: flex; flex-direction: column; height: 100vh; width: 100vw; }
+.TopBar { height: 40px; background: var(--color-bg-surface); border-bottom: 1px solid var(--color-border); display: flex; align-items: center; justify-content: space-between; padding: 0 var(--space-3); }
+.TopBar-title { font-weight: 600; }
+.TopBar-status { color: var(--color-text-muted); font-size: 11px; }
+
+.Screen { flex: 1; display: flex; overflow: hidden; }
+.Home { padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-4); max-width: 800px; margin: 0 auto; width: 100%; }
+.Home-actions { display: flex; gap: var(--space-3); }
+
+.Button { background: var(--color-bg-panel); color: var(--color-text-base); border: 1px solid var(--color-border); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); cursor: pointer; font-size: var(--font-base); }
+.Button:hover { background: var(--color-border); }
+.Button--primary { background: var(--color-primary); border-color: var(--color-primary); }
+.Button--primary:hover { background: var(--color-primary-hover); }
+
+.Studio { display: flex; flex-direction: column; flex: 1; }
+.Studio-main { display: flex; flex: 1; min-height: 0; }
+.Studio-left { width: 300px; background: var(--color-bg-panel); border-right: 1px solid var(--color-border); display: flex; flex-direction: column; }
+.Studio-center { flex: 1; display: flex; flex-direction: column; padding: var(--space-3); gap: var(--space-3); }
+.Studio-right { width: 250px; background: var(--color-bg-panel); border-left: 1px solid var(--color-border); padding: var(--space-3); }
+.Studio-bottom { height: 200px; background: var(--color-bg-surface); border-top: 1px solid var(--color-border); padding: var(--space-3); display: flex; flex-direction: column; }
+
+.MediaBin { padding: var(--space-2); display: flex; flex-direction: column; gap: var(--space-2); overflow-y: auto; }
+.MediaItem { background: var(--color-bg-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-2); display: flex; flex-direction: column; gap: var(--space-1); cursor: pointer; }
+.MediaItem:hover { border-color: var(--color-text-muted); }
+.MediaItem-thumb { background: #000; height: 80px; border-radius: var(--radius-sm); }
+.MediaItem-title { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.Monitor { flex: 1; background: #000; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-md); border: 1px solid var(--color-border); color: var(--color-text-muted); }
+
+.Timeline { flex: 1; background: var(--color-bg-panel); border-radius: var(--radius-md); border: 1px solid var(--color-border); position: relative; overflow-x: auto; display: flex; align-items: center; padding: 0 var(--space-2); gap: 2px; }
+.TimelineClip { height: 60px; background: #2a2a2a; border: 1px solid var(--color-primary); border-radius: var(--radius-sm); min-width: 100px; display: flex; align-items: center; justify-content: center; font-size: 11px; cursor: pointer; }
+.TimelineClip:hover { background: #333; }
+.TimelineClip.selected { border-width: 2px; border-color: var(--color-focus); }
+
+.Modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 100; }
+.Modal { background: var(--color-bg-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); min-width: 400px; }
+.Modal-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
