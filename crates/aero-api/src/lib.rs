@@ -1,7 +1,7 @@
 //! The only mutable project API: revision checked edits, registry and project files.
 use aero_core::{
     command::{Command, Edge},
-    history::{Branch, HistoryError, Rev},
+    history::{BatchError, Branch, HistoryError, MAX_BATCH_COMMANDS, Rev},
     ids::{ClipId, DraftId, MediaId, ProjectId, TrackId},
     model::{ClipContent, MediaInfo, MediaRegistry, Project, V1, validate},
     snapshot::{SnapshotHash, snapshot_hash},
@@ -192,21 +192,27 @@ impl ProjectSession {
         requests: Vec<EditRequest>,
     ) -> Result<Rev, SessionError> {
         self.check_revision(expected_revision)?;
-        let mut append_at = self.branch.project().track(V1).expect("V1 exists").end();
-        let mut commands = Vec::with_capacity(requests.len());
-        for request in requests {
-            let is_append = matches!(request, EditRequest::Append { .. });
-            let command = self.command(request, append_at)?;
-            if is_append && let Command::AddClip { duration, .. } = &command {
-                append_at = append_at
-                    .checked_add(*duration)
-                    .ok_or(SessionError::InexactDuration)?;
+        match requests.len() {
+            0 => return Err(SessionError::Batch(BatchError::Empty)),
+            n if n > MAX_BATCH_COMMANDS => {
+                return Err(SessionError::Batch(BatchError::TooMany {
+                    count: n,
+                    max: MAX_BATCH_COMMANDS,
+                }));
             }
-            commands.push(command);
+            _ => {}
         }
         let draft_id = DraftId(self.branch.id().0 ^ self.branch.head().0.wrapping_add(1));
         let mut draft = self.branch.create_draft(draft_id);
-        draft.apply(draft.head(), commands, &self.registry)?;
+        for (index, request) in requests.into_iter().enumerate() {
+            // Appends resolve against the state produced by the operations before
+            // them in this batch, not against the state the batch started from.
+            let append_at = draft.project().track(V1).expect("V1 exists").end();
+            let command = self.command(request, append_at)?;
+            draft
+                .execute(command, &self.registry)
+                .map_err(|error| SessionError::Batch(BatchError::Command { index, error }))?;
+        }
         self.branch
             .accept(&draft, &self.registry)
             .map_err(|e| SessionError::InvalidProject(e.to_string()))?;
@@ -483,6 +489,8 @@ fn replace_file(temp: &Path, destination: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aero_core::command::CommandError;
+    use aero_core::model::V2;
     use aero_core::source::ExactTime;
 
     fn session() -> ProjectSession {
@@ -523,6 +531,163 @@ mod tests {
             source_in: sec(0, 1),
             source_out: sec(end * 1001, 30_000),
         }
+    }
+    fn frames(n: i64) -> SeqTime {
+        SeqTime(FrameRate::Fps29_97.frame_flicks() * n)
+    }
+
+    #[test]
+    fn append_after_trim_in_batch_uses_trimmed_end() {
+        let mut s = session();
+        s.apply(Rev(0), append(3, 10)).unwrap();
+        let trim = EditRequest::Trim {
+            clip_id: ClipId(3),
+            edge: Edge::Out,
+            delta: frames(-2),
+        };
+        s.apply_batch(Rev(1), vec![trim.clone(), append(4, 5)])
+            .expect("mixed trim+append batch must be accepted");
+        let mut seq = session();
+        seq.apply(Rev(0), append(3, 10)).unwrap();
+        seq.apply(Rev(1), trim).unwrap();
+        seq.apply(Rev(2), append(4, 5)).unwrap();
+        assert_eq!(
+            s.timeline_view().unwrap(),
+            seq.timeline_view().unwrap(),
+            "batch must place appends after in-batch edits, like sequential applies"
+        );
+    }
+
+    #[test]
+    fn mixed_batch_appends_follow_in_batch_insert_delete_and_move() {
+        let mut s = session();
+        s.apply_batch(Rev(0), vec![append(3, 10), append(4, 5), append(5, 7)])
+            .unwrap();
+        let before = s.snapshot_hash();
+        let requests = vec![
+            EditRequest::Insert {
+                clip_id: ClipId(6),
+                media_id: MediaId(2),
+                at: frames(10),
+                source_in: sec(0, 1),
+                source_out: sec(4 * 1001, 30_000),
+            },
+            EditRequest::Delete { clip_id: ClipId(5) },
+            EditRequest::Move {
+                clip_id: ClipId(4),
+                track_id: V2,
+                at: SeqTime::ZERO,
+            },
+            append(7, 3),
+            append(8, 2),
+        ];
+        assert_eq!(s.apply_batch(Rev(1), requests.clone()).unwrap(), Rev(2));
+        let view = s.timeline_view().unwrap();
+        let at = |id: u64| {
+            view.clips
+                .iter()
+                .find(|c| c.clip_id == ClipId(id))
+                .unwrap_or_else(|| panic!("clip {id} missing"))
+        };
+        assert_eq!(
+            (at(7).sequence_start, at(7).duration),
+            (frames(14), frames(3))
+        );
+        assert_eq!(
+            (at(8).sequence_start, at(8).duration),
+            (frames(17), frames(2))
+        );
+        let mut seq = session();
+        seq.apply_batch(Rev(0), vec![append(3, 10), append(4, 5), append(5, 7)])
+            .unwrap();
+        for request in requests {
+            let head = seq.revision_state().revision;
+            seq.apply(head, request).unwrap();
+        }
+        assert_eq!(seq.timeline_view().unwrap(), view);
+        assert_eq!(s.snapshot_hash(), seq.snapshot_hash());
+        assert_eq!(s.undo(Rev(2)).unwrap(), Rev(3));
+        assert_eq!(s.snapshot_hash(), before);
+        assert_eq!(s.redo(Rev(3)).unwrap(), Rev(4));
+        assert_eq!(s.timeline_view().unwrap(), view);
+    }
+
+    #[test]
+    fn append_after_ripple_delete_in_batch_closes_gap_first() {
+        let mut s = session();
+        s.apply_batch(Rev(0), vec![append(3, 10), append(4, 5)])
+            .unwrap();
+        s.apply_batch(
+            Rev(1),
+            vec![
+                EditRequest::RippleDelete {
+                    track_id: V1,
+                    range: SeqRange::new(frames(6), frames(15)),
+                },
+                append(5, 4),
+            ],
+        )
+        .unwrap();
+        let view = s.timeline_view().unwrap();
+        let appended = view
+            .clips
+            .iter()
+            .find(|c| c.clip_id == ClipId(5))
+            .expect("appended clip");
+        assert_eq!(
+            (appended.sequence_start, appended.duration),
+            (frames(6), frames(4))
+        );
+    }
+
+    #[test]
+    fn batch_failing_midway_commits_nothing_and_retry_is_clean() {
+        let mut s = session();
+        let before = s.snapshot_hash();
+        assert!(matches!(
+            s.apply_batch(
+                Rev(0),
+                vec![
+                    append(3, 4),
+                    append(4, 4),
+                    EditRequest::Delete {
+                        clip_id: ClipId(99)
+                    },
+                ],
+            ),
+            Err(SessionError::Batch(BatchError::Command {
+                index: 2,
+                error: CommandError::UnknownClip(ClipId(99))
+            }))
+        ));
+        assert_eq!(s.snapshot_hash(), before);
+        assert_eq!(s.revision_state().revision, Rev(0));
+        assert!(s.timeline_view().unwrap().clips.is_empty());
+        s.apply_batch(Rev(0), vec![append(3, 4), append(4, 4)])
+            .unwrap();
+        let view = s.timeline_view().unwrap();
+        assert_eq!(view.clips.len(), 2);
+        assert_eq!(view.clips[1].sequence_start, frames(4));
+    }
+
+    #[test]
+    fn empty_and_oversized_batches_are_rejected_without_mutation() {
+        let mut s = session();
+        let before = s.snapshot_hash();
+        assert!(matches!(
+            s.apply_batch(Rev(0), vec![]),
+            Err(SessionError::Batch(BatchError::Empty))
+        ));
+        let many: Vec<EditRequest> = (1..=51u64).map(|i| append(i, 1)).collect();
+        assert!(matches!(
+            s.apply_batch(Rev(0), many),
+            Err(SessionError::Batch(BatchError::TooMany {
+                count: 51,
+                max: 50
+            }))
+        ));
+        assert_eq!(s.snapshot_hash(), before);
+        assert_eq!(s.revision_state().revision, Rev(0));
     }
 
     #[test]
