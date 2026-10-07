@@ -1,5 +1,3 @@
-import { ExactTime } from './types';
-
 export const FLICKS_PER_SECOND = 705600000n;
 
 export function formatSeqTime(flicks: string, fpsNum: number, fpsDen: number): string {

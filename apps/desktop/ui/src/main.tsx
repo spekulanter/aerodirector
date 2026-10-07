@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import { listMedia, importFiles, getTimeline, applyEdit, undo, redo, exportVideo, mockMedia } from './api/mock';
+import { importFiles, getTimeline, applyEdit, undo, redo, exportVideo, mockMedia } from './api/mock';
 import { TimelineView } from './api/types';
 import '../style.css';
 

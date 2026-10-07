@@ -4,14 +4,14 @@ export type TrackId = number;
 export type Rev = number;
 
 export interface ExactTime {
-  num: string;
-  den: string;
+  num: number;
+  den: number;
 }
 
-export type SeqTime = string; // integer flicks as string (705,600,000 per second)
+export type SeqTime = number; // integer flicks as number
 
 export interface SrcTime {
-  ticks: string;
+  ticks: number;
   time_base: ExactTime;
 }
 
@@ -35,7 +35,7 @@ export interface MediaDescriptor {
   duration: SrcTime;
   resolution: Resolution;
   has_audio: boolean;
-  dji_summary?: any;
+  dji_summary?: unknown;
   srt_path?: string;
 }
 
