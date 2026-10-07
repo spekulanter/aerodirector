@@ -3,7 +3,7 @@ import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
 import { exportVideo } from '../api/mock';
-export function ExportDialog({ onClose }: any) {
+export function ExportDialog({ onClose }: Record<string, unknown>) {
   const [progress, setProgress] = useState(-1);
   const handleExport = async () => {
     setProgress(0);

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { getTimeline, applyEdit, undo, redo } from '../api/mock';
 import { TimelineView } from '../api/types';
-export function Timeline({ rev, setRev, setSaveState }: any) {
+export function Timeline({ rev, setRev, setSaveState }: { rev: number, setRev: (updater: (r: number) => number) => void, setSaveState: (s: string) => void }) {
   const [timeline, setTimeline] = useState<TimelineView>({ clips: [] });
   const [selected, setSelected] = useState<string | null>(null);
   useEffect(() => { getTimeline().then(setTimeline); }, [rev]);

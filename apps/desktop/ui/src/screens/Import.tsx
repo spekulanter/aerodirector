@@ -3,8 +3,8 @@ import { Button } from '../components/Button';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { ProgressBar } from '../components/ProgressBar';
 import { EmptyState } from '../components/EmptyState';
-export function Import({ setScreen }: any) {
-  const [files, setFiles] = useState<any[]>([]);
+export function Import({ setScreen }: { setScreen: (s: string) => void }) {
+  const [files, setFiles] = useState<unknown[]>([]);
   const [error, setError] = useState<string | null>(null);
   const handleImport = async () => {
     const mockFiles = [{name: 'DJI_001.MP4', stage: 'probing', progress: 0}, {name: 'DJI_002.MP4', stage: 'probing', progress: 0}];

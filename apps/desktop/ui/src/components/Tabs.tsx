@@ -1,4 +1,4 @@
 import React from 'react';
-export function Tabs({ tabs, onChange }: any) {
-  return <div className="Tabs">{tabs.map((t:any) => <button key={t} onClick={() => onChange(t)}>{t}</button>)}</div>;
+export function Tabs({ tabs, onChange }: Record<string, unknown>) {
+  return <div className="Tabs">{tabs.map((t:string) => <button key={t} onClick={() => onChange(t)}>{t}</button>)}</div>;
 }

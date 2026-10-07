@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { applyEdit, mockMedia } from '../api/mock';
-export function SourceMonitor({ setRev }: any) {
+export function SourceMonitor({ setRev }: { setRev: (updater: (r: number) => number) => void }) {
   const [markIn, setMarkIn] = useState<number | null>(null);
   const [markOut, setMarkOut] = useState<number | null>(null);
   useEffect(() => {
