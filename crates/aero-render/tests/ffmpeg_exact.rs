@@ -1,0 +1,311 @@
+use aero_api::{MediaDescriptor, Resolution};
+use aero_core::{
+    ids::MediaId,
+    source::ExactTime,
+    time::{FrameRate, Rational32, SeqTime, SrcTime},
+};
+use aero_render::{
+    Encoder, MediaResolver, OutputResolution, RenderGraph, RenderSegment, RenderSettings,
+    build_spec,
+};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+struct Resolver;
+impl MediaResolver for Resolver {
+    fn resolve(&self, m: &MediaDescriptor, _: aero_render::MediaQuality) -> Option<PathBuf> {
+        Some(m.original_path.clone())
+    }
+}
+fn ffmpeg() -> Option<PathBuf> {
+    std::env::var_os("AERO_FFMPEG")
+        .map(PathBuf::from)
+        .or_else(|| Some("ffmpeg".into()))
+}
+fn run(program: &Path, args: &[String]) {
+    let out = Command::new(program)
+        .args(args)
+        .output()
+        .expect("launch ffmpeg");
+    assert!(
+        out.status.success(),
+        "ffmpeg failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+fn descriptor(path: &Path, rate: Rational32, tb: Rational32) -> MediaDescriptor {
+    MediaDescriptor {
+        id: MediaId(1),
+        original_path: path.into(),
+        proxy_path: None,
+        frame_rate: rate,
+        time_base: tb,
+        frame_count: 600,
+        duration: SrcTime::new(60_000_000, tb),
+        resolution: Resolution {
+            width: 64,
+            height: 64,
+        },
+        has_audio: false,
+        dji_summary: None,
+        srt_path: None,
+    }
+}
+fn frame_md5(program: &Path, input: &Path) -> Vec<String> {
+    let out = Command::new(program)
+        .args(["-v", "error", "-i"])
+        .arg(input)
+        .args(["-f", "framemd5", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+        .map(|line| line.rsplit(',').next().unwrap().trim().to_owned())
+        .collect()
+}
+fn tmp() -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let p = std::env::temp_dir().join(format!(
+        "aero-render-integration-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&p).unwrap();
+    p
+}
+
+#[test]
+fn ffmpeg_cut_reorder_is_frame_exact() {
+    let Some(ff) = ffmpeg() else { return };
+    if Command::new(&ff).arg("-version").output().is_err() {
+        return;
+    }
+    let dir = tmp();
+    let source = dir.join("src.mkv");
+    run(
+        &ff,
+        &[
+            "-v".into(),
+            "error".into(),
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            "testsrc2=size=64x64:rate=30000/1001".into(),
+            "-frames:v".into(),
+            "60".into(),
+            "-c:v".into(),
+            "ffv1".into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+            source.to_string_lossy().into_owned(),
+        ],
+    );
+    let rate = FrameRate::Fps29_97;
+    let ffps = rate.frame_flicks();
+    let mut segs = Vec::new();
+    for (index, (first, seq)) in [(10, 0), (40, 10), (0, 20)].into_iter().enumerate() {
+        segs.push(RenderSegment {
+            media_id: MediaId(1),
+            source_in: ExactTime::new(i128::from(first) * 1001, 30_000).unwrap(),
+            source_out: ExactTime::new(i128::from(first + 10) * 1001, 30_000).unwrap(),
+            seq_start: SeqTime(seq * ffps),
+            duration: SeqTime(10 * ffps),
+            source_first_frame: first,
+            source_end_frame: first + 10,
+            sequence_first_frame: seq,
+            frame_count: 10,
+        });
+        let _ = index;
+    }
+    let graph = RenderGraph {
+        frame_rate: Rational32::new(30_000, 1001),
+        resolution: OutputResolution {
+            width: 64,
+            height: 64,
+        },
+        segments: segs,
+        total_frames: 30,
+    };
+    let media = vec![descriptor(
+        &source,
+        Rational32::new(30_000, 1001),
+        Rational32::new(1, 30_000),
+    )];
+    let script = dir.join("cut.filter");
+    let output = dir.join("cut.mkv");
+    let mut spec = build_spec(
+        &graph,
+        &media,
+        &Resolver,
+        RenderSettings::Export1080p,
+        ff.clone(),
+        &script,
+        &output,
+        Encoder::Libx264,
+    )
+    .unwrap();
+    for i in 0..spec.args.len() {
+        if spec.args[i] == "libx264" {
+            spec.args[i] = "ffv1".into()
+        }
+        if spec.args[i] == "mp4" {
+            spec.args[i] = "matroska".into()
+        }
+    }
+    let mut cmd = Command::new(&spec.program);
+    cmd.args(&spec.args);
+    let result = cmd.output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let oracle_script = dir.join("oracle.filter");
+    std::fs::write(&oracle_script,"[0:v]trim=start_frame=10:end_frame=20,setpts=PTS-STARTPTS,scale=64:64,fps=30000/1001,format=yuv420p[a];[1:v]trim=start_frame=40:end_frame=50,setpts=PTS-STARTPTS,scale=64:64,fps=30000/1001,format=yuv420p[b];[2:v]trim=start_frame=0:end_frame=10,setpts=PTS-STARTPTS,scale=64:64,fps=30000/1001,format=yuv420p[c];[a][b][c]concat=n=3:v=1:a=0[out]\n").unwrap();
+    let oracle = dir.join("oracle.mkv");
+    run(
+        &ff,
+        &[
+            "-v".into(),
+            "error".into(),
+            "-i".into(),
+            source.to_string_lossy().into_owned(),
+            "-i".into(),
+            source.to_string_lossy().into_owned(),
+            "-i".into(),
+            source.to_string_lossy().into_owned(),
+            "-/filter_complex".into(),
+            oracle_script.to_string_lossy().into_owned(),
+            "-map".into(),
+            "[out]".into(),
+            "-c:v".into(),
+            "ffv1".into(),
+            "-color_primaries".into(),
+            "bt709".into(),
+            "-color_trc".into(),
+            "bt709".into(),
+            "-colorspace".into(),
+            "bt709".into(),
+            oracle.to_string_lossy().into_owned(),
+        ],
+    );
+    let actual = frame_md5(&ff, &output);
+    let expected = frame_md5(&ff, &oracle);
+    assert_eq!(actual.len(), 30);
+    assert_eq!(actual, expected);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
+    let Some(ff) = ffmpeg() else { return };
+    if Command::new(&ff).arg("-version").output().is_err() {
+        return;
+    }
+    let dir = tmp();
+    let source = dir.join("source-5994.mkv");
+    run(
+        &ff,
+        &[
+            "-v".into(),
+            "error".into(),
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            "testsrc2=size=64x64:rate=60000/1001".into(),
+            "-frames:v".into(),
+            "60".into(),
+            "-c:v".into(),
+            "ffv1".into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+            source.to_string_lossy().into_owned(),
+        ],
+    );
+    let frames = 30i64;
+    let segment = RenderSegment {
+        media_id: MediaId(1),
+        source_in: ExactTime::ZERO,
+        source_out: ExactTime::new(1001, 1000).unwrap(),
+        seq_start: SeqTime::ZERO,
+        duration: SeqTime(frames * FrameRate::Fps29_97.frame_flicks()),
+        source_first_frame: 0,
+        source_end_frame: 60,
+        sequence_first_frame: 0,
+        frame_count: 30,
+    };
+    let graph = RenderGraph {
+        frame_rate: Rational32::new(30_000, 1001),
+        resolution: OutputResolution {
+            width: 64,
+            height: 64,
+        },
+        segments: vec![segment],
+        total_frames: 30,
+    };
+    let media = vec![descriptor(
+        &source,
+        Rational32::new(60_000, 1001),
+        Rational32::new(1, 60_000),
+    )];
+    let output = dir.join("conformed.mkv");
+    let script = dir.join("conform.filter");
+    let mut spec = build_spec(
+        &graph,
+        &media,
+        &Resolver,
+        RenderSettings::Export1080p,
+        ff.clone(),
+        &script,
+        &output,
+        Encoder::Libx264,
+    )
+    .unwrap();
+    for i in 0..spec.args.len() {
+        if spec.args[i] == "libx264" {
+            spec.args[i] = "ffv1".into()
+        }
+        if spec.args[i] == "mp4" {
+            spec.args[i] = "matroska".into()
+        }
+    }
+    let child = Command::new(&spec.program)
+        .args(&spec.args)
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    assert_eq!(frame_md5(&ff, &output).len(), 30);
+    let ffprobe = std::env::var_os("AERO_FFPROBE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "ffprobe".into());
+    let probe = Command::new(ffprobe)
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=r_frame_rate,duration",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&output)
+        .output()
+        .expect("launch ffprobe");
+    assert!(probe.status.success());
+    let s = String::from_utf8_lossy(&probe.stdout);
+    assert!(s.contains("30000/1001"), "{s}");
+    let _ = std::fs::remove_dir_all(dir);
+}
