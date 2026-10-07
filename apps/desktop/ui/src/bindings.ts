@@ -62,18 +62,18 @@ function __makeEvents__<T extends Record<string, any>>(
 
 				return new Proxy((() => {}) as any, {
 					apply: (_, __, [window]: [__WebviewWindow__]) => ({
-						listen: (arg: Record<string, unknown>) => window.listen(name, arg),
-						once: (arg: Record<string, unknown>) => window.once(name, arg),
-						emit: (arg: Record<string, unknown>) => window.emit(name, arg),
+						listen: (arg: any) => window.listen(name, arg),
+						once: (arg: any) => window.once(name, arg),
+						emit: (arg: any) => window.emit(name, arg),
 					}),
 					get: (_, command: keyof __EventObj__<any>) => {
 						switch (command) {
 							case "listen":
-								return (arg: Record<string, unknown>) => TAURI_API_EVENT.listen(name, arg);
+								return (arg: any) => TAURI_API_EVENT.listen(name, arg);
 							case "once":
-								return (arg: Record<string, unknown>) => TAURI_API_EVENT.once(name, arg);
+								return (arg: any) => TAURI_API_EVENT.once(name, arg);
 							case "emit":
-								return (arg: Record<string, unknown>) => TAURI_API_EVENT.emit(name, arg);
+								return (arg: any) => TAURI_API_EVENT.emit(name, arg);
 						}
 					},
 				});
