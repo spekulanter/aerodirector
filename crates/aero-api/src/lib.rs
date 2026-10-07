@@ -1,0 +1,626 @@
+//! The only mutable project API: revision checked edits, registry and project files.
+use aero_core::{
+    command::{Command, Edge},
+    history::{Branch, HistoryError, Rev},
+    ids::{ClipId, DraftId, MediaId, ProjectId, TrackId},
+    model::{ClipContent, MediaInfo, MediaRegistry, Project, V1, validate},
+    snapshot::{SnapshotHash, snapshot_hash},
+    source::{ExactTime, SourceMap},
+    time::{FrameRate, Rational32, SeqRange, SeqTime, SrcTime},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Resolution {
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaDescriptor {
+    pub id: MediaId,
+    pub original_path: PathBuf,
+    pub proxy_path: Option<PathBuf>,
+    pub frame_rate: Rational32,
+    pub time_base: Rational32,
+    pub frame_count: u64,
+    pub duration: SrcTime,
+    pub resolution: Resolution,
+    pub has_audio: bool,
+    pub dji_summary: Option<serde_json::Value>,
+    pub srt_path: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EditRequest {
+    Append {
+        clip_id: ClipId,
+        media_id: MediaId,
+        source_in: ExactTime,
+        source_out: ExactTime,
+    },
+    Insert {
+        clip_id: ClipId,
+        media_id: MediaId,
+        at: SeqTime,
+        source_in: ExactTime,
+        source_out: ExactTime,
+    },
+    Split {
+        clip_id: ClipId,
+        at: SeqTime,
+        right_clip_id: ClipId,
+    },
+    Trim {
+        clip_id: ClipId,
+        edge: Edge,
+        delta: SeqTime,
+    },
+    Move {
+        clip_id: ClipId,
+        track_id: TrackId,
+        at: SeqTime,
+    },
+    Reorder {
+        clip_id: ClipId,
+        to_index: usize,
+    },
+    Delete {
+        clip_id: ClipId,
+    },
+    RippleDelete {
+        track_id: TrackId,
+        range: SeqRange,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineClip {
+    pub clip_id: ClipId,
+    pub media_id: MediaId,
+    pub sequence_start: SeqTime,
+    pub duration: SeqTime,
+    pub source_in: ExactTime,
+    pub source_out: ExactTime,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineView {
+    pub clips: Vec<TimelineClip>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevisionState {
+    pub revision: Rev,
+    pub can_undo: bool,
+    pub can_redo: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error("stale revision: expected {expected:?}, current revision is {actual:?}")]
+    StaleRevision { expected: Rev, actual: Rev },
+    #[error("unknown media {0}")]
+    UnknownMedia(MediaId),
+    #[error("invalid source range")]
+    InvalidSourceRange,
+    #[error("source duration cannot be represented in sequence flicks")]
+    InexactDuration,
+    #[error("media metadata is invalid")]
+    InvalidMedia,
+    #[error(transparent)]
+    Batch(#[from] aero_core::history::BatchError),
+    #[error(transparent)]
+    History(#[from] HistoryError),
+    #[error(transparent)]
+    Command(#[from] aero_core::command::CommandError),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error("unsupported project format version {0}")]
+    UnknownFormatVersion(u32),
+    #[error("project file has invalid core/media state: {0}")]
+    InvalidProject(String),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFile {
+    format_version: u32,
+    core: Project,
+    media: Vec<MediaDescriptor>,
+    ui: serde_json::Value,
+    resolution: Resolution,
+}
+const FORMAT_VERSION: u32 = 1;
+static TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+pub struct ProjectSession {
+    branch: Branch,
+    registry: MediaRegistry,
+    media: Vec<MediaDescriptor>,
+    resolution: Resolution,
+    ui: serde_json::Value,
+}
+
+impl ProjectSession {
+    pub fn new(project_id: ProjectId, frame_rate: FrameRate, resolution: Resolution) -> Self {
+        let registry = MediaRegistry::default();
+        let project = Project::new_mvp(project_id, frame_rate);
+        let branch = Branch::new(project, &registry).expect("empty project is valid");
+        Self {
+            branch,
+            registry,
+            media: Vec::new(),
+            resolution,
+            ui: serde_json::Value::Null,
+        }
+    }
+    pub fn register_media(&mut self, descriptor: MediaDescriptor) -> Result<(), SessionError> {
+        let info = media_info(&descriptor)?;
+        let mut candidate = self.registry.clone();
+        candidate.insert(info);
+        validate(self.branch.project(), &candidate)
+            .map_err(|e| SessionError::InvalidProject(e.to_string()))?;
+        self.registry = candidate;
+        if let Some(existing) = self.media.iter_mut().find(|m| m.id == descriptor.id) {
+            *existing = descriptor;
+        } else {
+            self.media.push(descriptor);
+            self.media.sort_by_key(|m| m.id);
+        }
+        Ok(())
+    }
+    pub fn apply(
+        &mut self,
+        expected_revision: Rev,
+        request: EditRequest,
+    ) -> Result<Rev, SessionError> {
+        self.apply_batch(expected_revision, vec![request])
+    }
+    pub fn apply_batch(
+        &mut self,
+        expected_revision: Rev,
+        requests: Vec<EditRequest>,
+    ) -> Result<Rev, SessionError> {
+        self.check_revision(expected_revision)?;
+        let mut append_at = self.branch.project().track(V1).expect("V1 exists").end();
+        let mut commands = Vec::with_capacity(requests.len());
+        for request in requests {
+            let is_append = matches!(request, EditRequest::Append { .. });
+            let command = self.command(request, append_at)?;
+            if is_append && let Command::AddClip { duration, .. } = &command {
+                append_at = append_at
+                    .checked_add(*duration)
+                    .ok_or(SessionError::InexactDuration)?;
+            }
+            commands.push(command);
+        }
+        let draft_id = DraftId(self.branch.id().0 ^ self.branch.head().0.wrapping_add(1));
+        let mut draft = self.branch.create_draft(draft_id);
+        draft.apply(draft.head(), commands, &self.registry)?;
+        self.branch
+            .accept(&draft, &self.registry)
+            .map_err(|e| SessionError::InvalidProject(e.to_string()))?;
+        Ok(self.branch.head())
+    }
+    fn check_revision(&self, expected: Rev) -> Result<(), SessionError> {
+        if expected != self.branch.head() {
+            Err(SessionError::StaleRevision {
+                expected,
+                actual: self.branch.head(),
+            })
+        } else {
+            Ok(())
+        }
+    }
+    fn command(&self, r: EditRequest, append_at: SeqTime) -> Result<Command, SessionError> {
+        Ok(match r {
+            EditRequest::Append {
+                clip_id,
+                media_id,
+                source_in,
+                source_out,
+            } => self.add(clip_id, media_id, append_at, source_in, source_out)?,
+            EditRequest::Insert {
+                clip_id,
+                media_id,
+                at,
+                source_in,
+                source_out,
+            } => self.add(clip_id, media_id, at, source_in, source_out)?,
+            EditRequest::Split {
+                clip_id,
+                at,
+                right_clip_id,
+            } => Command::SplitClip {
+                clip: clip_id,
+                at,
+                new_clip_id: right_clip_id,
+            },
+            EditRequest::Trim {
+                clip_id,
+                edge,
+                delta,
+            } => Command::TrimClip {
+                clip: clip_id,
+                edge,
+                delta,
+            },
+            EditRequest::Move {
+                clip_id,
+                track_id,
+                at,
+            } => Command::MoveClip {
+                clip: clip_id,
+                track: track_id,
+                start: at,
+            },
+            EditRequest::Reorder { clip_id, to_index } => Command::Reorder {
+                clip: clip_id,
+                to_index,
+            },
+            EditRequest::Delete { clip_id } => Command::RemoveClip { clip: clip_id },
+            EditRequest::RippleDelete { track_id, range } => Command::RippleDelete {
+                track: track_id,
+                range,
+            },
+        })
+    }
+    fn add(
+        &self,
+        clip_id: ClipId,
+        media_id: MediaId,
+        at: SeqTime,
+        source_in: ExactTime,
+        source_out: ExactTime,
+    ) -> Result<Command, SessionError> {
+        let descriptor = self
+            .media
+            .iter()
+            .find(|m| m.id == media_id)
+            .ok_or(SessionError::UnknownMedia(media_id))?;
+        let order = source_in
+            .cmp_exact(source_out)
+            .map_err(|_| SessionError::InvalidSourceRange)?;
+        if source_in.validate().is_err() || source_out.validate().is_err() || !order.is_lt() {
+            return Err(SessionError::InvalidSourceRange);
+        }
+        let delta = ExactTime::new(
+            source_out
+                .num
+                .checked_mul(source_in.den)
+                .and_then(|a| {
+                    source_in
+                        .num
+                        .checked_mul(source_out.den)
+                        .and_then(|b| a.checked_sub(b))
+                })
+                .ok_or(SessionError::InvalidSourceRange)?,
+            source_out
+                .den
+                .checked_mul(source_in.den)
+                .ok_or(SessionError::InvalidSourceRange)?,
+        )
+        .map_err(|_| SessionError::InvalidSourceRange)?;
+        let flick_n = delta
+            .num
+            .checked_mul(i128::from(aero_core::time::FLICKS_PER_SECOND))
+            .ok_or(SessionError::InexactDuration)?;
+        if flick_n % delta.den != 0 {
+            return Err(SessionError::InexactDuration);
+        }
+        let duration = i64::try_from(flick_n / delta.den)
+            .map(SeqTime)
+            .map_err(|_| SessionError::InexactDuration)?;
+        let anchor = SrcTime::new(0, descriptor.time_base);
+        let offset = source_in;
+        Ok(Command::AddClip {
+            track: V1,
+            clip_id,
+            content: ClipContent::Media {
+                media: media_id,
+                source: SourceMap { anchor, offset },
+            },
+            start: at,
+            duration,
+        })
+    }
+    pub fn undo(&mut self, expected_revision: Rev) -> Result<Rev, SessionError> {
+        self.check_revision(expected_revision)?;
+        Ok(self.branch.undo(&self.registry)?)
+    }
+    pub fn redo(&mut self, expected_revision: Rev) -> Result<Rev, SessionError> {
+        self.check_revision(expected_revision)?;
+        Ok(self.branch.redo(&self.registry)?)
+    }
+    pub fn revision_state(&self) -> RevisionState {
+        RevisionState {
+            revision: self.branch.head(),
+            can_undo: self.branch.undo_depth() > 0,
+            can_redo: self.branch.redo_depth() > 0,
+        }
+    }
+    pub fn media_list(&self) -> &[MediaDescriptor] {
+        &self.media
+    }
+    pub fn timeline_view(&self) -> Result<TimelineView, SessionError> {
+        let mut clips = Vec::new();
+        for track in &self.branch.project().tracks {
+            for clip in track.ordered() {
+                if let ClipContent::Media { media, source } = &clip.content {
+                    let source_in = source
+                        .mapped_time(SeqTime::ZERO)
+                        .map_err(|e| SessionError::InvalidProject(e.to_string()))?;
+                    let source_out = source
+                        .mapped_time(clip.duration())
+                        .map_err(|e| SessionError::InvalidProject(e.to_string()))?;
+                    clips.push(TimelineClip {
+                        clip_id: clip.id,
+                        media_id: *media,
+                        sequence_start: clip.seq.start,
+                        duration: clip.duration(),
+                        source_in,
+                        source_out,
+                    });
+                }
+            }
+        }
+        Ok(TimelineView { clips })
+    }
+    pub fn snapshot_hash(&self) -> SnapshotHash {
+        snapshot_hash(self.branch.project())
+    }
+    pub fn set_ui_state(&mut self, ui: serde_json::Value) {
+        self.ui = ui;
+    }
+    pub fn save(&self, path: impl AsRef<Path>) -> Result<(), SessionError> {
+        let path = path.as_ref();
+        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let temp = parent.join(format!(
+            ".{name}.{}.{}.tmp",
+            std::process::id(),
+            TEMP_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let result = (|| {
+            let file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp)?;
+            let mut writer = io::BufWriter::new(file);
+            serde_json::to_writer(
+                &mut writer,
+                &ProjectFile {
+                    format_version: FORMAT_VERSION,
+                    core: self.branch.project().clone(),
+                    media: self.media.clone(),
+                    ui: self.ui.clone(),
+                    resolution: self.resolution,
+                },
+            )?;
+            writer.flush()?;
+            writer.get_ref().sync_all()?;
+            drop(writer);
+            replace_file(&temp, path)?;
+            #[cfg(unix)]
+            File::open(parent)?.sync_all()?;
+            Ok::<_, SessionError>(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        result
+    }
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, SessionError> {
+        let value: serde_json::Value = serde_json::from_reader(File::open(path)?)?;
+        let version = value
+            .get("format_version")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or_else(|| {
+                SessionError::InvalidProject("missing or invalid format_version".into())
+            })?;
+        if version != FORMAT_VERSION {
+            return Err(SessionError::UnknownFormatVersion(version));
+        }
+        let file: ProjectFile = serde_json::from_value(value)?;
+        let mut registry = MediaRegistry::default();
+        for m in &file.media {
+            if registry.get(m.id).is_some() {
+                return Err(SessionError::InvalidMedia);
+            }
+            registry.insert(media_info(m)?);
+        }
+        validate(&file.core, &registry).map_err(|e| SessionError::InvalidProject(e.to_string()))?;
+        let branch = Branch::new(file.core, &registry)
+            .map_err(|e| SessionError::InvalidProject(e.to_string()))?;
+        Ok(Self {
+            branch,
+            registry,
+            media: file.media,
+            resolution: file.resolution,
+            ui: file.ui,
+        })
+    }
+}
+
+fn media_info(descriptor: &MediaDescriptor) -> Result<MediaInfo, SessionError> {
+    if !descriptor.time_base.is_valid_time_base()
+        || !descriptor.frame_rate.is_valid_time_base()
+        || descriptor.duration.time_base != descriptor.time_base
+        || descriptor.duration.ticks <= 0
+        || descriptor.frame_count == 0
+        || descriptor.resolution.width == 0
+        || descriptor.resolution.height == 0
+    {
+        return Err(SessionError::InvalidMedia);
+    }
+    let info = MediaInfo {
+        id: descriptor.id,
+        time_base: descriptor.time_base,
+        available_start: SrcTime::new(0, descriptor.time_base),
+        available_end: descriptor.duration,
+        has_video: true,
+        has_audio: descriptor.has_audio,
+    };
+    info.validate().map_err(|_| SessionError::InvalidMedia)?;
+    Ok(info)
+}
+
+fn replace_file(temp: &Path, destination: &Path) -> io::Result<()> {
+    fs::rename(temp, destination)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aero_core::source::ExactTime;
+
+    fn session() -> ProjectSession {
+        let mut s = ProjectSession::new(
+            ProjectId(1),
+            FrameRate::Fps29_97,
+            Resolution {
+                width: 1920,
+                height: 1080,
+            },
+        );
+        s.register_media(MediaDescriptor {
+            id: MediaId(2),
+            original_path: "original.mp4".into(),
+            proxy_path: Some("proxy.mp4".into()),
+            frame_rate: Rational32::new(30_000, 1001),
+            time_base: Rational32::new(1, 30_000),
+            frame_count: 300,
+            duration: SrcTime::new(300_000, Rational32::new(1, 30_000)),
+            resolution: Resolution {
+                width: 3840,
+                height: 2160,
+            },
+            has_audio: true,
+            dji_summary: Some(serde_json::json!({"model":"Mini 3"})),
+            srt_path: None,
+        })
+        .unwrap();
+        s
+    }
+    fn sec(n: i128, d: i128) -> ExactTime {
+        ExactTime::new(n, d).unwrap()
+    }
+    fn append(id: u64, end: i128) -> EditRequest {
+        EditRequest::Append {
+            clip_id: ClipId(id),
+            media_id: MediaId(2),
+            source_in: sec(0, 1),
+            source_out: sec(end * 1001, 30_000),
+        }
+    }
+
+    #[test]
+    fn stale_revision_does_not_mutate() {
+        let mut s = session();
+        let before = s.snapshot_hash();
+        assert!(matches!(
+            s.apply(Rev(9), append(3, 1)),
+            Err(SessionError::StaleRevision { .. })
+        ));
+        assert_eq!(s.snapshot_hash(), before);
+    }
+    #[test]
+    fn failed_batch_is_atomic() {
+        let mut s = session();
+        let before = s.snapshot_hash();
+        let result = s.apply_batch(
+            Rev(0),
+            vec![
+                append(3, 1),
+                EditRequest::Delete {
+                    clip_id: ClipId(99),
+                },
+            ],
+        );
+        assert!(result.is_err());
+        assert_eq!(s.snapshot_hash(), before);
+        assert_eq!(s.revision_state().revision, Rev(0));
+    }
+    #[test]
+    fn undo_redo_restore_edits_as_one_revision() {
+        let mut s = session();
+        s.apply_batch(Rev(0), vec![append(3, 30), append(4, 30)])
+            .unwrap();
+        assert_eq!(s.timeline_view().unwrap().clips.len(), 2);
+        assert_eq!(s.undo(Rev(1)).unwrap(), Rev(2));
+        assert!(s.timeline_view().unwrap().clips.is_empty());
+        assert_eq!(s.redo(Rev(2)).unwrap(), Rev(3));
+        assert_eq!(s.timeline_view().unwrap().clips.len(), 2);
+    }
+    #[test]
+    fn split_and_trim_preserve_exact_2997_source_map() {
+        let mut s = session();
+        s.apply(Rev(0), append(3, 90)).unwrap();
+        let frame = SeqTime(FrameRate::Fps29_97.frame_flicks());
+        s.apply(
+            Rev(1),
+            EditRequest::Split {
+                clip_id: ClipId(3),
+                at: frame,
+                right_clip_id: ClipId(4),
+            },
+        )
+        .unwrap();
+        s.apply(
+            Rev(2),
+            EditRequest::Trim {
+                clip_id: ClipId(4),
+                edge: Edge::In,
+                delta: frame,
+            },
+        )
+        .unwrap();
+        let timeline = s.timeline_view().unwrap();
+        assert_eq!(timeline.clips[0].source_out, sec(1001, 30_000));
+        assert_eq!(timeline.clips[1].source_in, sec(1001, 15_000));
+    }
+    #[test]
+    fn save_open_round_trip_and_success_leaves_no_temp_file() {
+        let mut s = session();
+        s.apply(Rev(0), append(3, 60)).unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "aero-api-{}-{}",
+            std::process::id(),
+            TEMP_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("project.json");
+        s.save(&path).unwrap();
+        let reopened = ProjectSession::open(&path).unwrap();
+        assert_eq!(
+            s.timeline_view().unwrap(),
+            reopened.timeline_view().unwrap()
+        );
+        assert_eq!(s.snapshot_hash(), reopened.snapshot_hash());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn unknown_project_version_is_rejected() {
+        let dir = std::env::temp_dir().join(format!("aero-api-version-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("project.json");
+        fs::write(&path, r#"{"format_version":2,"core":{},"media":[],"ui":null,"resolution":{"width":1,"height":1}}"#).unwrap();
+        assert!(matches!(
+            ProjectSession::open(&path),
+            Err(SessionError::UnknownFormatVersion(2))
+        ));
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

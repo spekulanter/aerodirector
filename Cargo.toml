@@ -3,8 +3,8 @@
 # apps/desktop. The pure core, DJI parser, media adapters and Windows desktop shell exist; add other members as they land.
 [workspace]
 resolver = "3"
-members = ["crates/aero-core", "crates/aero-dji", "crates/aero-media", "apps/desktop"]
-default-members = ["crates/aero-core", "crates/aero-media"]
+members = ["crates/aero-core", "crates/aero-dji", "crates/aero-media", "crates/aero-api", "apps/desktop"]
+default-members = ["crates/aero-core", "crates/aero-media", "crates/aero-api"]
 
 [workspace.package]
 edition = "2024"
