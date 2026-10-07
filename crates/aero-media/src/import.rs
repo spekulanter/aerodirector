@@ -55,6 +55,8 @@ pub enum ImportError {
     NoVideo,
     #[error("invalid or missing exact stream facts: {0}")]
     Facts(&'static str),
+    #[error("frame count unavailable; re-probe with -count_packets")]
+    FrameCountMissing,
     #[error("ffmpeg failed using {encoder}: {message}")]
     Encode { encoder: String, message: String },
     #[error("proxy verification failed: {0}")]
@@ -159,13 +161,15 @@ pub fn parse_probe_json(bytes: &[u8]) -> Result<ProbeFacts, ImportError> {
         .as_deref()
         .and_then(|s| s.parse().ok())
         .or_else(|| video.nb_read_frames.as_deref().and_then(|s| s.parse().ok()))
+        // nb_read_packets as a frame count assumes one video frame per packet,
+        // which holds for the Mini 3 H.264 sources.
         .or_else(|| {
             video
                 .nb_read_packets
                 .as_deref()
                 .and_then(|s| s.parse().ok())
         })
-        .ok_or(ImportError::Facts("frame count; request -count_packets"))?;
+        .ok_or(ImportError::FrameCountMissing)?;
     let ticks = video
         .duration_ts
         .as_deref()
@@ -261,8 +265,10 @@ pub fn proxy_args(input: &Path, output: &Path, facts: &ProbeFacts, encoder: &str
             "passthrough",
             "-enc_time_base:v",
             &format!("{}/{}", facts.frame_rate.den, facts.frame_rate.num),
+            // Timescale = source-rate numerator, so ticks/frame = denominator is an
+            // exact integer (90000 would be 1501.5 ticks/frame at 60000/1001).
             "-video_track_timescale",
-            "90000",
+            &facts.frame_rate.num.to_string(),
             "-progress",
             "pipe:1",
             "-nostats",
@@ -338,7 +344,7 @@ fn probe(path: &Path) -> Result<(ProbeFacts, Vec<u8>), ImportError> {
     }
     match parse_probe_json(&out.stdout.bytes) {
         Ok(facts) => Ok((facts, out.stdout.bytes)),
-        Err(ImportError::Facts("frame count; request -count_packets")) => {
+        Err(ImportError::FrameCountMissing) => {
             let fallback = SystemRunner
                 .run(
                     &ProcessSpec::new(&ffprobe, Duration::from_secs(3600))
@@ -740,19 +746,37 @@ mod tests {
         );
     }
     #[test]
-    fn proxy_maps_only_first_video_stream() {
-        let f = ProbeFacts {
-            frame_rate: Rational32::new(30000, 1001),
-            time_base: Rational32::new(1, 30000),
-            frame_count: 3,
-            duration: SrcTime::new(1, Rational32::new(1, 1)),
-            width: 1920,
-            height: 1080,
-            has_audio: false,
-            start_pts: Some(0),
-        };
-        let a = proxy_args(Path::new("in.mov"), Path::new("out.mp4"), &f, "libx264");
-        let s: Vec<_> = a.iter().map(|x| x.to_string_lossy()).collect();
-        assert!(s.windows(2).any(|w| w == ["-map", "0:v:0"]));
+    fn proxy_args_maps_video_and_pins_exact_timescale() {
+        for (num, den, timescale) in [
+            (30000, 1001, "30000"),
+            (60000, 1001, "60000"),
+            (25, 1, "25"),
+        ] {
+            let f = ProbeFacts {
+                frame_rate: Rational32::new(num, den),
+                time_base: Rational32::new(1, 30000),
+                frame_count: 3,
+                duration: SrcTime::new(1, Rational32::new(1, 1)),
+                width: 1920,
+                height: 1080,
+                has_audio: false,
+                start_pts: Some(0),
+            };
+            let a = proxy_args(Path::new("in.mov"), Path::new("out.mp4"), &f, "libx264");
+            let s: Vec<_> = a.iter().map(|x| x.to_string_lossy()).collect();
+            assert!(s.windows(2).any(|w| w == ["-map", "0:v:0"]));
+            assert!(s.windows(2).any(|w| w == ["-fps_mode", "passthrough"]));
+            let enc_time_base = format!("{den}/{num}");
+            assert!(
+                s.windows(2)
+                    .any(|w| w == ["-enc_time_base:v", enc_time_base.as_str()]),
+                "missing -enc_time_base:v {enc_time_base} in {s:?}"
+            );
+            assert!(
+                s.windows(2)
+                    .any(|w| w == ["-video_track_timescale", timescale]),
+                "missing -video_track_timescale {timescale} in {s:?}"
+            );
+        }
     }
 }
