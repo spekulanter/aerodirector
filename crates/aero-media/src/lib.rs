@@ -10,6 +10,8 @@
 #![forbid(unsafe_code)]
 
 pub mod fixtures;
+pub mod import;
+pub mod jobs;
 pub mod parse;
 pub mod probe;
 pub mod report;
