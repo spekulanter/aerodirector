@@ -12,11 +12,16 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 aero-core = { path = "../../crates/aero-core" }
+aero-api = { path = "../../crates/aero-api", features = ["specta"] }
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", features = ["specta"] }
 specta = { version = "=2.0.0-rc.22", features = ["derive"] }
 specta-typescript = "=0.0.9"
 tauri-specta = { version = "=2.0.0-rc.21", features = ["typescript"] }
+tauri-plugin-dialog = "2"
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
 
 [lints]
 workspace = true

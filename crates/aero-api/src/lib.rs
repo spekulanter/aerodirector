@@ -17,6 +17,7 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct Resolution {
     pub width: u32,
@@ -24,22 +25,29 @@ pub struct Resolution {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct MediaDescriptor {
     pub id: MediaId,
+    #[cfg_attr(feature = "specta", specta(type = String))]
     pub original_path: PathBuf,
+    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub proxy_path: Option<PathBuf>,
     pub frame_rate: Rational32,
     pub time_base: Rational32,
+    #[cfg_attr(feature = "specta", specta(type = f64))]
     pub frame_count: u64,
     pub duration: SrcTime,
     pub resolution: Resolution,
     pub has_audio: bool,
+    #[cfg_attr(feature = "specta", specta(type = Option<serde_json::Value>))]
     pub dji_summary: Option<serde_json::Value>,
+    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub srt_path: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EditRequest {
     Append {
@@ -72,6 +80,7 @@ pub enum EditRequest {
     },
     Reorder {
         clip_id: ClipId,
+        #[cfg_attr(feature = "specta", specta(type = u32))]
         to_index: usize,
     },
     Delete {
@@ -84,6 +93,7 @@ pub enum EditRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TimelineClip {
     pub clip_id: ClipId,
     pub media_id: MediaId,
@@ -93,10 +103,12 @@ pub struct TimelineClip {
     pub source_out: ExactTime,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TimelineView {
     pub clips: Vec<TimelineClip>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RevisionState {
     pub revision: Rev,
     pub can_undo: bool,
@@ -474,6 +486,46 @@ fn media_info(descriptor: &MediaDescriptor) -> Result<MediaInfo, SessionError> {
     };
     info.validate().map_err(|_| SessionError::InvalidMedia)?;
     Ok(info)
+}
+
+#[cfg(all(test, feature = "specta"))]
+mod specta_serde_tests {
+    use super::*;
+    use aero_core::{history::Rev, ids::ClipId};
+
+    #[test]
+    fn dto_json_uses_the_specta_string_shapes() {
+        let id = serde_json::to_value(ClipId(42)).unwrap();
+        assert_eq!(id, serde_json::json!("clp_000000000000002a"));
+        let exact = serde_json::to_value(ExactTime::new(3, 2).unwrap()).unwrap();
+        assert_eq!(exact, serde_json::json!({"num":"3","den":"2"}));
+        let src = serde_json::to_value(SrcTime::new(i64::MAX, Rational32::new(1, 30_000))).unwrap();
+        assert_eq!(
+            src,
+            serde_json::json!({"ticks":i64::MAX.to_string(),"time_base":{"num":1,"den":30_000}})
+        );
+        let revision = serde_json::to_value(Rev(u64::MAX)).unwrap();
+        assert_eq!(revision, serde_json::json!(u64::MAX.to_string()));
+        let request = serde_json::to_value(EditRequest::Append {
+            clip_id: ClipId(42),
+            media_id: MediaId(7),
+            source_in: ExactTime::ZERO,
+            source_out: ExactTime::new(3, 2).unwrap(),
+        })
+        .unwrap();
+        assert_eq!(
+            request,
+            serde_json::json!({"type":"append","clip_id":"clp_000000000000002a","media_id":"med_0000000000000007","source_in":{"num":"0","den":"1"},"source_out":{"num":"3","den":"2"}})
+        );
+        assert_eq!(
+            serde_json::to_value(FrameRate::Fps29_97).unwrap(),
+            serde_json::json!("30000/1001")
+        );
+        assert_eq!(
+            serde_json::to_value(SeqTime(9)).unwrap(),
+            serde_json::json!(9)
+        );
+    }
 }
 
 fn replace_file(temp: &Path, destination: &Path) -> io::Result<()> {

@@ -30,6 +30,15 @@ use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Rev(pub u64);
+#[cfg(feature = "specta")]
+impl specta::Type for Rev {
+    fn inline(
+        map: &mut specta::TypeCollection,
+        generics: specta::Generics,
+    ) -> specta::datatype::DataType {
+        <String as specta::Type>::inline(map, generics)
+    }
+}
 impl Serialize for Rev {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(&self.0)

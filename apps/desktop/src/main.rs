@@ -1,48 +1,269 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use aero_api::{
+    EditRequest, MediaDescriptor, ProjectSession, Resolution, RevisionState, SessionError,
+    TimelineView,
+};
+use aero_core::{history::Rev, ids::ProjectId, time::FrameRate};
 use serde::Serialize;
 use specta::Type;
-use tauri::Manager;
+use std::{
+    path::PathBuf,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+use tauri::State;
+
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct ApiError {
+    pub code: String,
+    pub message: String,
+}
+impl From<SessionError> for ApiError {
+    fn from(error: SessionError) -> Self {
+        let code = match &error {
+            SessionError::StaleRevision { .. } => "stale_revision",
+            SessionError::UnknownMedia(_) => "unknown_media",
+            SessionError::UnknownFormatVersion(_) => "unknown_format_version",
+            SessionError::Io(_) => "io",
+            SessionError::InvalidSourceRange
+            | SessionError::InexactDuration
+            | SessionError::InvalidMedia
+            | SessionError::InvalidProject(_)
+            | SessionError::Batch(_)
+            | SessionError::History(_)
+            | SessionError::Command(_) => "invalid_edit",
+            SessionError::Json(_) => "invalid_project",
+        };
+        Self {
+            code: code.into(),
+            message: error.to_string(),
+        }
+    }
+}
+struct OpenProject {
+    session: ProjectSession,
+    path: Option<PathBuf>,
+    dirty: bool,
+}
+#[derive(Default)]
+struct AppState {
+    project: Mutex<Option<OpenProject>>,
+}
+static PROJECT_IDS: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-struct ShellInfo {
-    version: String,
-    core_status: String,
+pub struct ProjectState {
+    pub revision: RevisionState,
+    pub timeline: TimelineView,
+    pub media: Vec<MediaDescriptor>,
+    pub project_path: Option<String>,
+    pub dirty: bool,
+}
+
+fn lock(state: &AppState) -> Result<std::sync::MutexGuard<'_, Option<OpenProject>>, ApiError> {
+    state.project.lock().map_err(|e| ApiError {
+        code: "internal".into(),
+        message: e.to_string(),
+    })
+}
+fn current_mut(
+    state: &AppState,
+) -> Result<std::sync::MutexGuard<'_, Option<OpenProject>>, ApiError> {
+    let guard = lock(state)?;
+    if guard.is_none() {
+        return Err(ApiError {
+            code: "no_project".into(),
+            message: "no project is open".into(),
+        });
+    }
+    Ok(guard)
 }
 
 #[tauri::command]
 #[specta::specta]
-fn shell_info(app: tauri::AppHandle) -> ShellInfo {
-    let one_second = aero_core::time::SeqTime::from_flicks(aero_core::time::FLICKS_PER_SECOND);
-    let info = ShellInfo {
-        version: app.package_info().version.to_string(),
-        core_status: format!("aero-core linked: one second = {one_second}"),
-    };
-    // This fixed, bounded marker proves WebView JS reached the permitted command.
-    // No user paths or media metadata are logged. WebView2 cache is user data too.
-    if let Ok(directory) = app.path().app_log_dir() {
-        let _ = std::fs::create_dir_all(&directory);
-        let _ = std::fs::write(
-            directory.join("startup.log"),
-            format!(
-                "UI_READY version={} core={}\n",
-                info.version, info.core_status
-            ),
-        );
+fn project_new(
+    state: State<'_, AppState>,
+    frame_rate: FrameRate,
+    width: u32,
+    height: u32,
+) -> Result<ProjectState, ApiError> {
+    *lock(&state)? = Some(OpenProject {
+        session: ProjectSession::new(
+            ProjectId(PROJECT_IDS.fetch_add(1, Ordering::Relaxed)),
+            frame_rate,
+            Resolution { width, height },
+        ),
+        path: None,
+        dirty: true,
+    });
+    get_state_inner(&state)
+}
+#[tauri::command]
+#[specta::specta]
+fn project_open(state: State<'_, AppState>, path: String) -> Result<ProjectState, ApiError> {
+    let session = ProjectSession::open(&path).map_err(ApiError::from)?;
+    *lock(&state)? = Some(OpenProject {
+        session,
+        path: Some(path.into()),
+        dirty: false,
+    });
+    get_state_inner(&state)
+}
+#[tauri::command]
+#[specta::specta]
+fn project_save(state: State<'_, AppState>) -> Result<(), ApiError> {
+    let mut guard = current_mut(&state)?;
+    let project = guard.as_mut().expect("checked above");
+    let path = project.path.as_ref().ok_or_else(|| ApiError {
+        code: "path_required".into(),
+        message: "project has not been saved; use save_as".into(),
+    })?;
+    project.session.save(path).map_err(ApiError::from)?;
+    project.dirty = false;
+    Ok(())
+}
+#[tauri::command]
+#[specta::specta]
+fn project_save_as(state: State<'_, AppState>, path: String) -> Result<(), ApiError> {
+    let mut guard = current_mut(&state)?;
+    let project = guard.as_mut().expect("checked above");
+    project.session.save(&path).map_err(ApiError::from)?;
+    project.path = Some(path.into());
+    project.dirty = false;
+    Ok(())
+}
+#[tauri::command]
+#[specta::specta]
+fn project_close(state: State<'_, AppState>) -> Result<(), ApiError> {
+    *lock(&state)? = None;
+    Ok(())
+}
+#[tauri::command]
+#[specta::specta]
+fn get_state(state: State<'_, AppState>) -> Result<ProjectState, ApiError> {
+    get_state_inner(&state)
+}
+fn get_state_inner(state: &AppState) -> Result<ProjectState, ApiError> {
+    let guard = lock(state)?;
+    let project = guard.as_ref().ok_or_else(|| ApiError {
+        code: "no_project".into(),
+        message: "no project is open".into(),
+    })?;
+    Ok(ProjectState {
+        revision: project.session.revision_state(),
+        timeline: project.session.timeline_view().map_err(ApiError::from)?,
+        media: project.session.media_list().to_vec(),
+        project_path: project
+            .path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
+        dirty: project.dirty,
+    })
+}
+fn autosave(project: &mut OpenProject) -> Result<(), ApiError> {
+    if let Some(path) = &project.path {
+        project.dirty = true;
+        project.session.save(path).map_err(ApiError::from)?;
+        project.dirty = false;
+    } else {
+        project.dirty = true;
     }
-    info
+    Ok(())
+}
+#[tauri::command]
+#[specta::specta]
+fn apply_edit(
+    state: State<'_, AppState>,
+    expected_revision: Rev,
+    request: EditRequest,
+) -> Result<Rev, ApiError> {
+    let mut guard = current_mut(&state)?;
+    let project = guard.as_mut().expect("checked above");
+    let revision = project
+        .session
+        .apply(expected_revision, request)
+        .map_err(ApiError::from)?;
+    autosave(project)?;
+    Ok(revision)
+}
+#[tauri::command]
+#[specta::specta]
+fn apply_batch(
+    state: State<'_, AppState>,
+    expected_revision: Rev,
+    requests: Vec<EditRequest>,
+) -> Result<Rev, ApiError> {
+    let mut guard = current_mut(&state)?;
+    let project = guard.as_mut().expect("checked above");
+    let revision = project
+        .session
+        .apply_batch(expected_revision, requests)
+        .map_err(ApiError::from)?;
+    autosave(project)?;
+    Ok(revision)
+}
+#[tauri::command]
+#[specta::specta]
+fn undo(state: State<'_, AppState>, expected_revision: Rev) -> Result<Rev, ApiError> {
+    let mut guard = current_mut(&state)?;
+    let project = guard.as_mut().expect("checked above");
+    let revision = project
+        .session
+        .undo(expected_revision)
+        .map_err(ApiError::from)?;
+    autosave(project)?;
+    Ok(revision)
+}
+#[tauri::command]
+#[specta::specta]
+fn redo(state: State<'_, AppState>, expected_revision: Rev) -> Result<Rev, ApiError> {
+    let mut guard = current_mut(&state)?;
+    let project = guard.as_mut().expect("checked above");
+    let revision = project
+        .session
+        .redo(expected_revision)
+        .map_err(ApiError::from)?;
+    autosave(project)?;
+    Ok(revision)
+}
+#[tauri::command]
+#[specta::specta]
+fn register_media_dev(
+    state: State<'_, AppState>,
+    descriptor: MediaDescriptor,
+) -> Result<(), ApiError> {
+    let mut guard = current_mut(&state)?;
+    let project = guard.as_mut().expect("checked above");
+    project
+        .session
+        .register_media(descriptor)
+        .map_err(ApiError::from)?;
+    project.dirty = true;
+    Ok(())
 }
 
 fn commands() -> tauri_specta::Builder<tauri::Wry> {
-    tauri_specta::Builder::new().commands(tauri_specta::collect_commands![shell_info])
+    tauri_specta::Builder::new().commands(tauri_specta::collect_commands![
+        project_new,
+        project_open,
+        project_save,
+        project_save_as,
+        project_close,
+        get_state,
+        apply_edit,
+        apply_batch,
+        undo,
+        redo,
+        register_media_dev
+    ])
 }
-
 fn main() {
-    // TODO(SP-02): verify the coherent LGPL artifact's DLL hashes and ABI, then
-    // load only from the application directory + System32 before engine startup.
-    // This slice intentionally ships and loads no FFmpeg binaries.
     tauri::Builder::default()
+        .manage(AppState::default())
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(commands().invoke_handler())
         .run(tauri::generate_context!())
         .expect("run AeroDirector");
@@ -50,13 +271,20 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use aero_core::{
+        ids::{ClipId, MediaId},
+        source::ExactTime,
+        time::{Rational32, SrcTime},
+    };
+    use tauri::Manager;
+
     #[test]
     fn generated_bindings_match() {
         let generated = super::commands()
             .export_str(specta_typescript::Typescript::default())
             .expect("export TypeScript bindings");
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/src/bindings.ts");
-        // Explicit generation mode is used only by the typed Windows entry point.
         if std::env::var_os("AERODIRECTOR_GENERATE_BINDINGS").is_some() {
             std::fs::write(&path, &generated).expect("write generated bindings");
         }
@@ -65,5 +293,76 @@ mod tests {
             checked_in.replace("\r\n", "\n"),
             generated.replace("\r\n", "\n")
         );
+    }
+    #[test]
+    fn command_reopen_preserves_timeline_and_revision() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        let state_handle = app.state::<AppState>();
+        project_new(state_handle.clone(), FrameRate::Fps29_97, 3840, 2160).unwrap();
+        register_media_dev(
+            state_handle.clone(),
+            MediaDescriptor {
+                id: MediaId(1),
+                original_path: "dev.mp4".into(),
+                proxy_path: None,
+                frame_rate: Rational32::new(30_000, 1001),
+                time_base: Rational32::new(1, 30_000),
+                frame_count: 300,
+                duration: SrcTime::new(300_000, Rational32::new(1, 30_000)),
+                resolution: Resolution {
+                    width: 3840,
+                    height: 2160,
+                },
+                has_audio: true,
+                dji_summary: None,
+                srt_path: None,
+            },
+        )
+        .unwrap();
+        apply_edit(
+            state_handle.clone(),
+            Rev(0),
+            EditRequest::Append {
+                clip_id: ClipId(2),
+                media_id: MediaId(1),
+                source_in: ExactTime::new(0, 1).unwrap(),
+                source_out: ExactTime::new(1001, 1000).unwrap(),
+            },
+        )
+        .unwrap();
+        apply_edit(
+            state_handle.clone(),
+            Rev(1),
+            EditRequest::Split {
+                clip_id: ClipId(2),
+                at: aero_core::time::SeqTime(FrameRate::Fps29_97.frame_flicks()),
+                right_clip_id: ClipId(3),
+            },
+        )
+        .unwrap();
+        undo(state_handle.clone(), Rev(2)).unwrap();
+        let before = get_state(state_handle.clone()).unwrap();
+        assert_eq!(before.revision.revision, Rev(3));
+        let dir = std::env::temp_dir().join(format!(
+            "aero-host-{}",
+            PROJECT_IDS.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("project.json");
+        project_save_as(state_handle.clone(), path.to_string_lossy().into_owned()).unwrap();
+        project_close(state_handle.clone()).unwrap();
+        project_open(state_handle, path.to_string_lossy().into_owned()).unwrap();
+        let after = get_state(app.state::<AppState>()).unwrap();
+        assert_eq!(before.timeline, after.timeline);
+        assert_eq!(
+            after.revision,
+            RevisionState {
+                revision: Rev(0),
+                can_undo: false,
+                can_redo: false,
+            }
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

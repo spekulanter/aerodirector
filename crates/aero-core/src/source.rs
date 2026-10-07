@@ -23,10 +23,13 @@ pub enum SourceMapError {
 /// zero is 0/1. Both components serialize as canonical decimal strings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ExactTime {
     #[serde(with = "i128_as_string")]
+    #[cfg_attr(feature = "specta", specta(type = String))]
     pub num: i128,
     #[serde(with = "i128_as_string")]
+    #[cfg_attr(feature = "specta", specta(type = String))]
     pub den: i128,
 }
 
