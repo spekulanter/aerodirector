@@ -3,5 +3,5 @@
   "description": "Local main window may query shell version and use project file dialogs.",
   "windows": ["main"],
   "platforms": ["windows"],
-  "permissions": ["allow-shell-info", "dialog:allow-open", "dialog:allow-save"]
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "allow-shell-info", "dialog:allow-open", "dialog:allow-save"]
 }

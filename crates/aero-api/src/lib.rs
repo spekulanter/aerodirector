@@ -388,6 +388,11 @@ impl ProjectSession {
         }
         Ok(TimelineView { clips })
     }
+    /// Read-only sequence settings for renderer adapters.
+    pub fn sequence_settings(&self) -> (FrameRate, Resolution) {
+        (self.branch.project().frame_rate, self.resolution)
+    }
+
     pub fn snapshot_hash(&self) -> SnapshotHash {
         snapshot_hash(self.branch.project())
     }

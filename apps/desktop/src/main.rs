@@ -14,7 +14,8 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
-use tauri::State;
+use tauri::{Manager, State};
+mod jobs;
 
 #[derive(Clone, Debug, Serialize, Type)]
 pub struct ApiError {
@@ -44,13 +45,15 @@ impl From<SessionError> for ApiError {
     }
 }
 struct OpenProject {
+    epoch: u64,
     session: ProjectSession,
     path: Option<PathBuf>,
     dirty: bool,
 }
 #[derive(Default)]
 struct AppState {
-    project: Mutex<Option<OpenProject>>,
+    project: std::sync::Arc<Mutex<Option<OpenProject>>>,
+    jobs: jobs::Jobs,
 }
 static PROJECT_IDS: AtomicU64 = AtomicU64::new(1);
 
@@ -61,6 +64,7 @@ pub struct ProjectState {
     pub media: Vec<MediaDescriptor>,
     pub project_path: Option<String>,
     pub dirty: bool,
+    pub thumbnails: Vec<jobs::Thumbnail>,
 }
 
 fn lock(state: &AppState) -> Result<std::sync::MutexGuard<'_, Option<OpenProject>>, ApiError> {
@@ -90,7 +94,10 @@ fn project_new(
     width: u32,
     height: u32,
 ) -> Result<ProjectState, ApiError> {
-    *lock(&state)? = Some(OpenProject {
+    let mut guard = lock(&state)?;
+    state.jobs.cancel_all();
+    *guard = Some(OpenProject {
+        epoch: PROJECT_IDS.fetch_add(1, Ordering::Relaxed),
         session: ProjectSession::new(
             ProjectId(PROJECT_IDS.fetch_add(1, Ordering::Relaxed)),
             frame_rate,
@@ -99,17 +106,22 @@ fn project_new(
         path: None,
         dirty: true,
     });
+    drop(guard);
     get_state_inner(&state)
 }
 #[tauri::command]
 #[specta::specta]
 fn project_open(state: State<'_, AppState>, path: String) -> Result<ProjectState, ApiError> {
     let session = ProjectSession::open(&path).map_err(ApiError::from)?;
-    *lock(&state)? = Some(OpenProject {
+    let mut guard = lock(&state)?;
+    state.jobs.cancel_all();
+    *guard = Some(OpenProject {
+        epoch: PROJECT_IDS.fetch_add(1, Ordering::Relaxed),
         session,
         path: Some(path.into()),
         dirty: false,
     });
+    drop(guard);
     get_state_inner(&state)
 }
 #[tauri::command]
@@ -138,7 +150,9 @@ fn project_save_as(state: State<'_, AppState>, path: String) -> Result<(), ApiEr
 #[tauri::command]
 #[specta::specta]
 fn project_close(state: State<'_, AppState>) -> Result<(), ApiError> {
-    *lock(&state)? = None;
+    let mut guard = lock(&state)?;
+    state.jobs.cancel_all();
+    *guard = None;
     Ok(())
 }
 #[tauri::command]
@@ -161,6 +175,7 @@ fn get_state_inner(state: &AppState) -> Result<ProjectState, ApiError> {
             .as_ref()
             .map(|p| p.to_string_lossy().into_owned()),
         dirty: project.dirty,
+        thumbnails: jobs::thumbnails(project.session.media_list()),
     })
 }
 fn autosave(project: &mut OpenProject) -> Result<(), ApiError> {
@@ -257,12 +272,23 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         apply_batch,
         undo,
         redo,
-        register_media_dev
+        register_media_dev,
+        jobs::import_media,
+        jobs::render_preview,
+        jobs::export_preset,
+        jobs::cancel_job,
+        jobs::job_status
     ])
 }
 fn main() {
     tauri::Builder::default()
         .manage(AppState::default())
+        .setup(|app| {
+            let root = app.path().app_cache_dir()?.join("jobs");
+            std::fs::create_dir_all(&root)?;
+            app.asset_protocol_scope().allow_directory(&root, true)?;
+            Ok(())
+        })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(commands().invoke_handler())
         .run(tauri::generate_context!())
