@@ -72,3 +72,39 @@ libx264 for dev reference. FFmpeg 9.0.1 was the Windows Gyan full GPL build.
 **Verdicts:** Mini 3 baseline probe GO; 60 fps profile coverage NO-GO pending
 owner sample; FFmpeg fallback GO; MLT local install GO / production render
 NO-GO; 4K30 NVENC/Media Foundation/QSV/libx264 GO, AMF and OpenH264 NO-GO.
+
+## Follow-up: MLT render blocker (2026-10-07)
+
+**What went wrong.** The first `melt` render was never finalized. The output had no `moov` atom
+(ffprobe: `moov atom not found`). In default real-time mode the render reached frame 179 of 180
+and then stalled.
+
+The repeated `All samples in data stream ... have zero duration, stream set to be discarded`
+warning comes from the DJI data track. It is not fatal: it also appears on successful renders.
+
+**The fix:** render offline (`real_time=-1`) with an explicit frame rate, as below.
+
+```bat
+melt.exe timeline.mlt -consumer avformat:out.mp4 vcodec=libx264 crf=28 ^
+  width=960 height=540 f=mp4 real_time=-1 frame_rate_num=30000 frame_rate_den=1001
+```
+
+The MLT profile was 960x540 progressive at `30000/1001`. The XML had two `avformat` producers and
+a playlist taking 90 frames from each clip.
+
+**Results:**
+
+| Source | Encoder | Frames | Rate | Duration | Output |
+|---|---|---:|---|---|---|
+| Real two-clip cut | libx264 | 180 | `30000/1001` | 6.006 s | finalized MP4 |
+| Synthetic lavfi | libx264 | 90 | `30000/1001` | — | finalized MP4 |
+| Synthetic lavfi | `h264_nvenc` | 90 | `30000/1001` | — | finalized MP4 |
+
+**Revised verdict:**
+
+- **MLT subprocess rendering:** GO for local development, with offline mode and an explicit frame
+  rate.
+- **A0:** keeps the FFmpeg adapter behind RenderGraph.
+- **MLT later:** it may be added as a second adapter in milestone B, if dissolves, music gain/fades
+  or the creative look are simpler there.
+- **Runtime:** the Shotcut bundle stays DEV-ONLY; redistribution is a milestone R item.
