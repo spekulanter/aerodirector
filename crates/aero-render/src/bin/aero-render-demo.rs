@@ -17,8 +17,8 @@ use std::{
 };
 static ID: AtomicU64 = AtomicU64::new(1);
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut a = env::args().skip(1);
-    let preset=a.next().ok_or("usage: aero-render-demo <preview|1080p|4k30> <out.mp4> <file> <in_frame> <out_frame> [...]")?;
+    let mut a = env::args().skip(1).peekable();
+    let preset=a.next().ok_or("usage: aero-render-demo <preview|1080p|4k30> <out.mp4> <file> <in_frame> <out_frame> [--proxy=<proxy>] [...]")?;
     let out = PathBuf::from(a.next().ok_or("missing output")?);
     let settings = match preset.as_str() {
         "preview" => RenderSettings::Preview,
@@ -33,7 +33,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if i < 0 || o <= i {
             return Err("invalid frame range".into());
         }
-        cuts.push((PathBuf::from(file), i, o));
+        let proxy = a
+            .peek()
+            .and_then(|next| next.strip_prefix("--proxy="))
+            .map(PathBuf::from);
+        if proxy.is_some() {
+            a.next();
+        }
+        cuts.push((PathBuf::from(file), i, o, proxy));
     }
     if cuts.is_empty() {
         return Err("no cuts".into());
@@ -65,14 +72,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let mut req = Vec::new();
     let mut descriptors = Vec::new();
-    for (path, start, end) in cuts {
+    for (path, start, end, proxy_path) in cuts {
         let id = MediaId(ID.fetch_add(1, Ordering::Relaxed));
         let (n, d) = rate.fps();
         let duration = SrcTime::new(3_000_000_000, Rational32::new(1, 30_000));
         let desc = MediaDescriptor {
             id,
             original_path: path,
-            proxy_path: None,
+            proxy_path,
             frame_rate: Rational32::new(n as i32, d as i32),
             time_base: Rational32::new(1, 30_000),
             frame_count: 90_000,
@@ -115,14 +122,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
         )?;
         eprintln!(
-            "encoder={} elapsed={:.3}s frames={} preview={}",
+            "encoder={} decode={} elapsed={:.3}s frames={} preview={}",
             job.encoder.name(),
+            job.decode_mode.name(),
             job.wall_time.as_secs_f64(),
             graph.total_frames,
             job.path.display()
         );
     } else {
-        let (enc, elapsed) = export(
+        let (enc, decode_mode, elapsed) = export(
             &SystemRunner,
             &graph,
             &descriptors,
@@ -140,8 +148,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
         )?;
         eprintln!(
-            "encoder={} elapsed={:.3}s frames={}",
+            "encoder={} decode={} elapsed={:.3}s frames={}",
             enc.name(),
+            decode_mode.name(),
             elapsed.as_secs_f64(),
             graph.total_frames
         );
