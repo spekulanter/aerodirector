@@ -1,0 +1,20 @@
+[package]
+name = "aero-analysis"
+version = "0.1.0"
+description = "Deterministic proxy shot analysis for AeroDirector"
+license = "Apache-2.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+aero-dji = { path = "../aero-dji" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[[bin]]
+name = "aero-analyze"
+path = "src/bin/aero-analyze.rs"
+
+[lints]
+workspace = true
