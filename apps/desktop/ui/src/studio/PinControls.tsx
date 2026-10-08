@@ -5,12 +5,12 @@ import { useRef, useState } from 'react';
 import type { PinnedRange, TimelineClip } from '../bindings';
 import { useProject } from '../project/store';
 import {
-  clipPinAction, describePin, gridForRate, isKnownFrameGrid, overlappingPins, PIN_EXPLAINER, PIN_PARTIAL_NOTE,
+  clipPinAction, describePin, gridForRate, isKnownFrameGrid, frameGridNotice, overlappingPins, PIN_EXPLAINER, PIN_PARTIAL_NOTE,
   partialPinClips, rangePinAction, unpinAction,
 } from './pinModel';
 
 export function PinControls({ clips, selectedId }: { clips: TimelineClip[]; selectedId: string | null }) {
-  const { mode, state, busy, edit, sequenceRate } = useProject();
+  const { mode, state, busy, edit, sequenceRate, sequenceRateStatus, sequenceRateError, retrySequenceRate } = useProject();
   const pins: PinnedRange[] = state?.timeline.pinned_ranges ?? [];
   const [startText, setStartText] = useState('');
   const [endText, setEndText] = useState('');
@@ -82,7 +82,17 @@ export function PinControls({ clips, selectedId }: { clips: TimelineClip[]; sele
         >
           {rangeAction.label}
         </button>
-        {rangeAction.kind === 'disabled' && (startText !== '' || endText !== '' || !isKnownFrameGrid(grid)) && (
+        {mode !== 'demo' && state !== null && !isKnownFrameGrid(grid) && (
+          <span role="status" style={{ color: 'var(--color-text-muted)' }}>
+            {frameGridNotice(sequenceRateStatus, sequenceRateError)}
+          </span>
+        )}
+        {sequenceRateStatus === 'failed' && (
+          <button type="button" className="Button" disabled={busy} onClick={retrySequenceRate}>
+            Retry frame rate
+          </button>
+        )}
+        {isKnownFrameGrid(grid) && rangeAction.kind === 'disabled' && (startText !== '' || endText !== '') && (
           <span role="status" style={{ color: 'var(--color-text-muted)' }}>{rangeAction.reason}</span>
         )}
       </div>
