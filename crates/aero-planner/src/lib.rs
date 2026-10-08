@@ -1,6 +1,7 @@
 //! Deterministic One Tap planner: turns supplied per-media analysis reports into
-//! an ordinary editable timeline of speed-1 appends. Pure apart from
-//! [`apply_initial_plan`], which mutates only through `ProjectSession::apply_batch`.
+//! an ordinary editable timeline of speed-1 appends, plus tail regeneration
+//! ([`plan_regeneration`]). Pure apart from [`apply_initial_plan`] and
+//! [`apply_regeneration`], which mutate only through `ProjectSession` batches.
 //!
 //! Exact time rules (integer/rational only):
 //! - source frame `n` is `n * src_den / src_num` seconds (reduced `ExactTime`);
@@ -20,6 +21,9 @@ use aero_core::{
     time::{FrameRate, MAX_SEQUENCE_FLICKS, Rational32},
 };
 use std::collections::BTreeSet;
+
+mod regen;
+pub use regen::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
@@ -201,12 +205,15 @@ pub enum ApplyError {
     Session(#[from] SessionError),
 }
 
+#[derive(Clone)]
 struct Pending<'a> {
     media_id: MediaId,
     rate: Rational32,
     source_in: i128,
     source_out: i128,
     score: u16,
+    /// Overlaps a `Prefer` rule; ranked ahead of score (regeneration only).
+    preferred: bool,
     reasons: &'a [String],
     lattice: i128,
     step: i128,
@@ -231,21 +238,14 @@ fn to_u64(v: i128) -> Result<u64, PlanError> {
     u64::try_from(v).map_err(|_| PlanError::Overflow)
 }
 
-/// Build a deterministic plan. Report and candidate input order never affects
-/// the result; malformed reports are rejected, overlapping candidates skipped.
-pub fn plan(
-    request: &PlanRequest,
+fn build_pool<'a>(
+    style: Style,
+    sequence_rate: FrameRate,
     media: &[MediaDescriptor],
-    reports: &[(MediaId, AnalysisReport)],
-) -> Result<Plan, PlanError> {
-    let (qn, qd) = request.sequence_rate.fps();
+    reports: &'a [(MediaId, AnalysisReport)],
+) -> Result<Vec<Pending<'a>>, PlanError> {
+    let (qn, qd) = sequence_rate.fps();
     let (qn, qd) = (i128::from(qn), i128::from(qd));
-    let target_frames = i128::from(request.target_seconds) * qn / qd;
-    let frame_flicks = i128::from(request.sequence_rate.frame_flicks());
-    if target_frames == 0 || target_frames * frame_flicks > i128::from(MAX_SEQUENCE_FLICKS) {
-        return Err(PlanError::InvalidTarget(request.target_seconds));
-    }
-
     let mut seen = BTreeSet::new();
     let mut pool = Vec::new();
     for (media_id, report) in reports {
@@ -293,7 +293,7 @@ pub fn plan(
         let duration_den = i128::from(tb.den);
         let (a, b) = (sd * qn, sn * qd);
         let g = gcd(a, b);
-        let cap = Style::max_clip_seconds(request.style) * sn / sd;
+        let cap = Style::max_clip_seconds(style) * sn / sd;
         for c in &report.candidates {
             let (i, o) = (c.source_in_frame, c.source_out_frame);
             if i >= o || o > d.frame_count || i128::from(o) * sd * duration_den > duration_num * sn
@@ -310,6 +310,7 @@ pub fn plan(
                 source_in: i128::from(i),
                 source_out: i128::from(o),
                 score: c.score,
+                preferred: false,
                 reasons: &c.reasons,
                 lattice: b / g,
                 step: a / g,
@@ -317,18 +318,36 @@ pub fn plan(
             });
         }
     }
+    Ok(pool)
+}
+
+/// Preferred candidates first (never set by the initial plan), then score desc
+/// with a total deterministic tie-break.
+fn sort_pool(pool: &mut [Pending]) {
     pool.sort_by(|x, y| {
-        y.score
-            .cmp(&x.score)
+        y.preferred
+            .cmp(&x.preferred)
+            .then(y.score.cmp(&x.score))
             .then(x.media_id.cmp(&y.media_id))
             .then(x.source_in.cmp(&y.source_in))
             .then(x.source_out.cmp(&y.source_out))
             .then_with(|| x.reasons.cmp(y.reasons))
     });
+}
 
-    let mut remaining = target_frames;
-    // (pool index, selected source out, sequence frames)
-    let mut chosen: Vec<(usize, i128, i128)> = Vec::new();
+/// Selected pool entries as (pool index, selected source out, sequence frames).
+type Chosen = Vec<(usize, i128, i128)>;
+
+/// Greedy selection over a sorted pool into `budget` sequence frames using at
+/// most `max_clips` clips. Returns the chosen entries, a per-candidate skip
+/// reason (`None` = selected) and the unfilled frames.
+fn select(
+    pool: &[Pending],
+    budget: i128,
+    max_clips: usize,
+) -> Result<(Chosen, Vec<Option<Decision>>, i128), PlanError> {
+    let mut remaining = budget;
+    let mut chosen: Chosen = Vec::new();
     let mut decisions = Vec::with_capacity(pool.len());
     for (index, c) in pool.iter().enumerate() {
         let same_media = || {
@@ -338,7 +357,7 @@ pub fn plan(
         };
         let skip = if remaining == 0 {
             Some(SkipReason::TargetReached)
-        } else if chosen.len() == MAX_BATCH_COMMANDS {
+        } else if chosen.len() == max_clips {
             Some(SkipReason::BatchLimit)
         } else if same_media()
             .any(|(j, ..)| pool[*j].source_in == c.source_in && pool[*j].source_out == c.source_out)
@@ -369,8 +388,19 @@ pub fn plan(
         };
         decisions.push(skip.map(Decision::Skipped));
     }
+    Ok((chosen, decisions, remaining))
+}
 
-    if request.style == Style::Cinematic {
+/// Order the chosen entries for the timeline, assign clip ids and resolve every
+/// candidate's final decision.
+fn materialize(
+    style: Style,
+    first_clip_id: ClipId,
+    pool: &[Pending],
+    mut chosen: Chosen,
+    mut decisions: Vec<Option<Decision>>,
+) -> Result<(Vec<PlannedClip>, Vec<CandidateOutcome>), PlanError> {
+    if style == Style::Cinematic {
         chosen.sort_by_key(|&(j, ..)| (pool[j].media_id, pool[j].source_in));
     }
     let mut clips = Vec::with_capacity(chosen.len());
@@ -378,9 +408,9 @@ pub fn plan(
         let c = &pool[j];
         let clip_id = u64::try_from(k)
             .ok()
-            .and_then(|k| request.first_clip_id.0.checked_add(k))
+            .and_then(|k| first_clip_id.0.checked_add(k))
             .map(ClipId)
-            .ok_or(PlanError::ClipIdOverflow(request.first_clip_id))?;
+            .ok_or(PlanError::ClipIdOverflow(first_clip_id))?;
         decisions[j] = Some(Decision::Selected(clip_id));
         clips.push(PlannedClip {
             clip_id,
@@ -406,6 +436,35 @@ pub fn plan(
             })
         })
         .collect::<Result<_, PlanError>>()?;
+    Ok((clips, outcomes))
+}
+
+/// Build a deterministic plan. Report and candidate input order never affects
+/// the result; malformed reports are rejected, overlapping candidates skipped.
+pub fn plan(
+    request: &PlanRequest,
+    media: &[MediaDescriptor],
+    reports: &[(MediaId, AnalysisReport)],
+) -> Result<Plan, PlanError> {
+    let (qn, qd) = request.sequence_rate.fps();
+    let (qn, qd) = (i128::from(qn), i128::from(qd));
+    let target_frames = i128::from(request.target_seconds) * qn / qd;
+    let frame_flicks = i128::from(request.sequence_rate.frame_flicks());
+    if target_frames == 0 || target_frames * frame_flicks > i128::from(MAX_SEQUENCE_FLICKS) {
+        return Err(PlanError::InvalidTarget(request.target_seconds));
+    }
+
+    let mut pool = build_pool(request.style, request.sequence_rate, media, reports)?;
+    sort_pool(&mut pool);
+    let (chosen, decisions, remaining) = select(&pool, target_frames, MAX_BATCH_COMMANDS)?;
+    let selected = chosen.len();
+    let (clips, outcomes) = materialize(
+        request.style,
+        request.first_clip_id,
+        &pool,
+        chosen,
+        decisions,
+    )?;
 
     let achieved = target_frames - remaining;
     Ok(Plan {
@@ -418,7 +477,7 @@ pub fn plan(
         achieved: seconds(achieved, qn, qd)?,
         shortfall_frames: to_u64(remaining)?,
         shortfall: seconds(remaining, qn, qd)?,
-        shortfall_reason: match (remaining, chosen.len()) {
+        shortfall_reason: match (remaining, selected) {
             (0, _) => None,
             (_, MAX_BATCH_COMMANDS) => Some(Shortfall::BatchLimit),
             _ => Some(Shortfall::InsufficientCandidates),
