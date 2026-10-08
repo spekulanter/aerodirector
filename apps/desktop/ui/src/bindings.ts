@@ -92,6 +92,46 @@ async registerMediaDev(descriptor: MediaDescriptor) : Promise<Result<null, ApiEr
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+async importMedia(paths: string[]) : Promise<Result<number, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("import_media", { paths }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async renderPreview(expectedRevision: string) : Promise<Result<number, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("render_preview", { expectedRevision }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async exportPreset(preset: ExportPreset, outPath: string, overwrite: boolean) : Promise<Result<number, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("export_preset", { preset, outPath, overwrite }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async cancelJob(id: number) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_job", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async jobStatus(id: number) : Promise<Result<JobStatus, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("job_status", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -106,6 +146,7 @@ async registerMediaDev(descriptor: MediaDescriptor) : Promise<Result<null, ApiEr
 /** user-defined types **/
 
 export type ApiError = { code: string; message: string }
+export type Completion = { path: string | null; revision: string | null; wall_time_ms: number; imported: string[]; thumbnails: Thumbnail[] }
 export type Edge = "in" | "out"
 export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange }
 /**
@@ -114,13 +155,17 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
  * zero is 0/1. Both components serialize as canonical decimal strings.
  */
 export type ExactTime = { num: string; den: string }
+export type ExportPreset = "Export1080p" | "Export4K30"
 /**
  * Supported sequence frame rates, all exact rationals (PROJECT_FORMAT).
  */
 export type FrameRate = "24000/1001" | "24/1" | "25/1" | "30000/1001" | "30/1" | "48/1" | "50/1" | "60000/1001" | "60/1" | "100/1" | "120000/1001" | "120/1" | "240/1"
+export type JobKind = "Import" | "Preview" | "Export"
+export type JobState = "Queued" | "Running" | "Done" | "Failed" | "Cancelled"
+export type JobStatus = { id: number; kind: JobKind; state: JobState; percent: number | null; frames_done: number | null; total_frames: number | null; completion: Completion | null; error: ApiError | null }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
 export type MediaDescriptor = { id: string; original_path: string; proxy_path: string | null; frame_rate: Rational32; time_base: Rational32; frame_count: number; duration: SrcTime; resolution: Resolution; has_audio: boolean; dji_summary: JsonValue | null; srt_path: string | null }
-export type ProjectState = { revision: RevisionState; timeline: TimelineView; media: MediaDescriptor[]; project_path: string | null; dirty: boolean }
+export type ProjectState = { revision: RevisionState; timeline: TimelineView; media: MediaDescriptor[]; project_path: string | null; dirty: boolean; thumbnails: Thumbnail[] }
 /**
  * A positive rational number `num / den`, used for stream time bases.
  */
@@ -137,6 +182,7 @@ export type SeqRange = { start: number; end: number }
  * Ticks may exceed 2^53, so they serialize as a decimal string.
  */
 export type SrcTime = { ticks: string; time_base: Rational32 }
+export type Thumbnail = { media_id: string; path: string }
 export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime }
 export type TimelineView = { clips: TimelineClip[] }
 
