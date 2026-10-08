@@ -6,6 +6,7 @@ import type { TimelineClip } from '../bindings';
 import { formatId, nextId, parseId, TRACK_V1 } from '../api/ids';
 import { deriveGridFlicks, formatSeqTime, snapToFlicks } from '../api/time';
 import { useProject } from '../project/store';
+import { useJobs } from '../project/jobStore';
 import { PinControls } from './PinControls';
 import { protectionToggle } from './protectionModel';
 
@@ -64,7 +65,10 @@ function orderedBoxes(clips: TimelineClip[], refs: Map<string, HTMLDivElement>, 
 }
 
 export function Timeline() {
-  const { mode, state, busy, edit, undo, redo } = useProject();
+  const { mode, state, busy: projectBusy, edit, undo, redo } = useProject();
+  // Manual edits wait for an in-flight One Tap / regeneration of this project.
+  const { generationBusy } = useJobs();
+  const busy = projectBusy || generationBusy;
   const clips = state?.timeline.clips ?? [];
   const revision = state?.revision.revision ?? '0';
   const [selected, setSelected] = useState<string | null>(null);

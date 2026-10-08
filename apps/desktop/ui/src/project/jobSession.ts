@@ -34,32 +34,89 @@ export function isOwnedBy(ownership: Ownership, jobId: number, session: number |
   return session !== null && ownership[jobId] === session;
 }
 
-// The One Tap job the screen should show: newest job owned by the current
-// session that the user has not acknowledged yet (running or finished), so a
-// finished result is not lost across leaving and re-entering the screen.
+// Kinds the One Tap screen owns: the initial plan and tail regeneration.
+export type GenerationKind = 'OneTap' | 'Regenerate';
+const GENERATION_KINDS: readonly GenerationKind[] = ['OneTap', 'Regenerate'];
+
+export function isGenerationKind(kind: JobStatus['kind']): kind is GenerationKind {
+  return (GENERATION_KINDS as readonly string[]).includes(kind);
+}
+
+// The newest job of one of `kinds` owned by the current session that the user
+// has not acknowledged yet (running or finished), so a finished result is not
+// lost across leaving and re-entering the screen. Other kinds and other
+// sessions' jobs are never returned.
+export function selectOwnedJob(
+  jobs: Record<number, JobStatus>,
+  ownership: Ownership,
+  acknowledged: ReadonlySet<number>,
+  session: number | null,
+  kinds: readonly JobStatus['kind'][],
+): JobStatus | undefined {
+  let found: JobStatus | undefined;
+  for (const job of Object.values(jobs)) {
+    if (!kinds.includes(job.kind) || acknowledged.has(job.id) || !isOwnedBy(ownership, job.id, session)) continue;
+    if (found === undefined || job.id > found.id) found = job;
+  }
+  return found;
+}
+
 export function selectOneTapJob(
   jobs: Record<number, JobStatus>,
   ownership: Ownership,
   acknowledged: ReadonlySet<number>,
   session: number | null,
 ): JobStatus | undefined {
-  let found: JobStatus | undefined;
-  for (const job of Object.values(jobs)) {
-    if (job.kind !== 'OneTap' || acknowledged.has(job.id) || !isOwnedBy(ownership, job.id, session)) continue;
-    if (found === undefined || job.id > found.id) found = job;
-  }
-  return found;
+  return selectOwnedJob(jobs, ownership, acknowledged, session, ['OneTap']);
 }
 
-// A finished One Tap job whose timeline change must be pulled into the project
-// state: owned by the current session and not handled before.
+// The job the One Tap screen shows: initial One Tap or tail regeneration,
+// whichever the current session submitted last.
+export function selectGenerationJob(
+  jobs: Record<number, JobStatus>,
+  ownership: Ownership,
+  acknowledged: ReadonlySet<number>,
+  session: number | null,
+): JobStatus | undefined {
+  return selectOwnedJob(jobs, ownership, acknowledged, session, GENERATION_KINDS);
+}
+
+// A generation still in flight in the current session: queued or running, or
+// being submitted by it. Manual edits must not race it (the backend would reject
+// the publish as stale), so the UI disables them meanwhile. A submission that
+// belongs to another session never blocks this one.
+export function generationInFlight(
+  jobs: Record<number, JobStatus>,
+  ownership: Ownership,
+  session: number | null,
+  submittingSession: number | null,
+): boolean {
+  if (session === null) return false;
+  if (submittingSession === session) return true;
+  return Object.values(jobs).some(
+    (j) => isGenerationKind(j.kind) && (j.state === 'Queued' || j.state === 'Running') && isOwnedBy(ownership, j.id, session),
+  );
+}
+
+// Any job at all that has not reached a terminal state. A new generation is not
+// started on top of one (an import, preview or export reads or changes the same
+// project), whichever session submitted it.
+export function hasActiveJob(jobs: Record<number, JobStatus>): boolean {
+  return Object.values(jobs).some((j) => j.state === 'Queued' || j.state === 'Running');
+}
+
+// A finished generation job whose timeline change must be pulled into the
+// project state: owned by the current session and not handled before. A
+// regeneration that reports no change made no revision, so there is nothing to
+// pull (and nothing is synthesized from it).
 export function needsRefresh(
   job: JobStatus,
   ownership: Ownership,
   handled: ReadonlySet<number>,
   session: number | null,
 ): boolean {
-  if (job.kind !== 'OneTap' || handled.has(job.id) || !isOwnedBy(ownership, job.id, session)) return false;
+  if (!isGenerationKind(job.kind) || handled.has(job.id) || !isOwnedBy(ownership, job.id, session)) return false;
+  if (job.kind === 'Regenerate' && job.state === 'Done' && job.completion?.regeneration?.changed === false) return false;
   return job.state === 'Done' || (job.state === 'Failed' && job.completion !== null && job.error?.code === 'autosave_failed');
 }
 

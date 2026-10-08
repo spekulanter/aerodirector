@@ -5,6 +5,7 @@ import type { MediaDescriptor } from '../bindings';
 import { formatId, nextId } from '../api/ids';
 import { frameToExactTime, parseFrameRate, type Rational } from '../api/time';
 import { useProject } from '../project/store';
+import { useJobs } from '../project/jobStore';
 
 interface SourceMonitorProps {
   media: MediaDescriptor | null;
@@ -16,7 +17,9 @@ function rateOf(media: MediaDescriptor): Rational | null {
 }
 
 export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
-  const { busy, edit } = useProject();
+  const { busy: projectBusy, edit } = useProject();
+  const { generationBusy } = useJobs();
+  const busy = projectBusy || generationBusy;
   const rate = media ? rateOf(media) : null;
   const frameCount = media ? media.frame_count : 0;
   const [position, setPosition] = useState(0);
