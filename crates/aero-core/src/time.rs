@@ -30,6 +30,16 @@ const _: () = assert!(MAX_SEQUENCE_FLICKS < (1 << 53));
 #[serde(transparent)]
 pub struct SeqTime(pub i64);
 
+#[cfg(feature = "specta")]
+impl specta::Type for SeqTime {
+    fn inline(
+        map: &mut specta::TypeCollection,
+        generics: specta::Generics,
+    ) -> specta::datatype::DataType {
+        <f64 as specta::Type>::inline(map, generics)
+    }
+}
+
 impl SeqTime {
     pub const ZERO: SeqTime = SeqTime(0);
 
@@ -68,6 +78,7 @@ impl fmt::Display for SeqTime {
 /// Half-open sequence range `[start, end)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SeqRange {
     pub start: SeqTime,
     pub end: SeqTime,
@@ -120,6 +131,7 @@ impl SeqRange {
 /// A positive rational number `num / den`, used for stream time bases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Rational32 {
     pub num: i32,
     pub den: i32,
@@ -147,8 +159,10 @@ impl fmt::Display for Rational32 {
 /// Ticks may exceed 2^53, so they serialize as a decimal string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SrcTime {
     #[serde(with = "i64_as_string")]
+    #[cfg_attr(feature = "specta", specta(type = String))]
     pub ticks: i64,
     pub time_base: Rational32,
 }
@@ -256,6 +270,7 @@ pub fn seq_to_ticks_exact(delta: SeqTime, time_base: Rational32) -> Option<i64> 
 
 /// Supported sequence frame rates, all exact rationals (PROJECT_FORMAT).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum FrameRate {
     #[serde(rename = "24000/1001")]
     Fps23_976,

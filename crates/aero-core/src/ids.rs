@@ -17,6 +17,13 @@ macro_rules! typed_id {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $name(pub u64);
 
+        #[cfg(feature = "specta")]
+        impl specta::Type for $name {
+            fn inline(map: &mut specta::TypeCollection, generics: specta::Generics) -> specta::datatype::DataType {
+                <String as specta::Type>::inline(map, generics)
+            }
+        }
+
         impl $name {
             pub const PREFIX: &'static str = $prefix;
         }

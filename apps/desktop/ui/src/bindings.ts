@@ -5,8 +5,93 @@
 
 
 export const commands = {
-async shellInfo() : Promise<ShellInfo> {
-    return await TAURI_INVOKE("shell_info");
+async projectNew(frameRate: FrameRate, width: number, height: number) : Promise<Result<ProjectState, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("project_new", { frameRate, width, height }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async projectOpen(path: string) : Promise<Result<ProjectState, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("project_open", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async projectSave() : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("project_save") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async projectSaveAs(path: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("project_save_as", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async projectClose() : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("project_close") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getState() : Promise<Result<ProjectState, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_state") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async applyEdit(expectedRevision: string, request: EditRequest) : Promise<Result<string, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("apply_edit", { expectedRevision, request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async applyBatch(expectedRevision: string, requests: EditRequest[]) : Promise<Result<string, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("apply_batch", { expectedRevision, requests }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async undo(expectedRevision: string) : Promise<Result<string, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("undo", { expectedRevision }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async redo(expectedRevision: string) : Promise<Result<string, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("redo", { expectedRevision }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async registerMediaDev(descriptor: MediaDescriptor) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("register_media_dev", { descriptor }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -20,7 +105,40 @@ async shellInfo() : Promise<ShellInfo> {
 
 /** user-defined types **/
 
-export type ShellInfo = { version: string; coreStatus: string }
+export type ApiError = { code: string; message: string }
+export type Edge = "in" | "out"
+export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange }
+/**
+ * Exact seconds, used for offsets and mapped instants. Public fields permit
+ * typed validation of untrusted input. Canonical form is reduced, den > 0;
+ * zero is 0/1. Both components serialize as canonical decimal strings.
+ */
+export type ExactTime = { num: string; den: string }
+/**
+ * Supported sequence frame rates, all exact rationals (PROJECT_FORMAT).
+ */
+export type FrameRate = "24000/1001" | "24/1" | "25/1" | "30000/1001" | "30/1" | "48/1" | "50/1" | "60000/1001" | "60/1" | "100/1" | "120000/1001" | "120/1" | "240/1"
+export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
+export type MediaDescriptor = { id: string; original_path: string; proxy_path: string | null; frame_rate: Rational32; time_base: Rational32; frame_count: number; duration: SrcTime; resolution: Resolution; has_audio: boolean; dji_summary: JsonValue | null; srt_path: string | null }
+export type ProjectState = { revision: RevisionState; timeline: TimelineView; media: MediaDescriptor[]; project_path: string | null; dirty: boolean }
+/**
+ * A positive rational number `num / den`, used for stream time bases.
+ */
+export type Rational32 = { num: number; den: number }
+export type Resolution = { width: number; height: number }
+export type RevisionState = { revision: string; can_undo: boolean; can_redo: boolean }
+/**
+ * Half-open sequence range `[start, end)`.
+ */
+export type SeqRange = { start: number; end: number }
+/**
+ * A native source timestamp: `ticks * time_base` seconds.
+ * 
+ * Ticks may exceed 2^53, so they serialize as a decimal string.
+ */
+export type SrcTime = { ticks: string; time_base: Rational32 }
+export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime }
+export type TimelineView = { clips: TimelineClip[] }
 
 /** tauri-specta globals **/
 

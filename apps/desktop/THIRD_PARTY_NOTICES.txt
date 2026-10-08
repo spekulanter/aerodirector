@@ -5,6 +5,9 @@ Permissive alternatives in OR expressions may be selected. MPL files remain MPL.
 The links below provide corresponding source, including MPL source.
 Build/dev dependencies are included conservatively.
 
+A0.4a adds tauri-plugin-dialog 2.8.1, licensed Apache-2.0 OR MIT.
+Source: https://github.com/tauri-apps/plugins-workspace (crates.io package source is unmodified).
+
 
 === Rust: Inflector 0.11.4 (BSD-2-Clause) ===
 Source: https://crates.io/api/v1/crates/Inflector/0.11.4/download

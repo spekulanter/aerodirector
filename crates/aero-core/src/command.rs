@@ -18,6 +18,7 @@ use crate::time::{MAX_SEQUENCE_FLICKS, SeqRange, SeqTime};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum Edge {
     In,
     Out,
