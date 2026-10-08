@@ -33,29 +33,15 @@ export function eligibilityMessage({ mode, project }: EligibilityInput): string 
   return null;
 }
 
-// A job belongs to the project session that submitted it. Once the project has
-// been closed, or a different project is open, the job can never be adopted
-// again, even if the same path is reopened later.
-export function nextSessionLost(
-  previouslyLost: boolean,
-  submittedPath: string | null,
-  current: { projectPath: string | null } | null,
-): boolean {
-  if (previouslyLost) return true;
-  return current === null || current.projectPath !== submittedPath;
-}
-
 export type JobDisposition =
   | 'pending' // submitted, no status observed yet
   | 'running'
   | 'applied' // timeline changed and was saved
   | 'applied_unsaved' // timeline changed in memory, autosave failed
   | 'failed'
-  | 'cancelled'
-  | 'stale'; // belongs to a closed/switched project; never refresh or navigate
+  | 'cancelled';
 
-export function classifyJob(job: JobStatus | undefined, sessionLost: boolean): JobDisposition {
-  if (sessionLost) return 'stale';
+export function classifyJob(job: JobStatus | undefined): JobDisposition {
   if (job === undefined) return 'pending';
   switch (job.state) {
     case 'Queued':
@@ -70,15 +56,4 @@ export function classifyJob(job: JobStatus | undefined, sessionLost: boolean): J
       // reports Failed with the completion still attached.
       return job.completion !== null && job.error?.code === 'autosave_failed' ? 'applied_unsaved' : 'failed';
   }
-}
-
-// Newest still-running One Tap job, used to resume tracking after the screen
-// was left and re-entered while a job was in flight.
-export function findActiveOneTapJob(jobs: Record<number, JobStatus>): JobStatus | undefined {
-  let found: JobStatus | undefined;
-  for (const job of Object.values(jobs)) {
-    if (job.kind !== 'OneTap' || (job.state !== 'Queued' && job.state !== 'Running')) continue;
-    if (found === undefined || job.id > found.id) found = job;
-  }
-  return found;
 }

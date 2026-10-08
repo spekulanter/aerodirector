@@ -1,13 +1,14 @@
 // Project state store: single mutable-state path from the UI into the real
 // generated commands (or the separated browser demo). Refreshes actual state
 // after successful commands and surfaces ApiError / stale revisions visibly.
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useMemo, useReducer, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { EditRequest, FrameRate, ProjectState } from '../bindings';
 import { nativeApi } from '../api/native';
 import { CommandError } from '../api/adapter';
 import { demoApi } from '../api/demo';
 import { isTauriEnvironment } from '../env';
+import { initialSession, sessionReducer } from './jobSession';
 
 type Adapter = typeof nativeApi | typeof demoApi;
 
@@ -19,6 +20,8 @@ export interface ProjectFailure {
 interface ProjectContextValue {
   mode: 'native' | 'demo';
   state: ProjectState | null;
+  // Identity of the open project session (null when none); see jobSession.ts.
+  sessionId: number | null;
   busy: boolean;
   failure: ProjectFailure | null;
   notice: string | null;
@@ -49,6 +52,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<ProjectFailure | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [session, dispatchSession] = useReducer(sessionReducer, initialSession);
   const stateRef = useRef<ProjectState | null>(null);
   stateRef.current = state;
 
@@ -64,6 +68,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
           setState(await api.getState());
         } catch {
           setState(null);
+          dispatchSession({ type: 'end' });
         }
       } else {
         setFailure({ code: 'internal', message: String(error) });
@@ -93,6 +98,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     (frameRate: FrameRate, width: number, height: number) =>
       run(async () => {
         setState(await api.newProject(frameRate, width, height));
+        dispatchSession({ type: 'begin' });
         setFailure(null);
       }),
     [api, run],
@@ -111,6 +117,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         } else {
           setState(await api.openProject());
         }
+        dispatchSession({ type: 'begin' });
         setFailure(null);
       }),
     [api, run],
@@ -148,6 +155,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       run(async () => {
         await api.closeProject();
         setState(null);
+        dispatchSession({ type: 'end' });
       }),
     [api, run],
   );
@@ -201,6 +209,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     () => ({
       mode: api.mode,
       state,
+      sessionId: session.current,
       busy,
       failure,
       notice,
@@ -215,7 +224,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       undo,
       redo,
     }),
-    [api.mode, state, busy, failure, notice, newProject, openProject, save, saveAs, closeProject, refresh, edit, undo, redo],
+    [api.mode, state, session.current, busy, failure, notice, newProject, openProject, save, saveAs, closeProject, refresh, edit, undo, redo],
   );
 
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;

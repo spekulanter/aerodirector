@@ -7,60 +7,59 @@ import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { nativeApi } from '../api/native';
 import type { OneTapStyle } from '../bindings';
-import { classifyJob, eligibilityMessage, findActiveOneTapJob, nextSessionLost, parseTargetSeconds } from './oneTapModel';
+import { classifyJob, eligibilityMessage, parseTargetSeconds } from './oneTapModel';
+import { selectOneTapJob } from '../project/jobSession';
 
 interface OneTapProps {
   setScreen: (s: Screen) => void;
 }
 
 export function OneTap({ setScreen }: OneTapProps) {
-  const { mode, state, refresh } = useProject();
-  const { jobs, reconcileJob } = useJobs();
+  const { mode, state, sessionId } = useProject();
+  const { jobs, reconcileJob, ownership, trackJob, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh } = useJobs();
 
   const [style, setStyle] = useState<OneTapStyle>('Highlight');
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
 
-  // Re-entering the screen while a job runs resumes it rather than losing it.
-  const [jobId, setJobId] = useState<number | null>(() => findActiveOneTapJob(jobs)?.id ?? null);
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
-  const [refreshFailed, setRefreshFailed] = useState(false);
-  const [sessionLost, setSessionLost] = useState(false);
+  const [staleNote, setStaleNote] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const submitInFlight = useRef(false);
-  const handledJob = useRef<number | null>(null);
-  const submittedPath = useRef<string | null>(state?.project_path ?? null);
+  // Only a job provably owned by the current project session is ever shown or
+  // resumed; ownership was recorded at submission, not inferred from the path.
+  const activeJob = selectOneTapJob(jobs, ownership, acknowledged, sessionId);
+  const jobId = activeJob?.id ?? null;
+  const disposition = activeJob ? classifyJob(activeJob) : submitting ? 'pending' : null;
 
-  const activeJob = jobId !== null ? jobs[jobId] : undefined;
-  const disposition = jobId === null ? null : classifyJob(activeJob, sessionLost);
+  // Seen in flight during this mount: eligible for the automatic jump to Studio.
+  // A result that was already finished on entry is shown instead of navigated.
+  const watched = useRef<number | null>(null);
+  if (jobId !== null && (disposition === 'running' || disposition === 'pending')) watched.current = jobId;
 
-  const projectOpen = state !== null;
-  const projectPath = state?.project_path ?? null;
+  // The displayed job disappearing while in flight means the project session
+  // ended (close, switch, direct unsaved A -> unsaved B).
+  const lastRunning = useRef(false);
   useEffect(() => {
-    if (jobId === null) return;
-    setSessionLost((lost) => nextSessionLost(lost, submittedPath.current, projectOpen ? { projectPath } : null));
-  }, [jobId, projectOpen, projectPath]);
+    if (disposition === null && lastRunning.current) setStaleNote(true);
+    lastRunning.current = disposition === 'running';
+  }, [disposition]);
 
   const eligibility = eligibilityMessage({
     mode,
     project: state === null ? null : { mediaCount: state.media.length, clipCount: state.timeline.clips.length },
   });
 
-  const applied = disposition === 'applied' || disposition === 'applied_unsaved';
+  const applied = disposition === 'applied';
+  const refreshDone = jobId !== null && refreshed.has(jobId);
   useEffect(() => {
-    if (jobId === null || !applied || handledJob.current === jobId) return;
-    handledJob.current = jobId;
-    // The backend already applied the plan; the UI only pulls the real state.
-    void refresh().then((ok) => {
-      if (!ok) {
-        setRefreshFailed(true);
-        return;
-      }
-      if (disposition === 'applied') setScreen('Studio');
-    });
-  }, [jobId, applied, disposition, refresh, setScreen]);
+    if (applied && jobId !== null && refreshDone && watched.current === jobId) {
+      watched.current = null;
+      setScreen('Studio');
+    }
+  }, [applied, jobId, refreshDone, setScreen]);
 
   const handleSubmit = async () => {
     if (submitInFlight.current || eligibility !== null || state === null) return;
@@ -72,13 +71,13 @@ export function OneTap({ setScreen }: OneTapProps) {
     submitInFlight.current = true;
     setSubmitting(true);
     setErrorMsg(null);
+    setStaleNote(false);
+    const ownerSession = sessionId; // captured before the await
     try {
-      submittedPath.current = state.project_path;
       const id = await nativeApi.oneTap(state.revision.revision, style, parsed.seconds);
-      setSessionLost(false);
-      setRefreshFailed(false);
-      handledJob.current = null;
-      setJobId(id);
+      // Ownership is the submitting session even if the project changed while
+      // the command was in flight; such a job is then never adopted.
+      trackJob(id, ownerSession);
       // Events may have arrived before the id; pull the authoritative status.
       await reconcileJob(id);
     } catch (e) {
@@ -103,10 +102,14 @@ export function OneTap({ setScreen }: OneTapProps) {
   };
 
   const reset = () => {
-    setJobId(null);
-    setSessionLost(false);
-    setRefreshFailed(false);
+    if (jobId !== null) acknowledgeJob(jobId);
+    setStaleNote(false);
     setErrorMsg(null);
+  };
+
+  const goToStudio = () => {
+    if (jobId !== null && disposition !== 'running' && disposition !== 'pending') acknowledgeJob(jobId);
+    setScreen('Studio');
   };
 
   const summary = activeJob?.completion?.one_tap ?? null;
@@ -130,14 +133,19 @@ export function OneTap({ setScreen }: OneTapProps) {
           message={`One Tap was applied to the timeline, but the project could not be saved (${activeJob.error.code}). Save the project manually.`}
         />
       )}
-      {disposition === 'stale' && (
+      {staleNote && disposition === null && (
         <ErrorBanner message="The project was closed or changed while One Tap was running. Its result was not applied to the current project." />
       )}
-      {refreshFailed && <ErrorBanner message="One Tap finished, but the project could not be refreshed. Retry from Studio." />}
+      {jobId !== null && refreshFailed.has(jobId) && (
+        <div>
+          <ErrorBanner message="One Tap finished, but the project could not be refreshed." />
+          <Button onClick={() => retryRefresh(jobId)}>Retry refresh</Button>
+        </div>
+      )}
 
       {disposition !== null ? (
         <div style={{ marginTop: '20px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <div>One Tap: {disposition === 'stale' ? 'abandoned' : (activeJob?.state ?? 'Submitting')}</div>
+          <div>One Tap: {activeJob?.state ?? 'Submitting'}</div>
           {disposition === 'running' && progress !== null && <ProgressBar progress={progress} />}
           {applied && summary && (
             <div>
@@ -153,10 +161,10 @@ export function OneTap({ setScreen }: OneTapProps) {
             )}
             {disposition !== 'running' && disposition !== 'pending' && (
               <>
-                {(disposition === 'failed' || disposition === 'cancelled' || disposition === 'stale') && (
+                {(disposition === 'failed' || disposition === 'cancelled' || disposition === 'applied' || disposition === 'applied_unsaved') && (
                   <Button onClick={reset}>Back to options</Button>
                 )}
-                <Button onClick={() => setScreen('Studio')}>Go to Studio</Button>
+                <Button onClick={goToStudio}>Go to Studio</Button>
               </>
             )}
           </div>
