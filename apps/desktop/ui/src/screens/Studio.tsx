@@ -42,6 +42,7 @@ export function Studio({ setScreen }: StudioProps) {
         <div className="Studio-left">
           <MediaBin
             media={state.media}
+            thumbnails={state.thumbnails}
             selectedId={selectedMediaId}
             onPick={(id) => setSelectedMediaId(id)}
           />
