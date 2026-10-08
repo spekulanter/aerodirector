@@ -3,7 +3,7 @@
 // Run: node --experimental-strip-types src/studio/pinModel.test.ts
 import {
   clipPinAction, describePin, frameRangeToFlicks, overlappingPins, partialPinClips,
-  pinBlockedReason, rangePinAction, setPinnedRangeRequest, unpinAction,
+  gridForRate, pinBlockedReason, rangePinAction, setPinnedRangeRequest, unpinAction,
 } from './pinModel.ts';
 import type { PinnedRange, TimelineClip } from '../bindings.ts';
 
@@ -11,7 +11,7 @@ function assert(cond: boolean, what: string) {
   if (!cond) throw new Error(`FAILED: ${what}`);
 }
 
-const G = 23543520n; // 30 fps frame in flicks
+const G = 23543520n; // 30000/1001 (29.97) frame in flicks
 const GN = Number(G);
 const exact = { num: '0', den: '1' };
 function clip(id: string, startFrame: number, frames: number): TimelineClip {
@@ -50,7 +50,7 @@ assert(clipPinAction({ ...gate, mode: 'demo' }, clips, [], A).kind === 'disabled
 assert(pinBlockedReason({ ...gate, hasProject: false }) !== null, 'no project disabled');
 assert(clipPinAction(gate, [clip(A, 0, 1)].map((c) => ({ ...c, sequence_start: Number.MAX_SAFE_INTEGER })), [], A).kind === 'disabled', 'unsafe clip range rejected, not rounded');
 
-// Typed frame ranges (the keep-first-20s example: frames 0..600 at 30 fps).
+// Typed frame ranges (the keep-first-20s example: frames 0..600).
 const end = 60 * GN;
 const ok = frameRangeToFlicks('0', '600', G, 600 * GN);
 assert(ok.ok && ok.range.start === 0 && ok.range.end === 600 * GN, 'keep first 20s at 30fps');
@@ -62,7 +62,30 @@ for (const [s, e, why] of [
   assert(!frameRangeToFlicks(s, e, G, end).ok, `reject ${why}`);
 }
 assert(!frameRangeToFlicks('0', '5', null, end).ok, 'unknown grid rejected');
-assert(!frameRangeToFlicks('0', '5', 12345n, end).ok, 'off-grid grid rejected');
+
+// Authoritative grid from the project rate, never from clip boundaries.
+assert(gridForRate('30/1') === 23520000n && gridForRate('24/1') === 29400000n && gridForRate('48/1') === 14700000n, 'exact grids');
+assert(gridForRate('30000/1001') === G, 'exact 29.97 grid');
+assert(gridForRate('30000/1001')! * 30000n === 705600000n * 1001n, '29.97 grid is integral and exact');
+for (const bad of [null, '', '48', '7/1', '0/1', '48/0', 'x/y', '48/1 ', '24.0/1']) assert(gridForRate(bad) === null, `unsupported rate ${bad} -> no grid`);
+// 48 fps sequence whose clips are all 24 fps aligned: frames use the 48 fps grid.
+const g48 = gridForRate('48/1');
+const clips24 = [clip(A, 0, 24)].map((c) => ({ ...c, sequence_start: 0, duration: 24 * 29400000 }));
+const k48 = frameRangeToFlicks('0', '48', g48, clips24[0].duration);
+assert(k48.ok && k48.range.end === 48 * 14700000, '48 fps frames not read as 24 fps');
+assert(!frameRangeToFlicks('0', '49', g48, clips24[0].duration).ok, '48 fps range past end rejected');
+// Empty timeline with authoritative rate: grid is known, any positive range is out of bounds (not unknown).
+const emptyEnd = frameRangeToFlicks('0', '1', G, 0);
+assert(!emptyEnd.ok && /past the end/.test(emptyEnd.reason), 'empty timeline: bounds, not unknown grid');
+assert(describePin({ track: V1, seq: { start: 0, end: 48 * 14700000 } }, g48!) === 'frames 0–48', 'labels use authoritative grid');
+assert(describePin({ track: V1, seq: { start: 1, end: 3 } }, g48) === '1–3 flicks', 'off-grid pin labelled in flicks, not a false frame count');
+// Missing settings: frame inputs disabled with the explanation; whole-clip pin still works.
+const unk = rangePinAction(gate, '0', '5', gridForRate(null), end);
+assert(unk.kind === 'disabled' && /frame rate is not available/.test(unk.reason), 'missing settings disables frame pin');
+assert(clipPinAction(gate, clips, [], A).kind === 'ready', 'whole-clip pin independent of frame rate');
+// Safe-integer boundary: overflow rejected, boundary value exact.
+assert(!frameRangeToFlicks('0', String(Number.MAX_SAFE_INTEGER), G, Number.MAX_SAFE_INTEGER).ok, 'overflow after grid multiply rejected');
+assert(!frameRangeToFlicks('9', '3', G, end).ok, 'reversed rejected');
 const rp = rangePinAction(gate, '0', '30', G, end);
 assert(rp.kind === 'ready' && rp.request.type === 'set_pinned_range' && rp.request.range.end === 30 * GN && rp.request.pinned === true, 'range pin request');
 assert(rangePinAction({ ...gate, busy: true }, '0', '30', G, end).kind === 'disabled', 'range busy');

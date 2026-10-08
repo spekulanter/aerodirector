@@ -3,15 +3,14 @@
 // undoable edit; the list always renders the host's reported pins.
 import { useRef, useState } from 'react';
 import type { PinnedRange, TimelineClip } from '../bindings';
-import { deriveGridFlicks } from '../api/time';
 import { useProject } from '../project/store';
 import {
-  clipPinAction, describePin, isKnownFrameGrid, overlappingPins, PIN_EXPLAINER, PIN_PARTIAL_NOTE,
+  clipPinAction, describePin, gridForRate, isKnownFrameGrid, overlappingPins, PIN_EXPLAINER, PIN_PARTIAL_NOTE,
   partialPinClips, rangePinAction, unpinAction,
 } from './pinModel';
 
 export function PinControls({ clips, selectedId }: { clips: TimelineClip[]; selectedId: string | null }) {
-  const { mode, state, busy, edit } = useProject();
+  const { mode, state, busy, edit, sequenceRate } = useProject();
   const pins: PinnedRange[] = state?.timeline.pinned_ranges ?? [];
   const [startText, setStartText] = useState('');
   const [endText, setEndText] = useState('');
@@ -19,7 +18,7 @@ export function PinControls({ clips, selectedId }: { clips: TimelineClip[]; sele
   const inFlight = useRef(false);
 
   const gate = { mode, busy, hasProject: state !== null };
-  const grid = deriveGridFlicks(clips);
+  const grid = gridForRate(sequenceRate);
   const sequenceEnd = clips.reduce((m, c) => Math.max(m, c.sequence_start + c.duration), 0);
   const clipAction = clipPinAction(gate, clips, pins, selectedId);
   const rangeAction = rangePinAction(gate, startText, endText, grid, sequenceEnd);
@@ -59,7 +58,7 @@ export function PinControls({ clips, selectedId }: { clips: TimelineClip[]; sele
             size={6}
             value={startText}
             onChange={(e) => setStartText(e.target.value)}
-            disabled={busy || mode === 'demo'}
+            disabled={busy || mode === 'demo' || !isKnownFrameGrid(grid)}
           />
         </label>
         <label>
@@ -70,7 +69,7 @@ export function PinControls({ clips, selectedId }: { clips: TimelineClip[]; sele
             size={6}
             value={endText}
             onChange={(e) => setEndText(e.target.value)}
-            disabled={busy || mode === 'demo'}
+            disabled={busy || mode === 'demo' || !isKnownFrameGrid(grid)}
           />
         </label>
         <button

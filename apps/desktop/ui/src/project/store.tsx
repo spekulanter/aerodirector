@@ -22,6 +22,9 @@ interface ProjectContextValue {
   state: ProjectState | null;
   // Identity of the open project session (null when none); see jobSession.ts.
   sessionId: number | null;
+  // Authoritative sequence rate, known only for a project created in this
+  // webview session (the host exposes no settings getter); null otherwise.
+  sequenceRate: FrameRate | null;
   busy: boolean;
   failure: ProjectFailure | null;
   notice: string | null;
@@ -53,6 +56,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const [failure, setFailure] = useState<ProjectFailure | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [session, dispatchSession] = useReducer(sessionReducer, initialSession);
+  const [sequenceRate, setSequenceRate] = useState<FrameRate | null>(null);
   const stateRef = useRef<ProjectState | null>(null);
   stateRef.current = state;
   const sessionRef = useRef<number | null>(null);
@@ -71,6 +75,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         if (decideInit(startEpoch, lifecycleEpoch.current, sessionRef.current, true) === 'begin') {
           sessionRef.current = -1; // blocks a duplicate (StrictMode) response until re-render
           setState(loaded);
+          setSequenceRate(null);
           dispatchSession({ type: 'begin' });
         }
       },
@@ -94,6 +99,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
           if (decideResync(sessionRef.current, true) === 'begin') dispatchSession({ type: 'begin' });
         } catch {
           setState(null);
+          setSequenceRate(null);
           if (decideResync(sessionRef.current, false) === 'end') dispatchSession({ type: 'end' });
         }
       } else {
@@ -126,6 +132,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         lifecycleEpoch.current += 1;
         const created = await api.newProject(frameRate, width, height);
         setState(created);
+        setSequenceRate(frameRate);
         if (decideOpenOrCreate(true) === 'begin') dispatchSession({ type: 'begin' });
         setFailure(null);
       }),
@@ -154,6 +161,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
           return;
         }
         setState(opened);
+        setSequenceRate(null);
         dispatchSession({ type: 'begin' });
         setFailure(null);
       }),
@@ -193,6 +201,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         lifecycleEpoch.current += 1;
         await api.closeProject();
         setState(null);
+        setSequenceRate(null);
         dispatchSession({ type: 'end' });
       }),
     [api, run],
@@ -248,6 +257,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       mode: api.mode,
       state,
       sessionId: session.current,
+      sequenceRate,
       busy,
       failure,
       notice,
@@ -262,7 +272,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       undo,
       redo,
     }),
-    [api.mode, state, session.current, busy, failure, notice, newProject, openProject, save, saveAs, closeProject, refresh, edit, undo, redo],
+    [api.mode, state, session.current, sequenceRate, busy, failure, notice, newProject, openProject, save, saveAs, closeProject, refresh, edit, undo, redo],
   );
 
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;

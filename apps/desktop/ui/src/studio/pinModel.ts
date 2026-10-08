@@ -15,26 +15,29 @@ export const PIN_EXPLAINER =
 export const PIN_PARTIAL_NOTE =
   'Automatic edits freeze every clip a pinned range touches, so a partial pin holds the whole clip in place.';
 
-// Frame sizes (in flicks) of the supported sequence rates. The host does not
-// expose the rate, so a derived grid is only trusted when it is exactly one.
-const SUPPORTED_RATES = [
+const SUPPORTED_RATES: ReadonlySet<string> = new Set([
   '24000/1001', '24/1', '25/1', '30000/1001', '30/1', '48/1', '50/1',
   '60000/1001', '60/1', '100/1', '120000/1001', '120/1', '240/1',
-] as const;
-const FRAME_GRIDS: ReadonlySet<bigint> = new Set(
-  SUPPORTED_RATES.flatMap((r) => {
-    const rate = parseFrameRate(r);
-    if (!rate) return [];
-    try {
-      return [frameFlicks(rate)];
-    } catch {
-      return [];
-    }
-  }),
-);
+]);
+
+export const FRAME_GRID_UNKNOWN =
+  'The project frame rate is not available (the host does not report it for opened projects); pin a whole clip instead.';
+
+// Exact frame size in flicks for an authoritative sequence rate such as
+// "30000/1001". Null for a missing, malformed or unsupported rate: never a guess.
+export function gridForRate(rate: string | null): bigint | null {
+  if (rate === null || !SUPPORTED_RATES.has(rate)) return null;
+  const r = parseFrameRate(rate);
+  if (!r) return null;
+  try {
+    return frameFlicks(r);
+  } catch {
+    return null;
+  }
+}
 
 export function isKnownFrameGrid(grid: bigint | null): grid is bigint {
-  return grid !== null && FRAME_GRIDS.has(grid);
+  return grid !== null && grid > 0n;
 }
 
 export function setPinnedRangeRequest(range: SeqRange, pinned: boolean): EditRequest {
@@ -74,7 +77,7 @@ export function frameRangeToFlicks(
   sequenceEnd: number,
 ): FrameRangeResult {
   if (!isKnownFrameGrid(grid)) {
-    return { ok: false, reason: 'The frame grid is not known yet; pin a whole clip instead.' };
+    return { ok: false, reason: FRAME_GRID_UNKNOWN };
   }
   const s = parseFrames(startText, 'start');
   if (!s.ok) return s;
