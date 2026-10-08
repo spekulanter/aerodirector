@@ -316,6 +316,7 @@ fn all_commands() -> Vec<Command> {
             },
             start: SeqTime(i64::MAX),
             duration: SeqTime(1),
+            protected: true,
         },
         Command::RemoveClip { clip: ClipId(5) },
         Command::MoveClip {
@@ -568,6 +569,7 @@ fn digest_covers_source_anchor_offset_and_every_edit_argument() {
         content: media,
         start: SeqTime(0),
         duration: SeqTime(1),
+        protected: true,
     };
     let make = |command| {
         Request::timeline_apply(scope(), key(), DraftId(4), Rev(7), vec![command]).unwrap()
@@ -584,6 +586,7 @@ fn digest_covers_source_anchor_offset_and_every_edit_argument() {
             content,
             start,
             duration,
+            protected: _,
         } = &mut changed
         {
             match change {
@@ -716,6 +719,7 @@ fn validation_rejects_unreduced_offset_and_invalid_time_base() {
             content: media,
             start: SeqTime(0),
             duration: SeqTime(1),
+            protected: true,
         };
         Request::timeline_apply(scope(), key(), DraftId(4), Rev(7), vec![add])
     };
@@ -772,4 +776,113 @@ fn validation_rejects_unreduced_offset_and_invalid_time_base() {
     let mut zero_tb = valid_source;
     zero_tb.anchor.time_base.den = 0;
     assert_eq!(make(zero_tb), Err(ReceiptError::InvalidCommandArgument));
+}
+
+fn protection_commands() -> Vec<Command> {
+    use aero_core::ids::MediaId;
+    use aero_core::model::{PinnedRange, SourceRule, SourceRuleKind};
+    use aero_core::source::ExactTime;
+    vec![
+        Command::AddClip {
+            track: TrackId(1),
+            clip_id: ClipId(8),
+            content: ClipContent::Title { text: "t".into() },
+            start: SeqTime(0),
+            duration: SeqTime(1),
+            protected: false,
+        },
+        Command::ToggleProtection {
+            clip: ClipId(5),
+            protected: false,
+        },
+        Command::TogglePinnedRange {
+            pinned: PinnedRange {
+                track: TrackId(1),
+                seq: SeqRange {
+                    start: SeqTime(i64::MIN),
+                    end: SeqTime(i64::MAX),
+                },
+            },
+            add: true,
+        },
+        Command::ToggleSourceRule {
+            rule: SourceRule {
+                kind: SourceRuleKind::NeverUse,
+                media: MediaId(3),
+                start: ExactTime::new(-i128::MAX, 7).unwrap(),
+                end: ExactTime::new(i128::MAX, 11).unwrap(),
+            },
+            add: false,
+        },
+    ]
+}
+
+fn protection_request(commands: Vec<Command>) -> Request {
+    Request::timeline_apply(scope(), key(), DraftId(4), Rev(7), commands).unwrap()
+}
+
+#[test]
+fn protection_commands_round_trip_with_lossless_decimal_wire() {
+    let commands = protection_commands();
+    let request = protection_request(commands.clone());
+    assert_eq!(request.commands(), Some(commands));
+    let json = serde_json::to_string(&request).unwrap();
+    // Pinned range uses the receipt module's decimal-string convention, not
+    // raw JSON numbers (SeqTime's own serde is a bare i64 number).
+    assert!(
+        json.contains("\"start\":\"-9223372036854775808\""),
+        "{json}"
+    );
+    assert!(json.contains("\"end\":\"9223372036854775807\""), "{json}");
+    // ExactTime already serializes both components as decimal strings.
+    assert!(
+        json.contains(&format!("\"num\":\"{}\"", i128::MAX)),
+        "{json}"
+    );
+    // Default-protected AddClip omits the field; unprotected states it.
+    assert!(json.contains("\"protected\":false"));
+    assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), request);
+    let plain = serde_json::to_string(&protection_request(vec![Command::AddClip {
+        track: TrackId(1),
+        clip_id: ClipId(8),
+        content: ClipContent::Title { text: "t".into() },
+        start: SeqTime(0),
+        duration: SeqTime(1),
+        protected: true,
+    }]))
+    .unwrap();
+    assert!(!plain.contains("protected"));
+}
+
+#[test]
+fn digest_distinguishes_protection_pin_and_rule_changes() {
+    use aero_core::model::SourceRuleKind;
+    let base = protection_commands();
+    let digest = |c: Vec<Command>| protection_request(c).digest();
+    let d0 = digest(base.clone());
+    let mut seen = vec![d0];
+    let mut variants: Vec<Vec<Command>> = Vec::new();
+    for i in 0..base.len() {
+        let mut v = base.clone();
+        match &mut v[i] {
+            Command::AddClip { protected, .. } => *protected = true,
+            Command::ToggleProtection { protected, .. } => *protected = true,
+            Command::TogglePinnedRange { pinned, .. } => {
+                pinned.seq.end = SeqTime(i64::MAX - 1);
+            }
+            Command::ToggleSourceRule { rule, .. } => rule.kind = SourceRuleKind::Prefer,
+            _ => unreachable!(),
+        }
+        variants.push(v);
+    }
+    let mut add_flip = base.clone();
+    if let Command::TogglePinnedRange { add, .. } = &mut add_flip[2] {
+        *add = false;
+    }
+    variants.push(add_flip);
+    for v in variants {
+        let d = digest(v);
+        assert!(!seen.contains(&d), "digest collision");
+        seen.push(d);
+    }
 }

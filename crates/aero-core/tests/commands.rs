@@ -40,6 +40,7 @@ fn add(
         content: src(src_ticks),
         start: fr(start),
         duration: fr(frames),
+        protected: true,
     }
 }
 
@@ -174,6 +175,7 @@ fn source_past_media_end_is_rejected() {
         content,
         start: fr(0),
         duration: fr(60),
+        protected: true,
     };
     // 60 frames at 29.97 = 2.002 s > 2 s
     assert_eq!(
@@ -204,6 +206,7 @@ fn fractional_source_offsets_preserve_phase() {
                 },
                 start: SeqTime::ZERO,
                 duration: rate.frame_to_seq(60).unwrap(),
+                protected: true,
             },
             &reg,
         )
@@ -278,6 +281,7 @@ fn track_kind_compatibility() {
                 content: title.clone(),
                 start: fr(0),
                 duration: fr(5),
+                protected: true,
             },
             &reg,
         )
@@ -296,6 +300,7 @@ fn track_kind_compatibility() {
             content: title,
             start: fr(0),
             duration: fr(5),
+            protected: true,
         },
         &reg,
     )
@@ -316,6 +321,7 @@ fn track_kind_compatibility() {
                 content,
                 start: fr(0),
                 duration: SeqTime(14_700 * 480),
+                protected: true,
             },
             &reg,
         )
@@ -347,6 +353,7 @@ fn audio_items_use_the_48k_sample_grid() {
             content: content.clone(),
             start: SeqTime(14_700 * 7),
             duration: SeqTime(14_700 * 1601),
+            protected: true,
         },
         &reg,
     )
@@ -359,6 +366,7 @@ fn audio_items_use_the_48k_sample_grid() {
                 content,
                 start: SeqTime(10_000_000_000),
                 duration: SeqTime(14_700 * 3 + 1),
+                protected: true,
             },
             &reg,
         )
@@ -696,6 +704,7 @@ fn extreme_times_in_other_commands_are_rejected() {
                     content: src(0),
                     start: SeqTime(x),
                     duration: SeqTime(y),
+                    protected: true,
                 },
                 Command::AddClip {
                     track: V1,
@@ -703,6 +712,7 @@ fn extreme_times_in_other_commands_are_rejected() {
                     content: src(0),
                     start: SeqTime(x),
                     duration: SeqTime(y),
+                    protected: true,
                 },
                 Command::MoveClip {
                     clip: ClipId(2),
@@ -776,6 +786,7 @@ fn malformed_media_is_rejected_with_typed_errors() {
             content,
             start: fr(0),
             duration: fr(1),
+            protected: true,
         };
         assert_eq!(
             b.execute(cmd, &reg).unwrap_err(),
@@ -803,6 +814,7 @@ fn clips_may_end_at_but_not_past_the_24h_cap() {
         content: title(1),
         start: SeqTime(cap - f),
         duration: SeqTime(f),
+        protected: true,
     };
     b.execute(ok, &reg).unwrap();
     let past = Command::AddClip {
@@ -811,6 +823,7 @@ fn clips_may_end_at_but_not_past_the_24h_cap() {
         content: title(2),
         start: SeqTime(cap),
         duration: SeqTime(f),
+        protected: true,
     };
     assert_eq!(
         b.execute(past, &reg).unwrap_err(),

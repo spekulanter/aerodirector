@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{ClipId, TrackId};
-use crate::model::{Clip, Project};
+use crate::model::{Clip, PinnedRange, Project, SourceRule};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -24,6 +24,14 @@ pub enum Op {
         track: TrackId,
         before: Clip,
         after: Clip,
+    },
+    UpdatePinnedRanges {
+        before: Vec<PinnedRange>,
+        after: Vec<PinnedRange>,
+    },
+    UpdateSourceRules {
+        before: Vec<SourceRule>,
+        after: Vec<SourceRule>,
     },
 }
 
@@ -47,38 +55,63 @@ impl Op {
                 before: after.clone(),
                 after: before.clone(),
             },
+            Op::UpdatePinnedRanges { before, after } => Op::UpdatePinnedRanges {
+                before: after.clone(),
+                after: before.clone(),
+            },
+            Op::UpdateSourceRules { before, after } => Op::UpdateSourceRules {
+                before: after.clone(),
+                after: before.clone(),
+            },
         }
     }
 
     /// Apply to `project`, checking the exact precondition. On error the
     /// project is unchanged.
     pub fn apply(&self, project: &mut Project) -> Result<(), OpError> {
-        let track_id = match self {
-            Op::InsertClip { track, .. }
-            | Op::DeleteClip { track, .. }
-            | Op::UpdateClip { track, .. } => *track,
-        };
-        let track = project
-            .track_mut(track_id)
-            .ok_or(OpError::UnknownTrack(track_id))?;
         match self {
-            Op::InsertClip { clip, .. } => {
-                if track.clips.contains_key(&clip.id) {
+            Op::InsertClip { track, clip } => {
+                let track_mut = project
+                    .track_mut(*track)
+                    .ok_or(OpError::UnknownTrack(*track))?;
+                if track_mut.clips.contains_key(&clip.id) {
                     return Err(OpError::Precondition(clip.id));
                 }
-                track.clips.insert(clip.id, clip.clone());
+                track_mut.clips.insert(clip.id, clip.clone());
             }
-            Op::DeleteClip { clip, .. } => {
-                if track.clips.get(&clip.id) != Some(clip) {
+            Op::DeleteClip { track, clip } => {
+                let track_mut = project
+                    .track_mut(*track)
+                    .ok_or(OpError::UnknownTrack(*track))?;
+                if track_mut.clips.get(&clip.id) != Some(clip) {
                     return Err(OpError::Precondition(clip.id));
                 }
-                track.clips.remove(&clip.id);
+                track_mut.clips.remove(&clip.id);
             }
-            Op::UpdateClip { before, after, .. } => {
-                if before.id != after.id || track.clips.get(&before.id) != Some(before) {
+            Op::UpdateClip {
+                track,
+                before,
+                after,
+            } => {
+                let track_mut = project
+                    .track_mut(*track)
+                    .ok_or(OpError::UnknownTrack(*track))?;
+                if before.id != after.id || track_mut.clips.get(&before.id) != Some(before) {
                     return Err(OpError::Precondition(before.id));
                 }
-                track.clips.insert(after.id, after.clone());
+                track_mut.clips.insert(after.id, after.clone());
+            }
+            Op::UpdatePinnedRanges { before, after } => {
+                if project.pinned_ranges != *before {
+                    return Err(OpError::ProjectMetaPrecondition);
+                }
+                project.pinned_ranges = after.clone();
+            }
+            Op::UpdateSourceRules { before, after } => {
+                if project.source_rules != *before {
+                    return Err(OpError::ProjectMetaPrecondition);
+                }
+                project.source_rules = after.clone();
             }
         }
         Ok(())
@@ -93,6 +126,8 @@ pub enum OpError {
     UnknownTrack(TrackId),
     #[error("precondition failed for {0}")]
     Precondition(ClipId),
+    #[error("project meta precondition failed")]
+    ProjectMetaPrecondition,
 }
 
 /// One atomic transaction's Ops.

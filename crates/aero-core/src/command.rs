@@ -10,6 +10,7 @@
 
 use crate::source::SourceMapError;
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 
 use crate::ids::{ClipId, TrackId};
 use crate::model::{Clip, ClipContent, MediaRegistry, Project, ValidationError, validate};
@@ -35,6 +36,9 @@ pub enum Command {
         content: ClipContent,
         start: SeqTime,
         duration: SeqTime,
+        #[serde(default = "crate::model::default_protected")]
+        #[serde(skip_serializing_if = "crate::model::is_true")]
+        protected: bool,
     },
     /// Remove an item. On a magnetic track later items close the gap.
     RemoveClip { clip: ClipId },
@@ -66,6 +70,16 @@ pub enum Command {
     RippleDelete { track: TrackId, range: SeqRange },
     /// Move an item to position `to_index` in a magnetic track's order.
     Reorder { clip: ClipId, to_index: usize },
+    /// Explicitly toggle protection on a clip.
+    ToggleProtection { clip: ClipId, protected: bool },
+    TogglePinnedRange {
+        pinned: crate::model::PinnedRange,
+        add: bool,
+    },
+    ToggleSourceRule {
+        rule: crate::model::SourceRule,
+        add: bool,
+    },
 }
 
 impl Command {
@@ -79,6 +93,9 @@ impl Command {
             Command::SplitClip { .. } => "split_clip",
             Command::RippleDelete { .. } => "ripple_delete",
             Command::Reorder { .. } => "reorder",
+            Command::ToggleProtection { .. } => "toggle_protection",
+            Command::TogglePinnedRange { .. } => "toggle_pinned_range",
+            Command::ToggleSourceRule { .. } => "toggle_source_rule",
         }
     }
 }
@@ -257,6 +274,7 @@ impl Compiler {
                 content,
                 start,
                 duration,
+                protected,
             } => {
                 if self.work.contains_clip(*clip_id) {
                     return Err(CommandError::ClipIdInUse(*clip_id));
@@ -269,6 +287,7 @@ impl Compiler {
                     seq: SeqRange::from_start_duration(*start, *duration)
                         .ok_or(CommandError::Overflow)?,
                     content: content.clone(),
+                    protected: *protected,
                 };
                 self.insert(*track, clip)
             }
@@ -314,6 +333,7 @@ impl Compiler {
                     id: *new_clip_id,
                     seq: SeqRange::new(*at, c.seq.end),
                     content: shift_source(&c.content, c.id, offset)?,
+                    protected: c.protected,
                 };
                 let mut left = c.clone();
                 left.seq.end = *at;
@@ -352,6 +372,47 @@ impl Compiler {
                     self.update(track, &before, after);
                     cursor = end;
                 }
+                Ok(())
+            }
+            Command::ToggleProtection { clip, protected } => {
+                let (track, _, c) = self.locate(*clip)?;
+                let mut after = c.clone();
+                after.protected = *protected;
+                self.update(track, &c, after);
+                Ok(())
+            }
+            Command::TogglePinnedRange { pinned, add } => {
+                let after = self.work.with_pin(pinned, *add);
+                if after == self.work.pinned_ranges {
+                    return Err(CommandError::NoChange);
+                }
+                self.emit(Op::UpdatePinnedRanges {
+                    before: self.work.pinned_ranges.clone(),
+                    after,
+                });
+                Ok(())
+            }
+            Command::ToggleSourceRule { rule, add } => {
+                // Untrusted exact times are validated before any comparison
+                // so sorting only ever sees a total order.
+                if *add
+                    && !(rule.start.validate().is_ok()
+                        && rule.end.validate().is_ok()
+                        && rule.start.cmp_exact(rule.end).is_ok_and(Ordering::is_lt))
+                {
+                    return Err(ValidationError::InvalidSourceRule {
+                        index: self.work.source_rules.len(),
+                    }
+                    .into());
+                }
+                let after = self.work.with_source_rule(rule, *add);
+                if after == self.work.source_rules {
+                    return Err(CommandError::NoChange);
+                }
+                self.emit(Op::UpdateSourceRules {
+                    before: self.work.source_rules.clone(),
+                    after,
+                });
                 Ok(())
             }
         }
@@ -482,6 +543,7 @@ impl Compiler {
                     id: c.id,
                     seq: SeqRange::new(range.start, sub(s.end, len)?),
                     content: shift_source(&c.content, c.id, cut)?,
+                    protected: c.protected,
                 };
                 self.update(track, &c, after);
             }
