@@ -12,8 +12,10 @@ param(
     # Optional prebuilt aerodirector.exe; skips the build phase (validated).
     [string]$ExePath = '',
     # WebView2 CDP port for this run; must be free and unique per worker,
-    # because the launched app carries it in its webview command line.
-    [int]$CdpPort = 9331,
+    # because the launched app carries it in its webview command line. This is
+    # the port this task's runs use; pass it explicitly anyway so ownership is
+    # never inferred from a default.
+    [int]$CdpPort = 9359,
     # Evidence root; defaults to a unique timestamped run directory under
     # C:\dev\aerodirector-reviews\native-ui-smoke. Each task should pass its
     # own -RunBase so runs never land in another worker's evidence tree.
@@ -773,8 +775,16 @@ function Read-StreamFacts([string]$factsFile) {
     try {
         $j = (($raw | ConvertFrom-Json).streams | Where-Object { $_.width } | Select-Object -First 1)
         if (-not $j) { return $null }
+        # A frame count exists only if this probe decoded the clip. Without
+        # -count_frames ffprobe emits no nb_read_frames at all, and casting that
+        # absence to [int] would record an invented measured 0; null keeps
+        # "unmeasured" distinguishable, so a full-count probe that loses its
+        # value fails loudly instead of silently comparing against zero.
+        $counted = ($null -ne $j.nb_read_frames)
+        $frames = $null
+        if ($counted) { $frames = [int64]$j.nb_read_frames }
         return @{ width = [int]$j.width; height = [int]$j.height; rate = [string]$j.avg_frame_rate;
-                  frames = ($j.nb_read_frames -as [int]) }
+                  frames = $frames; count_frames = $counted }
     } catch { return $null }
 }
 
@@ -867,9 +877,11 @@ function Cleanup {
             $script:obs['app_exit_code_final'] = Get-AppExitCode
         }
         Start-Sleep -Seconds 1
-        # Only processes this run launched carry its unique CDP port marker.
+        # Only processes this run launched carry its unique CDP port marker. The
+        # trailing boundary keeps port 935 from matching 9359, so a shorter port
+        # can never claim another run's webview.
         $left = @(Get-CimInstance Win32_Process -Filter "Name='aerodirector.exe' OR Name='msedgewebview2.exe'" |
-            Where-Object { $_.CommandLine -match ('remote-debugging-port=' + $CdpPort) })
+            Where-Object { $_.CommandLine -match ('remote-debugging-port=' + $CdpPort + '(?!\d)') })
         foreach ($l in $left) {
             Say ("stopping owned leftover proc " + $l.ProcessId + ' (' + $l.Name + ')')
             Stop-Process -Id $l.ProcessId -Force -ErrorAction SilentlyContinue

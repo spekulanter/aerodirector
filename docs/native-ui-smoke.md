@@ -24,8 +24,9 @@ powershell -File scripts\native-ui-smoke.ps1 -ExePath <aerodirector.exe> `
 
 Output goes to a unique `run-<stamp>-<pid>` directory under `-RunBase`, with `run.log`,
 `run-summary.json`, `app-stdout.log`, `app-stderr.log` and `app-liveness.log`. Pass a port and a
-`-RunBase` no other worker uses: the harness only stops processes carrying its own `-CdpPort`, and
-runs never land in another task's evidence tree.
+`-RunBase` no other worker uses: the harness only stops processes carrying its own `-CdpPort`
+(matched with a digit boundary, so port 935 can never claim 9359's webview), and runs never land in
+another task's evidence tree. `-CdpPort` defaults to `9359`; still pass it explicitly.
 
 ## Application liveness
 
@@ -53,13 +54,19 @@ reopen.
 - UI frame count and rate for each source equal an independent read-only `ffprobe` of the source.
 - Timeline length equals the source durations re-expressed at the sequence rate (within one frame
   per clip).
-- Each export's resolution, rate and `-count_frames` frame count equal the timeline length.
+- The **initial `4K30` export and the `1080p` export** each get a full `-count_frames` decode, and
+  their resolution, rate and counted frame total equal the timeline length. The consented-overwrite
+  round is **not** frame-counted: a second 4K decode would cost minutes for no new information, so
+  it is verified by resolution plus rate only. Its record carries `frames: null` with
+  `count_frames: false`, which means "not measured": an absent `nb_read_frames` is never reported
+  as a frame count of 0, and a full-count probe that loses its value fails the run instead.
 - A modal is proven closed (`!document.querySelector('.Modal')`) before the next step starts. The
   heavy `-count_frames` decode of an export runs **after** its modal is closed, never while the
   application is still showing it, so verification cannot mask an application that left.
 - Refusal is proven twice: the export reaches `output_exists` *and* the existing destination keeps
   the same size and write time, so a refusal cannot be a silent truncate. The consented overwrite
-  is proven by the destination write time advancing plus a re-probe of the replacement file.
+  is proven by the destination write time advancing plus a container-metadata re-probe of the
+  replacement file (dimensions and rate, no decode).
 - The export preset list is read from the live modal, so a missing 60p preset is a recorded skip
   rather than an untested claim.
 - Real sources are compared by length and mtime before and after the run (never logged).
