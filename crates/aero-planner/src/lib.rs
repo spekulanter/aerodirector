@@ -1,0 +1,477 @@
+//! Deterministic One Tap planner: turns supplied per-media analysis reports into
+//! an ordinary editable timeline of speed-1 appends. Pure apart from
+//! [`apply_initial_plan`], which mutates only through `ProjectSession::apply_batch`.
+//!
+//! Exact time rules (integer/rational only):
+//! - source frame `n` is `n * src_den / src_num` seconds (reduced `ExactTime`);
+//! - the target is `floor(seconds * seq_num / seq_den)` sequence frames and is
+//!   never exceeded; a shortfall is reported, never padded or filled by repeats;
+//! - a speed-1 window lands on the sequence frame grid only when its length is a
+//!   multiple of the lattice `M = b / gcd(a, b)` source frames, with
+//!   `a = src_den * seq_num` and `b = src_num * seq_den`; each lattice step is
+//!   exactly `K = a / gcd(a, b)` sequence frames. Windows are only shortened
+//!   (keeping their source in-point), never lengthened or moved.
+use aero_analysis::{AnalysisReport, REPORT_VERSION};
+use aero_api::{EditRequest, MediaDescriptor, ProjectSession, SessionError};
+use aero_core::{
+    history::{MAX_BATCH_COMMANDS, Rev},
+    ids::{ClipId, MediaId},
+    source::ExactTime,
+    time::{FrameRate, MAX_SEQUENCE_FLICKS, Rational32},
+};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    /// Longer cuts (up to 8 s) placed in chronological source order.
+    Cinematic,
+    /// Short cuts (up to 3 s) placed best-score first.
+    Highlight,
+}
+
+impl Style {
+    const fn max_clip_seconds(self) -> i128 {
+        match self {
+            Style::Cinematic => 8,
+            Style::Highlight => 3,
+        }
+    }
+}
+
+/// The One Tap presets; any positive whole number of seconds is accepted.
+pub const PRESET_SECONDS: [u32; 3] = [30, 60, 90];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanRequest {
+    pub style: Style,
+    pub target_seconds: u32,
+    pub sequence_rate: FrameRate,
+    /// Clips get `first_clip_id`, `first_clip_id + 1`, ... in timeline order.
+    pub first_clip_id: ClipId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkipReason {
+    /// Same media and source window as an already selected candidate.
+    Duplicate,
+    /// Intersects a source window already selected from the same media.
+    OverlapsSelection,
+    /// The candidate is shorter than one exact lattice step.
+    NoAlignedLength {
+        lattice_frames: u64,
+    },
+    /// One lattice step is longer than the remaining target.
+    ExceedsRemainingTarget {
+        step_frames: u64,
+    },
+    TargetReached,
+    /// `MAX_BATCH_COMMANDS` clips were already selected.
+    BatchLimit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision {
+    Selected(ClipId),
+    Skipped(SkipReason),
+}
+
+/// Why `achieved < target`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortfall {
+    InsufficientCandidates,
+    BatchLimit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CandidateOutcome {
+    pub media_id: MediaId,
+    pub source_in_frame: u64,
+    pub source_out_frame: u64,
+    pub score: u16,
+    pub decision: Decision,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlannedClip {
+    pub clip_id: ClipId,
+    pub media_id: MediaId,
+    pub source_rate: Rational32,
+    /// Half-open source frame window `[in, out)`.
+    pub source_in_frame: u64,
+    pub source_out_frame: u64,
+    pub sequence_frames: u64,
+    pub score: u16,
+    pub reasons: Vec<String>,
+}
+
+impl PlannedClip {
+    /// The speed-1 append for this clip; `None` only for a non-positive rate.
+    pub fn request(&self) -> Option<EditRequest> {
+        let (num, den) = (
+            i128::from(self.source_rate.num),
+            i128::from(self.source_rate.den),
+        );
+        if !self.source_rate.is_valid_time_base() {
+            return None;
+        }
+        let at = |frame: u64| ExactTime::new(i128::from(frame) * den, num).ok();
+        Some(EditRequest::Append {
+            clip_id: self.clip_id,
+            media_id: self.media_id,
+            source_in: at(self.source_in_frame)?,
+            source_out: at(self.source_out_frame)?,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub style: Style,
+    pub sequence_rate: FrameRate,
+    /// Requested whole seconds.
+    pub requested: ExactTime,
+    pub target_frames: u64,
+    /// `target_frames` as exact seconds (`<= requested`, floor rounding).
+    pub target: ExactTime,
+    pub achieved_frames: u64,
+    pub achieved: ExactTime,
+    pub shortfall_frames: u64,
+    pub shortfall: ExactTime,
+    pub shortfall_reason: Option<Shortfall>,
+    /// Timeline order.
+    pub clips: Vec<PlannedClip>,
+    /// Every supplied candidate, in evaluation order (score desc, media, frame).
+    pub outcomes: Vec<CandidateOutcome>,
+}
+
+impl Plan {
+    pub fn requests(&self) -> Option<Vec<EditRequest>> {
+        self.clips.iter().map(PlannedClip::request).collect()
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PlanError {
+    #[error("target of {0} seconds is not representable")]
+    InvalidTarget(u32),
+    #[error("report for unknown media {0}")]
+    UnknownMedia(MediaId),
+    #[error("media {0} has an invalid rate, frame count or duration")]
+    InvalidMedia(MediaId),
+    #[error("more than one report for media {0}")]
+    DuplicateReport(MediaId),
+    #[error("report for media {media} has version {found}, expected {REPORT_VERSION}")]
+    ReportVersion { media: MediaId, found: u32 },
+    #[error("report frame rate does not match media {0}")]
+    ReportRateMismatch(MediaId),
+    #[error("report frame count {report} does not match media {media} ({descriptor})")]
+    ReportFrameCountMismatch {
+        media: MediaId,
+        report: u64,
+        descriptor: u64,
+    },
+    #[error("candidate [{source_in_frame}, {source_out_frame}) is outside media {media}")]
+    InvalidCandidate {
+        media: MediaId,
+        source_in_frame: u64,
+        source_out_frame: u64,
+    },
+    #[error("clip ids starting at {0} overflow")]
+    ClipIdOverflow(ClipId),
+    #[error("plan arithmetic overflow")]
+    Overflow,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ApplyError {
+    #[error("plan has no clips")]
+    EmptyPlan,
+    #[error("an initial plan applies only to an empty timeline")]
+    TimelineNotEmpty,
+    #[error("plan was built for {planned:?} but the sequence is {actual:?}")]
+    SequenceRateMismatch {
+        planned: FrameRate,
+        actual: FrameRate,
+    },
+    #[error("media {0} changed since the plan was built")]
+    MediaChanged(MediaId),
+    #[error("plan has duplicate clip ids or more than {MAX_BATCH_COMMANDS} clips")]
+    InvalidPlan,
+    #[error(transparent)]
+    Session(#[from] SessionError),
+}
+
+struct Pending<'a> {
+    media_id: MediaId,
+    rate: Rational32,
+    source_in: i128,
+    source_out: i128,
+    score: u16,
+    reasons: &'a [String],
+    lattice: i128,
+    step: i128,
+    cap: i128,
+}
+
+fn gcd(mut a: i128, mut b: i128) -> i128 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+fn seconds(frames: i128, rate_num: i128, rate_den: i128) -> Result<ExactTime, PlanError> {
+    frames
+        .checked_mul(rate_den)
+        .and_then(|n| ExactTime::new(n, rate_num).ok())
+        .ok_or(PlanError::Overflow)
+}
+
+fn to_u64(v: i128) -> Result<u64, PlanError> {
+    u64::try_from(v).map_err(|_| PlanError::Overflow)
+}
+
+/// Build a deterministic plan. Report and candidate input order never affects
+/// the result; malformed reports are rejected, overlapping candidates skipped.
+pub fn plan(
+    request: &PlanRequest,
+    media: &[MediaDescriptor],
+    reports: &[(MediaId, AnalysisReport)],
+) -> Result<Plan, PlanError> {
+    let (qn, qd) = request.sequence_rate.fps();
+    let (qn, qd) = (i128::from(qn), i128::from(qd));
+    let target_frames = i128::from(request.target_seconds) * qn / qd;
+    let frame_flicks = i128::from(request.sequence_rate.frame_flicks());
+    if target_frames == 0 || target_frames * frame_flicks > i128::from(MAX_SEQUENCE_FLICKS) {
+        return Err(PlanError::InvalidTarget(request.target_seconds));
+    }
+
+    let mut seen = BTreeSet::new();
+    let mut pool = Vec::new();
+    for (media_id, report) in reports {
+        let media_id = *media_id;
+        if !seen.insert(media_id) {
+            return Err(PlanError::DuplicateReport(media_id));
+        }
+        let d = media
+            .iter()
+            .find(|m| m.id == media_id)
+            .ok_or(PlanError::UnknownMedia(media_id))?;
+        let (sn, sd) = (i128::from(d.frame_rate.num), i128::from(d.frame_rate.den));
+        let tb = d.time_base;
+        if !d.frame_rate.is_valid_time_base()
+            || !tb.is_valid_time_base()
+            || d.duration.time_base != tb
+            || d.duration.ticks <= 0
+            || d.frame_count == 0
+        {
+            return Err(PlanError::InvalidMedia(media_id));
+        }
+        if report.version != REPORT_VERSION {
+            return Err(PlanError::ReportVersion {
+                media: media_id,
+                found: report.version,
+            });
+        }
+        let (rn, rd) = (
+            i128::from(report.frame_rate.num),
+            i128::from(report.frame_rate.den),
+        );
+        if rn == 0 || rd == 0 || rn * sd != sn * rd {
+            return Err(PlanError::ReportRateMismatch(media_id));
+        }
+        if report.frame_count != d.frame_count {
+            return Err(PlanError::ReportFrameCountMismatch {
+                media: media_id,
+                report: report.frame_count,
+                descriptor: d.frame_count,
+            });
+        }
+        // Candidate end time `out * sd / sn` must not pass the descriptor's
+        // duration `ticks * tb.num / tb.den`.
+        let duration_num = i128::from(d.duration.ticks) * i128::from(tb.num);
+        let duration_den = i128::from(tb.den);
+        let (a, b) = (sd * qn, sn * qd);
+        let g = gcd(a, b);
+        let cap = Style::max_clip_seconds(request.style) * sn / sd;
+        for c in &report.candidates {
+            let (i, o) = (c.source_in_frame, c.source_out_frame);
+            if i >= o || o > d.frame_count || i128::from(o) * sd * duration_den > duration_num * sn
+            {
+                return Err(PlanError::InvalidCandidate {
+                    media: media_id,
+                    source_in_frame: i,
+                    source_out_frame: o,
+                });
+            }
+            pool.push(Pending {
+                media_id,
+                rate: d.frame_rate,
+                source_in: i128::from(i),
+                source_out: i128::from(o),
+                score: c.score,
+                reasons: &c.reasons,
+                lattice: b / g,
+                step: a / g,
+                cap,
+            });
+        }
+    }
+    pool.sort_by(|x, y| {
+        y.score
+            .cmp(&x.score)
+            .then(x.media_id.cmp(&y.media_id))
+            .then(x.source_in.cmp(&y.source_in))
+            .then(x.source_out.cmp(&y.source_out))
+            .then_with(|| x.reasons.cmp(y.reasons))
+    });
+
+    let mut remaining = target_frames;
+    // (pool index, selected source out, sequence frames)
+    let mut chosen: Vec<(usize, i128, i128)> = Vec::new();
+    let mut decisions = Vec::with_capacity(pool.len());
+    for (index, c) in pool.iter().enumerate() {
+        let same_media = || {
+            chosen
+                .iter()
+                .filter(|(j, ..)| pool[*j].media_id == c.media_id)
+        };
+        let skip = if remaining == 0 {
+            Some(SkipReason::TargetReached)
+        } else if chosen.len() == MAX_BATCH_COMMANDS {
+            Some(SkipReason::BatchLimit)
+        } else if same_media()
+            .any(|(j, ..)| pool[*j].source_in == c.source_in && pool[*j].source_out == c.source_out)
+        {
+            Some(SkipReason::Duplicate)
+        } else if same_media()
+            .any(|(j, out, _)| c.source_in < *out && pool[*j].source_in < c.source_out)
+        {
+            Some(SkipReason::OverlapsSelection)
+        } else {
+            // The style cap never shortens a window below one lattice step, so
+            // large exact lattices (e.g. 29.97 source on a 30 sequence) stay usable.
+            let usable = (c.source_out - c.source_in).min(c.cap.max(c.lattice));
+            let units = (usable / c.lattice).min(remaining / c.step);
+            if usable / c.lattice == 0 {
+                Some(SkipReason::NoAlignedLength {
+                    lattice_frames: to_u64(c.lattice)?,
+                })
+            } else if units == 0 {
+                Some(SkipReason::ExceedsRemainingTarget {
+                    step_frames: to_u64(c.step)?,
+                })
+            } else {
+                chosen.push((index, c.source_in + units * c.lattice, units * c.step));
+                remaining -= units * c.step;
+                None
+            }
+        };
+        decisions.push(skip.map(Decision::Skipped));
+    }
+
+    if request.style == Style::Cinematic {
+        chosen.sort_by_key(|&(j, ..)| (pool[j].media_id, pool[j].source_in));
+    }
+    let mut clips = Vec::with_capacity(chosen.len());
+    for (k, &(j, out, frames)) in chosen.iter().enumerate() {
+        let c = &pool[j];
+        let clip_id = u64::try_from(k)
+            .ok()
+            .and_then(|k| request.first_clip_id.0.checked_add(k))
+            .map(ClipId)
+            .ok_or(PlanError::ClipIdOverflow(request.first_clip_id))?;
+        decisions[j] = Some(Decision::Selected(clip_id));
+        clips.push(PlannedClip {
+            clip_id,
+            media_id: c.media_id,
+            source_rate: c.rate,
+            source_in_frame: to_u64(c.source_in)?,
+            source_out_frame: to_u64(out)?,
+            sequence_frames: to_u64(frames)?,
+            score: c.score,
+            reasons: c.reasons.to_vec(),
+        });
+    }
+    let outcomes = pool
+        .iter()
+        .zip(decisions)
+        .map(|(c, decision)| {
+            Ok(CandidateOutcome {
+                media_id: c.media_id,
+                source_in_frame: to_u64(c.source_in)?,
+                source_out_frame: to_u64(c.source_out)?,
+                score: c.score,
+                decision: decision.ok_or(PlanError::Overflow)?,
+            })
+        })
+        .collect::<Result<_, PlanError>>()?;
+
+    let achieved = target_frames - remaining;
+    Ok(Plan {
+        style: request.style,
+        sequence_rate: request.sequence_rate,
+        requested: seconds(i128::from(request.target_seconds), 1, 1)?,
+        target_frames: to_u64(target_frames)?,
+        target: seconds(target_frames, qn, qd)?,
+        achieved_frames: to_u64(achieved)?,
+        achieved: seconds(achieved, qn, qd)?,
+        shortfall_frames: to_u64(remaining)?,
+        shortfall: seconds(remaining, qn, qd)?,
+        shortfall_reason: match (remaining, chosen.len()) {
+            (0, _) => None,
+            (_, MAX_BATCH_COMMANDS) => Some(Shortfall::BatchLimit),
+            _ => Some(Shortfall::InsufficientCandidates),
+        },
+        clips,
+        outcomes,
+    })
+}
+
+/// Apply a plan to an empty timeline as one revision (one undo step). Every
+/// check runs before the single `apply_batch`; any error leaves the session
+/// unchanged. The media registry may be non-empty and the project may have
+/// history; only existing timeline clips are refused.
+pub fn apply_initial_plan(
+    session: &mut ProjectSession,
+    expected_revision: Rev,
+    plan: &Plan,
+) -> Result<Rev, ApplyError> {
+    let actual = session.revision_state().revision;
+    if actual != expected_revision {
+        return Err(SessionError::StaleRevision {
+            expected: expected_revision,
+            actual,
+        }
+        .into());
+    }
+    if plan.clips.is_empty() {
+        return Err(ApplyError::EmptyPlan);
+    }
+    let ids: BTreeSet<_> = plan.clips.iter().map(|c| c.clip_id).collect();
+    if plan.clips.len() > MAX_BATCH_COMMANDS || ids.len() != plan.clips.len() {
+        return Err(ApplyError::InvalidPlan);
+    }
+    let (rate, _) = session.sequence_settings();
+    if rate != plan.sequence_rate {
+        return Err(ApplyError::SequenceRateMismatch {
+            planned: plan.sequence_rate,
+            actual: rate,
+        });
+    }
+    if !session.timeline_view()?.clips.is_empty() {
+        return Err(ApplyError::TimelineNotEmpty);
+    }
+    for clip in &plan.clips {
+        let unchanged = session.media_list().iter().any(|m| {
+            m.id == clip.media_id
+                && m.frame_rate == clip.source_rate
+                && clip.source_out_frame <= m.frame_count
+        });
+        if !unchanged {
+            return Err(ApplyError::MediaChanged(clip.media_id));
+        }
+    }
+    let requests = plan.requests().ok_or(ApplyError::InvalidPlan)?;
+    Ok(session.apply_batch(expected_revision, requests)?)
+}

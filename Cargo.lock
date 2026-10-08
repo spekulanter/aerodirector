@@ -67,6 +67,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "aero-planner"
+version = "0.1.0"
+dependencies = [
+ "aero-analysis",
+ "aero-api",
+ "aero-core",
+ "aero-render",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "aero-render"
 version = "0.1.0"
 dependencies = [
