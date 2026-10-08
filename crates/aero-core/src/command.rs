@@ -10,6 +10,7 @@
 
 use crate::source::SourceMapError;
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 
 use crate::ids::{ClipId, TrackId};
 use crate::model::{Clip, ClipContent, MediaRegistry, Project, ValidationError, validate};
@@ -392,6 +393,18 @@ impl Compiler {
                 Ok(())
             }
             Command::ToggleSourceRule { rule, add } => {
+                // Untrusted exact times are validated before any comparison
+                // so sorting only ever sees a total order.
+                if *add
+                    && !(rule.start.validate().is_ok()
+                        && rule.end.validate().is_ok()
+                        && rule.start.cmp_exact(rule.end).is_ok_and(Ordering::is_lt))
+                {
+                    return Err(ValidationError::InvalidSourceRule {
+                        index: self.work.source_rules.len(),
+                    }
+                    .into());
+                }
                 let after = self.work.with_source_rule(rule, *add);
                 if after == self.work.source_rules {
                     return Err(CommandError::NoChange);

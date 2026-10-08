@@ -454,7 +454,8 @@ enum ReceiptCommand {
         protected: bool,
     },
     TogglePinnedRange {
-        pinned: crate::model::PinnedRange,
+        track: TrackId,
+        seq: ReceiptRange,
         add: bool,
     },
     ToggleSourceRule {
@@ -511,7 +512,14 @@ impl From<Command> for ReceiptCommand {
             Command::ToggleProtection { clip, protected } => {
                 Self::ToggleProtection { clip, protected }
             }
-            Command::TogglePinnedRange { pinned, add } => Self::TogglePinnedRange { pinned, add },
+            Command::TogglePinnedRange { pinned, add } => Self::TogglePinnedRange {
+                track: pinned.track,
+                seq: ReceiptRange {
+                    start: pinned.seq.start,
+                    end: pinned.seq.end,
+                },
+                add,
+            },
             Command::ToggleSourceRule { rule, add } => Self::ToggleSourceRule { rule, add },
         }
     }
@@ -559,9 +567,13 @@ impl From<ReceiptCommand> for Command {
             ReceiptCommand::ToggleProtection { clip, protected } => {
                 Self::ToggleProtection { clip, protected }
             }
-            ReceiptCommand::TogglePinnedRange { pinned, add } => {
-                Self::TogglePinnedRange { pinned, add }
-            }
+            ReceiptCommand::TogglePinnedRange { track, seq, add } => Self::TogglePinnedRange {
+                pinned: crate::model::PinnedRange {
+                    track,
+                    seq: SeqRange::new(seq.start, seq.end),
+                },
+                add,
+            },
             ReceiptCommand::ToggleSourceRule { rule, add } => Self::ToggleSourceRule { rule, add },
         }
     }
