@@ -6,6 +6,7 @@ import type { TimelineClip } from '../bindings';
 import { formatId, nextId, parseId, TRACK_V1 } from '../api/ids';
 import { deriveGridFlicks, formatSeqTime, snapToFlicks } from '../api/time';
 import { useProject } from '../project/store';
+import { PinControls } from './PinControls';
 import { protectionToggle } from './protectionModel';
 
 interface Box {
@@ -221,6 +222,7 @@ export function Timeline() {
         </span>
         <span className="StatusMono">sel: {selected === null ? '—' : parseId(selected)?.value.toString(16) ?? selected}</span>
       </div>
+      <PinControls clips={clips} selectedId={selected} />
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
         keys: , . playhead ±1f · S split · [ ] trim edge (Shift extends) · M move to playhead · Del delete ·
         Shift+Del ripple · Ctrl+Z/Y undo/redo
