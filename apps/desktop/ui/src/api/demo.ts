@@ -31,7 +31,7 @@ let lastRevision: RevisionState = { revision: '0', can_undo: false, can_redo: fa
 function demoState(): ProjectState {
   return {
     revision: lastRevision,
-    timeline: { clips: [] },
+    timeline: { clips: [], pinned_ranges: [], source_rules: [] },
     media: demoMedia,
     project_path: 'demo://browser-only',
     dirty: true,
@@ -54,9 +54,24 @@ export const demoApi = {
   save: (): Promise<void> => notSimulated('save'),
   saveAs: (_defaultName: string): Promise<void> => notSimulated('save as'),
   closeProject: async (): Promise<void> => {},
-  getState: async (): Promise<ProjectState> => ({ ...demoState(), timeline: await getTimeline() }),
+  getState: async (): Promise<ProjectState> => ({
+    ...demoState(),
+    timeline: {
+      clips: (await getTimeline()).clips.map((c) => ({ ...c, protected: false })),
+      pinned_ranges: [],
+      source_rules: [],
+    },
+  }),
   applyEdit: async (expectedRevision: string, request: EditRequest): Promise<string> => {
-    if (request.type === 'trim' || request.type === 'move' || request.type === 'reorder' || request.type === 'insert') {
+    if (
+      request.type === 'trim' ||
+      request.type === 'move' ||
+      request.type === 'reorder' ||
+      request.type === 'insert' ||
+      request.type === 'set_protected' ||
+      request.type === 'set_pinned_range' ||
+      request.type === 'set_source_rule'
+    ) {
       notSimulated(`${request.type} edit`);
     }
     lastRevision = await mockApplyEdit(expectedRevision, request);

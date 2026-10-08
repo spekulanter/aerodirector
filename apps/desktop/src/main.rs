@@ -35,7 +35,9 @@ impl From<SessionError> for ApiError {
             | SessionError::InvalidProject(_)
             | SessionError::Batch(_)
             | SessionError::History(_)
-            | SessionError::Command(_) => "invalid_edit",
+            | SessionError::Command(_)
+            | SessionError::Protection(_)
+            | SessionError::ManualOnly => "invalid_edit",
             SessionError::Json(_) => "invalid_project",
         };
         Self {
