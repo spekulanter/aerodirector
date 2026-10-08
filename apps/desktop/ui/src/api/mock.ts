@@ -3,6 +3,11 @@ import { EditRequest, MediaDescriptor, Rev, RevisionState, TimelineView, Timelin
 let revision = 0;
 let clips: TimelineClip[] = [];
 
+export function resetDemo(): void {
+  revision = 0;
+  clips = [];
+}
+
 export const mockMedia: MediaDescriptor[] = Array.from({ length: 6 }).map((_, i) => ({
   id: String(i + 1),
   original_path: `DJI_${String(i + 1).padStart(4, '0')}.MP4`,

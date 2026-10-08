@@ -1,36 +1,92 @@
-import { useState, useEffect } from 'react';
-import { applyEdit, mockMedia } from '../api/mock';
+// Source Monitor: real media from ProjectState, integer source frame marks and
+// an append that sends canonical exact-rational source times.
+import { useEffect, useState } from 'react';
+import type { MediaDescriptor } from '../bindings';
+import { formatId, nextId } from '../api/ids';
+import { frameToExactTime, parseFrameRate, type Rational } from '../api/time';
+import { useProject } from '../project/store';
 
 interface SourceMonitorProps {
-  setRev: (updater: (r: number) => number) => void;
+  media: MediaDescriptor | null;
+  usedClipIds: string[];
 }
 
-export function SourceMonitor({ setRev }: SourceMonitorProps) {
-  const [markIn, setMarkIn] = useState<number | null>(null);
-  const [markOut, setMarkOut] = useState<number | null>(null);
+function rateOf(media: MediaDescriptor): Rational | null {
+  return parseFrameRate(`${media.frame_rate.num}/${media.frame_rate.den}`);
+}
+
+export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
+  const { busy, edit } = useProject();
+  const rate = media ? rateOf(media) : null;
+  const frameCount = media ? media.frame_count : 0;
+  const [position, setPosition] = useState(0);
+  const [markIn, setMarkIn] = useState(0);
+  const [markOut, setMarkOut] = useState(0);
+  const [message, setMessage] = useState<string | null>(null);
+
   useEffect(() => {
-    const handleKeyDown = async (e: KeyboardEvent) => {
-      if (e.key === 'i' || e.key === 'I') setMarkIn(0);
-      if (e.key === 'o' || e.key === 'O') setMarkOut(30000);
-      if (e.key === 'e' || e.key === 'E') {
-        await applyEdit('0', {
+    // Reset marks when the picked media changes; default range is the whole clip.
+    setPosition(0);
+    setMarkIn(0);
+    setMarkOut(Math.max(0, frameCount - 1));
+    setMessage(null);
+  }, [media?.id, frameCount]);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && /^(input|textarea|select)$/i.test(target.tagName)) return;
+      if (busy || !media || !rate) return;
+      const lastFrame = Math.max(0, frameCount - 1);
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setPosition((p) => Math.max(0, p - 1));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setPosition((p) => Math.min(lastFrame, p + 1));
+      } else if (e.key === 'i' || e.key === 'I') {
+        setMarkIn(position);
+        setMessage(null);
+      } else if (e.key === 'o' || e.key === 'O') {
+        setMarkOut(position);
+        setMessage(null);
+      } else if (e.key === 'e' || e.key === 'E') {
+        e.preventDefault();
+        if (markIn > markOut) {
+          setMessage('Mark in is after mark out.');
+          return;
+        }
+        if (markOut + 1 > frameCount) {
+          setMessage('Mark out is past the last source frame.');
+          return;
+        }
+        setMessage(null);
+        const clipId = formatId('clp', nextId('clp', usedClipIds));
+        void edit({
           type: 'append',
-          clip_id: Date.now().toString(),
-          media_id: mockMedia[0].id,
-          source_in: { num: markIn?.toString() || '0', den: '1' },
-          source_out: { num: markOut?.toString() || '30000', den: '1' },
+          clip_id: clipId,
+          media_id: media.id,
+          source_in: frameToExactTime(BigInt(markIn), rate),
+          source_out: frameToExactTime(BigInt(markOut) + 1n, rate),
         });
-        setRev((r) => r + 1);
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [markIn, markOut, setRev]);
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [busy, media, rate, frameCount, position, markIn, markOut, usedClipIds, edit]);
+
+  if (!media) {
+    return <div className="Monitor" style={{ flex: 1, flexDirection: 'column' }}>Source Monitor — select media in the Media Bin</div>;
+  }
+
   return (
     <div className="Monitor" style={{ flex: 1, flexDirection: 'column' }}>
-      Source Monitor<br />
-      In: {markIn} Out: {markOut}<br />
-      Press I/O to mark, E to append
+      Source Monitor — {media.original_path.split(/[\\/]/).pop()}
+      <br />
+      frame {position} / {frameCount - 1} · in {markIn} · out {markOut}
+      <br />
+      ←/→ step frame · I mark in · O mark out · E append
+      {message && <span style={{ color: 'var(--color-danger)' }}> · {message}</span>}
     </div>
   );
 }

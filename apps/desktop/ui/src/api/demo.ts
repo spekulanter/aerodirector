@@ -1,0 +1,80 @@
+// Browser demo adapter: keeps the legacy mock data explicitly separated from
+// native execution. Nothing here is presented as a saved real project: file
+// dialogs and disk persistence fail with a visible typed error.
+import {
+  applyEdit as mockApplyEdit,
+  getTimeline,
+  mockMedia,
+  redo as mockRedo,
+  resetDemo,
+  undo as mockUndo,
+} from './mock';
+import type { EditRequest, FrameRate, MediaDescriptor, ProjectState, RevisionState } from '../bindings';
+import { CommandError } from './adapter';
+
+const demoMedia: MediaDescriptor[] = mockMedia.map((m) => ({
+  id: m.id,
+  original_path: m.original_path,
+  proxy_path: m.proxy_path ?? null,
+  frame_rate: m.frame_rate,
+  time_base: m.time_base,
+  frame_count: m.frame_count,
+  duration: m.duration,
+  resolution: m.resolution,
+  has_audio: m.has_audio,
+  dji_summary: (m.dji_summary as never) ?? null,
+  srt_path: m.srt_path ?? null,
+}));
+
+let lastRevision: RevisionState = { revision: '0', can_undo: false, can_redo: false };
+
+function demoState(): ProjectState {
+  return {
+    revision: lastRevision,
+    timeline: { clips: [] },
+    media: demoMedia,
+    project_path: 'demo://browser-only',
+    dirty: true,
+    thumbnails: [],
+  };
+}
+
+function notSimulated(action: string): never {
+  throw new CommandError('demo_unsupported', `Browser demo: ${action} needs the native host (A0.4b+/A0.5b2).`);
+}
+
+export const demoApi = {
+  mode: 'demo' as const,
+  newProject: async (_frameRate: FrameRate, _width: number, _height: number): Promise<ProjectState> => {
+    resetDemo();
+    lastRevision = { revision: '0', can_undo: false, can_redo: false };
+    return demoState();
+  },
+  openProject: (): Promise<ProjectState | null> => notSimulated('open project'),
+  save: (): Promise<void> => notSimulated('save'),
+  saveAs: (_defaultName: string): Promise<void> => notSimulated('save as'),
+  closeProject: async (): Promise<void> => {},
+  getState: async (): Promise<ProjectState> => ({ ...demoState(), timeline: await getTimeline() }),
+  applyEdit: async (expectedRevision: string, request: EditRequest): Promise<string> => {
+    if (request.type === 'trim' || request.type === 'move' || request.type === 'reorder' || request.type === 'insert') {
+      notSimulated(`${request.type} edit`);
+    }
+    lastRevision = await mockApplyEdit(expectedRevision, request);
+    return lastRevision.revision;
+  },
+  applyBatch: async (expectedRevision: string, requests: EditRequest[]): Promise<string> => {
+    let revision = expectedRevision;
+    for (const request of requests) {
+      revision = await demoApi.applyEdit(revision, request);
+    }
+    return revision;
+  },
+  undo: async (_expectedRevision: string): Promise<string> => {
+    lastRevision = await mockUndo();
+    return lastRevision.revision;
+  },
+  redo: async (_expectedRevision: string): Promise<string> => {
+    lastRevision = await mockRedo();
+    return lastRevision.revision;
+  },
+};

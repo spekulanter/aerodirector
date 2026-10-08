@@ -1,0 +1,52 @@
+// Real project commands for the Tauri host: thin typed wrappers over the
+// generated bindings plus Tauri 2 dialog plugin file pickers.
+import { open, save } from '@tauri-apps/plugin-dialog';
+import { commands } from '../bindings';
+import type { EditRequest, FrameRate, ProjectState } from '../bindings';
+import { unwrapResult } from './adapter';
+
+export { CommandError } from './adapter';
+
+const PROJECT_FILTERS = [{ name: 'AeroDirector Project', extensions: ['json'] }];
+
+export const nativeApi = {
+  mode: 'native' as const,
+  newProject: async (frameRate: FrameRate, width: number, height: number): Promise<ProjectState> =>
+    unwrapResult(await commands.projectNew(frameRate, width, height)),
+  openProject: async (path: string): Promise<ProjectState> =>
+    unwrapResult(await commands.projectOpen(path)),
+  save: async (): Promise<void> => {
+    unwrapResult(await commands.projectSave());
+  },
+  saveAs: async (path: string): Promise<void> => {
+    unwrapResult(await commands.projectSaveAs(path));
+  },
+  closeProject: async (): Promise<void> => {
+    unwrapResult(await commands.projectClose());
+  },
+  getState: async (): Promise<ProjectState> => unwrapResult(await commands.getState()),
+  applyEdit: async (expectedRevision: string, request: EditRequest): Promise<string> =>
+    unwrapResult(await commands.applyEdit(expectedRevision, request)),
+  applyBatch: async (expectedRevision: string, requests: EditRequest[]): Promise<string> =>
+    unwrapResult(await commands.applyBatch(expectedRevision, requests)),
+  undo: async (expectedRevision: string): Promise<string> =>
+    unwrapResult(await commands.undo(expectedRevision)),
+  redo: async (expectedRevision: string): Promise<string> =>
+    unwrapResult(await commands.redo(expectedRevision)),
+  pickOpenPath: async (): Promise<string | null> => {
+    const picked = await open({ multiple: false, filters: PROJECT_FILTERS });
+    return typeof picked === 'string' ? picked : null;
+  },
+  pickSavePath: async (defaultName: string): Promise<string | null> => {
+    const picked = await save({ defaultPath: defaultName, filters: PROJECT_FILTERS });
+    return typeof picked === 'string' ? picked : null;
+  },
+  pickMediaPaths: async (): Promise<string[]> => {
+    const picked = await open({
+      multiple: true,
+      filters: [{ name: 'Video', extensions: ['mp4', 'mov', 'mkv', 'avi', 'mxf'] }],
+    });
+    if (picked === null) return [];
+    return typeof picked === 'string' ? [picked] : picked;
+  },
+};
