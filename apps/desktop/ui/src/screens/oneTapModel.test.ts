@@ -3,7 +3,7 @@
 // (including applied-but-unsaved). Self-asserting script, same convention as
 // ../project/jobReducer.test.ts.
 // Run: node --experimental-strip-types src/screens/oneTapModel.test.ts
-import { classifyJob, eligibilityMessage, parseTargetSeconds } from './oneTapModel.ts';
+import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, submitBlockReason } from './oneTapModel.ts';
 import { mergeJobStatus } from '../project/jobReducer.ts';
 import type { Completion, JobStatus } from '../bindings.ts';
 
@@ -32,7 +32,22 @@ for (const bad of ['', ' ', '0', '-5', '1.5', '15abc', '1e3', '4294967296', 'NaN
 assert(eligibilityMessage({ mode: 'demo', project: { mediaCount: 3, clipCount: 0 } }) !== null, 'demo mode blocked');
 assert(eligibilityMessage({ mode: 'native', project: null }) !== null, 'no project blocked');
 assert(eligibilityMessage({ mode: 'native', project: { mediaCount: 0, clipCount: 0 } }) !== null, 'no media blocked');
-assert(eligibilityMessage({ mode: 'native', project: { mediaCount: 2, clipCount: 1 } })?.includes('not empty') === true, 'non-empty timeline explained');
+assert(eligibilityMessage({ mode: 'native', project: { mediaCount: 2, clipCount: 1 } }) === null, 'non-empty timeline is eligible for tail regeneration');
+assert(eligibilityMessage({ mode: 'demo', project: { mediaCount: 2, clipCount: 1 } }) !== null, 'demo stays blocked with clips');
+
+// Empty timeline keeps the initial One Tap; anything else regenerates the tail.
+assert(generationKind(0) === 'OneTap', 'empty timeline uses initial One Tap');
+assert(generationKind(1) === 'Regenerate' && generationKind(40) === 'Regenerate', 'non-empty timeline regenerates');
+
+// Submit gate: eligibility first, then duplicate, unfinished result, conflicting job.
+{
+  const open = { eligibility: null, submitting: false, generationActive: false, otherJobActive: false };
+  assert(submitBlockReason(open) === null, 'free to submit');
+  assert(submitBlockReason({ ...open, eligibility: 'no' }) === 'no', 'eligibility message wins');
+  assert(submitBlockReason({ ...open, submitting: true }) !== null, 'duplicate submit blocked');
+  assert(submitBlockReason({ ...open, generationActive: true }) !== null, 'unacknowledged result blocks resubmit');
+  assert(submitBlockReason({ ...open, otherJobActive: true }) !== null, 'running import/export blocks regeneration');
+}
 assert(eligibilityMessage({ mode: 'native', project: { mediaCount: 2, clipCount: 0 } }) === null, 'eligible project allowed');
 
 // Dispositions.

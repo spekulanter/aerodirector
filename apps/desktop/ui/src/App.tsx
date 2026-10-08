@@ -9,7 +9,7 @@ import { Button } from './components/Button';
 import { ErrorBanner } from './components/ErrorBanner';
 import { NewProjectModal } from './project/NewProjectModal';
 import { ProjectProvider, useProject } from './project/store';
-import { JobProvider } from './project/jobStore';
+import { JobProvider, useJobs } from './project/jobStore';
 
 export type { Screen };
 
@@ -18,6 +18,7 @@ function Shell() {
   const [showNewProject, setShowNewProject] = useState(false);
   const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, closeProject, undo, redo } =
     useProject();
+  const { generationBusy } = useJobs();
 
   const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
   const status = state
@@ -35,8 +36,8 @@ function Shell() {
           <Button onClick={() => void save()} disabled={busy || state === null}>Save</Button>
           <Button onClick={() => void saveAs()} disabled={busy || state === null}>Save As</Button>
           <Button onClick={() => void closeProject()} disabled={busy || state === null}>Close</Button>
-          <Button onClick={() => void undo()} disabled={busy || !(state?.revision.can_undo ?? false)}>Undo</Button>
-          <Button onClick={() => void redo()} disabled={busy || !(state?.revision.can_redo ?? false)}>Redo</Button>
+          <Button onClick={() => void undo()} disabled={busy || generationBusy || !(state?.revision.can_undo ?? false)}>Undo</Button>
+          <Button onClick={() => void redo()} disabled={busy || generationBusy || !(state?.revision.can_redo ?? false)}>Redo</Button>
         </div>
         <div className="TopBar-status">
           <span className={`ModeChip ModeChip--${mode}`}>{mode === 'native' ? 'NATIVE' : 'BROWSER DEMO'}</span>

@@ -23,13 +23,37 @@ export interface EligibilityInput {
   project: { mediaCount: number; clipCount: number } | null;
 }
 
-// Advisory only: the backend re-validates (timeline_not_empty, no proxies, ...).
+// Advisory only: the backend re-validates (no proxies, protection, pins, ...).
+// An empty timeline gets the initial One Tap plan; a non-empty one gets tail
+// regeneration (see generationKind), so a clip count never blocks by itself.
 export function eligibilityMessage({ mode, project }: EligibilityInput): string | null {
   if (mode !== 'native' || project === null) return 'One Tap requires a real native project.';
   if (project.mediaCount === 0) return 'Please import media into the project before running One Tap.';
-  if (project.clipCount > 0) {
-    return 'The timeline is not empty. Manual material is preserved, and regeneration is not available yet. Use an empty timeline.';
-  }
+  return null;
+}
+
+// Which native command a submit uses. Decided from the timeline the screen
+// shows at click time; the backend re-checks it against the expected revision.
+export function generationKind(clipCount: number): 'OneTap' | 'Regenerate' {
+  return clipCount === 0 ? 'OneTap' : 'Regenerate';
+}
+
+export const REGENERATE_EXPLAINER =
+  'Regenerate replans only the end of the timeline. Protected clips, clips touched by a pinned range, and everything before them stay exactly as they are. Only the unprotected clips after that point are replaced; gaps inside the kept part are never filled.';
+
+export interface SubmitGateInput {
+  eligibility: string | null;
+  submitting: boolean; // a submission is already in flight in this session
+  generationActive: boolean; // an owned generation is queued/running/unacknowledged
+  otherJobActive: boolean; // any import/preview/export/generation still running
+}
+
+// Why a generation cannot be submitted right now; null when it can.
+export function submitBlockReason({ eligibility, submitting, generationActive, otherJobActive }: SubmitGateInput): string | null {
+  if (eligibility !== null) return eligibility;
+  if (submitting) return 'A request is already being submitted.';
+  if (generationActive) return 'Finish or dismiss the current result first.';
+  if (otherJobActive) return 'Wait for the running import, preview, export or generation to finish.';
   return null;
 }
 

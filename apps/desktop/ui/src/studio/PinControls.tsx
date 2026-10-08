@@ -4,13 +4,16 @@
 import { useRef, useState } from 'react';
 import type { PinnedRange, TimelineClip } from '../bindings';
 import { useProject } from '../project/store';
+import { useJobs } from '../project/jobStore';
 import {
   clipPinAction, describePin, gridForRate, isKnownFrameGrid, frameGridNotice, overlappingPins, PIN_EXPLAINER, PIN_PARTIAL_NOTE,
   partialPinClips, rangePinAction, unpinAction,
 } from './pinModel';
 
 export function PinControls({ clips, selectedId }: { clips: TimelineClip[]; selectedId: string | null }) {
-  const { mode, state, busy, edit, sequenceRate, sequenceRateStatus, sequenceRateError, retrySequenceRate } = useProject();
+  const { mode, state, busy: projectBusy, edit, sequenceRate, sequenceRateStatus, sequenceRateError, retrySequenceRate } = useProject();
+  const { generationBusy } = useJobs();
+  const busy = projectBusy || generationBusy;
   const pins: PinnedRange[] = state?.timeline.pinned_ranges ?? [];
   const [startText, setStartText] = useState('');
   const [endText, setEndText] = useState('');

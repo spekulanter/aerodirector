@@ -7,8 +7,9 @@ import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { nativeApi } from '../api/native';
 import type { OneTapStyle } from '../bindings';
-import { classifyJob, eligibilityMessage, parseTargetSeconds } from './oneTapModel';
-import { selectOneTapJob } from '../project/jobSession';
+import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, REGENERATE_EXPLAINER, submitBlockReason } from './oneTapModel';
+import { describeRegeneration } from './regenModel';
+import { selectGenerationJob } from '../project/jobSession';
 
 interface OneTapProps {
   setScreen: (s: Screen) => void;
@@ -16,23 +17,27 @@ interface OneTapProps {
 
 export function OneTap({ setScreen }: OneTapProps) {
   const { mode, state, sessionId } = useProject();
-  const { jobs, reconcileJob, ownership, trackJob, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh } = useJobs();
+  const { jobs, reconcileJob, ownership, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh, submitting, anyJobActive, submitGeneration } = useJobs();
 
   const [style, setStyle] = useState<OneTapStyle>('Highlight');
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
 
-  const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [cancelRequested, setCancelRequested] = useState<number | null>(null);
   const [staleNote, setStaleNote] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const submitInFlight = useRef(false);
   // Only a job provably owned by the current project session is ever shown or
   // resumed; ownership was recorded at submission, not inferred from the path.
-  const activeJob = selectOneTapJob(jobs, ownership, acknowledged, sessionId);
+  // The initial plan and a tail regeneration are told apart by the job's kind.
+  const activeJob = selectGenerationJob(jobs, ownership, acknowledged, sessionId);
   const jobId = activeJob?.id ?? null;
   const disposition = activeJob ? classifyJob(activeJob) : submitting ? 'pending' : null;
+  const clipCount = state?.timeline.clips.length ?? 0;
+  const formKind = generationKind(clipCount);
+  const shownKind = activeJob?.kind === 'Regenerate' ? 'Regenerate' : activeJob?.kind === 'OneTap' ? 'OneTap' : formKind;
+  const label = shownKind === 'Regenerate' ? 'Regenerate' : 'One Tap';
 
   // Seen in flight during this mount: eligible for the automatic jump to Studio.
   // A result that was already finished on entry is shown instead of navigated.
@@ -49,7 +54,13 @@ export function OneTap({ setScreen }: OneTapProps) {
 
   const eligibility = eligibilityMessage({
     mode,
-    project: state === null ? null : { mediaCount: state.media.length, clipCount: state.timeline.clips.length },
+    project: state === null ? null : { mediaCount: state.media.length, clipCount },
+  });
+  const blockReason = submitBlockReason({
+    eligibility,
+    submitting,
+    generationActive: activeJob !== undefined,
+    otherJobActive: anyJobActive,
   });
 
   const applied = disposition === 'applied';
@@ -62,35 +73,24 @@ export function OneTap({ setScreen }: OneTapProps) {
   }, [applied, jobId, refreshDone, setScreen]);
 
   const handleSubmit = async () => {
-    if (submitInFlight.current || eligibility !== null || state === null) return;
+    if (blockReason !== null || state === null) return;
     const parsed = durationPreset === 'custom' ? parseTargetSeconds(customDuration) : { ok: true as const, seconds: durationPreset };
     if (!parsed.ok) {
       setErrorMsg(parsed.message);
       return;
     }
-    submitInFlight.current = true;
-    setSubmitting(true);
     setErrorMsg(null);
     setStaleNote(false);
-    const ownerSession = sessionId; // captured before the await
-    try {
-      const id = await nativeApi.oneTap(state.revision.revision, style, parsed.seconds);
-      // Ownership is the submitting session even if the project changed while
-      // the command was in flight; such a job is then never adopted.
-      trackJob(id, ownerSession);
-      // Events may have arrived before the id; pull the authoritative status.
-      await reconcileJob(id);
-    } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : JSON.stringify(e));
-    } finally {
-      submitInFlight.current = false;
-      setSubmitting(false);
-    }
+    // The job store captures the session before awaiting, deduplicates, and
+    // keeps ownership correct even if this screen unmounts meanwhile.
+    const error = await submitGeneration(formKind, state.revision.revision, style, parsed.seconds);
+    if (error !== null) setErrorMsg(error);
   };
 
   const handleCancel = async () => {
     if (jobId === null || cancelling) return;
     setCancelling(true);
+    setCancelRequested(jobId);
     try {
       await nativeApi.cancelJob(jobId);
       await reconcileJob(jobId);
@@ -113,6 +113,9 @@ export function OneTap({ setScreen }: OneTapProps) {
   };
 
   const summary = activeJob?.completion?.one_tap ?? null;
+  const regenSummary = activeJob?.completion?.regeneration ?? null;
+  const regenView = regenSummary ? describeRegeneration(regenSummary) : null;
+  const regenNoop = regenView?.tone === 'noop';
   const progress =
     activeJob?.percent ??
     (activeJob?.frames_done != null && activeJob.total_frames != null && activeJob.total_frames > 0
@@ -121,32 +124,44 @@ export function OneTap({ setScreen }: OneTapProps) {
 
   return (
     <div className="Home">
-      <h2>One Tap</h2>
+      <h2>{label}</h2>
 
-      {disposition === null && eligibility !== null && <ErrorBanner message={eligibility} />}
+      {disposition === null && blockReason !== null && <ErrorBanner message={blockReason} />}
+      {disposition === null && blockReason === null && formKind === 'Regenerate' && <div role="note">{REGENERATE_EXPLAINER}</div>}
       {errorMsg && <ErrorBanner message={errorMsg} />}
       {disposition === 'failed' && activeJob?.error && (
         <ErrorBanner message={`${activeJob.error.code}: ${activeJob.error.message}`} />
       )}
       {disposition === 'applied_unsaved' && activeJob?.error && (
         <ErrorBanner
-          message={`One Tap was applied to the timeline, but the project could not be saved (${activeJob.error.code}). Save the project manually.`}
+          message={`${label} was applied to the timeline, but the project could not be saved (${activeJob.error.code}). Save the project manually.`}
         />
       )}
       {staleNote && disposition === null && (
-        <ErrorBanner message="The project was closed or changed while One Tap was running. Its result was not applied to the current project." />
+        <ErrorBanner message="The project was closed or changed while the job was running. Its result was not applied to the current project." />
       )}
       {jobId !== null && refreshFailed.has(jobId) && (
         <div>
-          <ErrorBanner message="One Tap finished, but the project could not be refreshed." />
+          <ErrorBanner message={`${label} finished, but the project could not be refreshed.`} />
           <Button onClick={() => retryRefresh(jobId)}>Retry refresh</Button>
         </div>
       )}
 
       {disposition !== null ? (
         <div style={{ marginTop: '20px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <div>One Tap: {activeJob?.state ?? 'Submitting'}</div>
+          <div>{label}: {activeJob?.state ?? 'Submitting'}</div>
           {disposition === 'running' && progress !== null && <ProgressBar progress={progress} />}
+          {applied && cancelRequested === jobId && (
+            <div>Cancel was requested, but the job had already finished{regenNoop ? '.' : ' and its result was applied.'}</div>
+          )}
+          {applied && regenView && (
+            <div role="status">
+              <strong>{regenView.headline}</strong>
+              {regenView.lines.map((line) => (
+                <div key={line}>{line}</div>
+              ))}
+            </div>
+          )}
           {applied && summary && (
             <div>
               {summary.clips} clips, {summary.achieved_frames} of {summary.target_frames} frames
@@ -156,7 +171,7 @@ export function OneTap({ setScreen }: OneTapProps) {
           <div className="Home-actions" style={{ marginTop: '20px' }}>
             {(disposition === 'running' || disposition === 'pending') && (
               <Button onClick={() => void handleCancel()} disabled={cancelling || disposition === 'pending'}>
-                Cancel One Tap
+                Cancel {label}
               </Button>
             )}
             {disposition !== 'running' && disposition !== 'pending' && (
@@ -209,8 +224,8 @@ export function OneTap({ setScreen }: OneTapProps) {
 
           <div className="Home-actions" style={{ marginTop: '20px' }}>
             <Button onClick={() => setScreen('Home')}>Back</Button>
-            <Button primary onClick={() => void handleSubmit()} disabled={eligibility !== null || submitting}>
-              Generate
+            <Button primary onClick={() => void handleSubmit()} disabled={blockReason !== null}>
+              {formKind === 'Regenerate' ? 'Regenerate tail' : 'Generate'}
             </Button>
           </div>
         </div>

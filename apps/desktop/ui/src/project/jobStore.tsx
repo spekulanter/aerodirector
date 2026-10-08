@@ -1,11 +1,11 @@
 import { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import type { ReactNode } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import type { JobStatus } from '../bindings';
+import type { JobStatus, OneTapStyle } from '../bindings';
 import { isTauriEnvironment } from '../env';
 import { nativeApi } from '../api/native';
 import { mergeJobStatus } from './jobReducer';
-import { needsRefresh, recordOwner } from './jobSession';
+import { generationInFlight, hasActiveJob, needsRefresh, recordOwner } from './jobSession';
 import type { Ownership } from './jobSession';
 import { useProject } from './store';
 
@@ -27,6 +27,15 @@ interface JobContextValue {
   refreshed: ReadonlySet<number>;
   refreshFailed: ReadonlySet<number>;
   retryRefresh: (id: number) => void;
+  // A generation submission is awaiting its job id in the current session.
+  submitting: boolean;
+  // Manual edits must wait: a generation is being submitted or is in flight.
+  generationBusy: boolean;
+  // Some job (import, preview, export, generation) is still queued or running.
+  anyJobActive: boolean;
+  // Submit the initial One Tap plan (empty timeline) or a tail regeneration.
+  // Deduplicated; resolves with a user-facing error message or null.
+  submitGeneration: (kind: 'OneTap' | 'Regenerate', expectedRevision: string, style: OneTapStyle, seconds: number) => Promise<string | null>;
 }
 
 const JobContext = createContext<JobContextValue | null>(null);
@@ -39,6 +48,15 @@ export function JobProvider({ children }: { children: ReactNode }) {
   const [refreshed, setRefreshed] = useState<ReadonlySet<number>>(new Set());
   const [refreshFailed, setRefreshFailed] = useState<ReadonlySet<number>>(new Set());
   const handled = useRef<Set<number>>(new Set());
+  const sessionRef = useRef<number | null>(sessionId);
+  sessionRef.current = sessionId;
+  // Lives here, not in the screen, so a submission and its dedup survive
+  // navigation. Holds the session that submitted it so it never blocks another.
+  const submitLock = useRef(false);
+  // Resolves once the raw job listeners are installed; a job is never started
+  // before that, so its early events cannot be missed.
+  const listenersReady = useRef<Promise<void>>(Promise.resolve());
+  const [submittingSession, setSubmittingSession] = useState<number | null>(null);
 
   const trackJob = useCallback((id: number, ownerSession: number | null) => {
     setOwnership((prev) => recordOwner(prev, id, ownerSession));
@@ -96,6 +114,42 @@ export function JobProvider({ children }: { children: ReactNode }) {
     [applyStatus],
   );
 
+  const submitGeneration = useCallback(
+    async (kind: 'OneTap' | 'Regenerate', expectedRevision: string, style: OneTapStyle, seconds: number): Promise<string | null> => {
+      // Captured before the await: ownership is the submitting session even if
+      // the project changes while the command is in flight (never adopted then).
+      const ownerSession = sessionRef.current;
+      if (submitLock.current || ownerSession === null) return null;
+      submitLock.current = true;
+      setSubmittingSession(ownerSession);
+      try {
+        try {
+          await listenersReady.current;
+        } catch {
+          return 'Job events are unavailable, so nothing was started.';
+        }
+        const id =
+          kind === 'Regenerate'
+            ? await nativeApi.regenerateTail(expectedRevision, style, seconds)
+            : await nativeApi.oneTap(expectedRevision, style, seconds);
+        trackJob(id, ownerSession);
+        // Events may have arrived before the id; pull the authoritative status.
+        await reconcileJob(id);
+        return null;
+      } catch (e) {
+        return e instanceof Error ? e.message : JSON.stringify(e);
+      } finally {
+        submitLock.current = false;
+        setSubmittingSession(null);
+      }
+    },
+    [trackJob, reconcileJob],
+  );
+
+  const submitting = submittingSession !== null && submittingSession === sessionId;
+  const generationBusy = generationInFlight(jobs, ownership, sessionId, submittingSession);
+  const anyJobActive = hasActiveJob(jobs);
+
   useEffect(() => {
     if (!isTauriEnvironment()) return;
 
@@ -117,7 +171,8 @@ export function JobProvider({ children }: { children: ReactNode }) {
       unlisteners.push(...handlers);
     };
 
-    void register();
+    listenersReady.current = register();
+    listenersReady.current.catch(() => undefined);
 
     return () => {
       disposed = true;
@@ -125,7 +180,7 @@ export function JobProvider({ children }: { children: ReactNode }) {
     };
   }, [applyStatus]);
 
-  return <JobContext.Provider value={{ jobs, reconcileJob, ownership, trackJob, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh }}>{children}</JobContext.Provider>;
+  return <JobContext.Provider value={{ jobs, reconcileJob, ownership, trackJob, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh, submitting, generationBusy, anyJobActive, submitGeneration }}>{children}</JobContext.Provider>;
 }
 
 export function useJobs(): JobContextValue {

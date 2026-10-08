@@ -1,9 +1,10 @@
 // Lifecycle and ownership checks for project-session identity and One Tap job
 // adoption. Self-asserting script, same convention as jobReducer.test.ts.
 // Run: node --experimental-strip-types src/project/jobSession.test.ts
-import { decideInit, decideOpenOrCreate, decideResync, initialSession, isOwnedBy, needsRefresh, recordOwner, selectOneTapJob, sessionReducer } from './jobSession.ts';
+import { decideInit, decideOpenOrCreate, decideResync, generationInFlight, hasActiveJob, initialSession, isOwnedBy, needsRefresh, recordOwner, selectGenerationJob, selectOneTapJob, selectOwnedJob, sessionReducer } from './jobSession.ts';
+import { mergeJobStatus } from './jobReducer.ts';
 import type { Ownership, SessionState } from './jobSession.ts';
-import type { Completion, JobStatus } from '../bindings.ts';
+import type { Completion, JobStatus, RegenSummary } from '../bindings.ts';
 
 function assert(cond: boolean, what: string) {
   if (!cond) throw new Error(`FAILED: ${what}`);
@@ -132,6 +133,81 @@ const end = (s: SessionState) => sessionReducer(s, { type: 'end' });
   // Init response arriving after a close started must not resurrect a session.
   const closed = end(t);
   assert(decideInit(0, 1, closed.current, true) === 'none' && closed.current === null, 'stale init cannot resurrect a closed session');
+}
+
+// Tail regeneration jobs: distinct kind, same ownership rules.
+{
+  const summary = (changed: boolean): RegenSummary => ({
+    style: 'Highlight', requested_seconds: 30, sequence_rate: '30/1', changed, anchor_frames: 0, target_frames: 900, achieved_frames: 900,
+    shortfall_frames: 0, anchor: { num: '0', den: '1' }, target: { num: '30', den: '1' }, achieved: { num: '30', den: '1' },
+    shortfall: { num: '0', den: '1' }, shortfall_reason: null, deleted_clips: 1, added_clips: 2, analyzed_media: [], skipped_media: [],
+  });
+  const regen = (id: number, state: JobStatus['state'], changed = true, extra: Partial<JobStatus> = {}) =>
+    job({ id, kind: 'Regenerate', state, completion: { ...completion, regeneration: summary(changed) }, ...extra });
+  const own: Ownership = { 1: 1, 2: 1, 3: 2 };
+
+  // The screen shows OneTap and Regenerate jobs, but a kind-restricted view
+  // never adopts the other kind, an Export, or another session's job.
+  const jobs: Record<number, JobStatus> = {
+    1: job({ id: 1, state: 'Done', completion }),
+    2: regen(2, 'Running', true, { completion: null }),
+    3: regen(3, 'Done'),
+    4: job({ id: 4, state: 'Running', kind: 'Export' }),
+  };
+  const withExport: Ownership = { ...own, 4: 1 };
+  assert(selectGenerationJob(jobs, withExport, none, 1)?.id === 2, 'newest owned generation job (regenerate) shown');
+  assert(selectOwnedJob(jobs, withExport, none, 1, ['OneTap'])?.id === 1, 'one tap view does not adopt a regeneration');
+  assert(selectOwnedJob(jobs, withExport, none, 1, ['Regenerate'])?.id === 2, 'regenerate view does not adopt the One Tap terminal');
+  assert(selectGenerationJob(jobs, withExport, none, 2)?.id === 3, 'other session sees only its own job');
+  assert(selectGenerationJob(jobs, withExport, new Set([2]), 1)?.id === 1, 'acknowledged regeneration skipped');
+  assert(selectGenerationJob(jobs, {}, none, 1) === undefined, 'unowned jobs never adopted');
+  assert(selectGenerationJob(jobs, withExport, none, null) === undefined, 'no session adopts nothing');
+
+  // Refresh: applied and applied-but-unsaved refresh; no-op / failed / cancelled do not.
+  assert(needsRefresh(regen(2, 'Done'), own, none, 1), 'applied regeneration refreshes');
+  assert(!needsRefresh(regen(2, 'Done', false), own, none, 1), 'no-op regeneration refreshes nothing');
+  assert(
+    needsRefresh(regen(2, 'Failed', true, { error: { code: 'autosave_failed', message: 'x' } }), own, none, 1),
+    'applied-but-unsaved regeneration refreshes in memory',
+  );
+  assert(!needsRefresh(regen(2, 'Failed', true, { completion: null, error: { code: 'stale_revision', message: 'x' } }), own, none, 1), 'failed regeneration does not refresh');
+  assert(!needsRefresh(regen(2, 'Cancelled', true, { completion: null }), own, none, 1), 'cancelled regeneration does not refresh');
+  assert(!needsRefresh(regen(2, 'Done'), own, none, 2), 'regeneration of another session never refreshes');
+
+  // Late terminal result after a cancel request: the terminal state stays and
+  // is applied; a late running snapshot cannot undo a cancel.
+  const lateDone = mergeJobStatus(regen(2, 'Running', true, { completion: null }), regen(2, 'Done'));
+  assert(lateDone.state === 'Done' && needsRefresh(lateDone, own, none, 1), 'late completion after cancel request still refreshes');
+  const cancelled = mergeJobStatus(regen(2, 'Running', true, { completion: null }), regen(2, 'Cancelled', true, { completion: null }));
+  assert(mergeJobStatus(cancelled, regen(2, 'Running', true, { completion: null })).state === 'Cancelled', 'cancelled stays cancelled');
+
+  // Conflicts: an owned in-flight generation (or its submission) blocks manual
+  // edits in that session only; any active job blocks a new generation.
+  assert(generationInFlight({ 2: regen(2, 'Running', true, { completion: null }) }, own, 1, null), 'running owned generation blocks edits');
+  assert(generationInFlight({ 2: regen(2, 'Queued', true, { completion: null }) }, own, 1, null), 'queued owned generation blocks edits');
+  assert(!generationInFlight({ 2: regen(2, 'Done') }, own, 1, null), 'finished generation does not block edits');
+  assert(!generationInFlight({ 3: regen(3, 'Running', true, { completion: null }) }, own, 1, null), 'other session job does not block');
+  assert(!generationInFlight({}, own, null, 1), 'no open project blocks nothing');
+  assert(generationInFlight({}, own, 1, 1), 'own submission awaiting its id blocks edits');
+  assert(!generationInFlight({}, own, 2, 1), 'submission from a closed session does not block the new one');
+  assert(!hasActiveJob({ 2: regen(2, 'Done'), 4: job({ id: 4, state: 'Cancelled' }) }), 'terminal jobs are not active');
+  assert(hasActiveJob({ 4: job({ id: 4, state: 'Running', kind: 'Export' }) }), 'running export is active');
+}
+
+// Submission lifecycle replayed with the pure pieces the store uses: the owner
+// is captured before the await, so a project switch while submitting leaves the
+// job owned by the old session and never shown in the new one.
+{
+  let sess = begin(initialSession); // session 1
+  const captured = sess.current;
+  sess = begin(sess); // user opens another project while regenerate_tail awaits
+  const own = recordOwner({}, 11, captured);
+  const jobs = { 11: job({ id: 11, kind: 'Regenerate', state: 'Running' }) };
+  assert(selectGenerationJob(jobs, own, none, sess.current) === undefined, 'job submitted before a switch is not adopted');
+  assert(!generationInFlight(jobs, own, sess.current, captured), 'stale submission does not block the new project');
+  // Submission that returns after close (null session) records no owner at all.
+  const closed = end(sess);
+  assert(recordOwner({}, 12, closed.current) !== undefined && selectGenerationJob({ 12: job({ id: 12, kind: 'Regenerate', state: 'Done', completion }) }, recordOwner({}, 12, closed.current), none, begin(closed).current) === undefined, 'null-session ownership is never recorded or adopted');
 }
 
 console.log('jobSession: all checks passed');
