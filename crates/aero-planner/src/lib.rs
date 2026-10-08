@@ -473,5 +473,5 @@ pub fn apply_initial_plan(
         }
     }
     let requests = plan.requests().ok_or(ApplyError::InvalidPlan)?;
-    Ok(session.apply_planner_batch(expected_revision, requests)?)
+    Ok(session.apply_automatic_batch(expected_revision, requests)?)
 }

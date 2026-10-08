@@ -27,7 +27,8 @@ pub fn title(id: u64, at: i64) -> Command {
             text: format!("title {id}"),
         },
         start: SeqTime(f() * at),
-        duration: SeqTime(f() * 5), protected: true,
+        duration: SeqTime(f() * 5),
+        protected: true,
     }
 }
 pub fn media_clip(id: u64, at: i64, frames: i64, anchor: i64) -> Command {
@@ -39,7 +40,8 @@ pub fn media_clip(id: u64, at: i64, frames: i64, anchor: i64) -> Command {
             source: SourceMap::new(SrcTime::new(anchor, Rational32::new(1, 90_000))),
         },
         start: SeqTime(f() * at),
-        duration: SeqTime(f() * frames), protected: true,
+        duration: SeqTime(f() * frames),
+        protected: true,
     }
 }
 /// `n` independent title adds, ids 1..=n.
@@ -227,7 +229,8 @@ fn per_command_no_change_and_checked_arithmetic_fail_with_their_index() {
         clip_id: ClipId(2),
         content: ClipContent::Title { text: "x".into() },
         start: SeqTime(i64::MAX),
-        duration: SeqTime(1), protected: true,
+        duration: SeqTime(1),
+        protected: true,
     };
     assert_eq!(
         d.prepare_apply(Rev(0), vec![title(1, 1), overflow], &reg)

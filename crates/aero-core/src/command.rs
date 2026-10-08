@@ -381,13 +381,9 @@ impl Compiler {
                 Ok(())
             }
             Command::TogglePinnedRange { pinned, add } => {
-                let mut after = self.work.pinned_ranges.clone();
-                if *add {
-                    if !after.contains(pinned) {
-                        after.push(pinned.clone());
-                    }
-                } else {
-                    after.retain(|r| r != pinned);
+                let after = self.work.with_pin(pinned, *add);
+                if after == self.work.pinned_ranges {
+                    return Err(CommandError::NoChange);
                 }
                 self.emit(Op::UpdatePinnedRanges {
                     before: self.work.pinned_ranges.clone(),
@@ -396,13 +392,9 @@ impl Compiler {
                 Ok(())
             }
             Command::ToggleSourceRule { rule, add } => {
-                let mut after = self.work.source_rules.clone();
-                if *add {
-                    if !after.contains(rule) {
-                        after.push(rule.clone());
-                    }
-                } else {
-                    after.retain(|r| r != rule);
+                let after = self.work.with_source_rule(rule, *add);
+                if after == self.work.source_rules {
+                    return Err(CommandError::NoChange);
                 }
                 self.emit(Op::UpdateSourceRules {
                     before: self.work.source_rules.clone(),
