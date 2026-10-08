@@ -180,6 +180,24 @@ fn get_state_inner(state: &AppState) -> Result<ProjectState, ApiError> {
         thumbnails: jobs::thumbnails(project.session.media_list()),
     })
 }
+/// Read-only project settings, straight from the open session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ProjectSettings {
+    /// The sequence's exact rational frame rate (e.g. `"30000/1001"`).
+    pub sequence_rate: FrameRate,
+}
+#[tauri::command]
+#[specta::specta]
+fn project_settings(state: State<'_, AppState>) -> Result<ProjectSettings, ApiError> {
+    let guard = lock(&state)?;
+    let project = guard.as_ref().ok_or_else(|| ApiError {
+        code: "no_project".into(),
+        message: "no project is open".into(),
+    })?;
+    Ok(ProjectSettings {
+        sequence_rate: project.session.sequence_settings().0,
+    })
+}
 fn autosave(project: &mut OpenProject) -> Result<(), ApiError> {
     if let Some(path) = &project.path {
         project.dirty = true;
@@ -270,6 +288,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         project_save_as,
         project_close,
         get_state,
+        project_settings,
         apply_edit,
         apply_batch,
         undo,
@@ -348,7 +367,7 @@ mod tests {
         registered.sort();
         registered.dedup();
         assert!(
-            registered.len() >= 17,
+            registered.len() >= 18,
             "bindings parse found {registered:?}"
         );
 
@@ -367,6 +386,39 @@ mod tests {
             .collect();
         granted.sort();
         assert_eq!(granted, registered, "capability app permissions");
+    }
+    #[test]
+    fn project_settings_reports_the_actual_rate_across_save_open_and_close() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        let state = app.state::<AppState>();
+        assert_eq!(
+            project_settings(state.clone()).unwrap_err().code,
+            "no_project"
+        );
+        let dir = std::env::temp_dir().join(format!(
+            "aero-settings-{}",
+            PROJECT_IDS.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        for rate in [FrameRate::Fps48, FrameRate::Fps24, FrameRate::Fps29_97] {
+            project_new(state.clone(), rate, 1920, 1080).unwrap();
+            let revision = get_state(state.clone()).unwrap().revision;
+            assert_eq!(project_settings(state.clone()).unwrap().sequence_rate, rate);
+            let path = dir.join(format!("{}.json", rate.fps().0));
+            let path = path.to_string_lossy().into_owned();
+            project_save_as(state.clone(), path.clone()).unwrap();
+            project_close(state.clone()).unwrap();
+            assert_eq!(
+                project_settings(state.clone()).unwrap_err().code,
+                "no_project"
+            );
+            project_open(state.clone(), path).unwrap();
+            // Reads the opened session's rate with no clips; never mutates.
+            assert_eq!(project_settings(state.clone()).unwrap().sequence_rate, rate);
+            assert_eq!(get_state(state.clone()).unwrap().revision, revision);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn command_reopen_preserves_timeline_and_revision() {

@@ -9,6 +9,7 @@ const APP_COMMANDS: &[&str] = &[
     "project_save_as",
     "project_close",
     "get_state",
+    "project_settings",
     "apply_edit",
     "apply_batch",
     "undo",
