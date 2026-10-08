@@ -305,7 +305,7 @@ pub fn resolve(act: &Act, p: &Project, reg: &MediaRegistry, ids: &mut Minter) ->
                 clip_id: ids.next(),
                 content,
                 start: position(p, t.id, pos),
-                duration: SeqTime(i64::from(units) * unit(p, t.kind)),
+                duration: SeqTime(i64::from(units) * unit(p, t.kind)), protected: true,
             }
         }
         Act::Remove { clip } => Command::RemoveClip {
@@ -386,7 +386,7 @@ pub fn resolve(act: &Act, p: &Project, reg: &MediaRegistry, ids: &mut Minter) ->
                         clip_id: ids.next(),
                         content,
                         start: SeqTime(a.resolve(u)),
-                        duration: SeqTime(b.resolve(u)),
+                        duration: SeqTime(b.resolve(u)), protected: true,
                     }
                 }
                 1 => Command::MoveClip {

@@ -52,7 +52,7 @@ fn every_grid_preserves_phase_through_trim_split_ripple_and_placement() {
                     source: SourceMap::new(SrcTime::new(-1000, tb)),
                 },
                 start: SeqTime(start * f),
-                duration: SeqTime(20 * f),
+                duration: SeqTime(20 * f), protected: true,
             };
             b.execute(add(1, 0), &reg).unwrap();
             b.execute(add(2, 20), &reg).unwrap();
@@ -136,7 +136,7 @@ fn malformed_and_overflow_maps_reject_without_touching_history() {
             source: SourceMap { anchor, offset },
         },
         start: SeqTime::ZERO,
-        duration: SeqTime(10 * f),
+        duration: SeqTime(10 * f), protected: true,
     };
     b.execute(add(1, ExactTime::ZERO), &reg).unwrap();
     b.undo(&reg).unwrap(); // preserve nonempty redo while rejecting input
