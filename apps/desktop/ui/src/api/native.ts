@@ -62,6 +62,8 @@ export const nativeApi = {
     unwrapResult(await commands.renderPreview(expectedRevision)),
   exportPreset: async (preset: ExportPreset, outPath: string, overwrite: boolean): Promise<number> =>
     unwrapResult(await commands.exportPreset(preset, outPath, overwrite)),
+  oneTap: async (expectedRevision: string, style: 'Cinematic' | 'Highlight', targetSeconds: number): Promise<number> =>
+    unwrapResult(await commands.oneTap(expectedRevision, style, targetSeconds)),
   cancelJob: async (id: number): Promise<null> =>
     unwrapResult(await commands.cancelJob(id)),
   jobStatus: async (id: number): Promise<JobStatus> =>

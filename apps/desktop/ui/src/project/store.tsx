@@ -1,13 +1,14 @@
 // Project state store: single mutable-state path from the UI into the real
 // generated commands (or the separated browser demo). Refreshes actual state
 // after successful commands and surfaces ApiError / stale revisions visibly.
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { EditRequest, FrameRate, ProjectState } from '../bindings';
 import { nativeApi } from '../api/native';
 import { CommandError } from '../api/adapter';
 import { demoApi } from '../api/demo';
 import { isTauriEnvironment } from '../env';
+import { decideInit, decideOpenOrCreate, decideResync, initialSession, sessionReducer } from './jobSession';
 
 type Adapter = typeof nativeApi | typeof demoApi;
 
@@ -19,6 +20,8 @@ export interface ProjectFailure {
 interface ProjectContextValue {
   mode: 'native' | 'demo';
   state: ProjectState | null;
+  // Identity of the open project session (null when none); see jobSession.ts.
+  sessionId: number | null;
   busy: boolean;
   failure: ProjectFailure | null;
   notice: string | null;
@@ -49,8 +52,33 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<ProjectFailure | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [session, dispatchSession] = useReducer(sessionReducer, initialSession);
   const stateRef = useRef<ProjectState | null>(null);
   stateRef.current = state;
+  const sessionRef = useRef<number | null>(null);
+  sessionRef.current = session.current;
+  // Bumped when a new/open/close starts, so a slower startup read cannot
+  // overwrite the newer lifecycle outcome.
+  const lifecycleEpoch = useRef(0);
+
+  // Adopt a project the host already has open (e.g. webview reload) as a real
+  // session. Native only: the browser demo always has a stand-in state.
+  useEffect(() => {
+    if (!isNative) return;
+    const startEpoch = lifecycleEpoch.current;
+    void nativeApi.getState().then(
+      (loaded) => {
+        if (decideInit(startEpoch, lifecycleEpoch.current, sessionRef.current, true) === 'begin') {
+          sessionRef.current = -1; // blocks a duplicate (StrictMode) response until re-render
+          setState(loaded);
+          dispatchSession({ type: 'begin' });
+        }
+      },
+      () => {
+        // no_project: nothing to adopt
+      },
+    );
+  }, [isNative]);
 
   const fail = useCallback(
     async (error: unknown) => {
@@ -61,9 +89,12 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         // resynchronise with the authoritative host state; the failure stays
         // visible and the next edit forwards the refreshed revision.
         try {
-          setState(await api.getState());
+          const loaded = await api.getState();
+          setState(loaded);
+          if (decideResync(sessionRef.current, true) === 'begin') dispatchSession({ type: 'begin' });
         } catch {
           setState(null);
+          if (decideResync(sessionRef.current, false) === 'end') dispatchSession({ type: 'end' });
         }
       } else {
         setFailure({ code: 'internal', message: String(error) });
@@ -92,7 +123,10 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const newProject = useCallback(
     (frameRate: FrameRate, width: number, height: number) =>
       run(async () => {
-        setState(await api.newProject(frameRate, width, height));
+        lifecycleEpoch.current += 1;
+        const created = await api.newProject(frameRate, width, height);
+        setState(created);
+        if (decideOpenOrCreate(true) === 'begin') dispatchSession({ type: 'begin' });
         setFailure(null);
       }),
     [api, run],
@@ -101,16 +135,26 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const openProject = useCallback(
     () =>
       run(async () => {
+        let opened: ProjectState | null;
         if (api.mode === 'native') {
           const path = await nativeApi.pickOpenPath();
           if (path === null) {
             setNotice('Open cancelled.');
             return;
           }
-          setState(await nativeApi.openProject(path));
+          lifecycleEpoch.current += 1;
+          opened = await nativeApi.openProject(path);
         } else {
-          setState(await api.openProject());
+          lifecycleEpoch.current += 1;
+          opened = await api.openProject();
         }
+        // A cancelled open returns no project: keep the current state and session.
+        if (decideOpenOrCreate(opened !== null) === 'none') {
+          setNotice('Open cancelled.');
+          return;
+        }
+        setState(opened);
+        dispatchSession({ type: 'begin' });
         setFailure(null);
       }),
     [api, run],
@@ -146,8 +190,10 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const closeProject = useCallback(
     () =>
       run(async () => {
+        lifecycleEpoch.current += 1;
         await api.closeProject();
         setState(null);
+        dispatchSession({ type: 'end' });
       }),
     [api, run],
   );
@@ -201,6 +247,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     () => ({
       mode: api.mode,
       state,
+      sessionId: session.current,
       busy,
       failure,
       notice,
@@ -215,7 +262,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       undo,
       redo,
     }),
-    [api.mode, state, busy, failure, notice, newProject, openProject, save, saveAs, closeProject, refresh, edit, undo, redo],
+    [api.mode, state, session.current, busy, failure, notice, newProject, openProject, save, saveAs, closeProject, refresh, edit, undo, redo],
   );
 
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;
