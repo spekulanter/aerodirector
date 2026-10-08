@@ -24,6 +24,7 @@
     "allow-render-preview",
     "allow-export-preset",
     "allow-one-tap",
+    "allow-regenerate-tail",
     "allow-cancel-job",
     "allow-job-status",
     "dialog:allow-open",

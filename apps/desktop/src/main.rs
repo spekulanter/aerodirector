@@ -279,6 +279,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         jobs::render_preview,
         jobs::export_preset,
         jobs::one_tap,
+        jobs::regenerate_tail,
         jobs::cancel_job,
         jobs::job_status
     ])
@@ -347,7 +348,7 @@ mod tests {
         registered.sort();
         registered.dedup();
         assert!(
-            registered.len() >= 16,
+            registered.len() >= 17,
             "bindings parse found {registered:?}"
         );
 
