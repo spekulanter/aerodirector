@@ -101,6 +101,8 @@ pub struct TimelineClip {
     pub duration: SeqTime,
     pub source_in: ExactTime,
     pub source_out: ExactTime,
+    #[serde(default = "aero_core::model::default_protected", skip_serializing_if = "aero_core::model::is_true")]
+    pub protected: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -152,7 +154,7 @@ struct ProjectFile {
     ui: serde_json::Value,
     resolution: Resolution,
 }
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 pub struct ProjectSession {
@@ -203,6 +205,23 @@ impl ProjectSession {
         expected_revision: Rev,
         requests: Vec<EditRequest>,
     ) -> Result<Rev, SessionError> {
+        self.apply_batch_internal(expected_revision, requests, true)
+    }
+
+    pub fn apply_planner_batch(
+        &mut self,
+        expected_revision: Rev,
+        requests: Vec<EditRequest>,
+    ) -> Result<Rev, SessionError> {
+        self.apply_batch_internal(expected_revision, requests, false)
+    }
+
+    fn apply_batch_internal(
+        &mut self,
+        expected_revision: Rev,
+        requests: Vec<EditRequest>,
+        protected: bool,
+    ) -> Result<Rev, SessionError> {
         self.check_revision(expected_revision)?;
         match requests.len() {
             0 => return Err(SessionError::Batch(BatchError::Empty)),
@@ -220,7 +239,12 @@ impl ProjectSession {
             // Appends resolve against the state produced by the operations before
             // them in this batch, not against the state the batch started from.
             let append_at = draft.project().track(V1).expect("V1 exists").end();
-            let command = self.command(request, append_at)?;
+            let mut command = self.command(request, append_at)?;
+            if !protected {
+                if let Command::AddClip { protected: ref mut p, .. } = command {
+                    *p = false;
+                }
+            }
             draft
                 .execute(command, &self.registry)
                 .map_err(|error| SessionError::Batch(BatchError::Command { index, error }))?;
@@ -350,6 +374,7 @@ impl ProjectSession {
             },
             start: at,
             duration,
+            protected: true,
         })
     }
     pub fn undo(&mut self, expected_revision: Rev) -> Result<Rev, SessionError> {
@@ -388,6 +413,7 @@ impl ProjectSession {
                         duration: clip.duration(),
                         source_in,
                         source_out,
+                        protected: clip.protected,
                     });
                 }
             }
@@ -452,7 +478,7 @@ impl ProjectSession {
             .ok_or_else(|| {
                 SessionError::InvalidProject("missing or invalid format_version".into())
             })?;
-        if version != FORMAT_VERSION {
+        if version != FORMAT_VERSION && version != 1 {
             return Err(SessionError::UnknownFormatVersion(version));
         }
         let file: ProjectFile = serde_json::from_value(value)?;
@@ -838,10 +864,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("aero-api-version-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("project.json");
-        fs::write(&path, r#"{"format_version":2,"core":{},"media":[],"ui":null,"resolution":{"width":1,"height":1}}"#).unwrap();
+        fs::write(&path, r#"{"format_version":3,"core":{},"media":[],"ui":null,"resolution":{"width":1,"height":1}}"#).unwrap();
         assert!(matches!(
             ProjectSession::open(&path),
-            Err(SessionError::UnknownFormatVersion(2))
+            Err(SessionError::UnknownFormatVersion(3))
         ));
         fs::remove_dir_all(dir).unwrap();
     }

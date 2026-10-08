@@ -44,6 +44,13 @@ pub struct Clip {
     pub id: ClipId,
     pub seq: SeqRange,
     pub content: ClipContent,
+    #[serde(default = "default_protected")]
+    #[serde(skip_serializing_if = "crate::model::is_true")]
+    pub protected: bool,
+}
+
+pub(crate) fn default_protected() -> bool {
+    true
 }
 
 impl Clip {
@@ -92,6 +99,20 @@ impl Track {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PinnedRange {
+    pub track: TrackId,
+    pub seq: SeqRange,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum SourceRule {
+    NeverUse { media: MediaId, range: SrcRange },
+    Prefer { media: MediaId, range: SrcRange },
+}
+
 /// Whole editable project state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -99,6 +120,12 @@ pub struct Project {
     pub id: ProjectId,
     pub frame_rate: FrameRate,
     pub tracks: Vec<Track>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pinned_ranges: Vec<PinnedRange>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub source_rules: Vec<SourceRule>,
 }
 
 /// Fixed MVP track IDs: V1, V2, T1, A1, A2, A3.
@@ -123,6 +150,8 @@ impl Project {
                 Track::new(A2, "A2", TrackKind::Audio, false),
                 Track::new(A3, "A3", TrackKind::Audio, false),
             ],
+            pinned_ranges: Vec::new(),
+            source_rules: Vec::new(),
         }
     }
 
@@ -369,4 +398,8 @@ fn validate_clip(
         }
     }
     Ok(())
+}
+
+pub(crate) fn is_true(b: &bool) -> bool {
+    *b
 }

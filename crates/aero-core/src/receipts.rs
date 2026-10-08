@@ -446,6 +446,18 @@ enum ReceiptCommand {
         #[serde(with = "index_decimal")]
         to_index: usize,
     },
+    ToggleProtection {
+        clip: ClipId,
+        protected: bool,
+    },
+    TogglePinnedRange {
+        pinned: crate::model::PinnedRange,
+        add: bool,
+    },
+    ToggleSourceRule {
+        rule: crate::model::SourceRule,
+        add: bool,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -464,6 +476,7 @@ impl From<Command> for ReceiptCommand {
                 content,
                 start,
                 duration,
+                protected: _,
             } => Self::AddClip {
                 track,
                 clip_id,
@@ -491,6 +504,9 @@ impl From<Command> for ReceiptCommand {
                 },
             },
             Command::Reorder { clip, to_index } => Self::Reorder { clip, to_index },
+            Command::ToggleProtection { clip, protected } => Self::ToggleProtection { clip, protected },
+            Command::TogglePinnedRange { pinned, add } => Self::TogglePinnedRange { pinned, add },
+            Command::ToggleSourceRule { rule, add } => Self::ToggleSourceRule { rule, add },
         }
     }
 }
@@ -509,6 +525,7 @@ impl From<ReceiptCommand> for Command {
                 content,
                 start,
                 duration,
+                protected: true,
             },
             ReceiptCommand::RemoveClip { clip } => Self::RemoveClip { clip },
             ReceiptCommand::MoveClip { clip, track, start } => {
@@ -532,6 +549,9 @@ impl From<ReceiptCommand> for Command {
                 },
             },
             ReceiptCommand::Reorder { clip, to_index } => Self::Reorder { clip, to_index },
+            ReceiptCommand::ToggleProtection { clip, protected } => Self::ToggleProtection { clip, protected },
+            ReceiptCommand::TogglePinnedRange { pinned, add } => Self::TogglePinnedRange { pinned, add },
+            ReceiptCommand::ToggleSourceRule { rule, add } => Self::ToggleSourceRule { rule, add },
         }
     }
 }

@@ -837,7 +837,7 @@ mod tests {
                 text: "test".into(),
             },
             start: SeqTime::ZERO,
-            duration: SeqTime(FrameRate::Fps25.frame_flicks()),
+            duration: SeqTime(FrameRate::Fps25.frame_flicks()), protected: true,
         }
     }
     #[test]

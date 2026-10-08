@@ -315,7 +315,7 @@ fn all_commands() -> Vec<Command> {
                 text: "not a raw op".into(),
             },
             start: SeqTime(i64::MAX),
-            duration: SeqTime(1),
+            duration: SeqTime(1), protected: true,
         },
         Command::RemoveClip { clip: ClipId(5) },
         Command::MoveClip {
@@ -567,7 +567,7 @@ fn digest_covers_source_anchor_offset_and_every_edit_argument() {
         clip_id: ClipId(8),
         content: media,
         start: SeqTime(0),
-        duration: SeqTime(1),
+        duration: SeqTime(1), protected: true,
     };
     let make = |command| {
         Request::timeline_apply(scope(), key(), DraftId(4), Rev(7), vec![command]).unwrap()
@@ -583,7 +583,7 @@ fn digest_covers_source_anchor_offset_and_every_edit_argument() {
             clip_id,
             content,
             start,
-            duration,
+            duration, protected: _,
         } = &mut changed
         {
             match change {
@@ -715,7 +715,7 @@ fn validation_rejects_unreduced_offset_and_invalid_time_base() {
             clip_id: ClipId(8),
             content: media,
             start: SeqTime(0),
-            duration: SeqTime(1),
+            duration: SeqTime(1), protected: true,
         };
         Request::timeline_apply(scope(), key(), DraftId(4), Rev(7), vec![add])
     };
