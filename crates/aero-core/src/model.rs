@@ -5,7 +5,7 @@
 //! project-global, non-undoable Registry domain (ADR 0032): Commands read it
 //! for validation but never mutate it, so it is not part of the snapshot.
 
-use crate::source::{SourceMap, SourceMapError, SrcRange};
+use crate::source::{ExactTime, SourceMap, SourceMapError, SrcRange};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
@@ -44,13 +44,20 @@ pub struct Clip {
     pub id: ClipId,
     pub seq: SeqRange,
     pub content: ClipContent,
+    /// Protected clips are never changed by automatic edits. Absent in
+    /// serialized form means `true` (legacy v1 clips were all human-made), so
+    /// an unprotected (generated) clip always serializes `"protected":false`.
     #[serde(default = "default_protected")]
-    #[serde(skip_serializing_if = "crate::model::is_true")]
+    #[serde(skip_serializing_if = "is_true")]
     pub protected: bool,
 }
 
-pub(crate) fn default_protected() -> bool {
+pub fn default_protected() -> bool {
     true
+}
+
+pub fn is_true(b: &bool) -> bool {
+    *b
 }
 
 impl Clip {
@@ -99,18 +106,88 @@ impl Track {
     }
 }
 
+/// A sequence range on one track whose content and position automatic edits
+/// must preserve exactly.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct PinnedRange {
     pub track: TrackId,
     pub seq: SeqRange,
 }
 
+impl PinnedRange {
+    fn sort_key(&self) -> (TrackId, SeqTime, SeqTime) {
+        (self.track, self.seq.start, self.seq.end)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum SourceRuleKind {
+    /// Automatic edits must not place this source interval on the timeline.
+    NeverUse,
+    /// Stored preference; consumed by later planner work, not enforced here.
+    Prefer,
+}
+
+/// Exact half-open rational source interval `[start, end)` in seconds.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum SourceRule {
-    NeverUse { media: MediaId, range: SrcRange },
-    Prefer { media: MediaId, range: SrcRange },
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SourceRule {
+    pub kind: SourceRuleKind,
+    pub media: MediaId,
+    pub start: ExactTime,
+    pub end: ExactTime,
+}
+
+impl SourceRule {
+    fn sort_cmp(&self, other: &Self) -> Ordering {
+        self.kind
+            .cmp(&other.kind)
+            .then(self.media.cmp(&other.media))
+            .then_with(|| self.start.cmp_exact(other.start).unwrap_or(Ordering::Equal))
+            .then_with(|| self.end.cmp_exact(other.end).unwrap_or(Ordering::Equal))
+    }
+
+    /// Whether `[a, b)` intersects this rule's interval.
+    pub fn overlaps(&self, a: ExactTime, b: ExactTime) -> Result<bool, SourceMapError> {
+        Ok(a.cmp_exact(self.end)?.is_lt() && self.start.cmp_exact(b)?.is_lt())
+    }
+}
+
+impl Project {
+    /// Insert/remove keeping the canonical (sorted, unique) order that
+    /// `validate` requires, so equal sets hash equally.
+    pub fn with_pin(&self, pin: &PinnedRange, add: bool) -> Vec<PinnedRange> {
+        let mut v: Vec<PinnedRange> = self
+            .pinned_ranges
+            .iter()
+            .filter(|p| *p != pin)
+            .cloned()
+            .collect();
+        if add {
+            v.push(pin.clone());
+        }
+        v.sort_by_key(PinnedRange::sort_key);
+        v
+    }
+
+    pub fn with_source_rule(&self, rule: &SourceRule, add: bool) -> Vec<SourceRule> {
+        let mut v: Vec<SourceRule> = self
+            .source_rules
+            .iter()
+            .filter(|r| *r != rule)
+            .cloned()
+            .collect();
+        if add {
+            v.push(rule.clone());
+        }
+        v.sort_by(SourceRule::sort_cmp);
+        v
+    }
 }
 
 /// Whole editable project state.
@@ -276,6 +353,12 @@ pub enum ValidationError {
     KeyMismatch { key: ClipId, clip: ClipId },
     #[error("duplicate track {track}")]
     DuplicateTrack { track: TrackId },
+    #[error("pinned range {index} is invalid: unknown track, empty, out of bounds or misaligned")]
+    InvalidPinnedRange { index: usize },
+    #[error("source rule {index} is invalid: unknown media, malformed or empty interval")]
+    InvalidSourceRule { index: usize },
+    #[error("{0} must be sorted and unique")]
+    NonCanonicalRules(&'static str),
 }
 
 /// Check every timeline invariant.
@@ -321,6 +404,47 @@ pub fn validate(project: &Project, media: &MediaRegistry) -> Result<(), Validati
                 cursor = clip.seq.end;
             }
         }
+    }
+    validate_rules(project, media)?;
+    Ok(())
+}
+
+fn validate_rules(project: &Project, media: &MediaRegistry) -> Result<(), ValidationError> {
+    for (index, pin) in project.pinned_ranges.iter().enumerate() {
+        let ok = project.track(pin.track).is_some_and(|t| {
+            let grid = project.grid(t.kind);
+            !pin.seq.is_empty()
+                && pin.seq.start >= SeqTime::ZERO
+                && pin.seq.end.flicks() <= MAX_SEQUENCE_FLICKS
+                && pin.seq.start.is_multiple_of(grid)
+                && pin.seq.end.is_multiple_of(grid)
+        });
+        if !ok {
+            return Err(ValidationError::InvalidPinnedRange { index });
+        }
+    }
+    if !project
+        .pinned_ranges
+        .windows(2)
+        .all(|w| w[0].sort_key() < w[1].sort_key())
+    {
+        return Err(ValidationError::NonCanonicalRules("pinned_ranges"));
+    }
+    for (index, rule) in project.source_rules.iter().enumerate() {
+        let ok = media.get(rule.media).is_some()
+            && rule.start.validate().is_ok()
+            && rule.end.validate().is_ok()
+            && rule.start.cmp_exact(rule.end).is_ok_and(Ordering::is_lt);
+        if !ok {
+            return Err(ValidationError::InvalidSourceRule { index });
+        }
+    }
+    if !project
+        .source_rules
+        .windows(2)
+        .all(|w| w[0].sort_cmp(&w[1]).is_lt())
+    {
+        return Err(ValidationError::NonCanonicalRules("source_rules"));
     }
     Ok(())
 }
@@ -398,8 +522,4 @@ fn validate_clip(
         }
     }
     Ok(())
-}
-
-pub(crate) fn is_true(b: &bool) -> bool {
-    *b
 }

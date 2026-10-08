@@ -415,6 +415,9 @@ enum ReceiptCommand {
         start: SeqTime,
         #[serde(with = "seq_decimal")]
         duration: SeqTime,
+        #[serde(default = "crate::model::default_protected")]
+        #[serde(skip_serializing_if = "crate::model::is_true")]
+        protected: bool,
     },
     RemoveClip {
         clip: ClipId,
@@ -476,13 +479,14 @@ impl From<Command> for ReceiptCommand {
                 content,
                 start,
                 duration,
-                protected: _,
+                protected,
             } => Self::AddClip {
                 track,
                 clip_id,
                 content,
                 start,
                 duration,
+                protected,
             },
             Command::RemoveClip { clip } => Self::RemoveClip { clip },
             Command::MoveClip { clip, track, start } => Self::MoveClip { clip, track, start },
@@ -504,7 +508,9 @@ impl From<Command> for ReceiptCommand {
                 },
             },
             Command::Reorder { clip, to_index } => Self::Reorder { clip, to_index },
-            Command::ToggleProtection { clip, protected } => Self::ToggleProtection { clip, protected },
+            Command::ToggleProtection { clip, protected } => {
+                Self::ToggleProtection { clip, protected }
+            }
             Command::TogglePinnedRange { pinned, add } => Self::TogglePinnedRange { pinned, add },
             Command::ToggleSourceRule { rule, add } => Self::ToggleSourceRule { rule, add },
         }
@@ -519,13 +525,14 @@ impl From<ReceiptCommand> for Command {
                 content,
                 start,
                 duration,
+                protected,
             } => Self::AddClip {
                 track,
                 clip_id,
                 content,
                 start,
                 duration,
-                protected: true,
+                protected,
             },
             ReceiptCommand::RemoveClip { clip } => Self::RemoveClip { clip },
             ReceiptCommand::MoveClip { clip, track, start } => {
@@ -549,8 +556,12 @@ impl From<ReceiptCommand> for Command {
                 },
             },
             ReceiptCommand::Reorder { clip, to_index } => Self::Reorder { clip, to_index },
-            ReceiptCommand::ToggleProtection { clip, protected } => Self::ToggleProtection { clip, protected },
-            ReceiptCommand::TogglePinnedRange { pinned, add } => Self::TogglePinnedRange { pinned, add },
+            ReceiptCommand::ToggleProtection { clip, protected } => {
+                Self::ToggleProtection { clip, protected }
+            }
+            ReceiptCommand::TogglePinnedRange { pinned, add } => {
+                Self::TogglePinnedRange { pinned, add }
+            }
             ReceiptCommand::ToggleSourceRule { rule, add } => Self::ToggleSourceRule { rule, add },
         }
     }

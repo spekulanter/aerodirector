@@ -71,21 +71,31 @@ impl Op {
     pub fn apply(&self, project: &mut Project) -> Result<(), OpError> {
         match self {
             Op::InsertClip { track, clip } => {
-                let track_mut = project.track_mut(*track).ok_or(OpError::UnknownTrack(*track))?;
+                let track_mut = project
+                    .track_mut(*track)
+                    .ok_or(OpError::UnknownTrack(*track))?;
                 if track_mut.clips.contains_key(&clip.id) {
                     return Err(OpError::Precondition(clip.id));
                 }
                 track_mut.clips.insert(clip.id, clip.clone());
             }
             Op::DeleteClip { track, clip } => {
-                let track_mut = project.track_mut(*track).ok_or(OpError::UnknownTrack(*track))?;
+                let track_mut = project
+                    .track_mut(*track)
+                    .ok_or(OpError::UnknownTrack(*track))?;
                 if track_mut.clips.get(&clip.id) != Some(clip) {
                     return Err(OpError::Precondition(clip.id));
                 }
                 track_mut.clips.remove(&clip.id);
             }
-            Op::UpdateClip { track, before, after } => {
-                let track_mut = project.track_mut(*track).ok_or(OpError::UnknownTrack(*track))?;
+            Op::UpdateClip {
+                track,
+                before,
+                after,
+            } => {
+                let track_mut = project
+                    .track_mut(*track)
+                    .ok_or(OpError::UnknownTrack(*track))?;
                 if before.id != after.id || track_mut.clips.get(&before.id) != Some(before) {
                     return Err(OpError::Precondition(before.id));
                 }

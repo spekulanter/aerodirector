@@ -20,7 +20,8 @@ fn add(id: u64) -> Command {
             text: format!("title {id}"),
         },
         start: SeqTime(FrameRate::Fps25.frame_flicks() * (id as i64) * 3),
-        duration: SeqTime(FrameRate::Fps25.frame_flicks()), protected: true,
+        duration: SeqTime(FrameRate::Fps25.frame_flicks()),
+        protected: true,
     }
 }
 fn setup() -> (Branch, MediaRegistry) {
@@ -389,7 +390,8 @@ fn restore_checks_maps_media_and_key_identity_even_in_hidden_history() {
                 source: SourceMap::new(SrcTime::new(0, Rational32::new(1, 90_000))),
             },
             start: SeqTime::ZERO,
-            duration: SeqTime(FrameRate::Fps25.frame_flicks()), protected: true,
+            duration: SeqTime(FrameRate::Fps25.frame_flicks()),
+            protected: true,
         },
         &reg,
     )
@@ -475,7 +477,8 @@ fn add_media(id: u64, start_frames: i64, frames: i64) -> Command {
             source: SourceMap::new(SrcTime::new(90_000, Rational32::new(1, 90_000))),
         },
         start: SeqTime(start_frames * f),
-        duration: SeqTime(frames * f), protected: true,
+        duration: SeqTime(frames * f),
+        protected: true,
     }
 }
 

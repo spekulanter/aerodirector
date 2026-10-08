@@ -3,7 +3,11 @@ use aero_core::{
     command::{Command, Edge},
     history::{BatchError, Branch, HistoryError, MAX_BATCH_COMMANDS, Rev},
     ids::{ClipId, DraftId, MediaId, ProjectId, TrackId},
-    model::{ClipContent, MediaInfo, MediaRegistry, Project, V1, validate},
+    model::{
+        ClipContent, MediaInfo, MediaRegistry, PinnedRange, Project, SourceRule, SourceRuleKind,
+        V1, validate,
+    },
+    protection::{ProtectionViolation, check_automatic_result},
     snapshot::{SnapshotHash, snapshot_hash},
     source::{ExactTime, SourceMap},
     time::{FrameRate, Rational32, SeqRange, SeqTime, SrcTime},
@@ -90,6 +94,35 @@ pub enum EditRequest {
         track_id: TrackId,
         range: SeqRange,
     },
+    /// Human-only: protect or unprotect one clip.
+    SetProtected {
+        clip_id: ClipId,
+        protected: bool,
+    },
+    /// Human-only: pin (or unpin) an exact sequence range on a track.
+    SetPinnedRange {
+        track_id: TrackId,
+        range: SeqRange,
+        pinned: bool,
+    },
+    /// Human-only: add or remove a never-use/prefer exact source interval.
+    SetSourceRule {
+        kind: SourceRuleKind,
+        media_id: MediaId,
+        source_in: ExactTime,
+        source_out: ExactTime,
+        enabled: bool,
+    },
+}
+
+impl EditRequest {
+    /// Rule/protection changes are intentional human edits, never automatic.
+    fn is_rule_change(&self) -> bool {
+        matches!(
+            self,
+            Self::SetProtected { .. } | Self::SetPinnedRange { .. } | Self::SetSourceRule { .. }
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,13 +134,14 @@ pub struct TimelineClip {
     pub duration: SeqTime,
     pub source_in: ExactTime,
     pub source_out: ExactTime,
-    #[serde(default = "aero_core::model::default_protected", skip_serializing_if = "aero_core::model::is_true")]
     pub protected: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TimelineView {
     pub clips: Vec<TimelineClip>,
+    pub pinned_ranges: Vec<PinnedRange>,
+    pub source_rules: Vec<SourceRule>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -139,6 +173,10 @@ pub enum SessionError {
     Io(#[from] io::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    #[error("automatic edit rejected: {0}")]
+    Protection(#[from] ProtectionViolation),
+    #[error("rule and protection changes are manual-only")]
+    ManualOnly,
     #[error("unsupported project format version {0}")]
     UnknownFormatVersion(u32),
     #[error("project file has invalid core/media state: {0}")]
@@ -200,15 +238,9 @@ impl ProjectSession {
     ) -> Result<Rev, SessionError> {
         self.apply_batch(expected_revision, vec![request])
     }
+    /// Manual (human) edits. New clips are protected; manually modified
+    /// generated clips become protected as part of the same atomic batch.
     pub fn apply_batch(
-        &mut self,
-        expected_revision: Rev,
-        requests: Vec<EditRequest>,
-    ) -> Result<Rev, SessionError> {
-        self.apply_batch_internal(expected_revision, requests, true)
-    }
-
-    pub fn apply_planner_batch(
         &mut self,
         expected_revision: Rev,
         requests: Vec<EditRequest>,
@@ -216,11 +248,23 @@ impl ProjectSession {
         self.apply_batch_internal(expected_revision, requests, false)
     }
 
+    /// Automatic (planner/AI) edits. New clips are unprotected generated
+    /// material, rule changes are refused, and the complete candidate is
+    /// checked against the base state's protected clips, pinned ranges and
+    /// never-use source rules before it can be accepted.
+    pub fn apply_automatic_batch(
+        &mut self,
+        expected_revision: Rev,
+        requests: Vec<EditRequest>,
+    ) -> Result<Rev, SessionError> {
+        self.apply_batch_internal(expected_revision, requests, true)
+    }
+
     fn apply_batch_internal(
         &mut self,
         expected_revision: Rev,
         requests: Vec<EditRequest>,
-        protected: bool,
+        automatic: bool,
     ) -> Result<Rev, SessionError> {
         self.check_revision(expected_revision)?;
         match requests.len() {
@@ -233,26 +277,73 @@ impl ProjectSession {
             }
             _ => {}
         }
+        if automatic && requests.iter().any(EditRequest::is_rule_change) {
+            return Err(SessionError::ManualOnly);
+        }
         let draft_id = DraftId(self.branch.id().0 ^ self.branch.head().0.wrapping_add(1));
         let mut draft = self.branch.create_draft(draft_id);
         for (index, request) in requests.into_iter().enumerate() {
             // Appends resolve against the state produced by the operations before
             // them in this batch, not against the state the batch started from.
             let append_at = draft.project().track(V1).expect("V1 exists").end();
+            let touched = if automatic {
+                Vec::new()
+            } else {
+                self.touched_clips(&request, draft.project())
+            };
             let mut command = self.command(request, append_at)?;
-            if !protected {
-                if let Command::AddClip { protected: ref mut p, .. } = command {
-                    *p = false;
+            if automatic && let Command::AddClip { protected, .. } = &mut command {
+                *protected = false;
+            }
+            let at = |error| SessionError::Batch(BatchError::Command { index, error });
+            draft.execute(command, &self.registry).map_err(at)?;
+            // Provenance: a human edit to generated material protects the
+            // resulting clips, recorded as explicit undoable commands.
+            for clip in touched {
+                if draft
+                    .project()
+                    .find_clip(clip)
+                    .is_some_and(|(_, c)| !c.protected)
+                {
+                    let protect = Command::ToggleProtection {
+                        clip,
+                        protected: true,
+                    };
+                    draft.execute(protect, &self.registry).map_err(at)?;
                 }
             }
-            draft
-                .execute(command, &self.registry)
-                .map_err(|error| SessionError::Batch(BatchError::Command { index, error }))?;
+        }
+        if automatic {
+            check_automatic_result(self.branch.project(), draft.project())?;
         }
         self.branch
             .accept(&draft, &self.registry)
             .map_err(|e| SessionError::InvalidProject(e.to_string()))?;
         Ok(self.branch.head())
+    }
+    /// Clips directly modified by a manual request (not collateral shifts).
+    fn touched_clips(&self, request: &EditRequest, project: &Project) -> Vec<ClipId> {
+        match request {
+            EditRequest::Split {
+                clip_id,
+                right_clip_id,
+                ..
+            } => vec![*clip_id, *right_clip_id],
+            EditRequest::Trim { clip_id, .. }
+            | EditRequest::Move { clip_id, .. }
+            | EditRequest::Reorder { clip_id, .. } => vec![*clip_id],
+            EditRequest::RippleDelete { track_id, range } => project
+                .track(*track_id)
+                .map(|t| {
+                    t.clips
+                        .values()
+                        .filter(|c| c.seq.overlaps(*range))
+                        .map(|c| c.id)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
     }
     fn check_revision(&self, expected: Rev) -> Result<(), SessionError> {
         if expected != self.branch.head() {
@@ -314,6 +405,36 @@ impl ProjectSession {
             EditRequest::RippleDelete { track_id, range } => Command::RippleDelete {
                 track: track_id,
                 range,
+            },
+            EditRequest::SetProtected { clip_id, protected } => Command::ToggleProtection {
+                clip: clip_id,
+                protected,
+            },
+            EditRequest::SetPinnedRange {
+                track_id,
+                range,
+                pinned,
+            } => Command::TogglePinnedRange {
+                pinned: PinnedRange {
+                    track: track_id,
+                    seq: range,
+                },
+                add: pinned,
+            },
+            EditRequest::SetSourceRule {
+                kind,
+                media_id,
+                source_in,
+                source_out,
+                enabled,
+            } => Command::ToggleSourceRule {
+                rule: SourceRule {
+                    kind,
+                    media: media_id,
+                    start: source_in,
+                    end: source_out,
+                },
+                add: enabled,
             },
         })
     }
@@ -418,7 +539,12 @@ impl ProjectSession {
                 }
             }
         }
-        Ok(TimelineView { clips })
+        let project = self.branch.project();
+        Ok(TimelineView {
+            clips,
+            pinned_ranges: project.pinned_ranges.clone(),
+            source_rules: project.source_rules.clone(),
+        })
     }
     /// Read-only sequence settings for renderer adapters.
     pub fn sequence_settings(&self) -> (FrameRate, Resolution) {
@@ -481,6 +607,11 @@ impl ProjectSession {
         if version != FORMAT_VERSION && version != 1 {
             return Err(SessionError::UnknownFormatVersion(version));
         }
+        if version == 1 && has_v2_fields(&value) {
+            return Err(SessionError::InvalidProject(
+                "version 1 file contains protection fields".into(),
+            ));
+        }
         let file: ProjectFile = serde_json::from_value(value)?;
         let mut registry = MediaRegistry::default();
         for m in &file.media {
@@ -500,6 +631,25 @@ impl ProjectSession {
             ui: file.ui,
         })
     }
+}
+
+/// Version-1 files predate protection; any such field is malformed.
+fn has_v2_fields(value: &serde_json::Value) -> bool {
+    let Some(core) = value.get("core") else {
+        return false;
+    };
+    core.get("pinned_ranges").is_some()
+        || core.get("source_rules").is_some()
+        || core
+            .get("tracks")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|tracks| {
+                tracks.iter().any(|t| {
+                    t.get("clips")
+                        .and_then(serde_json::Value::as_object)
+                        .is_some_and(|c| c.values().any(|c| c.get("protected").is_some()))
+                })
+            })
 }
 
 fn media_info(descriptor: &MediaDescriptor) -> Result<MediaInfo, SessionError> {

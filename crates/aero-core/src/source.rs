@@ -148,7 +148,7 @@ impl SourceMap {
 }
 
 /// Available half-open source interval with explicit native endpoints.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SrcRange {
     pub start: SrcTime,
     pub end: SrcTime,
