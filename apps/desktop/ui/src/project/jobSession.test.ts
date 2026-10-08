@@ -1,7 +1,7 @@
 // Lifecycle and ownership checks for project-session identity and One Tap job
 // adoption. Self-asserting script, same convention as jobReducer.test.ts.
 // Run: node --experimental-strip-types src/project/jobSession.test.ts
-import { initialSession, isOwnedBy, needsRefresh, recordOwner, selectOneTapJob, sessionReducer } from './jobSession.ts';
+import { decideInit, decideOpenOrCreate, decideResync, initialSession, isOwnedBy, needsRefresh, recordOwner, selectOneTapJob, sessionReducer } from './jobSession.ts';
 import type { Ownership, SessionState } from './jobSession.ts';
 import type { Completion, JobStatus } from '../bindings.ts';
 
@@ -98,6 +98,40 @@ const end = (s: SessionState) => sessionReducer(s, { type: 'end' });
     'autosave_failed without completion proves nothing applied',
   );
   assert(!needsRefresh(job({ id: 1, state: 'Done', kind: 'Export', completion }), own, none, 1), 'other kinds ignored');
+}
+
+// Call-site decisions, replayed against the reducer the way the store does.
+{
+  // Open/create: only a real project starts a session.
+  assert(decideOpenOrCreate(true) === 'begin', 'successful open/create begins');
+  assert(decideOpenOrCreate(false) === 'none', 'cancelled demo/native open (no project) does not begin');
+  let s = begin(initialSession); // session 1 with a One Tap job running
+  if (decideOpenOrCreate(false) === 'begin') s = begin(s); // cancelled open
+  assert(s.current === 1, 'cancelled open keeps the running session');
+  // A failed new/open throws before any decision is made, so nothing dispatches.
+  assert(s.current === 1, 'failed new/open keeps the session');
+
+  // Resync after a failed command (edit/save/refresh): identity follows reality.
+  assert(decideResync(1, true) === 'none', 'edit/refresh/saveAs failure with project keeps session');
+  assert(decideResync(1, false) === 'end', 'host lost the project: session ends');
+  assert(decideResync(null, false) === 'none', 'no project and no session: nothing to do');
+  assert(decideResync(null, true) === 'begin', 'a real project with no tracked session is adopted');
+
+  // Startup init of an already-open host project.
+  assert(decideInit(0, 0, null, true) === 'begin', 'existing project adopted as a real session');
+  assert(decideInit(0, 0, null, false) === 'none', 'no project at startup (no_project) begins nothing');
+  assert(decideInit(0, 1, null, true) === 'none', 'late init after new/open/close started is discarded');
+  assert(decideInit(0, 0, 1, true) === 'none', 'init never replaces an existing session');
+  // Double effect (StrictMode): second response sees the session and is a no-op.
+  let t = initialSession;
+  for (let i = 0; i < 2; i++) if (decideInit(0, 0, t.current, true) === 'begin') t = begin(t);
+  assert(t.current === 1, 'duplicate init response yields exactly one session');
+  // Init then a real open: the open wins with a fresh id.
+  t = begin(t);
+  assert(t.current === 2, 'open after init is a new session');
+  // Init response arriving after a close started must not resurrect a session.
+  const closed = end(t);
+  assert(decideInit(0, 1, closed.current, true) === 'none' && closed.current === null, 'stale init cannot resurrect a closed session');
 }
 
 console.log('jobSession: all checks passed');

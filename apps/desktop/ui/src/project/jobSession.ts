@@ -62,3 +62,27 @@ export function needsRefresh(
   if (job.kind !== 'OneTap' || handled.has(job.id) || !isOwnedBy(ownership, job.id, session)) return false;
   return job.state === 'Done' || (job.state === 'Failed' && job.completion !== null && job.error?.code === 'autosave_failed');
 }
+
+// Call-site decisions for the project store, kept pure so each lifecycle path
+// can be regression tested. `loaded` means "a real project state was obtained".
+
+// A successful new/open that produced a project starts a session. A cancelled
+// open (no project returned) or a failed one never does.
+export function decideOpenOrCreate(loaded: boolean): 'begin' | 'none' {
+  return loaded ? 'begin' : 'none';
+}
+
+// After a failed command the host state is re-read. Identity follows reality:
+// no project ends the session; a project while no session is tracked is adopted
+// as a real session; otherwise the existing session is preserved.
+export function decideResync(session: number | null, loaded: boolean): 'begin' | 'end' | 'none' {
+  if (!loaded) return session === null ? 'none' : 'end';
+  return session === null ? 'begin' : 'none';
+}
+
+// Startup read of an already-open host project. Only adopted if no lifecycle
+// operation started since the read began (a newer new/open/close wins) and no
+// session exists yet, so a repeated (StrictMode) or late response is a no-op.
+export function decideInit(startEpoch: number, nowEpoch: number, session: number | null, loaded: boolean): 'begin' | 'none' {
+  return loaded && startEpoch === nowEpoch && session === null ? 'begin' : 'none';
+}
