@@ -9,6 +9,7 @@ import { Button } from './components/Button';
 import { ErrorBanner } from './components/ErrorBanner';
 import { NewProjectModal } from './project/NewProjectModal';
 import { ProjectProvider, useProject } from './project/store';
+import { JobProvider } from './project/jobStore';
 
 export type { Screen };
 
@@ -72,7 +73,9 @@ function Shell() {
 export function App() {
   return (
     <ProjectProvider>
-      <Shell />
+      <JobProvider>
+        <Shell />
+      </JobProvider>
     </ProjectProvider>
   );
 }

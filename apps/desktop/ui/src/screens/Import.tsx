@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import type { Screen } from './types';
 import { Button } from '../components/Button';
 import { ErrorBanner } from '../components/ErrorBanner';
@@ -6,6 +6,8 @@ import { ProgressBar } from '../components/ProgressBar';
 import { EmptyState } from '../components/EmptyState';
 import { useProject } from '../project/store';
 import { nativeApi } from '../api/native';
+import { useJobs } from '../project/jobStore';
+import { isTerminal } from '../project/jobReducer';
 
 type ImportStage = 'probing' | 'thumbnail' | 'proxy' | 'ready' | 'error';
 
@@ -19,21 +21,47 @@ interface ImportProps {
   setScreen: (s: Screen) => void;
 }
 
-// Probing/thumbnail/proxy jobs arrive with A0.4b. Natively this screen can
-// select real files and list them, but never simulates import progress.
 export function Import({ setScreen }: ImportProps) {
-  const { mode, failure } = useProject();
+  const { mode, failure, refresh } = useProject();
+  const { jobs, reconcileJob } = useJobs();
   const [files, setFiles] = useState<ImportFile[]>([]);
-  const [pendingPaths, setPendingPaths] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+
+  const [importJobId, setImportJobId] = useState<number | null>(null);
+  const importJob = importJobId !== null ? jobs[importJobId] : null;
+
+  useEffect(() => {
+    if (mode === 'native' && importJob?.state === 'Done') {
+      // Adopt the real project state (including the thumbnail list) once the
+      // import job reports Done.
+      void refresh();
+    }
+  }, [mode, importJob?.state, refresh]);
 
   const handlePickNative = async () => {
     setError(null);
     try {
       const paths = await nativeApi.pickMediaPaths();
-      setPendingPaths(paths);
+      if (paths.length > 0) {
+        const id = await nativeApi.importMedia(paths);
+        setImportJobId(id);
+        // The four raw listeners are installed at provider mount and may already
+        // have carried this job forward; reconcile pulls the authoritative
+        // snapshot in case an event was missed or arrived before the id.
+        await reconcileJob(id);
+      }
     } catch (e) {
       setError(String(e));
+    }
+  };
+
+  const handleCancelNative = async () => {
+    if (importJobId !== null) {
+      try {
+        await nativeApi.cancelJob(importJobId);
+      } catch (e) {
+        setError(String(e));
+      }
     }
   };
 
@@ -68,17 +96,26 @@ export function Import({ setScreen }: ImportProps) {
       {error && <ErrorBanner message={error} />}
       {mode === 'native' ? (
         <>
-          {pendingPaths.length === 0 && <EmptyState message="No files selected." />}
-          {pendingPaths.map((p) => (
-            <div key={p}>{p.split(/[\\/]/).pop()} — selected, not registered</div>
-          ))}
-          {pendingPaths.length > 0 && (
-            <div style={{ color: 'var(--color-text-muted)' }}>
-              Files are listed only: probing, proxies and media registration arrive with the A0.4b import jobs.
+          {!importJob && <EmptyState message="No files currently importing." />}
+
+          {importJob && (
+            <div>
+              <div>Import Job {importJob.id} - {importJob.state}</div>
+              {importJob.percent !== null && <ProgressBar progress={importJob.percent} />}
+              {importJob.error && <ErrorBanner message={`${importJob.error.code}: ${importJob.error.message}`} />}
+              {importJob.completion && (
+                <div style={{ color: 'var(--color-text-muted)' }}>
+                  Imported {importJob.completion.imported.length} files.
+                </div>
+              )}
             </div>
           )}
+
           <div className="Home-actions">
             <Button onClick={() => void handlePickNative()}>Choose Files</Button>
+            {importJob && !isTerminal(importJob.state) && (
+              <Button onClick={() => void handleCancelNative()}>Cancel Import</Button>
+            )}
             <Button onClick={() => setScreen('Studio')}>Done</Button>
           </div>
         </>
