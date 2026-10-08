@@ -321,6 +321,50 @@ mod tests {
             generated.replace("\r\n", "\n")
         );
     }
+    // Registered commands come from the generated bindings (already pinned to
+    // `commands()` by `generated_bindings_match`); the ACL manifest and the main
+    // capability must grant exactly those, minus the test-only seeding hook.
+    #[test]
+    fn permissions_match_registered_commands() {
+        const DEV_ONLY: &[&str] = &["register_media_dev"];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let read = |p: &str| std::fs::read_to_string(root.join(p)).expect(p);
+        let quoted = |text: &str| -> Vec<String> {
+            text.split('"')
+                .skip(1)
+                .step_by(2)
+                .map(String::from)
+                .collect()
+        };
+        let mut registered: Vec<String> = read("ui/src/bindings.ts")
+            .split("TAURI_INVOKE(\"")
+            .skip(1)
+            .filter_map(|t| t.split('"').next().map(String::from))
+            .filter(|s| !DEV_ONLY.contains(&s.as_str()))
+            .collect();
+        registered.sort();
+        registered.dedup();
+        assert!(
+            registered.len() >= 16,
+            "bindings parse found {registered:?}"
+        );
+
+        let build = read("build.rs");
+        let list = build
+            .split("APP_COMMANDS: &[&str] = &[")
+            .nth(1)
+            .expect("list");
+        let mut manifest = quoted(list.split("];").next().expect("end"));
+        manifest.sort();
+        assert_eq!(manifest, registered, "build.rs APP_COMMANDS");
+
+        let mut granted: Vec<String> = quoted(&read("capabilities/main.json"))
+            .iter()
+            .filter_map(|p| p.strip_prefix("allow-").map(|n| n.replace('-', "_")))
+            .collect();
+        granted.sort();
+        assert_eq!(granted, registered, "capability app permissions");
+    }
     #[test]
     fn command_reopen_preserves_timeline_and_revision() {
         let app = tauri::test::mock_app();
