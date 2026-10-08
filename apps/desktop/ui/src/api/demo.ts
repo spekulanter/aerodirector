@@ -35,6 +35,7 @@ function demoState(): ProjectState {
     media: demoMedia,
     project_path: 'demo://browser-only',
     dirty: true,
+    thumbnails: [],
   };
 }
 
