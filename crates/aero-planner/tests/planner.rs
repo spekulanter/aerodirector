@@ -1,0 +1,512 @@
+use aero_analysis::{AnalysisReport, Candidate, REPORT_VERSION};
+use aero_api::{EditRequest, MediaDescriptor, ProjectSession, Resolution, SessionError};
+use aero_core::{
+    history::Rev,
+    ids::{ClipId, MediaId, ProjectId},
+    source::ExactTime,
+    time::{FrameRate, Rational32, SrcTime},
+};
+use aero_planner::{
+    ApplyError, Decision, PRESET_SECONDS, Plan, PlanError, PlanRequest, Shortfall, SkipReason,
+    Style, apply_initial_plan, plan,
+};
+use aero_render::{OutputResolution, RenderGraph};
+
+const HD: Resolution = Resolution {
+    width: 1920,
+    height: 1080,
+};
+
+/// One time-base tick per source frame.
+fn media(id: u64, (num, den): (i32, i32), frames: u64) -> MediaDescriptor {
+    MediaDescriptor {
+        id: MediaId(id),
+        original_path: "original.mp4".into(),
+        proxy_path: None,
+        frame_rate: Rational32::new(num, den),
+        time_base: Rational32::new(den, num),
+        frame_count: frames,
+        duration: SrcTime::new(frames as i64, Rational32::new(den, num)),
+        resolution: Resolution {
+            width: 3840,
+            height: 2160,
+        },
+        has_audio: false,
+        dji_summary: None,
+        srt_path: None,
+    }
+}
+
+fn report(rate: (u32, u32), frames: u64, windows: &[(u64, u64, u16)]) -> AnalysisReport {
+    AnalysisReport {
+        version: REPORT_VERSION,
+        frame_rate: aero_analysis::FrameRate::new(rate.0, rate.1).unwrap(),
+        frame_count: frames,
+        samples: vec![],
+        candidates: windows
+            .iter()
+            .map(|&(source_in_frame, source_out_frame, score)| Candidate {
+                source_in_frame,
+                source_out_frame,
+                score,
+                reasons: vec!["consistently sharp".into()],
+            })
+            .collect(),
+    }
+}
+
+/// `count` disjoint windows of `len` frames with distinct descending scores.
+fn windows(count: u64, len: u64) -> Vec<(u64, u64, u16)> {
+    (0..count)
+        .map(|k| (k * len, (k + 1) * len, 900 - k as u16))
+        .collect()
+}
+
+fn request(style: Style, target_seconds: u32, sequence_rate: FrameRate) -> PlanRequest {
+    PlanRequest {
+        style,
+        target_seconds,
+        sequence_rate,
+        first_clip_id: ClipId(100),
+    }
+}
+
+fn session(rate: FrameRate, media: &[MediaDescriptor]) -> ProjectSession {
+    let mut s = ProjectSession::new(ProjectId(1), rate, HD);
+    for m in media {
+        s.register_media(m.clone()).unwrap();
+    }
+    s
+}
+
+fn sec(num: i128, den: i128) -> ExactTime {
+    ExactTime::new(num, den).unwrap()
+}
+
+fn render_frames(s: &ProjectSession) -> u64 {
+    let rate = s.sequence_settings().0;
+    let out = OutputResolution {
+        width: 1920,
+        height: 1080,
+    };
+    RenderGraph::from_session(s, rate, out)
+        .expect("render graph accepts planned boundaries")
+        .total_frames
+}
+
+fn assert_disjoint(p: &Plan) {
+    for (i, a) in p.clips.iter().enumerate() {
+        for b in &p.clips[i + 1..] {
+            assert!(
+                a.media_id != b.media_id
+                    || a.source_out_frame <= b.source_in_frame
+                    || b.source_out_frame <= a.source_in_frame,
+                "{a:?} overlaps {b:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ntsc_2997_and_5994_sources_map_exactly_and_render() {
+    let media = [
+        media(1, (30_000, 1001), 3000),
+        media(2, (60_000, 1001), 6000),
+    ];
+    let reports = [
+        (MediaId(1), report((30_000, 1001), 3000, &windows(10, 239))),
+        (MediaId(2), report((60_000, 1001), 6000, &windows(10, 479))),
+    ];
+    let p = plan(
+        &request(Style::Cinematic, 30, FrameRate::Fps29_97),
+        &media,
+        &reports,
+    )
+    .unwrap();
+    // 30 s * 30000/1001 = 899.1 frames, floored.
+    assert_eq!(p.requested, sec(30, 1));
+    assert_eq!(
+        (p.target_frames, p.achieved_frames, p.shortfall_frames),
+        (899, 899, 0)
+    );
+    assert_eq!(p.target, sec(899 * 1001, 30_000));
+    assert_eq!((p.achieved, p.shortfall), (p.target, ExactTime::ZERO));
+    assert_eq!(p.shortfall_reason, None);
+    assert_disjoint(&p);
+    for c in p.clips.iter().filter(|c| c.media_id == MediaId(2)) {
+        // 59.94 on a 29.97 grid: lattice of 2 source frames per sequence frame.
+        assert_eq!(
+            c.source_out_frame - c.source_in_frame,
+            2 * c.sequence_frames
+        );
+    }
+    let first_5994 = p.clips.iter().find(|c| c.media_id == MediaId(2)).unwrap();
+    let Some(EditRequest::Append { source_in, .. }) = first_5994.request() else {
+        panic!("append expected");
+    };
+    assert_eq!(
+        source_in,
+        sec(i128::from(first_5994.source_in_frame) * 1001, 60_000)
+    );
+
+    let mut s = session(FrameRate::Fps29_97, &media);
+    assert_eq!(apply_initial_plan(&mut s, Rev(0), &p).unwrap(), Rev(1));
+    assert_eq!(render_frames(&s), 899);
+}
+
+#[test]
+fn presets_floor_to_target_and_never_exceed_it() {
+    let media = [media(1, (30_000, 1001), 30_000)];
+    let reports = [(
+        MediaId(1),
+        report((30_000, 1001), 30_000, &windows(40, 240)),
+    )];
+    for style in [Style::Cinematic, Style::Highlight] {
+        for seconds in PRESET_SECONDS {
+            let p = plan(
+                &request(style, seconds, FrameRate::Fps29_97),
+                &media,
+                &reports,
+            )
+            .unwrap();
+            let floor = u64::from(seconds) * 30_000 / 1001;
+            assert_eq!(p.target_frames, floor);
+            assert_eq!(p.achieved_frames, floor, "{style:?} {seconds}s");
+            let total: u64 = p.clips.iter().map(|c| c.sequence_frames).sum();
+            assert_eq!(total, p.achieved_frames);
+            let longest = if style == Style::Highlight { 89 } else { 239 };
+            assert!(p.clips.iter().all(|c| c.sequence_frames <= longest));
+            assert_disjoint(&p);
+        }
+    }
+}
+
+#[test]
+fn insufficient_candidates_report_exact_shortfall_without_padding() {
+    let media = [media(1, (30, 1), 900)];
+    let reports = [(MediaId(1), report((30, 1), 900, &[(0, 150, 800)]))];
+    let p = plan(
+        &request(Style::Cinematic, 60, FrameRate::Fps30),
+        &media,
+        &reports,
+    )
+    .unwrap();
+    assert_eq!(p.clips.len(), 1);
+    assert_eq!((p.target_frames, p.achieved_frames), (1800, 150));
+    assert_eq!((p.shortfall_frames, p.shortfall), (1650, sec(55, 1)));
+    assert_eq!(p.shortfall_reason, Some(Shortfall::InsufficientCandidates));
+}
+
+#[test]
+fn large_exact_lattices_are_used_not_rejected() {
+    // 25 fps on a 24 fps sequence: M = 25 source frames per 24 sequence frames.
+    let media25 = [media(1, (25, 1), 1000)];
+    let reports = [(
+        MediaId(1),
+        report((25, 1), 1000, &[(10, 135, 900), (300, 320, 800)]),
+    )];
+    let p = plan(
+        &request(Style::Cinematic, 30, FrameRate::Fps24),
+        &media25,
+        &reports,
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            p.clips[0].source_in_frame,
+            p.clips[0].source_out_frame,
+            p.clips[0].sequence_frames
+        ),
+        (10, 135, 120)
+    );
+    assert_eq!(
+        p.outcomes[1].decision,
+        Decision::Skipped(SkipReason::NoAlignedLength { lattice_frames: 25 })
+    );
+    let mut s = session(FrameRate::Fps24, &media25);
+    apply_initial_plan(&mut s, Rev(0), &p).unwrap();
+    assert_eq!(render_frames(&s), 120);
+
+    // 29.97 fps on a 30 fps sequence: M = 1000 source frames, K = 1001 sequence frames.
+    let media2997 = [media(1, (30_000, 1001), 4000)];
+    let windows = [(0, 2500, 900), (3000, 3200, 800)];
+    let reports = [(MediaId(1), report((30_000, 1001), 4000, &windows))];
+    let short = plan(
+        &request(Style::Highlight, 30, FrameRate::Fps30),
+        &media2997,
+        &reports,
+    )
+    .unwrap();
+    assert_eq!(
+        short.outcomes[0].decision,
+        Decision::Skipped(SkipReason::ExceedsRemainingTarget { step_frames: 1001 })
+    );
+    assert_eq!(short.shortfall_frames, 900);
+    let p = plan(
+        &request(Style::Highlight, 90, FrameRate::Fps30),
+        &media2997,
+        &reports,
+    )
+    .unwrap();
+    assert_eq!(
+        (p.clips[0].source_out_frame, p.clips[0].sequence_frames),
+        (1000, 1001)
+    );
+    assert_eq!(
+        p.outcomes[1].decision,
+        Decision::Skipped(SkipReason::NoAlignedLength {
+            lattice_frames: 1000
+        })
+    );
+    let mut s = session(FrameRate::Fps30, &media2997);
+    apply_initial_plan(&mut s, Rev(0), &p).unwrap();
+    assert_eq!(render_frames(&s), 1001);
+}
+
+#[test]
+fn invalid_reports_and_targets_are_rejected() {
+    let media = [media(1, (30, 1), 900)];
+    let ok = report((30, 1), 900, &[(0, 90, 800)]);
+    let req = request(Style::Highlight, 30, FrameRate::Fps30);
+    let run = |r: &AnalysisReport| plan(&req, &media, &[(MediaId(1), r.clone())]);
+    let mut bad = ok.clone();
+    bad.version = REPORT_VERSION + 1;
+    assert!(matches!(run(&bad), Err(PlanError::ReportVersion { .. })));
+    let mut bad = ok.clone();
+    bad.frame_rate = aero_analysis::FrameRate::new(60, 1).unwrap();
+    assert_eq!(run(&bad), Err(PlanError::ReportRateMismatch(MediaId(1))));
+    // An equal but unreduced rate is the same rate.
+    let mut same = ok.clone();
+    same.frame_rate = aero_analysis::FrameRate::new(60, 2).unwrap();
+    assert!(run(&same).is_ok());
+    let mut bad = ok.clone();
+    bad.frame_count = 901;
+    assert!(matches!(
+        run(&bad),
+        Err(PlanError::ReportFrameCountMismatch { .. })
+    ));
+    for (i, o) in [(90, 90), (100, 50), (800, 901)] {
+        let bad = report((30, 1), 900, &[(i, o, 800)]);
+        assert!(
+            matches!(run(&bad), Err(PlanError::InvalidCandidate { .. })),
+            "{i}..{o}"
+        );
+    }
+    assert_eq!(
+        plan(&req, &media, &[(MediaId(9), ok.clone())]),
+        Err(PlanError::UnknownMedia(MediaId(9)))
+    );
+    assert_eq!(
+        plan(
+            &req,
+            &media,
+            &[(MediaId(1), ok.clone()), (MediaId(1), ok.clone())]
+        ),
+        Err(PlanError::DuplicateReport(MediaId(1)))
+    );
+    let zero = request(Style::Highlight, 0, FrameRate::Fps30);
+    assert_eq!(
+        plan(&zero, &media, &[(MediaId(1), ok.clone())]),
+        Err(PlanError::InvalidTarget(0))
+    );
+    let mut overflow = req;
+    overflow.first_clip_id = ClipId(u64::MAX);
+    let two = report((30, 1), 900, &[(0, 30, 800), (30, 60, 700)]);
+    assert_eq!(
+        plan(&overflow, &media, &[(MediaId(1), two)]),
+        Err(PlanError::ClipIdOverflow(ClipId(u64::MAX)))
+    );
+}
+
+#[test]
+fn duplicate_and_overlapping_candidates_are_skipped() {
+    let media = [media(1, (30, 1), 900), media(2, (30, 1), 900)];
+    let windows = [(0, 90, 900), (0, 90, 900), (60, 150, 850), (150, 240, 700)];
+    let reports = [
+        (MediaId(1), report((30, 1), 900, &windows)),
+        // Same frame numbers on different media do not conflict.
+        (MediaId(2), report((30, 1), 900, &[(0, 90, 600)])),
+    ];
+    let p = plan(
+        &request(Style::Highlight, 90, FrameRate::Fps30),
+        &media,
+        &reports,
+    )
+    .unwrap();
+    let decisions: Vec<_> = p.outcomes.iter().map(|o| o.decision).collect();
+    assert_eq!(
+        decisions,
+        [
+            Decision::Selected(ClipId(100)),
+            Decision::Skipped(SkipReason::Duplicate),
+            Decision::Skipped(SkipReason::OverlapsSelection),
+            Decision::Selected(ClipId(101)),
+            Decision::Selected(ClipId(102)),
+        ]
+    );
+    assert_disjoint(&p);
+    assert_eq!(p.achieved_frames, 270);
+}
+
+#[test]
+fn plan_is_deterministic_and_independent_of_input_order() {
+    let media = [media(1, (30, 1), 3000), media(2, (30, 1), 3000)];
+    let a = report(
+        (30, 1),
+        3000,
+        &[(0, 240, 500), (900, 1140, 700), (300, 540, 700)],
+    );
+    let b = report((30, 1), 3000, &[(600, 840, 700), (0, 150, 900)]);
+    let mut a_rev = a.clone();
+    a_rev.candidates.reverse();
+    let forward = [(MediaId(1), a.clone()), (MediaId(2), b.clone())];
+    let backward = [(MediaId(2), b), (MediaId(1), a_rev)];
+    for style in [Style::Cinematic, Style::Highlight] {
+        let req = request(style, 30, FrameRate::Fps30);
+        let p = plan(&req, &media, &forward).unwrap();
+        assert_eq!(p, plan(&req, &media, &backward).unwrap());
+        let ids: Vec<_> = p.clips.iter().map(|c| c.clip_id.0).collect();
+        assert_eq!(ids, (100..100 + ids.len() as u64).collect::<Vec<_>>());
+        let order: Vec<_> = p
+            .clips
+            .iter()
+            .map(|c| (c.media_id.0, c.source_in_frame))
+            .collect();
+        match style {
+            // Chronological per media; the last pick is shortened to the remaining 30 frames.
+            Style::Cinematic => {
+                assert_eq!(order, [(1, 0), (1, 300), (1, 900), (2, 0), (2, 600)]);
+                assert_eq!(p.clips[0].source_out_frame, 30);
+            }
+            // Score desc, then media id, then source frame.
+            Style::Highlight => {
+                assert_eq!(order, [(2, 0), (1, 300), (1, 900), (2, 600), (1, 0)])
+            }
+        }
+    }
+}
+
+#[test]
+fn batch_limit_is_an_explicit_shortfall() {
+    let media = [media(1, (30, 1), 3000)];
+    let reports = [(MediaId(1), report((30, 1), 3000, &windows(60, 30)))];
+    let p = plan(
+        &request(Style::Highlight, 90, FrameRate::Fps30),
+        &media,
+        &reports,
+    )
+    .unwrap();
+    assert_eq!(p.clips.len(), 50);
+    assert_eq!((p.achieved_frames, p.shortfall_frames), (1500, 1200));
+    assert_eq!(p.shortfall_reason, Some(Shortfall::BatchLimit));
+    assert!(
+        p.outcomes[50..]
+            .iter()
+            .all(|o| o.decision == Decision::Skipped(SkipReason::BatchLimit))
+    );
+    let mut s = session(FrameRate::Fps30, &media);
+    apply_initial_plan(&mut s, Rev(0), &p).unwrap();
+    assert_eq!(s.timeline_view().unwrap().clips.len(), 50);
+}
+
+fn fixture() -> ([MediaDescriptor; 1], Plan) {
+    let media = [media(1, (30, 1), 900)];
+    let reports = [(MediaId(1), report((30, 1), 900, &windows(3, 90)))];
+    let p = plan(
+        &request(Style::Cinematic, 30, FrameRate::Fps30),
+        &media,
+        &reports,
+    )
+    .unwrap();
+    (media, p)
+}
+
+#[test]
+fn rejected_applies_leave_the_session_unchanged() {
+    let (media, p) = fixture();
+    let mut s = session(FrameRate::Fps30, &media);
+    let before = s.snapshot_hash();
+    let unchanged = |s: &ProjectSession| {
+        assert_eq!(s.snapshot_hash(), before);
+        assert_eq!(s.revision_state().revision, Rev(0));
+    };
+    assert!(matches!(
+        apply_initial_plan(&mut s, Rev(7), &p),
+        Err(ApplyError::Session(SessionError::StaleRevision { .. }))
+    ));
+    unchanged(&s);
+    let mut other_rate = session(FrameRate::Fps29_97, &media);
+    assert!(matches!(
+        apply_initial_plan(&mut other_rate, Rev(0), &p),
+        Err(ApplyError::SequenceRateMismatch { .. })
+    ));
+    let mut dup = p.clone();
+    dup.clips[1].clip_id = dup.clips[0].clip_id;
+    assert!(matches!(
+        apply_initial_plan(&mut s, Rev(0), &dup),
+        Err(ApplyError::InvalidPlan)
+    ));
+    let mut empty = p.clone();
+    empty.clips.clear();
+    assert!(matches!(
+        apply_initial_plan(&mut s, Rev(0), &empty),
+        Err(ApplyError::EmptyPlan)
+    ));
+    let mut gone = p.clone();
+    gone.clips[2].media_id = MediaId(9);
+    assert!(matches!(
+        apply_initial_plan(&mut s, Rev(0), &gone),
+        Err(ApplyError::MediaChanged(MediaId(9)))
+    ));
+    // A batch that fails on its last command commits none of the earlier ones.
+    let mut broken = p.clone();
+    broken.clips[2].source_out_frame = broken.clips[2].source_in_frame;
+    assert!(matches!(
+        apply_initial_plan(&mut s, Rev(0), &broken),
+        Err(ApplyError::Session(SessionError::InvalidSourceRange))
+    ));
+    unchanged(&s);
+    assert!(s.timeline_view().unwrap().clips.is_empty());
+
+    apply_initial_plan(&mut s, Rev(0), &p).unwrap();
+    let applied = s.snapshot_hash();
+    assert!(matches!(
+        apply_initial_plan(&mut s, Rev(1), &p),
+        Err(ApplyError::TimelineNotEmpty)
+    ));
+    assert_eq!(s.snapshot_hash(), applied);
+    assert_eq!(s.revision_state().revision, Rev(1));
+}
+
+#[test]
+fn edited_but_empty_timeline_accepts_a_plan() {
+    let (media, p) = fixture();
+    let mut s = session(FrameRate::Fps30, &media);
+    let clip = ClipId(1);
+    let append = EditRequest::Append {
+        clip_id: clip,
+        media_id: MediaId(1),
+        source_in: ExactTime::ZERO,
+        source_out: sec(1, 1),
+    };
+    s.apply(Rev(0), append).unwrap();
+    s.apply(Rev(1), EditRequest::Delete { clip_id: clip })
+        .unwrap();
+    assert_eq!(apply_initial_plan(&mut s, Rev(2), &p).unwrap(), Rev(3));
+}
+
+#[test]
+fn whole_plan_is_one_undo_and_redo_step() {
+    let (media, p) = fixture();
+    let mut s = session(FrameRate::Fps30, &media);
+    let before = s.snapshot_hash();
+    assert_eq!(apply_initial_plan(&mut s, Rev(0), &p).unwrap(), Rev(1));
+    let view = s.timeline_view().unwrap();
+    assert_eq!(view.clips.len(), p.clips.len());
+    assert_eq!(render_frames(&s), p.achieved_frames);
+    assert_eq!(s.undo(Rev(1)).unwrap(), Rev(2));
+    assert_eq!(s.snapshot_hash(), before);
+    assert!(s.timeline_view().unwrap().clips.is_empty());
+    assert_eq!(s.redo(Rev(2)).unwrap(), Rev(3));
+    assert_eq!(s.timeline_view().unwrap(), view);
+}
