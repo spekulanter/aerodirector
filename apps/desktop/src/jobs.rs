@@ -1,7 +1,11 @@
 //! Thin typed adapter over the media queue and the shared renderer.
 use super::*;
-use aero_core::ids::MediaId;
+use aero_core::{
+    ids::{ClipId, MediaId},
+    source::ExactTime,
+};
 use aero_media::{import, jobs::JobQueue, runner::SystemRunner};
+use aero_planner::{ApplyError, Decision, PlanRequest, Shortfall, Style};
 use aero_render::{
     CancellationToken, DescriptorResolver, OutputResolution, RenderGraph, RenderSettings,
 };
@@ -21,7 +25,7 @@ pub fn thumbnails(media: &[MediaDescriptor]) -> Vec<Thumbnail> {
     media
         .iter()
         .filter_map(|m| {
-            let proxy = PathBuf::from(m.proxy_path.as_ref()?);
+            let proxy = m.proxy_path.clone()?;
             let path = proxy
                 .parent()?
                 .parent()?
@@ -40,6 +44,7 @@ pub enum JobKind {
     Import,
     Preview,
     Export,
+    OneTap,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
 pub enum JobState {
@@ -57,6 +62,44 @@ pub struct Completion {
     pub wall_time_ms: u64,
     pub imported: Vec<MediaId>,
     pub thumbnails: Vec<Thumbnail>,
+    /// Present only for One Tap; other job completions are unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub one_tap: Option<OneTapSummary>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
+pub enum OneTapStyle {
+    Cinematic,
+    Highlight,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+pub enum OneTapShortfall {
+    InsufficientCandidates,
+    BatchLimit,
+}
+/// Authoritative result of an applied One Tap plan. Frame counts are sequence
+/// frames; durations are exact rational seconds, so the UI never recomputes time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct OneTapSummary {
+    pub style: OneTapStyle,
+    pub requested_seconds: u32,
+    pub sequence_rate: FrameRate,
+    #[specta(type = f64)]
+    pub target_frames: u64,
+    #[specta(type = f64)]
+    pub achieved_frames: u64,
+    #[specta(type = f64)]
+    pub shortfall_frames: u64,
+    pub target: ExactTime,
+    pub achieved: ExactTime,
+    pub shortfall: ExactTime,
+    pub shortfall_reason: Option<OneTapShortfall>,
+    pub clips: u32,
+    /// Media whose proxy was analyzed (from cache or fresh).
+    pub analyzed_media: Vec<MediaId>,
+    /// Media without a usable proxy in the app cache; not analyzed.
+    pub skipped_media: Vec<MediaId>,
+    pub candidates: u32,
+    pub skipped_candidates: u32,
 }
 #[derive(Clone, Debug, Serialize, Type)]
 pub struct JobStatus {
@@ -99,6 +142,14 @@ fn error(code: &str) -> ApiError {
             "unknown_job" => "Unknown job",
             "import_failed" => "Media import failed",
             "output_exists" => "Output exists; explicitly enable overwrite to replace it",
+            "invalid_target" => "One Tap target must be a positive whole number of seconds",
+            "timeline_not_empty" => "One Tap needs an empty timeline",
+            "media_changed" => "Project media or settings changed during One Tap",
+            "analysis_failed" => "Media analysis failed; check FFmpeg and the proxies",
+            "one_tap_no_media" => "No imported media has a proxy to analyze",
+            "one_tap_no_candidates" => "Analysis found no usable shots for One Tap",
+            "one_tap_failed" => "One Tap could not build a timeline",
+            "autosave_failed" => "One Tap was applied but the project could not be saved",
             _ => "Render failed; check the media and output destination",
         }
         .into(),
@@ -345,6 +396,7 @@ fn start_import(
                 wall_time_ms: started.elapsed().as_millis() as u64,
                 thumbnails: thumbnails(p.session.media_list()),
                 imported,
+                one_tap: None,
             })
         },
     ))
@@ -450,7 +502,7 @@ fn start_render(
                 let mut guard = project.lock().map_err(|_| error("render_failed"))?;
                 live(&mut guard, epoch, &cancel)?;
             }
-            let ffmpeg = std::env::var_os("AERO_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
+            let ffmpeg = ffmpeg_program();
             let progress = |r: aero_render::RenderProgress| {
                 jobs.update(id, |s| {
                     s.frames_done = Some(r.frames_done);
@@ -491,7 +543,7 @@ fn start_render(
                     &media,
                     &DescriptorResolver,
                     settings,
-                    PathBuf::from(ffmpeg),
+                    ffmpeg.clone(),
                     &stage.path,
                     false,
                     &token,
@@ -512,6 +564,7 @@ fn start_render(
                     wall_time_ms: elapsed.as_millis() as u64,
                     imported: vec![],
                     thumbnails: vec![],
+                    one_tap: None,
                 };
                 // File publication and terminal status are one session-serialized action.
                 jobs.update(id, |s| {
@@ -525,7 +578,7 @@ fn start_render(
                     &graph,
                     &media,
                     &DescriptorResolver,
-                    PathBuf::from(ffmpeg),
+                    ffmpeg.clone(),
                     &cache,
                     revision.0,
                     &token,
@@ -550,7 +603,211 @@ fn start_render(
                 wall_time_ms: elapsed.as_millis() as u64,
                 imported: vec![],
                 thumbnails: vec![],
+                one_tap: None,
             })
+        },
+    ))
+}
+/// The FFmpeg program every job runs: `AERO_FFMPEG`, else `ffmpeg` on PATH.
+fn ffmpeg_program() -> PathBuf {
+    std::env::var_os("AERO_FFMPEG").map_or_else(|| "ffmpeg".into(), PathBuf::from)
+}
+/// Build and apply a One Tap initial timeline. The plan is applied by the
+/// backend only (never replayed by the UI), as one revision on an empty timeline.
+#[tauri::command]
+#[specta::specta]
+pub fn one_tap(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    expected_revision: Rev,
+    style: OneTapStyle,
+    target_seconds: u32,
+) -> Result<u32, ApiError> {
+    start_one_tap(
+        &state,
+        expected_revision,
+        style,
+        target_seconds,
+        cache_root(&app)?,
+        ffmpeg_program(),
+        emitter(app),
+    )
+}
+fn apply_error(e: ApplyError) -> ApiError {
+    match e {
+        ApplyError::Session(e) => e.into(),
+        ApplyError::TimelineNotEmpty => error("timeline_not_empty"),
+        ApplyError::EmptyPlan => error("one_tap_no_candidates"),
+        ApplyError::SequenceRateMismatch { .. } | ApplyError::MediaChanged(_) => {
+            error("media_changed")
+        }
+        ApplyError::InvalidPlan => error("one_tap_failed"),
+    }
+}
+/// Reports live beside the proxy (`<cache>/analysis/<proxy stem>.json`); only
+/// proxies inside the app job cache are analyzed, so a project file cannot
+/// direct cache writes elsewhere.
+fn analysis_target(root: &std::path::Path, m: &MediaDescriptor) -> Option<(PathBuf, PathBuf)> {
+    let proxy = m.proxy_path.clone()?;
+    let resolved = std::fs::canonicalize(&proxy).ok()?;
+    let root = std::fs::canonicalize(root).ok()?;
+    if !resolved.is_file() || !resolved.starts_with(&root) {
+        return None;
+    }
+    // FFmpeg gets the registered path, not a `\\?\` canonical form.
+    let report = proxy
+        .parent()?
+        .parent()?
+        .join("analysis")
+        .join(proxy.file_stem()?)
+        .with_extension("json");
+    Some((proxy, report))
+}
+fn start_one_tap(
+    state: &AppState,
+    expected: Rev,
+    style: OneTapStyle,
+    target_seconds: u32,
+    root: PathBuf,
+    ffmpeg: PathBuf,
+    emit: Emit,
+) -> Result<u32, ApiError> {
+    let guard = current_mut(state)?;
+    let p = guard.as_ref().expect("project");
+    if p.session.revision_state().revision != expected {
+        return Err(error("stale_revision"));
+    }
+    if !p.session.timeline_view()?.clips.is_empty() {
+        return Err(error("timeline_not_empty"));
+    }
+    let settings = p.session.sequence_settings();
+    let request = PlanRequest {
+        style: match style {
+            OneTapStyle::Cinematic => Style::Cinematic,
+            OneTapStyle::Highlight => Style::Highlight,
+        },
+        target_seconds,
+        sequence_rate: settings.0,
+        // The timeline is empty, so ids start where the UI's `nextId` would.
+        first_clip_id: ClipId(1),
+    };
+    // Validates the target (positive, representable) before queueing.
+    aero_planner::plan(&request, &[], &[]).map_err(|_| error("invalid_target"))?;
+    let media = p.session.media_list().to_vec();
+    let epoch = p.epoch;
+    let project = state.project.clone();
+    let jobs = state.jobs.clone();
+    Ok(state.jobs.submit(
+        state.project.clone(),
+        epoch,
+        JobKind::OneTap,
+        emit,
+        move |id, cancel, _| {
+            let started = Instant::now();
+            // Analysis runs without the project lock; publication re-checks everything.
+            let (mut reports, mut analyzed, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
+            for (n, m) in media.iter().enumerate() {
+                if cancel.load(Ordering::Acquire) {
+                    return Err(error("job_cancelled"));
+                }
+                let rate = u32::try_from(m.frame_rate.num)
+                    .ok()
+                    .zip(u32::try_from(m.frame_rate.den).ok())
+                    .and_then(|(num, den)| aero_analysis::FrameRate::new(num, den));
+                let (Some((proxy, path)), Some(rate)) = (analysis_target(&root, m), rate) else {
+                    skipped.push(m.id);
+                    continue;
+                };
+                let report = aero_analysis::cached_report_with(
+                    &path,
+                    &proxy,
+                    m.srt_path.as_deref().map(std::path::Path::new),
+                    rate,
+                    m.frame_count,
+                    aero_analysis::Ffmpeg {
+                        program: &ffmpeg,
+                        cancel: Some(&cancel),
+                    },
+                )
+                .map_err(|_| {
+                    if cancel.load(Ordering::Acquire) {
+                        error("job_cancelled")
+                    } else {
+                        error("analysis_failed")
+                    }
+                })?;
+                reports.push((m.id, report));
+                analyzed.push(m.id);
+                let percent = (n + 1) * 90 / media.len();
+                jobs.update(id, |s| s.percent = Some(percent as u8));
+            }
+            if reports.is_empty() {
+                return Err(error("one_tap_no_media"));
+            }
+            let plan = aero_planner::plan(&request, &media, &reports)
+                .map_err(|_| error("one_tap_failed"))?;
+            if plan.clips.is_empty() {
+                return Err(error("one_tap_no_candidates"));
+            }
+            let mut guard = project.lock().map_err(|_| error("one_tap_failed"))?;
+            let p = live(&mut guard, epoch, &cancel)?;
+            if p.session.revision_state().revision != expected {
+                return Err(error("stale_revision"));
+            }
+            if p.session.sequence_settings() != settings || p.session.media_list() != media {
+                return Err(error("media_changed"));
+            }
+            let revision = aero_planner::apply_initial_plan(&mut p.session, expected, &plan)
+                .map_err(apply_error)?;
+            let count = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
+            let skipped_candidates = plan
+                .outcomes
+                .iter()
+                .filter(|o| matches!(o.decision, Decision::Skipped(_)))
+                .count();
+            let done = Completion {
+                path: None,
+                revision: Some(revision),
+                wall_time_ms: started.elapsed().as_millis() as u64,
+                imported: vec![],
+                thumbnails: vec![],
+                one_tap: Some(OneTapSummary {
+                    style,
+                    requested_seconds: target_seconds,
+                    sequence_rate: plan.sequence_rate,
+                    target_frames: plan.target_frames,
+                    achieved_frames: plan.achieved_frames,
+                    shortfall_frames: plan.shortfall_frames,
+                    target: plan.target,
+                    achieved: plan.achieved,
+                    shortfall: plan.shortfall,
+                    shortfall_reason: plan.shortfall_reason.map(|r| match r {
+                        Shortfall::InsufficientCandidates => {
+                            OneTapShortfall::InsufficientCandidates
+                        }
+                        Shortfall::BatchLimit => OneTapShortfall::BatchLimit,
+                    }),
+                    clips: count(plan.clips.len()),
+                    analyzed_media: analyzed,
+                    skipped_media: skipped,
+                    candidates: count(plan.outcomes.len()),
+                    skipped_candidates: count(skipped_candidates),
+                }),
+            };
+            // The mutation and its terminal status are one session-serialized
+            // action: a cancel/close cannot report "cancelled" after the apply.
+            let saved = autosave(p);
+            jobs.update(id, |s| {
+                s.completion = Some(done.clone());
+                match &saved {
+                    Ok(()) => s.state = JobState::Done,
+                    Err(_) => {
+                        s.state = JobState::Failed;
+                        s.error = Some(error("autosave_failed"));
+                    }
+                }
+            });
+            saved.map(|()| done)
         },
     ))
 }

@@ -1,0 +1,20 @@
+[package]
+name = "aero-planner"
+version = "0.1.0"
+description = "Deterministic One Tap initial timeline planner for AeroDirector"
+license = "Apache-2.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+aero-analysis = { path = "../aero-analysis" }
+aero-api = { path = "../aero-api" }
+aero-core = { path = "../aero-core" }
+thiserror = "2"
+
+[dev-dependencies]
+aero-render = { path = "../aero-render" }
+
+[lints]
+workspace = true

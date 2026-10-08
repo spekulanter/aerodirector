@@ -2,7 +2,15 @@
 //! frame/time mapping remains exact rational arithmetic throughout.
 use aero_dji::{Claim, Field, Rational, ReadBudget, SrtCue, Value, parse_srt};
 use serde::{Deserialize, Serialize};
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    io::Read,
+    path::Path,
+    process::{Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::Duration,
+};
 
 pub const REPORT_VERSION: u32 = 2;
 const WIDTH: usize = 160;
@@ -94,38 +102,116 @@ pub struct AnalysisReport {
     pub candidates: Vec<Candidate>,
 }
 
+/// How analysis launches FFmpeg: an explicit program (resolved by the caller,
+/// never by mutating `PATH`) and an optional flag that kills and reaps the
+/// running child. [`Ffmpeg::path`] keeps the original CLI behaviour.
+#[derive(Clone, Copy, Debug)]
+pub struct Ffmpeg<'a> {
+    pub program: &'a Path,
+    pub cancel: Option<&'a AtomicBool>,
+}
+impl Ffmpeg<'_> {
+    /// `ffmpeg` from `PATH`, uncancellable: the original CLI behaviour.
+    pub fn path() -> Ffmpeg<'static> {
+        Ffmpeg {
+            program: Path::new("ffmpeg"),
+            cancel: None,
+        }
+    }
+    fn cancelled(&self) -> bool {
+        self.cancel.is_some_and(|c| c.load(Ordering::Acquire))
+    }
+}
+pub const CANCELLED: &str = "analysis cancelled";
+
+/// Run to completion, or kill and wait for the child once `cancel` is set.
+fn run_cancellable(
+    command: &mut Command,
+    ffmpeg: Ffmpeg,
+) -> Result<(bool, Vec<u8>, Vec<u8>), String> {
+    if ffmpeg.cancelled() {
+        return Err(CANCELLED.into());
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("launch ffmpeg: {e}"))?;
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
+    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
+    let status = loop {
+        if ffmpeg.cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout.join();
+            let _ = stderr.join();
+            return Err(CANCELLED.into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("wait for ffmpeg: {e}"));
+            }
+        }
+    };
+    let join = |h: thread::JoinHandle<Vec<u8>>| h.join().map_err(|_| "ffmpeg pipe reader panicked");
+    Ok((status.success(), join(stdout)?, join(stderr)?))
+}
+
 /// Decode frames selected by integer source frame number. With fixed CFR proxy,
 /// one sample every ceil(rate/2) frames is approximately two samples/sec.
 pub fn sample_proxy(proxy: &Path, rate: FrameRate) -> Result<Vec<(u64, Vec<u8>)>, String> {
+    sample_proxy_with(proxy, rate, Ffmpeg::path())
+}
+
+pub fn sample_proxy_with(
+    proxy: &Path,
+    rate: FrameRate,
+    ffmpeg: Ffmpeg,
+) -> Result<Vec<(u64, Vec<u8>)>, String> {
     let step = rate.sample_step();
     let filter =
         format!("select=not(mod(n\\,{step})),scale={WIDTH}:{HEIGHT}:flags=area,format=gray");
-    let out = Command::new("ffmpeg")
-        .args(["-v", "error", "-i"])
-        .arg(proxy)
-        .args([
-            "-vf",
-            &filter,
-            "-fps_mode",
-            "passthrough",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "gray",
-            "-",
-        ])
-        .output()
-        .map_err(|e| format!("launch ffmpeg: {e}"))?;
-    if !out.status.success() {
+    let (success, stdout, stderr) = run_cancellable(
+        Command::new(ffmpeg.program)
+            .args(["-v", "error", "-i"])
+            .arg(proxy)
+            .args([
+                "-vf",
+                &filter,
+                "-fps_mode",
+                "passthrough",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "gray",
+                "-",
+            ]),
+        ffmpeg,
+    )?;
+    if !success {
         return Err(format!(
             "ffmpeg failed: {}",
-            String::from_utf8_lossy(&out.stderr)
+            String::from_utf8_lossy(&stderr)
         ));
     }
-    if out.stdout.len() % PIXELS != 0 {
+    if stdout.len() % PIXELS != 0 {
         return Err("ffmpeg returned a partial frame".into());
     }
-    let chunks = out.stdout.as_chunks::<PIXELS>().0;
+    let chunks = stdout.as_chunks::<PIXELS>().0;
     Ok(chunks
         .iter()
         .enumerate()
@@ -452,7 +538,17 @@ pub fn analyze(
     rate: FrameRate,
     frame_count: u64,
 ) -> Result<AnalysisReport, String> {
-    let frames = sample_proxy(proxy, rate)?;
+    analyze_with(proxy, srt, rate, frame_count, Ffmpeg::path())
+}
+
+pub fn analyze_with(
+    proxy: &Path,
+    srt: Option<&Path>,
+    rate: FrameRate,
+    frame_count: u64,
+    ffmpeg: Ffmpeg,
+) -> Result<AnalysisReport, String> {
+    let frames = sample_proxy_with(proxy, rate, ffmpeg)?;
     let mut samples = measure_samples(&frames);
     if let Some(path) = srt
         && let Ok(text) = fs::read_to_string(path)
@@ -487,13 +583,26 @@ pub fn cached_report(
     rate: FrameRate,
     frame_count: u64,
 ) -> Result<AnalysisReport, String> {
+    cached_report_with(path, proxy, srt, rate, frame_count, Ffmpeg::path())
+}
+
+/// [`cached_report`] with an explicit FFmpeg program and cancellation; a
+/// cancelled or failed analysis never writes the cache.
+pub fn cached_report_with(
+    path: &Path,
+    proxy: &Path,
+    srt: Option<&Path>,
+    rate: FrameRate,
+    frame_count: u64,
+    ffmpeg: Ffmpeg,
+) -> Result<AnalysisReport, String> {
     if let Ok(bytes) = fs::read(path)
         && let Ok(report) = serde_json::from_slice::<AnalysisReport>(&bytes)
         && cache_matches(&report, rate, frame_count)
     {
         return Ok(report);
     }
-    let report = analyze(proxy, srt, rate, frame_count)?;
+    let report = analyze_with(proxy, srt, rate, frame_count, ffmpeg)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -627,6 +736,63 @@ mod tests {
             cached_report(&path, Path::new("missing-proxy.mp4"), None, doubled, 600).unwrap_err();
         assert!(error.contains("ffmpeg"), "unexpected error: {error}");
         fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn explicit_program_is_used_and_cancellation_kills_the_child() {
+        let rate = FrameRate::new(30, 1).unwrap();
+        // An explicit program never falls back to PATH.
+        let missing = Ffmpeg {
+            program: Path::new("aero-no-such-ffmpeg"),
+            cancel: None,
+        };
+        let error = sample_proxy_with(Path::new("x.mp4"), rate, missing).unwrap_err();
+        assert!(error.starts_with("launch ffmpeg"), "{error}");
+        // Already cancelled: nothing is launched and no cache is written.
+        let cancel = AtomicBool::new(true);
+        let dir = env::temp_dir().join(format!(
+            "aero-analysis-cancel-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = dir.join("report.json");
+        let cancelled = Ffmpeg {
+            program: Path::new("aero-no-such-ffmpeg"),
+            cancel: Some(&cancel),
+        };
+        let error =
+            cached_report_with(&path, Path::new("x.mp4"), None, rate, 600, cancelled).unwrap_err();
+        assert_eq!(error, CANCELLED);
+        assert!(!path.exists());
+        // A running child is killed and reaped: without the kill this
+        // long-running command would block `wait` for a minute.
+        let mut command = if cfg!(windows) {
+            let mut c = Command::new("ping");
+            c.args(["-n", "60", "127.0.0.1"]);
+            c
+        } else {
+            let mut c = Command::new("sleep");
+            c.arg("60");
+            c
+        };
+        let cancel = AtomicBool::new(false);
+        let started = std::time::Instant::now();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(300));
+                cancel.store(true, Ordering::Release);
+            });
+            let running = Ffmpeg {
+                program: Path::new("unused"),
+                cancel: Some(&cancel),
+            };
+            assert_eq!(
+                run_cancellable(&mut command, running).unwrap_err(),
+                CANCELLED
+            );
+        });
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
     #[test]
     fn same_samples_map_to_different_windows_when_rate_changes() {
