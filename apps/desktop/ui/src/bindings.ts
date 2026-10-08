@@ -53,6 +53,14 @@ async getState() : Promise<Result<ProjectState, ApiError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async projectSettings() : Promise<Result<ProjectSettings, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("project_settings") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async applyEdit(expectedRevision: string, request: EditRequest) : Promise<Result<string, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("apply_edit", { expectedRevision, request }) };
@@ -230,6 +238,14 @@ skipped_media: string[]; candidates: number; skipped_candidates: number }
  * must preserve exactly.
  */
 export type PinnedRange = { track: string; seq: SeqRange }
+/**
+ * Read-only project settings, straight from the open session.
+ */
+export type ProjectSettings = { 
+/**
+ * The sequence's exact rational frame rate (e.g. `"30000/1001"`).
+ */
+sequence_rate: FrameRate }
 export type ProjectState = { revision: RevisionState; timeline: TimelineView; media: MediaDescriptor[]; project_path: string | null; dirty: boolean; thumbnails: Thumbnail[] }
 /**
  * A positive rational number `num / den`, used for stream time bases.

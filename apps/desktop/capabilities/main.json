@@ -16,6 +16,7 @@
     "allow-project-save-as",
     "allow-project-close",
     "allow-get-state",
+    "allow-project-settings",
     "allow-apply-edit",
     "allow-apply-batch",
     "allow-undo",
