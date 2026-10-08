@@ -91,9 +91,11 @@ dependencies = [
 name = "aerodirector"
 version = "0.1.0"
 dependencies = [
+ "aero-analysis",
  "aero-api",
  "aero-core",
  "aero-media",
+ "aero-planner",
  "aero-render",
  "serde",
  "specta",

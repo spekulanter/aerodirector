@@ -117,6 +117,18 @@ async exportPreset(preset: ExportPreset, outPath: string, overwrite: boolean) : 
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Build and apply a One Tap initial timeline. The plan is applied by the
+ * backend only (never replayed by the UI), as one revision on an empty timeline.
+ */
+async oneTap(expectedRevision: string, style: OneTapStyle, targetSeconds: number) : Promise<Result<number, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("one_tap", { expectedRevision, style, targetSeconds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async cancelJob(id: number) : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("cancel_job", { id }) };
@@ -146,7 +158,11 @@ async jobStatus(id: number) : Promise<Result<JobStatus, ApiError>> {
 /** user-defined types **/
 
 export type ApiError = { code: string; message: string }
-export type Completion = { path: string | null; revision: string | null; wall_time_ms: number; imported: string[]; thumbnails: Thumbnail[] }
+export type Completion = { path: string | null; revision: string | null; wall_time_ms: number; imported: string[]; thumbnails: Thumbnail[]; 
+/**
+ * Present only for One Tap; other job completions are unchanged.
+ */
+one_tap?: OneTapSummary | null }
 export type Edge = "in" | "out"
 export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange }
 /**
@@ -160,11 +176,26 @@ export type ExportPreset = "Export1080p" | "Export4K30"
  * Supported sequence frame rates, all exact rationals (PROJECT_FORMAT).
  */
 export type FrameRate = "24000/1001" | "24/1" | "25/1" | "30000/1001" | "30/1" | "48/1" | "50/1" | "60000/1001" | "60/1" | "100/1" | "120000/1001" | "120/1" | "240/1"
-export type JobKind = "Import" | "Preview" | "Export"
+export type JobKind = "Import" | "Preview" | "Export" | "OneTap"
 export type JobState = "Queued" | "Running" | "Done" | "Failed" | "Cancelled"
 export type JobStatus = { id: number; kind: JobKind; state: JobState; percent: number | null; frames_done: number | null; total_frames: number | null; completion: Completion | null; error: ApiError | null }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
 export type MediaDescriptor = { id: string; original_path: string; proxy_path: string | null; frame_rate: Rational32; time_base: Rational32; frame_count: number; duration: SrcTime; resolution: Resolution; has_audio: boolean; dji_summary: JsonValue | null; srt_path: string | null }
+export type OneTapShortfall = "InsufficientCandidates" | "BatchLimit"
+export type OneTapStyle = "Cinematic" | "Highlight"
+/**
+ * Authoritative result of an applied One Tap plan. Frame counts are sequence
+ * frames; durations are exact rational seconds, so the UI never recomputes time.
+ */
+export type OneTapSummary = { style: OneTapStyle; requested_seconds: number; sequence_rate: FrameRate; target_frames: number; achieved_frames: number; shortfall_frames: number; target: ExactTime; achieved: ExactTime; shortfall: ExactTime; shortfall_reason: OneTapShortfall | null; clips: number; 
+/**
+ * Media whose proxy was analyzed (from cache or fresh).
+ */
+analyzed_media: string[]; 
+/**
+ * Media without a usable proxy in the app cache; not analyzed.
+ */
+skipped_media: string[]; candidates: number; skipped_candidates: number }
 export type ProjectState = { revision: RevisionState; timeline: TimelineView; media: MediaDescriptor[]; project_path: string | null; dirty: boolean; thumbnails: Thumbnail[] }
 /**
  * A positive rational number `num / den`, used for stream time bases.

@@ -276,6 +276,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         jobs::import_media,
         jobs::render_preview,
         jobs::export_preset,
+        jobs::one_tap,
         jobs::cancel_job,
         jobs::job_status
     ])
