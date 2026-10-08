@@ -523,3 +523,29 @@ fn open_rejects_malformed_ranges_and_unsupported_versions() {
     }
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+/// `fixtures/project_v1_original.json` was written by the *unmodified* base
+/// (81efe22) `ProjectSession::save`, not hand-edited: two appends and a split.
+#[test]
+fn original_v1_project_file_loads_unchanged_and_resaves_as_v2_with_same_state_bytes() {
+    let original = include_str!("fixtures/project_v1_original.json");
+    assert!(original.starts_with("{\"format_version\":1,"));
+    for new_field in ["protected", "pinned_ranges", "source_rules"] {
+        assert!(!original.contains(new_field));
+    }
+    let path = tmp("original-v1");
+    std::fs::write(&path, original).unwrap();
+    let s = ProjectSession::open(&path).unwrap();
+    let view = s.timeline_view().unwrap();
+    assert_eq!(view.clips.len(), 3);
+    assert!(view.clips.iter().all(|c| c.protected));
+    assert!(view.pinned_ranges.is_empty() && view.source_rules.is_empty());
+    s.save(&path).unwrap();
+    // Defaults are omitted, so only the version number differs byte-for-byte.
+    let resaved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        resaved,
+        original.replacen("\"format_version\":1", "\"format_version\":2", 1)
+    );
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
