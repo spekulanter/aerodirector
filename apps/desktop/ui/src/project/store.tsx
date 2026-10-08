@@ -8,6 +8,8 @@ import { nativeApi } from '../api/native';
 import { CommandError } from '../api/adapter';
 import { demoApi } from '../api/demo';
 import { isTauriEnvironment } from '../env';
+import { canRetry, initialRate, rateReducer } from './rateState';
+import type { RateStatus } from './rateState';
 import { decideInit, decideOpenOrCreate, decideResync, initialSession, sessionReducer } from './jobSession';
 
 type Adapter = typeof nativeApi | typeof demoApi;
@@ -22,9 +24,13 @@ interface ProjectContextValue {
   state: ProjectState | null;
   // Identity of the open project session (null when none); see jobSession.ts.
   sessionId: number | null;
-  // Authoritative sequence rate, known only for a project created in this
-  // webview session (the host exposes no settings getter); null otherwise.
+  // Authoritative sequence rate of the open project: the rate it was created
+  // with, or the host's project_settings read after open/adopt. Null while
+  // unknown (loading, failed, demo, no project); never inferred from clips.
   sequenceRate: FrameRate | null;
+  sequenceRateStatus: RateStatus;
+  sequenceRateError: string | null;
+  retrySequenceRate: () => void;
   busy: boolean;
   failure: ProjectFailure | null;
   notice: string | null;
@@ -56,7 +62,13 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const [failure, setFailure] = useState<ProjectFailure | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [session, dispatchSession] = useReducer(sessionReducer, initialSession);
-  const [sequenceRate, setSequenceRate] = useState<FrameRate | null>(null);
+  const [rate, dispatchRate] = useReducer(rateReducer, initialRate);
+  // Synchronous generation: taken before every lifecycle change or settings
+  // read, so a response (the getter has no identity) is applied only if it is
+  // still the newest; see rateState.ts.
+  const rateGen = useRef(0);
+  const rateRef = useRef(rate);
+  rateRef.current = rate;
   const stateRef = useRef<ProjectState | null>(null);
   stateRef.current = state;
   const sessionRef = useRef<number | null>(null);
@@ -64,6 +76,29 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   // Bumped when a new/open/close starts, so a slower startup read cannot
   // overwrite the newer lifecycle outcome.
   const lifecycleEpoch = useRef(0);
+
+  // Forget the rate (or set a created project's real one) for a new lifecycle.
+  const resetRate = useCallback((known: FrameRate | null) => {
+    dispatchRate({ type: 'reset', gen: ++rateGen.current, rate: known });
+  }, []);
+
+  // Read the opened/adopted project's rate. Native only; demo has no host.
+  const loadRate = useCallback(async () => {
+    if (!isNative) return;
+    const gen = ++rateGen.current;
+    dispatchRate({ type: 'loading', gen });
+    try {
+      const settings = await nativeApi.projectSettings();
+      dispatchRate({ type: 'loaded', gen, rate: settings.sequence_rate });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      dispatchRate({ type: 'failed', gen, error: message });
+    }
+  }, [isNative]);
+
+  const retrySequenceRate = useCallback(() => {
+    if (canRetry(rateRef.current) && sessionRef.current !== null) void loadRate();
+  }, [loadRate]);
 
   // Adopt a project the host already has open (e.g. webview reload) as a real
   // session. Native only: the browser demo always has a stand-in state.
@@ -75,7 +110,8 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         if (decideInit(startEpoch, lifecycleEpoch.current, sessionRef.current, true) === 'begin') {
           sessionRef.current = -1; // blocks a duplicate (StrictMode) response until re-render
           setState(loaded);
-          setSequenceRate(null);
+          resetRate(null);
+          void loadRate();
           dispatchSession({ type: 'begin' });
         }
       },
@@ -83,7 +119,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         // no_project: nothing to adopt
       },
     );
-  }, [isNative]);
+  }, [isNative, resetRate, loadRate]);
 
   const fail = useCallback(
     async (error: unknown) => {
@@ -96,17 +132,21 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         try {
           const loaded = await api.getState();
           setState(loaded);
-          if (decideResync(sessionRef.current, true) === 'begin') dispatchSession({ type: 'begin' });
+          if (decideResync(sessionRef.current, true) === 'begin') {
+            resetRate(null);
+            void loadRate();
+            dispatchSession({ type: 'begin' });
+          }
         } catch {
           setState(null);
-          setSequenceRate(null);
+          resetRate(null);
           if (decideResync(sessionRef.current, false) === 'end') dispatchSession({ type: 'end' });
         }
       } else {
         setFailure({ code: 'internal', message: String(error) });
       }
     },
-    [api],
+    [api, resetRate, loadRate],
   );
 
   const run = useCallback(
@@ -132,11 +172,11 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         lifecycleEpoch.current += 1;
         const created = await api.newProject(frameRate, width, height);
         setState(created);
-        setSequenceRate(frameRate);
+        resetRate(frameRate);
         if (decideOpenOrCreate(true) === 'begin') dispatchSession({ type: 'begin' });
         setFailure(null);
       }),
-    [api, run],
+    [api, run, resetRate],
   );
 
   const openProject = useCallback(
@@ -161,11 +201,12 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
           return;
         }
         setState(opened);
-        setSequenceRate(null);
+        resetRate(null);
+        void loadRate();
         dispatchSession({ type: 'begin' });
         setFailure(null);
       }),
-    [api, run],
+    [api, run, resetRate, loadRate],
   );
 
   const save = useCallback(
@@ -201,10 +242,10 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         lifecycleEpoch.current += 1;
         await api.closeProject();
         setState(null);
-        setSequenceRate(null);
+        resetRate(null);
         dispatchSession({ type: 'end' });
       }),
-    [api, run],
+    [api, run, resetRate],
   );
 
   const refresh = useCallback(
@@ -257,7 +298,10 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       mode: api.mode,
       state,
       sessionId: session.current,
-      sequenceRate,
+      sequenceRate: rate.rate,
+      sequenceRateStatus: rate.status,
+      sequenceRateError: rate.error,
+      retrySequenceRate,
       busy,
       failure,
       notice,
@@ -272,7 +316,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       undo,
       redo,
     }),
-    [api.mode, state, session.current, sequenceRate, busy, failure, notice, newProject, openProject, save, saveAs, closeProject, refresh, edit, undo, redo],
+    [api.mode, state, session.current, rate, retrySequenceRate, busy, failure, notice, newProject, openProject, save, saveAs, closeProject, refresh, edit, undo, redo],
   );
 
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;

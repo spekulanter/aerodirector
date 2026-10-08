@@ -2,7 +2,7 @@
 // generated bindings plus Tauri 2 dialog plugin file pickers.
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { commands } from '../bindings';
-import type { EditRequest, FrameRate, ProjectState, ExportPreset, JobStatus } from '../bindings';
+import type { EditRequest, FrameRate, ProjectSettings, ProjectState, ExportPreset, JobStatus } from '../bindings';
 import { unwrapResult } from './adapter';
 
 export { CommandError } from './adapter';
@@ -25,6 +25,8 @@ export const nativeApi = {
     unwrapResult(await commands.projectClose());
   },
   getState: async (): Promise<ProjectState> => unwrapResult(await commands.getState()),
+  // Read-only; carries no project identity, so callers must guard staleness.
+  projectSettings: async (): Promise<ProjectSettings> => unwrapResult(await commands.projectSettings()),
   applyEdit: async (expectedRevision: string, request: EditRequest): Promise<string> =>
     unwrapResult(await commands.applyEdit(expectedRevision, request)),
   applyBatch: async (expectedRevision: string, requests: EditRequest[]): Promise<string> =>

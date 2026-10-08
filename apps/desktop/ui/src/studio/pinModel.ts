@@ -21,7 +21,15 @@ const SUPPORTED_RATES: ReadonlySet<string> = new Set([
 ]);
 
 export const FRAME_GRID_UNKNOWN =
-  'The project frame rate is not available (the host does not report it for opened projects); pin a whole clip instead.';
+  'The project frame rate is not available; pin a whole clip instead.';
+
+// Why frame inputs are disabled, by loader status; null when they are usable.
+export function frameGridNotice(status: 'none' | 'loading' | 'known' | 'failed', error: string | null): string | null {
+  if (status === 'known') return null;
+  if (status === 'loading') return 'Reading the project frame rate\u2026 frame pins are unavailable until it loads; you can pin a whole clip meanwhile.';
+  if (status === 'failed') return `Could not read the project frame rate${error ? ` (${error})` : ''}. Frame pins are unavailable; you can pin a whole clip or retry.`;
+  return FRAME_GRID_UNKNOWN;
+}
 
 // Exact frame size in flicks for an authoritative sequence rate such as
 // "30000/1001". Null for a missing, malformed or unsupported rate: never a guess.

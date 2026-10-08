@@ -53,6 +53,14 @@ async getState() : Promise<Result<ProjectState, ApiError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async projectSettings() : Promise<Result<ProjectSettings, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("project_settings") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async applyEdit(expectedRevision: string, request: EditRequest) : Promise<Result<string, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("apply_edit", { expectedRevision, request }) };
@@ -129,6 +137,19 @@ async oneTap(expectedRevision: string, style: OneTapStyle, targetSeconds: number
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Replace only the unprotected tail of the timeline. The planner reads
+ * protection, pins and source rules from the session itself, so the UI sends
+ * only the revision, style and target; the plan never leaves the backend.
+ */
+async regenerateTail(expectedRevision: string, style: OneTapStyle, targetSeconds: number) : Promise<Result<number, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("regenerate_tail", { expectedRevision, style, targetSeconds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async cancelJob(id: number) : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("cancel_job", { id }) };
@@ -162,7 +183,11 @@ export type Completion = { path: string | null; revision: string | null; wall_ti
 /**
  * Present only for One Tap; other job completions are unchanged.
  */
-one_tap?: OneTapSummary | null }
+one_tap?: OneTapSummary | null; 
+/**
+ * Present only for tail regeneration; other job completions are unchanged.
+ */
+regeneration?: RegenSummary | null }
 export type Edge = "in" | "out"
 export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange } | 
 /**
@@ -188,7 +213,7 @@ export type ExportPreset = "Export1080p" | "Export4K30"
  * Supported sequence frame rates, all exact rationals (PROJECT_FORMAT).
  */
 export type FrameRate = "24000/1001" | "24/1" | "25/1" | "30000/1001" | "30/1" | "48/1" | "50/1" | "60000/1001" | "60/1" | "100/1" | "120000/1001" | "120/1" | "240/1"
-export type JobKind = "Import" | "Preview" | "Export" | "OneTap"
+export type JobKind = "Import" | "Preview" | "Export" | "OneTap" | "Regenerate"
 export type JobState = "Queued" | "Running" | "Done" | "Failed" | "Cancelled"
 export type JobStatus = { id: number; kind: JobKind; state: JobState; percent: number | null; frames_done: number | null; total_frames: number | null; completion: Completion | null; error: ApiError | null }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
@@ -213,11 +238,31 @@ skipped_media: string[]; candidates: number; skipped_candidates: number }
  * must preserve exactly.
  */
 export type PinnedRange = { track: string; seq: SeqRange }
+/**
+ * Read-only project settings, straight from the open session.
+ */
+export type ProjectSettings = { 
+/**
+ * The sequence's exact rational frame rate (e.g. `"30000/1001"`).
+ */
+sequence_rate: FrameRate }
 export type ProjectState = { revision: RevisionState; timeline: TimelineView; media: MediaDescriptor[]; project_path: string | null; dirty: boolean; thumbnails: Thumbnail[] }
 /**
  * A positive rational number `num / den`, used for stream time bases.
  */
 export type Rational32 = { num: number; den: number }
+export type RegenShortfallReason = "InsufficientCandidates" | "BatchLimit" | "PinnedTail"
+/**
+ * Authoritative result of a tail regeneration. Only the unprotected tail after
+ * the frozen prefix (through the last protected or pinned clip) is replaced;
+ * the plan, rules and batch never reach the UI. Durations are exact rational
+ * seconds, so the UI never recomputes time.
+ */
+export type RegenSummary = { style: OneTapStyle; requested_seconds: number; sequence_rate: FrameRate; 
+/**
+ * False when the tail already matched the plan: no revision was created.
+ */
+changed: boolean; anchor_frames: number; target_frames: number; achieved_frames: number; shortfall_frames: number; anchor: ExactTime; target: ExactTime; achieved: ExactTime; shortfall: ExactTime; shortfall_reason: RegenShortfallReason | null; deleted_clips: number; added_clips: number; analyzed_media: string[]; skipped_media: string[] }
 export type Resolution = { width: number; height: number }
 export type RevisionState = { revision: string; can_undo: boolean; can_redo: boolean }
 /**
