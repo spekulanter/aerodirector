@@ -3,7 +3,10 @@ use aero_core::{ids::ClipId, source::ExactTime};
 use std::{process::Command, sync::mpsc, thread, time::Duration};
 
 fn wait(state: &AppState, id: u32) -> JobStatus {
-    let deadline = Instant::now() + Duration::from_secs(120);
+    wait_for(state, id, Duration::from_secs(120))
+}
+fn wait_for(state: &AppState, id: u32, limit: Duration) -> JobStatus {
+    let deadline = Instant::now() + limit;
     loop {
         let s = state.jobs.entries.lock().unwrap()[&id].status.clone();
         if matches!(
@@ -336,4 +339,387 @@ fn probe(path: &std::path::Path) -> import::ProbeFacts {
         .unwrap();
     assert!(out.status.success());
     import::parse_probe_json(&out.stdout).unwrap()
+}
+
+/// A0.6 opt-in acceptance on real DJI Mini 3 4K29.97 originals through the native job APIs.
+///
+/// Set `AERO_REAL_FLIGHT_MEDIA` to one or more clip paths (OS path-list separator) and run on
+/// Windows with FFmpeg/ffprobe available (`AERO_FFMPEG`/`AERO_FFPROBE` or PATH):
+/// `cargo test -p aerodirector --locked -- jobs::tests::real_flight_import_edit_reopen_preview_and_exports --exact --ignored --nocapture`
+///
+/// Sources are only read. Project, cache and exports go to a new temporary directory, and the
+/// printed facts never include paths. Interactive GUI behaviour is not covered.
+#[test]
+#[ignore = "needs owner footage; set AERO_REAL_FLIGHT_MEDIA and run explicitly"]
+fn real_flight_import_edit_reopen_preview_and_exports() {
+    use aero_core::{
+        command::Edge,
+        time::{Rational32, SeqTime},
+    };
+    use std::{collections::BTreeSet, path::Path};
+    const NTSC30: Rational32 = Rational32::new(30_000, 1001);
+    const LONG: Duration = Duration::from_secs(30 * 60);
+    const SEGMENT: u64 = 450; // 15.015 s per appended segment, six segments.
+
+    let configured = std::env::var_os("AERO_REAL_FLIGHT_MEDIA")
+        .expect("AERO_REAL_FLIGHT_MEDIA must list the real 4K29.97 clips to import");
+    let sources: Vec<PathBuf> = std::env::split_paths(&configured)
+        .filter(|p| !p.as_os_str().is_empty())
+        .collect();
+    assert!(!sources.is_empty(), "AERO_REAL_FLIGHT_MEDIA lists no clip");
+    for (i, source) in sources.iter().enumerate() {
+        assert!(source.is_file(), "configured clip #{i} is not a file");
+    }
+    // Explicit selection with missing tools is a failure, never a skipped pass.
+    for (var, name) in [("AERO_FFMPEG", "ffmpeg"), ("AERO_FFPROBE", "ffprobe")] {
+        let tool = std::env::var_os(var).unwrap_or_else(|| name.into());
+        let ok = Command::new(tool)
+            .arg("-version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+        assert!(ok, "{name} is required for the real-flight acceptance");
+    }
+    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap();
+    let originals: BTreeSet<PathBuf> = sources.iter().map(|p| canonical(p)).collect();
+    let source_dirs: BTreeSet<PathBuf> = originals
+        .iter()
+        .map(|p| p.parent().unwrap().to_path_buf())
+        .collect();
+    let listing = |dirs: &BTreeSet<PathBuf>| {
+        dirs.iter()
+            .flat_map(|d| std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()))
+            .collect::<BTreeSet<_>>()
+    };
+    let fingerprints_before: Vec<_> = originals.iter().map(|p| fingerprint(p)).collect();
+    let listing_before = listing(&source_dirs);
+
+    let root = scoped_cache(std::env::temp_dir().join("aero-real-flight"), 0);
+    assert!(!root.exists(), "work directory must be new");
+    std::fs::create_dir_all(root.join("project")).unwrap();
+    let cache = root.join("cache");
+    let app = tauri::test::mock_app();
+    app.manage(AppState::default());
+    let state = app.state::<AppState>();
+    project_new(state.clone(), FrameRate::Fps29_97, 3840, 2160).unwrap();
+    let emit: Emit = Arc::new(|_| {});
+
+    let import_id = start_import(
+        &state,
+        sources
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect(),
+        cache.clone(),
+        emit.clone(),
+    )
+    .unwrap();
+    let imported = wait_for(&state, import_id, LONG);
+    assert_eq!(
+        imported.state,
+        JobState::Done,
+        "import: {:?}",
+        imported.error
+    );
+    let import_done = imported.completion.unwrap();
+    assert_eq!(import_done.imported.len(), sources.len());
+    assert_eq!(import_done.thumbnails.len(), sources.len());
+    let snapshot = get_state(state.clone()).unwrap();
+    let media = snapshot.media.clone();
+    assert_eq!(media.len(), sources.len());
+    let cache_root = canonical(&cache);
+    for m in &media {
+        assert!(
+            originals.contains(&canonical(&m.original_path)),
+            "media must reference a configured original"
+        );
+        assert_eq!(
+            (m.frame_rate, m.resolution.width, m.resolution.height),
+            (NTSC30, 3840, 2160),
+            "A0.6 requires raw 4K29.97 originals"
+        );
+        let original = probe(&m.original_path);
+        assert_eq!(
+            (
+                original.frame_rate,
+                original.time_base,
+                original.frame_count
+            ),
+            (m.frame_rate, m.time_base, m.frame_count)
+        );
+        let proxy = m.proxy_path.as_ref().expect("import must create a proxy");
+        assert!(
+            canonical(proxy).starts_with(&cache_root),
+            "proxy escaped the test cache"
+        );
+        let proxy_facts = probe(proxy);
+        assert_eq!(
+            (proxy_facts.frame_rate, proxy_facts.frame_count),
+            (m.frame_rate, m.frame_count),
+            "proxy must map frame-for-frame to its original"
+        );
+    }
+    for t in &snapshot.thumbnails {
+        assert!(canonical(Path::new(&t.path)).starts_with(&cache_root));
+    }
+
+    // Rough cut: six 450-frame segments spread round-robin over the imported clips.
+    let frame = FrameRate::Fps29_97.frame_flicks();
+    let at = |frames: u64| ExactTime::new(i128::from(frames) * 1001, 30_000).unwrap();
+    let per_media = 6u64.div_ceil(media.len() as u64);
+    let appends = (0..6u64)
+        .map(|i| {
+            let m = &media[(i % media.len() as u64) as usize];
+            let stride = m.frame_count / per_media;
+            assert!(
+                stride >= SEGMENT,
+                "configured footage is too short for a 90 s edit"
+            );
+            let start = (i / media.len() as u64) * stride;
+            EditRequest::Append {
+                clip_id: ClipId(i + 1),
+                media_id: m.id,
+                source_in: at(start),
+                source_out: at(start + SEGMENT),
+            }
+        })
+        .collect();
+    let view = |state: &AppState| get_state_inner(state).unwrap().timeline;
+    let mut rev = apply_batch(state.clone(), Rev(0), appends).unwrap();
+    assert_eq!(timeline_frames(&view(&state), frame, &media), 6 * SEGMENT);
+    let second = view(&state).clips[1].sequence_start.0;
+    rev = apply_edit(
+        state.clone(),
+        rev,
+        EditRequest::Split {
+            clip_id: ClipId(2),
+            at: SeqTime(second + 225 * frame),
+            right_clip_id: ClipId(7),
+        },
+    )
+    .unwrap();
+    rev = apply_edit(
+        state.clone(),
+        rev,
+        EditRequest::Delete { clip_id: ClipId(7) },
+    )
+    .unwrap();
+    rev = apply_edit(
+        state.clone(),
+        rev,
+        EditRequest::Trim {
+            clip_id: ClipId(4),
+            edge: Edge::Out,
+            delta: SeqTime(-30 * frame),
+        },
+    )
+    .unwrap();
+    rev = apply_edit(
+        state.clone(),
+        rev,
+        EditRequest::Reorder {
+            clip_id: ClipId(5),
+            to_index: 0,
+        },
+    )
+    .unwrap();
+    rev = undo(state.clone(), rev).unwrap();
+    assert_eq!(view(&state).clips[0].clip_id, ClipId(1));
+    assert_eq!(redo(state.clone(), rev).unwrap(), Rev(7));
+    assert_eq!(view(&state).clips[0].clip_id, ClipId(5));
+    assert_eq!(
+        timeline_frames(&view(&state), frame, &media),
+        2700 - 225 - 30
+    );
+
+    // Save, close and reopen: timeline, media registry and source mapping survive exactly.
+    let saved = root.join("project/real-flight.json");
+    project_save_as(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
+    let before = get_state(state.clone()).unwrap();
+    assert!(!before.dirty);
+    project_close(state.clone()).unwrap();
+    let reopened = project_open(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
+    assert_eq!(reopened.timeline, before.timeline);
+    assert!(
+        reopened.media == before.media,
+        "media registry changed on reopen"
+    );
+    assert_eq!(reopened.revision.revision, Rev(0));
+    assert!(!reopened.revision.can_undo);
+    assert_eq!(reopened.thumbnails.len(), sources.len());
+
+    // Keep editing after reopen; autosave persists it to the same project file.
+    rev = apply_edit(
+        state.clone(),
+        Rev(0),
+        EditRequest::Trim {
+            clip_id: ClipId(1),
+            edge: Edge::In,
+            delta: SeqTime(30 * frame),
+        },
+    )
+    .unwrap();
+    rev = apply_edit(
+        state.clone(),
+        rev,
+        EditRequest::Append {
+            clip_id: ClipId(8),
+            media_id: media[0].id,
+            source_in: at(0),
+            source_out: at(300),
+        },
+    )
+    .unwrap();
+    assert_eq!(rev, Rev(2));
+    let trimmed = view(&state);
+    let first = trimmed
+        .clips
+        .iter()
+        .find(|c| c.clip_id == ClipId(1))
+        .unwrap();
+    assert_eq!(
+        first.source_in,
+        at(30),
+        "trim-in must advance the exact source in"
+    );
+    let expected = timeline_frames(&trimmed, frame, &media);
+    assert_eq!(expected, 2445 - 30 + 300);
+    assert!(
+        (1800..=3596).contains(&expected),
+        "edit must last 1-2 minutes"
+    );
+    project_close(state.clone()).unwrap();
+    let persisted = project_open(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
+    assert_eq!(persisted.timeline, trimmed, "continued edits must persist");
+    rev = persisted.revision.revision;
+
+    let preview_id = start_render(&state, Some(rev), None, cache.clone(), emit.clone()).unwrap();
+    let preview = wait_for(&state, preview_id, LONG);
+    assert_eq!(
+        preview.state,
+        JobState::Done,
+        "preview: {:?}",
+        preview.error
+    );
+    let preview_done = preview.completion.unwrap();
+    assert_eq!(preview_done.revision, Some(rev));
+    let preview_path = PathBuf::from(preview_done.path.unwrap());
+    assert!(canonical(&preview_path).starts_with(&cache_root));
+    let preview_facts = probe(&preview_path);
+    assert_eq!(
+        (preview_facts.frame_rate, preview_facts.frame_count),
+        (NTSC30, expected)
+    );
+    let mut exports = Vec::new();
+    for (preset, width, height) in [
+        (ExportPreset::Export1080p, 1920, 1080),
+        (ExportPreset::Export4K30, 3840, 2160),
+    ] {
+        let destination = root.join(format!("exports/{height}p.mp4"));
+        let job = start_render(
+            &state,
+            None,
+            Some((preset, destination.clone(), false)),
+            cache.clone(),
+            emit.clone(),
+        )
+        .unwrap();
+        let result = wait_for(&state, job, LONG);
+        assert_eq!(
+            result.state,
+            JobState::Done,
+            "{preset:?}: {:?}",
+            result.error
+        );
+        assert_eq!(
+            (result.frames_done, result.total_frames),
+            (Some(expected), Some(expected)),
+            "{preset:?} progress"
+        );
+        let facts = probe(&destination);
+        assert_eq!(
+            (
+                facts.width,
+                facts.height,
+                facts.frame_rate,
+                facts.frame_count
+            ),
+            (width, height, NTSC30, expected),
+            "{preset:?} output"
+        );
+        exports.push((preset, result.completion.unwrap().wall_time_ms));
+    }
+    project_close(state.clone()).unwrap();
+
+    let fingerprints_after: Vec<_> = originals.iter().map(|p| fingerprint(p)).collect();
+    assert!(
+        fingerprints_before == fingerprints_after,
+        "original media changed"
+    );
+    assert!(
+        listing(&source_dirs) == listing_before,
+        "files appeared beside the originals"
+    );
+    println!(
+        "real-flight acceptance: {} clip(s) 3840x2160 @ 30000/1001 imported in {} ms; \
+         timeline {expected} frames ({}/30000 s); save/close/reopen kept revision-reset \
+         timeline, media and source mapping; preview {} frames @ 30000/1001 in {} ms; \
+         exports {:?}; originals unchanged",
+        media.len(),
+        import_done.wall_time_ms,
+        expected * 1001,
+        preview_facts.frame_count,
+        preview_done.wall_time_ms,
+        exports,
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Total frames of a gapless timeline whose clips map frame-exactly to 1x source ranges.
+fn timeline_frames(view: &TimelineView, frame: i64, media: &[MediaDescriptor]) -> u64 {
+    let mut end = 0;
+    for c in &view.clips {
+        assert_eq!(c.sequence_start.0, end, "timeline must stay gapless");
+        let (i, o) = (c.source_in, c.source_out);
+        // (out - in) seconds must equal the sequence duration in flicks.
+        let span_num = o.num * i.den - i.num * o.den;
+        let span_den = o.den * i.den;
+        assert_eq!(
+            span_num * i128::from(aero_core::time::FLICKS_PER_SECOND),
+            i128::from(c.duration.0) * span_den,
+            "clip duration must equal its source span"
+        );
+        assert_eq!(
+            (i.num * 30_000) % (i.den * 1001),
+            0,
+            "source in is frame aligned"
+        );
+        assert!(media.iter().any(|m| m.id == c.media_id));
+        end += c.duration.0;
+    }
+    assert_eq!(end % frame, 0, "timeline ends on a frame boundary");
+    (end / frame) as u64
+}
+
+/// Length, mtime, read-only flag and a hash of sampled head/middle/tail bytes; never printed.
+fn fingerprint(path: &std::path::Path) -> (u64, Option<std::time::SystemTime>, bool, u64) {
+    use std::{
+        hash::{DefaultHasher, Hash, Hasher},
+        io::{Read, Seek, SeekFrom},
+    };
+    let meta = std::fs::metadata(path).unwrap();
+    let mut file = std::fs::File::open(path).unwrap();
+    let mut hasher = DefaultHasher::new();
+    let chunk = 4u64 << 20;
+    for offset in [0, meta.len() / 2, meta.len().saturating_sub(chunk)] {
+        let mut bytes = Vec::new();
+        file.seek(SeekFrom::Start(offset)).unwrap();
+        (&mut file).take(chunk).read_to_end(&mut bytes).unwrap();
+        bytes.hash(&mut hasher);
+    }
+    (
+        meta.len(),
+        meta.modified().ok(),
+        meta.permissions().readonly(),
+        hasher.finish(),
+    )
 }
