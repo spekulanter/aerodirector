@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Screen } from '../App';
 import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
@@ -7,6 +7,7 @@ import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { nativeApi } from '../api/native';
 import type { OneTapStyle } from '../bindings';
+import { classifyJob, eligibilityMessage, findActiveOneTapJob, nextSessionLost, parseTargetSeconds } from './oneTapModel';
 
 interface OneTapProps {
   setScreen: (s: Screen) => void;
@@ -15,99 +16,148 @@ interface OneTapProps {
 export function OneTap({ setScreen }: OneTapProps) {
   const { mode, state, refresh } = useProject();
   const { jobs, reconcileJob } = useJobs();
-  
+
   const [style, setStyle] = useState<OneTapStyle>('Highlight');
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
-  
-  const [jobId, setJobId] = useState<number | null>(null);
+
+  // Re-entering the screen while a job runs resumes it rather than losing it.
+  const [jobId, setJobId] = useState<number | null>(() => findActiveOneTapJob(jobs)?.id ?? null);
+  const [submitting, setSubmitting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [sessionLost, setSessionLost] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  
-  const activeJob = jobId !== null ? jobs[jobId] : null;
 
-  const isEligible = mode === 'native' && state !== null;
-  const hasMedia = isEligible && state.media.length > 0;
-  const isTimelineEmpty = isEligible && state.timeline.clips.length === 0;
+  const submitInFlight = useRef(false);
+  const handledJob = useRef<number | null>(null);
+  const submittedPath = useRef<string | null>(state?.project_path ?? null);
 
+  const activeJob = jobId !== null ? jobs[jobId] : undefined;
+  const disposition = jobId === null ? null : classifyJob(activeJob, sessionLost);
+
+  const projectOpen = state !== null;
+  const projectPath = state?.project_path ?? null;
   useEffect(() => {
-    // If job completes, we can trigger refresh
-    if (activeJob && (activeJob.state === 'Done' || activeJob.completion)) {
-      // Job completed successfully or applied but autosave failed
-      // Refresh to pull the new timeline
-      void refresh().then(() => {
-        // We could automatically navigate back or show a success message
-        // The brief says: "On actual completion refresh real project and navigate/show normal editable timeline"
-        // Wait, what if there's an autosave_failed error? We should probably show it before navigating away,
-        // or navigate to Studio and let the general Project error/notice banner show it?
-        // Actually, let's just show it here if it failed autosave, otherwise navigate to Studio immediately.
-        if (activeJob.error?.code !== 'autosave_failed') {
-          setScreen('Studio');
-        }
-      });
-    }
-  }, [activeJob?.state, activeJob?.completion, activeJob?.error?.code, refresh, setScreen]);
+    if (jobId === null) return;
+    setSessionLost((lost) => nextSessionLost(lost, submittedPath.current, projectOpen ? { projectPath } : null));
+  }, [jobId, projectOpen, projectPath]);
+
+  const eligibility = eligibilityMessage({
+    mode,
+    project: state === null ? null : { mediaCount: state.media.length, clipCount: state.timeline.clips.length },
+  });
+
+  const applied = disposition === 'applied' || disposition === 'applied_unsaved';
+  useEffect(() => {
+    if (jobId === null || !applied || handledJob.current === jobId) return;
+    handledJob.current = jobId;
+    // The backend already applied the plan; the UI only pulls the real state.
+    void refresh().then((ok) => {
+      if (!ok) {
+        setRefreshFailed(true);
+        return;
+      }
+      if (disposition === 'applied') setScreen('Studio');
+    });
+  }, [jobId, applied, disposition, refresh, setScreen]);
 
   const handleSubmit = async () => {
+    if (submitInFlight.current || eligibility !== null || state === null) return;
+    const parsed = durationPreset === 'custom' ? parseTargetSeconds(customDuration) : { ok: true as const, seconds: durationPreset };
+    if (!parsed.ok) {
+      setErrorMsg(parsed.message);
+      return;
+    }
+    submitInFlight.current = true;
+    setSubmitting(true);
     setErrorMsg(null);
     try {
-      if (!isEligible || !state) return;
-      const targetSeconds = durationPreset === 'custom' ? parseInt(customDuration, 10) : durationPreset;
-      if (isNaN(targetSeconds) || targetSeconds <= 0) {
-        throw new Error('Duration must be a positive integer.');
-      }
-      const id = await nativeApi.oneTap(state.revision.revision, style, targetSeconds);
+      submittedPath.current = state.project_path;
+      const id = await nativeApi.oneTap(state.revision.revision, style, parsed.seconds);
+      setSessionLost(false);
+      setRefreshFailed(false);
+      handledJob.current = null;
       setJobId(id);
+      // Events may have arrived before the id; pull the authoritative status.
       await reconcileJob(id);
     } catch (e) {
-      setErrorMsg(String(e));
+      setErrorMsg(e instanceof Error ? e.message : JSON.stringify(e));
+    } finally {
+      submitInFlight.current = false;
+      setSubmitting(false);
     }
   };
 
   const handleCancel = async () => {
-    if (jobId !== null) {
-      try {
-        await nativeApi.cancelJob(jobId);
-      } catch (e) {
-        setErrorMsg(String(e));
-      }
+    if (jobId === null || cancelling) return;
+    setCancelling(true);
+    try {
+      await nativeApi.cancelJob(jobId);
+      await reconcileJob(jobId);
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : JSON.stringify(e));
+    } finally {
+      setCancelling(false);
     }
   };
+
+  const reset = () => {
+    setJobId(null);
+    setSessionLost(false);
+    setRefreshFailed(false);
+    setErrorMsg(null);
+  };
+
+  const summary = activeJob?.completion?.one_tap ?? null;
+  const progress =
+    activeJob?.percent ??
+    (activeJob?.frames_done != null && activeJob.total_frames != null && activeJob.total_frames > 0
+      ? (activeJob.frames_done / activeJob.total_frames) * 100
+      : null);
 
   return (
     <div className="Home">
       <h2>One Tap</h2>
-      
-      {!isEligible && <ErrorBanner message="One Tap requires a real native project." />}
-      {isEligible && !hasMedia && <ErrorBanner message="Please import media into the project before running One Tap." />}
-      {isEligible && !isTimelineEmpty && (
-        <ErrorBanner message="The timeline is not empty. Manual material preservation and regeneration is not available yet. Please use an empty timeline." />
-      )}
-      
+
+      {disposition === null && eligibility !== null && <ErrorBanner message={eligibility} />}
       {errorMsg && <ErrorBanner message={errorMsg} />}
-      
-      {activeJob?.error && !activeJob.completion && (
-         <ErrorBanner message={`${activeJob.error.code}: ${activeJob.error.message}`} />
+      {disposition === 'failed' && activeJob?.error && (
+        <ErrorBanner message={`${activeJob.error.code}: ${activeJob.error.message}`} />
       )}
-      
-      {activeJob?.completion && activeJob?.error?.code === 'autosave_failed' && (
-         <ErrorBanner message={`One Tap applied to timeline successfully, but failed to save project: ${activeJob.error.message}`} />
+      {disposition === 'applied_unsaved' && activeJob?.error && (
+        <ErrorBanner
+          message={`One Tap was applied to the timeline, but the project could not be saved (${activeJob.error.code}). Save the project manually.`}
+        />
       )}
-      
-      {activeJob ? (
+      {disposition === 'stale' && (
+        <ErrorBanner message="The project was closed or changed while One Tap was running. Its result was not applied to the current project." />
+      )}
+      {refreshFailed && <ErrorBanner message="One Tap finished, but the project could not be refreshed. Retry from Studio." />}
+
+      {disposition !== null ? (
         <div style={{ marginTop: '20px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <div>One Tap... {activeJob.state}</div>
-          {activeJob.percent !== null ? (
-            <ProgressBar progress={activeJob.percent} />
-          ) : activeJob.frames_done !== null && activeJob.total_frames !== null && activeJob.total_frames > 0 ? (
-            <ProgressBar progress={(activeJob.frames_done / activeJob.total_frames) * 100} />
-          ) : null}
-          
+          <div>One Tap: {disposition === 'stale' ? 'abandoned' : (activeJob?.state ?? 'Submitting')}</div>
+          {disposition === 'running' && progress !== null && <ProgressBar progress={progress} />}
+          {applied && summary && (
+            <div>
+              {summary.clips} clips, {summary.achieved_frames} of {summary.target_frames} frames
+              {summary.shortfall_reason ? ` (shortfall: ${summary.shortfall_reason})` : ''}
+            </div>
+          )}
           <div className="Home-actions" style={{ marginTop: '20px' }}>
-            {(activeJob.state === 'Running' || activeJob.state === 'Queued') && (
-              <Button onClick={() => void handleCancel()}>Cancel One Tap</Button>
+            {(disposition === 'running' || disposition === 'pending') && (
+              <Button onClick={() => void handleCancel()} disabled={cancelling || disposition === 'pending'}>
+                Cancel One Tap
+              </Button>
             )}
-            {(activeJob.state === 'Failed' || activeJob.state === 'Cancelled' || activeJob.completion) && (
-              <Button onClick={() => setScreen('Studio')}>Go to Studio</Button>
+            {disposition !== 'running' && disposition !== 'pending' && (
+              <>
+                {(disposition === 'failed' || disposition === 'cancelled' || disposition === 'stale') && (
+                  <Button onClick={reset}>Back to options</Button>
+                )}
+                <Button onClick={() => setScreen('Studio')}>Go to Studio</Button>
+              </>
             )}
           </div>
         </div>
@@ -124,10 +174,10 @@ export function OneTap({ setScreen }: OneTapProps) {
               Cinematic
             </label>
           </div>
-          
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Target Duration</strong></label>
-            {[30, 60, 90].map(secs => (
+            {[30, 60, 90].map((secs) => (
               <label key={secs}>
                 <input type="radio" checked={durationPreset === secs} onChange={() => setDurationPreset(secs)} />
                 {secs} seconds
@@ -137,10 +187,10 @@ export function OneTap({ setScreen }: OneTapProps) {
               <input type="radio" checked={durationPreset === 'custom'} onChange={() => setDurationPreset('custom')} />
               Custom
               {durationPreset === 'custom' && (
-                <input 
-                  type="number" 
-                  value={customDuration} 
-                  onChange={e => setCustomDuration(e.target.value)}
+                <input
+                  type="number"
+                  value={customDuration}
+                  onChange={(e) => setCustomDuration(e.target.value)}
                   style={{ marginLeft: '8px', width: '60px' }}
                   min="1"
                   step="1"
@@ -151,11 +201,7 @@ export function OneTap({ setScreen }: OneTapProps) {
 
           <div className="Home-actions" style={{ marginTop: '20px' }}>
             <Button onClick={() => setScreen('Home')}>Back</Button>
-            <Button 
-              primary 
-              onClick={() => void handleSubmit()} 
-              disabled={!isEligible || !hasMedia || !isTimelineEmpty}
-            >
+            <Button primary onClick={() => void handleSubmit()} disabled={eligibility !== null || submitting}>
               Generate
             </Button>
           </div>
