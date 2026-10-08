@@ -59,6 +59,7 @@ const clip = (start: number, duration: number) => ({
   duration,
   source_in: { num: '0', den: '1' },
   source_out: { num: '1', den: '1' },
+  protected: false,
 });
 assertEqual(deriveGridFlicks([clip(0, 23543520), clip(23543520, 47087040)]), 23543520n, 'grid from starts+durations');
 assertEqual(deriveGridFlicks([]), null, 'empty timeline has no derivable grid');

@@ -164,7 +164,19 @@ export type Completion = { path: string | null; revision: string | null; wall_ti
  */
 one_tap?: OneTapSummary | null }
 export type Edge = "in" | "out"
-export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange }
+export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange } | 
+/**
+ * Human-only: protect or unprotect one clip.
+ */
+{ type: "set_protected"; clip_id: string; protected: boolean } | 
+/**
+ * Human-only: pin (or unpin) an exact sequence range on a track.
+ */
+{ type: "set_pinned_range"; track_id: string; range: SeqRange; pinned: boolean } | 
+/**
+ * Human-only: add or remove a never-use/prefer exact source interval.
+ */
+{ type: "set_source_rule"; kind: SourceRuleKind; media_id: string; source_in: ExactTime; source_out: ExactTime; enabled: boolean }
 /**
  * Exact seconds, used for offsets and mapped instants. Public fields permit
  * typed validation of untrusted input. Canonical form is reduced, den > 0;
@@ -196,6 +208,11 @@ analyzed_media: string[];
  * Media without a usable proxy in the app cache; not analyzed.
  */
 skipped_media: string[]; candidates: number; skipped_candidates: number }
+/**
+ * A sequence range on one track whose content and position automatic edits
+ * must preserve exactly.
+ */
+export type PinnedRange = { track: string; seq: SeqRange }
 export type ProjectState = { revision: RevisionState; timeline: TimelineView; media: MediaDescriptor[]; project_path: string | null; dirty: boolean; thumbnails: Thumbnail[] }
 /**
  * A positive rational number `num / den`, used for stream time bases.
@@ -208,14 +225,27 @@ export type RevisionState = { revision: string; can_undo: boolean; can_redo: boo
  */
 export type SeqRange = { start: number; end: number }
 /**
+ * Exact half-open rational source interval `[start, end)` in seconds.
+ */
+export type SourceRule = { kind: SourceRuleKind; media: string; start: ExactTime; end: ExactTime }
+export type SourceRuleKind = 
+/**
+ * Automatic edits must not place this source interval on the timeline.
+ */
+"never_use" | 
+/**
+ * Stored preference; consumed by later planner work, not enforced here.
+ */
+"prefer"
+/**
  * A native source timestamp: `ticks * time_base` seconds.
  * 
  * Ticks may exceed 2^53, so they serialize as a decimal string.
  */
 export type SrcTime = { ticks: string; time_base: Rational32 }
 export type Thumbnail = { media_id: string; path: string }
-export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime }
-export type TimelineView = { clips: TimelineClip[] }
+export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime; protected: boolean }
+export type TimelineView = { clips: TimelineClip[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
 
 /** tauri-specta globals **/
 

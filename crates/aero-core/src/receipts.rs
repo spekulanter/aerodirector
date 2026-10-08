@@ -415,6 +415,9 @@ enum ReceiptCommand {
         start: SeqTime,
         #[serde(with = "seq_decimal")]
         duration: SeqTime,
+        #[serde(default = "crate::model::default_protected")]
+        #[serde(skip_serializing_if = "crate::model::is_true")]
+        protected: bool,
     },
     RemoveClip {
         clip: ClipId,
@@ -446,6 +449,19 @@ enum ReceiptCommand {
         #[serde(with = "index_decimal")]
         to_index: usize,
     },
+    ToggleProtection {
+        clip: ClipId,
+        protected: bool,
+    },
+    TogglePinnedRange {
+        track: TrackId,
+        seq: ReceiptRange,
+        add: bool,
+    },
+    ToggleSourceRule {
+        rule: crate::model::SourceRule,
+        add: bool,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -464,12 +480,14 @@ impl From<Command> for ReceiptCommand {
                 content,
                 start,
                 duration,
+                protected,
             } => Self::AddClip {
                 track,
                 clip_id,
                 content,
                 start,
                 duration,
+                protected,
             },
             Command::RemoveClip { clip } => Self::RemoveClip { clip },
             Command::MoveClip { clip, track, start } => Self::MoveClip { clip, track, start },
@@ -491,6 +509,18 @@ impl From<Command> for ReceiptCommand {
                 },
             },
             Command::Reorder { clip, to_index } => Self::Reorder { clip, to_index },
+            Command::ToggleProtection { clip, protected } => {
+                Self::ToggleProtection { clip, protected }
+            }
+            Command::TogglePinnedRange { pinned, add } => Self::TogglePinnedRange {
+                track: pinned.track,
+                seq: ReceiptRange {
+                    start: pinned.seq.start,
+                    end: pinned.seq.end,
+                },
+                add,
+            },
+            Command::ToggleSourceRule { rule, add } => Self::ToggleSourceRule { rule, add },
         }
     }
 }
@@ -503,12 +533,14 @@ impl From<ReceiptCommand> for Command {
                 content,
                 start,
                 duration,
+                protected,
             } => Self::AddClip {
                 track,
                 clip_id,
                 content,
                 start,
                 duration,
+                protected,
             },
             ReceiptCommand::RemoveClip { clip } => Self::RemoveClip { clip },
             ReceiptCommand::MoveClip { clip, track, start } => {
@@ -532,6 +564,17 @@ impl From<ReceiptCommand> for Command {
                 },
             },
             ReceiptCommand::Reorder { clip, to_index } => Self::Reorder { clip, to_index },
+            ReceiptCommand::ToggleProtection { clip, protected } => {
+                Self::ToggleProtection { clip, protected }
+            }
+            ReceiptCommand::TogglePinnedRange { track, seq, add } => Self::TogglePinnedRange {
+                pinned: crate::model::PinnedRange {
+                    track,
+                    seq: SeqRange::new(seq.start, seq.end),
+                },
+                add,
+            },
+            ReceiptCommand::ToggleSourceRule { rule, add } => Self::ToggleSourceRule { rule, add },
         }
     }
 }

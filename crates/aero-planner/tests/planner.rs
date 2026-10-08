@@ -152,6 +152,9 @@ fn ntsc_2997_and_5994_sources_map_exactly_and_render() {
     let mut s = session(FrameRate::Fps29_97, &media);
     assert_eq!(apply_initial_plan(&mut s, Rev(0), &p).unwrap(), Rev(1));
     assert_eq!(render_frames(&s), 899);
+    // Generated material is unprotected; a later human edit would protect it.
+    let view = s.timeline_view().unwrap();
+    assert!(!view.clips.is_empty() && view.clips.iter().all(|c| !c.protected));
 }
 
 #[test]

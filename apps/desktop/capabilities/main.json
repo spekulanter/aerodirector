@@ -1,7 +1,32 @@
 {
   "identifier": "main",
-  "description": "Local main window may query shell version and use project file dialogs.",
-  "windows": ["main"],
-  "platforms": ["windows"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "allow-shell-info", "dialog:allow-open", "dialog:allow-save"]
+  "description": "Local main window may call the app's project/job commands and use project file dialogs.",
+  "windows": [
+    "main"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-project-new",
+    "allow-project-open",
+    "allow-project-save",
+    "allow-project-save-as",
+    "allow-project-close",
+    "allow-get-state",
+    "allow-apply-edit",
+    "allow-apply-batch",
+    "allow-undo",
+    "allow-redo",
+    "allow-import-media",
+    "allow-render-preview",
+    "allow-export-preset",
+    "allow-one-tap",
+    "allow-cancel-job",
+    "allow-job-status",
+    "dialog:allow-open",
+    "dialog:allow-save"
+  ]
 }

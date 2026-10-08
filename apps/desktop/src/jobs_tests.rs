@@ -408,6 +408,13 @@ fn run_one_tap_with(
     .unwrap();
     wait(state, id)
 }
+fn apply_edit_inner(state: &AppState, rev: Rev, request: EditRequest) -> Rev {
+    let mut guard = state.project.lock().unwrap();
+    let project = guard.as_mut().unwrap();
+    let revision = project.session.apply(rev, request).unwrap();
+    autosave(project).unwrap();
+    revision
+}
 fn assert_untouched(state: &AppState, revision: Rev) {
     let s = get_state_inner(state).unwrap();
     assert!(s.timeline.clips.is_empty());
@@ -483,11 +490,49 @@ fn one_tap_applies_one_undoable_revision_from_cached_analysis() {
     // Only an empty timeline accepts One Tap.
     assert_eq!(submit(Rev(1), 30), "timeline_not_empty");
     assert_eq!(get_state_inner(&state).unwrap().revision.revision, Rev(1));
+    // Generated clips are unprotected (automatic path); no frontend re-apply.
+    assert!(applied.timeline.clips.iter().all(|c| !c.protected));
     // The whole plan is exactly one undo step.
     undo(state.clone(), Rev(1)).unwrap();
     assert_untouched(&state, Rev(2));
     redo(state.clone(), Rev(2)).unwrap();
     assert_eq!(get_state_inner(&state).unwrap().timeline, applied.timeline);
+    // A manual edit of a generated clip protects exactly that clip, in one
+    // undo action, and survives save/open (v2 file).
+    let target = applied.timeline.clips[1].clone();
+    let trimmed = apply_edit_inner(
+        &state,
+        Rev(3),
+        EditRequest::Trim {
+            clip_id: target.clip_id,
+            edge: aero_core::command::Edge::Out,
+            delta: aero_core::time::SeqTime(-FrameRate::Fps30.frame_flicks()),
+        },
+    );
+    assert_eq!(trimmed, Rev(4));
+    let manual = get_state_inner(&state).unwrap();
+    let protected: Vec<_> = manual
+        .timeline
+        .clips
+        .iter()
+        .filter(|c| c.protected)
+        .map(|c| c.clip_id)
+        .collect();
+    assert_eq!(protected, vec![target.clip_id], "only the edited clip");
+    let file = std::fs::read_to_string(&saved).unwrap();
+    assert!(
+        file.replace(char::is_whitespace, "")
+            .contains("\"format_version\":2"),
+        "saved as v2"
+    );
+    let on_disk = ProjectSession::open(&saved).unwrap();
+    assert_eq!(on_disk.timeline_view().unwrap(), manual.timeline);
+    undo(state.clone(), Rev(4)).unwrap();
+    let undone = get_state_inner(&state).unwrap();
+    assert_eq!(undone.timeline.clips, applied.timeline.clips);
+    assert!(undone.timeline.clips.iter().all(|c| !c.protected));
+    redo(state.clone(), Rev(5)).unwrap();
+    assert_eq!(get_state_inner(&state).unwrap().timeline, manual.timeline);
     std::fs::remove_file(outside).ok();
     std::fs::remove_dir_all(root).unwrap();
 }
