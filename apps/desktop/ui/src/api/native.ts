@@ -2,7 +2,7 @@
 // generated bindings plus Tauri 2 dialog plugin file pickers.
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { commands } from '../bindings';
-import type { EditRequest, FrameRate, ProjectState } from '../bindings';
+import type { EditRequest, FrameRate, ProjectState, ExportPreset, JobStatus } from '../bindings';
 import { unwrapResult } from './adapter';
 
 export { CommandError } from './adapter';
@@ -49,4 +49,14 @@ export const nativeApi = {
     if (picked === null) return [];
     return typeof picked === 'string' ? [picked] : picked;
   },
+  importMedia: async (paths: string[]): Promise<number> =>
+    unwrapResult(await commands.importMedia(paths)),
+  renderPreview: async (expectedRevision: string): Promise<number> =>
+    unwrapResult(await commands.renderPreview(expectedRevision)),
+  exportPreset: async (preset: ExportPreset, outPath: string, overwrite: boolean): Promise<number> =>
+    unwrapResult(await commands.exportPreset(preset, outPath, overwrite)),
+  cancelJob: async (id: number): Promise<null> =>
+    unwrapResult(await commands.cancelJob(id)),
+  jobStatus: async (id: number): Promise<JobStatus> =>
+    unwrapResult(await commands.jobStatus(id)),
 };
