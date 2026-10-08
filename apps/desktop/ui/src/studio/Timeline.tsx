@@ -6,6 +6,7 @@ import type { TimelineClip } from '../bindings';
 import { formatId, nextId, parseId, TRACK_V1 } from '../api/ids';
 import { deriveGridFlicks, formatSeqTime, snapToFlicks } from '../api/time';
 import { useProject } from '../project/store';
+import { protectionToggle } from './protectionModel';
 
 interface Box {
   left: number;
@@ -62,13 +63,14 @@ function orderedBoxes(clips: TimelineClip[], refs: Map<string, HTMLDivElement>, 
 }
 
 export function Timeline() {
-  const { state, busy, edit, undo, redo } = useProject();
+  const { mode, state, busy, edit, undo, redo } = useProject();
   const clips = state?.timeline.clips ?? [];
   const revision = state?.revision.revision ?? '0';
   const [selected, setSelected] = useState<string | null>(null);
   const [playhead, setPlayhead] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
   const [markerLeft, setMarkerLeft] = useState<number | null>(null);
+  const toggleInFlight = useRef(false);
   const clipRefs = useRef(new Map<string, HTMLDivElement>());
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -85,6 +87,22 @@ export function Timeline() {
   }, [clips, selected]);
 
   const selectedClip = clips.find((c) => c.clip_id === selected) ?? null;
+
+  const toggle = protectionToggle({ clips, selectedId: selected, mode, busy });
+
+  // Explicit manual toggle through the one revision-checked, undoable edit
+  // path. The lock is never flipped locally: the host state is re-read by edit().
+  const onToggleProtection = async () => {
+    if (toggle.kind !== 'ready' || toggleInFlight.current) return;
+    toggleInFlight.current = true;
+    setMessage(null);
+    try {
+      const ok = await edit(toggle.request);
+      if (!ok) setMessage('Protection change was not applied; the timeline shows the current state.');
+    } finally {
+      toggleInFlight.current = false;
+    }
+  };
 
   const mintClipId = (): string => formatId('clp', nextId('clp', clips.map((c) => c.clip_id)));
 
@@ -186,6 +204,21 @@ export function Timeline() {
         <span>Timeline — click to set playhead, click clip to select</span>
         <span className="StatusMono">playhead {formatSeqTime(playhead, 705600000, gridNumber)}</span>
         <span className="StatusMono">end {formatSeqTime(end, 705600000, gridNumber)}</span>
+        <button
+          type="button"
+          className="Button"
+          disabled={toggle.kind === 'disabled'}
+          aria-disabled={toggle.kind === 'disabled'}
+          aria-describedby="protect-help"
+          title={toggle.kind === 'ready' ? toggle.description : toggle.reason}
+          onClick={() => void onToggleProtection()}
+        >
+          {toggle.kind === 'ready' && toggle.request.type === 'set_protected' && toggle.request.protected ? '🔒 ' : '🔓 '}
+          {toggle.label}
+        </button>
+        <span id="protect-help" className="visually-hidden">
+          {toggle.kind === 'ready' ? toggle.description : toggle.reason}
+        </span>
         <span className="StatusMono">sel: {selected === null ? '—' : parseId(selected)?.value.toString(16) ?? selected}</span>
       </div>
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
@@ -208,8 +241,13 @@ export function Timeline() {
               setSelected(c.clip_id);
               setPlayheadFromClientX(e.clientX);
             }}
-            title={`clip ${c.clip_id} · media ${c.media_id} · ${formatSeqTime(c.duration, 705600000, gridNumber)}`}
+            title={`clip ${c.clip_id} · media ${c.media_id} · ${formatSeqTime(c.duration, 705600000, gridNumber)}${c.protected ? ' · protected' : ''}`}
           >
+            {c.protected && (
+              <span className="TimelineClip-lock" role="img" aria-label="Protected clip">
+                🔒
+              </span>
+            )}
             Clip {parseId(c.clip_id)?.value.toString(16) ?? c.clip_id}
           </div>
         ))}
