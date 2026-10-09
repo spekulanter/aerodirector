@@ -109,10 +109,10 @@ end.
 Two phases plus a verdict file, because the manifest must not be able to look successful by accident.
 The run first writes `<name>.pending.json`, then re-parses that file and compares `overall`,
 `checks_total`, `checks_failed` and the clip count against its own counters
-(`manifest-pending-verified`), and only then writes the final `fixtures-manifest.json` (or
-`pilot-manifest.json`) with `manifest-final-written`. If the pending copy does not verify, the final
-name is never created, `manifest-final-withheld` FAILs, and the run ends `FIXTURES_OVERALL=1`: a
-manifest that reads `PASS` therefore always survived an independent re-parse. A last
+(`manifest-pending-verified`), and only then promotes the exact verified bytes to the final `fixtures-manifest.json` (or
+`pilot-manifest.json`). If the pending copy does not verify, the final
+name is never created, `manifest-final-withheld` FAILs, and the run ends `FIXTURES_OVERALL=1`. The bytes of a
+manifest that reads `PASS` have therefore always survived an independent re-parse. A last
 `final-verdict.json` (or `pilot-final-verdict.json`) records `overall`, the exact log sentinel it
 agrees with, every counter and the clip list, written after both manifest phases so it is the complete
 tally; the manifest's own `checks_total` is one lower than the log line because the manifest is written
@@ -140,14 +140,13 @@ The integer identity is
 duration_ts * time_base_numerator * rate_numerator == frames * rate_denominator * time_base_denominator
 ```
 
-with every multiplication overflow-checked (`[Math]::DivRem` plus explicit bounds, never `/`, which is
+with every multiplication overflow-checked (`[bigint]` widening, never `/`, which is
 floating point in PowerShell). For the delivered shapes it reads
 `256256 * 1 * 48 == 1001 * 1 * 12288` at `48/1` with time base `1/12288` (256 ticks per frame) and
 `1201200 * 1 * 30000 == 1200 * 1001 * 30000` at `30000/1001` (1001 ticks per frame). An earlier version
 of this check rebuilt the tick count from the already-rounded microseconds and demanded a zero
-remainder, which no non-unit timescale can satisfy: it rejected correct `48/1` clips and every 8-frame
-pilot, and only passed frame counts whose exact duration is a whole number of microseconds - which is
-why a `-PilotFrames 30` run (0.625 s at 48/1) looked green while an 8-frame run does not. The
+remainder, a condition satisfied only when the exact duration is a whole number of microseconds: it rejected correct `48/1` clips and every 8-frame
+pilot, which is why a `-PilotFrames 30` run (0.625 s at 48/1) looked green while an 8-frame run does not. The
 microsecond-based predicate is gone; `duration_ts` is authoritative and the tolerant microsecond check
 is kept separate and labelled tolerant on purpose.
 
@@ -170,8 +169,8 @@ Arithmetic, global: `705_600_000 * den` divisible by `num` for both rates (`aero
 `checks_passed`, `checks_failed`, `checks_skipped`, `observed_pass`, `arithmetic_pass` and every
 check with its id, status, kind and detail), the mode, per-clip facts including the full FFmpeg argv
 and the inspected tag pairs, and explicit tool provenance: resolved `ffmpeg` and `ffprobe` paths, both
-version lines, the PowerShell version, `-RepoSha` and which root-guard method ran. Every path in it is
-this script's own output root; no owner path, size, hash or mtime appears.
+version lines, the PowerShell version, `-RepoSha` and which root-guard method ran. Paths in it are either
+this script's own output root or the tool paths recorded for provenance; no owner media path, size, hash or mtime appears.
 
 ## Which pending row uses which group
 
