@@ -24,7 +24,7 @@ $ErrorActionPreference = 'Continue'
 # --- Provenance verification ---
 
 if (-not (Test-Path $ExePath)) { Write-Error "Exe not found: $ExePath"; exit 2 }
-$exeHash = (Get-FileHash $ExePath SHA256).Hash.ToLower()
+$exeHash = (Get-FileHash $ExePath -Algorithm SHA256).Hash.ToLower()
 $expectedHash = 'e0f2654869395562a41b5500060d2205c6ab2910239c2883930b263be0a9c8f9'
 if ($exeHash -ne $expectedHash) {
     Write-Error "SHA256 mismatch:`n  Expected: $expectedHash`n  Actual: $exeHash"
