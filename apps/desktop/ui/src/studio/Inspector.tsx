@@ -3,9 +3,10 @@ import { Button } from '../components/Button';
 interface InspectorProps {
   onExport: () => void;
   onQuickAdjust: () => void;
+  onOneTap: () => void;
 }
 
-export function Inspector({ onExport, onQuickAdjust }: InspectorProps) {
+export function Inspector({ onExport, onQuickAdjust, onOneTap }: InspectorProps) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <h3>Inspector</h3>
@@ -13,6 +14,7 @@ export function Inspector({ onExport, onQuickAdjust }: InspectorProps) {
       <div style={{ flex: 1 }} />
       <Button primary onClick={onExport} style={{ marginTop: 'var(--space-4)', width: '100%' }}>Export</Button>
       <Button onClick={onQuickAdjust} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Quick Adjust</Button>
+      <Button onClick={onOneTap} style={{ marginTop: 'var(--space-2)', width: '100%' }}>One Tap</Button>
     </div>
   );
 }

@@ -55,6 +55,7 @@ export function Studio({ setScreen }: StudioProps) {
           <Inspector
             onExport={() => setShowExport(true)}
             onQuickAdjust={() => setScreen('QuickAdjust')}
+            onOneTap={() => setScreen('OneTap')}
           />
         </div>
       </div>
