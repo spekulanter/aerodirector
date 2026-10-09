@@ -26,7 +26,6 @@ const completion: Completion = { path: null, revision: 'r2', wall_time_ms: 5, im
   // Scenario: Job running in session, then disappears without session change.
   let lastRunning = false;
   let staleNote = false;
-  let sessionId = 1;
 
   // Job starts running
   const disposition1 = 'running' as const;
@@ -44,23 +43,17 @@ const completion: Completion = { path: null, revision: 'r2', wall_time_ms: 5, im
   // must track the new job independently, not carry over old state.
   let lastRunning2 = false;
   let staleNote2 = false;
-  let sessionId2 = 1;
 
   // Session A: job running
   lastRunning2 = true;
 
-  // Switch to session B (sessionId changes)
-  sessionId2 = 2;
-  // Reset happens (this is what the fix adds)
+  // Session B has its OWN job running (reset happens on session switch per production code)
   lastRunning2 = false;
   staleNote2 = false;
-
-  // Session B has its OWN job running
   lastRunning2 = true;
   assert(lastRunning2 === true, 'control: session B tracks its own job');
 
   // Session B job finishes (disposition is 'applied', not 'running')
-  const dispositionB = 'applied' as const;
   // lastRunning tracks whether disposition is 'running'
   lastRunning2 = false; // Completion sets lastRunning to false
   assert(lastRunning2 === false, 'control: session B tracks completion');
@@ -69,20 +62,16 @@ const completion: Completion = { path: null, revision: 'r2', wall_time_ms: 5, im
   // Critical test: Session A running → Session B no job = NO stale note
   let lastRunning3 = false;
   let staleNote3 = false;
-  let sessionId3 = 1;
 
   // Session A: job running
   lastRunning3 = true;
 
-  // Switch to session B (sessionId changes)
-  sessionId3 = 2;
-  // THE FIX: Reset tracking on sessionId change
+  // Session B has NO job (reset happens on session switch per production code)
   lastRunning3 = false;
   staleNote3 = false;
   assert(lastRunning3 === false, 'session switch resets lastRunning');
   assert(staleNote3 === false, 'session switch resets staleNote');
 
-  // Session B has NO job (job from A not selected in B)
   const dispositionB2 = null;
   if (dispositionB2 === null && lastRunning3) {
     staleNote3 = true;
@@ -90,7 +79,7 @@ const completion: Completion = { path: null, revision: 'r2', wall_time_ms: 5, im
   assert(staleNote3 === false, 'no stale note when session B has no job after switch');
 
   // Prove the fix is necessary: WITHOUT reset, stale note appears
-  let lastRunning4 = true; // Bug state: reset did NOT happen
+  const lastRunning4 = true; // Bug state: reset did NOT happen
   let staleNote4 = false;
   const dispositionB3 = null;
   if (dispositionB3 === null && lastRunning4) {
