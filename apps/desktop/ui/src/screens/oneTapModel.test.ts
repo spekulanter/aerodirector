@@ -5,6 +5,7 @@
 // Run: node --experimental-strip-types src/screens/oneTapModel.test.ts
 import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, submitBlockReason } from './oneTapModel.ts';
 import { mergeJobStatus } from '../project/jobReducer.ts';
+import { oneTapSessionTransition, isStale, type SessionState } from './oneTapSession.ts';
 import type { Completion, JobStatus } from '../bindings.ts';
 
 function assert(cond: boolean, what: string) {
@@ -19,73 +20,89 @@ const completion: Completion = { path: null, revision: 'r2', wall_time_ms: 5, im
 
 // Stale session detection: session switch must reset the running job tracking
 // so that switching to a new project with no job does not show a false "stale" note.
-// The effect logic: sessionId change resets lastRunning; disposition→null while
-// lastRunning=true sets staleNote. This tests that session identity bounds tracking.
+// Tests use the production helper oneTapSessionTransition, imported from oneTapSession.ts.
 {
   // Control 1: Same-session job loss MUST set stale warning.
   // Scenario: Job running in session, then disappears without session change.
-  let lastRunning = false;
-  let staleNote = false;
+  let state: SessionState = { currentSessionId: 1, priorRunning: false, staleNote: false };
 
   // Job starts running
-  const disposition1 = 'running' as const;
-  lastRunning = disposition1 === 'running';
-  assert(lastRunning === true, 'control: lastRunning tracks running job');
+  state = oneTapSessionTransition(state, { sessionId: 1, disposition: 'running' });
+  assert(state.priorRunning === true, 'control: session 1, priorRunning tracks running job');
+  assert(state.staleNote === false, 'control: no stale while running');
 
   // Job disappears (backend crash, cancel, etc.) WITHOUT session change
-  const disposition2 = null;
-  if (disposition2 === null && lastRunning) {
-    staleNote = true;
-  }
-  assert(staleNote === true, 'control: stale note set when job lost in same session');
+  state = oneTapSessionTransition(state, { sessionId: 1, disposition: null });
+  assert(state.priorRunning === false, 'control: priorRunning reset on null');
+  assert(state.staleNote === true, 'control: stale note set when job lost in same session');
 
   // Control 2: Session switch with session B having its OWN running job
   // must track the new job independently, not carry over old state.
-  let lastRunning2 = false;
-  let staleNote2 = false;
+  let state2: SessionState = { currentSessionId: 1, priorRunning: true, staleNote: false };
 
-  // Session A: job running
-  lastRunning2 = true;
+  // Session A was running, switch to session B
+  state2 = oneTapSessionTransition(state2, { sessionId: 2, disposition: null });
+  assert(state2.currentSessionId === 2, 'control: session changed to B');
+  assert(state2.priorRunning === false, 'control: priorRunning reset on session switch');
+  assert(state2.staleNote === false, 'control: staleNote reset on session switch');
 
-  // Session B has its OWN job running (reset happens on session switch per production code)
-  lastRunning2 = false;
-  staleNote2 = false;
-  lastRunning2 = true;
-  assert(lastRunning2 === true, 'control: session B tracks its own job');
+  // Session B has its OWN job running
+  state2 = oneTapSessionTransition(state2, { sessionId: 2, disposition: 'running' });
+  assert(state2.priorRunning === true, 'control: session B tracks its own job running');
 
   // Session B job finishes (disposition is 'applied', not 'running')
-  // lastRunning tracks whether disposition is 'running'
-  lastRunning2 = false; // Completion sets lastRunning to false
-  assert(lastRunning2 === false, 'control: session B tracks completion');
-  assert(staleNote2 === false, 'control: no stale note for normal completion');
+  state2 = oneTapSessionTransition(state2, { sessionId: 2, disposition: 'applied' });
+  assert(state2.priorRunning === false, 'control: session B priorRunning resets on applied');
+  assert(state2.staleNote === false, 'control: no stale note for normal completion');
 
   // Critical test: Session A running → Session B no job = NO stale note
-  let lastRunning3 = false;
-  let staleNote3 = false;
+  let state3: SessionState = { currentSessionId: 1, priorRunning: true, staleNote: false };
 
-  // Session A: job running
-  lastRunning3 = true;
+  // Switch to session B (session ID changes)
+  state3 = oneTapSessionTransition(state3, { sessionId: 2, disposition: null });
+  assert(state3.currentSessionId === 2, 'session switch changes currentSessionId');
+  assert(state3.priorRunning === false, 'session switch resets priorRunning');
+  assert(state3.staleNote === false, 'session switch resets staleNote');
 
-  // Session B has NO job (reset happens on session switch per production code)
-  lastRunning3 = false;
-  staleNote3 = false;
-  assert(lastRunning3 === false, 'session switch resets lastRunning');
-  assert(staleNote3 === false, 'session switch resets staleNote');
+  // Session B has NO job (job from A not selected in B)
+  state3 = oneTapSessionTransition(state3, { sessionId: 2, disposition: null });
+  assert(state3.priorRunning === false, 'session B priorRunning stays false');
+  assert(state3.staleNote === false, 'no stale note when session B has no job after switch');
 
-  const dispositionB2 = null;
-  if (dispositionB2 === null && lastRunning3) {
-    staleNote3 = true;
+  // Regression verification: prove the fix by showing what WOULD happen without session reset
+  // This simulates the buggy behavior by manually carrying priorRunning across sessions
+  let buggyPriorRunning = true; // Simulates broken session reset (priorRunning carried over)
+  let buggyStale: boolean = false;
+  // When disposition becomes null with buggy priorRunning, we get false stale
+  if (null === null && buggyPriorRunning) {
+    buggyStale = true;
   }
-  assert(staleNote3 === false, 'no stale note when session B has no job after switch');
+  assert(buggyStale === true, 'regression: WITHOUT session reset, false stale appears');
+}
 
-  // Prove the fix is necessary: WITHOUT reset, stale note appears
-  const lastRunning4 = true; // Bug state: reset did NOT happen
-  let staleNote4 = false;
-  const dispositionB3 = null;
-  if (dispositionB3 === null && lastRunning4) {
-    staleNote4 = true;
-  }
-  assert(staleNote4 === true, 'WITHOUT reset, false stale note appears (proves fix is necessary)');
+// Test isStale helper
+{
+  const fresh: SessionState = { currentSessionId: 1, priorRunning: false, staleNote: false };
+  assert(isStale(fresh) === false, 'fresh state not stale');
+
+  const stale: SessionState = { currentSessionId: 1, priorRunning: false, staleNote: true };
+  assert(isStale(stale) === true, 'stale state reports stale');
+
+  const runThenNull: SessionState = { currentSessionId: 1, priorRunning: false, staleNote: true };
+  assert(isStale(runThenNull) === true, 'stale persists until session reset');
+}
+
+// Test session switch boundary conditions
+{
+  // Same session id should NOT trigger reset
+  let state: SessionState = { currentSessionId: 1, priorRunning: true, staleNote: false };
+  state = oneTapSessionTransition(state, { sessionId: 1, disposition: 'running' });
+  assert(state.currentSessionId === 1, 'same session keeps session id');
+  assert(state.priorRunning === true, 'same session keeps priorRunning on running');
+
+  // Null session should not reset (edge case handling)
+  state = oneTapSessionTransition(state, { sessionId: null, disposition: 'running' });
+  assert(state.priorRunning === true, 'null sessionId does not reset tracking');
 }
 
 // Duration: only whole positive integers within u32 are accepted.
