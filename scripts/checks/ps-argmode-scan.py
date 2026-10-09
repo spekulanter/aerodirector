@@ -346,4 +346,13 @@ def main(argv):
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv[1:]))
+    # ANY unexpected exception is exit 2, never 1. Exit 1 means "findings"; if a
+    # crash also exited 1, a scanner that died part-way would be indistinguishable
+    # from one that reported the bugs it happened to reach first.
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except SystemExit:
+        raise
+    except BaseException as exc:  # noqa: BLE001 - the whole point is to catch everything
+        sys.stderr.write('ps-argmode-scan: internal error: %r\n' % (exc,))
+        sys.exit(2)

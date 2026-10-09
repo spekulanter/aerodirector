@@ -52,13 +52,16 @@ files the run refuses to start rather than mixing two runs' evidence, which woul
 attributable.
 
 `-ExpectScriptSha256` and `-ExpectRepoHead` make a run **attributable to a commit**. The harness
-hashes its own bytes at launch and refuses to start when they disagree with the expected committed
-blob. Without that pin a result cannot be cited as acceptance: run 3 logged `repo_head=ec1c062` but
-executed bytes that were not committed until after its launch, so its `64 PASS / 34 FAIL / 4 SKIP /
-1 BLOCK` ledger is attributable to **no commit at all**. Note that `git.exe` on Windows cannot
-resolve a WSL-created worktree (its `.git` is a file holding a `/mnt/c` path), so the harness records
-`worktree_clean: unverifiable-from-windows-git`; the lease holder must confirm
-`git status --porcelain` is empty from WSL at the same head before launching.
+The harness hashes its own bytes at launch and refuses to start when they disagree with the expected
+committed blob. Without that pin a result cannot be cited as acceptance: run 3 logged
+`repo_head=ec1c062` but executed bytes that were not committed until after its launch, so its
+`64 PASS / 34 FAIL / 4 SKIP / 1 BLOCK` ledger is attributable to **no commit at all**. That remains
+true and no attribution is drawn from it here.
+
+`git.exe` on Windows cannot resolve a WSL-created worktree (its `.git` is a file holding a `/mnt/c`
+path), so the clean-tree proof cannot be produced in-process. It is **supplied** as the mandatory
+`-CleanTreeAttestation` described below, and a dirty tree is **refused**. The harness no longer
+records `unverifiable-from-windows-git` and no longer leaves that check to operator discipline.
 
 ### Port ownership (a previously false claim, now actually true)
 
@@ -110,7 +113,12 @@ unattributable bytes that could overwrite `target-windows` and `dist`.
   used to accept any head starting with `f`, which is no attribution at all. PowerShell's `-eq` and
   `-match` are case-insensitive by default, so these comparisons use `-cne` / `-cmatch`.
 - `-CleanTreeAttestation`: path to a JSON file produced from WSL at the same head:
-  `{"head":"<40 hex>","porcelain_empty":true,"harness_blob_sha256":"<40 hex>"}`. `git.exe` on Windows
+  `{"head":"<40 hex>","porcelain_empty":true,"harness_blob_sha256":"<40 hex git blob id>","generated_at":"<iso8601>","porcelain_digest":"<sha256 of the porcelain output>"}`.
+  `generated_at` and `porcelain_digest` are **required**: without them an attestation produced while
+  the tree was clean still passes after a later edit at the same head. `harness_blob_sha256` is a
+  misnomer inherited from the earlier design - the value is a **SHA-1 git blob id**, and the harness
+  recomputes the blob id of the bytes it is actually executing and requires an exact match, so an
+  attestation generated from an older manifest no longer passes. `git.exe` on Windows
   cannot resolve a WSL-created worktree (its `.git` is a file holding a `/mnt/c` path), so the
   clean-tree proof cannot be produced in-process; it must be supplied. A dirty tree is **refused**.
 - `-ExpectExeSha256`: optional, ties a supplied `-ExePath` to the head instead of only recording it.
@@ -426,3 +434,47 @@ this head.** Everything above is static - parsed, hashed, diffed, and exercised 
 regressions. This branch carries **no B acceptance claim of any kind**, and `available_source_seconds`
 stays instrumented-but-unexplained: the first instrumented native run is what answers it, and no
 product behaviour is assumed or gated in the meantime.
+
+## Response to the re-review of `62ab8a0` (NB1-NB5)
+
+An independent re-review of `62ab8a0` returned **REQUEST CHANGES**. Its central finding was correct
+and severe: that head **deleted `Cleanup` and `Get-Project-Facts` while nine call sites remained**, so
+every native run would have aborted in G5 and left the launched app running, holding the exclusive
+lease. The parse gate and all 51 app-free self-tests passed anyway, because PowerShell resolves
+command names at *runtime* and `-SelfTest` exited before `Main-Flow`. That is a concrete
+demonstration that parse gates are not runtime evidence, and the author's earlier "51/51" report must
+not be read as such.
+
+| # | Re-review blocker | Resolution |
+|---|---|---|
+| **NB1** | `Cleanup` and `Get-Project-Facts` called but never defined; no app cleanup at all; the doc described `Cleanup` behaviour that did not exist | Both restored. `Cleanup` is re-implemented to stop **only** the launched app and its re-scanned descendant tree, and only when an app was launched. A new **AST command-resolution gate** (`scripts/checks/command-resolution.ps1`) resolves every `CommandAst` name to a script-defined function or a command `Get-Command` can find, refuses to vouch for an implausibly small AST, and asserts the specific helpers whose loss motivated it. `-SelfTest` gained rows that call `Cleanup` with no app (asserting it throws nothing and stops nothing) and drive `Get-Project-Facts` against synthetic JSON in the real saved-project shape, so a removed helper fails loudly |
+| **NB2** | Raw banner text still reached `run.log` and `cases[].detail` at four sites; the scrubber missed forward-slash, URL, encoded and spaced paths | `Banner-Describe` is now **categorical**: it emits `scope`, node `count` and a `class` (`none`, `model:no-project`, `model:zero-media`, `unrecognized`) and never the raw text; only an `unrecognized` banner adds a scrubbed 80-char preview. `Scrub-Private` was widened to forward-slash drive paths, paths **containing spaces**, `file://`/`asset://`/`http(s)`/`tauri://` URLs, UNC and `/mnt` forms, percent-encoded separators and 32+ hex digests. The C9 `Say` no longer writes raw banner JSON |
+| **NB3** | The success-path revision read used an invented `[data-testid="TopBar-status"]` | `data-testid` **does not exist anywhere** in `apps/desktop/ui/src`; the real element is `<div className="TopBar-status">`. Fixed to `.TopBar-status`, matching every other revision read. Where the success path still cannot read a valid revision the harness now reports `rev_unreadable` and **BLOCKs**, instead of mislabelling a possibly successful run as `stalled`/`timeout` |
+| **NB4** | A supplied `-ExePath` was pinned only optionally yet the run was marked attributable; the attested blob id was format-checked but never compared with the executed bytes; no timestamp or porcelain digest | `-ExpectExeSha256` is now **mandatory whenever `-ExePath` is supplied**, and `attributable` is cleared before that refusal. The harness computes the **git blob id of the bytes it is actually executing** (`sha1("blob <len>\0" + bytes)`, in-process because `git.exe` cannot resolve a WSL worktree) and requires it to equal the attested id, so an attestation from an older manifest no longer passes. `generated_at` and `porcelain_digest` are required and recorded |
+| **NB5** | A scanner crash exited 1, indistinguishable from "findings"; the gate accepted any non-zero exit | The scanner now wraps `main` and returns **2** for any unexpected exception. The gate additionally fails on a `Traceback` in the scan output, and `scanner-selftest.py` already asserts the exact reported line set and exact exit codes 1/0/2 |
+
+Non-blocking items also fixed: **N1** the G4 row compared flicks against a frame count, so it FAILed
+exactly when the product was correct - it now converts to one unit and refuses to compare an invalid
+read; **N2** the owned-tree walk filters on `CreationDate >= app launch time`, so a recycled PID's
+children cannot be adopted, and a process whose creation time cannot be read is never stopped;
+**N3** the misleading "no cmd.exe invocation remains" self-test row was renamed to say what is true
+(the shell *string* form is gone; a `.cmd` shim is still invoked through `cmd.exe` with an allowlisted
+argv array); **N4** `-SourcePath` entries are validated **before** the run root is created, so a
+refused source leaves no directory behind; **N5** the gates use `mktemp -d`, so concurrent runs cannot
+overwrite each other's evidence; **N6** `groups_covered` was renamed `groups_with_any_pass`, because
+G2/G3 earn PASS rows before One Tap runs and a fully BLOCKed G3 still listed as covered; **N7** the
+stale paragraph above was corrected.
+
+### Known open defect in the scanner (disclosed, not gated away)
+
+`ps-argmode-scan.py` has a **false positive** on this shape:
+
+```powershell
+$x = 'a' + [Guid]::NewGuid().ToString('N') + 'b'
+```
+
+It reports the *second* `+` as argument mode even though an assignment RHS is expression mode. The
+affected call sites were rewritten into two statements to avoid the shape, and the limitation is
+recorded here and in a comment at the workaround. It was **not** fixed and **not** suppressed in the
+gate: a false positive is safe-side for this gate, but the mode machine is not fully correct and this
+remains an open item.
