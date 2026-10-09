@@ -440,7 +440,7 @@ catching `Select-Clip $n - 1`.
 
 ### App-free regressions
 
-`powershell -File scripts\native-ui-b-acceptance.ps1 -SelfTest` runs **96** check sites executing **100** assertions covering B1-B5
+`powershell -File scripts\native-ui-b-acceptance.ps1 -SelfTest` runs **101** check sites executing **101** assertions covering B1-B5
 and the privacy and atomicity fixes, and exits non-zero on any failure. It launches no app, builds
 nothing, opens no GUI and never binds the product's CDP port; its only side effects are an ephemeral
 loopback listener (to prove port detection) and one temporary directory (to prove exclusive
