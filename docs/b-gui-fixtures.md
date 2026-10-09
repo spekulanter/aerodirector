@@ -30,8 +30,7 @@ carrying the `ReparsePoint` attribute (a junction or symbolic link pointing into
 refused outright), a root inside a git repository (ancestor `.git` walk plus
 `git rev-parse --is-inside-work-tree`, re-run after the directory is created), and a malformed
 `-RepoSha`. A mapped or substituted drive carries no reparse attribute on its own, so the git check is
-what catches it: when `git.exe` is not on PATH the script refuses to run instead of falling back to the
-text walk. `-RepoSha` is optional but validated as 40 lowercase hex when present. Generation and
+what catches it. A custom git can be provided via `-Git`; if it is not on PATH the script refuses to run. The git guard strictly accepts only exit code 128 with text "not a git repository" and refuses every other failure or text. `-RepoSha` is optional but validated as 40 lowercase hex when present. Generation and
 probing run `ffmpeg -n -nostdin` and `ffprobe` with argv arrays, stdout and stderr to separate retained
 files, `$ErrorActionPreference` lowered only around the native call and restored after it, and a
 non-zero native rc or unparsable probe JSON is recorded as a `FAIL` check, written into the manifest
@@ -50,14 +49,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-b-gui-fixtures.
   -OutRoot C:\dev\aerodirector-reviews\b-synthetic-fixtures\selftest-<stamp>\scratch
 ```
 
-Twenty-six checks, ending in `SELFTEST_OVERALL=0` or `=1` with the exit code to match, and measured
+Twenty-eight checks, ending in `SELFTEST_OVERALL=0` or `=1` with the exit code to match, and measured
 with zero bytes on stderr. They prove the guards fire instead of trusting them.
 
 Negatives: a dry run prints `FIXTURES_DRYRUN=0` and no `FIXTURES_OVERALL` at all, and creates nothing;
 an in-repository root, an existing root, a shallow root, a trailing-separator root and a `..`-collapsed
 root are each refused before anything is written; a root under a real system junction
 (`C:\ProgramData\Application Data`) is refused as an aliased ancestor; a malformed `-RepoSha` is
-rejected; the native program replaced by `ffprobe.exe` keeps a non-empty `gen-*.stderr.log`, records
+rejected; git failures (exit code non-128 or outputting 'false') are explicitly refused via mock `-Git`; the native program replaced by `ffprobe.exe` keeps a non-empty `gen-*.stderr.log`, records
 the failing `gen-` id and writes `overall = FAIL`; `ffprobe.exe` replaced by `ffmpeg.exe` reaches the
 probe failure path; a tag-section-less probe cannot pass; and a pre-existing sentinel file in a refused
 root is left byte-identical with no log, manifest or verdict written next to it. A baseline count of
@@ -115,8 +114,7 @@ name is never created, `manifest-final-withheld` FAILs, and the run ends `FIXTUR
 manifest that reads `PASS` have therefore always survived an independent re-parse. A last
 `final-verdict.json` (or `pilot-final-verdict.json`) records `overall`, the exact log sentinel it
 agrees with, every counter and the clip list, written after both manifest phases so it is the complete
-tally; the manifest's own `checks_total` is one lower than the log line because the manifest is written
-before its own write-verification is recorded. The root is marked ready only after the post-creation
+tally; both the pending and final manifest `checks_total` are two lower than the verdict and log line because `manifest-pending-verified` and `manifest-final-written` are appended after the manifest file is copied. The root is marked ready only after the post-creation
 repository re-check passes, so a root refused at that point cannot receive a manifest or a verdict at
 all.
 
@@ -196,9 +194,7 @@ project is 3840x2160; that mismatch is the accepted A0 harness condition.
 `SKIP` is a result, not a pass: pilot runs skip the seven `window-` checks and the two pool-sizing
 checks, and the summary prints observed, arithmetic and skipped counts separately. Read the tallies in
 this order: `final-verdict.json` is the complete one (72 checks in the measured pilot run), the log line
-matches it, and `fixtures-manifest.json` reports one fewer (71) because it is written before its own
-`manifest-final-written` record exists. The pending copy reports 70 for the same reason one step
-earlier. Nothing in the tree overwrites another artifact to make those numbers agree.
+matches it, and both the pending and final `fixtures-manifest.json` report 70 because the final manifest is an exact byte-for-byte copy, and both are serialized before the `manifest-pending-verified` and `manifest-final-written` checks are recorded in the verdict file. Nothing in the tree overwrites another artifact to make those numbers agree.
 
 ## Relationship to the existing generator
 

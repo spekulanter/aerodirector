@@ -242,13 +242,13 @@ function Test-RootAllowed {
     if (-not $gitCmd) {
         return [pscustomobject]@{ ok = $false; why = 'git is not on PATH, so a mapped or substituted drive cannot be resolved; refusing instead of trusting the text walk' }
     }
+    $oldLcAll = $env:LC_ALL
+    $env:LC_ALL = 'C'
     $r = Invoke-Quiet -Exe $gitCmd.Source -Argv @('-C', $anchor, 'rev-parse', '--is-inside-work-tree')
+    if ($null -ne $oldLcAll) { $env:LC_ALL = $oldLcAll } else { Remove-Item Env:\LC_ALL -ErrorAction SilentlyContinue }
     $out = $r.text.Trim()
     if ($r.rc -eq 128 -and $out -match 'not a git repository') {
         return [pscustomobject]@{ ok = $true; why = 'ancestor walk (no reparse point, no .git) + git rev-parse --is-inside-work-tree (not a repository)' }
-    }
-    if ($r.rc -eq 0 -and $out -eq 'false') {
-        return [pscustomobject]@{ ok = $true; why = 'ancestor walk (no reparse point, no .git) + git rev-parse --is-inside-work-tree (false)' }
     }
     return [pscustomobject]@{ ok = $false; why = ("git guard refused. rc=$($r.rc) text: " + $out) }
 }
@@ -268,7 +268,7 @@ function New-ManifestObject {
         checks_skipped  = $skipped
         observed_pass   = @($script:checks | Where-Object { $_.kind -eq 'observed' -and $_.status -eq 'PASS' }).Count
         arithmetic_pass = @($script:checks | Where-Object { $_.kind -eq 'arithmetic' -and $_.status -eq 'PASS' }).Count
-        readback_note   = 'this file is the exact pending copy whose bytes survived an independent re-parse and counter verification'
+        readback_note   = ('written as ' + $script:pendingName + '; it is copied byte-for-byte to ' + $script:manifestName + ' only if this exact content re-parses and its counters match. If ' + $script:manifestName + ' is absent, verification failed, and ' + $script:verdictName + ' is authoritative')
         checks          = @($script:checks)
         clips           = @($script:clips)
         tool_provenance = $script:provenance
@@ -360,10 +360,13 @@ if ($SelfTest) {
     $childSentinel = Join-Path $scratch 'child-exists'
     [void](New-Item -ItemType Directory -Path $childSentinel)
     Set-Content -LiteralPath (Join-Path $childSentinel 'sentinel.txt') -Value 'x'
+    $gitFalse = Join-Path $scratch 'git-false.cmd'
+    Set-Content -LiteralPath $gitFalse -Value '@echo false'
     $cases = @(
         [pscustomobject]@{ id = 'selftest-dryrun-no-success-marker'; label = 'dryrun'; argv = @('-DryRun', '-PilotFrames', [string]$SelfTestFrames); root = (Join-Path $scratch 'child-dryrun'); expect = @('FIXTURES_DRYRUN=0'); forbid = @('FIXTURES_OVERALL'); absent = $true; want = 'rc0' },
         [pscustomobject]@{ id = 'selftest-repo-root-refused'; label = 'inrepo'; argv = @('-PilotFrames', [string]$SelfTestFrames); root = (Join-Path (Split-Path -Parent $PSScriptRoot) 'selftest-inrepo-child'); expect = @('inside a git repository'); forbid = @('FIXTURES_OVERALL=0'); absent = $true; want = 'fail' },
         [pscustomobject]@{ id = 'selftest-git-failure-refused'; label = 'gitfail'; argv = @('-PilotFrames', [string]$SelfTestFrames, '-Git', 'ffprobe.exe'); root = (Join-Path $scratch 'child-gitfail'); expect = @('git guard refused'); forbid = @('FIXTURES_OVERALL=0'); absent = $true; want = 'fail' },
+        [pscustomobject]@{ id = 'selftest-git-false-refused'; label = 'gitfalse'; argv = @('-PilotFrames', [string]$SelfTestFrames, '-Git', $gitFalse); root = (Join-Path $scratch 'child-gitfalse'); expect = @('git guard refused'); forbid = @('FIXTURES_OVERALL=0'); absent = $true; want = 'fail' },
         [pscustomobject]@{ id = 'selftest-existing-root-refused'; label = 'existing'; argv = @('-PilotFrames', [string]$SelfTestFrames); root = $childSentinel; expect = @('refusing an existing root'); forbid = @('FIXTURES_OVERALL=0'); absent = $false; want = 'fail' },
         [pscustomobject]@{ id = 'selftest-shallow-and-trailing-root-refused'; label = 'shallow'; argv = @('-PilotFrames', [string]$SelfTestFrames); root = 'C:\x\'; expect = @('refusing a shallow root'); forbid = @('FIXTURES_OVERALL=0'); absent = $true; want = 'fail' },
         [pscustomobject]@{ id = 'selftest-dotdot-collapsed-before-depth-rule'; label = 'dotdot'; argv = @('-PilotFrames', [string]$SelfTestFrames); root = 'C:\a\..\b\'; expect = @('refusing a shallow root'); forbid = @('FIXTURES_OVERALL=0'); absent = $true; want = 'fail' },
@@ -514,6 +517,7 @@ $verF = Invoke-Quiet -Exe $ffCmd.Source -Argv @('-hide_banner', '-version')
 $verP = Invoke-Quiet -Exe $fpCmd.Source -Argv @('-hide_banner', '-version')
 if ($verF.rc -ne 0 -or $verP.rc -ne 0) { Stop-All ('tool version probe failed: ffmpeg rc=' + $verF.rc + ' ffprobe rc=' + $verP.rc) }
 $script:provenance = [ordered]@{
+    git_program     = (Get-Command $Git -ErrorAction SilentlyContinue).Source
     ffmpeg_program  = $ffCmd.Source
     ffprobe_program = $fpCmd.Source
     ffmpeg_version  = @($verF.text -split "\r?\n")[0]
