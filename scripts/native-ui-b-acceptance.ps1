@@ -22,9 +22,8 @@ param(
     # belong to the A0 history and 9360 to the predecessor session): re-verify
     # it free with Test-PortFree immediately before any launch.
     [int]$CdpPort = 9365,
-    # Cargo target dir override (defaults to <repo>\target-windows, unique to
-    # this worktree; never shared with another task).
-    [string]$TargetDir = '',
+    # NOTE: -TargetDir was removed with the in-run build route. Native acceptance
+    # requires a verified prebuilt -ExePath; see Resolve-ExecutionRoute.
     # Parent for the unique per-run directory (projects and fixtures live there).
     # REQUIRED, with no default on purpose: a baked-in default silently points a
     # new worker at some earlier task's evidence tree, which is how this
@@ -93,6 +92,10 @@ param(
     # forever inside ReceiveAsync, no fail-fast bound can fire, Cleanup never
     # runs and the exclusive GUI lease is held indefinitely.
     [int]$CdpTimeoutMs = 30000,
+    # Bound on the one external subprocess this harness still starts (ffmpeg, for
+    # its own disposable grid fixture). Must be positive: an unbounded wait is what
+    # let a hung tool hold the exclusive GUI lease forever.
+    [int]$FixtureTimeoutMs = 180000,
     # Run the app-free regression checks and exit. Launches nothing: no app, no
     # build, no GUI, no CDP port, no owner media access.
     [switch]$SelfTest,
@@ -162,6 +165,27 @@ function Test-SafePathLiteral([string]$value) {
 }
 function Test-Sha256Literal([string]$value) {
     return [bool]($value -and $value -match '^[0-9a-fA-F]{64}$')
+}
+function Resolve-ExecutionRoute([string]$exePath, [string]$exePin) {
+    # Native acceptance requires a VERIFIED PREBUILT executable. The in-run build
+    # route is refused outright rather than pretended to be safe: an unbounded
+    # cargo/pnpm invocation inside an exclusive GUI lease can hang forever, and on
+    # PowerShell 5.1 a .cmd shim in a spaced path (C:\Program Files\nodejs\pnpm.cmd)
+    # cannot be quoted reliably through Start-Process -ArgumentList, which joins
+    # elements without quoting. Failing closed here is the minimal safe choice, and
+    # it is decided BEFORE any side effect so nothing is created or overwritten.
+    $r = @{ ok = $false; route = ''; reason = '' }
+    if (-not $exePath) {
+        $r.reason = 'build-route-unsupported: no -ExePath supplied. Building in-run is not supported for native acceptance because it cannot be bounded safely here; supply a prebuilt aerodirector.exe and pin it with -ExpectExeSha256'
+        return $r
+    }
+    if (-not (Test-Sha256Literal $exePin)) {
+        $r.reason = 'exe-not-pinned: -ExePath was supplied without a valid 64-hex -ExpectExeSha256, so the launched binary cannot be attributed to this head'
+        return $r
+    }
+    $r.ok = $true
+    $r.route = 'prebuilt-pinned'
+    return $r
 }
 function Test-FullHeadLiteral([string]$value) {
     # -cmatch, not -match: PowerShell's -match is case-insensitive, so a plain
@@ -356,12 +380,44 @@ function Invoke-SelfTest {
     St-Check 'B2 Js-Str quotes and escapes a JS injection attempt' ($inj.StartsWith('"') -and $inj.EndsWith('"') -and $inj.Contains('\"')) $inj
     St-Check 'B2 Js-Str leaves a validated rate intact' ((Js-Str '48/1') -eq '"48/1"') (Js-Str '48/1')
     $src = Get-Content -LiteralPath $PSCommandPath -Raw
-    # Accurate wording: cmd.exe is still used for a .cmd SHIM, invoked with an
-    # argv array whose every element passed the allowlist. What is gone is the
-    # shell STRING form, where a metacharacter in a value was executed.
-    St-Check 'B2 no bare cmd.exe shell-string invocation remains' (-not ($src -match '(?m)^\s*cmd\.exe\s+/[dsc]')) ''
+    # cmd.exe is now gone from this harness entirely: the in-run build route was
+    # removed rather than bounded, so no .cmd shim needs it. Start-Process remains
+    # only for launching the product itself; external tools go through
+    # ProcessStartInfo with a bounded wait.
+    St-Check 'B2 cmd.exe is not invoked anywhere in this harness' (-not ($src -match '(?m)^\s*cmd\.exe')) ''
     St-Check 'B2 the cmd.exe shell-string helper Invoke-Cmd is gone' (-not ($src -match 'function\s+Invoke-Cmd\b')) ''
-    St-Check 'B2 external tools run through Start-Process argv' ($src -match 'Start-Process') ''
+    St-Check 'B2 the .cmd shim helper Resolve-Tool is gone' (-not ($src -match 'function\s+Resolve-Tool\b')) ''
+    St-Check 'B2 the unbounded external runner Invoke-Argv is gone' (-not ($src -match 'function\s+Invoke-Argv\b')) ''
+    St-Check 'B2 external subprocesses use a bounded ProcessStartInfo runner' ($src -match 'ProcessStartInfo' -and $src -match 'WaitForExit') ''
+    St-Check 'B2 no unbounded build remains (no cargo/pnpm invocation)' (-not ($src -match "(?m)^\s*\$code = Invoke-Argv")) ''
+
+    # --- N3: execution route fails closed, before any side effect
+    $r1 = Resolve-ExecutionRoute '' ''
+    St-Check 'N3 no -ExePath is refused (build route unsupported)' ((-not [bool]$r1.ok) -and ([string]$r1.reason -like 'build-route-unsupported*')) ([string]$r1.reason)
+    $r2 = Resolve-ExecutionRoute 'C:\build\aerodirector.exe' ''
+    St-Check 'N3 an unpinned -ExePath is refused' ((-not [bool]$r2.ok) -and ([string]$r2.reason -like 'exe-not-pinned*')) ([string]$r2.reason)
+    $r3 = Resolve-ExecutionRoute 'C:\build\aerodirector.exe' ('a' * 63)
+    St-Check 'N3 a 63-hex exe pin is refused' (-not [bool]$r3.ok) ([string]$r3.reason)
+    $r4 = Resolve-ExecutionRoute 'C:\build\aerodirector.exe' ('a' * 64)
+    St-Check 'N3 a pinned prebuilt exe is accepted' (([bool]$r4.ok) -and ([string]$r4.route -eq 'prebuilt-pinned')) ([string]$r4.route)
+
+    # --- N3: argv construction is safe for spaced paths and refuses metacharacters
+    St-Check 'N3 Format-Argv quotes an element containing spaces' ((Format-Argv @('C:\Program Files\ffmpeg\bin\ffmpeg.exe', '-y')) -eq '"C:\Program Files\ffmpeg\bin\ffmpeg.exe" -y') (Format-Argv @('C:\Program Files\x.exe', '-y'))
+    St-Check 'N3 Format-Argv leaves space-free elements unquoted' ((Format-Argv @('-frames:v', '48')) -eq '-frames:v 48') (Format-Argv @('-frames:v', '48'))
+    $argvThrew = 0
+    foreach ($bad in @('a&b', 'a|b', 'a>b', 'a<b', 'a^b', 'a%b', 'a"b', 'a!b')) {
+        try { [void](Format-Argv @($bad)) } catch { $argvThrew++ }
+    }
+    St-Check 'N3 Format-Argv refuses every shell metacharacter and quote' ($argvThrew -eq 8) ('refused=' + $argvThrew + '/8')
+    St-Check 'N3 Format-Argv accepts a lavfi filtergraph element' ((Format-Argv @('testsrc=size=1280x720:rate=30000/1001')) -eq 'testsrc=size=1280x720:rate=30000/1001') ''
+
+    # --- N3: the bounded runner refuses an unbounded timeout and a shim
+    $toThrew = $false
+    try { [void](Invoke-ArgvBounded 'C:\nonexistent.exe' @('-y') 'C:\x.log' '' 0) } catch { $toThrew = $true }
+    St-Check 'N3 Invoke-ArgvBounded refuses a non-positive timeout' $toThrew ''
+    $shimThrew = $false
+    try { [void](Invoke-ArgvBounded 'C:\tools\ffmpeg.cmd' @('-y') 'C:\x.log' '' 1000) } catch { $shimThrew = ([string]$_ -match 'shim') }
+    St-Check 'N3 Invoke-ArgvBounded refuses a .cmd/.bat shim' $shimThrew ''
 
     # --- B3: a failed read is never proof
     St-Check 'B3 a failed revision read (-1) is not valid' (-not (Test-RevValid -1)) ''
@@ -505,6 +561,10 @@ $script:fullHeadRe = '^[0-9a-f]{40}$'
 $script:safePathRe = '^[A-Za-z]:\\[A-Za-z0-9_.\\\-]+$'
 
 function Abort-Param([string]$why) {
+    # Never print an empty reason: an empty message here means a caller passed a
+    # $null or unset value, which is itself a defect and must not look like a
+    # normal refusal.
+    if (-not $why) { $why = '(no reason supplied - this is a harness defect, not a valid refusal)' }
     Write-Host ('RESULT: aborted - ' + $why)
     exit 2
 }
@@ -543,7 +603,6 @@ foreach ($b in @(@('-NoJobFailFastSec', $NoJobFailFastSec), @('-StallFailFastSec
 }
 if ($CdpTimeoutMs -eq 0) { Abort-Param '-CdpTimeoutMs must be positive: an unbounded CDP wait is what let a hung renderer hold the exclusive GUI lease forever' }
 Test-SafePathParam '-ExePath' $ExePath $false
-Test-SafePathParam '-TargetDir' $TargetDir $false
 Test-SafePathParam '-RunBase' $RunBase $false
 Test-SafePathParam '-RunRoot' $RunRoot $false
 if (-not $SelfTest) { Test-SafePathParam '-CleanTreeAttestation' $CleanTreeAttestation $true }
@@ -559,6 +618,14 @@ if ($ExpectRepoHead -and ($ExpectRepoHead -notmatch $script:fullHeadRe)) {
     Abort-Param '-ExpectRepoHead must be exactly 40 lowercase hex characters (a full commit sha); prefix matching is refused'
 }
 if ($repo -match ' ') { Abort-Param 'the repository path contains a space, which this harness does not support' }
+if ($FixtureTimeoutMs -le 0) { Abort-Param '-FixtureTimeoutMs must be positive: an unbounded external subprocess can hold the exclusive GUI lease forever' }
+
+# Execution route, decided here so an unsupported route fails closed BEFORE any
+# side effect: no run directory, no fixture, no media hashing, no launch.
+if (-not $SelfTest) {
+    $script:route = Resolve-ExecutionRoute $ExePath $ExpectExeSha256
+    if (-not [bool]$script:route.ok) { Abort-Param ([string]$script:route.reason) }
+}
 
 if ((-not $SelfTest) -and (-not $SourcePath -or @($SourcePath | ForEach-Object { $_ -split ';' } | Where-Object { $_ }).Count -eq 0)) {
     Abort-Param 'this harness proves real-footage acceptance only, so -SourcePath is required'
@@ -782,63 +849,86 @@ function Get-RepoHead {
     }
     return 'unknown'
 }
-function Resolve-Tool([string]$name) {
-    # Prefer a real executable. A .cmd shim cannot be launched with redirected
-    # streams (that forces UseShellExecute=false, which cannot run a batch file),
-    # so it is reported separately and handled by Invoke-Argv.
-    foreach ($ext in @('.exe', '.cmd', '.bat')) {
-        $c = Get-Command ($name + $ext) -ErrorAction SilentlyContinue
-        if ($c) { return [pscustomobject]@{ path = [string]$c.Source; isShim = ($ext -ne '.exe') } }
-    }
-    $c = Get-Command $name -ErrorAction SilentlyContinue
-    if ($c) {
-        $isShim = ($c.Source -match '\.(cmd|bat)$')
-        return [pscustomobject]@{ path = [string]$c.Source; isShim = $isShim }
-    }
-    return $null
-}
-function Invoke-Argv([string]$tool, [string[]]$argv, [string]$logFile, [string]$workDir) {
-    # Argument arrays only, never a shell string. The previous helper built
-    # 'tool args > log 2>&1' and ran it through cmd.exe, so any metacharacter in
-    # a parameter value (& | > < ^ %) was executed by the shell rather than
-    # passed as data. Every element is now asserted against a strict allowlist
-    # BEFORE anything is launched, and a real executable is started directly with
-    # its own redirected streams. A .cmd shim is the one case that still needs
-    # cmd.exe, and the allowlist is what makes that safe: a value that could
-    # carry a metacharacter is refused here instead of being handed to a shell.
+function Format-Argv([string[]]$argv) {
+    # PowerShell 5.1 has no ProcessStartInfo.ArgumentList, so the argument string
+    # is built here. Every element must already have passed the strict allowlist,
+    # which excludes every shell metacharacter AND the double quote, so the only
+    # escaping needed is quoting elements that contain spaces. This is what makes a
+    # spaced path safe without handing anything to a shell.
     $allow = '^[A-Za-z0-9_.:+@,\-\\/ =]+$'
-    $resolved = Resolve-Tool $tool
-    if (-not $resolved) { throw ('Invoke-Argv: tool not found on PATH: ' + $tool) }
-    $file = [string]$resolved.path
+    $parts = @()
     foreach ($a in @($argv)) {
+        if ($null -eq $a) { throw 'Format-Argv: null argument' }
         if ($a -notmatch $allow) {
-            throw ('Invoke-Argv: refused argument that is not in the safe allowlist (no shell metacharacter may reach a command line)')
+            throw 'Format-Argv: refused argument outside the safe allowlist (no shell metacharacter or quote may reach a command line)'
         }
+        if ($a -match '\s') { $parts += ('"' + $a + '"') } else { $parts += $a }
     }
-    if ($file -notmatch $allow) {
-        throw ('Invoke-Argv: refused tool path outside the safe allowlist: ' + $file)
-    }
-    $errFile = $logFile + '.err'
-    $psi = $null
-    if ([bool]$resolved.isShim) {
-        $final = @('/d', '/s', '/c', $file) + @($argv)
-        $file = 'cmd.exe'
-        $argv = $final
-    }
-    $p = Start-Process -FilePath $file -ArgumentList $argv -WorkingDirectory $workDir `
-        -NoNewWindow -Wait -PassThru -RedirectStandardOutput $logFile -RedirectStandardError $errFile
-    # Merge stderr into the same log the previous single-stream behaviour
-    # produced, so existing evidence readers keep working.
-    try {
-        if (Test-Path -LiteralPath $errFile) {
-            $errText = Get-Content -LiteralPath $errFile -Raw -ErrorAction SilentlyContinue
-            if ($errText) { Add-Content -LiteralPath $logFile -Value $errText -Encoding UTF8 }
-        }
-    } catch {}
-    Remove-Item -LiteralPath $errFile -Force -ErrorAction SilentlyContinue
-    return [int]$p.ExitCode
+    return ($parts -join ' ')
 }
-
+function Invoke-ArgvBounded([string]$exeFile, [string[]]$argv, [string]$logFile, [string]$workDir, [int]$timeoutMs) {
+    # Bounded subprocess runner for the ONE external tool this harness still starts
+    # (ffmpeg, for its own disposable grid fixture). Real ProcessStartInfo with
+    # UseShellExecute=false, so FileName and the argument string are passed to
+    # CreateProcess directly and nothing is interpreted by a shell.
+    #
+    # On timeout it kills ONLY this process and its own descendants, re-scanned by
+    # parentage and filtered to those created after this call started. It never
+    # matches on a port string and never touches a foreign process.
+    if ($timeoutMs -le 0) { throw 'Invoke-ArgvBounded: timeout must be positive, never unbounded' }
+    # Refuse a shim CATEGORICALLY, before touching the filesystem. Checked after
+    # the existence test it was unreachable for any path that did not exist, so the
+    # refusal depended on the filesystem instead of on the file type. A batch shim
+    # needs cmd.exe, and PS 5.1 cannot quote that reliably for a spaced path; there
+    # is no supported build route any more, so no shim is ever needed.
+    if ($exeFile -match '\.(cmd|bat)$') {
+        throw 'Invoke-ArgvBounded: a .cmd/.bat shim is not supported; supply a real executable'
+    }
+    if (-not (Test-Path -LiteralPath $exeFile -PathType Leaf)) { throw ('Invoke-ArgvBounded: executable not found: ' + $exeFile) }
+    $argLine = Format-Argv $argv
+    $started = Get-Date
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exeFile
+    $psi.Arguments = $argLine
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    if ($workDir) { $psi.WorkingDirectory = $workDir }
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
+    [void]$proc.Start()
+    # Read both streams as tasks: reading them synchronously can deadlock once a
+    # pipe buffer fills.
+    $outTask = $proc.StandardOutput.ReadToEndAsync()
+    $errTask = $proc.StandardError.ReadToEndAsync()
+    $exited = $proc.WaitForExit([int]$timeoutMs)
+    if (-not $exited) {
+        $killed = @()
+        try {
+            $rootPid = [int]$proc.Id
+            $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+            $killed = @(Select-OwnedLeftovers $procs $rootPid 0 $false $started)
+            foreach ($k in $killed) { Stop-Process -Id $k -Force -ErrorAction SilentlyContinue }
+            try { $proc.Kill() } catch {}
+        } catch {}
+        try { [void]$proc.WaitForExit(5000) } catch {}
+        try { $proc.Dispose() } catch {}
+        return [pscustomobject]@{ ok = $false; timedOut = $true; exitCode = -1; killedOwnedPids = $killed; elapsedMs = [int]((Get-Date) - $started).TotalMilliseconds; log = $logFile }
+    }
+    $outText = ''
+    $errText = ''
+    try { if ($outTask.Wait(5000)) { $outText = [string]$outTask.Result } } catch {}
+    try { if ($errTask.Wait(5000)) { $errText = [string]$errTask.Result } } catch {}
+    try {
+        $enc = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($logFile, ($outText + "`r`n--- stderr ---`r`n" + $errText), $enc)
+    } catch {}
+    $code = -1
+    try { $code = [int]$proc.ExitCode } catch {}
+    try { $proc.Dispose() } catch {}
+    return [pscustomobject]@{ ok = ($code -eq 0); timedOut = $false; exitCode = $code; killedOwnedPids = @(); elapsedMs = [int]((Get-Date) - $started).TotalMilliseconds; log = $logFile }
+}
 # --- Exact time helpers (integer only, never float) ------------------------
 
 function Gcd64([int64]$a, [int64]$b) {
@@ -1988,34 +2078,18 @@ function Main-Flow {
     Say ('run root: ' + $RunRoot)
 
     # --- provenance and launch
+    # Native acceptance requires a VERIFIED PREBUILT executable. The in-run build
+    # route is gone, not merely discouraged: an unbounded cargo/pnpm invocation
+    # inside an exclusive GUI lease can hang forever, and on PowerShell 5.1 a .cmd
+    # shim in a spaced path cannot be quoted reliably through Start-Process
+    # -ArgumentList (it joins elements without quoting). Resolve-ExecutionRoute was
+    # already consulted in the parameter-validation block, BEFORE any side effect,
+    # so reaching here means a pinned prebuilt exe was supplied.
     $exe = $ExePath
-    if ($exe) {
-        if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { Fatal ('supplied -ExePath not found: ' + $exe) }
-        if ((Split-Path -Leaf $exe) -notmatch '^aerodirector(\.exe)?$') { Fatal 'supplied -ExePath is not aerodirector.exe' }
-        $script:obs['exe'] = 'supplied'
-    } else {
-        if (-not $TargetDir) { $TargetDir = Join-Path $repo 'target-windows' }
-        $exe = Join-Path $TargetDir 'debug\aerodirector.exe'
-        $ui = Join-Path $repo 'apps\desktop\ui'
-        $env:Path = "$env:USERPROFILE\.cargo\bin;$env:APPDATA\npm;$env:Path"
-        if (-not (Test-Path (Join-Path $ui 'node_modules'))) {
-            Say 'pnpm install (frozen lockfile)'
-            $code = Invoke-Argv 'pnpm' @('install', '--frozen-lockfile') (Join-Path $RunRoot 'pnpm-install.log') $ui
-            if ($code -ne 0) { Fatal ('pnpm install failed: ' + $code) }
-        }
-        Say 'pnpm build (tsc typecheck + vite build)'
-        $code = Invoke-Argv 'pnpm' @('build') (Join-Path $RunRoot 'pnpm-build.log') $ui
-        if ($code -ne 0) { Fatal ('pnpm build failed: ' + $code) }
-        $script:obs['pnpm_build_exit'] = $code
-        Say 'cargo build -p aerodirector --features tauri/custom-protocol --locked'
-        $env:CARGO_TARGET_DIR = $TargetDir
-        $code = Invoke-Argv 'cargo' @('build', '-p', 'aerodirector', '--features', 'tauri/custom-protocol', '--locked') (Join-Path $RunRoot 'cargo-build.log') $repo
-        if ($code -ne 0) { Fatal ('cargo build failed: ' + $code) }
-        $script:obs['cargo_build_exit'] = $code
-        if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { Fatal ('built exe missing: ' + $exe) }
-        $script:obs['exe'] = 'built'
-        $script:obs['target_dir'] = $TargetDir
-    }
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { Fatal ('supplied -ExePath not found: ' + $exe) }
+    if ((Split-Path -Leaf $exe) -notmatch '^aerodirector(\.exe)?$') { Fatal 'supplied -ExePath is not aerodirector.exe' }
+    $script:obs['exe'] = 'supplied-prebuilt'
+    $script:obs['build_route'] = 'unsupported-refused'
     $script:obs['exe_path'] = $exe
     # Build/exe provenance is captured after the build but still before launch.
     Capture-BuildProvenance $exe
@@ -2025,14 +2099,28 @@ function Main-Flow {
 
     # The grid project fixture is the run's own disposable synthetic clip; owner
     # media is never used for it and never written anywhere.
-    if (-not (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue)) { Fatal 'ffmpeg.exe not on PATH (needed for the disposable grid fixture)' }
+    $ffCmd = Get-Command ffmpeg.exe -ErrorAction SilentlyContinue
+    if (-not $ffCmd) { Fatal 'ffmpeg.exe not on PATH (needed for the disposable grid fixture)' }
+    $ffExe = [string]$ffCmd.Source
+    if ($ffExe -match '\.(cmd|bat)$') {
+        # Refused, not worked around: a batch shim would need cmd.exe, and PS 5.1
+        # cannot quote that reliably for a spaced path.
+        Fatal ('ffmpeg resolved to a .cmd/.bat shim (' + $ffExe + '); a real ffmpeg.exe is required because a shim cannot be invoked safely on PowerShell 5.1')
+    }
     $fixture = Join-Path $runFixture ('grid-fixture.mp4')
     # Argument array, and the FULL rational rate: passing only the numerator made
     # -GridSourceRate 30000/1001 generate a 30000 fps clip.
     $ffArgs = @('-hide_banner', '-y', '-f', 'lavfi', '-i', ('testsrc=size=1280x720:rate=' + $GridSourceRate),
         '-frames:v', ([string]$GridFrames), '-c:v', 'mpeg4', $fixture)
-    $code = Invoke-Argv 'ffmpeg' $ffArgs (Join-Path $RunRoot 'gen-grid-fixture.log') $runFixture
-    if ($code -ne 0) { Fatal 'grid fixture generation failed' }
+    # Bounded. Previously this waited forever: a hung ffmpeg would hold the
+    # exclusive GUI lease indefinitely with no timeout and no cleanup. On expiry
+    # only this process and its own descendants are killed.
+    $ffRun = Invoke-ArgvBounded $ffExe $ffArgs (Join-Path $RunRoot 'gen-grid-fixture.log') $runFixture ([int]$FixtureTimeoutMs)
+    $script:obs['fixture_gen'] = @{ timedOut = [bool]$ffRun.timedOut; exitCode = [int]$ffRun.exitCode; elapsedMs = [int]$ffRun.elapsedMs; timeoutMs = [int]$FixtureTimeoutMs; killedOwnedPids = @($ffRun.killedOwnedPids) }
+    if ([bool]$ffRun.timedOut) {
+        Fatal ('grid fixture generation exceeded ' + $FixtureTimeoutMs + 'ms and was stopped (owned pids killed: ' + (@($ffRun.killedOwnedPids) -join ',') + ')')
+    }
+    if (-not [bool]$ffRun.ok) { Fatal ('grid fixture generation failed with exit code ' + [string]$ffRun.exitCode) }
     $gridFlicks = Grid-Flicks $GridRate
     $srcFlicks = Grid-Flicks $GridSourceRate
     if ($gridFlicks -lt 1 -or $srcFlicks -lt 1) { Fatal 'fixture rate or grid rate has no integer flick grid' }

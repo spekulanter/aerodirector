@@ -101,6 +101,37 @@ digests go to a `private/` subdirectory and are **write-once** (`FileMode.Create
 | `-MediaMetaWaitSec` | `120` | Bound on waiting for the media bin to report a non-zero frame count. |
 | `-TimelineReadAttempts` | `3` | Attempts to read a parsable timeline snapshot before the read becomes its own FAIL. |
 | `-CdpTimeoutMs` | `30000` | Bound on a single CDP send, receive and websocket connect. Must be positive: an unbounded wait is what let a hung renderer hold the lease forever. |
+| `-FixtureTimeoutMs` | `180000` | Bound on the one external subprocess this harness still starts (ffmpeg, for its own disposable grid fixture). Must be positive. |
+
+`-TargetDir` was **removed** together with the in-run build route (see below).
+
+### The build route is removed, not bounded: `-ExePath` is mandatory
+
+Native acceptance requires a **verified prebuilt** executable. `-ExePath` and `-ExpectExeSha256` are
+both mandatory, and `Resolve-ExecutionRoute` refuses the run in the parameter-validation block -
+**before any side effect**, so no run directory is created, no fixture is generated, no owner media is
+hashed and nothing is launched:
+
+- no `-ExePath` -> `build-route-unsupported`
+- `-ExePath` without a valid 64-hex pin -> `exe-not-pinned`
+- pinned prebuilt exe -> `prebuilt-pinned` (the only accepted route)
+
+Building in-run was **removed rather than made optional**. Calling it "optional" would have pretended
+the route was bounded when it was not: `cargo build` and `pnpm install/build` ran with no timeout at
+all inside an exclusive GUI lease, so a hung build held the lease indefinitely. And on PowerShell 5.1
+a `.cmd` shim in a spaced path (`C:\Program Files\nodejs\pnpm.cmd`) cannot be quoted reliably
+through `Start-Process -ArgumentList`, which joins elements **without** quoting - a function failure,
+not an injection, but a real one. Failing closed is the minimal safe choice.
+
+The one external subprocess that remains (ffmpeg, generating the run's own disposable grid fixture)
+now runs through `Invoke-ArgvBounded`: a real `System.Diagnostics.ProcessStartInfo` with
+`UseShellExecute = $false`, both streams read as tasks so a full pipe buffer cannot deadlock, and
+`WaitForExit(timeoutMs)`. On expiry it kills **only** that process and its own descendants - re-scanned
+by parentage and filtered to processes created after the call started - and never matches on a port
+string or touches a foreign process. A `.cmd`/`.bat` shim is refused **categorically, before the
+filesystem is consulted**, and `Format-Argv` quotes an element only when it contains spaces, after
+every element has passed an allowlist that excludes every shell metacharacter and the double quote.
+`cmd.exe` is no longer invoked anywhere in this harness.
 
 ### Mandatory attribution inputs
 
@@ -457,9 +488,10 @@ Non-blocking items also fixed: **N1** the G4 row compared flicks against a frame
 exactly when the product was correct - it now converts to one unit and refuses to compare an invalid
 read; **N2** the owned-tree walk filters on `CreationDate >= app launch time`, so a recycled PID's
 children cannot be adopted, and a process whose creation time cannot be read is never stopped;
-**N3** the misleading "no cmd.exe invocation remains" self-test row was renamed to say what is true
-(the shell *string* form is gone; a `.cmd` shim is still invoked through `cmd.exe` with an allowlisted
-argv array); **N4** `-SourcePath` entries are validated **before** the run root is created, so a
+**N3** the misleading "no cmd.exe invocation remains" self-test row was corrected - and the residual
+it disclosed (unbounded cargo/pnpm/ffmpeg waits, and PS 5.1 `-ArgumentList` quoting for a spaced
+`.cmd` shim path) is now **closed** by removing the build route and bounding ffmpeg, as described
+above; **N4** `-SourcePath` entries are validated **before** the run root is created, so a
 refused source leaves no directory behind; **N5** the gates use `mktemp -d`, so concurrent runs cannot
 overwrite each other's evidence; **N6** `groups_covered` was renamed `groups_with_any_pass`, because
 G2/G3 earn PASS rows before One Tap runs and a fully BLOCKed G3 still listed as covered; **N7** the

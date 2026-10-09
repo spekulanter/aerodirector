@@ -83,7 +83,7 @@ if ($defined.Count -lt 40 -or @($cmds).Count -lt 200) {
 }
 
 # The two functions whose deletion motivated this gate must be present.
-foreach ($must in @('Cleanup', 'Get-Project-Facts', 'Main-Flow', 'Get-GitBlobId', 'Select-OwnedLeftovers')) {
+foreach ($must in @('Cleanup', 'Get-Project-Facts', 'Main-Flow', 'Get-GitBlobId', 'Select-OwnedLeftovers', 'Invoke-ArgvBounded', 'Format-Argv', 'Resolve-ExecutionRoute', 'Assert-ProvenancePins', 'Generation-WaitTerminal')) {
     if (-not $defined.ContainsKey($must)) {
         Write-Host ('FAIL command-resolution: required helper is not defined | ' + $must)
         $unresolved += ('missing definition: ' + $must)
