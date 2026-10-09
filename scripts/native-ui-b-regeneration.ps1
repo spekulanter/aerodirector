@@ -83,14 +83,6 @@ param(
     # build, another branch or an unreviewed local change, and acceptance would
     # attribute a result to bytes nobody reviewed.
     [string]$ExpectedExeSha256 = '',
-    # Fallback provenance for the tracked-tree check, used ONLY when a real git
-    # invocation cannot verify this worktree (Windows git.exe cannot resolve a .git
-    # file whose gitdir is a WSL path). It is verified, not trusted: the head and
-    # the script hash must equal the pins and the live file, the recorded porcelain
-    # must be empty with the digest of the empty string, the git exit code must be 0,
-    # and the issue time must be recent. There is no silent fallback.
-    [string]$TreeAttestation = '',
-    [int]$AttestationMaxAgeMinutes = 240,
     # Bound for a single build step. cargo waits indefinitely on another worker's
     # build-directory file lock and pnpm can stall on the network, so an unbounded
     # step can hang the run before it starts.
@@ -427,54 +419,30 @@ function Invoke-Git([string[]]$gitArgs, [int]$timeoutSec = 30) {
     if (-not $gitExe) { return @{ ok = $false; exit = -1; out = ''; err = 'git executable not found' } }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $gitExe
-    $psi.Arguments = ((Format-ToolArgs $gitArgs) -join ' ')
+    $psi.Arguments = ((Format-ToolArgs (@('--no-optional-locks', '-c', 'core.filemode=false') + $gitArgs)) -join ' ')
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $p = $null
     try { $p = [System.Diagnostics.Process]::Start($psi) } catch { return @{ ok = $false; exit = -1; out = ''; err = ('start failed: ' + $_.Exception.GetType().Name) } }
-    $so = ''
-    $se = ''
-    try {
-        $so = $p.StandardOutput.ReadToEnd()
-        $se = $p.StandardError.ReadToEnd()
-    } catch { }
+    
+    $soTask = $p.StandardOutput.ReadToEndAsync()
+    $seTask = $p.StandardError.ReadToEndAsync()
+
     if (-not $p.WaitForExit($timeoutSec * 1000)) {
         try { [void]$p.Kill() } catch {}
         try { $p.Dispose() } catch {}
-        return @{ ok = $false; exit = -1; out = $so.Trim(); err = ('timed out after ' + $timeoutSec + ' s') }
+        return @{ ok = $false; exit = -1; out = ''; err = ('timed out after ' + $timeoutSec + ' s') }
     }
+    
+    [System.Threading.Tasks.Task]::WaitAll($soTask, $seTask)
     $code = $p.ExitCode
     try { $p.Dispose() } catch {}
-    return @{ ok = ($code -eq 0 -and $se.Trim() -eq ''); exit = $code; out = ([string]$so).Trim(); err = ([string]$se).Trim() }
-}
-function Test-Attestation([string]$path, [string]$expectHead, [string]$expectScriptSha) {
-    # Verified, not trusted. The attestation only stands in for a git invocation
-    # that could not run here, and every field is checked against something this
-    # process can compute: the pins, the live script bytes, the digest of an empty
-    # porcelain, and the issue time.
-    if (-not $path) { return 'no attestation supplied and git could not verify the tree' }
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return ('attestation file not found: ' + (Split-Path -Leaf $path)) }
-    $obj = $null
-    try { $obj = (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json) } catch { return 'attestation is not readable JSON' }
-    if (-not $obj) { return 'attestation is empty' }
-    if ([string]$obj.head -cne $expectHead) { return ('attestation head ' + [string]$obj.head + ' is not the pinned ' + $expectHead) }
-    if ([string]$obj.script_sha256 -cne $expectScriptSha) { return 'attestation script hash does not equal the pinned hash of the bytes this run would execute' }
-    if ([int]$obj.git_exit -ne 0) { return ('attestation records git exit ' + [string]$obj.git_exit) }
-    if (-not [bool]$obj.porcelain_empty) { return 'attestation does not record an empty porcelain, so the tree was not clean' }
-    $emptyDigest = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
-    if ([string]$obj.porcelain_digest -cne $emptyDigest) { return 'attestation porcelain digest is not the digest of an empty porcelain' }
-    if ($obj.PSObject.Properties['worktree'] -and ([string]$obj.worktree -ne $repo)) { return ('attestation worktree ' + [string]$obj.worktree + ' is not this worktree') }
-    $issued = [datetime]::MinValue
-    if (-not [datetime]::TryParse([string]$obj.issued_utc, [ref]$issued)) { return 'attestation issued_utc does not parse' }
-    $ageMin = ((Get-Date).ToUniversalTime() - $issued.ToUniversalTime()).TotalMinutes
-    if ($ageMin -lt -5) { return 'attestation is dated in the future' }
-    if ($ageMin -gt $AttestationMaxAgeMinutes) { return ('attestation is ' + [int]$ageMin + ' minutes old, older than -AttestationMaxAgeMinutes ' + $AttestationMaxAgeMinutes) }
-    $script:obs['tree_attestation_issuer'] = Redact-Text ([string]$obj.issuer)
-    $script:obs['tree_attestation_issued_utc'] = [string]$obj.issued_utc
-    $script:obs['tree_attestation_blob'] = [string]$obj.script_blob
-    return ''
+    
+    $so = $soTask.Result.Trim()
+    $se = $seTask.Result.Trim()
+    return @{ ok = ($code -eq 0 -and $se -eq ''); exit = $code; out = $so; err = $se }
 }
 function Test-HashPin([string]$actual, [string]$pin) {
     # Exact and case-sensitive. An empty actual hash - a file that could not be read
@@ -540,17 +508,6 @@ function Validate-Pins {
         $bad += ('the two head reads disagree: git says ' + $head + ', the .git file says ' + $fileHead)
     }
     if (-not $head -and $fileHead -ne 'unknown') { $head = $fileHead }
-    # 5. attestation route, only when git could not verify, and only if it checks out
-    if ($verifiedBy -ne 'git') {
-        $attestProblem = Test-Attestation $TreeAttestation $wantHead $wantScript
-        if ($attestProblem) {
-            $bad += ('tree provenance could not be established: ' + $attestProblem)
-        } else {
-            $clean = $true
-            $verifiedBy = 'attestation'
-            if (-not $head) { $head = $wantHead }
-        }
-    }
     if ($head -cne $wantHead) { $bad += ('the worktree head ' + $head + ' is not the pinned ' + $wantHead) }
     $script:pinHead = $head
     $script:pinScriptSha = $sha
@@ -1818,8 +1775,10 @@ function Run-SelfCheck {
     # one that no assertion would notice - fails the self-check. Cleared first, so
     # only this run's own records are judged.
     $Error.Clear()
+    $script:scCount = 0
     $sc = {
         param($name, $cond)
+        $script:scCount++
         if ([bool]$cond) { Write-Host ("SELFCHECK PASS: " + $name) }
         else { Write-Host ("SELFCHECK FAIL: " + $name); $script:selfCheckFailures++ }
     }
@@ -2243,44 +2202,6 @@ function Run-SelfCheck {
     }
     $rn = Invoke-Git @('-C', $RunRoot, 'rev-parse', 'HEAD')
     & $sc 'a failing git is a failure, never an empty-stdout clean tree' ((-not $rn.ok) -and ($rn.exit -ne 0) -and ($rn.err -ne ''))
-    $emptySha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
-    $selfSha = Invoke-ExpectedProbe { (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant() } 'selfcheck-self-hash'
-    $att = Join-Path $RunRoot 'selfcheck-attestation.json'
-    $fakeHead = ('a' * 40)
-    # Built fresh for every variant: OrderedDictionary has no Clone() in PS 5.1, and
-    # a snapshot that silently fails is the exact defect this head's review punished.
-    $mkAtt = {
-        param($head, $sha, $digest, $empty, $issued)
-        $o = [ordered]@{}
-        $o['head'] = $head
-        $o['script_sha256'] = $sha
-        $o['script_blob'] = ('b' * 40)
-        $o['git_exit'] = 0
-        $o['porcelain_empty'] = $empty
-        $o['porcelain_digest'] = $digest
-        $o['issued_utc'] = $issued
-        $o['issuer'] = 'self-check'
-        $o['worktree'] = $repo
-        return $o
-    }
-    $nowUtc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    $oldUtc = (Get-Date).ToUniversalTime().AddDays(-2).ToString('yyyy-MM-ddTHH:mm:ssZ')
-    (& $mkAtt $fakeHead $selfSha $emptySha $true $nowUtc | ConvertTo-Json -Depth 3) | Out-File -LiteralPath $att -Encoding ASCII
-    & $sc 'a well-formed attestation bound to these script bytes is accepted' ((Test-Attestation $att $fakeHead $selfSha) -eq '')
-    (& $mkAtt $fakeHead $selfSha ('c' * 64) $true $nowUtc | ConvertTo-Json -Depth 3) | Out-File -LiteralPath $att -Encoding ASCII
-    & $sc 'an attestation whose porcelain digest is not the empty-porcelain digest is refused' ((Test-Attestation $att $fakeHead $selfSha) -ne '')
-    (& $mkAtt $fakeHead $selfSha $emptySha $true $oldUtc | ConvertTo-Json -Depth 3) | Out-File -LiteralPath $att -Encoding ASCII
-    & $sc 'a stale attestation is refused' ((Test-Attestation $att $fakeHead $selfSha) -ne '')
-    (& $mkAtt ('d' * 40) $selfSha $emptySha $true $nowUtc | ConvertTo-Json -Depth 3) | Out-File -LiteralPath $att -Encoding ASCII
-    & $sc 'an attestation for a different head is refused' ((Test-Attestation $att $fakeHead $selfSha) -ne '')
-    (& $mkAtt $fakeHead ('e' * 64) $emptySha $true $nowUtc | ConvertTo-Json -Depth 3) | Out-File -LiteralPath $att -Encoding ASCII
-    & $sc 'an attestation not bound to the executed script bytes is refused' ((Test-Attestation $att $fakeHead $selfSha) -ne '')
-    (& $mkAtt $fakeHead $selfSha $emptySha $false $nowUtc | ConvertTo-Json -Depth 3) | Out-File -LiteralPath $att -Encoding ASCII
-    & $sc 'an attestation that admits a dirty tree is refused' ((Test-Attestation $att $fakeHead $selfSha) -ne '')
-    & $sc 'a missing attestation file is refused, not ignored' ((Test-Attestation (Join-Path $RunRoot 'nope.json') $fakeHead $selfSha) -ne '')
-    & $sc 'no attestation at all is refused when git could not verify' ((Test-Attestation '' $fakeHead $selfSha) -ne '')
-    Remove-Item -LiteralPath $att -Force -ErrorAction SilentlyContinue
-
     # 19b. A deliberate Fatal is already a counted failure, so its record is
     #      classified instead of being reported twice - while an unrelated record
     #      still fails. The classification matches this run's own thrown messages,
@@ -2358,7 +2279,7 @@ function Run-SelfCheck {
     $metaLog = Join-Path $RunRoot 'selfcheck-meta.log'
     & $sc 'a command line with cmd expansion is refused before it runs' ((Invoke-Cmd 'echo %COMSPEC%' $metaLog 30) -eq -2)
     & $sc 'the refused command line was not executed' (-not (Test-Path -LiteralPath $metaLog))
-    Remove-Item -LiteralPath $metaLog -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $metaLog) { Remove-Item -LiteralPath $metaLog -Force }
 
     # 24. N28: the source witness never passes when it cannot witness.
     $guardSave2 = $script:sourceGuard
@@ -2387,7 +2308,6 @@ function Run-SelfCheck {
     $script:sourceWitnessPerformed = $witnessDone
     $script:sourceWitnessOk = $witnessOk
     $script:failures = $failBase9
-    $Error.Clear()
 
     # Verdict on this run's own error records: a green assertion count with a stderr
     # record is not a clean gate.
@@ -2415,6 +2335,10 @@ function Run-SelfCheck {
     $late = @($Error)
     foreach ($e in $late) {
         Write-Host ("SELFCHECK FAIL: error record after the summary snapshot: " + $e)
+        $script:selfCheckFailures++
+    }
+    if ($script:scCount -ne 180) {
+        Write-Host ("SELFCHECK FAIL: expected 180 assertions, but executed " + $script:scCount)
         $script:selfCheckFailures++
     }
     $total = $script:selfCheckFailures + $helperFailures
@@ -3359,6 +3283,8 @@ function Main-Flow {
         $env:CARGO_TARGET_DIR = $TargetDir
         if ((Invoke-Cmd ('cd /d ' + $repo + ' && cargo build -p aerodirector --features tauri/custom-protocol --locked') (Join-Path $RunRoot 'cargo-build.log') $BuildTimeoutSec) -ne 0) { Fatal 'cargo build failed or timed out (another cargo may hold the target-dir lock)' }
         if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { Fatal 'the built exe is missing' }
+        $rStatAfter = Invoke-Git @('--git-dir', (Resolve-Git-Dir), '--work-tree', $repo, 'status', '--porcelain', '--untracked-files=no')
+        if (-not $rStatAfter.ok -or $rStatAfter.out -ne '') { Fatal 'the tracked tree became dirty during the build' }
         $script:obs['exe'] = 'built'
         $script:obs['target_dir'] = $TargetDir
         # Bind the produced binary to this run's build of the verified checkout:
@@ -3380,6 +3306,11 @@ function Main-Flow {
 
     [void](Note-Row-Errors 'phase:build')
     Say 'launching app with runtime-only WebView2 debug port'
+    $launchSha = Invoke-ExpectedProbe { (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() } 'launch-exe-hash'
+    if (-not $launchSha) { Fatal 'the executable vanished before launch' }
+    if ($script:obs['exe'] -eq 'supplied' -and $launchSha -cne $script:pinExeSha) { Fatal 'the supplied executable was replaced before launch' }
+    elseif ($script:obs['exe'] -eq 'built' -and $launchSha -cne $script:obs['exe_sha256']) { Fatal 'the built executable was replaced before launch' }
+
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ('--remote-debugging-port=' + $CdpPort)
     $script:appOutFile = Join-Path $RunRoot 'app-stdout.log'
     $script:appErrFile = Join-Path $RunRoot 'app-stderr.log'
@@ -4282,7 +4213,7 @@ $script:keptPaths = @($RunRoot, $RunBase, $repo, $TargetDir)
 if ($SelfCheck) {
     # Pure harness checks only: never launches the app, never opens a socket.
     $scCode = Run-SelfCheck
-    if ($scCode -is [array]) { $scCode = $scCode[-1] }
+    if ($scCode -is [array] -or $scCode -eq $null -or $scCode -isnot [int]) { exit 1 }
     exit $(if ($scCode -gt 0) { 1 } else { 0 })
 }
 try {
@@ -4331,7 +4262,8 @@ try {
         # from the launched pid, so a foreign process on the same port is never a
         # candidate - it is not a descendant of this run's app.
         for ($pass = 1; $pass -le 3; $pass++) {
-            $snap = @(Get-CimInstance Win32_Process -Filter "Name='aerodirector.exe' OR Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue)
+            $snap = Invoke-ExpectedProbe { @(Get-CimInstance Win32_Process -Filter "Name='aerodirector.exe' OR Name='msedgewebview2.exe'") } 'cim-sweep'
+            if ($null -eq $snap) { $snap = @() }
             $cand = @($snap | Where-Object { [string]$_.CommandLine -match $portPattern })
             if ($pass -eq 1) { $portHits = $cand.Count }
             # Assigned first, then wrapped: @(f) around a comma-wrapped array return
@@ -4345,7 +4277,7 @@ try {
                 if ($stopped -contains $oid) { continue }
                 $stopped += $oid
                 Say ("stopping own leftover proc " + $oid + ' (' + $o.Name + ', pass ' + $pass + ')')
-                Stop-Process -Id $oid -Force -ErrorAction SilentlyContinue
+                Invoke-ExpectedProbe { Stop-Process -Id $oid -Force } 'stop-sweep'
             }
             Start-Sleep -Milliseconds 400
         }
@@ -4357,7 +4289,7 @@ try {
     $script:obs['port_matches_seen'] = $portHits
     $script:obs['owned_leftovers_stopped'] = $stopped.Count
     if ($CleanRunDir) {
-        if (Test-Path -LiteralPath $runProject) { Remove-Item -LiteralPath $runProject -Recurse -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $runProject) { Invoke-ExpectedProbe { Remove-Item -LiteralPath $runProject -Recurse -Force } 'clean-run-dir' }
         Say 'cleaned the run project directory (logs and summaries kept)'
     }
     if ($script:ws -and $script:ws.State -eq [System.Net.WebSockets.WebSocketState]::Open) {
@@ -4398,7 +4330,7 @@ $pinOk = ([bool]$script:pinHead -and [bool]$script:pinScriptSha -and
     ($script:pinHead -ceq $ExpectedHead.ToLowerInvariant()) -and
     ($script:pinScriptSha -ceq $ExpectedScriptSha256.ToLowerInvariant()) -and
     ($script:pinWorktreeClean -eq $true) -and
-    ([bool]$script:pinTreeVerifiedBy) -and $exeBound)
+    ($script:pinTreeVerifiedBy -eq 'git') -and $exeBound)
 $script:obs['ledger'] = $script:ledgerRows
 $script:obs['required_rows'] = @($script:ledgerRequired.Keys)
 $script:obs['required_gaps'] = $gaps
