@@ -1,17 +1,32 @@
 #!/usr/bin/env bash
 # Static gates for the native B controls acceptance harness (groups 1-5).
 #
-# Everything here is STATIC. It parses, hashes and diffs; it never launches the
-# app, never builds, never opens a GUI or a CDP port and never touches owner
-# media. It is therefore safe to run before any exclusive native GUI lease is
-# granted, and it is what a reviewer should run before cross-reviewing the diff.
+# Everything here is STATIC. It parses, hashes, diffs and runs the harness's own
+# app-free self-test; it never launches the product, never builds it, never opens
+# a GUI and never binds the product's CDP port, and it never touches owner media.
+# It is therefore safe to run before any exclusive native GUI lease is granted.
 #
 # Usage: bash scripts/checks/static-gates.sh [BASE_SHA]
+#   BASE_SHA defaults to origin/main resolved live, never to a stale hard-coded sha.
+#
+# Exit codes: 0 = every gate ran and passed, 1 = a gate failed OR a gate could not
+# run. A skipped gate is reported as INCOMPLETE, never as PASS: at the previous
+# head an absent powershell.exe silently downgraded the parse gate to a SKIP and
+# the suite still printed RESULT: PASS.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO" || exit 2
-BASE="${1:-f9599f189435bb74d08877938a62a81edecca8cb}"
+
+if [ "${1:-}" != "" ]; then
+  BASE="$1"
+else
+  BASE="$(git rev-parse origin/main 2>/dev/null || true)"
+  if [ -z "$BASE" ]; then
+    echo "RESULT: INCOMPLETE - origin/main could not be resolved and no BASE_SHA was given"
+    exit 1
+  fi
+fi
 
 HARNESS="scripts/native-ui-b-acceptance.ps1"
 DOC="docs/native-ui-b-acceptance.md"
@@ -22,26 +37,32 @@ A0_PS1_BLOB="5fc7223aeedff09c3397b7d2bd8ad865b669b8c1"
 A0_MD_BLOB="4a70435b0f6e5ea57fc6166dfdf025b5e5be4fa2"
 
 FAIL=0
-pass() { printf 'PASS %s\n' "$1"; }
-fail() { printf 'FAIL %s | %s\n' "$1" "$2"; FAIL=$((FAIL + 1)); }
+SKIP=0
+PASSN=0
+pass() { PASSN=$((PASSN + 1)); printf 'PASS %s\n' "$1"; }
+fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s | %s\n' "$1" "$2"; }
+skip() { SKIP=$((SKIP + 1)); printf 'SKIP %s | %s\n' "$1" "$2"; }
 
-echo "== static gates: base ${BASE} =="
+echo "== static gates =="
+echo "   repo:  $REPO"
+echo "   base:  $BASE"
+echo "   head:  $(git rev-parse HEAD 2>/dev/null || echo unknown)"
 echo
 
-# 1. Every file this task may change exists.
-for f in "$HARNESS" "$DOC" "$CHECKS/ps-argmode-scan.py" "$CHECKS/parse-check.ps1"; do
+# 1. Required files present.
+for f in "$HARNESS" "$DOC" "$CHECKS/ps-argmode-scan.py" "$CHECKS/scanner-selftest.py" \
+         "$CHECKS/selftest-argmode.ps1" "$CHECKS/parse-check.ps1"; do
   if [ -f "$f" ]; then pass "present: $f"; else fail "present: $f" "missing"; fi
 done
 
 # 2. ASCII only, for .ps1 ONLY. PowerShell 5.1 decodes a BOM-less .ps1 with the
 #    ANSI codepage, so a non-ASCII byte silently corrupts a string or a regex.
-#    Markdown is deliberately excluded: docs/ROADMAP.md, docs/PLAN.md and
-#    README.md all carry typographic characters, so ASCII-only is not this
-#    repo's convention for prose and enforcing it here would be a false gate.
+#    Markdown is excluded on purpose: docs/ROADMAP.md, docs/PLAN.md and README.md
+#    all carry typographic characters, so ASCII-only is not this repo's prose
+#    convention and enforcing it here would be a false gate.
 for f in "$HARNESS" "$CHECKS/parse-check.ps1" "$CHECKS/selftest-argmode.ps1"; do
   if LC_ALL=C grep -qP '[\x80-\xFF]' "$f" 2>/dev/null; then
-    n=$(LC_ALL=C grep -cP '[\x80-\xFF]' "$f")
-    fail "ascii only (.ps1): $f" "${n} line(s) contain non-ASCII bytes"
+    fail "ascii only (.ps1): $f" "$(LC_ALL=C grep -cP '[\x80-\xFF]' "$f") line(s) contain non-ASCII bytes"
   else
     pass "ascii only (.ps1): $f"
   fi
@@ -56,54 +77,60 @@ for f in "$HARNESS" "$DOC" "$CHECKS/parse-check.ps1"; do
   fi
 done
 
-# 4. LF only, matching the frozen A0 harness; no trailing whitespace.
-for f in "$HARNESS" "$DOC" "$CHECKS/parse-check.ps1" "$CHECKS/ps-argmode-scan.py" "$CHECKS/static-gates.sh"; do
+# 4. LF only, matching the frozen A0 harness; no trailing whitespace; final newline.
+for f in "$HARNESS" "$DOC" "$CHECKS/parse-check.ps1" "$CHECKS/ps-argmode-scan.py" \
+         "$CHECKS/scanner-selftest.py" "$CHECKS/selftest-argmode.ps1" "$CHECKS/static-gates.sh"; do
   [ -f "$f" ] || continue
   if grep -q $'\r$' "$f"; then fail "lf endings: $f" "CRLF line(s) present"; else pass "lf endings: $f"; fi
-  if grep -nq ' $' "$f"; then
-    n=$(grep -c ' $' "$f")
-    fail "no trailing whitespace: $f" "${n} line(s)"
-  else
-    pass "no trailing whitespace: $f"
-  fi
+  if grep -nq ' $' "$f"; then fail "no trailing whitespace: $f" "$(grep -c ' $' "$f") line(s)"; else pass "no trailing whitespace: $f"; fi
   if [ -n "$(tail -c 1 "$f")" ]; then fail "final newline: $f" "file does not end with a newline"; else pass "final newline: $f"; fi
 done
 
-# 5. PowerShell argument-mode '+' concatenation. This is the defect class that
-#    crashed two native runs: in argument mode '+' is a token, not an operator,
-#    so a bare concatenation splits into extra positional arguments.
+# 5. Argument-mode operator scan, and its own rigorous self-test.
 if command -v python3 >/dev/null 2>&1; then
-  if python3 "$CHECKS/ps-argmode-scan.py" "$HARNESS" "$CHECKS/parse-check.ps1"; then
-    pass "argument-mode '+' scan"
+  if python3 "$CHECKS/ps-argmode-scan.py" "$HARNESS" "$CHECKS/parse-check.ps1" "$CHECKS/selftest-argmode.ps1" >/tmp/argmode-harness.out 2>&1; then
+    # selftest-argmode.ps1 is deliberately buggy, so a clean exit here is wrong.
+    fail "argument-mode scan" "the deliberately buggy fixture was not reported"
   else
-    fail "argument-mode '+' scan" "see the sites listed above"
+    rc=$?
+    if [ "$rc" -eq 1 ]; then
+      # Only the fixture's marked BUG lines may appear; the harness and
+      # parse-check must contribute nothing.
+      if grep -q "^$HARNESS:" /tmp/argmode-harness.out || grep -q "^$CHECKS/parse-check.ps1:" /tmp/argmode-harness.out; then
+        fail "argument-mode scan" "the harness or parse-check was flagged; see /tmp/argmode-harness.out"
+      else
+        pass "argument-mode scan (harness and parse-check clean; exit 1 is the buggy fixture only)"
+      fi
+    else
+      fail "argument-mode scan" "scanner exited $rc, which is a usage/internal error, not a finding"
+    fi
   fi
-  # The scanner must still detect the bug it was written for.
-  if python3 "$CHECKS/ps-argmode-scan.py" "$CHECKS/selftest-argmode.ps1" >/dev/null 2>&1; then
-    fail "argument-mode scanner self-test" "the fixture is buggy, so the scanner should have exited non-zero"
+  if python3 "$CHECKS/ps-argmode-scan.py" "$HARNESS" >/dev/null 2>&1; then
+    pass "argument-mode scan on the harness alone"
   else
-    pass "argument-mode scanner self-test (buggy fixture is detected)"
+    fail "argument-mode scan on the harness alone" "see the sites listed by the scanner"
+  fi
+  # The self-test asserts the exact reported line set, the exact exit code, and
+  # that a crash or a usage error is not laundered into a pass.
+  if python3 "$CHECKS/scanner-selftest.py"; then
+    pass "scanner self-test (exact line set, exact exit codes, crash rejected)"
+  else
+    fail "scanner self-test" "see the assertions above"
   fi
 else
-  fail "argument-mode '+' scan" "python3 not available"
+  skip "argument-mode scan + self-test" "python3 not available"
 fi
 
 # 6. A0 frozen evidence is untouched, by git blob identity.
 a0_ps1_now="$(git hash-object scripts/native-ui-smoke.ps1 2>/dev/null)"
 a0_md_now="$(git hash-object docs/native-ui-smoke.md 2>/dev/null)"
-if [ "$a0_ps1_now" = "$A0_PS1_BLOB" ]; then
-  pass "A0 frozen blob: scripts/native-ui-smoke.ps1 ($a0_ps1_now)"
-else
-  fail "A0 frozen blob: scripts/native-ui-smoke.ps1" "got '${a0_ps1_now:-unreadable}', expected $A0_PS1_BLOB"
-fi
-if [ "$a0_md_now" = "$A0_MD_BLOB" ]; then
-  pass "A0 frozen blob: docs/native-ui-smoke.md ($a0_md_now)"
-else
-  fail "A0 frozen blob: docs/native-ui-smoke.md" "got '${a0_md_now:-unreadable}', expected $A0_MD_BLOB"
-fi
+if [ "$a0_ps1_now" = "$A0_PS1_BLOB" ]; then pass "A0 frozen blob: scripts/native-ui-smoke.ps1"; else
+  fail "A0 frozen blob: scripts/native-ui-smoke.ps1" "got '${a0_ps1_now:-unreadable}', expected $A0_PS1_BLOB"; fi
+if [ "$a0_md_now" = "$A0_MD_BLOB" ]; then pass "A0 frozen blob: docs/native-ui-smoke.md"; else
+  fail "A0 frozen blob: docs/native-ui-smoke.md" "got '${a0_md_now:-unreadable}', expected $A0_MD_BLOB"; fi
 
-# 7. Diff scope: this task is scripts and docs only. No Rust, no TypeScript, no
-#    UI product code, no bindings, no dependency manifest may change.
+# 7. Diff scope: scripts and docs only. No Rust, TypeScript, UI product code,
+#    bindings or dependency manifest may change.
 if git rev-parse --verify --quiet "$BASE" >/dev/null; then
   CHANGED="$(git diff --name-only "$BASE" 2>/dev/null)"
   UNTRACKED="$(git ls-files --others --exclude-standard 2>/dev/null)"
@@ -111,38 +138,80 @@ if git rev-parse --verify --quiet "$BASE" >/dev/null; then
   echo "-- changed vs base --"
   printf '%s\n' "$ALL" | sed 's/^/   /'
   BAD="$(printf '%s\n' "$ALL" | grep -vE '^(scripts/native-ui-b-acceptance\.ps1|docs/native-ui-b-acceptance\.md|scripts/checks/)' || true)"
-  if [ -n "$BAD" ]; then
-    fail "diff scope" "unexpected path(s): $(printf '%s ' $BAD)"
-  else
-    pass "diff scope: only the B acceptance harness, its doc and scripts/checks/"
-  fi
+  if [ -n "$BAD" ]; then fail "diff scope" "unexpected path(s): $(printf '%s ' $BAD)"; else
+    pass "diff scope: only the B acceptance harness, its doc and scripts/checks/"; fi
   FORBID="$(printf '%s\n' "$ALL" | grep -E '(\.rs$|^apps/|^crates/|bindings\.ts$|Cargo\.(toml|lock)$|package\.json$|pnpm-lock\.yaml$)' || true)"
-  if [ -n "$FORBID" ]; then
-    fail "no product or dependency change" "$(printf '%s ' $FORBID)"
-  else
-    pass "no product, binding or dependency change"
-  fi
+  if [ -n "$FORBID" ]; then fail "no product or dependency change" "$(printf '%s ' $FORBID)"; else
+    pass "no product, binding or dependency change"; fi
 else
   fail "diff scope" "base $BASE not resolvable in this clone"
 fi
 
-# 8. PowerShell syntax and encoding, through the real parser. PARSE ONLY.
+# 8. Privacy: no owner path, media name, size, mtime or digest in what gets
+#    committed. The run-scoped witnesses that do carry owner digests live in the
+#    run directory outside the repo and are never committed. Scans the WORKING
+#    TREE, not HEAD, so uncommitted edits are covered too.
+#    The pattern is assembled from parts so this gate does not match its own
+#    source line, which is what a literal pattern here did.
+PP1='DJI_[A-Z0-9]'
+PP2='\.MP''4'
+PP3='[0-9a-''f]{64}'
+PP4='C:\\Users\\[^ ]'
+PRIVACY_RE="$PP1|$PP2|$PP3|$PP4"
+if grep -rnIE "$PRIVACY_RE" "$HARNESS" "$DOC" "$CHECKS" >/tmp/privacy.out 2>&1; then
+  fail "privacy: no owner media identity in committed files" "see /tmp/privacy.out"
+else
+  pass "privacy: no owner media name, digest or user path in committed files"
+fi
+
+# 9. PowerShell parse gate + the harness's own app-free regressions. Both need
+#    powershell.exe; if it is absent the suite is INCOMPLETE, not PASS.
 if command -v powershell.exe >/dev/null 2>&1; then
   WINREPO="$(printf '%s' "$REPO" | sed 's#^/mnt/c/#C:\\#; s#/#\\#g')"
-  echo "-- powershell parse (no execution of the harness) --"
-  if powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${WINREPO}\\scripts\\checks\\parse-check.ps1" -Repo "$WINREPO"; then
+  echo "-- powershell parse (parses only; never executes the harness flow) --"
+  if powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${WINREPO}\\scripts\\checks\\parse-check.ps1" -Repo "$WINREPO" 2>/tmp/parse.err; then
     pass "powershell parse-check"
   else
-    fail "powershell parse-check" "see the parser output above"
+    fail "powershell parse-check" "see the parser output above and /tmp/parse.err"
+  fi
+  # Unexpected PowerShell errors during the parse gate are themselves a failure.
+  if grep -qiE 'Exception|ParserError|not recognized|Cannot convert' /tmp/parse.err 2>/dev/null; then
+    fail "no unexpected PowerShell errors in parse-check stderr" "$(head -c 300 /tmp/parse.err)"
+  else
+    pass "no unexpected PowerShell errors in parse-check stderr"
+  fi
+
+  echo "-- harness app-free self-test (no app, no build, no GUI, no product CDP port) --"
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${WINREPO}\\scripts\\native-ui-b-acceptance.ps1" -SelfTest >/tmp/selftest.out 2>/tmp/selftest.err
+  st_rc=$?
+  tail -n 3 /tmp/selftest.out | sed 's/^/   /'
+  if [ "$st_rc" -eq 0 ]; then
+    pass "harness app-free self-test (B1-B5, N6, N7 regressions)"
+  else
+    fail "harness app-free self-test" "exit $st_rc; see /tmp/selftest.out"
+  fi
+  grep -E '^(PASS|FAIL) ' /tmp/selftest.out | sed 's/^/   /' | tail -n 60 >/dev/null
+  if grep -qiE 'Exception|not recognized|Cannot convert|The term ' /tmp/selftest.err 2>/dev/null; then
+    fail "no unexpected PowerShell errors during the self-test" "$(head -c 300 /tmp/selftest.err)"
+  else
+    pass "no unexpected PowerShell errors during the self-test"
   fi
 else
-  echo "SKIP powershell parse-check | powershell.exe not on PATH from this shell"
+  skip "powershell parse-check" "powershell.exe not on PATH from this shell"
+  skip "harness app-free self-test" "powershell.exe not on PATH from this shell"
 fi
 
 echo
+echo "gate verdict lines: pass=$PASSN fail=$FAIL skip=$SKIP"
+echo "(these are verdict LINES, not independent gate cases: the parse-check child and"
+echo " the self-test child each contribute their own PASS lines to the raw output)"
 if [ "$FAIL" -gt 0 ]; then
-  echo "RESULT: FAIL (${FAIL} gate(s))"
+  echo "RESULT: FAIL ($FAIL gate(s))"
   exit 1
 fi
-echo "RESULT: PASS (all static gates)"
+if [ "$SKIP" -gt 0 ]; then
+  echo "RESULT: INCOMPLETE ($SKIP gate(s) could not run; a skipped gate is never a pass)"
+  exit 1
+fi
+echo "RESULT: PASS (all static gates ran and passed)"
 exit 0

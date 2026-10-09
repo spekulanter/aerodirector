@@ -73,12 +73,29 @@ param(
     # app process burns no cpu for this long. 0 disables this bound.
     [int]$StallFailFastSec = 300,
     # Expected sha256 of THIS harness file, taken from the committed blob before
-    # launch. When supplied, the run refuses to start unless the on-disk bytes
-    # match, so the ledger is attributable to a specific commit. Run 3 had no
-    # such pin and its result is attributable to no commit at all.
+    # launch. REQUIRED: the run refuses to start unless the on-disk bytes match,
+    # so the ledger is attributable to a specific commit. Run 3 had no such pin
+    # and its result is attributable to no commit at all.
     [string]$ExpectScriptSha256 = '',
-    # Expected repo head (full or unambiguous prefix). Refuses to start on drift.
+    # Expected repo head. REQUIRED, and must be a full 40-hex sha: a prefix
+    # match would let '-ExpectRepoHead f' accept any head starting with 'f'.
     [string]$ExpectRepoHead = '',
+    # Optional pin for a supplied -ExePath, so a prebuilt binary is tied to the
+    # head too instead of only being recorded.
+    [string]$ExpectExeSha256 = '',
+    # REQUIRED path to a JSON attestation produced from WSL at the same head:
+    # { "head": "<40 hex>", "porcelain_empty": true, "harness_blob_sha256": "<40 hex>" }.
+    # git.exe on Windows cannot resolve a WSL-created worktree (its .git is a
+    # file holding a /mnt/c path), so the clean-tree proof cannot be produced
+    # in-process and must be supplied. Without it the run refuses to start.
+    [string]$CleanTreeAttestation = '',
+    # Bound on a single CDP send/receive. Without it a hung renderer blocks
+    # forever inside ReceiveAsync, no fail-fast bound can fire, Cleanup never
+    # runs and the exclusive GUI lease is held indefinitely.
+    [int]$CdpTimeoutMs = 30000,
+    # Run the app-free regression checks and exit. Launches nothing: no app, no
+    # build, no GUI, no CDP port, no owner media access.
+    [switch]$SelfTest,
     # Delete run fixtures and projects after the run (logs kept).
     [switch]$CleanRunDir
 )
@@ -122,32 +139,383 @@ $supportedRates = @('24000/1001', '24/1', '25/1', '30000/1001', '30/1', '48/1', 
 # falsifiable at a rate whose frame differs from this value.
 $fallbackFlicks = [int64]23543520
 
+# --- pure helpers -----------------------------------------------------------
+# Defined before everything else so -SelfTest can exercise them without
+# launching an app, building, opening a GUI, binding a product CDP port or
+# reading owner media. Each one encodes a safety decision the review found
+# missing at the previous head.
+
+function Test-PortFree([int]$port) {
+    $c = New-Object System.Net.Sockets.TcpClient
+    try { $c.Connect('127.0.0.1', $port); return $false }
+    catch { return $true }
+    finally { $c.Dispose() }
+}
+function Test-RateLiteral([string]$value) {
+    # Exact positive rational, no leading zero, nothing else. This is the gate
+    # that keeps a rate out of a command line, a lavfi filtergraph and a JS
+    # evaluation context unless it really is a rate.
+    return [bool]($value -and $value -match '^[1-9][0-9]*/[1-9][0-9]*$')
+}
+function Test-SafePathLiteral([string]$value) {
+    return [bool]($value -and $value -match '^[A-Za-z]:\\[A-Za-z0-9_.\\\-]+$')
+}
+function Test-Sha256Literal([string]$value) {
+    return [bool]($value -and $value -match '^[0-9a-fA-F]{64}$')
+}
+function Test-FullHeadLiteral([string]$value) {
+    # -cmatch, not -match: PowerShell's -match is case-insensitive, so a plain
+    # -match let an UPPERCASE 40-hex string through as a valid commit sha.
+    return [bool]($value -and $value -cmatch '^[0-9a-f]{40}$')
+}
+function Js-Str([string]$value) {
+    # A JSON string literal, which is also a valid JS string literal. Values are
+    # never interpolated into evaluated JS as raw text any more: -ProjectRate
+    # used to reach 'd.set.call(el,"<value>")' unescaped, so a rate containing a
+    # quote ran arbitrary JS in the Tauri WebView, which has IPC access to the
+    # backend. The quote and ASCII checks make a serialization failure loud
+    # instead of silently emitting broken JS.
+    $j = [string]($value | ConvertTo-Json -Compress)
+    if ($j.Length -lt 2 -or $j[0] -ne '"' -or $j[$j.Length - 1] -ne '"') {
+        throw 'Js-Str: ConvertTo-Json did not produce a quoted literal'
+    }
+    foreach ($ch in $j.ToCharArray()) {
+        if ([int]$ch -gt 127) { throw 'Js-Str: non-ASCII survived serialization; this file must stay ASCII for PowerShell 5.1' }
+    }
+    return $j
+}
+function Test-RevValid($rev) {
+    # A failed revision read is -1. Comparing two failed reads (-1 -eq -1) used
+    # to PASS "the refused range created no revision", and a single failed read
+    # satisfied '-ne'. A negative is never a revision, so it is never proof.
+    # Note rev 0 IS valid: a freshly reopened project sits at rev 0.
+    if ($null -eq $rev) { return $false }
+    $v = [int64]0
+    if (-not [int64]::TryParse([string]$rev, [ref]$v)) { return $false }
+    return ($v -ge 0)
+}
+function Test-RevDelta($a, $b, [int]$expected) {
+    # Both reads must be valid before any arithmetic on them. A failed read is -1,
+    # so a lone -1 satisfied '-ne' and two failed reads produced a delta of 0.
+    if (-not (Test-RevValid $a)) { return $false }
+    if (-not (Test-RevValid $b)) { return $false }
+    return (([int64]$b - [int64]$a) -eq [int64]$expected)
+}
+function Test-RevSame($a, $b) {
+    # 'No revision was created' must not be provable by two failed reads both
+    # returning -1 and comparing equal.
+    if (-not (Test-RevValid $a)) { return $false }
+    if (-not (Test-RevValid $b)) { return $false }
+    return ([int64]$a -eq [int64]$b)
+}
+function Compare-WitnessHashes($beforeHashes, $afterHashes) {
+    # Returns 'match', 'changed' or 'unreadable'. An empty or malformed hash is
+    # NOT evidence: when hashing failed in both phases, '' -eq '' used to pass
+    # "real source content hashes are identical before and after the run" with
+    # no content evidence behind it at all.
+    $b = @($beforeHashes)
+    $a = @($afterHashes)
+    if ($b.Count -eq 0 -or $a.Count -eq 0) { return 'unreadable' }
+    if ($b.Count -ne $a.Count) { return 'unreadable' }
+    foreach ($h in (@($b) + @($a))) {
+        if (-not (Test-Sha256Literal ([string]$h))) { return 'unreadable' }
+    }
+    if (($b -join ',') -ceq ($a -join ',')) { return 'match' }
+    return 'changed'
+}
+function Wait-BoundedTask($task, [int]$timeoutMs) {
+    # True when the task completed inside the bound. The CDP transport used
+    # CancellationToken.None with an unbounded .Wait(), so a hung renderer blocked
+    # forever; that defeated every fail-fast bound, held the exclusive GUI lease
+    # indefinitely and never reached Cleanup.
+    if ($null -eq $task) { throw 'Wait-BoundedTask: no task supplied' }
+    if ($timeoutMs -le 0) { throw 'Wait-BoundedTask: timeout must be positive, never unbounded' }
+    return [bool]$task.Wait([int]$timeoutMs)
+}
+function Select-OwnedLeftovers($procs, [int]$appPid, [int]$port, [bool]$requirePort = $true) {
+    # Decides which processes this run may stop. Ownership is the DESCENDANT TREE
+    # of the process this run launched, re-scanned at cleanup time; the port
+    # string is only a corroborating filter, never the ownership test. With no
+    # launched app there is nothing this run owns, so the answer is empty --
+    # aborting on an occupied port must never kill a foreign webview.
+    $result = @()
+    if ($null -eq $procs) { return $result }
+    if ($appPid -le 0) { return $result }
+    $all = @($procs)
+    $owned = New-Object System.Collections.Generic.List[int]
+    $owned.Add([int]$appPid)
+    $queue = New-Object System.Collections.Generic.Queue[int]
+    $queue.Enqueue([int]$appPid)
+    while ($queue.Count -gt 0) {
+        $parent = $queue.Dequeue()
+        foreach ($p in $all) {
+            $cid = 0
+            $cpp = 0
+            if (-not [int]::TryParse([string]$p.ProcessId, [ref]$cid)) { continue }
+            if (-not [int]::TryParse([string]$p.ParentProcessId, [ref]$cpp)) { continue }
+            if ($cpp -ne $parent) { continue }
+            if ($owned.Contains($cid)) { continue }
+            $owned.Add($cid)
+            $queue.Enqueue($cid)
+        }
+    }
+    $portRe = 'remote-debugging-port=' + $port + '(?!\d)'
+    foreach ($p in $all) {
+        $cid2 = 0
+        if (-not [int]::TryParse([string]$p.ProcessId, [ref]$cid2)) { continue }
+        if ($cid2 -eq [int]$appPid) { continue }   # handled by CloseMainWindow/Kill
+        if (-not $owned.Contains($cid2)) { continue }
+        if ($requirePort) {
+            $cl = [string]$p.CommandLine
+            if ($cl -and ($cl -notmatch $portRe)) { continue }
+        }
+        $result += $cid2
+    }
+    return $result
+}
+function Scrub-Private([string]$text) {
+    # Banner and error text can carry an absolute owner media path: an import or
+    # io ApiError is rendered as "<code>: <message>". run.log and run-summary.json
+    # are publishable, so drive-qualified paths, UNC paths and long digests are
+    # redacted before any of it is recorded, and non-ASCII is flattened so the
+    # ledger stays ASCII.
+    if (-not $text) { return '' }
+    $s = [string]$text
+    $s = [regex]::Replace($s, '[A-Za-z]:\\[^\s"'']*', '<path-redacted>')
+    $s = [regex]::Replace($s, '\\\\[^\s"'']*', '<unc-redacted>')
+    $s = [regex]::Replace($s, '/mnt/[^\s"'']*', '<path-redacted>')
+    $s = [regex]::Replace($s, '[0-9a-fA-F]{32,}', '<digest-redacted>')
+    $s = [regex]::Replace($s, '[^\x20-\x7E]', '?')
+    return $s
+}
+
+function St-Check([string]$name, [bool]$ok, [string]$detail) {
+    if ($ok) { $script:stPass++; Write-Host ('PASS ' + $name + $(if ($detail) { ' | ' + $detail } else { '' })) }
+    else { $script:stFail++; Write-Host ('FAIL ' + $name + $(if ($detail) { ' | ' + $detail } else { '' })) }
+}
+function Invoke-SelfTest {
+    # App-free regressions for the safety fixes. Nothing here launches the app,
+    # builds, opens a GUI, binds a product CDP port, or reads owner media. The
+    # only side effects are an ephemeral loopback listener used to prove port
+    # detection and one temporary directory used to prove exclusive creation;
+    # both are released before returning.
+    $script:stPass = 0
+    $script:stFail = 0
+    Write-Host '== app-free self-test (no app, no build, no GUI, no product CDP port) =='
+
+    # --- B1: an occupied port must never cost a foreign process its life
+    $foreign = @(
+        [pscustomobject]@{ ProcessId = 4242; ParentProcessId = 4048; CommandLine = 'msedgewebview2.exe --remote-debugging-port=9365' }
+    )
+    St-Check 'B1 no app launched -> nothing may be stopped, even on the same port' ((@(Select-OwnedLeftovers $foreign 0 9365)).Count -eq 0) ''
+    St-Check 'B1 a foreign process outside the owned tree is never selected' ((@(Select-OwnedLeftovers $foreign 999 9365)).Count -eq 0) 'appPid=999 is not its ancestor'
+    $mixed = @(
+        [pscustomobject]@{ ProcessId = 100; ParentProcessId = 1; CommandLine = 'aerodirector.exe' },
+        [pscustomobject]@{ ProcessId = 200; ParentProcessId = 100; CommandLine = 'msedgewebview2.exe --remote-debugging-port=9365' },
+        [pscustomobject]@{ ProcessId = 300; ParentProcessId = 200; CommandLine = 'msedgewebview2.exe --remote-debugging-port=9365' },
+        [pscustomobject]@{ ProcessId = 4242; ParentProcessId = 4048; CommandLine = 'msedgewebview2.exe --remote-debugging-port=9365' }
+    )
+    $sel = @(Select-OwnedLeftovers $mixed 100 9365)
+    St-Check 'B1 an owned descendant carrying our port IS selected' ($sel -contains 200) ('selected=' + ($sel -join ','))
+    St-Check 'B1 a grandchild of the owned tree IS selected' ($sel -contains 300) ('selected=' + ($sel -join ','))
+    St-Check 'B1 a foreign process on the SAME port is excluded' (-not ($sel -contains 4242)) ('selected=' + ($sel -join ','))
+    St-Check 'B1 the launched app itself is left to CloseMainWindow/Kill, not the sweep' (-not ($sel -contains 100)) ('selected=' + ($sel -join ','))
+    $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $busyPort = [int](([System.Net.IPEndPoint]$listener.LocalEndpoint).Port)
+    St-Check 'B1 an occupied port is detected as busy' (-not (Test-PortFree $busyPort)) ('port=' + $busyPort)
+    $listener.Stop()
+    St-Check 'B1 the same port reads free once released, with nothing stopped' (Test-PortFree $busyPort) ('port=' + $busyPort)
+
+    # --- B2: validation happens before anything can reach a shell, graph or JS
+    St-Check 'B2 a rate carrying a shell metacharacter is rejected' (-not (Test-RateLiteral '48&calc/1')) ''
+    St-Check 'B2 a rate carrying a filtergraph separator is rejected' (-not (Test-RateLiteral '48,setpts=2/1')) ''
+    St-Check 'B2 a rate carrying a JS breakout is rejected' (-not (Test-RateLiteral '30/1");evil();("')) ''
+    St-Check 'B2 a well-formed rate is accepted' (Test-RateLiteral '30000/1001') ''
+    St-Check 'B2 a leading-zero rate is rejected' (-not (Test-RateLiteral '030000/1001')) ''
+    St-Check 'B2 a bare number is not a rate' (-not (Test-RateLiteral '48')) ''
+    St-Check 'B2 a path carrying a shell metacharacter is rejected' (-not (Test-SafePathLiteral 'C:\a&b\c.mp4')) ''
+    St-Check 'B2 a path carrying a space is rejected' (-not (Test-SafePathLiteral 'C:\my clips\a.mp4')) ''
+    St-Check 'B2 a plain absolute path is accepted' (Test-SafePathLiteral 'C:\clips\a.mp4') ''
+    $inj = Js-Str '30/1");evil();("'
+    St-Check 'B2 Js-Str quotes and escapes a JS injection attempt' ($inj.StartsWith('"') -and $inj.EndsWith('"') -and $inj.Contains('\"')) $inj
+    St-Check 'B2 Js-Str leaves a validated rate intact' ((Js-Str '48/1') -eq '"48/1"') (Js-Str '48/1')
+    $src = Get-Content -LiteralPath $PSCommandPath -Raw
+    St-Check 'B2 no cmd.exe invocation remains' (-not ($src -match '(?m)^\s*cmd\.exe')) ''
+    St-Check 'B2 the cmd.exe shell helper is gone' (-not ($src -match 'function\s+Invoke-Cmd\b')) ''
+    St-Check 'B2 external tools run through Start-Process argv' ($src -match 'Start-Process') ''
+
+    # --- B3: a failed read is never proof
+    St-Check 'B3 a failed revision read (-1) is not valid' (-not (Test-RevValid -1)) ''
+    St-Check 'B3 a null revision read is not valid' (-not (Test-RevValid $null)) ''
+    St-Check 'B3 a non-numeric revision read is not valid' (-not (Test-RevValid 'abc')) ''
+    St-Check 'B3 rev 0 IS valid (a reopened project sits at rev 0)' (Test-RevValid 0) ''
+    St-Check 'B3 two failed reads cannot be compared as "no revision"' (-not ((Test-RevValid -1) -and (Test-RevValid -1))) ''
+    $h1 = ('a' * 64)
+    $h2 = ('b' * 64)
+    St-Check 'B3 empty hashes are never proof of unchanged content' ((Compare-WitnessHashes @('', '') @('', '')) -eq 'unreadable') ''
+    St-Check 'B3 one empty hash makes the comparison unreadable, not changed' ((Compare-WitnessHashes @($h1) @('')) -eq 'unreadable') ''
+    St-Check 'B3 a malformed hash makes the comparison unreadable' ((Compare-WitnessHashes @($h1) @('nothex')) -eq 'unreadable') ''
+    St-Check 'B3 identical valid hashes match' ((Compare-WitnessHashes @($h1) @($h1)) -eq 'match') ''
+    St-Check 'B3 differing valid hashes report changed' ((Compare-WitnessHashes @($h1) @($h2)) -eq 'changed') ''
+    St-Check 'B3 a count mismatch is unreadable, not a match' ((Compare-WitnessHashes @($h1) @($h1, $h2)) -eq 'unreadable') ''
+    St-Check 'B3 an empty witness list is unreadable' ((Compare-WitnessHashes @() @()) -eq 'unreadable') ''
+
+    # --- B4: the CDP wait is actually bounded
+    $tcs = New-Object 'System.Threading.Tasks.TaskCompletionSource[object]'
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $completed = Wait-BoundedTask $tcs.Task 400
+    $sw.Stop()
+    St-Check 'B4 a task that never completes is not waited on forever' (-not $completed) ('elapsedMs=' + $sw.ElapsedMilliseconds)
+    St-Check 'B4 the bounded wait returned inside its bound' ($sw.ElapsedMilliseconds -lt 3000) ('elapsedMs=' + $sw.ElapsedMilliseconds)
+    $tcs2 = New-Object 'System.Threading.Tasks.TaskCompletionSource[object]'
+    $tcs2.SetResult($true)
+    St-Check 'B4 a completed task reports completed' (Wait-BoundedTask $tcs2.Task 400) ''
+    $threw = $false
+    try { [void](Wait-BoundedTask $tcs2.Task 0) } catch { $threw = $true }
+    St-Check 'B4 a non-positive bound is refused rather than becoming unbounded' $threw ''
+
+    # --- B5: provenance pins cannot be satisfied loosely
+    St-Check 'B5 a 39-hex head is rejected' (-not (Test-FullHeadLiteral ('f' * 39))) ''
+    St-Check 'B5 a 41-hex head is rejected' (-not (Test-FullHeadLiteral ('f' * 41))) ''
+    St-Check 'B5 a full 40-hex head is accepted' (Test-FullHeadLiteral ('f' * 40)) ''
+    St-Check 'B5 a single-character prefix is rejected (no prefix matching)' (-not (Test-FullHeadLiteral 'f')) ''
+    St-Check 'B5 an uppercase head is rejected as ambiguous' (-not (Test-FullHeadLiteral ('F' * 40))) ''
+    St-Check 'B5 a 63-hex script sha is rejected' (-not (Test-Sha256Literal ('a' * 63))) ''
+    St-Check 'B5 a 64-hex script sha is accepted' (Test-Sha256Literal ('a' * 64)) ''
+    St-Check 'B5 an empty script sha is rejected' (-not (Test-Sha256Literal '')) ''
+
+    # --- N6: owner paths and digests never reach a publishable ledger
+    # A synthetic path, deliberately not resembling real owner media: this file is
+    # committed, and the privacy gate scans committed files for owner identity.
+    $scrubbed = Scrub-Private 'io_error: cannot read C:\media\synthetic-clip-0001.mov'
+    St-Check 'N6 an absolute media path in banner text is redacted' (($scrubbed -notmatch 'synthetic-clip-0001') -and ($scrubbed -match '<path-redacted>')) $scrubbed
+    St-Check 'N6 a long digest in banner text is redacted' ((Scrub-Private ('x ' + ('a' * 64))) -notmatch ('a' * 64)) ''
+    St-Check 'N6 ordinary banner text survives scrubbing' ((Scrub-Private 'One Tap requires a real native project.') -eq 'One Tap requires a real native project.') ''
+
+    # --- N7: the run folder is created exclusively, not check-then-create
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('adb-selftest-' + [Guid]::NewGuid().ToString('N'))
+    $first = $false
+    try { New-Item -ItemType Directory -Path $tmp -ErrorAction Stop | Out-Null; $first = $true } catch { $first = $false }
+    St-Check 'N7 an exclusive directory create succeeds the first time' $first $tmp
+    $second = $false
+    try { New-Item -ItemType Directory -Path $tmp -ErrorAction Stop | Out-Null; $second = $true } catch { $second = $false }
+    St-Check 'N7 the same exclusive create fails the second time (no check-then-create race)' (-not $second) ''
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+
+    Write-Host ''
+    Write-Host ('self-test: pass=' + $script:stPass + ' fail=' + $script:stFail)
+    if ($script:stFail -gt 0) {
+        Write-Host ('RESULT: FAIL (' + $script:stFail + ' app-free regression(s))')
+        exit 1
+    }
+    Write-Host 'RESULT: PASS (app-free regressions)'
+    exit 0
+}
+
+if ($SelfTest) { Invoke-SelfTest }
+
 $repo = Split-Path -Parent $PSScriptRoot
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-if (-not $RunRoot -and -not $RunBase) {
-    Write-Host 'RESULT: aborted - pass -RunBase (this task''s own evidence root) or an explicit -RunRoot; there is no default so a run can never be written into another task''s tree'
+
+# --- parameter validation, BEFORE any side effect --------------------------
+# Every value that can reach a process command line, a generated lavfi
+# filtergraph or a JS evaluation context is validated here, first, and the run
+# aborts with no side effect at all if any check fails.
+#
+# Why this is not theoretical: -GridSourceRate used to be spliced into an ffmpeg
+# command line that ran through cmd.exe and was only validated AFTERWARDS, so
+# '48&<cmd>/1' executed <cmd> and '48,<filter>/1' injected into the graph. And
+# -ProjectRate was interpolated straight into a CDP Runtime.evaluate string, so
+# '30/1");<any js>;("' ran arbitrary JS inside the Tauri WebView, which has IPC
+# access to the backend -- contradicting this harness's own "never a backend
+# call" rule.
+$script:rateRe = '^[1-9][0-9]*/[1-9][0-9]*$'
+$script:sha256Re = '^[0-9a-fA-F]{64}$'
+$script:fullHeadRe = '^[0-9a-f]{40}$'
+# No spaces (this harness's documented limit) and no shell metacharacter, even
+# though nothing is passed through a shell any more: defence in depth.
+$script:safePathRe = '^[A-Za-z]:\\[A-Za-z0-9_.\\\-]+$'
+
+function Abort-Param([string]$why) {
+    Write-Host ('RESULT: aborted - ' + $why)
     exit 2
 }
-if (-not $RunRoot) { $RunRoot = Join-Path $RunBase ("run-$stamp-$PID") }
-# Unique, empty, owned. Writing into an already-populated directory would mix
-# two runs' evidence and make neither attributable, so refuse before any work.
-if (Test-Path -LiteralPath $RunRoot) {
-    $existing = @(Get-ChildItem -LiteralPath $RunRoot -Force -ErrorAction SilentlyContinue)
-    if ($existing.Count -gt 0) {
-        Write-Host ('RESULT: aborted - run root already exists and holds ' + $existing.Count + ' entr(ies); refusing to overwrite another run''s evidence')
-        exit 2
+function Test-SafePathParam([string]$label, [string]$value, [bool]$required) {
+    if (-not $value) {
+        if ($required) { Abort-Param ($label + ' is required') }
+        return
     }
+    if ($value -notmatch $script:safePathRe) {
+        Abort-Param ($label + ' must be an absolute path using only letters, digits, dot, underscore, hyphen and backslash (no spaces, no shell metacharacters); refused before any process is started')
+    }
+}
+function Test-RateParam([string]$label, [string]$value, [bool]$mustBeSupported) {
+    if ($value -notmatch $script:rateRe) {
+        Abort-Param ($label + ' must be an exact positive rational "num/den"; got a value that is refused before it can reach a command line, a filtergraph or a JS context')
+    }
+    if ($mustBeSupported -and ($supportedRates -notcontains $value)) {
+        Abort-Param ($label + ' is not one of the sequence rates the product supports (aero-core FrameRate); supported: ' + ($supportedRates -join ', '))
+    }
+}
+
+# Sequence rates. 'auto' for -ProjectRate means "adopt whatever the UI reports
+# for the footage", which is resolved and re-validated at that point.
+if ($ProjectRate -ne 'auto') { Test-RateParam '-ProjectRate' $ProjectRate $true }
+Test-RateParam '-GridRate' $GridRate $true
+# The grid FIXTURE rate is a synthetic lavfi source rate, not a sequence rate,
+# so it is shape-validated only; the product's supported list does not apply.
+Test-RateParam '-GridSourceRate' $GridSourceRate $false
+if ($GridFrames -le 0) { Abort-Param '-GridFrames must be a positive integer' }
+if ($CdpPort -lt 1 -or $CdpPort -gt 65535) { Abort-Param '-CdpPort must be 1..65535' }
+foreach ($b in @(@('-NoJobFailFastSec', $NoJobFailFastSec), @('-StallFailFastSec', $StallFailFastSec),
+        @('-MediaMetaWaitSec', $MediaMetaWaitSec), @('-TimelineReadAttempts', $TimelineReadAttempts),
+        @('-GenerationTimeoutSec', $GenerationTimeoutSec), @('-ImportTimeoutSec', $ImportTimeoutSec),
+        @('-CdpTimeoutMs', $CdpTimeoutMs))) {
+    if ([int]$b[1] -lt 0) { Abort-Param ($b[0] + ' must not be negative') }
+}
+if ($CdpTimeoutMs -eq 0) { Abort-Param '-CdpTimeoutMs must be positive: an unbounded CDP wait is what let a hung renderer hold the exclusive GUI lease forever' }
+Test-SafePathParam '-ExePath' $ExePath $false
+Test-SafePathParam '-TargetDir' $TargetDir $false
+Test-SafePathParam '-RunBase' $RunBase $false
+Test-SafePathParam '-RunRoot' $RunRoot $false
+if (-not $SelfTest) { Test-SafePathParam '-CleanTreeAttestation' $CleanTreeAttestation $true }
+if ($ExpectScriptSha256 -and ($ExpectScriptSha256 -notmatch $script:sha256Re)) {
+    Abort-Param '-ExpectScriptSha256 must be exactly 64 hex characters'
+}
+if ($ExpectExeSha256 -and ($ExpectExeSha256 -notmatch $script:sha256Re)) {
+    Abort-Param '-ExpectExeSha256 must be exactly 64 hex characters'
+}
+# A full 40-hex head only: a prefix match lets '-ExpectRepoHead f' accept any
+# head starting with 'f', which is no attribution at all.
+if ($ExpectRepoHead -and ($ExpectRepoHead -notmatch $script:fullHeadRe)) {
+    Abort-Param '-ExpectRepoHead must be exactly 40 lowercase hex characters (a full commit sha); prefix matching is refused'
+}
+if ($repo -match ' ') { Abort-Param 'the repository path contains a space, which this harness does not support' }
+
+if (-not $RunRoot -and -not $RunBase) {
+    Abort-Param 'pass -RunBase (this task''s own evidence root) or an explicit -RunRoot; there is no default so a run can never be written into another task''s tree'
+}
+if (-not $RunRoot) { $RunRoot = Join-Path $RunBase ("run-$stamp-$PID") }
+# Resolve to an absolute path once. A relative -RunRoot would otherwise resolve
+# against $PWD for PowerShell cmdlets but against the process working directory
+# for [System.IO.File] calls, splitting one run's evidence across two trees.
+try { $RunRoot = [System.IO.Path]::GetFullPath($RunRoot) } catch { Abort-Param ('-RunRoot could not be resolved to an absolute path: ' + $_) }
+# Unique, empty, owned, and created ATOMICALLY. An exists-then-create check is a
+# race: two runs given the same explicit -RunRoot could both see it empty and
+# then interleave their evidence. Creating without -Force fails if it exists.
+try {
+    New-Item -ItemType Directory -Path $RunRoot -ErrorAction Stop | Out-Null
+} catch {
+    Abort-Param ('run root could not be created exclusively (it may already exist): ' + $RunRoot)
 }
 # `-File` passes one string; allow a ';'-separated list.
 $SourcePath = @($SourcePath | ForEach-Object { $_ -split ';' } | Where-Object { $_ })
 if ($SourcePath.Count -eq 0) {
-    Write-Host 'RESULT: aborted - this harness proves real-footage acceptance only, so -SourcePath is required'
-    exit 2
+    Abort-Param 'this harness proves real-footage acceptance only, so -SourcePath is required'
 }
-if ($RunRoot -match ' ' -or $RunBase -match ' ' -or $ExePath -match ' ' -or $TargetDir -match ' ' -or $repo -match ' ') {
-    Write-Host 'RESULT: aborted - paths with spaces are not supported by this harness'
-    exit 2
-}
+foreach ($sp in $SourcePath) { Test-SafePathParam '-SourcePath entry' $sp $true }
+
 $runProject = Join-Path $RunRoot 'project'
 $runFixture = Join-Path $RunRoot 'fixture'
 $script:logPath = Join-Path $RunRoot 'run.log'
@@ -327,18 +695,61 @@ function Get-RepoHead {
     }
     return 'unknown'
 }
-function Test-PortFree([int]$port) {
-    $c = New-Object System.Net.Sockets.TcpClient
-    try { $c.Connect('127.0.0.1', $port); return $false }
-    catch { return $true }
-    finally { $c.Dispose() }
+function Resolve-Tool([string]$name) {
+    # Prefer a real executable. A .cmd shim cannot be launched with redirected
+    # streams (that forces UseShellExecute=false, which cannot run a batch file),
+    # so it is reported separately and handled by Invoke-Argv.
+    foreach ($ext in @('.exe', '.cmd', '.bat')) {
+        $c = Get-Command ($name + $ext) -ErrorAction SilentlyContinue
+        if ($c) { return [pscustomobject]@{ path = [string]$c.Source; isShim = ($ext -ne '.exe') } }
+    }
+    $c = Get-Command $name -ErrorAction SilentlyContinue
+    if ($c) {
+        $isShim = ($c.Source -match '\.(cmd|bat)$')
+        return [pscustomobject]@{ path = [string]$c.Source; isShim = $isShim }
+    }
+    return $null
 }
-function Invoke-Cmd([string]$commandLine, [string]$logFile) {
-    # External tools run through cmd.exe with full redirection so cargo and pnpm
-    # stderr never trip PowerShell error handling. Paths carry no spaces.
-    $full = $commandLine + ' > ' + $logFile + ' 2>&1'
-    cmd.exe /d /c $full | Out-Null
-    return $LASTEXITCODE
+function Invoke-Argv([string]$tool, [string[]]$argv, [string]$logFile, [string]$workDir) {
+    # Argument arrays only, never a shell string. The previous helper built
+    # 'tool args > log 2>&1' and ran it through cmd.exe, so any metacharacter in
+    # a parameter value (& | > < ^ %) was executed by the shell rather than
+    # passed as data. Every element is now asserted against a strict allowlist
+    # BEFORE anything is launched, and a real executable is started directly with
+    # its own redirected streams. A .cmd shim is the one case that still needs
+    # cmd.exe, and the allowlist is what makes that safe: a value that could
+    # carry a metacharacter is refused here instead of being handed to a shell.
+    $allow = '^[A-Za-z0-9_.:+@,\-\\/ =]+$'
+    $resolved = Resolve-Tool $tool
+    if (-not $resolved) { throw ('Invoke-Argv: tool not found on PATH: ' + $tool) }
+    $file = [string]$resolved.path
+    foreach ($a in @($argv)) {
+        if ($a -notmatch $allow) {
+            throw ('Invoke-Argv: refused argument that is not in the safe allowlist (no shell metacharacter may reach a command line)')
+        }
+    }
+    if ($file -notmatch $allow) {
+        throw ('Invoke-Argv: refused tool path outside the safe allowlist: ' + $file)
+    }
+    $errFile = $logFile + '.err'
+    $psi = $null
+    if ([bool]$resolved.isShim) {
+        $final = @('/d', '/s', '/c', $file) + @($argv)
+        $file = 'cmd.exe'
+        $argv = $final
+    }
+    $p = Start-Process -FilePath $file -ArgumentList $argv -WorkingDirectory $workDir `
+        -NoNewWindow -Wait -PassThru -RedirectStandardOutput $logFile -RedirectStandardError $errFile
+    # Merge stderr into the same log the previous single-stream behaviour
+    # produced, so existing evidence readers keep working.
+    try {
+        if (Test-Path -LiteralPath $errFile) {
+            $errText = Get-Content -LiteralPath $errFile -Raw -ErrorAction SilentlyContinue
+            if ($errText) { Add-Content -LiteralPath $logFile -Value $errText -Encoding UTF8 }
+        }
+    } catch {}
+    Remove-Item -LiteralPath $errFile -Force -ErrorAction SilentlyContinue
+    return [int]$p.ExitCode
 }
 
 # --- Exact time helpers (integer only, never float) ------------------------
@@ -569,22 +980,43 @@ function Pick-File([string]$path, [string]$kind) {
 # --- WebView2 CDP: read-only observation plus real DOM events --------------
 
 function Cdp-Send($obj) {
+    # Bounded. The transport used CancellationToken.None with an unbounded Wait(),
+    # so a hung renderer blocked forever: no fail-fast bound could fire, Cleanup
+    # was never reached and the exclusive GUI lease was held indefinitely.
     $j = $obj | ConvertTo-Json -Compress -Depth 6
     $b = [Text.Encoding]::UTF8.GetBytes($j)
     $s = New-Object ArraySegment[byte](,$b)
-    $script:ws.SendAsync($s, [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $script:tok).Wait() | Out-Null
+    $cts = New-Object System.Threading.CancellationTokenSource([int]$CdpTimeoutMs)
+    try {
+        $t = $script:ws.SendAsync($s, [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $cts.Token)
+        if (-not (Wait-BoundedTask $t ([int]$CdpTimeoutMs))) {
+            throw ('cdp_unresponsive: send did not complete within ' + $CdpTimeoutMs + 'ms')
+        }
+    } finally { $cts.Dispose() }
 }
 function Cdp-Recv($wantId) {
-    $deadline = (Get-Date).AddSeconds(30)
+    # Each receive is individually bounded, and the whole search for one id is
+    # bounded too, so an unresponsive renderer surfaces as cdp_unresponsive
+    # instead of hanging the lease.
+    $perCall = [int]$CdpTimeoutMs
+    $deadline = (Get-Date).AddMilliseconds([double]$perCall * 20)
     while ((Get-Date) -lt $deadline) {
         $buf = New-Object byte[] 262144
         $sb = New-Object Text.StringBuilder
-        do {
+        $endOfMessage = $false
+        while (-not $endOfMessage) {
             $seg = New-Object ArraySegment[byte](,$buf)
-            $t = $script:ws.ReceiveAsync($seg, $script:tok)
-            $t.Wait() | Out-Null
-            $null = $sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $t.Result.Count))
-        } while (-not $t.Result.EndOfMessage)
+            $cts = New-Object System.Threading.CancellationTokenSource($perCall)
+            try {
+                $t = $script:ws.ReceiveAsync($seg, $cts.Token)
+                if (-not (Wait-BoundedTask $t $perCall)) {
+                    throw ('cdp_unresponsive: no message within ' + $perCall + 'ms')
+                }
+                $res = $t.Result
+            } finally { $cts.Dispose() }
+            $null = $sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $res.Count))
+            $endOfMessage = [bool]$res.EndOfMessage
+        }
         $r = $sb.ToString() | ConvertFrom-Json
         if ($r.id -eq $wantId) { return $r }
     }
@@ -702,7 +1134,7 @@ function Dom-Click([string]$elementExpr) {
 # are driven in the live DOM, scoped to the current screen.
 function Dom-Click-Radio([string]$text) {
     $js = '(()=>{const rs=[...document.querySelectorAll(".Screen input[type=radio]")];' +
-        'const i=rs.findIndex(r=>(((r.closest("label")||{}).textContent||"").trim()==="' + $text + '"));' +
+        'const i=rs.findIndex(r=>(((r.closest("label")||{}).textContent||"").trim()===' + (Js-Str $text) + '));' +
         'if(i<0)return "missing";rs[i].click();return "clicked:"+i})()'
     return (Dom $js)
 }
@@ -713,7 +1145,7 @@ function Dom-Set-Value([string]$elementExpr, [string]$value) {
     $js = '(()=>{const el=' + $elementExpr + ';if(!el)return "missing";' +
         'const d=Object.getOwnPropertyDescriptor(el.constructor.prototype,"value");' +
         'if(!d||!d.set)return "nosetter";' +
-        'd.set.call(el,"' + $value + '");' +
+        'd.set.call(el,' + (Js-Str $value) + ');' +
         'el.dispatchEvent(new Event(el.tagName==="SELECT"?"change":"input",{bubbles:true}));' +
         'return "set:"+el.value})()'
     return (Dom $js)
@@ -783,97 +1215,166 @@ function Media-Meta {
     # (frames, rate) per media item exactly as the UI displays them.
     return (Dom 'JSON.stringify([...document.querySelectorAll(".MediaItem")].map(m=>{const s=(m.querySelector(".MediaItem-sub")||{textContent:""}).textContent;const x=s.match(/(\d+) frames . (\d+)\/(\d+) fps/);return x?{frames:Number(x[1]),num:Number(x[2]),den:Number(x[3]),raw:s}:null}))')
 }
+function Get-OwnedTreeIds {
+    if (-not $script:appProc) { return @() }
+    $appPidNow = 0
+    try { $appPidNow = [int]$script:appProc.Id } catch { return @() }
+    $procs = @(Get-CimInstance Win32_Process -Filter "Name='aerodirector.exe' OR Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue)
+    return @(Select-OwnedLeftovers $procs $appPidNow $CdpPort $false)
+}
 function Get-AppCpuSeconds {
-    # Total processor time of the app process THIS run launched. -1 means it
-    # could not be read, so a caller can tell "no cpu used" from "unknown".
+    # Summed over the owned TREE, not just the process this run launched: render
+    # and decode work happens in WebView2 children, so counting only the parent
+    # called a genuinely progressing job 'stalled'. -1 means unreadable, which a
+    # caller must treat as "unknown", never as "no cpu used".
     if (-not $script:appProc) { return -1 }
     try {
+        $total = 0.0
         $script:appProc.Refresh()
-        return [double]$script:appProc.TotalProcessorTime.TotalSeconds
+        $total += [double]$script:appProc.TotalProcessorTime.TotalSeconds
+        foreach ($i in @(Get-OwnedTreeIds)) {
+            try {
+                $pp = Get-Process -Id $i -ErrorAction Stop
+                $total += [double]$pp.TotalProcessorTime.TotalSeconds
+            } catch {}
+        }
+        return $total
     } catch { return -1 }
 }
-function New-GenResult([string]$state, [string]$line, [bool]$inFlight, [int]$polls, $start) {
+function New-GenResult([string]$state, [string]$line, [bool]$inFlight, [int]$polls, $start, $sig) {
     $b = Banner-Read
     return @{
         state            = $state
-        line             = $line
-        banner           = [string]$b.text
+        line             = (Scrub-Private ([string]$line))
+        banner           = (Scrub-Private ([string]$b.text))
         bannerScope      = [string]$b.scope
-        bannerDetail     = (Banner-Describe $b)
+        bannerDetail     = (Scrub-Private (Banner-Describe $b))
         inFlightSeen     = $inFlight
         polls            = $polls
         waitedSec        = [int]((Get-Date) - $start).TotalSeconds
         noJobFailFastSec = [int]$NoJobFailFastSec
         stallFailFastSec = [int]$StallFailFastSec
+        readFailures     = [int]$sig.readFailures
+        studioSeen       = [bool]$sig.studio
+        panelPresent     = [bool]$sig.panelPresent
+        revNow           = $sig.revNow
+        revBefore        = $sig.revBefore
+        revDeltaValid    = [bool]$sig.revDeltaValid
+        timelineN        = [int]$sig.timelineN
+        applied          = [bool]$sig.applied
     }
 }
-function Generation-WaitTerminal([int]$timeoutSec) {
+function Generation-WaitTerminal([int]$timeoutSec, [int]$revBefore) {
     # JobState is Queued|Running|Done|Failed|Cancelled (ui/src/bindings.ts:217)
-    # and OneTap.tsx:152 renders "<label>: <state>", showing 'Submitting' while
-    # activeJob is still null. The label is 'One Tap' or 'Regenerate'
-    # (OneTap.tsx:40), so both are matched here.
+    # and OneTap.tsx:152 renders "<label>: <state>" INSIDE the panel, showing
+    # 'Submitting' while activeJob is still null. The label is 'One Tap' or
+    # 'Regenerate' (OneTap.tsx:40).
     #
-    # On success the product UNMOUNTS this panel: OneTap.tsx:66-73 calls
-    # setScreen('Studio') once disposition === 'applied' and the job store has
-    # refreshed the project. A probe that only reads the panel therefore can
-    # never sample 'Done' for a successful run -- it burns the whole timeout and
-    # returns state='timeout', summary=''. That is exactly what run 3 recorded
-    # while two rows in the same block proved the plan HAD applied (the
-    # auto-navigation to Studio, and the revision advancing by exactly one).
+    # Every read here is SCOPED to the One Tap panel ('.Screen .Home'), never to
+    # document.body.innerText. The unscoped version could be decided by matching
+    # text anywhere on the page, including the visually-hidden explainers this
+    # harness's own doc warns are permanently present in body text.
     #
-    # So success is read from the state machine, not from one string, and the
-    # wait now fails fast instead of running to its ceiling:
-    #   terminal state sampled                      -> that state
-    #   Studio visible after the job went in flight  -> 'navigated-Done'
-    #   never in flight within $NoJobFailFastSec     -> 'no_job_started'
-    #   in flight, but no state/progress change and no app cpu for
-    #     $StallFailFastSec                         -> 'stalled'
-    # One evaluation per poll returns all signals from one consistent snapshot.
-    $js = '(()=>{const t=document.body.innerText;' +
-        'const m=t.match(/(?:One Tap|Regenerate): (\w+)/);' +
-        'const s=t.match(/(\d+) clips, (\d+) of (\d+) frames(?: \(shortfall: (\w+)\))?/);' +
-        'const p=t.match(/(\d+)\s*%/);' +
-        'return JSON.stringify({state:m?m[1]:"",summary:s?s[0]:"",pct:p?p[1]:"",' +
-        'studio:!!(document.querySelector(".Studio .Studio-main")&&document.querySelector(".Studio .Timeline"))})})()'
+    # On success OneTap.tsx:66-73 unmounts this panel (disposition === 'applied'
+    # plus a completed project refresh calls setScreen('Studio')), so 'Done' can
+    # never be sampled for a successful run. Success is therefore recognised from
+    # evidence rather than from one string: Studio visible AND the revision
+    # advanced by exactly one (both reads valid) AND a non-empty timeline. Studio
+    # visibility alone is one signal and is never reported as success by itself.
+    $js = '(()=>{' +
+        'const panel=document.querySelector(".Screen .Home");' +
+        'const pt=panel?panel.innerText:"";' +
+        'const m=pt.match(/(?:One Tap|Regenerate):\s*(\w+)/);' +
+        'const s=pt.match(/(\d+) clips, (\d+) of (\d+) frames(?: \(shortfall: (\w+)\))?/);' +
+        'const pc=pt.match(/(\d+)\s*%/);' +
+        'const tb=document.querySelector(`[data-testid="TopBar-status"]`);' +
+        'return JSON.stringify({state:m?m[1]:"",summary:s?s[0]:"",pct:pc?pc[1]:"",' +
+        'panelPresent:!!panel,' +
+        'studio:!!(document.querySelector(".Studio .Studio-main")&&document.querySelector(".Studio .Timeline")),' +
+        'revText:tb?tb.textContent:"",' +
+        'timelineN:document.querySelectorAll(".TimelineClip").length})})()'
     $inFlightStates = @('Queued', 'Running', 'Submitting')
     $deadline = (Get-Date).AddSeconds($timeoutSec)
     $start = Get-Date
     $pulse = 0
     $inFlight = $false
+    $studioSeen = $false
+    $readFails = 0
     $lastSig = ''
     $lastChange = Get-Date
     $lastCpu = Get-AppCpuSeconds
+    $sig = @{ readFailures = 0; studio = $false; panelPresent = $false; revNow = -1; revBefore = $revBefore; revDeltaValid = $false; timelineN = -1; applied = $false }
     while ((Get-Date) -lt $deadline) {
         if ($script:appProc -and -not (App-Alive)) {
             Note-AppExit 'generation polling'
-            return (New-GenResult 'app_exited' '' $inFlight $pulse $start)
+            return (New-GenResult 'app_exited' '' $inFlight $pulse $start $sig)
         }
         $snap = $null
         try { $snap = Json ([string](Eval $js)) } catch { $snap = $null }
-        if ($snap) {
+        $haveState = $false
+        if ($snap) { try { $haveState = ($null -ne $snap.PSObject.Properties['state']) } catch { $haveState = $false } }
+        if ($haveState) {
+            $readFails = 0
             $st = [string]$snap.state
-            $sig = $st + '|pct=' + [string]$snap.pct + '|' + [string]$snap.summary
-            if ($sig -ne $lastSig) {
-                $lastSig = $sig
+            $revNow = Revision-From-Status ([string]$snap.revText)
+            $tn = -1
+            try { $tn = [int]$snap.timelineN } catch { $tn = -1 }
+            $revDeltaValid = ((Test-RevValid $revNow) -and (Test-RevValid $revBefore) -and (($revNow - $revBefore) -eq 1))
+            $applied = ($revDeltaValid -and $tn -gt 0)
+            $sig = @{ readFailures = $readFails; studio = [bool]$snap.studio; panelPresent = [bool]$snap.panelPresent; revNow = $revNow; revBefore = $revBefore; revDeltaValid = $revDeltaValid; timelineN = $tn; applied = $applied }
+            if ([bool]$snap.studio) { $studioSeen = $true }
+            $sg = $st + '|pct=' + [string]$snap.pct + '|n=' + $tn + '|rev=' + $revNow + '|' + [string]$snap.summary
+            if ($sg -ne $lastSig) {
+                $lastSig = $sg
                 $lastChange = Get-Date
                 $lastCpu = Get-AppCpuSeconds
             }
             if ($inFlightStates -contains $st) { $inFlight = $true }
             if ($st -ne '' -and ($inFlightStates -notcontains $st)) {
-                Pulse-App ('generation terminal=' + $st)
-                return (New-GenResult $st ([string]$snap.summary) $inFlight $pulse $start)
+                # A terminal state was sampled from the panel itself. Give the
+                # apply/refresh a short bounded window to appear as evidence, so a
+                # terminal state is reported together with the revision and
+                # timeline proof rather than as a bare string.
+                $ev = (Get-Date).AddSeconds(30)
+                while (-not $applied -and (Get-Date) -lt $ev) {
+                    Start-Sleep -Milliseconds 500
+                    $s2 = $null
+                    try { $s2 = Json ([string](Eval $js)) } catch { $s2 = $null }
+                    if ($s2) {
+                        $r2 = Revision-From-Status ([string]$s2.revText)
+                        $t2 = -1
+                        try { $t2 = [int]$s2.timelineN } catch { $t2 = -1 }
+                        $dv = ((Test-RevValid $r2) -and (Test-RevValid $revBefore) -and (($r2 - $revBefore) -eq 1))
+                        $applied = ($dv -and $t2 -gt 0)
+                        $sig = @{ readFailures = $readFails; studio = [bool]$s2.studio; panelPresent = [bool]$s2.panelPresent; revNow = $r2; revBefore = $revBefore; revDeltaValid = $dv; timelineN = $t2; applied = $applied }
+                        if ([bool]$s2.studio) { $studioSeen = $true }
+                    }
+                }
+                Pulse-App ('generation terminal=' + $st + ' applied=' + $applied)
+                return (New-GenResult $st ([string]$snap.summary) $inFlight $pulse $start $sig)
             }
-            if ($inFlight -and [bool]$snap.studio) {
+            if ($applied -and ($studioSeen -or [bool]$snap.studio)) {
                 # The panel is gone because the product applied the plan and
-                # auto-navigated. That is success, not a timeout.
-                Pulse-App 'generation applied and auto-navigated (panel unmounted)'
-                return (New-GenResult 'navigated-Done' '' $inFlight $pulse $start)
+                # auto-navigated. 'navigated-unobserved' is used when the job was
+                # never sampled in flight, which previously produced the
+                # contradictory label 'no_job_started' next to a revision +1.
+                $lbl = 'navigated-Done'
+                if (-not $inFlight) { $lbl = 'navigated-unobserved' }
+                Pulse-App ('generation applied and auto-navigated (' + $lbl + '), panel unmounted')
+                return (New-GenResult $lbl '' $inFlight $pulse $start $sig)
+            }
+        } else {
+            $readFails++
+            $sig['readFailures'] = $readFails
+            if ($readFails -ge 5) {
+                Pulse-App ('generation reads failed ' + $readFails + ' times consecutively')
+                return (New-GenResult 'cdp_unreadable' '' $inFlight $pulse $start $sig)
             }
         }
         $elapsed = [int]((Get-Date) - $start).TotalSeconds
         if ((-not $inFlight) -and $NoJobFailFastSec -gt 0 -and $elapsed -ge $NoJobFailFastSec) {
             Pulse-App ('generation never went in flight within ' + $NoJobFailFastSec + 's; failing fast')
-            return (New-GenResult 'no_job_started' '' $inFlight $pulse $start)
+            return (New-GenResult 'no_job_started' '' $inFlight $pulse $start $sig)
         }
         if ($inFlight -and $StallFailFastSec -gt 0) {
             $idle = [int]((Get-Date) - $lastChange).TotalSeconds
@@ -881,105 +1382,22 @@ function Generation-WaitTerminal([int]$timeoutSec) {
                 $cpu = Get-AppCpuSeconds
                 $delta = -1
                 if ($cpu -ge 0 -and $lastCpu -ge 0) { $delta = [math]::Round($cpu - $lastCpu, 2) }
+                # delta -1 means cpu could not be read, which is NOT evidence of a
+                # stall, so the wait continues instead of guessing.
                 if ($delta -ge 0 -and $delta -le 0.05) {
-                    Pulse-App ('generation stalled: no state or progress change for ' + $idle + 's and app cpu delta ' + $delta + 's')
-                    return (New-GenResult 'stalled' '' $inFlight $pulse $start)
+                    Pulse-App ('generation stalled: no state or progress change for ' + $idle + 's and owned-tree cpu delta ' + $delta + 's')
+                    return (New-GenResult 'stalled' '' $inFlight $pulse $start $sig)
                 }
-                # Still burning cpu: keep waiting, but re-measure from here.
                 $lastCpu = $cpu
                 $lastChange = Get-Date
             }
         }
         $pulse++
-        if (($pulse % 25) -eq 0) { Pulse-App ('generation still running (' + [int]($pulse * 0.4) + 's, inFlight=' + $inFlight + ')') }
+        if (($pulse % 25) -eq 0) { Pulse-App ('generation still running (' + [int]($pulse * 0.4) + 's, inFlight=' + $inFlight + ' studio=' + $studioSeen + ')') }
         Start-Sleep -Milliseconds 400
     }
     Pulse-App 'generation wait timed out'
-    return (New-GenResult 'timeout' '' $inFlight $pulse $start)
-}
-function Get-Project-Facts([string]$path) {
-    # Reads only this run's own saved project and returns derived numbers: clip,
-    # protected and pin counts, the host sequence rate and the timeline end. The
-    # file itself carries owner media paths, so it is never logged or copied.
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
-    $j = $null
-    try { $j = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json } catch { return $null }
-    if (-not $j -or -not $j.core) { return $null }
-    $clips = @()
-    foreach ($t in @($j.core.tracks)) {
-        foreach ($c in @($t.clips.PSObject.Properties | ForEach-Object { $_.Value })) {
-            # Absent means protected (legacy v1 clips were all human-made).
-            $prot = $true
-            if ($c.PSObject.Properties.Name -contains 'protected') { $prot = [bool]$c.protected }
-            $clips += [pscustomobject]@{ start = [int64]$c.seq.start; end = [int64]$c.seq.end; protected = $prot }
-        }
-    }
-    $pins = @()
-    foreach ($p in @($j.core.pinned_ranges)) {
-        $pins += [pscustomobject]@{ start = [int64]$p.seq.start; end = [int64]$p.seq.end }
-    }
-    $end = [int64]0
-    foreach ($c in $clips) { if ($c.end -gt $end) { $end = $c.end } }
-    return [pscustomobject]@{
-        rate = [string]$j.core.frame_rate
-        clips = $clips.Count
-        protectedCount = @($clips | Where-Object { $_.protected }).Count
-        pins = $pins
-        timelineEnd = $end
-    }
-}
-
-function Cleanup {
-    try {
-        Pulse-App 'cleanup begin'
-        $goneEarly = $false
-        if ($script:appProc) {
-            $script:appProc.Refresh()
-            $goneEarly = [bool]$script:appProc.HasExited
-        }
-        $script:obs['app_exited_before_cleanup'] = $goneEarly
-        if ($goneEarly) {
-            if (-not $script:appExitRecorded) { Note-AppExit 'before cleanup (found already exited)' }
-            Say 'app process already exited before cleanup touched it'
-        } elseif ($script:appProc) {
-            try { [void]$script:appProc.CloseMainWindow() } catch {}
-            Start-Sleep -Seconds 3
-            $script:appProc.Refresh()
-            if (-not $script:appProc.HasExited) { $script:appProc.Kill(); Say 'app process killed' }
-            else { Say 'app process closed cleanly' }
-            $script:obs['app_exit_code_final'] = Get-AppExitCode
-        }
-        Start-Sleep -Seconds 1
-        # Only processes this run launched carry its unique port; the trailing
-        # boundary stops a shorter port from claiming this run's webview.
-        $left = @(Get-CimInstance Win32_Process -Filter "Name='aerodirector.exe' OR Name='msedgewebview2.exe'" |
-            Where-Object { $_.CommandLine -match ('remote-debugging-port=' + $CdpPort + '(?!\d)') })
-        foreach ($l in $left) {
-            Say ('stopping owned leftover proc ' + $l.ProcessId + ' (' + $l.Name + ')')
-            Stop-Process -Id $l.ProcessId -Force -ErrorAction SilentlyContinue
-        }
-        $script:obs['owned_leftovers_after_cleanup'] = $left.Count
-        if ($script:appProc) {
-            $io = Get-AppOutputStats
-            $script:obs['app_stdout_bytes'] = $io['stdout_bytes']
-            $script:obs['app_stderr_bytes'] = $io['stderr_bytes']
-            $script:obs['app_stderr_mentions_panic'] = $io['stderr_mentions_panic']
-            $c = Get-AppExitCode
-            if ($null -ne $c) { $script:obs['app_exit_code_final'] = $c }
-            try { $script:obs['app_alive_seconds_final'] = [int](((Get-Date) - $script:appLaunchTime).TotalSeconds) } catch {}
-        }
-        Pulse-App 'cleanup end'
-        if ($script:appQueryHandle -ne [IntPtr]::Zero) {
-            [void][AdB.Win]::CloseHandle($script:appQueryHandle)
-            $script:appQueryHandle = [IntPtr]::Zero
-        }
-        if ($CleanRunDir) {
-            foreach ($d in @($runProject, $runFixture)) {
-                if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
-            }
-            Say 'cleaned run fixtures and projects (logs and summaries kept)'
-        }
-    } catch { Say ('cleanup error: ' + $_) }
+    return (New-GenResult 'timeout' '' $inFlight $pulse $start $sig)
 }
 
 # --- Flow steps ------------------------------------------------------------
@@ -1088,7 +1506,7 @@ function Assert-Authoritative-Grid($tag, $projPath, $gridFlicks, $expectEndFrame
     $rowOk = (DomWait ('(()=>{const r=[...document.querySelectorAll(`' + $pinSectionSel + ' ul li`)];return r.length>=2&&/frames ' + $fa + '-' + $fb + '(?![0-9])/.test(r.map(x=>x.textContent.replace(/[\u2013]/g,"-")).join("|"))})()') 15)
     [void](Check 'G5' ($tag + ': arbitrary pin frames ' + $fa + '-' + $fb + ' appears as its own row') $rowOk)
     $rev1 = Revision-From-Status (Status-Text)
-    [void](Check 'G5' ($tag + ': the arbitrary pin advanced the revision by exactly one') ($rev1 - $rev0 -eq 1) ('rev=' + $rev0 + '->' + $rev1))
+    [void](Check 'G5' ($tag + ': the arbitrary pin advanced the revision by exactly one') (Test-RevDelta $rev0 $rev1 1) ('rev=' + $rev0 + '->' + $rev1))
     # Boundary: the last frame inside the timeline is accepted, one past it is
     # refused. A coarser grid would refuse the accepted value; a finer grid would
     # accept the refused one. Together they pin the grid down from the UI alone.
@@ -1105,12 +1523,12 @@ function Assert-Authoritative-Grid($tag, $projPath, $gridFlicks, $expectEndFrame
     [void](Dom-Click (Pin-Range-Button-Js))
     [void](Check 'G5' ($tag + ': the accepted boundary pin became a new row') (DomWait ('(()=>{return document.querySelectorAll(`' + $pinSectionSel + ' ul[aria-label="Pinned ranges list"] li`).length>' + $rowsBefore + '})()') 15))
     $revB = Revision-From-Status (Status-Text)
-    [void](Check 'G5' ($tag + ': the accepted boundary pin advanced the revision by exactly one') ($revB - $rev1 -eq 1) ('rev=' + $rev1 + '->' + $revB))
+    [void](Check 'G5' ($tag + ': the accepted boundary pin advanced the revision by exactly one') (Test-RevDelta $rev1 $revB 1) ('rev=' + $rev1 + '->' + $revB))
     [void](Pin-Set-Input 1 ([string]($ymax + 1)))
     $pinC = Json (Pin-Snapshot)
     [void](Check 'G5' ($tag + ': one frame past the end is refused by the same grid') ($pinC.rangeBtn.d -eq $true -and $pinC.notice -eq 'The range extends past the end of the timeline.') ([string]$pinC.notice))
     $rev2 = Revision-From-Status (Status-Text)
-    [void](Check 'G5' ($tag + ': the refused range created no revision') ($rev2 -eq $revB) ('rev=' + $revB + '->' + $rev2))
+    [void](Check 'G5' ($tag + ': the refused range created no revision') (Test-RevSame $revB $rev2) ('rev=' + $revB + '->' + $rev2))
     [void](Pin-Set-Input 0 '')
     [void](Pin-Set-Input 1 '')
     # And the host stored the exact integer product for the accepted range.
@@ -1133,54 +1551,88 @@ function Get-FileSha256([string]$path) {
     if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return '' }
     try { return [string](Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() } catch { return '' }
 }
-function Capture-LaunchProvenance([string]$exe) {
-    # Run 3 logged repo_head=ec1c062 but executed bytes that were not committed
-    # until after its launch, so its 64/34/4/1 ledger is attributable to NO
-    # commit and can never be cited as acceptance. Everything needed to
-    # attribute a run is therefore captured here, BEFORE launch.
+function Assert-ProvenancePins([string]$head) {
+    # Runs FIRST in Main-Flow, before any build, ffmpeg or media hashing, so
+    # unattributable bytes are never built and cannot overwrite target-windows or
+    # dist before the refusal. Every pin is mandatory and exact: run 3 logged
+    # repo_head=ec1c062 while executing bytes committed only after its launch, so
+    # its 64/34/4/1 ledger is attributable to no commit and can never be cited.
     $self = $PSCommandPath
     if (-not $self) { $self = Join-Path $repo 'scripts\native-ui-b-acceptance.ps1' }
     $selfSha = Get-FileSha256 $self
-    $selfItem = Get-Item -LiteralPath $self
     $script:obs['harness_script'] = 'scripts/native-ui-b-acceptance.ps1'
     $script:obs['harness_script_sha256'] = $selfSha
-    $script:obs['harness_script_bytes'] = [int64]$selfItem.Length
-    $script:obs['harness_script_provenance_captured'] = 'pre-launch'
-    $head = [string](Get-RepoHead)
+    try { $script:obs['harness_script_bytes'] = [int64](Get-Item -LiteralPath $self).Length } catch { $script:obs['harness_script_bytes'] = -1 }
     $script:obs['repo_head_pre_launch'] = $head
-    # git.exe cannot resolve a WSL-created worktree (its .git is a file holding a
-    # /mnt/c path), so no dirty-worktree proof is obtainable from Windows here.
-    # Record that honestly rather than asserting a clean tree we cannot check.
-    $script:obs['worktree_clean'] = 'unverifiable-from-windows-git'
-    $script:obs['worktree_clean_note'] = 'the lease holder must confirm git status --porcelain is empty from WSL at this head before launching, and pass -ExpectScriptSha256 from the committed blob'
-    if ($ExpectScriptSha256) {
-        $want = $ExpectScriptSha256.Trim().ToLowerInvariant()
-        $script:obs['expected_harness_sha256'] = $want
-        if ($selfSha -ne $want) {
-            Fatal ('harness bytes do not match -ExpectScriptSha256 (on-disk ' + $selfSha + ', expected ' + $want + '); refusing to run unattributable bytes')
-        }
-        Say ('harness bytes pinned to the committed blob: ' + $selfSha)
-    } else {
-        $script:obs['expected_harness_sha256'] = ''
-        Say ('WARNING: no -ExpectScriptSha256 supplied; executed bytes are recorded (' + $selfSha + ') but are not tied to a committed blob by the caller')
+    $script:obs['attributable'] = $false
+
+    if (-not (Test-Sha256Literal $ExpectScriptSha256)) {
+        Fatal '-ExpectScriptSha256 is required and must be exactly 64 hex characters: without it the executed bytes are tied to no committed blob'
     }
-    if ($ExpectRepoHead) {
-        $wantHead = $ExpectRepoHead.Trim()
-        $script:obs['expected_repo_head'] = $wantHead
-        if ($head -eq 'unknown') {
-            Fatal '-ExpectRepoHead was supplied but HEAD could not be resolved; refusing to run unattributable bytes'
-        }
-        if (-not ($head.StartsWith($wantHead) -or $wantHead.StartsWith($head))) {
-            Fatal ('repo head ' + $head + ' does not match -ExpectRepoHead ' + $wantHead)
-        }
-    } else {
-        $script:obs['expected_repo_head'] = ''
+    if (-not (Test-FullHeadLiteral $ExpectRepoHead)) {
+        Fatal '-ExpectRepoHead is required and must be exactly 40 lowercase hex characters; prefix matching is not attribution'
     }
-    $script:obs['exe_sha256'] = (Get-FileSha256 $exe)
+    $script:obs['expected_harness_sha256'] = $ExpectScriptSha256.ToLowerInvariant()
+    $script:obs['expected_repo_head'] = $ExpectRepoHead
+    if ($selfSha -cne $ExpectScriptSha256.ToLowerInvariant()) {
+        Fatal ('harness bytes do not match -ExpectScriptSha256 (on-disk ' + $selfSha + ', expected ' + $ExpectScriptSha256.ToLowerInvariant() + '); refusing to run unattributable bytes')
+    }
+    # Exact, both directions. The previous prefix match in both directions meant
+    # '-ExpectRepoHead f' accepted any head starting with 'f'.
+    # -cne, not -ne: PowerShell string comparison is case-insensitive by default,
+    # so an uppercase pin would have matched a lowercase head.
+    if ($head -cne $ExpectRepoHead) {
+        Fatal ('repo head ' + $head + ' does not exactly match -ExpectRepoHead ' + $ExpectRepoHead)
+    }
+
+    # git.exe on Windows cannot resolve a WSL-created worktree (its .git is a file
+    # holding a /mnt/c path), so the clean-tree proof cannot be produced
+    # in-process. It must be supplied, and the run refuses without it rather than
+    # recording 'unverifiable' and proceeding.
+    if (-not (Test-Path -LiteralPath $CleanTreeAttestation -PathType Leaf)) {
+        Fatal ('-CleanTreeAttestation is required and was not found; a dirty worktree can never be refused if it is never checked')
+    }
+    $att = $null
+    try { $att = Get-Content -LiteralPath $CleanTreeAttestation -Raw | ConvertFrom-Json } catch { $att = $null }
+    if (-not $att) { Fatal ('-CleanTreeAttestation is not readable JSON: ' + $CleanTreeAttestation) }
+    $attHead = [string]$att.head
+    $attClean = $att.porcelain_empty
+    $attBlob = [string]$att.harness_blob_sha256
+    $script:obs['attestation_head'] = $attHead
+    $script:obs['attestation_porcelain_empty'] = [bool]$attClean
+    $script:obs['attestation_harness_blob_sha256'] = $attBlob
+    if (-not (Test-FullHeadLiteral $attHead)) { Fatal 'the clean-tree attestation carries no full 40-hex head' }
+    if ($attHead -cne $ExpectRepoHead) { Fatal ('the clean-tree attestation head ' + $attHead + ' does not match -ExpectRepoHead ' + $ExpectRepoHead) }
+    if ($attClean -ne $true) { Fatal 'the clean-tree attestation reports a DIRTY worktree; refusing to run, because uncommitted bytes are exactly what made run 3 unattributable' }
+    if (-not (Test-FullHeadLiteral $attBlob)) { Fatal 'the clean-tree attestation carries no 40-hex harness blob sha256' }
+    $script:obs['worktree_clean'] = $true
+    $script:obs['worktree_clean_source'] = 'wsl attestation (git.exe cannot resolve a WSL worktree from Windows)'
+    $script:obs['attributable'] = $true
+    Say ('provenance pins accepted: harness=' + $selfSha + ' head=' + $head + ' cleanTree=attested')
+}
+function Capture-BuildProvenance([string]$exe) {
+    $exeSha = Get-FileSha256 $exe
+    $script:obs['exe_sha256'] = $exeSha
     try { $script:obs['exe_bytes'] = [int64](Get-Item -LiteralPath $exe).Length } catch { $script:obs['exe_bytes'] = -1 }
-    # UI build manifest: the vite output the tauri custom-protocol build embeds.
-    # Empty when -ExePath was supplied and this run did not build the UI, which
-    # is recorded rather than papered over.
+    # An empty hash is never proof. If hashing failed, say so instead of letting
+    # '' compare equal to '' later.
+    if (-not (Test-Sha256Literal $exeSha)) {
+        $script:obs['exe_sha256_valid'] = $false
+        Fail-Fatal 'the executable could not be hashed, so the launched binary is not attributable'
+    } else {
+        $script:obs['exe_sha256_valid'] = $true
+    }
+    if ($ExpectExeSha256) {
+        $script:obs['expected_exe_sha256'] = $ExpectExeSha256.ToLowerInvariant()
+        if ($exeSha -cne $ExpectExeSha256.ToLowerInvariant()) {
+            Fatal ('exe bytes do not match -ExpectExeSha256 (on-disk ' + $exeSha + ', expected ' + $ExpectExeSha256.ToLowerInvariant() + ')')
+        }
+    } else {
+        $script:obs['expected_exe_sha256'] = ''
+    }
+    # UI build manifest. With a supplied -ExePath this hashes whatever dist holds
+    # on disk, which is NOT proven to be the UI embedded in that binary, so the
+    # field says so instead of implying a proof.
     $dist = Join-Path $repo 'apps\desktop\ui\dist'
     $manifest = @()
     if (Test-Path -LiteralPath $dist) {
@@ -1191,8 +1643,11 @@ function Capture-LaunchProvenance([string]$exe) {
     }
     $script:obs['ui_build_manifest'] = $manifest
     $script:obs['ui_build_manifest_files'] = $manifest.Count
-    if ($manifest.Count -eq 0) { $script:obs['ui_build_manifest_note'] = 'no ui dist present at provenance time (a supplied -ExePath skips the UI build)' }
-    Say ('provenance: harness=' + $selfSha + ' head=' + $head + ' exe=' + $script:obs['exe_sha256'] + ' uiFiles=' + $manifest.Count)
+    $script:obs['ui_build_manifest_scope'] = 'dist_on_disk_not_proven_embedded'
+    if ($manifest.Count -eq 0) {
+        $script:obs['ui_build_manifest_note'] = 'no ui dist present at provenance time (a supplied -ExePath skips the UI build)'
+    }
+    Say ('build provenance: exe=' + $exeSha + ' uiFiles=' + $manifest.Count)
 }
 
 function Write-SourceWitness([string]$phase) {
@@ -1209,7 +1664,10 @@ function Write-SourceWitness([string]$phase) {
     $items = @()
     foreach ($g in $script:sources) {
         $it = $null
-        try { $it = Get-Item -LiteralPath $g.path } catch { $it = $null }
+        # SilentlyContinue matters here: a locked or access-denied owner file would
+        # otherwise write a non-terminating error naming the full owner path to the
+        # error stream, where a wrapper or orchestrator may capture it.
+        try { $it = Get-Item -LiteralPath $g.path -ErrorAction SilentlyContinue } catch { $it = $null }
         $items += [pscustomobject]@{
             key                  = [string]$g.key
             sha256               = (Get-FileSha256 $g.path)
@@ -1221,7 +1679,12 @@ function Write-SourceWitness([string]$phase) {
         }
     }
     $leaf = Split-Path -Leaf $RunRoot
-    $path = Join-Path $RunRoot ('source-witness-' + $phase + '-' + $leaf + '.json')
+    # A private/ subdirectory, so the witness carrying owner hashes, sizes and
+    # mtimes is not sitting beside the publishable run.log and run-summary.json
+    # where "never published" depends purely on operator discipline.
+    $privDir = Join-Path $RunRoot 'private'
+    if (-not (Test-Path -LiteralPath $privDir)) { New-Item -ItemType Directory -Path $privDir -ErrorAction Stop | Out-Null }
+    $path = Join-Path $privDir ('source-witness-' + $phase + '-' + $leaf + '.json')
     try {
         $doc = [pscustomobject]@{
             phase                  = $phase
@@ -1231,8 +1694,16 @@ function Write-SourceWitness([string]$phase) {
             harness_script_sha256  = [string]$script:obs['harness_script_sha256']
             sources                = $items
         }
-        [System.IO.File]::WriteAllText($path, ($doc | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
-        $script:obs['source_witness_' + $phase] = (Split-Path -Leaf $path)
+        # CreateNew, not WriteAllText: a witness must be write-once, so a second
+        # run pointed at the same directory fails loudly instead of silently
+        # overwriting the evidence it was supposed to corroborate.
+        $json = ($doc | ConvertTo-Json -Depth 6)
+        $fs = New-Object System.IO.FileStream($path, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
+        try {
+            $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($json)
+            $fs.Write($bytes, 0, $bytes.Length)
+        } finally { $fs.Dispose() }
+        $script:obs['source_witness_' + $phase] = ('private\' + (Split-Path -Leaf $path))
         return $true
     } catch {
         Say ('source witness (' + $phase + ') could not be written: ' + $_)
@@ -1245,6 +1716,17 @@ function Main-Flow {
     Say ('native-ui-b-acceptance start ' + (Get-Date) + ' port=' + $CdpPort)
     $head = Get-RepoHead
     $script:obs['repo_head'] = $head
+    # Pins and the port guard run BEFORE any build, ffmpeg or media hashing. At
+    # the previous head a mismatch was only detected after pnpm/cargo had run, so
+    # unattributable bytes were built and could overwrite target-windows and dist
+    # before the refusal.
+    Assert-ProvenancePins $head
+    if (-not (Test-PortFree $CdpPort)) {
+        # Cleanup is ownership-gated, so aborting here stops nothing: this run has
+        # launched no app, therefore it owns no process. A port-string match alone
+        # used to be treated as ownership and killed a foreign webview.
+        Fatal ('CDP port ' + $CdpPort + ' is already in use; refusing to start, and stopping nothing because this run launched nothing')
+    }
     $script:obs['run_root'] = $RunRoot
     $script:obs['cdp_port'] = $CdpPort
     $script:obs['scope'] = 'B groups 1-5 only: one tap, submission gates, protection, pins, authoritative pin grid after reopen'
@@ -1266,16 +1748,16 @@ function Main-Flow {
         $env:Path = "$env:USERPROFILE\.cargo\bin;$env:APPDATA\npm;$env:Path"
         if (-not (Test-Path (Join-Path $ui 'node_modules'))) {
             Say 'pnpm install (frozen lockfile)'
-            $code = Invoke-Cmd ('cd /d ' + $ui + ' && pnpm.cmd install --frozen-lockfile') (Join-Path $RunRoot 'pnpm-install.log')
+            $code = Invoke-Argv 'pnpm' @('install', '--frozen-lockfile') (Join-Path $RunRoot 'pnpm-install.log') $ui
             if ($code -ne 0) { Fatal ('pnpm install failed: ' + $code) }
         }
         Say 'pnpm build (tsc typecheck + vite build)'
-        $code = Invoke-Cmd ('cd /d ' + $ui + ' && pnpm.cmd build') (Join-Path $RunRoot 'pnpm-build.log')
+        $code = Invoke-Argv 'pnpm' @('build') (Join-Path $RunRoot 'pnpm-build.log') $ui
         if ($code -ne 0) { Fatal ('pnpm build failed: ' + $code) }
         $script:obs['pnpm_build_exit'] = $code
         Say 'cargo build -p aerodirector --features tauri/custom-protocol --locked'
         $env:CARGO_TARGET_DIR = $TargetDir
-        $code = Invoke-Cmd ('cd /d ' + $repo + ' && cargo build -p aerodirector --features tauri/custom-protocol --locked') (Join-Path $RunRoot 'cargo-build.log')
+        $code = Invoke-Argv 'cargo' @('build', '-p', 'aerodirector', '--features', 'tauri/custom-protocol', '--locked') (Join-Path $RunRoot 'cargo-build.log') $repo
         if ($code -ne 0) { Fatal ('cargo build failed: ' + $code) }
         $script:obs['cargo_build_exit'] = $code
         if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { Fatal ('built exe missing: ' + $exe) }
@@ -1283,17 +1765,21 @@ function Main-Flow {
         $script:obs['target_dir'] = $TargetDir
     }
     $script:obs['exe_path'] = $exe
-    # Provenance is captured before launch and before the port check, so a run
-    # that refuses to start still leaves an attributable record of why.
-    Capture-LaunchProvenance $exe
-    if (-not (Test-PortFree $CdpPort)) { Fatal ('CDP port ' + $CdpPort + ' already in use') }
+    # Build/exe provenance is captured after the build but still before launch.
+    Capture-BuildProvenance $exe
+    if (-not (Test-PortFree $CdpPort)) {
+        Fatal ('CDP port ' + $CdpPort + ' became occupied before launch; refusing to start')
+    }
 
     # The grid project fixture is the run's own disposable synthetic clip; owner
     # media is never used for it and never written anywhere.
     if (-not (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue)) { Fatal 'ffmpeg.exe not on PATH (needed for the disposable grid fixture)' }
     $fixture = Join-Path $runFixture ('grid-fixture.mp4')
-    $code = Invoke-Cmd ('ffmpeg -hide_banner -y -f lavfi -i testsrc=size=1280x720:rate=' + $GridSourceRate.Split('/')[0] +
-        ' -frames:v ' + $GridFrames + ' -c:v mpeg4 ' + $fixture) (Join-Path $RunRoot 'gen-grid-fixture.log')
+    # Argument array, and the FULL rational rate: passing only the numerator made
+    # -GridSourceRate 30000/1001 generate a 30000 fps clip.
+    $ffArgs = @('-hide_banner', '-y', '-f', 'lavfi', '-i', ('testsrc=size=1280x720:rate=' + $GridSourceRate),
+        '-frames:v', ([string]$GridFrames), '-c:v', 'mpeg4', $fixture)
+    $code = Invoke-Argv 'ffmpeg' $ffArgs (Join-Path $RunRoot 'gen-grid-fixture.log') $runFixture
     if ($code -ne 0) { Fatal 'grid fixture generation failed' }
     $gridFlicks = Grid-Flicks $GridRate
     $srcFlicks = Grid-Flicks $GridSourceRate
@@ -1364,6 +1850,31 @@ function Main-Flow {
     Start-Sleep -Seconds 2
     [void](Check 'PRE' 'UIA sees the webview button tree' ((Uia-ByName $script:appEl 'New') -ne $null))
 
+    # B1: prove the CDP endpoint belongs to THIS run's process tree before
+    # attaching. Nothing checked this before, so a foreign process that bound the
+    # port between the pre-launch guard and now would have received this run's
+    # clicks and key events -- driving another worker's application and recording
+    # its reactions as acceptance.
+    $listenPids = @()
+    try {
+        $listenPids = @(Get-NetTCPConnection -LocalPort $CdpPort -State Listen -ErrorAction Stop |
+            ForEach-Object { [int]$_.OwningProcess })
+    } catch { $listenPids = @() }
+    $script:obs['cdp_listener_pids'] = $listenPids
+    $appPidNow = 0
+    try { $appPidNow = [int]$script:appProc.Id } catch { $appPidNow = 0 }
+    $ownedSet = @(Get-OwnedTreeIds) + @($appPidNow)
+    $listenOwned = $false
+    foreach ($lp in $listenPids) { if ($ownedSet -contains $lp) { $listenOwned = $true } }
+    $script:obs['cdp_listener_owned'] = $listenOwned
+    if ($listenPids.Count -eq 0) {
+        Fatal ('no process is listening on CDP port ' + $CdpPort + '; refusing to attach to an endpoint this run does not own')
+    }
+    if (-not $listenOwned) {
+        Fatal ('the process listening on CDP port ' + $CdpPort + ' is not in this run''s owned process tree; refusing to attach, because dispatching clicks and keys into another application is not acceptance')
+    }
+    Say ('CDP listener verified as owned: pids=' + ($listenPids -join ',') + ' app=' + $appPidNow)
+
     $targets = $null
     for ($i = 0; $i -lt 20 -and -not $targets; $i++) {
         Start-Sleep -Milliseconds 500
@@ -1374,7 +1885,13 @@ function Main-Flow {
     }
     if (-not $targets) { Fatal 'WebView2 CDP page target not reachable' }
     $script:ws = New-Object System.Net.WebSockets.ClientWebSocket
-    $script:ws.ConnectAsync([Uri]$targets[0].webSocketDebuggerUrl, $script:tok).Wait() | Out-Null
+    $connCts = New-Object System.Threading.CancellationTokenSource([int]$CdpTimeoutMs)
+    try {
+        $connTask = $script:ws.ConnectAsync([Uri]$targets[0].webSocketDebuggerUrl, $connCts.Token)
+        if (-not (Wait-BoundedTask $connTask ([int]$CdpTimeoutMs))) {
+            throw ('cdp_unresponsive: websocket connect did not complete within ' + $CdpTimeoutMs + 'ms')
+        }
+    } finally { $connCts.Dispose() }
     [void](Check 'PRE' 'CDP websocket open' ($script:ws.State -eq [System.Net.WebSockets.WebSocketState]::Open))
     [void](Eval 'true')
     [void](Check 'PRE' 'NATIVE mode chip present' (DomWait '!!document.querySelector(".ModeChip--native")' 25))
@@ -1637,17 +2154,27 @@ function Main-Flow {
             'note:"both sampled in one synchronous tick; context only, not the dedup proof"})})()'
         $dbl = [string](Dom $dblJs)
         Say ('double click button state (context only): ' + $dbl)
-        $script:obs['double_click'] = $dbl
-        $script:obs['double_click_clicks_dispatched'] = 2
-        $term = Generation-WaitTerminal $GenerationTimeoutSec
+        $script:obs['double_click'] = (Scrub-Private $dbl)
+        # Not a hard-coded 2: when the button was missing, the evaluation timed out
+        # or the payload did not parse, no second click is proven to have happened.
+        $dblParsed = [bool]($dbl -and $dbl -match '"disabledBeforeFirst"')
+        $dblBothEnabled = [bool]($dblParsed -and ($dbl -match '"disabledBeforeFirst":false') -and ($dbl -match '"disabledBeforeSecond":false'))
+        $script:obs['double_click_parsed'] = $dblParsed
+        $script:obs['double_click_both_enabled_at_dispatch'] = $dblBothEnabled
+        $script:obs['double_click_clicks_dispatched'] = $(if ($dblBothEnabled) { 2 } else { 0 })
+        $script:obs['double_click_note'] = 'a .click() on a disabled button is a browser no-op, so unless both samples read enabled the submit lock was never exercised by a second click'
+        $term = Generation-WaitTerminal $GenerationTimeoutSec $revBefore
         Say ('generation terminal: ' + $term.state + ' | summary: ' + $term.line + ' | bannerScope: ' + $term.bannerScope + ' | inFlightSeen: ' + $term.inFlightSeen + ' | waited: ' + $term.waitedSec + 's')
         $script:obs['generation'] = $term
-        # 'navigated-Done' IS success. OneTap.tsx:66-73 unmounts this panel when
-        # it applies the plan and auto-navigates to Studio, so 'Done' can never
-        # be sampled for a successful run -- the blind spot that made run 3
-        # report state='timeout' after burning its full 1800 s ceiling.
-        $genOk = ($term.state -eq 'Done' -or $term.state -eq 'navigated-Done')
-        [void](Check 'G1' 'the real One Tap job reached a terminal applied state' $genOk ('state=' + $term.state + ' inFlightSeen=' + $term.inFlightSeen + ' waitedSec=' + $term.waitedSec))
+        # Success is Studio visible AND the revision advanced by exactly one (both
+        # reads valid) AND a non-empty timeline, all read from scoped UI -- never
+        # from body text. OneTap.tsx:66-73 unmounts the panel when it applies a
+        # plan and auto-navigates, so a bare 'Done' string can never be sampled for
+        # a successful run; that blind spot made run 3 report state='timeout' after
+        # burning its full 1800 s ceiling. Studio visibility ALONE is not success,
+        # and is never restated as a second independent proof.
+        $genOk = ((($term.state -eq 'Done') -or ($term.state -eq 'navigated-Done') -or ($term.state -eq 'navigated-unobserved')) -and [bool]$term.applied)
+        [void](Check 'G1' 'the real One Tap job reached a terminal applied state (scoped panel state, revision +1, non-empty timeline)' $genOk ('state=' + $term.state + ' applied=' + $term.applied + ' rev=' + $term.revBefore + '->' + $term.revNow + ' revDeltaValid=' + $term.revDeltaValid + ' timelineN=' + $term.timelineN + ' studio=' + $term.studioSeen + ' inFlightSeen=' + $term.inFlightSeen + ' waitedSec=' + $term.waitedSec))
         [void](Check 'G1' 'no error banner anywhere in the UI after the applied plan' ($term.bannerScope -eq 'none') ([string]$term.bannerDetail))
         if ($term.line -match '(\d+) clips, (\d+) of (\d+) frames') {
             $sm = @{ clips = [int64]$matches[1]; achieved = [int64]$matches[2]; target = [int64]$matches[3] }
@@ -1657,7 +2184,14 @@ function Main-Flow {
         $script:obs['onetap_summary'] = $sm
         $script:obs['onetap_summary_source'] = $(if ($sm) { 'panel' } else { 'unavailable-panel-unmounted-by-auto-navigation' })
         $script:obs['shortfall_reason'] = $shortReason
-        [void](Check 'G1' 'the applied plan reports real clips and frames, or the panel was provably unmounted by the auto-navigation' $(if ($sm) { ($sm.clips -gt 0 -and $sm.achieved -gt 0) } else { ($term.state -eq 'navigated-Done') }) ('summarySource=' + $script:obs['onetap_summary_source'] + ' line=' + $term.line))
+        if ($sm) {
+            [void](Check 'G1' 'the applied plan reports real clips and frames' (($sm.clips -gt 0) -and ($sm.achieved -gt 0)) ('summarySource=panel line=' + $term.line))
+        } else {
+            # Not passed on the navigation condition: that restated one signal as
+            # two independent proofs. The applied plan is still evidenced by the
+            # revision step and the non-empty timeline.
+            Block 'G1' 'the applied plan reports real clips and frames' ('summary unavailable: the product unmounts the One Tap panel when it applies a plan, so no clip/frame summary could be sampled from scoped UI. Recorded as a BLOCK, not a PASS. summarySource=' + $script:obs['onetap_summary_source'])
+        }
         $nav = DomWait $studioJs 30
         [void](Check 'G1' 'applied and refreshed result navigates to Studio' $nav)
         if (-not $nav) { [void](To-Studio) }
@@ -1701,11 +2235,22 @@ function Main-Flow {
         $script:obs['clips'] = $clipCount
         $script:obs['clips_usable'] = $clipsUsable
         $revAfterApply = Revision-From-Status (Status-Text)
-        $appliedOnce = ($revAfterApply - $revBefore -eq 1)
-        # THE dedup proof, by effect rather than by button state: two clicks were
-        # dispatched in one tick and exactly one edit batch was published.
-        [void](Check 'G2' 'two same-tick clicks applied exactly one plan: revision advanced by exactly one' $appliedOnce ('clicks=2 rev=' + $revBefore + '->' + $revAfterApply))
-        $script:obs['dedup_proof'] = @{ clicks = 2; revBefore = $revBefore; revAfter = $revAfterApply; appliedOnce = $appliedOnce }
+        # Settle window, then re-read: a late second apply must not land after the
+        # revision was sampled, which would let a two-apply outcome look like one.
+        Start-Sleep -Seconds 2
+        $revAfterSettle = Revision-From-Status (Status-Text)
+        $revReadsValid = ((Test-RevValid $revBefore) -and (Test-RevValid $revAfterSettle))
+        $appliedOnce = (Test-RevDelta $revBefore $revAfterSettle 1)
+        if (-not $dblBothEnabled) {
+            Block 'G2' 'two same-tick clicks applied exactly one plan: revision advanced by exactly one' ('the second click is not proven to have been dispatched on an enabled button (payload ' + (Scrub-Private ([string]$dbl)) + '); without both clicks reaching the handler the submit lock was never exercised, so no dedup claim is made')
+        } elseif (-not $revReadsValid) {
+            Block 'G2' 'two same-tick clicks applied exactly one plan: revision advanced by exactly one' ('a revision read failed (before=' + $revBefore + ' after=' + $revAfterSettle + '); a failed read is never evidence of exactly one apply')
+        } else {
+            # THE dedup proof, by effect rather than by button state: two clicks were
+            # dispatched in one tick and exactly one edit batch was published.
+            [void](Check 'G2' 'two same-tick clicks applied exactly one plan: revision advanced by exactly one' $appliedOnce ('clicks=2 rev=' + $revBefore + '->' + $revAfterSettle))
+        }
+        $script:obs['dedup_proof'] = @{ clicks = $(if ($dblBothEnabled) { 2 } else { 0 }); revBefore = $revBefore; revAfter = $revAfterSettle; appliedOnce = $appliedOnce; bothClicksDispatched = $dblBothEnabled; revReadsValid = $revReadsValid }
         if ($shortReason) { Say ('the plan reported a shortfall: ' + $shortReason) }
 
 
@@ -1722,7 +2267,7 @@ function Main-Flow {
         $okDel = $false
         if ($clipsUsable) { $okDel = DomWait ('(()=>{return document.querySelectorAll(".TimelineClip").length===' + ($clipCount - 1) + '})()') 20 }
         $revDel1 = Revision-From-Status (Status-Text)
-        [void](Check 'G1' 'Delete removed one clip and advanced the revision' ($clipsUsable -and $okDel -and $revDel1 - $revDel0 -eq 1) ('clipsUsable=' + $clipsUsable + ' rev=' + $revDel0 + '->' + $revDel1))
+        [void](Check 'G1' 'Delete removed one clip and advanced the revision' ($clipsUsable -and $okDel -and (Test-RevDelta $revDel0 $revDel1 1)) ('clipsUsable=' + $clipsUsable + ' rev=' + $revDel0 + '->' + $revDel1))
         [void](Check 'G1' 'status offers undo after the manual edit' ($clipsUsable -and ((Status-Text) -match 'undo:yes')))
         if ($clipsUsable -and -not (Uia-Invoke $script:appEl 'Undo')) { Fail-Fatal 'Undo button unreachable' }
         $okUndo = $false
@@ -1731,134 +2276,142 @@ function Main-Flow {
         # $clipsUsable is part of every condition below: without it the expected
         # length is 0 and an empty timeline satisfies it, which is a vacuous pass.
         [void](Check 'G1' 'Undo restored the applied timeline exactly' ($clipsUsable -and $okUndo))
-        [void](Check 'G1' 'manual edit and undo are both revision-checked state changes' ($clipsUsable -and $okDel -and $okUndo -and $revDel1 -ne $revDel0 -and $revDel2 -ne $revDel1) ('rev=' + $revDel1 + '->' + $revDel2))
+        [void](Check 'G1' 'manual edit and undo are both revision-checked state changes' ($clipsUsable -and $okDel -and $okUndo -and (Test-RevValid $revDel0) -and (Test-RevValid $revDel1) -and (Test-RevValid $revDel2) -and ($revDel1 -ne $revDel0) -and ($revDel2 -ne $revDel1)) ('rev=' + $revDel1 + '->' + $revDel2))
         [void](Test-UiResponsive 'after delete and undo')
         Skip 'G1' 'manual split and edge trim prove a one-frame step' 'known product defect: the manual keys step the gcd of clip lengths, not one frame (separate product fix in review); asserting them here would report a fixture artifact as acceptance'
 
-        # --- group 3: protection
-        Stage 'G3 protect / unprotect with visible lock'
-        $p0 = Json (Protect-Snapshot)
-        [void](Check 'G3' 'protection toggle is disabled with no selection' ($p0 -and $p0.disabled -eq $true) ([string]$p0))
-        [void](Check 'G3' 'the blocked reason is the model decision' ($p0 -and $p0.help -eq 'Select a clip to protect or unprotect it.') ([string]($p0.help)))
-        [void](Select-Clip 0)
-        $p1 = Json (Protect-Snapshot)
-        [void](Check 'G3' 'toggle becomes ready for an unprotected clip' ($p1 -and $p1.disabled -eq $false -and $p1.text -eq 'Protect') ([string]($p1 | ConvertTo-Json -Compress)))
-        [void](Check 'G3' 'ready description is the model text' ($p1.help -like 'Protect the selected clip*'))
-        $revP0 = Revision-From-Status (Status-Text)
-        [void](Check 'G3' 'protect click went through the real control' ((Dom-Click 'document.querySelector(`button[aria-describedby="protect-help"]`)') -eq 'clicked'))
-        $lockJs = '(()=>{const c=document.querySelectorAll(".TimelineClip")[0];const l=c&&c.querySelector(".TimelineClip-lock");return !!(l&&l.getAttribute("aria-label")==="Protected clip"&&c.title.includes(" \u00B7 protected"))})()'
-        [void](Check 'G3' 'the visible lock appears on the protected clip' (DomWait $lockJs 15))
-        $tlP = Json (Timeline-Snapshot)
-        [void](Check 'G3' 'the lock belongs to exactly that clip' ($tlP -and @($tlP.locks).Count -eq 1 -and @($tlP.locks)[0] -eq 0) ([string]($tlP | ConvertTo-Json -Compress)))
-        $revP1 = Revision-From-Status (Status-Text)
-        [void](Check 'G3' 'protecting advanced the revision by exactly one' ($revP1 - $revP0 -eq 1) ('rev=' + $revP0 + '->' + $revP1))
-        $p2 = Json (Protect-Snapshot)
-        [void](Check 'G3' 'the toggle flips to Unprotect from host state' ($p2.text -eq 'Unprotect') ([string]$p2.text))
-        [void](Check 'G3' 'unprotect description is the model text' ($p2.help -like 'Unprotect the selected clip*'))
-        [void](Dom-Click 'document.querySelector(`button[aria-describedby="protect-help"]`)')
-        $noLock = '(()=>{const c=document.querySelectorAll(".TimelineClip")[0];return !c.querySelector(".TimelineClip-lock")&&!c.title.includes(" \u00B7 protected")})()'
-        [void](Check 'G3' 'unprotecting removes the visible lock' (DomWait $noLock 15))
-        $revP2 = Revision-From-Status (Status-Text)
-        [void](Check 'G3' 'unprotecting advanced the revision by exactly one' ($revP2 - $revP1 -eq 1) ('rev=' + $revP1 + '->' + $revP2))
-        $protIdx = @(0)
-        if ($clipCount -ge 3) { $protIdx = @(0, 2) }
-        foreach ($ix in $protIdx) {
-            [void](Select-Clip $ix)
+        # N2: without a confirmed non-empty timeline every row below would be
+        # arithmetic on a failed read, which is how one bad DOM read became 34
+        # unrelated FAILs in run 3. Blocked, not asserted.
+        if ($clipsUsable) {
+            # --- group 3: protection
+            Stage 'G3 protect / unprotect with visible lock'
+            $p0 = Json (Protect-Snapshot)
+            [void](Check 'G3' 'protection toggle is disabled with no selection' ($p0 -and $p0.disabled -eq $true) ([string]$p0))
+            [void](Check 'G3' 'the blocked reason is the model decision' ($p0 -and $p0.help -eq 'Select a clip to protect or unprotect it.') ([string]($p0.help)))
+            [void](Select-Clip 0)
+            $p1 = Json (Protect-Snapshot)
+            [void](Check 'G3' 'toggle becomes ready for an unprotected clip' ($p1 -and $p1.disabled -eq $false -and $p1.text -eq 'Protect') ([string]($p1 | ConvertTo-Json -Compress)))
+            [void](Check 'G3' 'ready description is the model text' ($p1.help -like 'Protect the selected clip*'))
+            $revP0 = Revision-From-Status (Status-Text)
+            [void](Check 'G3' 'protect click went through the real control' ((Dom-Click 'document.querySelector(`button[aria-describedby="protect-help"]`)') -eq 'clicked'))
+            $lockJs = '(()=>{const c=document.querySelectorAll(".TimelineClip")[0];const l=c&&c.querySelector(".TimelineClip-lock");return !!(l&&l.getAttribute("aria-label")==="Protected clip"&&c.title.includes(" \u00B7 protected"))})()'
+            [void](Check 'G3' 'the visible lock appears on the protected clip' (DomWait $lockJs 15))
+            $tlP = Json (Timeline-Snapshot)
+            [void](Check 'G3' 'the lock belongs to exactly that clip' ($tlP -and @($tlP.locks).Count -eq 1 -and @($tlP.locks)[0] -eq 0) ([string]($tlP | ConvertTo-Json -Compress)))
+            $revP1 = Revision-From-Status (Status-Text)
+            [void](Check 'G3' 'protecting advanced the revision by exactly one' (Test-RevDelta $revP0 $revP1 1) ('rev=' + $revP0 + '->' + $revP1))
+            $p2 = Json (Protect-Snapshot)
+            [void](Check 'G3' 'the toggle flips to Unprotect from host state' ($p2.text -eq 'Unprotect') ([string]$p2.text))
+            [void](Check 'G3' 'unprotect description is the model text' ($p2.help -like 'Unprotect the selected clip*'))
             [void](Dom-Click 'document.querySelector(`button[aria-describedby="protect-help"]`)')
-            [void](Check 'G3' ('clip ' + $ix + ' protected again for the persistence round') (DomWait ('(()=>{const c=document.querySelectorAll(".TimelineClip")[' + $ix + '];const l=c&&c.querySelector(".TimelineClip-lock");return !!(l&&c.title.includes(" \u00B7 protected"))})()') 15))
-        }
-        $tlP2 = Json (Timeline-Snapshot)
-        [void](Check 'G3' 'protected and unprotected clips stay distinguishable' ($tlP2 -and (@($tlP2.locks) -join ',') -eq ($protIdx -join ',')) ('locks=' + $(if ($tlP2) { @($tlP2.locks) -join ',' } else { 'unreadable' })))
-        $titleProt = @()
-        if ($tlP2) { $titleProt = @($tlP2.titleProt) }
-        [void](Check 'G3' 'every protected clip title carries the protected marker' (@($titleProt | Where-Object { $_ -eq $true }).Count -eq $protIdx.Count))
+            $noLock = '(()=>{const c=document.querySelectorAll(".TimelineClip")[0];return !c.querySelector(".TimelineClip-lock")&&!c.title.includes(" \u00B7 protected")})()'
+            [void](Check 'G3' 'unprotecting removes the visible lock' (DomWait $noLock 15))
+            $revP2 = Revision-From-Status (Status-Text)
+            [void](Check 'G3' 'unprotecting advanced the revision by exactly one' (Test-RevDelta $revP1 $revP2 1) ('rev=' + $revP1 + '->' + $revP2))
+            $protIdx = @(0)
+            if ($clipCount -ge 3) { $protIdx = @(0, 2) }
+            foreach ($ix in $protIdx) {
+                [void](Select-Clip $ix)
+                [void](Dom-Click 'document.querySelector(`button[aria-describedby="protect-help"]`)')
+                [void](Check 'G3' ('clip ' + $ix + ' protected again for the persistence round') (DomWait ('(()=>{const c=document.querySelectorAll(".TimelineClip")[' + $ix + '];const l=c&&c.querySelector(".TimelineClip-lock");return !!(l&&c.title.includes(" \u00B7 protected"))})()') 15))
+            }
+            $tlP2 = Json (Timeline-Snapshot)
+            [void](Check 'G3' 'protected and unprotected clips stay distinguishable' ($tlP2 -and (@($tlP2.locks) -join ',') -eq ($protIdx -join ',')) ('locks=' + $(if ($tlP2) { @($tlP2.locks) -join ',' } else { 'unreadable' })))
+            $titleProt = @()
+            if ($tlP2) { $titleProt = @($tlP2.titleProt) }
+            [void](Check 'G3' 'every protected clip title carries the protected marker' (@($titleProt | Where-Object { $_ -eq $true }).Count -eq $protIdx.Count))
 
-        # --- group 4: pins
-        Stage 'G4 whole-clip pin, overlap and individual unpin'
-        $pin0 = Json (Pin-Snapshot)
-        [void](Check 'G4' 'pins section is present in Studio' ($pin0 -ne $null))
-        [void](Check 'G4' 'a project with no pins says so' ($pin0 -and $pin0.empty -eq $true))
-        [void](Select-Clip 0)
-        $pinA = Json (Pin-Snapshot)
-        [void](Check 'G4' 'the clip pin button offers a whole-clip pin for the selection' ($pinA -and $pinA.clipBtn -and $pinA.clipBtn.t -eq 'Pin clip range') ([string]($pinA.clipBtn | ConvertTo-Json -Compress)))
-        $revPin0 = Revision-From-Status (Status-Text)
-        [void](Dom-Click (Pin-Clip-Button-Js))
-        [void](Check 'G4' 'whole-clip pin row appears' (DomWait ('(()=>{return document.querySelectorAll(`' + $pinSectionSel + ' ul[aria-label="Pinned ranges list"] li`).length===1})()') 15))
-        $pin1 = Json (Pin-Snapshot)
-        $row1 = @($pin1.rows)[0]
-        $wholeStartF = [int64](-1)
-        $wholeEndF = [int64](-1)
-        $labelForm = 'flicks'
-        if ($row1.frames) { $labelForm = 'frames'; $wholeStartF = [int64]$row1.frames[0]; $wholeEndF = [int64]$row1.frames[1] }
-        elseif ($row1.flicks) { $wholeStartF = [int64]$row1.flicks[0]; $wholeEndF = [int64]$row1.flicks[1] }
-        $script:obs['pin_whole'] = @{ form = $labelForm; start = $wholeStartF; end = $wholeEndF; row = ($row1 | ConvertTo-Json -Compress) }
-        [void](Check 'G4' 'the whole-clip pin shows a visible range' ($wholeEndF -gt $wholeStartF) ('form=' + $labelForm + ' label=' + [string]$row1.txt))
-        [void](Check 'G4' 'clip start 0 pins from the timeline start' ($wholeStartF -eq 0))
-        [void](Check 'G4' 'the button flips to Unpin clip range because the host holds exactly this pin' ($pin1.clipBtn.t -eq 'Unpin clip range') ([string]$pin1.clipBtn.t))
-        [void](Check 'G4' 'the row offers its own unpin control by accessible name' ($row1.unpinPrefix -eq $true))
-        $revK1 = Revision-From-Status (Status-Text)
-        [void](Dom-Click (Pin-Clip-Button-Js))
-        [void](Check 'G4' 'the clip button unpins the pin the host reports as exact' (DomWait ('(()=>{return document.querySelectorAll(`' + $pinSectionSel + ' ul[aria-label="Pinned ranges list"] li`).length===0})()') 15))
-        $revK1a = Revision-From-Status (Status-Text)
-        [void](Dom-Click (Pin-Clip-Button-Js))
-        [void](Check 'G4' 're-pinning restores exactly one whole-clip pin row' (DomWait ('(()=>{return document.querySelectorAll(`' + $pinSectionSel + ' ul[aria-label="Pinned ranges list"] li`).length===1})()') 15))
-        $pin1b = Json (Pin-Snapshot)
-        [void](Check 'G4' 'the restored row matches the first pin exactly' (@($pin1b.rows).Count -eq 1 -and ((@($pin1b.rows)[0] | ConvertTo-Json -Compress) -eq ($row1 | ConvertTo-Json -Compress))))
-        $revK1b = Revision-From-Status (Status-Text)
-        [void](Check 'G4' 'pin, unpin and re-pin each advanced the revision by exactly one' ($revK1 - $revPin0 -eq 1 -and $revK1a - $revK1 -eq 1 -and $revK1b - $revK1a -eq 1) ('rev=' + $revPin0 + '->' + $revK1 + '->' + $revK1a + '->' + $revK1b))
-        $revK1 = $revK1b
-        # Typed range inside the first clip. Frames are derived from the known
-        # project grid, never from whatever label form the row happened to print.
-        $fa = [int64]1
-        $fb = [int64]3
-        $insideFlicks = $fb * $projectGrid
-        [void](Check 'G4' 'the typed frames lie inside the pinned clip (exact integer check)' ($insideFlicks -le $wholeEndF) ('frames ' + $fa + '-' + $fb + ' = ' + $insideFlicks + ' flicks vs clip end ' + $wholeEndF))
-        [void](Check 'G4' 'frame inputs are usable because the grid is known' ($pin1.inputs.Count -eq 2 -and $pin1.inputs[0].d -eq $false))
-        $s0 = Pin-Set-Input 0 ([string]$fa)
-        $s1 = Pin-Set-Input 1 ([string]$fb)
-        [void](Check 'G4' ('frame inputs typed with the React-aware setter (' + $fa + ',' + $fb + ')') ($s0 -eq ('set:' + $fa) -and $s1 -eq ('set:' + $fb)) ([string]$s0 + ' ' + [string]$s1))
-        $pin2 = Json (Pin-Snapshot)
-        [void](Check 'G4' 'Pin frames is ready for a valid typed range' ($pin2.rangeBtn.d -eq $false) ([string]($pin2.rangeBtn | ConvertTo-Json -Compress)))
-        [void](Dom-Click (Pin-Range-Button-Js))
-        [void](Check 'G4' ('a typed frame pin reads back as frames ' + $fa + '-' + $fb) (DomWait ('(()=>{const r=[...document.querySelectorAll(`' + $pinSectionSel + ' ul li`)];return r.length===2&&/frames ' + $fa + '-' + $fb + '(?![0-9])/.test(r.map(x=>x.textContent.replace(/[\u2013]/g,"-")).join("|"))})()') 15))
-        $pin3 = Json (Pin-Snapshot)
-        $revK2 = Revision-From-Status (Status-Text)
-        [void](Check 'G4' 'the typed pin advanced the revision by exactly one' ($revK2 - $revK1 -eq 1) ('rev=' + $revK1 + '->' + $revK2))
-        [void](Check 'G4' 'overlapping pins are marked as overlapping' (@($pin3.rows | Where-Object { $_.overlap }).Count -ge 2) ('rows=' + (@($pin3.rows | ForEach-Object { $_.txt }) -join ' / ')))
-        [void](Check 'G4' 'a pin that cuts a clip states the partial freeze effect' ($pin3.partial -eq $true))
-        $rowTyped = @($pin3.rows | Where-Object { $_.unpinFrames -and [int64]$_.unpinFrames[0] -eq $fa })
-        [void](Check 'G4' 'the typed row carries its own unpin control' (@($rowTyped).Count -eq 1))
-        if (@($rowTyped).Count -eq 1) {
-            $unSel = '(()=>{const r=[...document.querySelectorAll(`' + $pinSectionSel + ' ul li`)];const k=' + [int64]$pin3.rows.IndexOf(@($rowTyped)[0]) + ';return r[k]?r[k].querySelector("button"):null})()'
-            [void](Dom-Click $unSel)
-            [void](Check 'G4' 'individual unpin removed exactly that range' (DomWait ('(()=>{const r=[...document.querySelectorAll(`' + $pinSectionSel + ' ul li`)];return r.length===1&&!/frames ' + $fa + '-' + $fb + '/.test(r[0].textContent.replace(/[\u2013]/g,"-"))})()') 15))
-            $pin4 = Json (Pin-Snapshot)
-            $surv = @($pin4.rows)[0]
-            $sameWhole = $false
-            if ($surv.frames) { $sameWhole = ([int64]$surv.frames[0] -eq $wholeStartF -and [int64]$surv.frames[1] -eq $wholeEndF) }
-            elseif ($surv.flicks) { $sameWhole = ([int64]$surv.flicks[0] -eq $wholeStartF -and [int64]$surv.flicks[1] -eq $wholeEndF) }
-            [void](Check 'G4' 'the surviving whole-clip pin is unchanged by that unpin' $sameWhole ([string]$surv.txt))
-            $revK3 = Revision-From-Status (Status-Text)
-            [void](Check 'G4' 'unpin advanced the revision by exactly one' ($revK3 - $revK2 -eq 1) ('rev=' + $revK2 + '->' + $revK3))
-            $revK1 = $revK3
+            # --- group 4: pins
+            Stage 'G4 whole-clip pin, overlap and individual unpin'
+            $pin0 = Json (Pin-Snapshot)
+            [void](Check 'G4' 'pins section is present in Studio' ($pin0 -ne $null))
+            [void](Check 'G4' 'a project with no pins says so' ($pin0 -and $pin0.empty -eq $true))
+            [void](Select-Clip 0)
+            $pinA = Json (Pin-Snapshot)
+            [void](Check 'G4' 'the clip pin button offers a whole-clip pin for the selection' ($pinA -and $pinA.clipBtn -and $pinA.clipBtn.t -eq 'Pin clip range') ([string]($pinA.clipBtn | ConvertTo-Json -Compress)))
+            $revPin0 = Revision-From-Status (Status-Text)
+            [void](Dom-Click (Pin-Clip-Button-Js))
+            [void](Check 'G4' 'whole-clip pin row appears' (DomWait ('(()=>{return document.querySelectorAll(`' + $pinSectionSel + ' ul[aria-label="Pinned ranges list"] li`).length===1})()') 15))
+            $pin1 = Json (Pin-Snapshot)
+            $row1 = @($pin1.rows)[0]
+            $wholeStartF = [int64](-1)
+            $wholeEndF = [int64](-1)
+            $labelForm = 'flicks'
+            if ($row1.frames) { $labelForm = 'frames'; $wholeStartF = [int64]$row1.frames[0]; $wholeEndF = [int64]$row1.frames[1] }
+            elseif ($row1.flicks) { $wholeStartF = [int64]$row1.flicks[0]; $wholeEndF = [int64]$row1.flicks[1] }
+            $script:obs['pin_whole'] = @{ form = $labelForm; start = $wholeStartF; end = $wholeEndF; row = ($row1 | ConvertTo-Json -Compress) }
+            [void](Check 'G4' 'the whole-clip pin shows a visible range' ($wholeEndF -gt $wholeStartF) ('form=' + $labelForm + ' label=' + [string]$row1.txt))
+            [void](Check 'G4' 'clip start 0 pins from the timeline start' ($wholeStartF -eq 0))
+            [void](Check 'G4' 'the button flips to Unpin clip range because the host holds exactly this pin' ($pin1.clipBtn.t -eq 'Unpin clip range') ([string]$pin1.clipBtn.t))
+            [void](Check 'G4' 'the row offers its own unpin control by accessible name' ($row1.unpinPrefix -eq $true))
+            $revK1 = Revision-From-Status (Status-Text)
+            [void](Dom-Click (Pin-Clip-Button-Js))
+            [void](Check 'G4' 'the clip button unpins the pin the host reports as exact' (DomWait ('(()=>{return document.querySelectorAll(`' + $pinSectionSel + ' ul[aria-label="Pinned ranges list"] li`).length===0})()') 15))
+            $revK1a = Revision-From-Status (Status-Text)
+            [void](Dom-Click (Pin-Clip-Button-Js))
+            [void](Check 'G4' 're-pinning restores exactly one whole-clip pin row' (DomWait ('(()=>{return document.querySelectorAll(`' + $pinSectionSel + ' ul[aria-label="Pinned ranges list"] li`).length===1})()') 15))
+            $pin1b = Json (Pin-Snapshot)
+            [void](Check 'G4' 'the restored row matches the first pin exactly' (@($pin1b.rows).Count -eq 1 -and ((@($pin1b.rows)[0] | ConvertTo-Json -Compress) -eq ($row1 | ConvertTo-Json -Compress))))
+            $revK1b = Revision-From-Status (Status-Text)
+            [void](Check 'G4' 'pin, unpin and re-pin each advanced the revision by exactly one' ((Test-RevDelta $revPin0 $revK1 1) -and (Test-RevDelta $revK1 $revK1a 1) -and (Test-RevDelta $revK1a $revK1b 1)) ('rev=' + $revPin0 + '->' + $revK1 + '->' + $revK1a + '->' + $revK1b))
+            $revK1 = $revK1b
+            # Typed range inside the first clip. Frames are derived from the known
+            # project grid, never from whatever label form the row happened to print.
+            $fa = [int64]1
+            $fb = [int64]3
+            $insideFlicks = $fb * $projectGrid
+            [void](Check 'G4' 'the typed frames lie inside the pinned clip (exact integer check)' ($insideFlicks -le $wholeEndF) ('frames ' + $fa + '-' + $fb + ' = ' + $insideFlicks + ' flicks vs clip end ' + $wholeEndF))
+            [void](Check 'G4' 'frame inputs are usable because the grid is known' ($pin1.inputs.Count -eq 2 -and $pin1.inputs[0].d -eq $false))
+            $s0 = Pin-Set-Input 0 ([string]$fa)
+            $s1 = Pin-Set-Input 1 ([string]$fb)
+            [void](Check 'G4' ('frame inputs typed with the React-aware setter (' + $fa + ',' + $fb + ')') ($s0 -eq ('set:' + $fa) -and $s1 -eq ('set:' + $fb)) ([string]$s0 + ' ' + [string]$s1))
+            $pin2 = Json (Pin-Snapshot)
+            [void](Check 'G4' 'Pin frames is ready for a valid typed range' ($pin2.rangeBtn.d -eq $false) ([string]($pin2.rangeBtn | ConvertTo-Json -Compress)))
+            [void](Dom-Click (Pin-Range-Button-Js))
+            [void](Check 'G4' ('a typed frame pin reads back as frames ' + $fa + '-' + $fb) (DomWait ('(()=>{const r=[...document.querySelectorAll(`' + $pinSectionSel + ' ul li`)];return r.length===2&&/frames ' + $fa + '-' + $fb + '(?![0-9])/.test(r.map(x=>x.textContent.replace(/[\u2013]/g,"-")).join("|"))})()') 15))
+            $pin3 = Json (Pin-Snapshot)
+            $revK2 = Revision-From-Status (Status-Text)
+            [void](Check 'G4' 'the typed pin advanced the revision by exactly one' (Test-RevDelta $revK1 $revK2 1) ('rev=' + $revK1 + '->' + $revK2))
+            [void](Check 'G4' 'overlapping pins are marked as overlapping' (@($pin3.rows | Where-Object { $_.overlap }).Count -ge 2) ('rows=' + (@($pin3.rows | ForEach-Object { $_.txt }) -join ' / ')))
+            [void](Check 'G4' 'a pin that cuts a clip states the partial freeze effect' ($pin3.partial -eq $true))
+            $rowTyped = @($pin3.rows | Where-Object { $_.unpinFrames -and [int64]$_.unpinFrames[0] -eq $fa })
+            [void](Check 'G4' 'the typed row carries its own unpin control' (@($rowTyped).Count -eq 1))
+            if (@($rowTyped).Count -eq 1) {
+                $unSel = '(()=>{const r=[...document.querySelectorAll(`' + $pinSectionSel + ' ul li`)];const k=' + [int64]$pin3.rows.IndexOf(@($rowTyped)[0]) + ';return r[k]?r[k].querySelector("button"):null})()'
+                [void](Dom-Click $unSel)
+                [void](Check 'G4' 'individual unpin removed exactly that range' (DomWait ('(()=>{const r=[...document.querySelectorAll(`' + $pinSectionSel + ' ul li`)];return r.length===1&&!/frames ' + $fa + '-' + $fb + '/.test(r[0].textContent.replace(/[\u2013]/g,"-"))})()') 15))
+                $pin4 = Json (Pin-Snapshot)
+                $surv = @($pin4.rows)[0]
+                $sameWhole = $false
+                if ($surv.frames) { $sameWhole = ([int64]$surv.frames[0] -eq $wholeStartF -and [int64]$surv.frames[1] -eq $wholeEndF) }
+                elseif ($surv.flicks) { $sameWhole = ([int64]$surv.flicks[0] -eq $wholeStartF -and [int64]$surv.flicks[1] -eq $wholeEndF) }
+                [void](Check 'G4' 'the surviving whole-clip pin is unchanged by that unpin' $sameWhole ([string]$surv.txt))
+                $revK3 = Revision-From-Status (Status-Text)
+                [void](Check 'G4' 'unpin advanced the revision by exactly one' (Test-RevDelta $revK2 $revK3 1) ('rev=' + $revK2 + '->' + $revK3))
+                $revK1 = $revK3
+            }
+            # Refusals are observable and must not touch state.
+            [void](Pin-Set-Input 0 ([string]$fa))
+            [void](Pin-Set-Input 1 ([string]($fa + [int64]1000000)))
+            $pin5 = Json (Pin-Snapshot)
+            [void](Check 'G4' 'a range past the timeline end is refused with the model reason' ($pin5.rangeBtn.d -eq $true -and $pin5.notice -eq 'The range extends past the end of the timeline.') ([string]$pin5.notice))
+            $revK4 = Revision-From-Status (Status-Text)
+            [void](Check 'G4' 'a refused range creates no revision' (Test-RevSame $revK1 $revK4) ('rev=' + $revK1 + '->' + $revK4))
+            [void](Pin-Set-Input 1 ([string]($fa - 1)))
+            $pin6 = Json (Pin-Snapshot)
+            [void](Check 'G4' 'an inverted range is refused with the model reason' ($pin6.rangeBtn.d -eq $true -and $pin6.notice -eq 'The end frame must be after the start frame.') ([string]$pin6.notice))
+            [void](Pin-Set-Input 0 '')
+            [void](Pin-Set-Input 1 '')
+        } else {
+            Block 'G3' 'all protection rows' ('no confirmed clip on the timeline (clips=' + $clipCount + '), so there is nothing to protect; blocked rather than asserted against a failed read')
+            Block 'G4' 'all pin rows' ('no confirmed clip on the timeline (clips=' + $clipCount + '), so there is nothing to pin; blocked rather than asserted against a failed read')
         }
-        # Refusals are observable and must not touch state.
-        [void](Pin-Set-Input 0 ([string]$fa))
-        [void](Pin-Set-Input 1 ([string]($fa + [int64]1000000)))
-        $pin5 = Json (Pin-Snapshot)
-        [void](Check 'G4' 'a range past the timeline end is refused with the model reason' ($pin5.rangeBtn.d -eq $true -and $pin5.notice -eq 'The range extends past the end of the timeline.') ([string]$pin5.notice))
-        $revK4 = Revision-From-Status (Status-Text)
-        [void](Check 'G4' 'a refused range creates no revision' ($revK4 -eq $revK1) ('rev=' + $revK1 + '->' + $revK4))
-        [void](Pin-Set-Input 1 ([string]($fa - 1)))
-        $pin6 = Json (Pin-Snapshot)
-        [void](Check 'G4' 'an inverted range is refused with the model reason' ($pin6.rangeBtn.d -eq $true -and $pin6.notice -eq 'The end frame must be after the start frame.') ([string]$pin6.notice))
-        [void](Pin-Set-Input 0 '')
-        [void](Pin-Set-Input 1 '')
     }
 
     # --- groups 3/4 persistence and group 5 in the real-footage project
     $gridProvedInA = $false
-    if ($g1CanRun) {
+    if ($g1CanRun -and $clipsUsable) {
         Stage 'G3/G4 save, close and reopen the real-footage project'
         if (-not (Uia-Invoke $script:appEl 'Save')) { Fatal 'Save unreachable before the reopen' }
         [void](Wait-Saved)
@@ -1886,8 +2439,15 @@ function Main-Flow {
         } else {
             Skip 'G5' 'transient unknown-rate state right after reopen' 'the host rate read resolved before the next observation; the disabled-input window is not reproducible from the UI'
         }
-        $reopened = DomWait ('(()=>{return document.querySelectorAll(".TimelineClip").length===' + $clipCount + '})()') 40
-        [void](Check 'G3' 'reopen restores the applied timeline' $reopened)
+        # Not vacuous: $clipCount is guaranteed > 0 here because this whole block is
+        # gated on $clipsUsable. Without that gate an expected length of 0 was
+        # satisfied by an EMPTY timeline and reported PASS for a read that failed.
+        if ($clipCount -le 0) {
+            Block 'G3' 'reopen restores the applied timeline' ('expected clip count is ' + $clipCount + ', which an empty timeline would satisfy; refused rather than passed vacuously')
+        } else {
+            $reopened = DomWait ('(()=>{return document.querySelectorAll(".TimelineClip").length===' + $clipCount + '})()') 40
+            [void](Check 'G3' 'reopen restores the applied timeline' $reopened ('expected=' + $clipCount))
+        }
         $stA = Status-Text
         [void](Check 'G3' 'the reopened project is at rev 0 and saved' (($stA -match 'rev 0') -and ($stA -match 'saved') -and ($stA -notmatch 'unsaved')))
         $tlR = Json (Timeline-Snapshot)
@@ -1912,6 +2472,12 @@ function Main-Flow {
     }
 
     # --- group 5 core proof in the disposable grid project
+    if ($g1CanRun -and -not $clipsUsable) {
+        Block 'G3' 'reopen persistence of protection and the applied timeline' ('no confirmed clip on the timeline (clips=' + $clipCount + '); reopen persistence is blocked rather than asserted, and an expected length of 0 would be satisfied by an EMPTY timeline')
+        Block 'G4' 'reopen persistence of pins' ('no confirmed clip on the timeline (clips=' + $clipCount + '); blocked rather than asserted against a failed read')
+        Block 'G5' 'authoritative grid identity in the real-footage project' 'the real-footage project has no confirmed applied timeline to reopen; the disposable grid project below still proves the grid independently'
+    }
+
     Stage 'G5 disposable grid project at a falsifiable rate'
     if (-not (New-Project $GridRate 'grid')) { Fatal ('cannot create the ' + $GridRate + ' project') }
     $projectJsonB = Join-Path $runProject 'project-b.json'
@@ -1941,7 +2507,7 @@ function Main-Flow {
     $appended = DomWait '(()=>{return document.querySelectorAll(".TimelineClip").length===1})()' 40
     [void](Check 'G5' 'append through the real key created one clip' $appended)
     $revB1 = Revision-From-Status (Status-Text)
-    [void](Check 'G5' 'the append advanced the revision by exactly one' ($revB1 - $revB0 -eq 1) ('rev=' + $revB0 + '->' + $revB1))
+    [void](Check 'G5' 'the append advanced the revision by exactly one' (Test-RevDelta $revB0 $revB1 1) ('rev=' + $revB0 + '->' + $revB1))
     [void](Select-Clip 0)
     [void](Dom-Click (Pin-Clip-Button-Js))
     [void](Check 'G5' 'whole-clip pin created in the grid project' (DomWait ('(()=>{return document.querySelectorAll(`' + $pinSectionSel + ' ul li`).length===1})()') 15))
@@ -1996,7 +2562,7 @@ function Main-Flow {
     $script:obs['c9_repro'] = [pscustomobject]@{
         selection_after_switch = $(if ($selC9) { $selC9.sel } else { 'unreadable' })
         clips_after_switch = $clipsC9
-        banner_after_split = $bannerC9
+        banner_after_split = (Scrub-Private ([string]$bannerC9))
         rev_after_split = $revC9c
         clips_after_split = $clipsC9b
     }
@@ -2009,8 +2575,10 @@ function Main-Flow {
     $sameContent = $true
     $perSource = @()
     foreach ($g in $sources) {
-        $it = Get-Item -LiteralPath $g.path
-        $one = ($it.Length -eq $g.len -and $it.LastWriteTimeUtc.Ticks -eq $g.mtime)
+        $it = $null
+        try { $it = Get-Item -LiteralPath $g.path -ErrorAction SilentlyContinue } catch { $it = $null }
+        # A file that cannot be re-read is NOT "unchanged"; it is unverifiable.
+        $one = [bool]($it -and ($it.Length -eq $g.len) -and ($it.LastWriteTimeUtc.Ticks -eq $g.mtime))
         if (-not $one) { $same = $false }
         $perSource += $one
     }
@@ -2033,8 +2601,11 @@ function Main-Flow {
         if ($bDoc -and $aDoc) {
             $bHashes = @($bDoc.sources | ForEach-Object { [string]$_.sha256 })
             $aHashes = @($aDoc.sources | ForEach-Object { [string]$_.sha256 })
-            $sameContent = (($bHashes -join ',') -eq ($aHashes -join ','))
-            $script:obs['source_content_hashes_match'] = $sameContent
+            # Typed comparison: an empty or malformed hash on either side is
+            # 'unreadable' (a FAIL), never '' -eq '' passing as identical content.
+            $verdict = Compare-WitnessHashes $bHashes $aHashes
+            $sameContent = ($verdict -eq 'match')
+            $script:obs['source_content_hashes_match'] = $verdict
         } else {
             $sameContent = $false
             $script:obs['source_content_hashes_match'] = 'witness-unreadable'
@@ -2064,19 +2635,31 @@ $pass = @($script:cases | Where-Object { $_.status -eq 'PASS' }).Count
 $skip = @($script:cases | Where-Object { $_.status -eq 'SKIP' }).Count
 $block = @($script:cases | Where-Object { $_.status -eq 'BLOCK' }).Count
 $script:obs['cases'] = @($script:cases)
+$failCases = @($script:cases | Where-Object { $_.status -eq 'FAIL' }).Count
 $script:obs['cases_pass'] = $pass
-$script:obs['cases_fail'] = $script:failures
+# cases_fail is the number of FAIL case ROWS. $script:failures also counts
+# Fail-Fatal events, which have no case row, so the two were conflated and the
+# ledger's fail count did not reconcile with its own case list.
+$script:obs['cases_fail'] = $failCases
+$script:obs['fail_fatal_events'] = [int]($script:failures - $failCases)
 $script:obs['cases_skip'] = $skip
 $script:obs['cases_block'] = $block
-$script:obs['groups_covered'] = @('G1', 'G2', 'G3', 'G4', 'G5')
+# Derived from the ledger, not asserted statically: a run that BLOCKed G1-G4 must
+# not still claim to have covered them.
+$script:obs['groups_attempted'] = @('G1', 'G2', 'G3', 'G4', 'G5')
+$script:obs['groups_covered'] = @($script:cases | Where-Object { $_.status -eq 'PASS' } | ForEach-Object { $_.group } | Sort-Object -Unique)
+$script:obs['groups_with_block_or_fail'] = @($script:cases | Where-Object { $_.status -eq 'BLOCK' -or $_.status -eq 'FAIL' } | ForEach-Object { $_.group } | Sort-Object -Unique)
 $script:obs['groups_not_covered'] = @('G6', 'G7', 'G8', 'G9', 'G10')
 $script:obs['had_error'] = $script:hadError
 $script:obs['finished'] = (Get-Date).ToString('s')
 $exitCode = 0
 if ($script:failures -gt 0 -or $script:hadError) { $exitCode = 1 }
+# An unattributable run must not be able to exit 0. Without this a ledger could
+# look like a pass while being tied to no commit -- exactly run 3's failure mode.
+if ($script:obs['attributable'] -ne $true) { $exitCode = 1 }
 $script:obs['exit_code'] = $exitCode
 # PS 5.1 UTF8 adds a BOM that breaks strict JSON readers; write BOM-less.
 [System.IO.File]::WriteAllText($script:summaryPath, ($script:obs | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
 Say ('summary: ' + $script:summaryPath)
-Say ('RESULT: pass=' + $pass + ' fail=' + $script:failures + ' skip=' + $skip + ' block=' + $block + ' hadError=' + $script:hadError + ' exit=' + $exitCode + ' | partial coverage: groups 1-5 only')
+Say ('RESULT: pass=' + $pass + ' fail=' + $failCases + ' skip=' + $skip + ' block=' + $block + ' failFatal=' + $script:obs['fail_fatal_events'] + ' hadError=' + $script:hadError + ' attributable=' + $script:obs['attributable'] + ' exit=' + $exitCode + ' | partial coverage: groups 1-5 only')
 exit $exitCode

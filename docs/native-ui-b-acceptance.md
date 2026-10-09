@@ -60,12 +60,33 @@ resolve a WSL-created worktree (its `.git` is a file holding a `/mnt/c` path), s
 `worktree_clean: unverifiable-from-windows-git`; the lease holder must confirm
 `git status --porcelain` is empty from WSL at the same head before launching.
 
-The `-CdpPort` default is unique to this task and is **re-verified free** with `Test-PortFree`
-immediately before launch; a port already in use is a **pre-launch failure**, never a reason to stop
-somebody else's process. `Cleanup` force-stops only the processes carrying this exact port (matched
-with a digit boundary, so `936` can never claim this run's webview). The project and fixture
-directories, `run.log`, `run-summary.json`, `app-stdout.log`, `app-stderr.log` and `app-liveness.log`
-all land under a fresh `run-<stamp>-<pid>` directory in `-RunBase`, never in another task's tree.
+### Port ownership (a previously false claim, now actually true)
+
+An earlier revision of this document said an occupied port was "never a reason to stop somebody
+else's process". **That was false, and an independent review proved it.** The pre-launch `Fatal`
+threw into a `finally { Cleanup }` whose sweep force-stopped *every* `aerodirector.exe` /
+`msedgewebview2.exe` whose command line carried the port - so aborting on a port another worker held
+killed that worker's webview. A port-string match was being treated as ownership, and the tracked PID
+list was dead code that `Cleanup` never read. The same sweep also ran after every other pre-launch
+`Fatal`: a pin mismatch, missing ffmpeg, a missing source, a failed build.
+
+Now:
+
+- The port is guarded **before any side effect** - before the builds, before ffmpeg, before owner
+  media is hashed - and again immediately before launch.
+- `Cleanup` is gated on the launched process: a run that launched nothing owns nothing and stops
+  nothing.
+- Ownership is the **descendant tree** of the process this run launched, re-scanned at cleanup time
+  (`Select-OwnedLeftovers`). The port string only corroborates; it is never the ownership test.
+- Before attaching, the process **listening** on the port is resolved and must be inside this run's
+  owned tree. Otherwise the run refuses to attach, because dispatching clicks and keystrokes into
+  another application is not acceptance.
+
+The project and fixture directories, `run.log`, `run-summary.json`, `app-stdout.log`,
+`app-stderr.log` and `app-liveness.log` all land under a fresh `run-<stamp>-<pid>` directory in
+`-RunBase`, created **exclusively** (`New-Item` without `-Force`, so a check-then-create race cannot
+let two runs share one tree) and resolved to an absolute path first. Witnesses carrying owner
+digests go to a `private/` subdirectory and are **write-once** (`FileMode.CreateNew`).
 
 ### Wait bounds
 
@@ -76,6 +97,35 @@ all land under a fresh `run-<stamp>-<pid>` directory in `-RunBase`, never in ano
 | `-StallFailFastSec` | `300` | Fail fast as `stalled` when an in-flight job stops changing state or progress **and** the app process burns no CPU. |
 | `-MediaMetaWaitSec` | `120` | Bound on waiting for the media bin to report a non-zero frame count. |
 | `-TimelineReadAttempts` | `3` | Attempts to read a parsable timeline snapshot before the read becomes its own FAIL. |
+| `-CdpTimeoutMs` | `30000` | Bound on a single CDP send, receive and websocket connect. Must be positive: an unbounded wait is what let a hung renderer hold the lease forever. |
+
+### Mandatory attribution inputs
+
+`-ExpectScriptSha256`, `-ExpectRepoHead` and `-CleanTreeAttestation` are **required**, and are checked
+**first in `Main-Flow`, before any build**. A mismatch refuses to start rather than building
+unattributable bytes that could overwrite `target-windows` and `dist`.
+
+- `-ExpectScriptSha256`: exactly 64 hex, compared case-sensitively against this file's own bytes.
+- `-ExpectRepoHead`: exactly **40 lowercase hex**. Prefix matching is refused - `-ExpectRepoHead f`
+  used to accept any head starting with `f`, which is no attribution at all. PowerShell's `-eq` and
+  `-match` are case-insensitive by default, so these comparisons use `-cne` / `-cmatch`.
+- `-CleanTreeAttestation`: path to a JSON file produced from WSL at the same head:
+  `{"head":"<40 hex>","porcelain_empty":true,"harness_blob_sha256":"<40 hex>"}`. `git.exe` on Windows
+  cannot resolve a WSL-created worktree (its `.git` is a file holding a `/mnt/c` path), so the
+  clean-tree proof cannot be produced in-process; it must be supplied. A dirty tree is **refused**.
+- `-ExpectExeSha256`: optional, ties a supplied `-ExePath` to the head instead of only recording it.
+
+`obs.attributable` is recorded, and a run that is not attributable **cannot exit 0**.
+
+Generate the attestation from WSL:
+
+```bash
+H=$(git rev-parse HEAD)
+test -z "$(git status --porcelain)" && CLEAN=true || CLEAN=false
+B=$(git rev-parse HEAD:scripts/native-ui-b-acceptance.ps1)
+printf '{"head":"%s","porcelain_empty":%s,"harness_blob_sha256":"%s"}\n' "$H" "$CLEAN" "$B" > attestation.json
+sha256sum scripts/native-ui-b-acceptance.ps1   # value for -ExpectScriptSha256
+```
 
 Run 3 waited its full 1800 s on a job that had already finished, burning 32 minutes of an exclusive
 GUI lease. The ceiling stays for a genuinely progressing render, but the two fail-fast bounds now end
@@ -266,3 +316,113 @@ gates above green at that head, and an independent different-vendor review compl
 cause stays **open** — this revision instruments it so the first run can answer it, and does not
 assume a product-side explanation.
 
+
+## Response to the independent review (all 7 blockers)
+
+An independent different-vendor review of the first head of this branch returned **REQUEST CHANGES**
+with 7 blockers. All 7 are addressed here. The review also correctly refuted a claim this document
+previously made about port cleanup; that claim is corrected above rather than quietly deleted.
+
+| # | Blocker | Resolution |
+|---|---|---|
+| B1 | An occupied-port abort killed a foreign process; ownership was never applied; `ownedPids` was dead code; the CDP target was never checked; builds ran before the port guard | Port guard moved **ahead of every side effect**; `Cleanup` gated on a launched app; ownership is a cleanup-time re-scan of the launched process's **descendant tree** (`Select-OwnedLeftovers`), port string corroborating only; the **listening** PID must be in that tree before CDP attach |
+| B2 | User parameters reached `cmd.exe`, the lavfi filtergraph and the JS context **before** validation | All rates/paths validated at parameter time, before any work; `cmd.exe` string helper removed; external tools run as **argv arrays** through `Start-Process` with a per-element allowlist; JS values are **JSON-serialized** (`Js-Str`), never interpolated; the filtergraph is built from a validated rate |
+| B3 | Failed revision and hash reads became phantom PASSes (`-1 -eq -1`, `'' -eq ''`) | `Test-RevValid` / `Test-RevDelta` / `Test-RevSame` gate **all 14** revision comparisons; a negative sentinel is never compared as proof; witness hashes go through `Compare-WitnessHashes`, which returns `unreadable` (a FAIL) for any empty or malformed digest |
+| B4 | The CDP receive timeout was never enforced, so a hung renderer held the lease forever | `CancellationTokenSource(timeout)` plus a bounded `.Wait(ms)` on send, receive **and** websocket connect; expiry raises a distinct `cdp_unresponsive` |
+| B5 | Provenance pins were optional, ran after the build, allowed prefix matching, and never refused a dirty tree | All three pins **mandatory** and checked **first**, before any build; head must be **exactly 40 lowercase hex** (case-sensitive); a WSL-produced clean-tree attestation is **required** and a dirty tree is refused; `obs.attributable` gates the exit code so an unattributable run cannot exit 0 |
+| B6 | One Tap success was read from unscoped `body.innerText`, and terminal rows passed on Studio visibility alone | State and summary reads are **scoped to `.Screen .Home`** (the panel `OneTap.tsx` actually renders); the terminal-applied row requires Studio **and** revision +1 with both reads valid **and** a readable timeline with `n > 0`; the tautological summary branch is now a **BLOCK** |
+| B7 | The scanner self-test accepted any non-zero exit, so a crash passed, and the fixture checked too little | `scanner-selftest.py` asserts exit code **exactly** 1 (and exactly 0 on clean, exactly 2 on missing/no-args), asserts the reported line set **equals** the fixture's `# BUG` set, asserts no `# OK` line is reported, and rejects a traceback. Expectations are derived from the fixture, so they cannot drift into agreeing with the scanner |
+
+Also fixed from the review's non-blocking list: G3/G4 and the reopen-persistence rows are now gated on
+a confirmed non-empty timeline (previously only editability was, which recreated the run-3 cascade);
+the `reopen restores the applied timeline` row can no longer pass vacuously on `length===0`; the dedup
+row **BLOCKs** unless both clicks are proven to have been dispatched on an enabled button, and the
+revision is re-read after a settle window so a late second apply cannot hide; banner text is scrubbed
+of absolute paths and long digests before it reaches `run.log` or `run-summary.json`; owner file
+metadata reads use `-ErrorAction SilentlyContinue` so a locked file cannot print the owner path to the
+error stream; the run folder is created atomically and witnesses are write-once in `private/`;
+`groups_covered` is derived from the ledger instead of being a static claim; `cases_fail` counts FAIL
+rows with `fail_fatal_events` reported separately; `ui_build_manifest` is labelled
+`dist_on_disk_not_proven_embedded`; the fixture rate keeps its denominator; a fast job that navigates
+before any poll is `navigated-unobserved`, not the contradictory `no_job_started`; consecutive CDP
+read failures surface as `cdp_unreadable`; and stall detection sums CPU over the **owned tree**, not
+just the parent, so decoder child work is not called a stall.
+
+### Scanner fixes (kept proportional to the real bug)
+
+The scanner's own defects were fixed rather than expanded into a general parser: hashtable
+`key = expr` values are no longer misread as command calls (the `=` token kind was never matched, so
+*every* hashtable assignment looked like an invocation); `write-output` was removed from the
+expression leaders because a cmdlet's arguments **are** in argument mode; the call operator `& $sb`
+is handled; backtick continuations now advance the line counter, so findings after one are anchored
+correctly; and `*`, `/` and `-` are detected in the narrow `operand OP operand` shape, which keeps
+native switches (`cmd.exe /d /c`), globs and negative-number arguments out of the results while still
+catching `Select-Clip $n - 1`.
+
+### App-free regressions
+
+`powershell -File scripts\native-ui-b-acceptance.ps1 -SelfTest` runs **51** assertions covering B1-B5
+and the privacy and atomicity fixes, and exits non-zero on any failure. It launches no app, builds
+nothing, opens no GUI and never binds the product's CDP port; its only side effects are an ephemeral
+loopback listener (to prove port detection) and one temporary directory (to prove exclusive
+creation), both released before it returns. `static-gates.sh` runs it and fails the suite if it does.
+
+The self-test found a real defect in its own subject during development: PowerShell's `-match` and
+`-ne` are **case-insensitive**, so an uppercase 40-hex string passed as a valid commit sha and an
+uppercase pin matched a lowercase head. Those comparisons now use `-cmatch` / `-cne` / `-ceq`.
+
+### Reading the gate output
+
+`static-gates.sh` prints a `gate verdict lines: pass=N fail=N skip=N` summary. **N counts verdict
+lines, not independent gate cases**: the `parse-check.ps1` child and the `-SelfTest` child each emit
+their own `PASS` lines into the same stream. An earlier revision of this branch reported "45 PASS" as
+though it were 45 gates; it was 32 suite verdicts plus child output. Neither number is acceptance
+evidence either way.
+
+A gate that **could not run** is reported as `SKIP`, and the suite then exits non-zero with
+`RESULT: INCOMPLETE`. A skipped parse is never a pass.
+
+## Product facts this harness relies on (settled by `git show`, not by runtime observation)
+
+These were requested by the review and are recorded so no reader has to take a comment's word for
+them. They are **source facts at base `f9599f1`**; none of them is runtime proof.
+
+- **Q1 - panel and navigation.** `OneTap.tsx` renders `<div className="Home">` inside the app-level
+  `.Screen`, with `<h2>{label}</h2>` and, when `disposition !== null`, `<div>{label}: {activeJob?.state
+  ?? 'Submitting'}</div>` plus the summary `<div>{summary.clips} clips, {summary.achieved_frames} of
+  {summary.target_frames} frames</div>`. `label` is `'Regenerate'` or `'One Tap'`. Navigation is
+  conditional on `disposition === 'applied'` **and** `refreshed.has(jobId)` **and** the job having been
+  seen in flight during this mount (`watched.current === jobId`), then calls `setScreen('Studio')`.
+  `REGENERATE_EXPLAINER` renders only when `disposition === null`, so it cannot be present during a
+  generation - but the reads are scoped to the panel regardless.
+- **Q2 - submit lock.** `jobStore.tsx` holds `const submitLock = useRef(false)` in the *provider*, not
+  the screen, "so a submission and its dedup survive navigation". `submitGeneration` does
+  `if (submitLock.current || ownerSession === null) return null; submitLock.current = true;`
+  **synchronously, before any `await`**. So two synchronous `el.click()` calls in one tick do exercise
+  the lock, and the dedup is the ref - not the DOM `disabled` state, which React has not re-rendered
+  yet. React is `19.3.0`. This is why the button samples are context only and the proof is the
+  revision step.
+- **Q3 - banner text.** `components/ErrorBanner.tsx` renders `<div className="ErrorBanner"><span>{message}</span>`.
+  `App.tsx` renders one **outside** `.Screen` as `` `${failure.code}: ${failure.message}` `` from an
+  `ApiError`. Whether a backend message can contain an absolute media path was **not** established, so
+  the harness does not assume it either way: all banner text is scrubbed of drive-qualified paths, UNC
+  paths and long digests before it is recorded.
+- **Q4 - `core.frame_rate`.** `aero-core` `FrameRate` is a serde **enum** whose variants are renamed to
+  `"num/den"` strings (`"24000/1001"`, `"24/1"`, `"25/1"`, `"30000/1001"`, `"30/1"`, `"48/1"`,
+  `"50/1"`, `"60000/1001"`, `"60/1"`, `"100/1"`, `"120000/1001"`, `"120/1"`, `"240/1"`). So
+  `project.json` carries a **string**, and `[string]$j.core.frame_rate` is correct. That closed list is
+  exactly the harness's `$supportedRates`, which `-ProjectRate` and `-GridRate` are validated against.
+- **Q5 - `TopBar-status`.** `App.tsx` composes
+  `` `${projectName ?? 'project'} . ${state.dirty ? 'unsaved changes' : 'saved'} . rev ${state.revision.revision} . undo:${...} redo:${...}` ``
+  when a project is open, `'No project open'` when none is, and **`'Working...'` instead of the whole
+  status while `busy`**. So `rev N` is *absent* during any busy window - which is a normal product
+  state, not an error, and is exactly why a failed revision read must never be compared as proof (B3).
+  `projectName` is the path's leaf only, so the status bar never carries a full owner path.
+
+## Not yet proven
+
+Unchanged in substance and restated so it cannot be missed: **no native run has been executed against
+this head.** Everything above is static - parsed, hashed, diffed, and exercised by app-free
+regressions. This branch carries **no B acceptance claim of any kind**, and `available_source_seconds`
+stays instrumented-but-unexplained: the first instrumented native run is what answers it, and no
+product behaviour is assumed or gated in the meantime.
