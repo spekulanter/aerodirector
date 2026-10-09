@@ -75,10 +75,23 @@ fixture does not exist and the rows stay blocked.
 ## Flow and rows
 
 Fixture: New Project at the matched rate, Save As into the run root, Save, Close, reopen through the
-native Open dialog (the Import screen owns no project, so a user reopens first and each import then
-autosaves into this run's disposable `project.json`), import two sources one at a time through the
-native Choose Files dialog, wait for each job's own `Done` plus the media bin growing, then the initial
-One Tap plan (Highlight at 30 s).
+native Open dialog from the Import screen (which owns no project, so a user reopens first and each
+import then autosaves into this run's disposable `project.json`), import two sources one at a time
+through the native Choose Files dialog, leave the screen with `Done`, then the initial One Tap plan
+(Highlight at 30 s).
+
+### Navigation reality, which decides the shape of every row
+
+An applied generation auto-navigates to Studio, and Studio **while a project is open** offers no route
+back: `Studio.tsx` renders its Home button only in the `state === null` branch, and the TopBar has no
+Home or One Tap control. So the only legitimate way to reach a second generation is the real cycle
+`Close` (TopBar) → the no-project Studio state → `Home` → `Open` and pick this run's `project.json` →
+`One Tap`, and a fresh import needs the same trip because `Home` is the only way onto the Import
+screen. Every generation row therefore runs `Stage-Generation`: it reads the timeline on Studio first
+(the One Tap screen has no Timeline mounted, and a clip read there would return an empty list that
+looks like zero clips), then performs that cycle, then captures the revision, status and project-file
+baselines *after* the reopen. That is not a shortcut around the app - it is the path a user takes - and
+as a side effect each row starts from state proven to be on disk, at `rev 0` of a fresh session.
 
 | row | what a real run must show |
 |---|---|

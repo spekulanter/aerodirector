@@ -1152,15 +1152,72 @@ $jsFormReady = @'
 (()=>{const r=document.querySelectorAll('.Home input[type=radio]');return r.length===6})()
 '@
 function Goto-Home {
+    # Home is reachable from the One Tap screen ('Back') and from the no-project
+    # Studio state ('Home'). From Studio WITH a project open there is no Home
+    # control at all (Studio.tsx only renders one in its state === null branch),
+    # so this returns false instead of quietly closing the project: closing is a
+    # decision the caller makes through Cycle-To-OneTap.
     for ($i = 0; $i -lt 6; $i++) {
         $s = Current-Screen
         if ($s -eq 'Home') { return $true }
         if ($s -eq 'One Tap' -or $s -eq 'Regenerate') { [void](Dom (Eval-Args $jsHomeClick @{ TEXT = 'Back' })); continue }
-        if ($s -eq 'Import Media') { [void](Dom (Eval-Args $jsHomeClick @{ TEXT = 'Done' })); continue }
-        if ($s -eq 'Studio') { if (-not (Uia-Invoke $script:appEl 'Home')) { return $false }; continue }
+        if ((Status-Text) -match 'No project open') {
+            if (-not (Uia-Invoke $script:appEl 'Home')) { return $false }
+            continue
+        }
         Start-Sleep -Milliseconds 400
     }
     return (Assert ((Current-Screen) -eq 'Home') 'navigated to Home')
+}
+function Cycle-To-OneTap {
+    # The only user path to a second generation. An applied result auto-navigates
+    # to Studio, and Studio while a project is open has no route back, so a real
+    # user closes the project, uses the no-project Home control, reopens the saved
+    # file through the native dialog and picks One Tap again. Exactly that, with
+    # the TopBar Close, the Home control, the Open dialog and the One Tap button.
+    # It costs one dialog per generation and it means every row starts from the
+    # state that is actually on disk, with a fresh session that has no pending
+    # result to acknowledge.
+    if ((Dom $jsStudio) -ne $true) { Fail 'the One Tap cycle needs Studio with a live project'; return $false }
+    if (-not (Uia-Invoke $script:appEl 'Close')) { Fail 'Close unreachable for the One Tap cycle'; return $false }
+    if (-not (DomWait "(()=>{const s=document.querySelector('.TopBar-status');return !!s&&/No project open/.test(s.textContent)})()" 20)) {
+        Fail 'the project did not close for the One Tap cycle'
+        return $false
+    }
+    if (-not (Uia-Invoke $script:appEl 'Home')) { Fail 'Home unreachable after closing'; return $false }
+    if (-not (Assert ((Current-Screen) -eq 'Home') 'Home reached after closing')) { return $false }
+    if (-not (Uia-Invoke $script:appEl 'Open')) { Fail 'Open unreachable for the One Tap cycle'; return $false }
+    if (-not (Pick-File $projectJson 'open')) { Fail 'the native Open dialog failed for the One Tap cycle'; return $false }
+    if (-not (DomWait "(()=>{const s=document.querySelector('.TopBar-status');return !!s&&/project\.json/.test(s.textContent)})()" 25)) {
+        Fail 'the saved project did not reopen'
+        return $false
+    }
+    if (-not (Assert ((Current-Screen) -eq 'Home') 'still on Home after reopening, because Open does not navigate')) { return $false }
+    if (-not (Uia-Invoke $script:appEl 'One Tap')) { Fail 'One Tap unreachable after reopening'; return $false }
+    if (-not (Assert (DomWait "(()=>{const h=document.querySelector('.Home h2');return !!(h&&(h.textContent.trim()==='One Tap'||h.textContent.trim()==='Regenerate'))})()" 15) 'the One Tap screen is visible after the cycle')) { return $false }
+    return (Assert ((Dom $jsFormReady) -eq $true) 'a fresh One Tap form is offered for the reopened project')
+}
+function Stage-Generation([string]$row) {
+    # Puts the app on a fresh One Tap form and hands back the baselines the row
+    # compares against. The timeline is fingerprinted on Studio BEFORE the cycle
+    # (the One Tap screen has no Timeline mounted, and reading it there would
+    # return an empty list that looks like zero clips), then the cycle reopens the
+    # saved file, so the row also builds on state proven to be on disk. Revision,
+    # status and file state are captured after the cycle, because a reopened
+    # project restarts its revision at zero.
+    if (-not (Goto-Studio)) { Say ('  ' + $row + ': Studio unreachable for staging'); return $null }
+    if (-not (Assert (Wait-Saved 40) ($row + ': the state to build on is saved'))) { return $null }
+    $fp = Clip-Fingerprint
+    $rows = Tail-Count
+    if (-not (Cycle-To-OneTap)) { Say ('  ' + $row + ': the One Tap cycle failed'); return $null }
+    $b = @{}
+    $b['fp'] = $fp
+    $b['rows'] = $rows
+    $b['rev'] = Get-Rev
+    $b['file'] = File-State $projectJson
+    $b['status'] = Status-Text
+    Say ('  ' + $row + ': staged at ' + $rows + ' clips, rev ' + $b['rev'])
+    return $b
 }
 function Goto-Studio {
     for ($i = 0; $i -lt 6; $i++) {
@@ -1184,16 +1241,6 @@ function Acknowledge-Result {
         Start-Sleep -Milliseconds 400
     }
     return $false
-}
-function Goto-OneTap {
-    if (-not (Goto-Home)) { return $false }
-    if (-not (Uia-Invoke $script:appEl 'One Tap')) { return $false }
-    $ok = DomWait "(()=>{const h=document.querySelector('.Home h2');return !!(h&&(h.textContent.trim()==='One Tap'||h.textContent.trim()==='Regenerate'))})()" 15
-    [void](Assert $ok 'One Tap screen visible')
-    if (-not (DomWait $jsFormReady 8)) { [void](Acknowledge-Result) }
-    $ready = ((Dom $jsFormReady) -eq $true)
-    if (-not $ready) { Say ('  form not offered; buttons: ' + (Dom $jsHomeButtons)) }
-    return $ready
 }
 function OneTap-Form {
     return (Dom "(()=>{const h=document.querySelector('.Home h2');return h?h.textContent.trim():''})()")
@@ -1287,8 +1334,12 @@ function Obs-Generation([string]$tag) {
     $o['summary'] = Dom $jsOneTapSummary
     $o['rev'] = Get-Rev
     $o['dirty'] = Get-Dirty
-    $o['clips'] = Tail-Count
-    Say ('  ' + $tag + ' observed: ' + $o['line'] + ' | clips=' + $o['clips'] + ' | summary=' + $o['summary'] + ' | rev=' + $o['rev'])
+    # No timeline read here: this runs on the One Tap screen, where the Studio
+    # Timeline is unmounted and a clip count would come back as zero. The clip
+    # counts below the plan line are what this screen itself reports.
+    $sc = Summary-Clips $o
+    if ($sc) { $o['summary_clips'] = $sc['clips'] } else { $o['summary_clips'] = -1 }
+    Say ('  ' + $tag + ' observed: ' + $o['line'] + ' | summary=' + $o['summary'] + ' | rev=' + $o['rev'])
     if ($o['regen']) { Say ('  ' + $tag + ' result view: ' + $o['regen']) }
     if ($o['banners'] -and $o['banners'] -ne '[]') { Say ('  ' + $tag + ' banners: ' + $o['banners']) }
     $script:obs[$tag] = $o
@@ -1448,12 +1499,15 @@ function Set-Pin-Frame-Range([int64]$from, [int64]$to) {
     if ((Dom (Eval-Args $jsStudioClick @{ TEXT = 'Pin frames' })) -ne 'clicked') { Fail 'Pin frames could not be pressed'; return $false }
     return $true
 }
-function Import-Source($imp, [int]$expectMediaCount) {
-    # One file through the real native Open dialog of the Import screen, then the
-    # job's own terminal state, then the adopted media bin growing by one clip.
-    $beforeId = [int](Dom "(()=>{const m=document.body.innerText.match(/Import Job (\d+)/);return m?Number(m[1]):0})()")
-    if (-not (Goto-Home)) { Fail 'Home unreachable before import'; return $false }
-    if (-not (Uia-Invoke $script:appEl 'Import Footage')) { Fail 'Import Footage unreachable'; return $false }
+function Import-Source($imp) {
+    # One file through the real native Open dialog of the Import screen, then that
+    # job's own terminal state. The screen stays mounted between picks (the product
+    # shows one job at a time and adopts the state when it reports Done), so the
+    # media bin is verified once, on leaving. Requiring the job id to grow is what
+    # makes this prove THIS import rather than a stale line already on screen.
+    $beforeId = 0
+    $v = Dom "(()=>{const m=document.body.innerText.match(/Import Job (\d+)/);return m?Number(m[1]):0})()"
+    if ($null -ne $v) { $beforeId = [int]$v }
     if (-not (Uia-Invoke $script:appEl 'Choose Files')) { Fail 'Choose Files unreachable'; return $false }
     if (-not (Pick-File $imp.path 'open')) { Fail ('import dialog failed for ' + $imp.key); return $false }
     $ok = DomWait ("(()=>{const t=document.body.innerText;const m=t.match(/Import Job (\d+)/);const id=m?Number(m[1]):0;return id>" + $beforeId + "&&/Import Job \d+ - Done/.test(t)&&/Imported \d+ files/.test(t)})()") $ImportTimeoutSec
@@ -1461,10 +1515,38 @@ function Import-Source($imp, [int]$expectMediaCount) {
         Say ('  import screen now: ' + (Dom "(()=>{const d=[...document.querySelectorAll('.Home div')].filter(x=>x.children.length===0&&/Import Job/.test(x.textContent));return JSON.stringify(d.map(x=>x.textContent.trim()))})()"))
         return $false
     }
-    if (-not (Uia-Invoke $script:appEl 'Done')) { Fail 'Import Done unreachable'; return $false }
-    if (-not (DomWait $jsStudio 15)) { Fail 'Studio unreachable after import'; return $false }
-    return (Assert (DomWait ("document.querySelectorAll('.MediaItem').length===" + $expectMediaCount) 40) ('the media bin adopted ' + $imp.key + ' (' + $expectMediaCount + ' items)'))
+    return $true
 }
+function Leave-Import([int]$expectMediaCount) {
+    if (-not (Uia-Invoke $script:appEl 'Done')) { Fail 'Import Done unreachable'; return $false }
+    if (-not (DomWait $jsStudio 15)) { Fail 'Studio unreachable after the imports'; return $false }
+    return (Assert (DomWait ("document.querySelectorAll('.MediaItem').length===" + $expectMediaCount) 40) ('the media bin adopted every import (' + $expectMediaCount + ' items)'))
+}
+function Enter-Import-After-Cycle {
+    # Home is the only route to the Import screen, and Home is only reachable while
+    # no project is open. Reaching Import with a live project therefore means
+    # closing it, going Home, opening Import, and reopening the saved file from
+    # there: exactly what a user does, because the Import screen owns no project.
+    if (-not (Goto-Studio)) { return $false }
+    if (-not (Assert (Wait-Saved 40) 'saved before the import cycle')) { return $false }
+    if (-not (Uia-Invoke $script:appEl 'Close')) { Fail 'Close unreachable for the import cycle'; return $false }
+    if (-not (DomWait "(()=>{const s=document.querySelector('.TopBar-status');return !!s&&/No project open/.test(s.textContent)})()" 20)) {
+        Fail 'the project did not close for the import cycle'
+        return $false
+    }
+    if (-not (Uia-Invoke $script:appEl 'Home')) { Fail 'Home unreachable after closing'; return $false }
+    if (-not (Uia-Invoke $script:appEl 'Import Footage')) { Fail 'Import Footage unreachable'; return $false }
+    if (-not (Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='Import Media')" 15) 'Import screen visible after the cycle')) { return $false }
+    if (-not (Uia-Invoke $script:appEl 'Open')) { Fail 'Open unreachable for the import cycle'; return $false }
+    if (-not (Pick-File $projectJson 'open')) { Fail 'the Open dialog failed for the import cycle'; return $false }
+    return (Assert (DomWait "(()=>{const s=document.querySelector('.TopBar-status');return !!s&&/project\.json/.test(s.textContent)})()" 25) 'the saved project reopened from the Import screen')
+}
+function Import-Fresh-Source($imp, [int]$expectMediaCount) {
+    if (-not (Enter-Import-After-Cycle)) { return $false }
+    if (-not (Import-Source $imp)) { return $false }
+    return (Leave-Import $expectMediaCount)
+}
+
 function Append-Whole-Clip([int]$expectCount) {
     # The A0-proven manual append: pick a media in the bin, wait for the Source
     # Monitor to show its whole-clip marks, then dispatch the real window keydown
@@ -1507,11 +1589,12 @@ function Test-OverCap-Refusal([string]$label) {
     # two different places, and jobs.rs collapses both (plus TimelineNotContiguous,
     # AnchorOffFrameGrid and ClipIdInUse) into the single code regen_failed, so the
     # UI cannot distinguish them and this run does not pretend to.
-    $revB = Get-Rev
-    $stB = File-State $projectJson
-    $statusB = Status-Text
-    $fpB = Clip-Fingerprint
-    [void](Goto-OneTap)
+    $b = Stage-Generation ('over-cap refusal ' + $label)
+    if ($null -eq $b) { return $false }
+    $revB = $b['rev']
+    $stB = $b['file']
+    $statusB = $b['status']
+    $fpB = $b['fp']
     if (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) { return $false }
     $t = Wait-JobTerminal $GenerationTimeoutSec
     $o = Obs-Generation ('g7d-' + ($label -replace '[^A-Za-z0-9]', '-'))
@@ -1525,8 +1608,6 @@ function Test-OverCap-Refusal([string]$label) {
     [void](Assert ($stA.sha256 -eq $stB.sha256 -and $stA.mtime -eq $stB.mtime) ($label + ': the project file is byte-identical'))
     if (-not (Goto-Studio)) { Fail ($label + ': Studio unreachable after the refusal') }
     [void](Assert ((Clip-Fingerprint) -eq $fpB) ($label + ': every clip is unchanged'))
-    [void](Goto-OneTap)
-    [void](Acknowledge-Result)
     return ($t -eq 'Failed' -and [bool](Banner-Has-Code $o['banners'] 'regen_failed'))
 }
 function Format-ToolArgs([string[]]$toolArgs) {
@@ -1577,14 +1658,13 @@ function Shrink-To-Initial-Tail {
     Say ('  tail reset requested at ' + $n + ' clips')
     if ($n -eq 50) {
         if (-not (Protect-Selected 0)) { Say '  the truncate could not anchor the first clip'; return $false }
-        [void](Goto-OneTap)
+        if ($null -eq (Stage-Generation 'tail-reset')) { return $false }
         if (-not (Submit-Generation 'Highlight' 3)) { Say '  the anchored truncate could not be submitted'; return $false }
         $t = Wait-JobTerminal $GenerationTimeoutSec
         $o = Obs-Generation 'reset-truncate'
         if ($t -ne 'Done') { Say ('  the anchored truncate ended as ' + $t + ' (' + (Error-Code $o['banners']) + ')'); return $false }
-        [void](Acknowledge-Result)
-        if (-not (Assert ((Tail-Count) -eq 1) 'the anchored truncate left exactly the one protected clip')) { return $false }
         if (-not (Goto-Studio)) { return $false }
+        if (-not (Assert ((Tail-Count) -eq 1) 'the anchored truncate left exactly the one protected clip')) { return $false }
         if (-not (Unprotect-Selected 0)) { return $false }
         $n = Tail-Count
     }
@@ -1592,12 +1672,12 @@ function Shrink-To-Initial-Tail {
         Say ('  tail is already ' + $n + ' clips, no regeneration needed')
         return $true
     }
-    [void](Goto-OneTap)
+    if ($null -eq (Stage-Generation 'tail-regrow')) { return $false }
     if (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) { return $false }
     $t = Wait-JobTerminal $GenerationTimeoutSec
     $o = Obs-Generation 'reset-regrow'
     if ($t -ne 'Done') { Say ('  the regrow ended as ' + $t + ' (' + (Error-Code $o['banners']) + ')'); return $false }
-    [void](Acknowledge-Result)
+    if (-not (Goto-Studio)) { return $false }
     $n = Tail-Count
     Say ('  tail regrown to ' + $n + ' clips')
     return ($n -ge 6)
@@ -1773,6 +1853,8 @@ function Main-Flow {
     if (-not (Uia-Invoke $script:appEl 'Close')) { Fatal 'Close unreachable' }
     [void](Assert (DomWait "(()=>{const s=document.querySelector('.TopBar-status');return !!s&&/No project open/.test(s.textContent)})()" 15) 'project closed')
     if (-not (Goto-Home)) { Fatal 'Home unreachable after closing' }
+    if (-not (Uia-Invoke $script:appEl 'Import Footage')) { Fatal 'Import Footage unreachable' }
+    [void](Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='Import Media')" 15) 'Import screen visible')
     # The Import screen owns no project of its own: a real user reopens the saved
     # project first, which is also what makes each import autosave into this run's
     # disposable file instead of an untitled one.
@@ -1782,8 +1864,9 @@ function Main-Flow {
     $imported = 0
     foreach ($imp in @($imports[0], $imports[1])) {
         $imported++
-        if (-not (Import-Source $imp $imported)) { Fatal ('fixture import failed for ' + $imp.key) }
+        if (-not (Import-Source $imp)) { Fatal ('fixture import failed for ' + $imp.key) }
     }
+    if (-not (Leave-Import $imported)) { Fatal 'the media bin did not adopt the fixture imports' }
     [void](Assert (Wait-Saved 30) 'the fixture is saved after the imports')
 
     # Rate prerequisite gate, from what the product itself reports per media.
@@ -1814,7 +1897,10 @@ function Main-Flow {
 
     if (-not $script:aborted) {
         Stage 'fixture initial plan'
-        if (-not (Goto-OneTap)) { Fatal 'cannot reach the One Tap screen' }
+        # A user reaches this screen the same way after the imports: close the
+        # project, Home, reopen the saved file, One Tap.
+        if (-not (Goto-Studio)) { Fatal 'Studio unreachable before the initial plan' }
+        if (-not (Cycle-To-OneTap)) { Fatal 'cannot reach the One Tap screen' }
         Say ('  expected clip count at ' + $InitialTargetSeconds + ' s Highlight: ' + (Expected-Clip-Count 'Highlight' $InitialTargetSeconds $rate))
         if (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) { Fatal 'the initial One Tap could not be submitted' }
         $term0 = Wait-JobTerminal $GenerationTimeoutSec
@@ -1823,25 +1909,27 @@ function Main-Flow {
         if ((Error-Code $obs0['banners']) -eq 'one_tap_no_candidates') {
             Blocked 'fixture-rate-prerequisite' 'one_tap_no_candidates: the planner found no candidate at all, so no regeneration row can run on this fixture'
         }
+        [void](Acknowledge-Result)
+        if (-not (Goto-Studio)) { Fatal 'Studio unreachable after the initial plan' }
         $n0 = Tail-Count
         $script:obs['initial_plan_clips'] = $n0
         [void](Assert ($n0 -gt 0) ('the initial plan put ' + $n0 + ' clips on the timeline'))
         [void](Assert (Wait-Saved 30) 'the initial plan autosaved into the disposable project file')
-        [void](Acknowledge-Result)
     }
 
     if (-not $script:aborted) {
         # --- Group 7a: an identical regeneration is a no-op -------------------
         Begin-Group 'g7a-noop'
-        $rows = Tail-Count
+        $bA = Stage-Generation 'g7a-noop'
+        if ($null -eq $bA) { Blocked 'g7a-noop' 'the row could not be staged on a saved, reopened project with a fresh form' }
+        $rows = $bA['rows']
         if ($rows -gt 25) {
-            Blocked 'g7a-noop' ('the initial plan produced ' + $rows + ' clips; the no-op needs a tail of 25 or fewer, otherwise select() cannot reproduce it inside max_adds')
+            Blocked 'g7a-noop' ('the timeline holds ' + $rows + ' clips; the no-op needs 25 or fewer, otherwise select() cannot reproduce it inside max_adds')
         } else {
-            $revB = Get-Rev
-            $fpB = Clip-Fingerprint
-            $stB = File-State $projectJson
-            if (-not (Goto-OneTap)) { Fail 'cannot reach the One Tap screen for the no-op' }
-            elseif (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) { Fail 'the no-op regeneration could not be submitted' }
+            $revB = $bA['rev']
+            $fpB = $bA['fp']
+            $stB = $bA['file']
+            if (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) { Fail 'the no-op regeneration could not be submitted' }
             else {
                 $t = Wait-JobTerminal $GenerationTimeoutSec
                 $o = Obs-Generation 'g7a'
@@ -1852,7 +1940,6 @@ function Main-Flow {
                 [void](Assert (-not (Get-Dirty)) 'the no-op leaves the project clean (autosave skipped)')
                 $stA = File-State $projectJson
                 [void](Assert ($stA.sha256 -eq $stB.sha256 -and $stA.mtime -eq $stB.mtime) 'the no-op leaves the project file byte-identical')
-                [void](Acknowledge-Result)
                 if (-not (Goto-Studio)) { Fail 'Studio unreachable after the no-op' }
                 [void](Assert ((Clip-Fingerprint) -eq $fpB) 'the no-op leaves every clip unchanged')
             }
@@ -1863,15 +1950,17 @@ function Main-Flow {
     if (-not $script:aborted) {
         # --- Group 7b: shortage because the footage ran out -------------------
         Begin-Group 'g7b-shortage-footage'
-        $revB = Get-Rev
-        $stB = File-State $projectJson
-        if (-not (Goto-OneTap)) { Fail 'cannot reach the One Tap screen for the shortage' }
-        elseif (-not (Submit-Generation 'Highlight' $ShortageTargetSeconds)) { Fail 'the shortage regeneration could not be submitted' }
+        $bB = Stage-Generation 'g7b-shortage-footage'
+        if ($null -eq $bB) { Blocked 'g7b-shortage-footage' 'the shortage run could not be staged on a saved, reopened project' }
+        $revB = $bB['rev']
+        $stB = $bB['file']
+        if (-not (Submit-Generation 'Highlight' $ShortageTargetSeconds)) { Fail 'the shortage regeneration could not be submitted' }
         else {
             $t = Wait-JobTerminal $GenerationTimeoutSec
             $o = Obs-Generation 'g7b'
             $p = Regen-Parts $o
             $kind = Shortfall-Kind $o
+            if (-not (Goto-Studio)) { Fail 'Studio unreachable after the shortage run' }
             $script:obs['g7b_clips_after'] = Tail-Count
             if ($t -eq 'Failed') {
                 $code = Error-Code $o['banners']
@@ -1890,12 +1979,11 @@ function Main-Flow {
                     $stA = File-State $projectJson
                     [void](Assert ($stA.sha256 -ne $stB.sha256) 'the shortage autosaved the new plan to the project file')
                 } elseif ($kind -eq 'clip-limit') {
-                    Blocked 'g7b-shortage-footage' ('the pool filled max_adds (tail is now ' + (Tail-Count) + ' clips), so this footage reports the per-run clip limit rather than a shortage of material; the planner rule is covered by crates/aero-planner/tests/regeneration.rs mixed_rates_land_exactly_and_undersupply_is_reported_not_padded')
+                    Blocked 'g7b-shortage-footage' ('the pool filled max_adds (tail is now ' + $script:obs['g7b_clips_after'] + ' clips), so this footage reports the per-run clip limit rather than a shortage of material; the planner rule is covered by crates/aero-planner/tests/regeneration.rs mixed_rates_land_exactly_and_undersupply_is_reported_not_padded')
                 } else {
                     Blocked 'g7b-shortage-footage' ('the reported shortfall reason was neither of the two the UI can name: ' + $p['headline'])
                 }
             }
-            [void](Acknowledge-Result)
         }
         End-Group
     }
@@ -1909,15 +1997,18 @@ function Main-Flow {
         # depend on it: appends reach the cap without any pool at all.
         if (-not (Shrink-To-Initial-Tail)) { Fail 'the tail could not be prepared for the clip-limit rows' }
         else {
+            if (-not (Goto-Studio)) { Fail 'Studio unreachable before the clip-limit rows' }
             $nNow = Tail-Count
             Say ('  tail is ' + $nNow + ' clips (' + (Batch-Row $nNow) + ') before the grow run')
-            [void](Goto-OneTap)
+            $bG = Stage-Generation 'g7c-grow'
+            if ($null -eq $bG) { Blocked 'g7c-shortage-batchlimit' 'the grow run could not be staged on a saved, reopened project' }
             if (-not (Submit-Generation 'Highlight' $GrowTargetSeconds)) { Fail 'the grow run could not be submitted' }
             else {
                 $tg = Wait-JobTerminal $GenerationTimeoutSec
                 $og = Obs-Generation 'g7c-grow'
                 [void](Assert ($tg -eq 'Done') ('the grow run reached Done (' + $tg + ')'))
                 [void](Acknowledge-Result)
+                if (-not (Goto-Studio)) { Fail 'Studio unreachable after the grow run' }
                 $n = Tail-Count
                 $script:obs['g7c_tail_clips'] = $n
                 $script:obs['g7c_row'] = (Batch-Row $n)
@@ -1925,8 +2016,9 @@ function Main-Flow {
                 if ((Batch-Row $n) -ne 'batchlimit-shortfall') {
                     Blocked 'g7c-shortage-batchlimit' ('the tail holds ' + $n + ' clips, outside the 26..49 window the clip-limit shortfall needs: the candidate pool or the footage is shorter than ' + $GrowTargetSeconds + ' s of clips')
                 } else {
-                    $revB = Get-Rev
-                    [void](Goto-OneTap)
+                    $bS = Stage-Generation 'g7c-capped'
+                    if ($null -eq $bS) { Blocked 'g7c-shortage-batchlimit' 'the capped run could not be staged on a saved, reopened project' }
+                    $revB = $bS['rev']
                     if (-not (Submit-Generation 'Highlight' $BatchLimitTargetSeconds)) { Fail 'the clip-limit submit could not be sent' }
                     else {
                         $t = Wait-JobTerminal $GenerationTimeoutSec
@@ -1934,6 +2026,7 @@ function Main-Flow {
                         $p = Regen-Parts $o
                         $kind = Shortfall-Kind $o
                         [void](Assert ($t -eq 'Done') 'the clip-limit regeneration reaches Done')
+                        if (-not (Goto-Studio)) { Fail 'Studio unreachable after the clip-limit shortfall' }
                         if ($kind -eq 'clip-limit') {
                             [void](Assert $true 'the shortage reason is the per-run clip limit (BatchLimit)')
                             [void](Assert ((Get-Rev) -eq ($revB + 1)) 'the clip-limit shortfall advances the revision by one')
@@ -1945,7 +2038,6 @@ function Main-Flow {
                         } else {
                             Blocked 'g7c-shortage-batchlimit' 'the run reported no shortfall at all, so max_adds was never the binding limit'
                         }
-                        [void](Acknowledge-Result)
                     }
                 }
             }
@@ -1965,12 +2057,14 @@ function Main-Flow {
             # clips at all the One Tap form is already the Regenerate form.
             $countBefore = Tail-Count
             $script:obs['g7d_count_before'] = $countBefore
+            [void](Goto-Studio)
             if (-not (Grow-To-Clip-Count 50)) {
                 Blocked 'g7d-batchlimit-refusal' ('the appends stopped at ' + (Tail-Count) + ' clips, short of the 50 clip batch cap')
             } else {
                 $ok50 = Test-OverCap-Refusal 'at 50 clips'
                 $script:obs['g7d_refused_at_50'] = [bool]$ok50
                 $ok51 = $false
+                [void](Goto-Studio)
                 if (-not (Grow-To-Clip-Count 51)) {
                     Blocked 'g7d-batchlimit-refusal' 'the tail could not be grown one clip past the cap, so the over-50 branch was not exercised'
                 } else {
@@ -2003,15 +2097,17 @@ function Main-Flow {
         Begin-Group 'g7e-below-anchor'
         if (-not (Shrink-To-Initial-Tail)) { Fail 'the tail could not be prepared for the below-anchor row' }
         else {
+            if (-not (Goto-Studio)) { Fail 'Studio unreachable before the below-anchor row' }
             $rows = Tail-Count
             $last = $rows - 1
             [void](Assert ($last -ge 1) ('the timeline holds ' + $rows + ' clips to anchor'))
             if (-not (Protect-Selected $last)) {
                 Blocked 'g7e-below-anchor' 'the last clip could not be protected, so there is no anchor to undershoot'
             } else {
-                $revB = Get-Rev
-                $stB = File-State $projectJson
-                [void](Goto-OneTap)
+                $bE = Stage-Generation 'g7e-below-anchor'
+                if ($null -eq $bE) { Blocked 'g7e-below-anchor' 'the below-anchor refusal could not be staged on a saved, reopened project' }
+                $revB = $bE['rev']
+                $stB = $bE['file']
                 if (-not (Submit-Generation 'Highlight' 1)) { Fail 'the one second target could not be submitted' }
                 else {
                     $t = Wait-JobTerminal $GenerationTimeoutSec
@@ -2059,10 +2155,11 @@ function Main-Flow {
                 if (@($pr).Count -ge 1) { $anchorEnd = $pr[0][1] }
                 $script:obs['g6_pin_ranges'] = $pins
                 $script:obs['g6_anchor_end_frames'] = $anchorEnd
-                $revB = Get-Rev
-                $stB = File-State $projectJson
-                $pre2 = Clip-Rows (Clip-Fingerprint)
-                [void](Goto-OneTap)
+                $b6 = Stage-Generation 'g6-prefix-freeze'
+                if ($null -eq $b6) { Blocked 'g6-prefix-freeze' 'the prefix run could not be staged on the saved, reopened project' }
+                $revB = $b6['rev']
+                $stB = $b6['file']
+                $pre2 = Clip-Rows $b6['fp']
                 if (-not (Submit-Generation 'Cinematic' $PrefixTargetSeconds)) { Fail 'the prefix regeneration could not be submitted' }
                 else {
                     $t = Wait-JobTerminal $GenerationTimeoutSec
@@ -2076,7 +2173,6 @@ function Main-Flow {
                     [void](Assert ((Get-Rev) -eq ($revB + 1)) 'the regeneration is exactly one revision')
                     $stA = File-State $projectJson
                     [void](Assert ($stA.sha256 -ne $stB.sha256) 'the autosaved project file carries the new plan')
-                    [void](Acknowledge-Result)
                     if (-not (Goto-Studio)) { Fail 'Studio unreachable after the prefix run' }
                     $post = Clip-Rows (Clip-Fingerprint)
                     [void](Assert (Prefix-Identical $pre2 $post $prefixLen) ('the first ' + $prefixLen + ' clips are identical through regeneration'))
@@ -2128,8 +2224,9 @@ function Main-Flow {
                 [void](Assert ((Dom $jsPartialNote) -eq $true) 'the panel states a pinned range freezes every clip it touches')
                 [void](Assert (DomWait "(()=>[...document.querySelectorAll('.Studio-bottom li')].some(li=>li.textContent.indexOf('overlaps another pin')>=0))()" 20) 'the overlapping pin is marked in the list')
                 [void](Assert (Wait-Saved 30) 'the partial pin is saved')
-                $pre4 = Clip-Rows (Clip-Fingerprint)
-                [void](Goto-OneTap)
+                $b6b = Stage-Generation 'g6b-partial-pin-freeze'
+                if ($null -eq $b6b) { Blocked 'g6b-partial-pin-freeze' 'the partial-pin run could not be staged on the saved, reopened project' }
+                $pre4 = Clip-Rows $b6b['fp']
                 if (-not (Submit-Generation 'Cinematic' $PartialTargetSeconds)) { Fail 'the partial-pin regeneration could not be submitted' }
                 else {
                     $t = Wait-JobTerminal $GenerationTimeoutSec
@@ -2137,7 +2234,6 @@ function Main-Flow {
                     $p = Regen-Parts $o
                     [void](Assert ($t -eq 'Done') 'the partial-pin regeneration reaches Done')
                     [void](Assert ($p['anchor'] -gt ($b + 1)) ('the frozen prefix is ' + $p['anchor'] + ' frames, past the pinned range end ' + ($b + 1) + ', so the whole touched clip is frozen'))
-                    [void](Acknowledge-Result)
                     if (-not (Goto-Studio)) { Fail 'Studio unreachable after the partial-pin run' }
                     $post = Clip-Rows (Clip-Fingerprint)
                     $frozen = $script:g6PinIndex + 2
@@ -2165,9 +2261,10 @@ function Main-Flow {
             Blocked 'g9-applied-unsaved' 'the write trap could not be armed on the owned project file'
         } else {
             try {
-                $revBeforeArm = Get-Rev
-                $stArmed = File-State $projectJson
-                [void](Goto-OneTap)
+                $b9 = Stage-Generation 'g9-applied-unsaved'
+                if ($null -eq $b9) { Blocked 'g9-applied-unsaved' 'the trapped run could not be staged while the trap was armed' }
+                $revBeforeArm = $b9['rev']
+                $stArmed = $b9['file']
                 if (-not (Submit-Generation 'Cinematic' $PartialTargetSeconds)) {
                     Blocked 'g9-applied-unsaved' 'the trapped regeneration could not be submitted'
                 } else {
@@ -2187,6 +2284,11 @@ function Main-Flow {
                     [void](Assert ((Temp-Siblings $projectJson) -eq 0) 'the failed save removed its own temp file')
                     # The store re-reads the authoritative state for exactly this
                     # shape, so the applied plan must be visible in the timeline.
+                    # Read while still on the One Tap screen: the auto-refresh ran
+                    # for this exact disposition and no Retry refresh affordance
+                    # should have appeared, because getState succeeded.
+                    [void](Assert ((Dom "(()=>[...document.querySelectorAll('.Home .Button')].some(b=>b.textContent.trim()==='Retry refresh'))()") -eq $false) 'no Retry refresh button rendered, because getState succeeded')
+                    [void](Acknowledge-Result)
                     if (-not (Goto-Studio)) { Fail 'Studio unreachable after the trapped run' }
                     $post = Clip-Rows (Clip-Fingerprint)
                     [void](Assert ($post.Count -ne $fpPre.Count -or (Suffix-Changed $fpPre $post 0)) 'the timeline shows the applied plan')
@@ -2195,9 +2297,6 @@ function Main-Flow {
                     } else {
                         Say '  no prefix baseline from the pin row, so no prefix assertion is claimed here'
                     }
-                    [void](Goto-OneTap)
-                    [void](Assert ((Dom "(()=>[...document.querySelectorAll('.Home .Button')].some(b=>b.textContent.trim()==='Retry refresh'))()") -eq $false) 'no Retry refresh button rendered, because getState succeeded')
-                    [void](Acknowledge-Result)
                 }
             } finally {
                 [void](Set-RunReadOnly $projectJson $false)
@@ -2230,9 +2329,10 @@ function Main-Flow {
         Begin-Group 'g10a-undo-redo-generation'
         if (-not (Goto-Studio)) { Fail 'Studio unreachable for the undo rows' }
         [void](Wait-Saved 30)
-        $f0 = Clip-Fingerprint
-        $rev0 = Get-Rev
-        [void](Goto-OneTap)
+        $b10 = Stage-Generation 'g10a-undo-redo-generation'
+        if ($null -eq $b10) { Blocked 'g10a-undo-redo-generation' 'the generation could not be staged on a saved, reopened project' }
+        $f0 = $b10['fp']
+        $rev0 = $b10['rev']
         if (-not (Submit-Generation 'Highlight' $GrowTargetSeconds)) { Fail 'the undo-row generation could not be submitted' }
         else {
             [void](Wait-JobRunning 120)
@@ -2245,7 +2345,6 @@ function Main-Flow {
             $t = Wait-JobTerminal $GenerationTimeoutSec
             $o = Obs-Generation 'g10a'
             [void](Assert ($t -eq 'Done') 'the generation reaches Done')
-            [void](Acknowledge-Result)
             if (-not (Goto-Studio)) { Fail 'Studio unreachable after the generation' }
             $f1 = Clip-Fingerprint
             $rev1 = Get-Rev
@@ -2325,7 +2424,7 @@ function Main-Flow {
             if ($used -lt $imports.Count) {
                 $imp = $imports[$used]
                 $used++
-                if (-not (Import-Source $imp $used)) { Say ('  cancel attempt ' + $attemptNo + ' has no fresh media to analyze'); continue }
+                if (-not (Import-Fresh-Source $imp $used)) { Say ('  cancel attempt ' + $attemptNo + ' has no fresh media to analyze'); continue }
             }
             $mediaCount = [int](Dom "(()=>document.querySelectorAll('.MediaItem').length)()")
             $threshold = Cancel-Percent-Threshold $mediaCount
@@ -2333,11 +2432,11 @@ function Main-Flow {
                 Blocked 'g8-cancel-analysis' 'at least two media are needed before an analysis cancel window exists'
                 break
             }
-            [void](Wait-Saved 30)
-            $revPre = Get-Rev
-            $fpPre = Clip-Fingerprint
-            $stPre = File-State $projectJson
-            [void](Goto-OneTap)
+            $b8 = Stage-Generation ('g8-attempt-' + $attemptNo)
+            if ($null -eq $b8) { Say ('  attempt ' + $attemptNo + ' could not be staged'); continue }
+            $revPre = $b8['rev']
+            $fpPre = $b8['fp']
+            $stPre = $b8['file']
             if (-not (Submit-Generation 'Cinematic' $CancelTargetSeconds)) { break }
             if (-not (Wait-JobRunning 180)) { Fail 'the cancel attempt never reported a running job'; break }
             $deadline = (Get-Date).AddSeconds($GenerationTimeoutSec)
@@ -2378,13 +2477,9 @@ function Main-Flow {
                 [void](Assert ((Temp-Siblings $projectJson) -eq 0) 'a cancelled job leaves no temp file behind')
                 if (-not (Goto-Studio)) { Fail 'Studio unreachable after the cancellation' }
                 [void](Assert ((Clip-Fingerprint) -eq $fpPre) 'cancellation leaves the timeline unchanged')
-                [void](Goto-OneTap)
-                [void](Acknowledge-Result)
             } elseif ($t -eq 'Done') {
                 Say ('  attempt ' + $attemptNo + ' settled Done: the cancel arrived after the commit, and a terminal state cannot be overwritten with Cancelled')
                 if (-not (Goto-Studio)) { Fail 'Studio unreachable after a race-lost cancel' }
-                [void](Goto-OneTap)
-                [void](Acknowledge-Result)
             } elseif ($t -eq 'app_exited') {
                 Fatal 'the application exited during the cancellation row'
             } else {
