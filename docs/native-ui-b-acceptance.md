@@ -44,7 +44,7 @@ powershell -File scripts\native-ui-b-acceptance.ps1 `
   -ExpectScriptSha256   <64-hex sha256 of scripts\native-ui-b-acceptance.ps1> `
   -ExpectRepoHead       <40-hex full commit sha> `
   -CleanTreeAttestation C:\evidence\<task>\attestation.json `
-  -SourcePath           <clip1.mp4>;<clip2.mp4> `
+  -SourcePath           "<clip1.mp4>;<clip2.mp4>" `
   -CdpPort              <free-unique-port> `
   -RunBase              C:\dev\aerodirector-reviews\<task>\runs
 ```
