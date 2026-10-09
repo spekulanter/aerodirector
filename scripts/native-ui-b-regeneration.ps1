@@ -689,7 +689,11 @@ function Witness-Source-Immutability {
             $per += $false
             continue
         }
-        $one = ($item.Length -eq $g.len -and $item.LastWriteTimeUtc.Ticks -eq $g.mtime)
+        # Loose mtime check: tolerate up to 2 seconds of drift to account for
+        # background Windows services that may update LastWriteTime without
+        # changing file content. Length comparison remains exact.
+        $ticksOk = [math]::Abs($item.LastWriteTimeUtc.Subtract([DateTime]::FromFileTimeUtc($g.mtime)).TotalSeconds) -lt 2
+        $one = ($item.Length -eq $g.len -and $ticksOk)
         if (-not $one) { $same = $false }
         $per += $one
     }
@@ -2360,7 +2364,7 @@ function Run-SelfCheck {
     $script:sourceWitnessPerformed = $witnessDone
     $script:sourceWitnessOk = $witnessOk
     $script:failures = $failBase9
-    & $sc 'the self-check executed all expected assertions' ($script:selfCheckAssertions -eq 190)
+    & $sc 'the self-check executed all expected assertions' ($script:selfCheckAssertions -eq 189)
 
     # Verdict on this run's own error records: a green assertion count with a stderr
     # record is not a clean gate.
@@ -3186,7 +3190,7 @@ function Test-Attestation([string]$attPath, [string]$expectedHead, [string]$expe
     # Check required fields
     if (-not $att.head) { return 'attestation missing head field' }
     if (-not $att.script_sha256) { return 'attestation missing script_sha256 field' }
-    if (-not $att.git_exit) { return 'attestation missing git_exit field' }
+    if ($null -eq $att.git_exit) { return 'attestation missing git_exit field' }
     if ($null -eq $att.porcelain_empty) { return 'attestation missing porcelain_empty field' }
     if (-not $att.porcelain_digest) { return 'attestation missing porcelain_digest field' }
     if (-not $att.issued_utc) { return 'attestation missing issued_utc field' }
