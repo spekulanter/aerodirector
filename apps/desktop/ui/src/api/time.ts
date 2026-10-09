@@ -95,10 +95,12 @@ export function snapToFlicks(flicks: bigint, grid: bigint): bigint {
   return neg ? -snapped : snapped;
 }
 
-// The host does not expose the project frame rate through bindings yet, so the
-// UI derives the frame grid as the gcd of clip starts and durations (exact for
-// any timeline built by frame-aligned appends/splits).
-export function deriveGridFlicks(clips: TimelineClip[]): bigint | null {
+// Browser-demo fallback only: the standalone demo has no host project rate, so it
+// stays coherent by using the gcd of clip starts and durations. That gcd is always
+// a whole multiple of the true frame grid, never a substitute for it — the native
+// timeline takes its frame from the authoritative sequence rate (gridForRate), since
+// the host now exposes ProjectSettings.sequence_rate. Do not use this as a native grid.
+export function deriveGridFlicks(clips: readonly TimelineClip[]): bigint | null {
   let g = 0n;
   for (const c of clips) {
     for (const v of [BigInt(c.sequence_start), BigInt(c.duration)]) {
