@@ -7,8 +7,8 @@ use aero_core::{
 };
 use aero_media::runner::SystemRunner;
 use aero_render::{
-    CancellationToken, DescriptorResolver, OutputResolution, RenderGraph, RenderSettings, export,
-    render_preview,
+    AudioMode, CancellationToken, DescriptorResolver, OutputResolution, RenderGraph,
+    RenderSettings, export, render_preview,
 };
 use std::{
     env,
@@ -140,7 +140,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &out,
             false,
             &token,
-            |p| {
+            AudioMode::Silent,
+            |p: aero_render::RenderProgress| {
                 eprintln!(
                     "{} / {} frames ({:?})",
                     p.frames_done, p.total_frames, p.encoder

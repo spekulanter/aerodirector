@@ -202,6 +202,15 @@ pub enum RenderSettings {
     Export1080p,
     Export4K30,
 }
+
+/// Audio inclusion mode for export.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioMode {
+    /// No audio in output (current default).
+    Silent,
+    /// Include trimmed source audio where available, silence for clips without audio.
+    SourceAudio,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaQuality {
     Proxy,
@@ -273,8 +282,9 @@ pub fn filter_script(
     media: &[MediaDescriptor],
     resolver: &dyn MediaResolver,
     settings: RenderSettings,
+    audio: AudioMode,
 ) -> Result<String, RenderError> {
-    filter_script_for_decode(graph, media, resolver, settings, DecodeMode::Software)
+    filter_script_for_decode(graph, media, resolver, settings, DecodeMode::Software, audio)
 }
 
 fn filter_script_for_decode(
@@ -283,6 +293,7 @@ fn filter_script_for_decode(
     resolver: &dyn MediaResolver,
     settings: RenderSettings,
     decode_mode: DecodeMode,
+    audio: AudioMode,
 ) -> Result<String, RenderError> {
     let quality = if settings == RenderSettings::Preview {
         MediaQuality::Proxy
@@ -297,15 +308,17 @@ fn filter_script_for_decode(
         (graph.resolution.width, graph.resolution.height)
     };
     let mut script = String::new();
-    let mut labels = Vec::new();
+    let mut video_labels = Vec::new();
+    let mut audio_labels = Vec::new();
+    let include_audio = audio == AudioMode::SourceAudio && settings != RenderSettings::Preview;
+
     for (i, s) in graph.segments.iter().enumerate() {
         let m = paths
             .get(&s.media_id)
             .ok_or(RenderError::MissingMedia(s.media_id))?;
-        let path = resolver
+        let _ = resolver
             .resolve(m, quality)
             .ok_or(RenderError::MissingPath)?;
-        let _ = path;
         if decode_mode == DecodeMode::Cuda {
             if m.frame_rate != graph.frame_rate {
                 return Err(RenderError::IncompatibleDecodeMode(decode_mode));
@@ -324,13 +337,59 @@ fn filter_script_for_decode(
         } else {
             script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p[v{i}];\n",s.source_end_frame-s.source_first_frame));
         }
-        labels.push(format!("[v{i}]"));
+        video_labels.push(format!("[v{i}]"));
+
+        // Audio handling: trim source audio where available, else synthesize silence.
+        if include_audio {
+            // Calculate duration in seconds as exact rational, then format as decimal.
+            // Duration = frames / (fps_num / fps_den) = frames * fps_den / fps_num
+            let duration_sec_num = i128::from(s.source_end_frame - s.source_first_frame)
+                * i128::from(m.frame_rate.den);
+            let duration_sec_den = i128::from(m.frame_rate.num);
+
+            if m.has_audio {
+                // Trim audio to match the video trim using time-based atrim.
+                // Start time in seconds = source_first_frame / (fps_num / fps_den)
+                let start_sec_num =
+                    i128::from(s.source_first_frame) * i128::from(m.frame_rate.den);
+                let start_sec_den = i128::from(m.frame_rate.num);
+                let end_sec_num =
+                    i128::from(s.source_end_frame) * i128::from(m.frame_rate.den);
+                let end_sec_den = i128::from(m.frame_rate.num);
+
+                // Format as decimal with 3 decimal places (millisecond precision).
+                let start_ms = (start_sec_num * 1000 / start_sec_den).max(0) as u64;
+                let end_ms = (end_sec_num * 1000 / end_sec_den).max(1) as u64;
+                script.push_str(&format!(
+                    "[{i}:a:0]atrim=start=0.{:03}:end=0.{:03},asetpts=PTS-STARTPTS[a{i}];\n",
+                    start_ms, end_ms
+                ));
+                audio_labels.push(format!("[a{i}]"));
+            } else {
+                // No audio in source: synthesize silence of matching duration.
+                let duration_ms = (duration_sec_num * 1000 / duration_sec_den).max(1) as u64;
+                script.push_str(&format!(
+                    "anullsrc=r=48000:cl=stereo,atrim=0:0.{:03}[a{i}];\n",
+                    duration_ms
+                ));
+                audio_labels.push(format!("[a{i}]"));
+            }
+        }
     }
-    script.push_str(&format!(
-        "{}concat=n={}:v=1:a=0[outv]\n",
-        labels.join(""),
-        labels.len()
-    ));
+
+    if include_audio && !audio_labels.is_empty() {
+        script.push_str(&format!(
+            "{}concat=n={}:v=1:a=1[outv][outa]\n",
+            video_labels.join(""),
+            video_labels.len()
+        ));
+    } else {
+        script.push_str(&format!(
+            "{}concat=n={}:v=1:a=0[outv]\n",
+            video_labels.join(""),
+            video_labels.len()
+        ));
+    }
     Ok(script)
 }
 
@@ -366,6 +425,7 @@ pub fn build_spec(
     script_path: &Path,
     output: &Path,
     encoder: Encoder,
+    audio: AudioMode,
 ) -> Result<ProcessSpec, RenderError> {
     build_spec_with_decode(
         graph,
@@ -377,6 +437,7 @@ pub fn build_spec(
         output,
         encoder,
         DecodeMode::Software,
+        audio,
     )
 }
 
@@ -391,6 +452,7 @@ fn build_spec_with_decode(
     output: &Path,
     encoder: Encoder,
     decode_mode: DecodeMode,
+    audio: AudioMode,
 ) -> Result<ProcessSpec, RenderError> {
     let quality = if settings == RenderSettings::Preview {
         MediaQuality::Proxy
@@ -428,14 +490,32 @@ fn build_spec_with_decode(
             p.into_os_string(),
         ]);
     }
-    let script = filter_script_for_decode(graph, media, resolver, settings, decode_mode)?;
+    let script = filter_script_for_decode(graph, media, resolver, settings, decode_mode, audio)?;
     fs::write(script_path, &script)?;
+
+    // Map outputs based on whether audio is included in the filter graph.
     args.extend([
         "-/filter_complex".into(),
         script_path.as_os_str().to_owned(),
         "-map".into(),
         "[outv]".into(),
-        "-an".into(),
+    ]);
+
+    let include_audio = audio == AudioMode::SourceAudio && settings != RenderSettings::Preview;
+    if include_audio {
+        args.extend([
+            "-map".into(),
+            "[outa]".into(),
+            "-c:a".into(),
+            "aac".into(),
+            "-b:a".into(),
+            "192k".into(),
+        ]);
+    } else {
+        args.extend(["-an".into()]);
+    }
+
+    args.extend([
         "-r".into(),
         format!("{}/{}", graph.frame_rate.num, graph.frame_rate.den).into(),
         "-frames:v".into(),
@@ -492,6 +572,7 @@ pub fn export<R: ProcessRunner>(
     out_path: &Path,
     overwrite: bool,
     cancel: &CancellationToken,
+    audio: AudioMode,
     mut progress: impl FnMut(RenderProgress),
 ) -> Result<(Encoder, DecodeMode, Duration), RenderError> {
     let ffmpeg = ffmpeg.into();
@@ -546,6 +627,7 @@ pub fn export<R: ProcessRunner>(
                 &temp,
                 encoder,
                 decode_mode,
+                audio,
             ) {
                 Ok(spec) => spec,
                 Err(RenderError::IncompatibleDecodeMode(_)) => continue,
@@ -637,6 +719,7 @@ pub fn render_preview<R: ProcessRunner>(
     cancel: &CancellationToken,
     progress: impl FnMut(RenderProgress),
 ) -> Result<PreviewJob, RenderError> {
+    // Previews are always silent (AudioMode::Silent) per MVP spec.
     let path = cache.join("preview").join(format!("{revision}.mp4"));
     fs::create_dir_all(path.parent().ok_or(RenderError::MissingPath)?)?;
     let (encoder, decode_mode, wall_time) = export_preview_inner(
@@ -648,6 +731,7 @@ pub fn render_preview<R: ProcessRunner>(
         &path,
         cancel,
         progress,
+        AudioMode::Silent,
     )?;
     Ok(PreviewJob {
         path,
@@ -666,6 +750,7 @@ fn export_preview_inner<R: ProcessRunner>(
     path: &Path,
     cancel: &CancellationToken,
     mut progress: impl FnMut(RenderProgress),
+    audio: AudioMode,
 ) -> Result<(Encoder, DecodeMode, Duration), RenderError> {
     // Preview uses the same graph and temp+rename publishing policy.
     // Requests for the same revision can overlap while cancellation takes effect.
@@ -690,6 +775,7 @@ fn export_preview_inner<R: ProcessRunner>(
                 &temp,
                 encoder,
                 decode_mode,
+                audio,
             ) {
                 Ok(spec) => spec,
                 Err(RenderError::IncompatibleDecodeMode(_)) => continue,
@@ -978,6 +1064,7 @@ mod tests {
             &script,
             &dir.join("o.mp4"),
             Encoder::Nvenc,
+            AudioMode::Silent,
         )
         .unwrap();
         assert!(spec.args.iter().any(|v| v == "-map"));
