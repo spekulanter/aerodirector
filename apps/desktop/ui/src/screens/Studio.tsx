@@ -38,6 +38,12 @@ export function Studio({ setScreen }: StudioProps) {
     );
   }
 
+  const handleImport = () => {
+    if (!busy && !generationBusy) {
+      setScreen('Import');
+    }
+  };
+
   return (
     <div className="Studio">
       <div className="Studio-main">
@@ -57,7 +63,7 @@ export function Studio({ setScreen }: StudioProps) {
           <Inspector
             onExport={() => setShowExport(true)}
             onQuickAdjust={() => setScreen('QuickAdjust')}
-            onImport={() => setScreen('Import')}
+            onImport={handleImport}
           />
         </div>
       </div>
