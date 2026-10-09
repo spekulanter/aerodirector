@@ -71,7 +71,7 @@ const completion: Completion = { path: null, revision: 'r2', wall_time_ms: 5, im
 
   // Regression verification: prove the fix by showing what WOULD happen without session reset
   // This simulates the buggy behavior by manually carrying priorRunning across sessions
-  let buggyPriorRunning = true; // Simulates broken session reset (priorRunning carried over)
+  const buggyPriorRunning = true; // Simulates broken session reset (priorRunning carried over)
   let buggyStale: boolean = false;
   // When disposition becomes null with buggy priorRunning, we get false stale
   if (null === null && buggyPriorRunning) {
