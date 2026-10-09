@@ -175,6 +175,11 @@ $script:aborted = $false
 # product, and counting them as failures would mislabel the row. The row stays
 # BLOCK, which already precludes acceptance.
 $script:rowInvalidated = $false
+# Messages the self-check provokes on purpose (the trap refusing to arm outside the
+# run root). They print as expected negatives and are asserted separately, so an
+# honest refusal is not misread as a harness failure - and a real failure cannot hide
+# behind the label, because the list is exact and emptied right after the step.
+$script:expectedNegatives = @()
 # Every row B acceptance of groups 6-10 needs, seeded NOT_RUN so a run that
 # stopped early can never read as a pass for a row it did not execute.
 $script:ledgerRequired = [ordered]@{
@@ -206,6 +211,10 @@ function Say($m) {
 }
 function Fail($msg) {
     if ($script:rowInvalidated) { Say ("SKIPPED ASSERT (row already blocked on a rejected view): " + $msg); return }
+    if (@($script:expectedNegatives) -contains $msg) {
+        Say ("EXPECTED NEGATIVE (provoked by the self-check, asserted separately): " + $msg)
+        return
+    }
     $script:failures++
     Say ("FAIL: " + $msg)
 }
@@ -213,6 +222,78 @@ function Assert($cond, $name) {
     if ($script:rowInvalidated) { Say ("SKIPPED ASSERT (row already blocked on a rejected view): " + $name); return $false }
     if ($cond) { Say ("PASS: " + $name) } else { Fail $name }
     return [bool]$cond
+}
+function Copy-Ledger {
+    # Windows PowerShell 5.1's OrderedDictionary has no Clone() method, and a
+    # reference copy would let a test rewrite the very rows it must restore, so the
+    # snapshot is rebuilt row by row (state and note, both strings).
+    $copy = [ordered]@{}
+    foreach ($k in @($script:ledgerRows.Keys)) {
+        $v = $script:ledgerRows[$k]
+        $copy[[string]$k] = [ordered]@{ state = [string]$v['state']; note = [string]$v['note'] }
+    }
+    return $copy
+}
+function Restore-Ledger($copy) {
+    $script:ledgerRows = [ordered]@{}
+    foreach ($k in @($copy.Keys)) {
+        $v = $copy[$k]
+        $script:ledgerRows[[string]$k] = [ordered]@{ state = [string]$v['state']; note = [string]$v['note'] }
+    }
+}
+function Snapshot-RunState {
+    # Everything the ledger tests mutate, so a self-check leaves no trace: rows and
+    # their notes, the counters, the abort flag, the open-group state, and the
+    # observation keys added while testing.
+    return @{
+        ledger         = (Copy-Ledger)
+        failures       = $script:failures
+        hadError       = $script:hadError
+        aborted        = $script:aborted
+        groupRow       = $script:groupRow
+        groupBlocked   = $script:groupBlocked
+        groupSkipped   = $script:groupSkipped
+        groupNotes     = @($script:groupNotes)
+        rowInvalidated = $script:rowInvalidated
+        obsKeys        = @($script:obs.Keys)
+    }
+}
+function Restore-RunState($snap) {
+    Restore-Ledger $snap['ledger']
+    $script:failures = $snap['failures']
+    $script:hadError = $snap['hadError']
+    $script:aborted = $snap['aborted']
+    $script:groupRow = $snap['groupRow']
+    $script:groupBlocked = $snap['groupBlocked']
+    $script:groupSkipped = $snap['groupSkipped']
+    $script:rowInvalidated = $snap['rowInvalidated']
+    $script:groupNotes = New-Object System.Collections.Generic.List[string]
+    foreach ($n in $snap['groupNotes']) { $script:groupNotes.Add([string]$n) }
+    foreach ($k in @($script:obs.Keys)) {
+        if (@($snap['obsKeys']) -notcontains $k) { $script:obs.Remove($k) }
+    }
+}
+function Note-Runtime-Errors([string]$phase) {
+    # A non-terminating runtime error is a harness defect even when every assertion
+    # passed: the review of the previous head proved it (an OrderedDictionary.Clone
+    # call that does not exist in PS 5.1 wrote a stderr record while the assertion
+    # count stayed green). Records naming a missing member or a null invocation fail
+    # the run; every record is written to the summary so a reviewer sees what the run
+    # would otherwise have swallowed.
+    $errs = @($Error)
+    $script:obs['runtime_error_records_' + $phase] = $errs.Count
+    if ($errs.Count -eq 0) { return 0 }
+    $msgs = @()
+    foreach ($e in $errs) { $msgs += ([string]$e) }
+    $script:obs['runtime_errors_' + $phase] = ($msgs -join ' || ')
+    $hard = 0
+    foreach ($m in $msgs) {
+        if ($m -match 'does not contain a method|MethodNotFound|PropertyNotFound|Cannot index into a null|null-valued expression|does not exist') {
+            $hard++
+            Fail ('unexpected runtime error in ' + $phase + ': ' + $m)
+        }
+    }
+    return $hard
 }
 function Row-State([string]$row, [string]$state, [string]$why) {
     # One named ledger row, one observed state, written only from what the run
@@ -1128,6 +1209,10 @@ function Run-SelfCheck {
     # product-side applied-but-unsaved behaviour still needs a real run.
     # Every line is prefixed SELFCHECK so it can never be read as a B group pass.
     $script:selfCheckFailures = 0
+    # Strict gate: any error record this run produces - including a non-terminating
+    # one that no assertion would notice - fails the self-check. Cleared first, so
+    # only this run's own records are judged.
+    $Error.Clear()
     $sc = {
         param($name, $cond)
         if ([bool]$cond) { Write-Host ("SELFCHECK PASS: " + $name) }
@@ -1285,10 +1370,11 @@ function Run-SelfCheck {
     New-Item -ItemType Directory -Force -Path $outsideDir | Out-Null
     $outside = Join-Path $outsideDir ('aero-b-selfcheck-' + $PID + '.json')
     Set-Content -LiteralPath $outside -Value 'X' -Encoding ASCII -NoNewline
-    $failBase = $script:failures
+    $script:expectedNegatives = @('refused to arm the write trap outside the run root')
     [void](Set-RunReadOnly $outside $true)
     & $sc 'arming outside the run root is refused' (-not (Get-Item -LiteralPath $outside -Force).IsReadOnly)
-    $script:failures = $failBase
+    & $sc 'the provoked refusal was not counted as a harness failure' ($script:failures -eq 0)
+    $script:expectedNegatives = @()
     Remove-Item -LiteralPath $outside -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $outsideDir -Force -Recurse -ErrorAction SilentlyContinue
 
@@ -1338,11 +1424,33 @@ function Run-SelfCheck {
     & $sc 'an unchanged list diffs to a full prefix and nothing added' ($d0.prefix -eq 4 -and $d0.added -eq 0 -and $d0.removed -eq 0)
     & $sc 'a failed read never diffs as identical' (-not (Plan-Diff $null $br).ok)
 
-    # 14. The ledger state machine, restored afterwards so the self-check cannot
-    #     leave fake rows behind.
-    $saveRows = $script:ledgerRows.Clone()
-    $saveFail = $script:failures
-    $saveAbort = $script:aborted
+    # 14. Snapshot/restore, then the ledger state machine. The restore is tested
+    #     against a real mutation first, so it cannot pass vacuously.
+    $baseFail = $script:failures
+    $snap = Snapshot-RunState
+    Begin-Group 'g7a-noop'
+    Blocked 'g7a-noop' 'self-check mutation probe'
+    End-Group
+    Row-State 'g8-cancel-onetap' 'PASS' 'self-check mutation that must not survive'
+    Skipped 'g6-s-pinned-tail' 'self-check mutation of a note'
+    $script:failures = $baseFail + 3
+    $script:aborted = $true
+    $script:rowInvalidated = $true
+    $script:obs['block_selfcheck_mutation_probe'] = 'x'
+    $mutated = (($script:ledgerRows['g7a-noop']['state'] -eq 'BLOCK') -and
+        ($script:ledgerRows['g8-cancel-onetap']['state'] -eq 'PASS') -and
+        ($script:ledgerRows['g6-s-pinned-tail']['note'] -eq 'self-check mutation of a note') -and
+        ($script:failures -eq ($baseFail + 3)) -and $script:aborted -and $script:rowInvalidated -and
+        $script:obs.Contains('block_selfcheck_mutation_probe'))
+    & $sc 'the ledger and runtime flags really were mutated before the restore' $mutated
+    Restore-RunState $snap
+    & $sc 'restore returns every row to its seeded NOT_RUN state' ((@($script:ledgerRows.Keys | Where-Object { $script:ledgerRows[$_]['state'] -ne 'NOT_RUN' })).Count -eq 0)
+    & $sc 'restore returns the seeded notes verbatim' ($script:ledgerRows['g6-s-pinned-tail']['note'] -eq 'the run never reached this row')
+    & $sc 'restore keeps the full required row set' ((@($script:ledgerRows.Keys)).Count -eq (@($script:ledgerRequired.Keys)).Count)
+    & $sc 'restore resets counters, abort and invalidation' (($script:failures -eq $baseFail) -and (-not $script:aborted) -and (-not $script:rowInvalidated) -and ($script:groupRow -eq ''))
+    & $sc 'restore removes observation keys added after the snapshot' (-not $script:obs.Contains('block_selfcheck_mutation_probe'))
+
+    $snap2 = Snapshot-RunState
     & $sc 'every required row starts as NOT_RUN' ((@($script:ledgerRows.Keys | Where-Object { $script:ledgerRows[$_]['state'] -ne 'NOT_RUN' })).Count -eq 0)
     Begin-Group 'g7a-noop'
     Blocked 'g7a-noop' 'self-check: fixture too small'
@@ -1359,10 +1467,11 @@ function Run-SelfCheck {
     Row-State 'g7a-noop' 'BLOCK' 'self-check: a later block cannot downgrade a failure'
     & $sc 'a recorded FAIL is never downgraded later' ($script:ledgerRows['g7a-noop']['state'] -eq 'FAIL')
     & $sc 'the surviving note keeps both reasons' ($script:ledgerRows['g7a-noop']['note'] -match 'then BLOCK')
-    $script:failures = $saveFail
+    $script:failures = $baseFail
     Block-Remaining 'self-check: prerequisite failed'
     & $sc 'a prerequisite failure marks every untouched row BLOCK' ((@($script:ledgerRows.Keys | Where-Object { $script:ledgerRows[$_]['state'] -eq 'NOT_RUN' })).Count -eq 0)
     & $sc 'a prerequisite failure stops the run instead of clicking on' ($script:aborted -eq $true)
+    & $sc 'a prerequisite failure leaves an already-scored row alone' ($script:ledgerRows['g7a-noop']['state'] -eq 'FAIL')
     Begin-Group 'g6-prefix-freeze'
     Blocked 'g6-prefix-freeze' 'self-check: the host rejected the view'
     $script:rowInvalidated = $true
@@ -1372,11 +1481,9 @@ function Run-SelfCheck {
     & $sc 'a row blocked on a rejected view stops asserting' ($script:failures -eq $before)
     End-Group
     & $sc 'the invalidated row is scored BLOCK, not FAIL' ($script:ledgerRows['g6-prefix-freeze']['state'] -eq 'BLOCK')
-    $script:ledgerRows = $saveRows
-    $script:failures = $saveFail
-    $script:aborted = $saveAbort
-    $script:groupRow = ''
-    $script:rowInvalidated = $false
+    Restore-RunState $snap2
+    & $sc 'the ledger is clean again after the state-machine test' ((@($script:ledgerRows.Keys | Where-Object { $script:ledgerRows[$_]['state'] -ne 'NOT_RUN' })).Count -eq 0)
+    $script:failures = $baseFail
 
     # 15. The cleanup ownership rule (pure, no process is touched here).
     $cands = @(
@@ -1410,8 +1517,16 @@ function Run-SelfCheck {
     & $sc 'every generation row stages through the real reopen cycle' (([regex]::Matches($self, 'Stage-Generation')).Count -ge 10)
     & $sc 'no row waits on busy alone before a cycle' (($self.IndexOf('Wait-Project-Settled') -ge 0) -and ($self.IndexOf('Assert-Idle-Before-Cycle') -ge 0))
 
+    # Verdict on this run's own error records: a green assertion count with a stderr
+    # record is not a clean gate.
+    $errs = @($Error)
+    foreach ($e in $errs) {
+        Write-Host ("SELFCHECK FAIL: unexpected runtime error record: " + $e)
+        $script:selfCheckFailures++
+    }
     $results = [ordered]@{}
     $results['harness_self_check_failures'] = $script:selfCheckFailures
+    $results['unexpected_runtime_error_records'] = $errs.Count
     $results['run_root'] = $RunRoot
     $results['head'] = Get-RepoHead
     $results['note'] = 'harness plumbing and OS primitive only; no application was launched, so nothing here proves a B group row'
@@ -2221,6 +2336,7 @@ function Test-OverCap-Refusal([string]$label) {
     return ($t -eq 'Failed' -and [bool](Banner-Has-Code $o['banners'] 'regen_failed'))
 }
 function Main-Flow {
+    $Error.Clear()
     Say ("native-ui-b-regeneration start " + (Get-Date) + " port=" + $CdpPort)
     $head = Get-RepoHead
     $script:obs['repo_head'] = $head
@@ -3245,6 +3361,7 @@ try {
     }
     if ($script:appQueryHandle -ne [IntPtr]::Zero) { [void][Ad.Win]::CloseHandle($script:appQueryHandle) }
 }
+[void](Note-Runtime-Errors 'run')
 Say '--- proof ledger ---'
 foreach ($k in $script:ledgerRows.Keys) {
     $v = $script:ledgerRows[$k]
