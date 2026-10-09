@@ -11,6 +11,8 @@ import { isTauriEnvironment } from '../env';
 import { canRetry, initialRate, rateReducer } from './rateState';
 import type { RateStatus } from './rateState';
 import { decideInit, decideOpenOrCreate, decideResync, initialSession, sessionReducer } from './jobSession';
+import { enterOperation, leaveOperation } from './operationGate';
+import type { OperationGate } from './operationGate';
 
 type Adapter = typeof nativeApi | typeof demoApi;
 
@@ -31,6 +33,8 @@ interface ProjectContextValue {
   sequenceRateStatus: RateStatus;
   sequenceRateError: string | null;
   retrySequenceRate: () => void;
+  // True while any project command is in flight, overlapping ones included: it
+  // is cleared only when the last of them settles, never by an earlier one.
   busy: boolean;
   failure: ProjectFailure | null;
   notice: string | null;
@@ -76,6 +80,9 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   // Bumped when a new/open/close starts, so a slower startup read cannot
   // overwrite the newer lifecycle outcome.
   const lifecycleEpoch = useRef(0);
+  // Synchronous count of the run() scopes in flight, so `busy` survives an
+  // overlap: only the first entry raises it and only the last leave clears it.
+  const operations = useRef<OperationGate>({ active: 0 });
 
   // Forget the rate (or set a created project's real one) for a new lifecycle.
   const resetRate = useCallback((known: FrameRate | null) => {
@@ -151,7 +158,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
 
   const run = useCallback(
     async (action: () => Promise<void>): Promise<boolean> => {
-      setBusy(true);
+      if (enterOperation(operations.current)) setBusy(true);
       setNotice(null);
       try {
         await action();
@@ -160,7 +167,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         await fail(error);
         return false;
       } finally {
-        setBusy(false);
+        if (leaveOperation(operations.current)) setBusy(false);
       }
     },
     [fail],
