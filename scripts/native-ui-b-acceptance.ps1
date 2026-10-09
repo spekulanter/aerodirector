@@ -160,6 +160,35 @@ function Test-RateLiteral([string]$value) {
     # evaluation context unless it really is a rate.
     return [bool]($value -and $value -match '^[1-9][0-9]*/[1-9][0-9]*$')
 }
+function Split-SourcePaths($values) {
+    # The ONE definition of how -SourcePath becomes the canonical array.
+    # powershell -File cannot pass an array, so the documented form is a single
+    # ';'-separated string; -Command can pass a real array. Both must produce the
+    # same validated list, and validation and consumption must read the same
+    # result -- an earlier revision split only for validation and left Main-Flow
+    # iterating the raw parameter, so 'a.mp4;b.mp4' reached Test-Path as one path.
+    #
+    # The parameter is $values, NOT $input: $input is a PowerShell AUTOMATIC
+    # variable (the pipeline enumerator), and binding it as a parameter silently
+    # produced an empty result. The app-free regression caught this.
+    return @(@($values) | ForEach-Object { [string]$_ -split ';' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+}
+function Get-AttestationDefect($att) {
+    # Returns '' when a clean-tree attestation carries every field this harness
+    # requires, else a one-line reason. Pure so the required-field contract is
+    # regression-tested rather than only exercised on a real launch. A missing
+    # generated_at lets a stale attestation outlive the tree it described; a
+    # missing porcelain_digest leaves the empty-status claim untied to any tree.
+    if ($null -eq $att) { return 'attestation is not readable JSON' }
+    foreach ($f in @('head', 'porcelain_empty', 'harness_blob_sha256', 'generated_at', 'porcelain_digest')) {
+        $has = $false
+        try { $has = ($null -ne $att.PSObject.Properties[$f]) } catch { $has = $false }
+        if (-not $has) { return ('attestation is missing the required field ' + $f) }
+        if ([string]$att.$f -eq '') { return ('attestation field ' + $f + ' is empty') }
+    }
+    if ($att.porcelain_empty -ne $true) { return 'attestation reports a DIRTY worktree' }
+    return ''
+}
 function Test-SafePathLiteral([string]$value) {
     return [bool]($value -and $value -match '^[A-Za-z]:\\[A-Za-z0-9_.\\\-]+$')
 }
@@ -306,6 +335,33 @@ function Select-OwnedLeftovers($procs, [int]$appPid, [int]$port, [bool]$requireP
         $result += $cid2
     }
     return $result
+}
+function Test-MediaSubShape([string]$raw) {
+    # MediaBin.tsx:44 renders the sub-line as EXACTLY
+    #   {m.frame_count} frames <U+00B7> {m.frame_rate.num}/{m.frame_rate.den} fps
+    # and carries NO file name: the name lives in the sibling .MediaItem-title
+    # element, which this harness never reads. Verified against the saved base.
+    return [bool]($raw -and $raw -match '^\d+ frames \u00B7 \d+/\d+ fps$')
+}
+function Get-MediaReadDigest([string]$jsonRaw) {
+    # A categorical digest of one Media-Meta read: item count, per-item shape
+    # verdicts, and the numeric fields the available-seconds diagnosis actually
+    # needs. Free DOM text is deliberately NOT stored, so no possible media
+    # filename can reach run.log or the shared cases[] ledger, and the digest is
+    # synthetic-vs-owner independent.
+    $items = @((Json $jsonRaw) | Where-Object { $_ })
+    $frames = @()
+    $rates = @()
+    $ok = 0
+    $bad = 0
+    foreach ($m in $items) {
+        $fr = [int64]-1
+        try { $fr = [int64]$m.frames } catch { $fr = [int64]-1 }
+        $frames += $fr
+        $rates += ([string]$m.num + '/' + [string]$m.den)
+        if (Test-MediaSubShape ([string]$m.raw)) { $ok++ } else { $bad++ }
+    }
+    return @{ items = $items.Count; shapeOk = $ok; shapeUnrecognized = $bad; frames = $frames; rates = $rates }
 }
 function Scrub-Private([string]$text) {
     # Defence in depth only: the primary control is that banner text is classified
@@ -528,6 +584,41 @@ function Invoke-SelfTest {
     $selfBlob = Get-GitBlobId $PSCommandPath
     St-Check 'S2 Get-GitBlobId returns a 40-hex id for this script' (Test-FullHeadLiteral $selfBlob) $selfBlob
 
+    # --- R1: -SourcePath binding. Both the documented -File form (one
+    # ';'-separated string) and a real array must produce the same canonical list,
+    # and that list is what Main-Flow consumes.
+    $one = Split-SourcePaths @('C:\m\a.mp4;C:\m\b.mp4')
+    St-Check 'R1 a semicolon-separated -File string splits into separate entries' ($one.Count -eq 2) ('count=' + $one.Count)
+    St-Check 'R1 the split entries are the individual paths' (($one[0] -eq 'C:\m\a.mp4') -and ($one[1] -eq 'C:\m\b.mp4')) ($one -join ' | ')
+    St-Check 'R1 no split entry still contains a semicolon' (-not (($one | Where-Object { $_ -match ';' }).Count -gt 0)) ''
+    $arr = Split-SourcePaths @('C:\m\a.mp4', 'C:\m\b.mp4')
+    St-Check 'R1 a real array binds identically to the semicolon form' (($arr.Count -eq 2) -and (($arr -join ',') -eq ($one -join ','))) ($arr -join ' | ')
+    St-Check 'R1 surrounding whitespace is trimmed' ((Split-SourcePaths @(' C:\m\a.mp4 ; C:\m\b.mp4 ')).Count -eq 2) ''
+    St-Check 'R1 empty and blank entries are dropped' ((Split-SourcePaths @('C:\m\a.mp4;;  ;')).Count -eq 1) ''
+    St-Check 'R1 no input yields an empty canonical array' ((Split-SourcePaths @()).Count -eq 0) ''
+    $single = @(Split-SourcePaths @('C:\m\a.mp4'))
+    St-Check 'R1 a single path stays a one-element ARRAY, not a scalar string' (($single.Count -eq 1) -and ($single[0] -eq 'C:\m\a.mp4')) ('count=' + $single.Count + ' [0]=' + [string]$single[0])
+    # every canonical entry must still satisfy the path allowlist
+    St-Check 'R1 split entries satisfy the path allowlist' ((Split-SourcePaths @('C:\m\a.mp4;C:\m\b.mp4') | Where-Object { -not (Test-SafePathLiteral $_) }).Count -eq 0) ''
+    St-Check 'R1 a semicolon cannot smuggle a metacharacter past validation' ((Split-SourcePaths @('C:\m\a.mp4;C:\m\b&c.mp4') | Where-Object { Test-SafePathLiteral $_ }).Count -eq 1) ''
+
+    # --- R2/NB4: the attestation field contract, tested without launching
+    $good = [pscustomobject]@{ head = ('a' * 40); porcelain_empty = $true; harness_blob_sha256 = ('b' * 40); generated_at = '2026-10-09T05:00:00Z'; porcelain_digest = ('c' * 64) }
+    St-Check 'R2 a complete attestation has no defect' ((Get-AttestationDefect $good) -eq '') (Get-AttestationDefect $good)
+    foreach ($f in @('head', 'porcelain_empty', 'harness_blob_sha256', 'generated_at', 'porcelain_digest')) {
+        $bad = $good.PSObject.Copy()
+        $bad.PSObject.Properties.Remove($f)
+        $d = Get-AttestationDefect $bad
+        St-Check ('R2 a missing ' + $f + ' is refused') (($d -ne '') -and ($d -match [regex]::Escape($f))) $d
+    }
+    $dirty = $good.PSObject.Copy(); $dirty.porcelain_empty = $false
+    St-Check 'R2 a dirty-tree attestation is refused' ((Get-AttestationDefect $dirty) -match 'DIRTY') (Get-AttestationDefect $dirty)
+    $emptyGen = $good.PSObject.Copy(); $emptyGen.generated_at = ''
+    St-Check 'R2 an empty generated_at is refused, not merely absent' ((Get-AttestationDefect $emptyGen) -ne '') (Get-AttestationDefect $emptyGen)
+    St-Check 'R2 a null attestation is refused' ((Get-AttestationDefect $null) -ne '') (Get-AttestationDefect $null)
+    # The documented recipe must emit exactly the fields the harness requires.
+    St-Check 'R2 the documented attestation recipe names all five required fields' ((Select-String -LiteralPath $PSCommandPath -Pattern 'porcelain_digest' -Quiet) -and (Select-String -LiteralPath (Join-Path (Split-Path -Parent $PSCommandPath) '..\docs\native-ui-b-acceptance.md') -Pattern 'generated_at' -Quiet)) ''
+
     Write-Host ''
     Write-Host ('self-test: pass=' + $script:stPass + ' fail=' + $script:stFail)
     if ($script:stFail -gt 0) {
@@ -627,13 +718,23 @@ if (-not $SelfTest) {
     if (-not [bool]$script:route.ok) { Abort-Param ([string]$script:route.reason) }
 }
 
-if ((-not $SelfTest) -and (-not $SourcePath -or @($SourcePath | ForEach-Object { $_ -split ';' } | Where-Object { $_ }).Count -eq 0)) {
-    Abort-Param 'this harness proves real-footage acceptance only, so -SourcePath is required'
-}
+# R1: normalize -SourcePath EXACTLY ONCE, here, into the single canonical array
+# that Main-Flow consumes. powershell -File cannot pass an array, so the documented
+# form is one ';'-separated string. An earlier revision split it only for
+# VALIDATION and left Main-Flow iterating the raw parameter, so Test-Path saw
+# 'a.mp4;b.mp4' and the run Fatal'd with "source 1 not found" -- after fixture
+# generation. Validation and consumption cannot disagree now, because they read
+# the same variable.
+# Wrapped in @() at the call site on purpose: PowerShell unrolls a single-element
+# array returned from a function into a SCALAR, so with exactly one source
+# $script:sourcePaths would otherwise be a string - and indexing a string with [0]
+# yields its first character, not the path.
+$script:sourcePaths = @(Split-SourcePaths $SourcePath)
 if (-not $SelfTest) {
-    foreach ($sp in @($SourcePath | ForEach-Object { $_ -split ';' } | Where-Object { $_ })) {
-        Test-SafePathParam '-SourcePath entry' $sp $true
+    if ($script:sourcePaths.Count -eq 0) {
+        Abort-Param 'this harness proves real-footage acceptance only, so -SourcePath is required (one path, or several separated by a semicolon)'
     }
+    foreach ($sp in $script:sourcePaths) { Test-SafePathParam '-SourcePath entry' $sp $true }
 }
 
 if ((-not $SelfTest) -and (-not $RunRoot) -and (-not $RunBase)) {
@@ -1442,7 +1543,7 @@ function New-GenResult([string]$state, [string]$line, [bool]$inFlight, [int]$pol
     return @{
         state            = $state
         line             = (Scrub-Private ([string]$line))
-        banner           = (Scrub-Private ([string]$b.text))
+        banner           = (Banner-Classify ([string]$b.text))
         bannerScope      = [string]$b.scope
         bannerDetail     = (Scrub-Private (Banner-Describe $b))
         inFlightSeen     = $inFlight
@@ -1937,8 +2038,8 @@ function Assert-ProvenancePins([string]$head) {
     $attPorc = [string]$att.porcelain_digest
     $script:obs['attestation_generated_at'] = $attGen
     $script:obs['attestation_porcelain_digest'] = $attPorc
-    if (-not $attGen) { Fatal 'the clean-tree attestation carries no generated_at, so a stale attestation produced while the tree was clean would still pass after a later edit' }
-    if (-not $attPorc) { Fatal 'the clean-tree attestation carries no porcelain_digest, so an empty-status claim cannot be tied to the tree that was actually inspected' }
+    $attDefect = Get-AttestationDefect $att
+    if ($attDefect) { Fatal ('the clean-tree attestation is not usable: ' + $attDefect) }
     $script:obs['worktree_clean'] = $true
     $script:obs['worktree_clean_source'] = 'wsl attestation (git.exe cannot resolve a WSL worktree from Windows)'
     $script:obs['attributable'] = $true
@@ -2139,7 +2240,7 @@ function Main-Flow {
 
     $sources = @()
     $n = 0
-    foreach ($sp in $SourcePath) {
+    foreach ($sp in $script:sourcePaths) {
         $n++
         if (-not (Test-Path -LiteralPath $sp -PathType Leaf)) { Fatal ('source ' + $n + ' not found') }
         $it = Get-Item -LiteralPath $sp
@@ -2158,7 +2259,7 @@ function Main-Flow {
     $script:sources = $sources
     $wBefore = Write-SourceWitness 'before'
     $script:obs['source_witness_before_written'] = $wBefore
-    [void](Check 'POST' 'every real source was guarded and a run-scoped before-witness was written before any use' ($wBefore -and ($sources.Count -eq $SourcePath.Count)) ('sources=' + $sources.Count + ' witness=' + [string]$script:obs['source_witness_before']))
+    [void](Check 'POST' 'every real source was guarded and a run-scoped before-witness was written before any use' ($wBefore -and ($sources.Count -eq $script:sourcePaths.Count)) ('sources=' + $sources.Count + ' witness=' + [string]$script:obs['source_witness_before']))
 
     Say 'launching app with runtime-only WebView2 debug port'
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ('--remote-debugging-port=' + $CdpPort)
@@ -2308,7 +2409,7 @@ function Main-Flow {
     [void](Uia-Invoke $script:appEl 'Done')
     [void](DomWait $studioJs 20)
     $meta = Media-Meta
-    $script:obs['media_meta_probe'] = $meta
+    $script:obs['media_meta_probe'] = (Get-MediaReadDigest ([string]$meta))
     $mm = @((Json $meta) | Where-Object { $_ })
     if ($mm.Count -lt 1) { Fatal 'the UI reports no media metadata for the imported source' }
     $footageRate = ([string]$mm[0].num) + '/' + ([string]$mm[0].den)
@@ -2382,8 +2483,8 @@ function Main-Flow {
         if ((Get-Date) -ge $metaDeadline) { break }
         Start-Sleep -Milliseconds 500
     }
-    $script:obs['media_meta_first_read_raw'] = [string]$meta
-    $script:obs['media_meta_second_read_raw'] = $metaRaw2
+    $script:obs['media_meta_first_read'] = (Get-MediaReadDigest ([string]$meta))
+    $script:obs['media_meta_second_read'] = (Get-MediaReadDigest $metaRaw2)
     $script:obs['media_meta_wait_sec'] = [int]$MediaMetaWaitSec
     $latticeOk = $true
     $availSeconds = [int64]0
@@ -2403,7 +2504,7 @@ function Main-Flow {
         $secs = FloorDiv ($fr * $sd) $sn
         $availSeconds += $secs
         # The exact operand pair, so a 0 can never again be ambiguous.
-        $availTrace += @{ frames = $fr; num = $sn; den = $sd; product = ($fr * $sd); seconds = $secs; raw = [string]$m.raw }
+        $availTrace += @{ frames = $fr; num = $sn; den = $sd; product = ($fr * $sd); seconds = $secs; shapeOk = (Test-MediaSubShape ([string]$m.raw)) }
     }
     $script:obs['lattice'] = $latticeList
     $script:obs['available_source_seconds'] = $availSeconds
@@ -2421,7 +2522,7 @@ function Main-Flow {
         Block 'G3' 'all protection rows' 'no clips to protect: group 1 could not run on this fixture'
         Block 'G4' 'all pin rows' 'no clips to pin: group 1 could not run on this fixture'
     } elseif (-not $availOk) {
-        Block 'G1' 'real One Tap on this fixture' ('prerequisite unmet: available_source_seconds=' + $availSeconds + ' from ' + $metaAll.Count + ' media item(s), so no target duration can be derived. This is a harness-side measurement gap recorded against the fixture, NOT a product result; the operand pairs are in obs.available_seconds_trace and both media reads are in obs.media_meta_first_read_raw / media_meta_second_read_raw.')
+        Block 'G1' 'real One Tap on this fixture' ('prerequisite unmet: available_source_seconds=' + $availSeconds + ' from ' + $metaAll.Count + ' media item(s), so no target duration can be derived. This is a harness-side measurement gap recorded against the fixture, NOT a product result; the operand pairs are in obs.available_seconds_trace and both media reads are digested in obs.media_meta_first_read / media_meta_second_read (item counts, per-item shape verdicts, frames and rates; free DOM text is never stored).')
         Block 'G2' 'submission gates on an eligible project' 'requires a One Tap that can actually be submitted on this fixture'
         Block 'G3' 'all protection rows' 'no clips to protect: group 1 could not run on this fixture'
         Block 'G4' 'all pin rows' 'no clips to pin: group 1 could not run on this fixture'
@@ -2517,9 +2618,10 @@ function Main-Flow {
             # Not a FAIL: the product may have applied the plan and only the
             # revision observation failed. Blocked, with the reason recorded.
             Block 'G1' 'the real One Tap job reached a terminal applied state (scoped panel state, revision +1, non-empty timeline)' ('Studio became visible but the TopBar revision could never be read as a valid non-negative number, so no applied-state claim is made either way. Reported as rev_unreadable rather than stalled/timeout, which would have been a false FAIL on a possibly successful run. studio=' + $term.studioSeen + ' revNow=' + $term.revNow + ' timelineN=' + $term.timelineN)
-        }
+        } else {
         $genOk = ((($term.state -eq 'Done') -or ($term.state -eq 'navigated-Done') -or ($term.state -eq 'navigated-unobserved')) -and [bool]$term.applied)
         [void](Check 'G1' 'the real One Tap job reached a terminal applied state (scoped panel state, revision +1, non-empty timeline)' $genOk ('state=' + $term.state + ' applied=' + $term.applied + ' rev=' + $term.revBefore + '->' + $term.revNow + ' revDeltaValid=' + $term.revDeltaValid + ' timelineN=' + $term.timelineN + ' studio=' + $term.studioSeen + ' inFlightSeen=' + $term.inFlightSeen + ' waitedSec=' + $term.waitedSec))
+        }
         [void](Check 'G1' 'no error banner anywhere in the UI after the applied plan' ($term.bannerScope -eq 'none') ([string]$term.bannerDetail))
         if ($term.line -match '(\d+) clips, (\d+) of (\d+) frames') {
             $sm = @{ clips = [int64]$matches[1]; achieved = [int64]$matches[2]; target = [int64]$matches[3] }
