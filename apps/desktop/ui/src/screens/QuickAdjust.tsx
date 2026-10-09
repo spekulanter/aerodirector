@@ -37,7 +37,13 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
 
   // The displayed job disappearing while in flight means the project session
   // ended (close, switch, direct unsaved A -> unsaved B).
+  // Session switches reset stale tracking: the new session's jobs are unrelated
+  // to any job that was running in the previous session.
   const lastRunning = useRef(false);
+  useEffect(() => {
+    lastRunning.current = false;
+    setStaleNote(false);
+  }, [sessionId]);
   useEffect(() => {
     if (disposition === null && lastRunning.current) setStaleNote(true);
     lastRunning.current = disposition === 'running';
