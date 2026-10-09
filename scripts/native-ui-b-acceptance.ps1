@@ -563,7 +563,7 @@ function Invoke-SelfTest {
     $cleanThrew = $false
     try { Cleanup } catch { $cleanThrew = $true }
     St-Check 'S2 Cleanup with no launched app does not throw' (-not $cleanThrew) ''
-    St-Check 'S2 Cleanup with no launched app stops nothing' ([int]$script:obs['owned_leftovers_after_cleanup'] -eq 0) ('leftovers=' + [string]$script:obs['owned_leftovers_after_cleanup'])
+    St-Check 'S2 Cleanup with no launched app stops nothing' ([int]$script:obs['owned_leftovers_found'] -eq 0) ('leftovers=' + [string]$script:obs['owned_leftovers_found'])
     St-Check 'S2 Get-OwnedTreeIds with no launched app is empty' ((@(Get-OwnedTreeIds)).Count -eq 0) ''
     # Get-Project-Facts against synthetic JSON in the real saved-project shape.
     $factsName = 'adb-facts-' + $guidText + '.json'
@@ -1001,8 +1001,10 @@ function Invoke-ArgvBounded([string]$exeFile, [string[]]$argv, [string]$logFile,
     [void]$proc.Start()
     # Read both streams as tasks: reading them synchronously can deadlock once a
     # pipe buffer fills.
-    $outTask = $proc.StandardOutput.ReadToEndAsync()
-    $errTask = $proc.StandardError.ReadToEndAsync()
+    $outBuffer = New-Object char[] 65536
+    $errBuffer = New-Object char[] 65536
+    $outTask = $proc.StandardOutput.ReadBlockAsync($outBuffer, 0, 65536)
+    $errTask = $proc.StandardError.ReadBlockAsync($errBuffer, 0, 65536)
     $exited = $proc.WaitForExit([int]$timeoutMs)
     if (-not $exited) {
         $killed = @()
@@ -1014,13 +1016,23 @@ function Invoke-ArgvBounded([string]$exeFile, [string[]]$argv, [string]$logFile,
             try { $proc.Kill() } catch {}
         } catch {}
         try { [void]$proc.WaitForExit(5000) } catch {}
+
+        $outText = ''
+        $errText = ''
+        try { if ($outTask.Wait(1000)) { $outText = [string]::new($outBuffer, 0, $outTask.Result) } } catch {}
+        try { if ($errTask.Wait(1000)) { $errText = [string]::new($errBuffer, 0, $errTask.Result) } } catch {}
+        try {
+            $enc = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText($logFile, ("--- TIMEOUT PARTIAL LOG ---`r`n" + $outText + "`r`n--- stderr ---`r`n" + $errText), $enc)
+        } catch {}
+
         try { $proc.Dispose() } catch {}
         return [pscustomobject]@{ ok = $false; timedOut = $true; exitCode = -1; killedOwnedPids = $killed; elapsedMs = [int]((Get-Date) - $started).TotalMilliseconds; log = $logFile }
     }
     $outText = ''
     $errText = ''
-    try { if ($outTask.Wait(5000)) { $outText = [string]$outTask.Result } } catch {}
-    try { if ($errTask.Wait(5000)) { $errText = [string]$errTask.Result } } catch {}
+    try { if ($outTask.Wait(5000)) { $outText = [string]::new($outBuffer, 0, $outTask.Result) } } catch {}
+    try { if ($errTask.Wait(5000)) { $errText = [string]::new($errBuffer, 0, $errTask.Result) } } catch {}
     try {
         $enc = New-Object System.Text.UTF8Encoding($false)
         [System.IO.File]::WriteAllText($logFile, ($outText + "`r`n--- stderr ---`r`n" + $errText), $enc)
@@ -1747,7 +1759,8 @@ function Cleanup {
         } else {
             Say 'this run launched no app, so no process is stopped; holding the port is not ownership'
         }
-        $script:obs['owned_leftovers_after_cleanup'] = $leftIds.Count
+        $script:obs['owned_leftovers_scan_ok'] = [bool]($null -ne $procs)
+        $script:obs['owned_leftovers_found'] = $leftIds.Count
         if ($script:appProc) {
             $io = Get-AppOutputStats
             $script:obs['app_stdout_bytes'] = $io['stdout_bytes']
@@ -2084,11 +2097,7 @@ function Capture-BuildProvenance([string]$exe) {
             $manifest += [pscustomobject]@{ path = $rel; bytes = [int64]$f.Length; sha256 = (Get-FileSha256 $f.FullName) }
         }
     }
-    $script:obs['ui_build_manifest'] = $manifest
-    $script:obs['ui_build_manifest_files'] = $manifest.Count
-    $script:obs['ui_build_manifest_scope'] = 'dist_on_disk_not_proven_embedded'
     if ($manifest.Count -eq 0) {
-        $script:obs['ui_build_manifest_note'] = 'no ui dist present at provenance time (a supplied -ExePath skips the UI build)'
     }
     Say ('build provenance: exe=' + $exeSha + ' uiFiles=' + $manifest.Count)
 }
@@ -2211,7 +2220,7 @@ function Main-Flow {
     $fixture = Join-Path $runFixture ('grid-fixture.mp4')
     # Argument array, and the FULL rational rate: passing only the numerator made
     # -GridSourceRate 30000/1001 generate a 30000 fps clip.
-    $ffArgs = @('-hide_banner', '-y', '-f', 'lavfi', '-i', ('testsrc=size=1280x720:rate=' + $GridSourceRate),
+    $ffArgs = @('-hide_banner', '-y', '-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i', ('testsrc=size=1280x720:rate=' + $GridSourceRate),
         '-frames:v', ([string]$GridFrames), '-c:v', 'mpeg4', $fixture)
     # Bounded. Previously this waited forever: a hung ffmpeg would hold the
     # exclusive GUI lease indefinitely with no timeout and no cleanup. On expiry
