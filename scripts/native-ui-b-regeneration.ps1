@@ -2360,7 +2360,9 @@ function Run-SelfCheck {
     $script:sourceWitnessPerformed = $witnessDone
     $script:sourceWitnessOk = $witnessOk
     $script:failures = $failBase9
-    & $sc 'the self-check executed all expected assertions' ($script:selfCheckAssertions -eq 190)
+    # The script defines 190 assertions. When git is available, the if branch runs 2 assertions,
+    # and the else branch with 1 assertion is skipped. The final count check runs as the 189th.
+    & $sc 'the self-check executed all expected assertions' ($script:selfCheckAssertions -eq 188)
 
     # Verdict on this run's own error records: a green assertion count with a stderr
     # record is not a clean gate.
