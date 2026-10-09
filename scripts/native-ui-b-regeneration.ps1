@@ -2137,7 +2137,7 @@ function Run-SelfCheck {
     Begin-Group 'g7a-noop'
     # Added to $Error directly: Write-Error would also print to stderr, and an
     # injected record is part of the test, not output a reviewer should see.
-    $Error.Add('self-check injected: Cannot convert value "x" to type "System.Int32"')
+    [void]$Error.Add('self-check injected: Cannot convert value "x" to type "System.Int32"')
     End-Group
     & $sc 'an unexpected error record inside a row fails that row' ($script:ledgerRows['g7a-noop']['state'] -eq 'FAIL')
     & $sc 'the unexpected record is counted, not swallowed' ($script:runtimeErrorHard -ge 1)
@@ -2161,7 +2161,7 @@ function Run-SelfCheck {
     $snap7 = Snapshot-RunState
     $hardBefore7 = $script:runtimeErrorHard
     $failBefore7 = $script:failures
-    $Error.Add('self-check injected between rows: Index operation failed; the array index evaluated to null')
+    [void]$Error.Add('self-check injected between rows: Index operation failed; the array index evaluated to null')
     Begin-Group 'g7b-shortage-footage'
     & $sc 'a record raised between rows is judged when the next row opens' (($script:runtimeErrorHard -eq ($hardBefore7 + 1)) -and ($script:failures -eq ($failBefore7 + 1)))
     & $sc 'the judged record is attributed to the span that raised it' ([bool]$script:obs['error_records_between-rows -> g7b-shortage-footage'])
@@ -2289,9 +2289,9 @@ function Run-SelfCheck {
     $hardBeforeF = $script:runtimeErrorHard
     $failBeforeF = $script:failures
     try { Fatal 'self-check deliberate fatal' } catch { }
-    $Error.Add('self-check deliberate fatal')
+    [void]$Error.Add('self-check deliberate fatal')
     Begin-Group 'g7e-below-anchor'
-    $Error.Add('self-check unrelated defect: Cannot convert value "x"')
+    [void]$Error.Add('self-check unrelated defect: Cannot convert value "x"')
     End-Group
     & $sc 'a deliberate Fatal record is classified, not double-counted as unexpected' ($script:runtimeErrorHard -eq ($hardBeforeF + 1))
     & $sc 'the unrelated record still fails its row' ($script:ledgerRows['g7e-below-anchor']['state'] -eq 'FAIL')
@@ -4282,6 +4282,7 @@ $script:keptPaths = @($RunRoot, $RunBase, $repo, $TargetDir)
 if ($SelfCheck) {
     # Pure harness checks only: never launches the app, never opens a socket.
     $scCode = Run-SelfCheck
+    if ($scCode -is [array]) { $scCode = $scCode[-1] }
     exit $(if ($scCode -gt 0) { 1 } else { 0 })
 }
 try {
