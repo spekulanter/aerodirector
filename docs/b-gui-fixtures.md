@@ -24,16 +24,24 @@ runs keep the pool file names (including `b-grid-48-1001f.mp4`), so a pilot root
 run as if it were the pool.
 
 The script refuses: a root that already exists (so every run owns a fresh, empty directory), a root
-whose path is shallow or trailing-separator-confusing (depth is checked after normalization, which
-uses the PowerShell location for relative paths), any ancestor carrying the `ReparsePoint` attribute
-(junction, symlink or `subst` cannot hide a repository), a root inside a git repository (ancestor
-`.git` walk plus, when `git.exe` is on PATH, `git rev-parse --is-inside-work-tree` re-run after the
-directory is created), and a malformed `-RepoSha`. `-RepoSha` is optional but validated as 40
-lowercase hex when present. Generation and probing run `ffmpeg -n` and `ffprobe` with argv arrays,
-stdout and stderr to separate retained files, `$ErrorActionPreference` lowered only around the
-native call and restored after it, and a non-zero native rc or unparsable probe JSON is recorded as
-a `FAIL` check, written into the manifest verdict, then aborts with `FIXTURES_OVERALL=1`. It never
-deletes or replaces a file.
+that is shallow after normalization (depth is checked after `GetUnresolvedProviderPathFromPSPath` and
+`GetFullPath`, so a trailing separator or an embedded `..` cannot fake the depth), any ancestor
+carrying the `ReparsePoint` attribute (a junction or symbolic link pointing into a repository is
+refused outright), a root inside a git repository (ancestor `.git` walk plus
+`git rev-parse --is-inside-work-tree`, re-run after the directory is created), and a malformed
+`-RepoSha`. A mapped or substituted drive carries no reparse attribute on its own, so the git check is
+what catches it: when `git.exe` is not on PATH the script refuses to run instead of falling back to the
+text walk. `-RepoSha` is optional but validated as 40 lowercase hex when present. Generation and
+probing run `ffmpeg -n -nostdin` and `ffprobe` with argv arrays, stdout and stderr to separate retained
+files, `$ErrorActionPreference` lowered only around the native call and restored after it, and a
+non-zero native rc or unparsable probe JSON is recorded as a `FAIL` check, written into the manifest
+verdict, then aborts with `FIXTURES_OVERALL=1`. It never deletes or replaces a file. Tool version and
+git checks run without writing anything, so a dry run, a refused run and a self-test create no
+temporary scratch anywhere; all output stays inside the single fresh root.
+
+The retained native stderr files are PowerShell-wrapped, not byte-raw: under PS 5.1 `2> file` writes the
+first native stderr line as an ErrorRecord (`exe : message`, then the script line), so they carry the
+tool text plus PowerShell's own decoration.
 
 ## Self-test (committed, offline, no app and no GUI)
 
@@ -42,15 +50,30 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-b-gui-fixtures.
   -OutRoot C:\dev\aerodirector-reviews\b-synthetic-fixtures\selftest-<stamp>\scratch
 ```
 
-Sixteen checks, ending in `SELFTEST_OVERALL=0` or `=1` with the exit code to match. They prove the
-guards actually fire instead of trusting them: dry run prints no success marker and creates nothing;
-an in-repository root, an existing root and a shallow or trailing-separator root are refused and the
-pre-existing sentinel file in the existing root stays untouched; a generation whose native tool
-writes to stderr and exits non-zero keeps its `gen-*.stderr.log` and produces a manifest with
-`overall = FAIL`; a probe that returns non-JSON with rc 0, a probe with no video stream, a negative
-duration string and a malformed `-RepoSha` are all rejected; and the metadata rule is tested against
-a real tagged clip (`creation_time`) plus a probe that omits the tag sections, so the clean-clip case
-cannot pass vacuously.
+Twenty-six checks, ending in `SELFTEST_OVERALL=0` or `=1` with the exit code to match, and measured
+with zero bytes on stderr. They prove the guards fire instead of trusting them.
+
+Negatives: a dry run prints `FIXTURES_DRYRUN=0` and no `FIXTURES_OVERALL` at all, and creates nothing;
+an in-repository root, an existing root, a shallow root, a trailing-separator root and a `..`-collapsed
+root are each refused before anything is written; a root under a real system junction
+(`C:\ProgramData\Application Data`) is refused as an aliased ancestor; a malformed `-RepoSha` is
+rejected; the native program replaced by `ffprobe.exe` keeps a non-empty `gen-*.stderr.log`, records
+the failing `gen-` id and writes `overall = FAIL`; `ffprobe.exe` replaced by `ffmpeg.exe` reaches the
+probe failure path; a tag-section-less probe cannot pass; and a pre-existing sentinel file in a refused
+root is left byte-identical with no log, manifest or verdict written next to it. A baseline count of
+`%TEMP%\b-gui-*` entries is taken before the cases and re-taken after, so "no temporary scratch" is
+asserted rather than claimed.
+
+Positives: one end-to-end pilot run at `-PilotFrames 8` must return rc 0, print
+`FIXTURES_OVERALL=0`, produce `pilot-manifest.json` with `overall = PASS` and `checks_failed = 0`,
+produce `pilot-final-verdict.json` agreeing with the sentinel, and contain all 63 required per-clip
+check ids (`gen-`, `rate-`, `frames-`, `dims-`, `duration-us-tolerant-`, `duration-ts-exact-`,
+`container-ticks-`, `metadata-tags-`, `window-` for each of the seven clips) with none of the required
+ticks or metadata checks skipped. Eight frames is deliberate: 8 is not a multiple of 3, so its exact
+duration is not a whole number of microseconds and the microsecond-based tick reconstruction that this
+replaced could not have passed. Tag inspection runs positively against a clean clip (its six real tags
+are printed in the check detail) and negatively against a clip carrying `creation_time` and against a
+clip muxed without `+bitexact`, whose format-level `encoder` tag is rejected.
 
 ## What it produces
 
@@ -83,30 +106,61 @@ end.
 
 ## Checks per run
 
-A pool run records 64 checks and prints them split by kind, because they are not equally strong:
-59 are `observed` on produced artifacts and 5 are `arithmetic` on repo constants. A pilot run records
-51 observed, 4 arithmetic and 9 `SKIP` (the seven `window-` checks and the two pool-sizing checks
-cannot be judged on pilot clips).
+Two phases plus a verdict file, because the manifest must not be able to look successful by accident.
+The run first writes `<name>.pending.json`, then re-parses that file and compares `overall`,
+`checks_total`, `checks_failed` and the clip count against its own counters
+(`manifest-pending-verified`), and only then writes the final `fixtures-manifest.json` (or
+`pilot-manifest.json`) with `manifest-final-written`. If the pending copy does not verify, the final
+name is never created, `manifest-final-withheld` FAILs, and the run ends `FIXTURES_OVERALL=1`: a
+manifest that reads `PASS` therefore always survived an independent re-parse. A last
+`final-verdict.json` (or `pilot-final-verdict.json`) records `overall`, the exact log sentinel it
+agrees with, every counter and the clip list, written after both manifest phases so it is the complete
+tally; the manifest's own `checks_total` is one lower than the log line because the manifest is written
+before its own write-verification is recorded. The root is marked ready only after the post-creation
+repository re-check passes, so a root refused at that point cannot receive a manifest or a verdict at
+all.
+
+Measured at this head with `-PilotFrames 8`: 72 checks, 59 `observed` PASS, 4 `arithmetic` PASS,
+9 `SKIP`, 0 FAIL (`selftest-v3-*/scratch/child-positive/pilot.log`). The nine SKIPs are the seven
+`window-` checks plus `pool-total-gt-150s` and `pool-batch-headroom`, which cannot be judged on pilot
+clips; SKIP is never counted as a pass, and the committed positive case FAILs if any required per-clip
+check is missing or skipped.
 
 Observed, per clip: generation native rc plus the retained stderr size; `r_frame_rate` and
 `avg_frame_rate` equal the requested rational; `nb_frames` and the decoded `nb_read_frames` equal the
-requested integer; codec, size and pixel format; duration consistency by integer cross-multiplication
-(`probe_us * num` against `frames * den * 1_000_000`, tolerance two microseconds scaled by `num`);
-`container-grid-`, which divides the probed `time_base` duration into whole container ticks by
-integer `DivRem` and requires `ticks_per_frame * num = den * time_base_denominator` - so an uneven or
-variable frame rate fails rather than passing by construction (this replaces an earlier check that
-reduced to `(frames * F) % F == 0` and could never fail); and `metadata-tags-`, which asks ffprobe for
-the real `stream_tags` and `format_tags` sections and rejects a forbidden key
-(`creation_time`, `location`, `com.apple.quicktime.location.ISO6709`, `title`, `comment`, `date`,
-`author`, `copyright`, any `GPS*`), a key outside the allow-list (`language`, `handler_name`,
-`encoder` for the stream; `major_brand`, `minor_version`, `compatible_brands` for the format), a
-format-level `encoder` that would leak the muxer build, and any value shaped like an ISO timestamp,
-a coordinate or a host path. If ffprobe returns no tag section at all, that check fails too: an
-omitted section is not evidence of clean metadata.
+requested integer; codec, size and pixel format; `duration-us-tolerant-`, which cross-multiplies
+ffprobe's six-decimal `duration` string (`probe_us * num` against `frames * den * 1_000_000`, tolerance
+two microseconds scaled by `num`) and exists only to catch a gross mismatch; `duration-ts-exact-`, the
+strict integer check against ffprobe's `duration_ts`; `container-ticks-`, the same identity evaluated
+with the decoded frame count; and `metadata-tags-`.
 
-Observed, global: unique SHA-256 per clip, decoded pool frame total above the 150 s the hard batch
-limit needs, and a manifest read-back that re-parses the written JSON and compares `overall` and
-`checks_failed` with the run's own counters.
+The integer identity is
+
+```
+duration_ts * time_base_numerator * rate_numerator == frames * rate_denominator * time_base_denominator
+```
+
+with every multiplication overflow-checked (`[Math]::DivRem` plus explicit bounds, never `/`, which is
+floating point in PowerShell). For the delivered shapes it reads
+`256256 * 1 * 48 == 1001 * 1 * 12288` at `48/1` with time base `1/12288` (256 ticks per frame) and
+`1201200 * 1 * 30000 == 1200 * 1001 * 30000` at `30000/1001` (1001 ticks per frame). An earlier version
+of this check rebuilt the tick count from the already-rounded microseconds and demanded a zero
+remainder, which no non-unit timescale can satisfy: it rejected correct `48/1` clips and every 8-frame
+pilot, and only passed frame counts whose exact duration is a whole number of microseconds - which is
+why a `-PilotFrames 30` run (0.625 s at 48/1) looked green while an 8-frame run does not. The
+microsecond-based predicate is gone; `duration_ts` is authoritative and the tolerant microsecond check
+is kept separate and labelled tolerant on purpose.
+
+`metadata-tags-` asks ffprobe for the real `stream_tags` and `format_tags` sections and rejects a
+forbidden key (`creation_time`, `location`, `title`, `comment`, `date`, `author`, `copyright`,
+`encoder_path`, plus anything matching `gps`, `latitude` or `longitude`), a key outside the allow-list
+(`language`, `handler_name`, `encoder` for the stream; `major_brand`, `minor_version`,
+`compatible_brands` for the format), a format-level `encoder` that would leak the muxer build, and any
+value shaped like an ISO timestamp, a coordinate or a host path. If ffprobe returns no tag section at
+all the check fails too: an omitted section is not evidence of clean metadata.
+
+Observed, global: unique SHA-256 per clip, the pool frame total above the 150 s the hard batch limit
+needs (summed from decoded `nb_read_frames`, not the requested count), and the two manifest phases.
 
 Arithmetic, global: `705_600_000 * den` divisible by `num` for both rates (`aero-core/src/time.rs:19`),
 `F(48/1) = 14 700 000 != 23 543 520` (the hardcoded manual fallback), `gcd(1001, 1000) = 1`, and the
@@ -116,9 +170,8 @@ Arithmetic, global: `705_600_000 * den` divisible by `num` for both rates (`aero
 `checks_passed`, `checks_failed`, `checks_skipped`, `observed_pass`, `arithmetic_pass` and every
 check with its id, status, kind and detail), the mode, per-clip facts including the full FFmpeg argv
 and the inspected tag pairs, and explicit tool provenance: resolved `ffmpeg` and `ffprobe` paths, both
-version lines, the PowerShell version, `-RepoSha` and which root-guard method ran. A failed run still
-writes the manifest, marked `overall = FAIL`, so a failed root never looks like a passing one. Every
-path in it is this script's own output root; no owner path, size, hash or mtime appears.
+version lines, the PowerShell version, `-RepoSha` and which root-guard method ran. Every path in it is
+this script's own output root; no owner path, size, hash or mtime appears.
 
 ## Which pending row uses which group
 
@@ -142,10 +195,11 @@ proxies were built, or that any GUI row passed - those stay with the native runs
 project is 3840x2160; that mismatch is the accepted A0 harness condition.
 
 `SKIP` is a result, not a pass: pilot runs skip the seven `window-` checks and the two pool-sizing
-checks, and the summary prints observed, arithmetic and skipped counts separately. The manifest is
-written before `manifest-readback` runs, so its own `checks_total` is one lower than the log line
-(63 against 64 in a pool run); the read-back compares `overall`, `checks_failed`, `checks_total` and
-the clip count against the pre-read-back state, which is exactly what it can honestly check.
+checks, and the summary prints observed, arithmetic and skipped counts separately. Read the tallies in
+this order: `final-verdict.json` is the complete one (72 checks in the measured pilot run), the log line
+matches it, and `fixtures-manifest.json` reports one fewer (71) because it is written before its own
+`manifest-final-written` record exists. The pending copy reports 70 for the same reason one step
+earlier. Nothing in the tree overwrites another artifact to make those numbers agree.
 
 ## Relationship to the existing generator
 
