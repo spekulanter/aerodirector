@@ -2331,7 +2331,7 @@ function Run-SelfCheck {
     $metaLog = Join-Path $RunRoot 'selfcheck-meta.log'
     & $sc 'a command line with cmd expansion is refused before it runs' ((Invoke-Cmd 'echo %COMSPEC%' $metaLog 30) -eq -2)
     & $sc 'the refused command line was not executed' (-not (Test-Path -LiteralPath $metaLog))
-    Remove-Item -LiteralPath $metaLog -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $metaLog) { Remove-Item -LiteralPath $metaLog -Force -ErrorAction SilentlyContinue }
 
     # 24. N28: the source witness never passes when it cannot witness.
     $guardSave2 = $script:sourceGuard
@@ -2360,7 +2360,7 @@ function Run-SelfCheck {
     $script:sourceWitnessPerformed = $witnessDone
     $script:sourceWitnessOk = $witnessOk
     $script:failures = $failBase9
-    & $sc 'the self-check executed all expected assertions' ($script:selfCheckAssertions -eq 189)
+    & $sc 'the self-check executed all expected assertions' ($script:selfCheckAssertions -eq 190)
 
     # Verdict on this run's own error records: a green assertion count with a stderr
     # record is not a clean gate.
@@ -3172,6 +3172,44 @@ function Test-Cap-Control([int]$tailClips, [int64]$budgetFrames, [int64]$capFram
     $script:obs['g7d_control_classification'] = $cl['kind']
     [void](Assert ($cl['kind'] -eq 'clip-limit') ('the control shortfall is the clip limit by count (max_adds ' + $cl['maxAdds'] + ', budget clips ' + $cl['budgetClips'] + ')'))
     return ($t -eq 'Done' -and $d.added -eq 1)
+}
+function Test-Attestation([string]$attPath, [string]$expectedHead, [string]$expectedScriptSha) {
+    # Validates a tree attestation JSON file against expected pins.
+    # Returns '' (empty string) on success, non-empty error message on failure.
+    if (-not $attPath) { return 'no attestation path provided' }
+    if (-not (Test-Path -LiteralPath $attPath -PathType Leaf)) { return 'attestation file does not exist' }
+    try {
+        $att = Get-Content -LiteralPath $attPath -Raw | ConvertFrom-Json
+    } catch {
+        return ('attestation is not valid JSON: ' + $_.Exception.Message)
+    }
+    # Check required fields
+    if (-not $att.head) { return 'attestation missing head field' }
+    if (-not $att.script_sha256) { return 'attestation missing script_sha256 field' }
+    if (-not $att.git_exit) { return 'attestation missing git_exit field' }
+    if ($null -eq $att.porcelain_empty) { return 'attestation missing porcelain_empty field' }
+    if (-not $att.porcelain_digest) { return 'attestation missing porcelain_digest field' }
+    if (-not $att.issued_utc) { return 'attestation missing issued_utc field' }
+    # Validate head matches
+    if ($att.head -cne $expectedHead) { return ('head mismatch: expected ' + $expectedHead + ', got ' + $att.head) }
+    # Validate script SHA256 matches
+    if ($att.script_sha256 -cne $expectedScriptSha) { return ('script_sha256 mismatch: expected ' + $expectedScriptSha + ', got ' + $att.script_sha256) }
+    # Validate git exit code is 0
+    if ($att.git_exit -ne 0) { return ('git exit code is ' + $att.git_exit + ', not 0') }
+    # Validate porcelain_empty is true (clean tree)
+    if (-not $att.porcelain_empty) { return 'porcelain_empty is false (dirty tree)' }
+    # Validate porcelain_digest is the empty-tree SHA-256
+    $emptySha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+    if ($att.porcelain_digest -cne $emptySha) { return 'porcelain_digest is not the empty-tree digest' }
+    # Check staleness (issued within last 24 hours)
+    try {
+        $issued = [DateTime]::Parse($att.issued_utc)
+        $age = (Get-Date).ToUniversalTime() - $issued
+        if ($age.TotalHours -gt 24) { return ('attestation is stale: ' + [int]$age.TotalHours + ' hours old') }
+    } catch {
+        return ('invalid issued_utc format: ' + $_.Exception.Message)
+    }
+    return ''
 }
 function Test-OverCap-Refusal([string]$label) {
     # One regeneration against a tail at or past MAX_BATCH_COMMANDS: the refusal must
