@@ -88,8 +88,13 @@ export function checkPins(events, exp) {
     }
     if (actual !== expected) reasons.push(`${label} ${actual} != expected ${expected}`);
   };
-  want40('head', rs.head, exp.arm === 'base' ? exp.base : exp.head);
+  want40('head', rs.head, exp.productHead);
   want40('base', rs.base, exp.base);
+  if (typeof rs.exe_sha256 !== 'string' || !HEX64.test(rs.exe_sha256)) {
+    reasons.push(`exe_sha256 is not a full 64-hex digest: ${JSON.stringify(rs.exe_sha256)}`);
+  } else if (rs.exe_sha256 !== exp.exeSha256) {
+    reasons.push(`exe_sha256 ${rs.exe_sha256} != expected ${exp.exeSha256}`);
+  }
   if (typeof rs.script_sha256 !== 'string' || !HEX64.test(rs.script_sha256)) {
     reasons.push(`script_sha256 is not a full 64-hex digest: ${JSON.stringify(rs.script_sha256)}`);
   } else if (rs.script_sha256 !== exp.scriptSha256) {
@@ -173,8 +178,12 @@ export function checkInputs(events, exp) {
   for (const name of exp.requiredInputs) {
     const g = seen.get(name);
     if (!g) reasons.push(`input "${name}" was never validated before launch`);
-    else if (g.ok !== true) reasons.push(`input "${name}" failed validation: ${g.detail ?? 'no detail'}`);
   }
+  for (const g of gates) {
+    if (g.ok !== true) reasons.push(`gate "${g.name}" failed: ${g.detail ?? 'no detail'}`);
+  }
+  const end = first(events, 'run_end');
+  if (end && end.failures !== 0) reasons.push(`run_end reported ${end.failures} failures`);
   return { ok: reasons.length === 0, reasons };
 }
 
@@ -196,8 +205,25 @@ export function findP0Prime(events) {
   if (!open) {
     return { holds: false, reason: "the measured window's dialog was never observed open", open: null, gone, jumps };
   }
+  
+  const probes = byEv(events, 'probe').filter((p) => p.phase === 'window');
+  const actionOpen = byEv(events, 'action').find((a) => a.kind === 'dom_click' && a.target === 'Open');
+  const tOpen = actionOpen ? actionOpen.ms : open.ms;
+
+  const witness = probes.find(p => p.dialog_present === true && p.onetap === true && p.inflight === true && !p.studio && p.ms >= tOpen);
+  if (probes.some(p => p.studio && p.ms < jumps[0]?.ms && (!witness || p.ms < witness.ms))) {
+    return { holds: false, reason: "indeterminate: first window probe already showed Studio", open, gone, jumps, indeterminate: true };
+  }
+
   const during = jumps.filter((n) => n.dialog_present === true && n.ms >= open.ms && (!gone || n.ms <= gone.ms));
-  if (during.length > 0) return { holds: true, open, gone, jumps, nav: during[0] };
+  
+  if (during.length > 0) {
+    if (!witness || witness.ms >= during[0].ms) {
+       return { holds: false, reason: "no witness probe observed before the jump", open, gone, jumps };
+    }
+    return { holds: true, open, gone, jumps, nav: during[0], witness };
+  }
+  
   const after = jumps.filter((n) => gone && n.ms > gone.ms);
   if (after.length > 0) {
     return {
@@ -320,21 +346,27 @@ export function decide(log, exp) {
     }
   }
 
-  // --- R-B66-2: edits stay refused through the overlap, proven by effect
+  // --- R-B66-2 (keydown guard only): edits stay refused through the overlap, proven by effect
   const r2 = rowReasons['R-B66-2'];
   if (!p0.holds) {
     r2.push(`P0' not satisfied: ${p0.reason}`);
   } else {
-    const keys = byEv(events, 'action').filter((a) => a.kind === 'keydown' && a.ms > tRefresh && (tClear === null || a.ms < tClear));
-    if (keys.length === 0) r2.push('no edit keys were dispatched inside the window, so nothing was refused');
-    const marks = byEv(events, 'timeline_mark').filter((m) => m.ms > tRefresh && (tClear === null || m.ms < tClear));
-    if (marks.length < 2) {
-      r2.push(`need at least 2 in-window timeline marks to compare effects, found ${marks.length}`);
+    const keys = byEv(events, 'action').filter((a) => a.kind === 'keydown' && a.target === '.' && a.ms > tRefresh && (tClear === null || a.ms < tClear));
+    if (keys.length === 0) {
+      r2.push('no "." edit key was dispatched inside the window, so no effect could be checked');
     } else {
-      const counts = new Set(marks.map((m) => m.clips));
-      const lefts = new Set(marks.map((m) => m.playhead_left));
-      if (counts.size !== 1) r2.push(`clip count changed across the in-window presses: ${[...counts].join(', ')}`);
-      if (lefts.size !== 1) r2.push(`playhead position changed across the in-window presses: ${[...lefts].join(', ')}`);
+      const dotKey = keys[0];
+      if (dotKey.ok !== true) {
+        r2.push(`"." keydown evaluation did not succeed, detail: ${dotKey.detail}`);
+      }
+      const markBefore = byEv(events, 'timeline_mark').filter((m) => m.ms < dotKey.ms && m.ms >= tRefresh);
+      const markAfter = byEv(events, 'timeline_mark').filter((m) => m.ms > dotKey.ms + 50 && (tClear === null || m.ms < tClear));
+      if (markBefore.length === 0 || markAfter.length === 0) {
+        r2.push('the "." press was not properly bracketed by timeline marks (before and at least 50ms after)');
+      } else {
+        if (markBefore[markBefore.length - 1].clips !== markAfter[0].clips) r2.push('clip count changed after "." press');
+        if (markBefore[markBefore.length - 1].playhead_left !== markAfter[0].playhead_left) r2.push('playhead position changed after "." press');
+      }
     }
   }
 
@@ -357,16 +389,20 @@ export function decide(log, exp) {
   if (!fin) r3.push('no final observation recorded after the window');
   if (!b0) r3.push('no b0 baseline recorded before the window');
   if (!plan) r3.push('no plan_applied observation: the applied timeline was never recorded, so the aftermath cannot be compared to it');
+  else if (plan.clips !== 1) r3.push(`plan_applied.clips was ${plan.clips}, expected exactly 1 (the single-clip fixture)`);
   if (b0 && b0.clips !== 0) {
     blocking.push(`the timeline was not empty before the generation (${b0.clips} clip(s)): start_one_tap rejects a non-empty timeline, so the scenario never actually ran`);
   }
   if (fin && b0) {
     if (/Working/.test(String(fin.status_text ?? ''))) r3.push(`status line still shows Working after cancel: ${JSON.stringify(fin.status_text)}`);
     if (fin.same_project !== true) r3.push('the open project is not the one the window started with');
-    const delta = Number(fin.rev) - Number(b0.rev);
-    if (!Number.isFinite(delta)) r3.push(`revision unreadable (b0=${JSON.stringify(b0.rev)}, after=${JSON.stringify(fin.rev)})`);
-    else if (delta !== exp.revDeltaExpected) {
-      r3.push(`revision advanced by ${delta}, expected exactly ${exp.revDeltaExpected} (the generation's single autosave)`);
+    if (!Number.isInteger(b0.rev) || !Number.isInteger(fin.rev)) {
+      r3.push(`revision unreadable (b0=${JSON.stringify(b0.rev)}, after=${JSON.stringify(fin.rev)})`);
+    } else {
+      const delta = fin.rev - b0.rev;
+      if (delta !== exp.revDeltaExpected) {
+        r3.push(`revision advanced by ${delta}, expected exactly ${exp.revDeltaExpected} (the generation's single autosave)`);
+      }
     }
     if (fin.project_writes !== exp.projectWritesExpected) {
       r3.push(`project.json changed ${fin.project_writes} time(s), expected exactly ${exp.projectWritesExpected}: a second change means something was edited during the window`);
@@ -391,8 +427,13 @@ export function decide(log, exp) {
   // "buttons are disabled while a dialog is open", which is also true at base.
   const differential = exp.differentialObserved === true;
   const notes = [];
-  if (!blocked && !differential && rows.some((r) => r.id === 'R-B66-1' && r.status === STATUS.PASS)) {
-    notes.push('R-B66-1 passed on this arm alone; the claim is about PR #66 only once the base arm shows the controls re-enabling mid-window');
+  if (!blocked && !differential) {
+    for (const r of rows) {
+      if ((r.id === 'R-B66-1' || r.id === 'R-B66-2') && r.status === STATUS.PASS) {
+        r.status = STATUS.UNPROVEN;
+        r.reasons.push('downgraded to UNPROVEN because no qualifying differential from the other arm was provided');
+      }
+    }
   }
   if (!p0.holds && !blocked) {
     notes.push(`P0' verdict: ${p0.reason}. Recorded as UNPROVEN, which is a finding about native event delivery, not a harness failure.`);

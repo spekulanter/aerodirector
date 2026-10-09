@@ -11,6 +11,7 @@ param(
     # interactive prompt that hangs a scarce native lease.
     [string]$ExePath = '', [string]$FixtureProject = '', [string]$RunBase = '',
     [string]$ExpectHead = '', [string]$ExpectBase = 'f9599f189435bb74d08877938a62a81edecca8cb',
+    [string]$ProductTree = '', [string]$ProductHead = '',
     [ValidateSet('head', 'base')][string]$Arm = 'head', [int]$CdpPort = 0,
     [int]$DeadlineSec = 900, [int]$WindowSec = 60, [int]$CdpRecvTimeoutSec = 20,
     # There is no 3 s preset: One Tap ships 30/60/90 plus a Custom radio, so a
@@ -99,9 +100,11 @@ function Note-AppExit([string]$stage) {
     Ev @{ ev = 'app'; state = 'exited'; stage = $stage; expected = $false }
     Say ('app exited during: ' + $stage)
 }
+$script:knownErrors = 0
 function Test-PortFree([int]$port) {
+    $e0 = @($Error).Count
     $c = New-Object System.Net.Sockets.TcpClient
-    try { $c.Connect('127.0.0.1', $port); return $false } catch { return $true } finally { $c.Close() }
+    try { $c.Connect('127.0.0.1', $port); return $false } catch { return $true } finally { $c.Close(); $script:knownErrors += (@($Error).Count - $e0) }
 }
 function Get-FileSha([string]$path) {
     # A file caught mid-write can refuse the read; that returns '' and the caller
@@ -111,8 +114,8 @@ function Get-FileSha([string]$path) {
     } catch {}
     return ''
 }
-function Get-Head { return ((& git -C $repo rev-parse HEAD 2>$null) | Out-String).Trim() }
-function Get-Dirty { $o = (& git -C $repo status --porcelain 2>$null); if ($null -eq $o) { return 0 }; return @($o).Count }
+function Get-Head([string]$r) { return ((& git -C $r rev-parse HEAD 2>$null) | Out-String).Trim() }
+function Get-Dirty([string]$r) { $o = (& git -C $r status --porcelain 2>$null); if ($null -eq $o) { return 0 }; return @($o).Count }
 # Collects the media the fixture references, schema-agnostically, so a fixture
 # whose clips are missing is refused before launch instead of failing mid-run.
 function Get-MissingMedia([string]$path) {
@@ -201,6 +204,18 @@ function Dlg-SetEdit($edit, [string]$path) {
     return $false
 }
 # --- WebView2 CDP: read-only observation plus real DOM events ---------------
+function CancellationTokenWithTimeout([int]$ms) {
+    $cts = New-Object System.Threading.CancellationTokenSource
+    $globalMs = ($script:sw.ElapsedMilliseconds - $t0All)
+    $rem = ($DeadlineSec * 1000) - $globalMs
+    if ($rem -lt 10) { $rem = 10 }
+    $minMs = if ($ms -lt $rem) { $ms } else { $rem }
+    $cts.CancelAfter($minMs)
+    return $cts
+}
+
+$script:pendingRecv = $null
+
 function Cdp-Recv($wantId) {
     $dl = (Get-Date).AddSeconds($CdpRecvTimeoutSec)
     while ((Get-Date) -lt $dl) {
@@ -208,11 +223,26 @@ function Cdp-Recv($wantId) {
         $buf = New-Object byte[] 262144
         $sb = New-Object Text.StringBuilder
         do {
-            $seg = New-Object ArraySegment[byte](, $buf)
-            $t = $script:ws.ReceiveAsync($seg, $script:tok)
-            # Bounded per-frame wait: an unanswered receive must time out rather
-            # than hold the harness inside a socket nobody is reading.
-            if (-not $t.Wait(1000)) { continue }
+            if (-not $script:pendingRecv) {
+                $seg = New-Object ArraySegment[byte](, $buf)
+                $cts = CancellationTokenWithTimeout 1000
+                $script:pendingRecv = $script:ws.ReceiveAsync($seg, $cts.Token)
+            }
+            try {
+                $script:pendingRecv.Wait(1000) | Out-Null
+            } catch {}
+            if (-not $script:pendingRecv.IsCompleted) {
+                # abort socket and return
+                $script:ws.Abort()
+                $script:pendingRecv = $null
+                throw ('cdp receive timed out waiting for id ' + $wantId)
+            }
+            $t = $script:pendingRecv
+            $script:pendingRecv = $null
+            if ($t.IsFaulted -or $t.IsCanceled) {
+                $script:ws.Abort()
+                throw 'cdp receive task failed or canceled'
+            }
             $null = $sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $t.Result.Count))
         } while (-not $t.Result.EndOfMessage)
         $r = $sb.ToString() | ConvertFrom-Json
@@ -225,7 +255,13 @@ function Eval($js) {
     $o = @{ id = $script:cdpMid; method = 'Runtime.evaluate'; params = @{ expression = $js; returnByValue = $true } }
     $b = [Text.Encoding]::UTF8.GetBytes(($o | ConvertTo-Json -Compress -Depth 6))
     $s = New-Object ArraySegment[byte](, $b)
-    $script:ws.SendAsync($s, [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $script:tok).Wait() | Out-Null
+    $cts = CancellationTokenWithTimeout 5000
+    try {
+        $script:ws.SendAsync($s, [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $cts.Token).Wait() | Out-Null
+    } catch {
+        $script:ws.Abort()
+        throw 'cdp send timed out or failed'
+    }
     $r = Cdp-Recv $script:cdpMid
     if ($r.result.exceptionDetails) { throw ('js error: ' + $r.result.exceptionDetails.text) }
     return $r.result.result.value
@@ -277,8 +313,10 @@ function Dom-Click([string]$scope, [string]$label, [string]$phase) {
     return $r
 }
 function Dom-Key([string]$key) {
-    $null = Dom ("window.dispatchEvent(new KeyboardEvent('keydown',{key:'" + $key + "',bubbles:true}))")
-    Ev @{ ev = 'action'; phase = 'window'; kind = 'keydown'; target = $key; ok = $true }
+    $res = Dom ("window.dispatchEvent(new KeyboardEvent('keydown',{key:'" + $key + "',bubbles:true}))")
+    $ok = if ($res -eq 'true' -or $res -eq 'false') { $true } else { $false }
+    Ev @{ ev = 'action'; phase = 'window'; kind = 'keydown'; target = $key; ok = $ok; detail = [string]$res }
+    return $res
 }
 # Selects Style=Highlight and a Custom target. The radios carry no class, id or
 # aria-label, so they are addressed in document order: 0,1 = Style, 2,3,4 =
@@ -311,10 +349,12 @@ function Preflight {
     if ($hasFix) { $miss = @(Get-MissingMedia $FixtureProject); $fc = Test-FixtureCache $FixtureProject }
     $ok = (Gate 'fixture_media' ($miss.Count -eq 0) ('missing=' + $miss.Count)) -and $ok
     $ok = (Gate 'fixture_cache' ($fc -like 'ok*') $fc) -and $ok
-    $head = Get-Head
-    $ok = (Gate 'repo_head' ($head -eq $ExpectHead) ('head=' + $head + ' expected=' + $ExpectHead)) -and $ok
-    $dirty = Get-Dirty
-    $ok = (Gate 'clean_tree' ($dirty -eq 0) ('dirty=' + $dirty)) -and $ok
+    if ($ProductTree) {
+        $head = Get-Head $ProductTree
+        $ok = (Gate 'repo_head' ($head -eq $ProductHead) ('head=' + $head + ' expected=' + $ProductHead)) -and $ok
+        $dirty = Get-Dirty $ProductTree
+        $ok = (Gate 'clean_tree' ($dirty -eq 0) ('dirty=' + $dirty)) -and $ok
+    }
     return (Gate 'script_sha256' ((Get-FileSha $PSCommandPath).Length -eq 64) (Get-FileSha $PSCommandPath)) -and $ok
 }
 function Launch-App {
@@ -338,16 +378,21 @@ function Launch-App {
     $targets = $null; $t1 = $script:sw.ElapsedMilliseconds
     for ($i = 0; $i -lt 20 -and -not $targets; $i++) {
         Guard-Deadline 'waiting for the CDP target'
-        Start-Sleep -Milliseconds 500
+        $e0 = @($Error).Count
         try {
             $targets = @((Invoke-WebRequest ('http://127.0.0.1:' + $CdpPort + '/json') -UseBasicParsing -TimeoutSec 5).Content | ConvertFrom-Json)
             $targets = @($targets | Where-Object { $_.type -eq 'page' })
-        } catch { $targets = $null }
+        } catch { $targets = $null } finally { $script:knownErrors += (@($Error).Count - $e0) }
     }
     Timing 'cdp_connect' ([int]($script:sw.ElapsedMilliseconds - $t1)) 30000
     if (-not $targets) { Fatal 'WebView2 CDP page target not reachable' }
     $script:ws = New-Object System.Net.WebSockets.ClientWebSocket
-    $script:ws.ConnectAsync([Uri]$targets[0].webSocketDebuggerUrl, $script:tok).Wait() | Out-Null
+    $ctsConnect = CancellationTokenWithTimeout 5000
+    try {
+        $script:ws.ConnectAsync([Uri]$targets[0].webSocketDebuggerUrl, $ctsConnect.Token).Wait() | Out-Null
+    } catch {
+        Fatal 'CDP connect timed out or failed'
+    }
     if ($script:ws.State -ne [System.Net.WebSockets.WebSocketState]::Open) { Fatal 'CDP websocket did not open' }
     [void](Eval 'true')
 }
@@ -423,9 +468,11 @@ function Cleanup {
         # shorter port can never claim another worker's webview.
         $marker = ('remote-debugging-port=' + $CdpPort + '(?!\d)')
         $flt = "Name='aerodirector.exe' OR Name='msedgewebview2.exe'"
+        $e0 = @($Error).Count
         $mine = @(Get-CimInstance Win32_Process -Filter $flt -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match $marker })
         foreach ($m in $mine) { Stop-Process -Id $m.ProcessId -Force -ErrorAction SilentlyContinue }
         $all = @(Get-CimInstance Win32_Process -Filter $flt -ErrorAction SilentlyContinue)
+        $script:knownErrors += (@($Error).Count - $e0)
         Ev @{ ev = 'cleanup'; killed_matching_port = $mine.Count; killed_other = 0; touched_foreign = $false; unrelated_left_running = ($all.Count - $mine.Count) }
         Say ('cleanup: stopped ' + $mine.Count + ' owned, left ' + ($all.Count - $mine.Count) + ' unrelated alone')
         if ($CleanRunDir -and (Test-Path -LiteralPath $script:runRoot)) {
@@ -468,11 +515,33 @@ function Run-Window {
         EvError 'window' ('TopBar Open was not enabled during the generation: ' + $p.items.'Open') 'R-B66-1'; return
     }
     $t1 = $script:sw.ElapsedMilliseconds
-    $clicked = Dom-Click $TopBar 'Open' 'window'
+    $clicked = $null
+    $t1 = $script:sw.ElapsedMilliseconds
+    $jsClickOpen = ("(()=>{const b=[...document.querySelectorAll('" + $TopBar + " " + $Btn + "')].find(x=>((x.getAttribute('aria-label')||x.textContent||'').trim()==='Open'));" +
+        "if(!b)return JSON.stringify({res:'missing'});if(b.disabled===true)return JSON.stringify({res:'disabled'});b.click();" + 
+        "const h=document.querySelector('.Screen .Home h2'); const scr=[...document.querySelectorAll('.Screen button')];" +
+        "return JSON.stringify({res:'clicked'," + 
+        "onetap:!!(h&&h.textContent.trim()==='One Tap')," +
+        "inflight:scr.some(b=>b.textContent.trim()==='Cancel One Tap')," +
+        "studio:!!(document.querySelector('.ModeChip--native')&&document.querySelector('.Studio .Timeline'))" +
+        "});})()")
+    $rOpen = Dom $jsClickOpen | ConvertFrom-Json
+    $clicked = if ($rOpen) { $rOpen.res } else { 'error' }
+    Ev @{ ev = 'action'; phase = 'window'; kind = 'dom_click'; target = 'Open'; ok = ($clicked -eq 'clicked'); detail = $clicked }
+    if ($clicked -eq 'clicked') {
+        Ev @{ ev = 'probe'; phase = 'window'; onetap = $rOpen.onetap; inflight = $rOpen.inflight; studio = $rOpen.studio; dialog_present = $false; open_ms = $t1; ms = $script:sw.ElapsedMilliseconds }
+    }
+    
     $dlg = Dlg-WaitOpen 25
     Timing 'dialog_open' ([int]($script:sw.ElapsedMilliseconds - $t1)) 30000
     Ev @{ ev = 'dialog'; phase = 'window'; state = $(if ($dlg) { 'open' } else { 'absent' }) }
     if ($clicked -ne 'clicked' -or -not $dlg) { EvError 'window' 'the measured Open dialog never came up, so no overlap exists' 'R-B66-1'; return }
+    
+    # Witness probe with dialog present
+    $witnessP = Read-Probe
+    if ($witnessP) {
+        Ev @{ ev = 'probe'; phase = 'window'; onetap = $witnessP.onetap; inflight = $witnessP.inflight; studio = $witnessP.studio; dialog_present = $true; ms = $script:sw.ElapsedMilliseconds }
+    }
     Say 'measured window open: dialog up while the generation still runs'
     $navSeen = $false; $reads = 0; $keysSent = 0; $firstRead = -1
     $t2 = $script:sw.ElapsedMilliseconds
@@ -486,7 +555,8 @@ function Run-Window {
         if ($null -eq $p) { Start-Sleep -Milliseconds 450; continue }
         if (-not $navSeen -and $p.studio) {
             $navSeen = $true
-            Ev @{ ev = 'nav'; from = 'OneTap'; to = 'Studio'; dialog_present = $present }
+            $from = if ($p.onetap) { 'OneTap' } else { 'Studio' }
+            Ev @{ ev = 'nav'; from = $from; to = 'Studio'; dialog_present = $present }
             Ev @{ ev = 'plan_applied'; clips = $p.clips }
             Say ('  One Tap to Studio jump observed; dialog still present: ' + $present)
         }
@@ -502,7 +572,11 @@ function Run-Window {
             # `,` at playhead 0 clamps to 0. `.` is the one key with an
             # observable effect: it moves the playhead to clipEnd, which renders
             # `.TimelinePlayhead` with an inline left. That is the differential.
-            foreach ($k in @('s', '.')) { if ($keysSent -lt 2) { Dom-Key $k; $keysSent++ } }
+            if ($keysSent -eq 0) {
+                Dom-Key '.' | Out-Null
+                $keysSent = 2
+                Start-Sleep -Milliseconds 60
+            }
             $sha = Get-FileSha $FixtureProject
             if ($sha -and ($seen -notcontains $sha)) { $seen += $sha }
             if ($reads -ge 3 -and ($script:sw.ElapsedMilliseconds - $firstRead) -ge 2000 -and $keysSent -ge 2) { break }
@@ -524,6 +598,21 @@ function Run-Window {
     Ev @{ ev = 'action'; phase = 'window'; kind = 'dialog_cancel'; target = 'Cancel'; ok = ($pressed -and $gone) }
     Ev @{ ev = 'dialog'; phase = 'window'; state = $(if ($gone) { 'gone' } else { 'still_open' }) }
     if (-not ($pressed -and $gone)) { EvError 'window' 'the measured dialog could not be cancelled' 'R-B66-3' }
+    
+    if (-not $navSeen) {
+        $navDl = (Get-Date).AddSeconds(5)
+        while ((Get-Date) -lt $navDl) {
+            $pNav = Read-Probe
+            if ($pNav -and $pNav.studio) {
+                $navSeen = $true
+                $from = if ($pNav.onetap) { 'OneTap' } else { 'Studio' }
+                Ev @{ ev = 'nav'; from = $from; to = 'Studio'; dialog_present = $false }
+                Ev @{ ev = 'plan_applied'; clips = $pNav.clips }
+                break
+            }
+            Start-Sleep -Milliseconds 200
+        }
+    }
     Start-Sleep -Milliseconds 800
     $p = Read-Probe
     if ($null -ne $p) { Ev @{ ev = 'controls'; scope = $TopBar; dialog_present = [bool](Dlg-Window); items = (Items-Of $p) } }
@@ -555,8 +644,10 @@ New-Item -ItemType Directory -Force -Path $script:runRoot | Out-Null
 $script:logPath = Join-Path $script:runRoot 'run.log'
 $script:eventsPath = Join-Path $script:runRoot 'events.jsonl'
 Ev @{
-    ev = 'run_start'; arm = $Arm; head = (Get-Head); base = $ExpectBase; script_sha256 = (Get-FileSha $PSCommandPath)
-    dirty = (Get-Dirty); exe_kind = 'supplied'; cdp_port = $CdpPort; run_root = $script:runRoot; deadline_sec = $DeadlineSec
+    ev = 'run_start'; arm = $Arm; head = if ($ProductTree) { Get-Head $ProductTree } else { 'unknown' };
+    base = $ExpectBase; script_sha256 = (Get-FileSha $PSCommandPath)
+    dirty = if ($ProductTree) { Get-Dirty $ProductTree } else { 0 };
+    exe_kind = 'supplied'; exe_sha256 = (Get-FileSha $ExePath); cdp_port = $CdpPort; run_root = $script:runRoot; deadline_sec = $DeadlineSec
 }
 Say ('b66 busy-overlap harness start arm=' + $Arm + ' port=' + $CdpPort)
 $t0All = $script:sw.ElapsedMilliseconds
@@ -593,9 +684,10 @@ try {
 } finally {
     Cleanup
     # A green assertion count can hide non-terminating PowerShell errors, so the
-    # record count is shipped to the parser rather than trusted locally.
-    Ev @{ ev = 'run_end'; failures = $script:failures; elapsed_ms = ($script:sw.ElapsedMilliseconds - $t0All); ps_error_records = @($Error).Count }
-    Say ('failures=' + $script:failures + ' ps_error_records=' + @($Error).Count + ' events=' + $script:seq)
+    $unexpectedErrs = @($Error).Count - $script:knownErrors
+    if ($unexpectedErrs -lt 0) { $unexpectedErrs = 0 }
+    Ev @{ ev = 'run_end'; failures = $script:failures; elapsed_ms = ($script:sw.ElapsedMilliseconds - $t0All); ps_error_records = $unexpectedErrs }
+    Say ('failures=' + $script:failures + ' ps_error_records=' + $unexpectedErrs + ' events=' + $script:seq)
     Say ('events: ' + $script:eventsPath)
     Say 'verdict is decided offline: node scripts/b66/parse-run.mjs --events <run>/events.jsonl ...'
 }
