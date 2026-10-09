@@ -71,6 +71,20 @@ param(
     # Target for the cancellation submit; it only has to be long enough that a
     # real plan would change the tail if the cancel loses the race.
     [int]$CancelTargetSeconds = 120,
+    # Pins, validated before any side effect. A GUI run refuses to start without
+    # them, because acceptance has to be attributable to the reviewed bytes rather
+    # than to whatever the worktree happened to hold when the run started. Both are
+    # full-length lowercase hex: 40 characters for the commit, 64 for the SHA-256
+    # of this script. A short or ambiguous value is rejected, not interpreted.
+    [string]$ExpectedHead = '',
+    [string]$ExpectedScriptSha256 = '',
+    # Bound for a single build step. cargo waits indefinitely on another worker's
+    # build-directory file lock and pnpm can stall on the network, so an unbounded
+    # step can hang the run before it starts.
+    [int]$BuildTimeoutSec = 2400,
+    # Overall wall-clock budget. On expiry the remaining rows are BLOCKed with the
+    # reason instead of cascading through twenty 30-minute generation timeouts.
+    [int]$MaxRunMinutes = 360,
     # Delete this run's own synthetic output after the run (logs and summaries
     # are kept). Read-only bits are cleared first, always.
     [switch]$CleanRunDir,
@@ -180,6 +194,29 @@ $script:rowInvalidated = $false
 # honest refusal is not misread as a harness failure - and a real failure cannot hide
 # behind the label, because the list is exact and emptied right after the step.
 $script:expectedNegatives = @()
+$script:cdpDead = $false
+$script:runDeadline = $null
+$script:deadlineHit = $false
+$script:submitCalls = 0
+$script:runtimeErrorTotal = 0
+$script:runtimeErrorHard = 0
+$script:runtimeErrorMessages = New-Object System.Collections.Generic.List[string]
+$script:keptPaths = @()
+$script:pinHead = ''
+$script:pinScriptSha = ''
+$script:pinWorktreeClean = $null
+# Error records that are this harness probing rather than a defect, and only those:
+# the free-port probe expects a refused TCP connect, CDP target discovery retries
+# until the webview listens, and git may legitimately be absent. Anything else - a
+# missing helper, a conversion failure, a null index, a division by zero - is a
+# defect, because under $ErrorActionPreference 'Continue' an error inside an Assert's
+# argument silently deletes that assertion while the row still reads PASS.
+$script:benignErrorPatterns = @(
+    'No connection could be made because the target machine actively refused it',
+    'Unable to connect to the remote server',
+    "The term 'git' is not recognized",
+    'Exception calling "Connect"'
+)
 # Every row B acceptance of groups 6-10 needs, seeded NOT_RUN so a run that
 # stopped early can never read as a pass for a row it did not execute.
 $script:ledgerRequired = [ordered]@{
@@ -197,6 +234,7 @@ $script:ledgerRequired = [ordered]@{
     'g9-applied-unsaved'          = $true
     'g9-retry-refresh'            = $true
     'g10a-undo-redo-generation'   = $true
+    'g10a-inflight-lock'          = $true
     'g10b-undo-redo-protection'   = $true
     'g10c-undo-redo-pin'          = $true
 }
@@ -204,8 +242,35 @@ foreach ($r in $script:ledgerRequired.Keys) {
     $script:ledgerRows[$r] = [ordered]@{ state = 'NOT_RUN'; note = 'the run never reached this row' }
 }
 
+function Redact-Text([string]$s) {
+    # Nothing that reaches run.log or run-summary.json keeps an owner path. Product
+    # strings can carry one (an io error names the file it failed on, and an import
+    # job line may name the media), so known sources become their source-N label and
+    # any other absolute path outside this run's own trees becomes <abs-path>. Our
+    # own evidence and worktree paths stay readable: they are what makes a run
+    # reproducible, and the run root is documented as private anyway.
+    if (-not $s) { return $s }
+    $out = [string]$s
+    $n = 0
+    foreach ($g in $script:sourceGuard) {
+        $n++
+        $out = $out.Replace([string]$g.path, ('<source-' + $n + '>'))
+        $leaf = Split-Path -Leaf ([string]$g.path)
+        if ($leaf) { $out = $out.Replace($leaf, ('<source-' + $n + '-name>')) }
+    }
+    if (@($script:keptPaths).Count -eq 0) { return $out }
+    $evaluator = [System.Text.RegularExpressions.MatchEvaluator]{
+        param($m)
+        $v = $m.Value
+        foreach ($k in @($script:keptPaths)) {
+            if ($k -and $v.StartsWith($k, [System.StringComparison]::OrdinalIgnoreCase)) { return $v }
+        }
+        return '<abs-path>'
+    }
+    return [regex]::Replace($out, '[A-Za-z]:\\[^\s"'';,\)\]]*', $evaluator)
+}
 function Say($m) {
-    $line = [string]$m
+    $line = Redact-Text ([string]$m)
     Write-Host $line
     if ($script:logPath) { Add-Content -LiteralPath $script:logPath -Value $line -Encoding UTF8 }
 }
@@ -222,6 +287,140 @@ function Assert($cond, $name) {
     if ($script:rowInvalidated) { Say ("SKIPPED ASSERT (row already blocked on a rejected view): " + $name); return $false }
     if ($cond) { Say ("PASS: " + $name) } else { Fail $name }
     return [bool]$cond
+}
+function Test-Full-Hex([string]$value, [int]$len) {
+    # Pins are matched as full-length lowercase hex. A short SHA is ambiguous in a
+    # repository this size and is refused rather than resolved.
+    # -cmatch, not -match: PowerShell's -match is case-insensitive, which would
+    # accept an uppercase pin that no git or Get-FileHash output ever produces.
+    return [bool]($value -cmatch ('^[0-9a-f]{' + $len + '}$'))
+}
+function Test-Port-Value([int]$port) { return ($port -ge 1024 -and $port -le 65535) }
+function Test-Seconds-Arg([int]$v) { return ($v -ge 1 -and $v -le 86400) }
+function Test-Timeout-Arg([int]$v) { return ($v -ge 60 -and $v -le 86400) }
+function Test-Path-Arg([string]$v) {
+    # Drive-qualified and free of the characters that would break the cmd.exe
+    # redirection this harness uses for build logs.
+    return [bool]($v -match '^[A-Za-z]:\\' -and $v -notmatch '["<>|]')
+}
+function Validate-RunInputs {
+    # Every argument is checked before anything is created, built, launched or
+    # imported: an out-of-range port, a non-positive target or a relative run root
+    # used to surface only after a build and an app start.
+    $bad = @()
+    if (-not (Test-Port-Value $CdpPort)) { $bad += ('-CdpPort must be 1024..65535 (got ' + $CdpPort + ')') }
+    $nums = @(
+        @('InitialTargetSeconds', $InitialTargetSeconds), @('ShortageTargetSeconds', $ShortageTargetSeconds),
+        @('GrowTargetSeconds', $GrowTargetSeconds), @('BatchLimitTargetSeconds', $BatchLimitTargetSeconds),
+        @('PrefixTargetSeconds', $PrefixTargetSeconds), @('PartialTargetSeconds', $PartialTargetSeconds),
+        @('CancelTargetSeconds', $CancelTargetSeconds)
+    )
+    foreach ($n in $nums) { if (-not (Test-Seconds-Arg ([int]$n[1]))) { $bad += ('-' + $n[0] + ' must be 1..86400 seconds (got ' + $n[1] + ')') } }
+    $touts = @(
+        @('GenerationTimeoutSec', $GenerationTimeoutSec), @('ImportTimeoutSec', $ImportTimeoutSec),
+        @('BuildTimeoutSec', $BuildTimeoutSec)
+    )
+    foreach ($t in $touts) { if (-not (Test-Timeout-Arg ([int]$t[1]))) { $bad += ('-' + $t[0] + ' must be 60..86400 seconds (got ' + $t[1] + ')') } }
+    if ($MaxCancelAttempts -lt 1 -or $MaxCancelAttempts -gt 20) { $bad += ('-MaxCancelAttempts must be 1..20 (got ' + $MaxCancelAttempts + ')') }
+    if ($MaxRunMinutes -lt 5 -or $MaxRunMinutes -gt 2880) { $bad += ('-MaxRunMinutes must be 5..2880 (got ' + $MaxRunMinutes + ')') }
+    if (-not (Test-Path-Arg $RunBase)) { $bad += ('-RunBase must be an absolute Windows path without redirection characters') }
+    if ($RunRoot -and -not (Test-Path-Arg $RunRoot)) { $bad += ('-RunRoot must be an absolute Windows path without redirection characters') }
+    if ($TargetDir -and -not (Test-Path-Arg $TargetDir)) { $bad += ('-TargetDir must be an absolute Windows path without redirection characters') }
+    if ($SequenceRate -and $SequenceRate -notmatch '^\d+/\d+$') { $bad += ('-SequenceRate must be num/den (got ' + $SequenceRate + ')') }
+    if (-not $SelfCheck) {
+        if ($SourcePath.Count -lt 2) { $bad += 'at least two -SourcePath files are required (regeneration needs a real plan)' }
+        $idx = 0
+        foreach ($sp in $SourcePath) {
+            $idx++
+            if (-not (Test-Path -LiteralPath $sp -PathType Leaf)) { $bad += ('source-' + $idx + ' is missing or is not a file') }
+        }
+        if ($ExePath -and (-not (Test-Path -LiteralPath $ExePath -PathType Leaf))) { $bad += '-ExePath does not point at a file' }
+        if ($ExePath -and ((Split-Path -Leaf $ExePath) -notmatch '^aerodirector(\.exe)?$')) { $bad += '-ExePath is not aerodirector.exe' }
+    }
+    foreach ($b in $bad) { Write-Host ('INPUT REFUSED: ' + $b) }
+    return ($bad.Count -eq 0)
+}
+function Validate-Pins {
+    # Acceptance has to be attributable to reviewed bytes, so the head, this
+    # script's own hash and a clean tracked tree are all verified BEFORE any build,
+    # launch or import - and again in the acceptance computation at the end.
+    $bad = @()
+    if (-not (Test-Full-Hex $ExpectedHead 40)) { $bad += '-ExpectedHead is mandatory for a GUI run and must be exactly 40 lowercase hex characters' }
+    if (-not (Test-Full-Hex $ExpectedScriptSha256 64)) { $bad += '-ExpectedScriptSha256 is mandatory for a GUI run and must be exactly 64 lowercase hex characters' }
+    if ($bad.Count -eq 0) {
+        $head = Get-RepoHead
+        if ($head -ne $ExpectedHead) { $bad += ('the worktree head ' + $head + ' is not the pinned ' + $ExpectedHead) }
+        $sha = ''
+        try { $sha = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant() } catch { $sha = '' }
+        if ($sha -ne $ExpectedScriptSha256.ToLowerInvariant()) { $bad += ('this script hashes to ' + $sha + ', not the pinned ' + $ExpectedScriptSha256.ToLowerInvariant()) }
+        $dirty = ''
+        try { $dirty = ((& git -C $repo status --porcelain --untracked-files=no 2>$null) | Out-String).Trim() } catch { $dirty = 'git-unavailable' }
+        if ($dirty -ne '') { $bad += ('the tracked tree is not clean, so the bytes under review are not the bytes that would run: ' + $dirty) }
+        $script:pinHead = $head
+        $script:pinScriptSha = $sha
+        $script:pinWorktreeClean = ($dirty -eq '')
+    }
+    foreach ($b in $bad) { Write-Host ('PIN REFUSED: ' + $b) }
+    return ($bad.Count -eq 0)
+}
+function Test-Benign-Error([string]$msg) {
+    foreach ($pat in $script:benignErrorPatterns) {
+        if ($msg -like ('*' + $pat + '*')) { return $true }
+    }
+    return $false
+}
+function Note-Row-Errors([string]$row) {
+    # Every error record raised while a row was open is judged here, so the row that
+    # lost an assertion is the row that fails - not only the exit code at the end.
+    # Benign records are counted and named; all others fail the row.
+    $errs = @($Error)
+    if ($errs.Count -eq 0) { return 0 }
+    $hard = 0
+    $msgs = @()
+    foreach ($e in $errs) {
+        $m = Redact-Text ([string]$e)
+        $msgs += $m
+        if (Test-Benign-Error $m) { continue }
+        $hard++
+        $script:runtimeErrorHard++
+        Fail ($row + ': unexpected runtime error record: ' + $m)
+    }
+    $script:runtimeErrorTotal += $errs.Count
+    foreach ($m in $msgs) { $script:runtimeErrorMessages.Add($m) }
+    if ($row) { $script:obs['error_records_' + $row] = $errs.Count }
+    $Error.Clear()
+    return $hard
+}
+function Start-Run-Budget([int]$minutes) {
+    if ($minutes -gt 0) { $script:runDeadline = (Get-Date).AddMinutes($minutes) }
+}
+function Test-Run-Budget([string]$where) {
+    # One overall deadline for the whole run. Without it a lost channel or a hung job
+    # cascades through twenty generation timeouts (about sixteen hours as written),
+    # so on expiry the open row is BLOCKed, every untouched row is BLOCKed by
+    # Block-Remaining, and no further assertion is counted.
+    if (-not $script:runDeadline) { return $true }
+    if ((Get-Date) -lt $script:runDeadline) { return $true }
+    if (-not $script:deadlineHit) {
+        $script:deadlineHit = $true
+        $script:rowInvalidated = $true
+        $reason = ('the overall run deadline of ' + $MaxRunMinutes + ' minutes expired at ' + $where)
+        if ($script:groupRow) { Blocked $script:groupRow $reason }
+        Block-Remaining $reason
+        Say ('RUN DEADLINE EXPIRED at ' + $where + ': remaining rows are BLOCK, not FAIL')
+    }
+    return $false
+}
+function Submit-Staged-Generation($staged, [string]$style, [int]$seconds, [string]$row) {
+    # The only way a row submits. With no staged baseline there is nothing to compare
+    # against, so the submit is refused instead of mutating the project on an
+    # unrecorded state. Staging can fail AFTER the close/reopen cycle, which leaves a
+    # live form on screen - exactly the case that must not submit.
+    if ($null -eq $staged) {
+        Blocked $row 'no staged baseline, so nothing was submitted and no mutation was made'
+        return $false
+    }
+    return (Submit-Generation $style $seconds)
 }
 function Copy-Ledger {
     # Windows PowerShell 5.1's OrderedDictionary has no Clone() method, and a
@@ -256,6 +455,8 @@ function Snapshot-RunState {
         groupNotes     = @($script:groupNotes)
         rowInvalidated = $script:rowInvalidated
         obsKeys        = @($script:obs.Keys)
+        errTotal       = $script:runtimeErrorTotal
+        errHard        = $script:runtimeErrorHard
     }
 }
 function Restore-RunState($snap) {
@@ -267,6 +468,8 @@ function Restore-RunState($snap) {
     $script:groupBlocked = $snap['groupBlocked']
     $script:groupSkipped = $snap['groupSkipped']
     $script:rowInvalidated = $snap['rowInvalidated']
+    $script:runtimeErrorTotal = $snap['errTotal']
+    $script:runtimeErrorHard = $snap['errHard']
     $script:groupNotes = New-Object System.Collections.Generic.List[string]
     foreach ($n in $snap['groupNotes']) { $script:groupNotes.Add([string]$n) }
     foreach ($k in @($script:obs.Keys)) {
@@ -284,15 +487,19 @@ function Note-Runtime-Errors([string]$phase) {
     $script:obs['runtime_error_records_' + $phase] = $errs.Count
     if ($errs.Count -eq 0) { return 0 }
     $msgs = @()
-    foreach ($e in $errs) { $msgs += ([string]$e) }
-    $script:obs['runtime_errors_' + $phase] = ($msgs -join ' || ')
     $hard = 0
-    foreach ($m in $msgs) {
-        if ($m -match 'does not contain a method|MethodNotFound|PropertyNotFound|Cannot index into a null|null-valued expression|does not exist') {
-            $hard++
-            Fail ('unexpected runtime error in ' + $phase + ': ' + $m)
-        }
+    foreach ($e in $errs) {
+        $m = Redact-Text ([string]$e)
+        $msgs += $m
+        $script:runtimeErrorTotal++
+        $script:runtimeErrorMessages.Add($m)
+        if (Test-Benign-Error $m) { continue }
+        $hard++
+        $script:runtimeErrorHard++
+        Fail ('unexpected runtime error in ' + $phase + ': ' + $m)
     }
+    $script:obs['runtime_errors_' + $phase] = ($msgs -join ' || ')
+    $Error.Clear()
     return $hard
 }
 function Row-State([string]$row, [string]$state, [string]$why) {
@@ -346,6 +553,7 @@ function Fatal($msg) {
 }
 function Begin-Group([string]$row) {
     $script:rowInvalidated = $false
+    $Error.Clear()
     $script:groupRow = $row
     $script:groupFailBase = $script:failures
     $script:groupBlocked = $false
@@ -354,6 +562,9 @@ function Begin-Group([string]$row) {
     Say ("=== " + $row + " ===")
 }
 function End-Group() {
+    # Judge this row's own error records first, so a silently deleted assertion
+    # costs the row that lost it and not only the exit code.
+    [void](Note-Row-Errors $script:groupRow)
     # Precedence FAIL > BLOCK > SKIP > PASS, and every reason stays in the note.
     $st = 'PASS'
     if ($script:groupSkipped) { $st = 'SKIP' }
@@ -512,12 +723,53 @@ function Test-PortFree([int]$port) {
     catch { return $true }
     finally { $c.Dispose() }
 }
-function Invoke-Cmd([string]$commandLine, [string]$logFile) {
+function Stop-Process-Tree([int]$rootPid) {
+    # Kills only descendants of a process this run started, so a timed-out build
+    # step cannot take another worker's cargo or the app with it.
+    $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+    $queue = New-Object 'System.Collections.Generic.Queue[int]'
+    $queue.Enqueue($rootPid)
+    $seen = @()
+    while ($queue.Count -gt 0) {
+        $cur = $queue.Dequeue()
+        if ($seen -contains $cur) { continue }
+        $seen += $cur
+        foreach ($c in $all) { if ([int]$c.ParentProcessId -eq $cur) { $queue.Enqueue([int]$c.ProcessId) } }
+    }
+    foreach ($k in $seen) { Stop-Process -Id $k -Force -ErrorAction SilentlyContinue }
+    return $seen.Count
+}
+function Invoke-Cmd([string]$commandLine, [string]$logFile, [int]$timeoutSec = 0) {
     # External tools run through cmd.exe with full redirection so cargo and pnpm
     # stderr never trip PowerShell error handling. Paths must not contain spaces.
+    # Bounded when a timeout is given: the child and its own tree are stopped and
+    # -1 is returned, which callers treat as a failed step rather than waiting for
+    # a lock or a network stall that may never end.
     $full = $commandLine + ' > ' + $logFile + ' 2>&1'
-    cmd.exe /d /c $full | Out-Null
-    return $LASTEXITCODE
+    if ($timeoutSec -le 0) {
+        cmd.exe /d /c $full | Out-Null
+        return $LASTEXITCODE
+    }
+    # [Process]::Start rather than Start-Process -PassThru: in Windows PowerShell
+    # 5.1 the object Start-Process hands back reports an EMPTY ExitCode even after
+    # WaitForExit, so a failed build step would have read as success. A ProcessStartInfo
+    # start keeps full handle access and the real code.
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = 'cmd.exe'
+    $psi.Arguments = '/d /c ' + $full
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    if (-not $p.WaitForExit($timeoutSec * 1000)) {
+        Say ('  step timed out after ' + $timeoutSec + ' s; stopping its own process tree')
+        $n = Stop-Process-Tree $p.Id
+        Say ('  stopped ' + $n + ' process(es) belonging to the timed-out step')
+        try { $p.Dispose() } catch {}
+        return -1
+    }
+    $code = $p.ExitCode
+    try { $p.Dispose() } catch {}
+    return $code
 }
 
 # --- UI Automation: app buttons and native file dialogs --------------------
@@ -538,9 +790,20 @@ function Uia-ByName($root, $name) {
         (Uia-Cond ([System.Windows.Automation.AutomationElement]::ControlTypeProperty) ([System.Windows.Automation.ControlType]::Button)))
     return $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $and)
 }
+function Test-Uia-Retry-Allowed([string]$name) {
+    # Retry policy as a pure decision, so it is testable offline. UIA can throw
+    # AFTER the click was delivered, so retrying a mutating press can double-press
+    # it: a second Undo, Redo, Save or Close changes the revision arithmetic the
+    # rows assert. Only idempotent navigation presses may be retried; everything
+    # that mutates state is invoked exactly once, after a read-only wait for the
+    # control to exist and be enabled.
+    $nav = @('Home', 'Studio', 'One Tap', 'Import Footage', 'Choose Files', 'Done', 'Back')
+    return [bool]($nav -contains $name)
+}
 function Uia-Invoke($root, $name, [int]$timeoutSec = 20) {
     $deadline = (Get-Date).AddSeconds($timeoutSec)
     $last = 'not found'
+    $retry = Test-Uia-Retry-Allowed $name
     while ((Get-Date) -lt $deadline) {
         $e = Uia-ByName (Uia-WebRoot) $name
         if ($e) {
@@ -549,7 +812,15 @@ function Uia-Invoke($root, $name, [int]$timeoutSec = 20) {
                     $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
                     Say ("uia invoke: " + $name)
                     return $true
-                } catch { $last = [string]$_ }
+                } catch {
+                    $last = [string]$_
+                    if (-not $retry) {
+                        # The press may have been delivered before the throw, so it
+                        # is never repeated: the caller's effect check decides.
+                        Say ("uia invoke threw after a possibly delivered press (not retried): " + $name)
+                        break
+                    }
+                }
             } else { $last = 'disabled' }
         }
         Start-Sleep -Milliseconds 400
@@ -730,10 +1001,23 @@ function Pick-File([string]$path, [string]$kind) {
 
 # --- WebView2 CDP helpers --------------------------------------------------
 function Cdp-Send($obj) {
+    if ($script:cdpDead) { throw 'cdp channel failure: the observation channel was already lost' }
     $j = $obj | ConvertTo-Json -Compress -Depth 6
     $b = [Text.Encoding]::UTF8.GetBytes($j)
     $s = New-Object ArraySegment[byte](,$b)
-    $script:ws.SendAsync($s, [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $script:tok).Wait() | Out-Null
+    $cts = New-Object System.Threading.CancellationTokenSource(15000)
+    try {
+        $t = $script:ws.SendAsync($s, [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $cts.Token)
+        if (-not $t.Wait(20000)) {
+            $script:cdpDead = $true
+            throw 'cdp channel failure: send did not complete in 20 s'
+        }
+    } catch {
+        $script:cdpDead = $true
+        throw ('cdp channel failure on send: ' + $_.Exception.GetType().Name)
+    } finally {
+        $cts.Dispose()
+    }
 }
 function Cdp-Recv($wantId) {
     # Bounded per receive, not just per call: a webview that stops answering must
@@ -754,6 +1038,7 @@ function Cdp-Recv($wantId) {
                 $null = $sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $t.Result.Count))
             } while (-not $t.Result.EndOfMessage)
         } catch {
+            $script:cdpDead = $true
             throw ("cdp channel failure waiting for id " + $wantId + ": " + $_.Exception.GetType().Name)
         } finally {
             $cts.Dispose()
@@ -783,6 +1068,7 @@ function Dom($js) {
             # would return null and look like a missing control, so the run stops
             # with the reason recorded instead of reporting phantom failures.
             Say ("js eval failed (observation channel): " + $msg)
+            $script:cdpDead = $true
             $script:obs['cdp_channel_failure'] = $msg
             if ($script:appProc -and -not (App-Alive)) { Note-AppExit 'cdp channel failure' }
             throw
@@ -795,7 +1081,10 @@ function Dom($js) {
 function DomWait($jsBool, [int]$timeoutSec, [int]$intervalMs = 500) {
     $deadline = (Get-Date).AddSeconds($timeoutSec)
     while ((Get-Date) -lt $deadline) {
+        if (-not (Test-Run-Budget 'DomWait')) { return $false }
+        if ($script:cdpDead) { throw 'cdp channel failure: the observation channel was already lost' }
         try { $v = Eval $jsBool } catch {
+            if ($script:cdpDead) { throw }
             $v = $false
             if ($script:appProc -and -not (App-Alive)) { Note-AppExit 'dom wait'; return $false }
         }
@@ -1366,7 +1655,8 @@ function Run-SelfCheck {
     # 9. The trap refuses to arm anywhere outside this run's own directory. The
     #    probe file is a sibling under -RunBase, never %TEMP%: this harness does
     #    not write outside the evidence tree it was given.
-    $outsideDir = Join-Path (Split-Path -Parent $RunRoot) ('outside-probe-' + $PID)
+    $outsideDir = Join-Path $RunBase ('outside-probe-' + $PID)
+    & $sc 'the outside-root probe is not inside this run root' (-not $outsideDir.StartsWith($RunRoot, [System.StringComparison]::OrdinalIgnoreCase))
     New-Item -ItemType Directory -Force -Path $outsideDir | Out-Null
     $outside = Join-Path $outsideDir ('aero-b-selfcheck-' + $PID + '.json')
     Set-Content -LiteralPath $outside -Value 'X' -Encoding ASCII -NoNewline
@@ -1517,6 +1807,95 @@ function Run-SelfCheck {
     & $sc 'every generation row stages through the real reopen cycle' (([regex]::Matches($self, 'Stage-Generation')).Count -ge 10)
     & $sc 'no row waits on busy alone before a cycle' (($self.IndexOf('Wait-Project-Settled') -ge 0) -and ($self.IndexOf('Assert-Idle-Before-Cycle') -ge 0))
 
+    # 18. The failure modes this head fixes, tested behaviourally rather than by
+    #     counting names in the script text (a comment would satisfy a name count).
+    $snap3 = Snapshot-RunState
+    $subsBefore = $script:submitCalls
+    $refused = Submit-Staged-Generation $null 'Highlight' 30 'g7a-noop'
+    & $sc 'an unstaged row refuses to submit anything' (($refused -eq $false) -and ($script:submitCalls -eq $subsBefore))
+    & $sc 'an unstaged row is BLOCKed instead of mutating the project' ($script:ledgerRows['g7a-noop']['state'] -eq 'BLOCK')
+    Restore-RunState $snap3
+
+    $snap4 = Snapshot-RunState
+    $Error.Clear()
+    Begin-Group 'g7a-noop'
+    # Added to $Error directly: Write-Error would also print to stderr, and an
+    # injected record is part of the test, not output a reviewer should see.
+    $Error.Add('self-check injected: Cannot convert value "x" to type "System.Int32"')
+    End-Group
+    & $sc 'an unexpected error record inside a row fails that row' ($script:ledgerRows['g7a-noop']['state'] -eq 'FAIL')
+    & $sc 'the unexpected record is counted, not swallowed' ($script:runtimeErrorHard -ge 1)
+    Restore-RunState $snap4
+    $Error.Clear()
+
+    $snap5 = Snapshot-RunState
+    $totBefore = $script:runtimeErrorTotal
+    $hardBefore = $script:runtimeErrorHard
+    $failBefore = $script:failures
+    Begin-Group 'g7b-shortage-footage'
+    $Error.Add('Unable to connect to the remote server')
+    End-Group
+    & $sc 'a known benign probe record does not fail the row' ($script:ledgerRows['g7b-shortage-footage']['state'] -eq 'PASS')
+    & $sc 'a benign record is still counted and named' (($script:runtimeErrorTotal -eq ($totBefore + 1)) -and ($script:runtimeErrorHard -eq $hardBefore))
+    & $sc 'a benign record adds no harness failure' ($script:failures -eq $failBefore)
+    & $sc 'the benign list is narrow: a missing helper is not benign' (-not (Test-Benign-Error 'The term "Get-Thing" is not recognized as the name of a cmdlet'))
+    Restore-RunState $snap5
+    $Error.Clear()
+
+    $snap6 = Snapshot-RunState
+    $failBefore6 = $script:failures
+    $script:runDeadline = (Get-Date).AddMinutes(-1)
+    Begin-Group 'g6-prefix-freeze'
+    $budget = Test-Run-Budget 'self-check'
+    # Suppression applies while the row is open, which is where the lost assertions
+    # would otherwise be counted against the product.
+    [void](Assert $false 'self-check: this assertion must not be counted after the deadline')
+    & $sc 'the deadline suppresses assertion counting inside the row' ($script:failures -eq $failBefore6)
+    End-Group
+    & $sc 'an expired run deadline reports no budget left' ($budget -eq $false)
+    & $sc 'the open row ends BLOCK on an expired deadline, not FAIL' ($script:ledgerRows['g6-prefix-freeze']['state'] -eq 'BLOCK')
+    & $sc 'the deadline marks every untouched row BLOCK' ((@($script:ledgerRows.Keys | Where-Object { $script:ledgerRows[$_]['state'] -eq 'NOT_RUN' })).Count -eq 0)
+    Restore-RunState $snap6
+    $script:runDeadline = $null
+    $script:deadlineHit = $false
+    $Error.Clear()
+
+    & $sc 'a mutating press is never retried after a possibly delivered invoke' ((-not (Test-Uia-Retry-Allowed 'Undo')) -and (-not (Test-Uia-Retry-Allowed 'Redo')) -and (-not (Test-Uia-Retry-Allowed 'Save')) -and (-not (Test-Uia-Retry-Allowed 'Save As')) -and (-not (Test-Uia-Retry-Allowed 'Close')) -and (-not (Test-Uia-Retry-Allowed 'Create')))
+    & $sc 'idempotent navigation presses may still be retried' ((Test-Uia-Retry-Allowed 'Home') -and (Test-Uia-Retry-Allowed 'Studio') -and (Test-Uia-Retry-Allowed 'One Tap') -and (Test-Uia-Retry-Allowed 'Choose Files'))
+
+    $guardSave = $script:sourceGuard
+    $keptSave = $script:keptPaths
+    $script:sourceGuard = @(@{ path = 'C:\owner\private\holiday flight.MP4'; len = 1; mtime = 1 })
+    $script:keptPaths = @('C:\dev\aerodirector-reviews\b-gui-regeneration-resume-20261009')
+    $red = Redact-Text 'io error on C:\owner\private\holiday flight.MP4 and C:\other\secret.json but C:\dev\aerodirector-reviews\b-gui-regeneration-resume-20261009\gates\x.log stays'
+    & $sc 'a known source path becomes its label' ($red -like '*<source-1>*')
+    & $sc 'a source file name never reaches the log' (-not ($red -like '*holiday flight.MP4*'))
+    & $sc 'an unrelated absolute path is redacted' (-not ($red -like '*C:\other\secret.json*'))
+    & $sc 'this run own evidence path stays readable' ($red -like '*b-gui-regeneration-resume-20261009\gates\x.log*')
+    $script:sourceGuard = $guardSave
+    $script:keptPaths = $keptSave
+
+    & $sc 'a 40 hex head pin is accepted' (Test-Full-Hex ('a' * 40) 40)
+    & $sc 'a short or uppercase head pin is refused' ((-not (Test-Full-Hex ('a' * 39) 40)) -and (-not (Test-Full-Hex ('A' * 40) 40)))
+    & $sc 'a 64 hex script hash pin is accepted and a short one refused' ((Test-Full-Hex ('0' * 64) 64) -and (-not (Test-Full-Hex ('0' * 63) 64)))
+    & $sc 'port 0 and out-of-range ports are refused before any probe' ((-not (Test-Port-Value 0)) -and (-not (Test-Port-Value 70000)) -and (Test-Port-Value 9361))
+    & $sc 'a non-positive or absurd target is refused' ((-not (Test-Seconds-Arg 0)) -and (-not (Test-Seconds-Arg 90000)) -and (Test-Seconds-Arg 30))
+    & $sc 'a too-small or absurd timeout is refused' ((-not (Test-Timeout-Arg 5)) -and (-not (Test-Timeout-Arg 90000)) -and (Test-Timeout-Arg 1800))
+    & $sc 'a relative or redirection-bearing path is refused' ((-not (Test-Path-Arg 'runs\x')) -and (-not (Test-Path-Arg 'C:\a|b')) -and (Test-Path-Arg 'C:\dev\x'))
+
+    $cmdLog = Join-Path $RunRoot 'selfcheck-cmd.log'
+    $Error.Clear()
+    $rc7 = Invoke-Cmd 'exit 7' $cmdLog 60
+    & $sc 'the bounded runner returns the step exit code' ($rc7 -eq 7)
+    & $sc 'the bounded runner leaves no error record behind' ($Error.Count -eq 0)
+    $t0 = Get-Date
+    $rc = Invoke-Cmd 'ping -n 8 127.0.0.1 > nul' $cmdLog 2
+    $elapsed = ((Get-Date) - $t0).TotalSeconds
+    & $sc 'the bounded runner stops a runaway step and reports -1' ($rc -eq -1)
+    & $sc 'the runaway step was cut short instead of waited out' ($elapsed -lt 6)
+    Remove-Item -LiteralPath $cmdLog -Force -ErrorAction SilentlyContinue
+    $Error.Clear()
+
     # Verdict on this run's own error records: a green assertion count with a stderr
     # record is not a clean gate.
     $errs = @($Error)
@@ -1524,15 +1903,30 @@ function Run-SelfCheck {
         Write-Host ("SELFCHECK FAIL: unexpected runtime error record: " + $e)
         $script:selfCheckFailures++
     }
+    # Helper Fail calls count too: sections that exercise the trap and the ledger
+    # deliberately provoke refusals, and a provoked one is labelled, so anything
+    # left in the counter is a real defect. Read before the summary is written, and
+    # Get-RepoHead runs before the snapshot so its own errors are judged.
+    $headNow = Get-RepoHead
+    $helperFailures = [int]$script:failures
     $results = [ordered]@{}
     $results['harness_self_check_failures'] = $script:selfCheckFailures
+    $results['helper_failures'] = $helperFailures
     $results['unexpected_runtime_error_records'] = $errs.Count
     $results['run_root'] = $RunRoot
-    $results['head'] = Get-RepoHead
+    $results['head'] = $headNow
     $results['note'] = 'harness plumbing and OS primitive only; no application was launched, so nothing here proves a B group row'
     $results | ConvertTo-Json -Depth 4 | Out-File -LiteralPath $script:selfCheckPath -Encoding UTF8
-    Write-Host ("SELFCHK RESULT: failures=" + $script:selfCheckFailures + " summary=" + $script:selfCheckPath)
-    return $script:selfCheckFailures
+    # Anything the summary write itself produced is judged as well, so the gate
+    # cannot be closed by an error that arrives after the snapshot.
+    $late = @($Error)
+    foreach ($e in $late) {
+        Write-Host ("SELFCHECK FAIL: error record after the summary snapshot: " + $e)
+        $script:selfCheckFailures++
+    }
+    $total = $script:selfCheckFailures + $helperFailures
+    Write-Host ("SELFCHK RESULT: failures=" + $total + " assertion_failures=" + $script:selfCheckFailures + " helper_failures=" + $helperFailures + " runtime_error_records=" + ($errs.Count + $late.Count) + " summary=" + $script:selfCheckPath)
+    return $total
 }
 
 # --- Flow helpers ----------------------------------------------------------
@@ -1692,6 +2086,7 @@ function Submit-Generation([string]$style, [int]$seconds) {
     $text = 'Generate'
     if ($kind -eq 'Regenerate') { $text = 'Regenerate tail' }
     Say ('  submitting on the ' + $kind + ' form (' + $text + ')')
+    $script:submitCalls++
     if (-not (Assert (Arm-Result-Capture) 'the result capture is armed before the submit')) { return $false }
     $r = DomArgs $jsHomeClick @{ TEXT = $text }
     if (-not (Assert ($r -eq 'clicked') ('submit button ' + $text + ' clicked'))) {
@@ -1737,6 +2132,7 @@ function Wait-JobTerminal([int]$timeoutSec) {
     $pulse = 0
     $deadline = (Get-Date).AddSeconds($timeoutSec)
     while ((Get-Date) -lt $deadline) {
+        if (-not (Test-Run-Budget 'Wait-JobTerminal')) { return 'deadline' }
         $cap = Read-Result-Capture
         $st = ''
         $line = ''
@@ -1783,25 +2179,28 @@ function Obs-Generation([string]$tag) {
     $cap = Read-Result-Capture
     $o = [ordered]@{}
     if ($cap) {
-        $o['line'] = [string]$cap.line
+        $o['line'] = Redact-Text ([string]$cap.line)
         $o['state'] = [string]$cap.state
         $o['kind'] = [string]$cap.kind
-        $o['banners'] = (ConvertTo-Json -Compress -InputObject @($cap.banners))
-        $o['store_banners'] = (ConvertTo-Json -Compress -InputObject @($cap.storeBanners))
-        if ($cap.regen) { $o['regen'] = (ConvertTo-Json -Compress -Depth 4 -InputObject $cap.regen) } else { $o['regen'] = '' }
-        $o['summary'] = [string]$cap.summary
-        $o['note'] = [string]$cap.note
+        $o['banners'] = (ConvertTo-Json -Compress -InputObject @($cap.banners | ForEach-Object { Redact-Text ([string]$_) }))
+        $o['store_banners'] = (ConvertTo-Json -Compress -InputObject @($cap.storeBanners | ForEach-Object { Redact-Text ([string]$_) }))
+        if ($cap.regen) {
+            $rg = [ordered]@{ headline = (Redact-Text ([string]$cap.regen.headline)); lines = @($cap.regen.lines | ForEach-Object { Redact-Text ([string]$_) }) }
+            $o['regen'] = (ConvertTo-Json -Compress -Depth 4 -InputObject $rg)
+        } else { $o['regen'] = '' }
+        $o['summary'] = Redact-Text ([string]$cap.summary)
+        $o['note'] = Redact-Text ([string]$cap.note)
         $o['navigated_to_studio'] = [bool]$cap.navigated
         $o['source'] = 'captured-render'
     } else {
         $o['line'] = Job-Line
         $o['state'] = Job-State
         $o['kind'] = ''
-        $o['banners'] = Dom $jsBanners
-        $o['store_banners'] = Dom $jsStoreBanners
-        $o['regen'] = Dom $jsRegen
-        $o['summary'] = Dom $jsOneTapSummary
-        $o['note'] = Dom $jsCancelNote
+        $o['banners'] = Redact-Text (Dom $jsBanners)
+        $o['store_banners'] = Redact-Text (Dom $jsStoreBanners)
+        $o['regen'] = Redact-Text (Dom $jsRegen)
+        $o['summary'] = Redact-Text (Dom $jsOneTapSummary)
+        $o['note'] = Redact-Text (Dom $jsCancelNote)
         $o['navigated_to_studio'] = $false
         $o['source'] = 'live-dom'
     }
@@ -1990,15 +2389,16 @@ function Import-Source($imp) {
     $ok = $false
     $deadline = (Get-Date).AddSeconds($ImportTimeoutSec)
     while ((Get-Date) -lt $deadline) {
+        if (-not (Test-Run-Budget 'Import-Source')) { return $false }
         $line = Dom $jsImportJob
-        if ($line -match '^Import Job (\d+) - Done' -and [int]$matches[1] -gt $beforeId) {
-            $ok = $true
-            $script:obs['import_job_line_' + $imp.key] = $line
-            break
-        }
-        if ($line -match '^Import Job (\d+) - (Failed|Cancelled)') {
-            $script:obs['import_job_line_' + $imp.key] = $line
-            break
+        if ($line -match '^(Import Job \d+) - (\w+)') {
+            # Only the id and the state are kept. The rendered line is product text
+            # this harness does not control, and a media file name in a log would be
+            # an owner path in a file that gets shared.
+            $norm = $matches[1] + ' - ' + $matches[2]
+            $script:obs['import_job_' + $imp.key] = $norm
+            if ($matches[2] -eq 'Done' -and [int]($line -replace '^Import Job (\d+).*$', '$1') -gt $beforeId) { $ok = $true; break }
+            if ($matches[2] -eq 'Failed' -or $matches[2] -eq 'Cancelled') { break }
         }
         if ($script:appProc -and -not (App-Alive)) { Note-AppExit 'import wait'; break }
         Start-Sleep -Milliseconds 500
@@ -2068,6 +2468,7 @@ function Grow-To-Clip-Count([int]$target) {
     $guard = 0
     $n = Tail-Count
     while ($n -lt $target -and $guard -lt 80) {
+        if (-not (Test-Run-Budget 'Grow-To-Clip-Count')) { return $false }
         $guard++
         if (-not (Append-Whole-Clip ($n + 1))) { return $false }
         $n = Tail-Count
@@ -2233,6 +2634,10 @@ function Wait-Project-Settled([int]$timeoutSec) {
 # --- Main flow -------------------------------------------------------------
 $script:g6PinIndex = -1
 $script:g6PinEnd = -1
+# Length of the frozen prefix the pin rows actually established: g6 freezes through
+# the pinned clip, g6b one clip further (a pin freezes every clip it touches). g9
+# asserts the longer one when g6b ran, so it never claims less than it has.
+$script:frozenPrefix = -1
 function Shrink-To-Initial-Tail {
     # Bring the timeline back to the small, unanchored shape the later rows need.
     # A tail of exactly MAX_BATCH_COMMANDS clips is a dead end for the UI: with no
@@ -2249,7 +2654,7 @@ function Shrink-To-Initial-Tail {
         if (-not (Protect-Selected 0)) { Say '  the truncate could not anchor the first clip'; return $false }
         $b = Stage-Generation 'tail-reset'
         if ($null -eq $b) { return $false }
-        if (-not (Submit-Generation 'Highlight' 3)) { Say '  the anchored truncate could not be submitted'; return $false }
+        if (-not (Submit-Staged-Generation $b 'Highlight' 3 'tail-reset')) { Say '  the anchored truncate could not be submitted'; return $false }
         $t = Wait-JobTerminal $GenerationTimeoutSec
         $o = Obs-Generation 'reset-truncate'
         if ($script:groupRow) { [void](Assert-Session-Usable $script:groupRow $o) }
@@ -2265,7 +2670,7 @@ function Shrink-To-Initial-Tail {
     }
     $b2 = Stage-Generation 'tail-regrow'
     if ($null -eq $b2) { return $false }
-    if (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) { return $false }
+    if (-not (Submit-Staged-Generation $b2 'Highlight' $InitialTargetSeconds 'tail-regrow')) { return $false }
     $t = Wait-JobTerminal $GenerationTimeoutSec
     $o = Obs-Generation 'reset-regrow'
     if ($script:groupRow) { [void](Assert-Session-Usable $script:groupRow $o) }
@@ -2284,7 +2689,7 @@ function Test-Cap-Control([int]$tailClips, [int64]$budgetFrames, [int64]$capFram
     # host causes collapse into that one code, jobs.rs:922-934).
     $b = Stage-Generation 'g7d-control'
     if ($null -eq $b) { return $false }
-    if (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) { Fail 'the cap control could not be submitted'; return $false }
+    if (-not (Submit-Staged-Generation $b 'Highlight' $InitialTargetSeconds 'g7d-control')) { Fail 'the cap control could not be submitted'; return $false }
     $t = Wait-JobTerminal $GenerationTimeoutSec
     $o = Obs-Generation 'g7d-control'
     [void](Assert-Session-Usable 'g7d-batchlimit-refusal' $o)
@@ -2316,7 +2721,7 @@ function Test-OverCap-Refusal([string]$label) {
     $stB = $b['file']
     $statusB = $b['status']
     $fpB = $b['fp']
-    if (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) { return $false }
+    if (-not (Submit-Staged-Generation $b 'Highlight' $InitialTargetSeconds 'g7d-batchlimit-refusal')) { return $false }
     $t = Wait-JobTerminal $GenerationTimeoutSec
     $o = Obs-Generation ('g7d-' + ($label -replace '[^A-Za-z0-9]', '-'))
     [void](Assert-Session-Usable 'g7d-batchlimit-refusal' $o)
@@ -2337,7 +2742,8 @@ function Test-OverCap-Refusal([string]$label) {
 }
 function Main-Flow {
     $Error.Clear()
-    Say ("native-ui-b-regeneration start " + (Get-Date) + " port=" + $CdpPort)
+    Start-Run-Budget $MaxRunMinutes
+    Say ("native-ui-b-regeneration start " + (Get-Date) + " port=" + $CdpPort + " budget=" + $MaxRunMinutes + "min")
     $head = Get-RepoHead
     $script:obs['repo_head'] = $head
     $script:obs['run_root'] = $RunRoot
@@ -2437,13 +2843,13 @@ function Main-Flow {
         $env:Path = "$env:USERPROFILE\.cargo\bin;$env:APPDATA\npm;$env:Path"
         if (-not (Test-Path (Join-Path $ui 'node_modules'))) {
             Say 'pnpm install (frozen lockfile)'
-            if ((Invoke-Cmd ('cd /d ' + $ui + ' && pnpm.cmd install --frozen-lockfile') (Join-Path $RunRoot 'pnpm-install.log')) -ne 0) { Fatal 'pnpm install failed' }
+            if ((Invoke-Cmd ('cd /d ' + $ui + ' && pnpm.cmd install --frozen-lockfile') (Join-Path $RunRoot 'pnpm-install.log') $BuildTimeoutSec) -ne 0) { Fatal 'pnpm install failed or timed out' }
         }
         Say 'pnpm build (tsc typecheck + vite build)'
-        if ((Invoke-Cmd ('cd /d ' + $ui + ' && pnpm.cmd build') (Join-Path $RunRoot 'pnpm-build.log')) -ne 0) { Fatal 'pnpm build failed' }
+        if ((Invoke-Cmd ('cd /d ' + $ui + ' && pnpm.cmd build') (Join-Path $RunRoot 'pnpm-build.log') $BuildTimeoutSec) -ne 0) { Fatal 'pnpm build failed or timed out' }
         Say 'cargo build -p aerodirector --features tauri/custom-protocol --locked'
         $env:CARGO_TARGET_DIR = $TargetDir
-        if ((Invoke-Cmd ('cd /d ' + $repo + ' && cargo build -p aerodirector --features tauri/custom-protocol --locked') (Join-Path $RunRoot 'cargo-build.log')) -ne 0) { Fatal 'cargo build failed' }
+        if ((Invoke-Cmd ('cd /d ' + $repo + ' && cargo build -p aerodirector --features tauri/custom-protocol --locked') (Join-Path $RunRoot 'cargo-build.log') $BuildTimeoutSec) -ne 0) { Fatal 'cargo build failed or timed out (another cargo may hold the target-dir lock)' }
         if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { Fatal 'the built exe is missing' }
         $script:obs['exe'] = 'built'
         $script:obs['target_dir'] = $TargetDir
@@ -2487,7 +2893,16 @@ function Main-Flow {
     }
     if (-not $targets) { Fatal 'WebView2 CDP page target not reachable' }
     $script:ws = New-Object System.Net.WebSockets.ClientWebSocket
-    $script:ws.ConnectAsync([Uri]$targets[0].webSocketDebuggerUrl, $script:tok).Wait() | Out-Null
+    # Bounded connect: a webview that accepts TCP but stalls the WebSocket upgrade
+    # must produce a named failure, not a hung run.
+    $connCts = New-Object System.Threading.CancellationTokenSource(20000)
+    try {
+        $connTask = $script:ws.ConnectAsync([Uri]$targets[0].webSocketDebuggerUrl, $connCts.Token)
+        if (-not $connTask.Wait(25000)) { $script:cdpDead = $true; Fatal 'CDP websocket connect timed out' }
+    } catch {
+        $script:cdpDead = $true
+        Fatal ('CDP websocket connect failed: ' + $_.Exception.GetType().Name)
+    } finally { $connCts.Dispose() }
     [void](Assert ($script:ws.State -eq [System.Net.WebSockets.WebSocketState]::Open) 'CDP websocket open')
     [void](Eval 'true')
     [void](Assert (DomWait "(()=>!!document.querySelector('.ModeChip--native'))()" 15) 'NATIVE mode chip present')
@@ -2587,23 +3002,40 @@ function Main-Flow {
             Block-Remaining 'the initial plan could not be staged on a saved, reopened project'
         } else {
             Say ('  expected clip count at ' + $InitialTargetSeconds + ' s Highlight: ' + (Expected-Clip-Count 'Highlight' $InitialTargetSeconds $rate))
-            if (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) { Fatal 'the initial One Tap could not be submitted' }
-            $term0 = Wait-JobTerminal $GenerationTimeoutSec
-            $obs0 = Obs-Generation 'g0-initial-plan'
-            [void](Assert ($term0 -eq 'Done') ('the initial One Tap reached a terminal applied state (observed ' + $term0 + ')'))
-            if ((Error-Code $obs0['banners']) -eq 'one_tap_no_candidates') {
-                Blocked 'fixture-rate-prerequisite' 'one_tap_no_candidates: the planner found no candidate at all, so no regeneration row can run on this fixture'
-                Block-Remaining 'the initial plan produced no candidates (fixture, not product)'
+            if (-not (Submit-Staged-Generation $b0 'Highlight' $InitialTargetSeconds 'fixture-rate-prerequisite')) {
+                Block-Remaining 'the initial One Tap could not be submitted, so no row has a timeline to regenerate'
+            } else {
+                $term0 = Wait-JobTerminal $GenerationTimeoutSec
+                $obs0 = Obs-Generation 'g0-initial-plan'
+                $code0 = Error-Code $obs0['banners']
+                # Any terminal state other than an applied Done leaves the later rows
+                # with no plan, an unknown timeline, or a job still in flight that the
+                # next staging cycle would cancel. They are all prerequisite failures,
+                # not rows to click through.
+                if ($term0 -ne 'Done') {
+                    Blocked 'fixture-rate-prerequisite' ('the initial One Tap ended as ' + $term0 + ($(if ($code0) { ' with code ' + $code0 } else { ' with no error code' })))
+                    Block-Remaining ('the initial plan never reached an applied terminal state (observed ' + $term0 + ')')
+                } elseif ($code0) {
+                    Blocked 'fixture-rate-prerequisite' ('the initial One Tap reported ' + $code0 + ', so no regeneration row can run on this fixture')
+                    Block-Remaining ('the initial plan failed with ' + $code0)
+                } elseif (-not (Settle-On-Studio 'g0-initial-plan')) {
+                    Block-Remaining 'Studio was unreachable after the initial plan, so no timeline could be read'
+                } else {
+                    [void](Assert ($term0 -eq 'Done') ('the initial One Tap reached a terminal applied state (observed ' + $term0 + ')'))
+                    $n0 = Tail-Count
+                    $script:obs['initial_plan_clips'] = $n0
+                    if ($n0 -le 0) {
+                        Blocked 'fixture-rate-prerequisite' ('the initial plan left ' + $n0 + ' clips on the timeline, so there is nothing to regenerate')
+                        Block-Remaining 'the initial plan produced no clips'
+                    } else {
+                        [void](Assert ((Get-Rev) -eq ($b0['rev'] + 1)) 'the initial plan is exactly one revision')
+                        [void](Assert (Wait-Saved 40) 'the initial plan autosaved into the disposable project file')
+                        $sAfter = File-State $projectJson
+                        [void](Assert ($sAfter.sha256 -ne $b0['file'].sha256) 'the autosaved file differs from the pre-plan file')
+                        [void](Acknowledge-Result)
+                    }
+                }
             }
-            if (-not (Settle-On-Studio 'g0-initial-plan')) { Fatal 'Studio unreachable after the initial plan' }
-            $n0 = Tail-Count
-            $script:obs['initial_plan_clips'] = $n0
-            [void](Assert ($n0 -gt 0) ('the initial plan put ' + $n0 + ' clips on the timeline'))
-            [void](Assert ((Get-Rev) -eq ($b0['rev'] + 1)) 'the initial plan is exactly one revision')
-            [void](Assert (Wait-Saved 40) 'the initial plan autosaved into the disposable project file')
-            $sAfter = File-State $projectJson
-            [void](Assert ($sAfter.sha256 -ne $b0['file'].sha256) 'the autosaved file differs from the pre-plan file')
-            [void](Acknowledge-Result)
         }
     }
 
@@ -2617,7 +3049,7 @@ function Main-Flow {
             Blocked 'g7a-noop' 'the row could not be staged on a saved, reopened project with a fresh form'
         } elseif ($bA['rows'] -gt 25) {
             Blocked 'g7a-noop' ('the timeline holds ' + $bA['rows'] + ' clips; reproducing it needs n <= 50 - n, so 25 is the ceiling for a no-op')
-        } elseif (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) {
+        } elseif (-not (Submit-Staged-Generation $bA 'Highlight' $InitialTargetSeconds 'g7a-noop')) {
             Fail 'the no-op regeneration could not be submitted'
         } else {
             $t = Wait-JobTerminal $GenerationTimeoutSec
@@ -2644,7 +3076,7 @@ function Main-Flow {
         $bB = Stage-Generation 'g7b-shortage-footage'
         if ($null -eq $bB) {
             Blocked 'g7b-shortage-footage' 'the shortage run could not be staged on a saved, reopened project'
-        } elseif (-not (Submit-Generation 'Highlight' $ShortageTargetSeconds)) {
+        } elseif (-not (Submit-Staged-Generation $bB 'Highlight' $ShortageTargetSeconds 'g7b-shortage-footage')) {
             Fail 'the shortage regeneration could not be submitted'
         } else {
             $t = Wait-JobTerminal $GenerationTimeoutSec
@@ -2701,7 +3133,7 @@ function Main-Flow {
             $bG = Stage-Generation 'g7c-grow'
             if ($null -eq $bG) {
                 Blocked 'g7c-shortage-batchlimit' 'the grow run could not be staged on a saved, reopened project'
-            } elseif (-not (Submit-Generation 'Highlight' $GrowTargetSeconds)) {
+            } elseif (-not (Submit-Staged-Generation $bG 'Highlight' $GrowTargetSeconds 'g7c-shortage-batchlimit')) {
                 Fail 'the grow run could not be submitted'
             } else {
                 $tg = Wait-JobTerminal $GenerationTimeoutSec
@@ -2719,7 +3151,7 @@ function Main-Flow {
                     $bS = Stage-Generation 'g7c-capped'
                     if ($null -eq $bS) {
                         Blocked 'g7c-shortage-batchlimit' 'the capped run could not be staged on a saved, reopened project'
-                    } elseif (-not (Submit-Generation 'Highlight' $BatchLimitTargetSeconds)) {
+                    } elseif (-not (Submit-Staged-Generation $bS 'Highlight' $BatchLimitTargetSeconds 'g7c-shortage-batchlimit')) {
                         Fail 'the clip-limit submit could not be sent'
                     } else {
                         $t = Wait-JobTerminal $GenerationTimeoutSec
@@ -2828,7 +3260,7 @@ function Main-Flow {
                 $bE = Stage-Generation 'g7e-below-anchor'
                 if ($null -eq $bE) {
                     Blocked 'g7e-below-anchor' 'the below-anchor refusal could not be staged on a saved, reopened project'
-                } elseif (-not (Submit-Generation 'Highlight' 1)) {
+                } elseif (-not (Submit-Staged-Generation $bE 'Highlight' 1 'g7e-below-anchor')) {
                     Fail 'the one second target could not be submitted'
                 } else {
                     $t = Wait-JobTerminal $GenerationTimeoutSec
@@ -2883,7 +3315,7 @@ function Main-Flow {
                 $b6 = Stage-Generation 'g6-prefix-freeze'
                 if ($null -eq $b6) {
                     Blocked 'g6-prefix-freeze' 'the prefix run could not be staged on the saved, reopened project'
-                } elseif (-not (Submit-Generation 'Cinematic' $PrefixTargetSeconds)) {
+                } elseif (-not (Submit-Staged-Generation $b6 'Cinematic' $PrefixTargetSeconds 'g6-prefix-freeze')) {
                     Fail 'the prefix regeneration could not be submitted'
                 } else {
                     $t = Wait-JobTerminal $GenerationTimeoutSec
@@ -2912,6 +3344,7 @@ function Main-Flow {
                     [void](Assert (DomWait "(()=>{const s=document.querySelector('.TopBar-status');return !!s&&/No project open/.test(s.textContent)})()" 15) 'project closed after the prefix run')
                     if (-not (Uia-Invoke $script:appEl 'Open')) { Fail 'Open unreachable after the prefix run' }
                     if (-not (Pick-File $projectJson 'open')) { Fail 'reopen dialog failed after the prefix run' }
+                    [void](Assert (Wait-Project-Settled 40) 'the reopened project reached a committed state before the prefix was read')
                     [void](Assert (DomWait $jsStudio 30) 'Studio is back after the reopen')
                     $re = Clip-Rows (Clip-Fingerprint)
                     [void](Assert (Prefix-Identical (Clip-Rows $b6['fp']) $re $prefixLen) 'the frozen prefix survives close and reopen')
@@ -2957,7 +3390,7 @@ function Main-Flow {
                 $b6b = Stage-Generation 'g6b-partial-pin-freeze'
                 if ($null -eq $b6b) {
                     Blocked 'g6b-partial-pin-freeze' 'the partial-pin run could not be staged on the saved, reopened project'
-                } elseif (-not (Submit-Generation 'Cinematic' $PartialTargetSeconds)) {
+                } elseif (-not (Submit-Staged-Generation $b6b 'Cinematic' $PartialTargetSeconds 'g6b-partial-pin-freeze')) {
                     Fail 'the partial-pin regeneration could not be submitted'
                 } else {
                     $t = Wait-JobTerminal $GenerationTimeoutSec
@@ -2971,6 +3404,7 @@ function Main-Flow {
                     $frozen = $script:g6PinIndex + 2
                     [void](Assert $d.ok 'the partial-pin timeline was readable before and after')
                     [void](Assert ($d.prefix -eq $frozen) ('the identical leading run grew to ' + $d.prefix + ' clips, one past the fully pinned clip, so the whole touched clip is frozen'))
+                    $script:frozenPrefix = $frozen
                     [void](Assert ($post.Count -gt $frozen) 'a tail exists past the frozen prefix')
                     [void](Assert (Suffix-Changed (Clip-Rows $b6b['fp']) $post $frozen) 'the clips after the touched clip were replanned')
                     [void](Assert ((Get-Rev) -eq ($b6b['rev'] + 1)) 'the partial-pin regeneration is one revision on top of the reopened baseline')
@@ -3001,7 +3435,7 @@ function Main-Flow {
                 $b9 = Stage-Generation 'g9-applied-unsaved'
                 if ($null -eq $b9) {
                     Blocked 'g9-applied-unsaved' 'the trapped run could not be staged while the trap was armed'
-                } elseif (-not (Submit-Generation 'Highlight' $PartialTargetSeconds)) {
+                } elseif (-not (Submit-Staged-Generation $b9 'Highlight' $PartialTargetSeconds 'g9-applied-unsaved')) {
                     Blocked 'g9-applied-unsaved' 'the trapped regeneration could not be submitted'
                 } else {
                     $t = Wait-JobTerminal $GenerationTimeoutSec
@@ -3029,10 +3463,12 @@ function Main-Flow {
                     $d = Plan-Diff $fpPre $post
                     [void](Assert $d.ok 'the trapped timeline was readable before and after')
                     [void](Assert (-not (Prefix-Identical $fpPre $post $d.pre)) 'the timeline is not the pre-trap timeline, so the plan really was applied')
-                    if ($script:g6PinIndex -ge 0) {
-                        [void](Assert (Prefix-Identical $fpPre $post $script:g6PinIndex) 'the frozen prefix still survived the trapped run')
+                    $frozenNow = $script:frozenPrefix
+                    if ($frozenNow -lt 0) { $frozenNow = $script:g6PinIndex }
+                    if ($frozenNow -ge 0) {
+                        [void](Assert (Prefix-Identical $fpPre $post $frozenNow) ('the frozen prefix of ' + $frozenNow + ' clips still survived the trapped run'))
                     } else {
-                        Say '  no prefix baseline from the pin row, so no prefix assertion is claimed here'
+                        Say '  no prefix baseline from the pin rows, so no prefix assertion is claimed here'
                     }
                     $script:obs['g9_applied_clips'] = $d.post
                 }
@@ -3040,7 +3476,9 @@ function Main-Flow {
                 [void](Set-RunReadOnly $projectJson $false)
                 [void](Assert (-not (Get-Item -LiteralPath $projectJson -Force).IsReadOnly) 'the trap is disarmed before anything else runs')
             }
-            if ((Get-Rev) -eq ($b9['rev'] + 1) -and -not $script:groupBlocked) {
+            $expectRev = -1
+            if ($b9) { $expectRev = [int]$b9['rev'] + 1 }
+            if ($expectRev -ge 0 -and (Get-Rev) -eq $expectRev -and -not $script:groupBlocked) {
                 if (-not (Goto-Studio)) { Fail 'Studio unreachable for the recovery Save' }
                 if (-not (Uia-Invoke $script:appEl 'Save')) { Fail 'Save unreachable after disarming' }
                 [void](Assert (Wait-Saved 40) 'the real Save clears the unsaved state')
@@ -3052,6 +3490,7 @@ function Main-Flow {
                 [void](Assert (DomWait "(()=>{const s=document.querySelector('.TopBar-status');return !!s&&/No project open/.test(s.textContent)})()" 15) 'project closed after the manual Save')
                 if (-not (Uia-Invoke $script:appEl 'Open')) { Fail 'Open unreachable after the manual Save' }
                 if (-not (Pick-File $projectJson 'open')) { Fail 'reopen failed after the manual Save' }
+                [void](Assert (Wait-Project-Settled 40) 'the recovery reopen reached a committed state before the plan was read')
                 [void](Assert (DomWait $jsStudio 30) 'Studio is back after the recovery reopen')
                 # The applied plan itself must have persisted, not merely a
                 # non-empty timeline: compare the fingerprints clip for clip.
@@ -3078,24 +3517,27 @@ function Main-Flow {
         $b10 = Stage-Generation 'g10a-undo-redo-generation'
         if ($null -eq $b10) {
             Blocked 'g10a-undo-redo-generation' 'the generation could not be staged on a saved, reopened project'
-        }
-        $f0 = $b10['fp']
-        $rev0 = $b10['rev']
-        if (-not (Submit-Generation 'Highlight' $GrowTargetSeconds)) {
-            if ($null -eq $b10) { Say '  (staging had already failed; the submit was not attempted on a real form)' } else { Fail 'the undo-row generation could not be submitted' }
+        } elseif (-not (Submit-Staged-Generation $b10 'Highlight' $GrowTargetSeconds 'g10a-undo-redo-generation')) {
+            Fail 'the undo-row generation could not be submitted'
         } else {
+            $f0 = $b10['fp']
+            $rev0 = $b10['rev']
+            # The generation lock is NOT observable from this row and is not asserted.
+            # Staging reopens the project, which restarts it at rev 0 with can_undo
+            # and can_redo false, so Undo and Redo are already disabled by the
+            # revision flags whatever generationBusy does: reading them here would
+            # pass even with the lock removed. The flags are recorded as an
+            # observation and the claim lives in its own gap row below.
             $sawRunning = Wait-JobRunning 120
             $script:obs['g10_saw_running'] = [bool]$sawRunning
             if ($sawRunning) {
-                $uD = Top-Action-Disabled 'Undo'
-                $rD = Top-Action-Disabled 'Redo'
-                $script:obs['g10_undo_disabled_in_flight'] = $uD
-                $script:obs['g10_redo_disabled_in_flight'] = $rD
-                [void](Assert ($uD -eq $true) 'Undo is disabled while a generation is genuinely in flight')
-                [void](Assert ($rD -eq $true) 'Redo is disabled while a generation is genuinely in flight')
+                $script:obs['g10_inflight_undo_disabled_observed'] = Top-Action-Disabled 'Undo'
+                $script:obs['g10_inflight_redo_disabled_observed'] = Top-Action-Disabled 'Redo'
+                $script:obs['g10a_inflight_lock'] = 'observed but not distinguishable: can_undo and can_redo are false right after the reopen, so a disabled control proves nothing about generationBusy'
             } else {
-                Say '  the job never showed a running state on this cached-media regeneration, so no in-flight claim is made here (the cold g8 analysis carries that observation)'
+                $script:obs['g10a_inflight_lock'] = 'not observed: no running state was visible on this cached-media regeneration'
             }
+            Say '  in-flight Undo/Redo flags recorded as an observation only; the generation-lock claim is withdrawn to the g10a-inflight-lock gap row'
             $t = Wait-JobTerminal $GenerationTimeoutSec
             $o = Obs-Generation 'g10a'
             [void](Assert-Session-Usable 'g10a-undo-redo-generation' $o)
@@ -3104,7 +3546,9 @@ function Main-Flow {
             [void](Assert (Wait-Saved 40) 'the generation autosaved')
             $f1 = Clip-Fingerprint
             $rev1 = Get-Rev
-            if ($f1 -eq $f0) {
+            if ($null -eq $f1) {
+                Blocked 'g10a-undo-redo-generation' 'the timeline could not be read after the generation, so no undo claim is made'
+            } elseif ($f1 -eq $f0) {
                 Blocked 'g10a-undo-redo-generation' 'the generation changed nothing, so there is no plan to undo'
             } else {
                 [void](Assert ($rev1 -eq ($rev0 + 1)) 'the generation is exactly one revision')
@@ -3118,6 +3562,7 @@ function Main-Flow {
             }
         }
         End-Group
+        Blocked 'g10a-inflight-lock' 'That Undo and Redo are disabled BY the generation lock is not observable through this UI. Every staged row reopens the project, which restarts it at rev 0 with can_undo and can_redo false, so both controls are already disabled by the revision flags and a read cannot distinguish generationBusy; and with a project open there is no route from Studio back to One Tap, so no undo history can exist between the reopen and the submit. No test at any layer covers the TopBar gate (busy || generationBusy || !can_undo), so this stays an uncovered rule rather than an asserted one.'
 
         Begin-Group 'g10b-undo-redo-protection'
         if (-not (Goto-Studio)) { Fail 'Studio unreachable for the protection undo' }
@@ -3171,7 +3616,10 @@ function Main-Flow {
         Begin-Group 'g8-cancel-analysis'
         $extra = @()
         if ($imports.Count -gt 2) { $extra = @($imports[2..($imports.Count - 1)]) }
-        $maxAttempts = [Math]::Min($MaxCancelAttempts, $extra.Count + 1)
+        # Every attempt needs its own fresh import: an already-analyzed media has a
+        # cached report, so its regeneration has no window to cancel and pressing
+        # Cancel would only mutate the project for nothing.
+        $maxAttempts = [Math]::Min($MaxCancelAttempts, $extra.Count)
         if ($maxAttempts -lt 1) { $maxAttempts = 1 }
         $script:obs['g8_extra_sources'] = $extra.Count
         $script:obs['g8_attempts_allowed'] = $maxAttempts
@@ -3186,10 +3634,15 @@ function Main-Flow {
             # per attempt, each getting its own scoped cache directory. A Regenerate
             # re-analyzes every media through cached_report_with, so a fresh import
             # gives this Regenerate a real cold window (jobs.rs analyze_media).
-            if ($used -lt $imports.Count) {
-                $imp = $imports[$used]
-                $used++
-                if (-not (Import-Fresh-Source $imp $used)) { Say ('  cancel attempt ' + $attemptNo + ' has no fresh media to analyze'); continue }
+            if ($used -ge $imports.Count) {
+                Blocked 'g8-cancel-analysis' ('attempt ' + $attemptNo + ' has no unused source left, and every imported media already has a warm analysis report, so there is no window to cancel inside; nothing was submitted')
+                break
+            }
+            $imp = $imports[$used]
+            $used++
+            if (-not (Import-Fresh-Source $imp $used)) {
+                Say ('  cancel attempt ' + $attemptNo + ' could not import a fresh media, so it was abandoned before any submit')
+                continue
             }
             $mediaCount = [int](Dom "(()=>document.querySelectorAll('.MediaItem').length)()")
             $threshold = Cancel-Percent-Threshold $mediaCount
@@ -3202,12 +3655,13 @@ function Main-Flow {
             $revPre = $b8['rev']
             $fpPre = $b8['fp']
             $stPre = $b8['file']
-            if (-not (Submit-Generation 'Cinematic' $CancelTargetSeconds)) { break }
+            if (-not (Submit-Staged-Generation $b8 'Cinematic' $CancelTargetSeconds 'g8-cancel-analysis')) { break }
             if (-not (Wait-JobRunning 180)) { Fail 'the cancel attempt never reported a running job'; break }
             $deadline = (Get-Date).AddSeconds($GenerationTimeoutSec)
             $sawMilestone = $false
             $pcSeen = -1
             while ((Get-Date) -lt $deadline) {
+                if (-not (Test-Run-Budget 'g8 cancel milestone')) { break }
                 $pcSeen = Job-Percent
                 if ($pcSeen -ge $threshold) { $sawMilestone = $true; break }
                 if ((Job-Line) -match ': (Done|Failed|Cancelled)$') { break }
@@ -3248,7 +3702,11 @@ function Main-Flow {
                 [void](Assert ((Clip-Fingerprint) -eq $fpPre) 'cancellation leaves the timeline unchanged')
                 [void](Acknowledge-Result)
             } elseif ($t -eq 'Done') {
-                Say ('  attempt ' + $attemptNo + ' settled Done: the cancel arrived after the commit, and a terminal state cannot be overwritten with Cancelled (jobs.rs update refuses it)')
+                if ($sawMilestone) {
+                    Say ('  attempt ' + $attemptNo + ' settled Done: the cancel was pressed but arrived after the commit, and a terminal state cannot be overwritten with Cancelled (jobs.rs update refuses it)')
+                } else {
+                    Say ('  attempt ' + $attemptNo + ' settled Done with no cancel pressed: the cold-analysis milestone was never observed, so there was no window to press inside')
+                }
                 if (-not (Settle-On-Studio ('g8-race-' + $attemptNo))) { Fail 'Studio unreachable after a race-lost cancel' }
                 [void](Acknowledge-Result)
             } elseif ($t -eq 'app_exited') {
@@ -3286,18 +3744,21 @@ function Main-Flow {
 }
 
 # --- Bootstrap -------------------------------------------------------------
+# Arguments first, then pins, then side effects: nothing is created, built,
+# launched or imported until the inputs and the reviewed bytes are verified.
+$script:keptPaths = @($RunRoot, $RunBase, $repo)
+if (-not (Validate-RunInputs)) { exit 2 }
+if (-not $SelfCheck) {
+    if (-not (Validate-Pins)) { exit 2 }
+}
 foreach ($d in @($RunRoot, $runProject)) {
     New-Item -ItemType Directory -Force -Path $d | Out-Null
 }
+$script:keptPaths = @($RunRoot, $RunBase, $repo, $TargetDir)
 if ($SelfCheck) {
     # Pure harness checks only: never launches the app, never opens a socket.
     $scCode = Run-SelfCheck
     exit $(if ($scCode -gt 0) { 1 } else { 0 })
-}
-if ($SourcePath.Count -lt 2) {
-    Write-Host 'usage: -SourcePath needs at least two real footage files (groups 6-10 cannot plan without them)'
-    Write-Host 'use -SelfCheck for the app-free harness self test'
-    exit 2
 }
 try {
     Main-Flow
@@ -3380,10 +3841,23 @@ foreach ($k in $script:ledgerRequired.Keys) {
     if ($st -ne 'PASS') { $gaps += ($k + '=' + $st) }
 }
 $guiRan = ($null -ne $script:obs['app_pid'])
+$pinOk = ([bool]$script:pinHead -and [bool]$script:pinScriptSha -and
+    ($script:pinHead -eq $ExpectedHead) -and
+    ($script:pinScriptSha -eq $ExpectedScriptSha256.ToLowerInvariant()) -and
+    ($script:pinWorktreeClean -eq $true))
 $script:obs['ledger'] = $script:ledgerRows
 $script:obs['required_rows'] = @($script:ledgerRequired.Keys)
 $script:obs['required_gaps'] = $gaps
 $script:obs['native_gui_executed'] = [bool]$guiRan
+$script:obs['pins_validated'] = [bool]$pinOk
+$script:obs['pin_head'] = $script:pinHead
+$script:obs['pin_script_sha256'] = $script:pinScriptSha
+$script:obs['pin_worktree_clean'] = $script:pinWorktreeClean
+$script:obs['runtime_error_records_total'] = $script:runtimeErrorTotal
+$script:obs['runtime_error_records_unexpected'] = $script:runtimeErrorHard
+$script:obs['runtime_error_messages'] = @($script:runtimeErrorMessages)
+$script:obs['deadline_expired'] = [bool]$script:deadlineHit
+$script:obs['submit_calls'] = $script:submitCalls
 $script:obs['failures'] = $script:failures
 $script:obs['blocked_rows'] = $blockCount
 $script:obs['not_run_rows'] = $notRunCount
@@ -3391,10 +3865,13 @@ $script:obs['had_error'] = $script:hadError
 $script:obs['aborted'] = [bool]$script:aborted
 $script:obs['finished'] = (Get-Date).ToString('s')
 $exitCode = 0
-if ($script:failures -gt 0 -or $script:hadError) { $exitCode = 1 }
+if ($script:failures -gt 0 -or $script:hadError -or $script:runtimeErrorHard -gt 0) { $exitCode = 1 }
 elseif ($gaps.Count -gt 0) { $exitCode = 3 }
 $script:obs['exit_code'] = $exitCode
-$script:obs['acceptance_complete'] = ($exitCode -eq 0 -and [bool]$guiRan -and $gaps.Count -eq 0)
+# Acceptance needs every one of: no failure, an application that really ran, no
+# required gap, the pinned bytes verified against a clean tracked tree, and no
+# unexpected runtime error record anywhere in the run.
+$script:obs['acceptance_complete'] = ($exitCode -eq 0 -and [bool]$guiRan -and $gaps.Count -eq 0 -and [bool]$pinOk -and $script:runtimeErrorHard -eq 0)
 $script:obs | ConvertTo-Json -Depth 6 | Out-File -LiteralPath $script:summaryPath -Encoding UTF8
 Say ("summary: " + $script:summaryPath)
 Say ("RESULT: failures=" + $script:failures + " blocked=" + $blockCount + " not_run=" + $notRunCount + " required_gaps=" + $gaps.Count + " hadError=" + $script:hadError + " gui_ran=" + [bool]$guiRan + " exit=" + $exitCode + " acceptance_complete=" + [bool]$script:obs['acceptance_complete'])

@@ -20,18 +20,37 @@ takes a screenshot.
 ## Running
 
 ```powershell
-# Build this worktree, then run. The project rate defaults to the one the sources share.
-powershell -File scripts\native-ui-b-regeneration.ps1 `
-  -SourcePath <clip1.mp4>,<clip2.mp4>,<clip3.mp4>,<clip4.mp4>,<clip5.mp4> `
+# A GUI run. -Command, not -File: powershell -File passes "a,b" as ONE string, so a
+# [string[]] parameter would silently receive a single source and the run would be
+# refused. The two pins are mandatory and are verified, together with a clean
+# tracked tree, before anything is created, built, launched or imported (exit 2).
+powershell -NoProfile -ExecutionPolicy Bypass -Command "& '.\scripts\native-ui-b-regeneration.ps1' `
+  -SourcePath @('<clip1.mp4>','<clip2.mp4>','<clip3.mp4>','<clip4.mp4>','<clip5.mp4>') `
+  -ExpectedHead <40 lowercase hex> -ExpectedScriptSha256 <64 lowercase hex> `
   -CdpPort 9361 -TargetDir C:\dev\<worktree>\target-windows `
-  -RunBase C:\dev\aerodirector-reviews\b-gui-regeneration\runs
+  -RunBase C:\dev\aerodirector-reviews\b-gui-regeneration\runs `
+  -BuildTimeoutSec 2400 -MaxRunMinutes 360"
 
-# App-free harness self test only (no application, no build, no media, no GUI):
+# App-free harness self test only (no application, no build, no media, no GUI, and no
+# pins required because nothing is attributed to a review):
 powershell -File scripts\native-ui-b-regeneration.ps1 -SelfCheck `
   -RunBase C:\dev\aerodirector-reviews\b-gui-regeneration\selfcheck
 ```
 
-At least two `-SourcePath` files are required; each cancellation attempt consumes one more (see group 8).
+Refusals are deliberate and side-effect free: a missing or malformed pin, a bad
+argument, or a non-empty supplied `-RunRoot` all print `PIN REFUSED` / `INPUT REFUSED`
+and exit `2` **before** the run directory exists. Verified offline at this head: two
+existing files as sources plus no pins gave exactly the two `PIN REFUSED` lines, exit 2,
+empty stderr, and no directory created.
+
+At least two `-SourcePath` files are required, and **every cancellation attempt consumes one more** (see
+group 8), so five sources give three attempts. Arguments are validated before any side effect: port range,
+positive targets, sane timeouts, `-MaxCancelAttempts`, `-MaxRunMinutes`, absolute redirection-free run
+paths, and the existence of every source. Execution is bounded per step and overall: each build step has
+`-BuildTimeoutSec` (a cargo waiting on another worker's target-dir lock would otherwise block forever) and
+stops only its own process tree on expiry, the CDP connect and every send and receive have their own
+timeout, and `-MaxRunMinutes` is a whole-run deadline whose expiry BLOCKs the remaining rows with the
+reason instead of cascading through twenty generation timeouts.
 Output goes to a unique `run-<stamp>-<pid>` directory with `run.log`, `run-summary.json`,
 `app-stdout.log`, `app-stderr.log` and `app-liveness.log`. **An explicitly supplied `-RunRoot` that
 already exists and is not empty is refused (exit 2)**, because the write trap, the read-only sweep and
@@ -78,13 +97,23 @@ A failed DOM read is never treated as an empty timeline: `.TimelineClip` renders
 really is empty, so a null read fails loudly instead of becoming a zero count that later arithmetic
 silently inherits.
 
+**Errors are accounted per row.** The run executes under `$ErrorActionPreference = 'Continue'`, where an
+error inside an `Assert` argument silently deletes that assertion while the row still reads PASS. So each
+row's own error records are judged when it closes: everything except a short explicit benign list (the
+free-port probe's refused TCP connect, CDP target discovery retries, an absent `git`) fails that row, the
+messages are redacted and stored, and the run's exit code and `acceptance_complete` also require zero
+unexpected records. A dead observation channel is sticky: once the CDP channel fails, every later call
+throws the named failure instead of returning null and looking like a missing control.
+
 **Ledger.** `run-summary.json` carries every required row as `PASS`, `FAIL`, `BLOCK`, `SKIP` or `NOT_RUN`
 (there is no separate GAP state; the permanent gaps are `BLOCK`/`SKIP` rows), plus `acceptance_complete`.
 Rows start as `NOT_RUN`, so a run that died early can never read as a pass. Precedence inside a row is
 FAIL > BLOCK > SKIP > PASS, a recorded FAIL is never downgraded, a `BLOCK` raised after a row closed
 still writes its own row, and a prerequisite failure marks every untouched row `BLOCK` and stops the run.
-`acceptance_complete` needs exit 0, an application that actually ran, and zero required gaps. Exit `0`
-means complete, `1` a failure or error, `3` incomplete. The summary also records the executed script's
+`acceptance_complete` needs exit 0, an application that actually ran, zero required gaps, **the pins
+verified** (head and this script's own SHA-256 equal to `-ExpectedHead`/`-ExpectedScriptSha256`, tracked
+tree clean) and zero unexpected runtime error records. Exit `0` means complete, `1` a failure or error,
+`3` incomplete, `2` a refused input, pin or run root. The summary also records the executed script's
 SHA-256, its git blob, the repo head and whether the worktree was clean, so a ledger is attributable to
 exact bytes.
 
@@ -128,6 +157,9 @@ Verified against `f9599f1` source, not assumed:
   needs the same trip. Whether the product should offer a direct affordance is an owner decision recorded
   separately (`post-landing-f9599f1/studio-regeneration-entry-scope.md`); nothing here implements it and
   nothing here assumes a future PR.
+- This is the base's behaviour, not a permanent product fact: a Studio entry affordance is proposed
+  separately (PR #64) and is **not** in this base, so nothing here assumes it. If it lands, the cycle can
+  be shortened in a later focused change; until then the close/reopen trip is the only user path.
 - The cycle waits for the **committed** post-open state, not for `busy` to clear: `busy` is one shared
   flag and can go false while an Open is still in flight, so the harness waits for the session-derived
   status line (project path + `rev N` + a save state) and refuses to stage while a job is still in flight
@@ -148,9 +180,9 @@ Verified against `f9599f1` source, not assumed:
 | `g7c-shortage-batchlimit` | a 26..49 clip tail with a longer target: `added == max_adds == 50 - n`, `post == added` (no anchor, so the tail is replaced), `added*cap < budget`, one revision. Needs a matched-rate fixture with enough material; otherwise `BLOCK` with the observed counts |
 | `g7d-batchlimit-refusal` | a 49-clip **control** first (uncapped `E` appends; the same submit must succeed there, replacing the tail with exactly `max_adds = 1` clip and advancing one revision), then refusals at exactly 50 and at 51 clips: `Failed` with `regen_failed` and the message `the timeline is unchanged`, no completion view, revision, `undo:`/`redo:` flags, clip list, file hash and mtime all unchanged. Which cap branch fired is **not** claimable - `jobs.rs:922-934` maps both cap branches plus `TimelineNotContiguous`, `AnchorOffFrameGrid`, `ClipIdInUse`, every other `Plan` error and a few host faults onto that one code; the control is what attributes the refusal to the count. Then real `Shift+Delete` ripple deletes walk the tail back under the cap |
 | `g7e-below-anchor` | protect the last clip, target 1 s: `Failed` with `regen_target_too_short`, revision, file hash and mtime unchanged, fingerprint unchanged, then the anchor released through the UI and saved |
-| `g8-cancel-analysis` | a fresh import per attempt (a cached report returns instantly, so there is no window), press the real Cancel once the DOM percent reaches `(media-1)*90/media` - `analyze_media` sets that value on the Regenerate path too, and media append in import order, so the threshold proves all but the last (cold) media finished - then require a genuine `Cancelled` (`jobs.rs` maps a `job_cancelled` error onto `JobState::Cancelled`) with revision, clip list, file hash and mtime unchanged and no `.project.json.*.tmp` sibling. The job kind is read from the product's own line and asserted, so the row says which job it cancelled |
+| `g8-cancel-analysis` | a fresh import per attempt, and an attempt with no unused source left is refused before any submit (a cached report returns instantly, so there is no window), press the real Cancel once the DOM percent reaches `(media-1)*90/media` - `analyze_media` sets that value on the Regenerate path too, and media append in import order, so the threshold proves all but the last (cold) media finished - then require a genuine `Cancelled` (`jobs.rs` maps a `job_cancelled` error onto `JobState::Cancelled`) with revision, clip list, file hash and mtime unchanged and no `.project.json.*.tmp` sibling. The job kind is read from the product's own line and asserted, so the row says which job it cancelled |
 | `g9-applied-unsaved` | arm the read-only bit on this run's own `project.json`, stage, submit a **different style** at the same target as the previous row (a no-op never reaches the autosave, so the trap would never fire): `Failed` + the `applied_unsaved` banner carrying `autosave_failed`, revision exactly one above the staged baseline, status `unsaved changes`, file hash and mtime identical, no temp sibling, no `Retry refresh` button, and on Studio a timeline that differs from the pre-trap one while the frozen prefix still matches. Then disarm, real `Save`, `saved` with a changed hash, and after Close+Open the **same fingerprint** as the applied plan at `rev 0` |
-| `g10a-undo-redo-generation` | Undo/Redo disabled while a generation is genuinely in flight (asserted only when a running state was actually observed, otherwise recorded and not claimed), then one Undo reverting the whole plan, one Redo restoring it, each its own revision, autosaved |
+| `g10a-undo-redo-generation` | one Undo reverting the whole plan, one Redo restoring it, each its own revision, both autosaved. The in-flight Undo/Redo flags are recorded as an observation only and are **not** asserted - see the `g10a-inflight-lock` gap |
 | `g10b-undo-redo-protection` | one Protect is one revision; Undo removes the lock (revision +1), Redo restores it (revision +1) |
 | `g10c-undo-redo-pin` | one whole-clip pin is one revision and grows the list to the expected count; Undo drops it, Redo brings back the identical label list, each its own revision |
 
@@ -192,6 +224,14 @@ rule, not the GUI, and are never reported as a GUI pass.
   not a harness gap. The run proves the call path (the same store refresh the button would re-invoke) and
   asserts that no `Retry refresh` button appeared. The banner, the button and a re-invocation after a
   failed refresh stay unproven and uncovered at every layer. The note says so whether or not `g9` passed.
+- `g10a-inflight-lock` — **BLOCK, not observable through this UI.** That Undo and Redo are disabled *by
+  the generation lock* cannot be distinguished here: every staged row reopens the project, which restarts
+  it at `Rev(0)` with `can_undo`/`can_redo` false, so both controls are already disabled by the revision
+  flags whatever `generationBusy` does, and reading them would pass even with the lock removed. With a
+  project open there is also no route from Studio back to One Tap, so no undo history can exist between
+  the reopen and the submit. The gate itself (`busy || generationBusy || !can_undo`, `App.tsx`) has no test
+  at any layer. An earlier head asserted this and the assertion was vacuous; it is withdrawn rather than
+  kept as a pass.
 - `g8-cancel-onetap` — **SKIP, needs a second project.** The executed cancel is a **Regenerate** cancel
   (the timeline is never empty by then), and the row records that kind from the product's own line. The
   One Tap variant needs an empty timeline *and* cold media in one session, i.e. a second disposable
@@ -249,6 +289,11 @@ export outcome - regeneration rows assert state, not encoded media. Product bugs
 not folded into this scripts PR: they get their own focused PR.
 
 ## Boundaries
+
+Product text is redacted before it is logged or stored: known source paths and file names become
+`<source-N>`, any other absolute path outside this run's own trees becomes `<abs-path>`, and the import
+proof keeps only `Import Job N - <state>`. That matters because a host `io` error names the file it failed
+on, and the Import screen's own line is not covered by the path-free `jobs.rs` error table.
 
 **The whole run root is private evidence.** `run.log` and `run-summary.json` carry no source path, name,
 size or hash (sources appear as `source-1`, `source-2`, ...), but `app-stdout.log` and `app-stderr.log`
