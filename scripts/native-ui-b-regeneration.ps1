@@ -689,11 +689,7 @@ function Witness-Source-Immutability {
             $per += $false
             continue
         }
-        # Loose mtime check: tolerate up to 2 seconds of drift to account for
-        # background Windows services that may update LastWriteTime without
-        # changing file content. Length comparison remains exact.
-        $ticksOk = [math]::Abs($item.LastWriteTimeUtc.Subtract([DateTime]::FromFileTimeUtc($g.mtime)).TotalSeconds) -lt 2
-        $one = ($item.Length -eq $g.len -and $ticksOk)
+        $one = ($item.Length -eq $g.len -and $item.LastWriteTimeUtc.Ticks -eq $g.mtime)
         if (-not $one) { $same = $false }
         $per += $one
     }
@@ -2364,7 +2360,7 @@ function Run-SelfCheck {
     $script:sourceWitnessPerformed = $witnessDone
     $script:sourceWitnessOk = $witnessOk
     $script:failures = $failBase9
-    & $sc 'the self-check executed all expected assertions' ($script:selfCheckAssertions -eq 189)
+    & $sc 'the self-check executed all expected assertions' ($script:selfCheckAssertions -eq 190)
 
     # Verdict on this run's own error records: a green assertion count with a stderr
     # record is not a clean gate.
