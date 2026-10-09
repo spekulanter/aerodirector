@@ -7,6 +7,7 @@ import { formatId, nextId, parseId, TRACK_V1 } from '../api/ids';
 import { deriveGridFlicks, formatSeqTime, snapToFlicks } from '../api/time';
 import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
+import { timelineViewIsStale } from '../project/jobSession';
 import { PinControls } from './PinControls';
 import { protectionToggle } from './protectionModel';
 
@@ -65,7 +66,7 @@ function orderedBoxes(clips: TimelineClip[], refs: Map<string, HTMLDivElement>, 
 }
 
 export function Timeline() {
-  const { mode, state, busy: projectBusy, edit, undo, redo } = useProject();
+  const { mode, state, busy: projectBusy, edit, undo, redo, sessionId } = useProject();
   // Manual edits wait for an in-flight One Tap / regeneration of this project.
   const { generationBusy } = useJobs();
   const busy = projectBusy || generationBusy;
@@ -75,9 +76,22 @@ export function Timeline() {
   const [playhead, setPlayhead] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
   const [markerLeft, setMarkerLeft] = useState<number | null>(null);
+  const [viewSession, setViewSession] = useState<number | null>(sessionId);
   const toggleInFlight = useRef(false);
   const clipRefs = useRef(new Map<string, HTMLDivElement>());
   const containerRef = useRef<HTMLDivElement | null>(null);
+
+  // An in-place Open swaps the project state without unmounting this component,
+  // so the previous project's playhead and selection would otherwise be
+  // reinterpreted as the new project's (split/move then act on them). Drop both
+  // as soon as the session identity differs from the one they were captured in.
+  // Done while rendering, not in an effect: the stale values are never
+  // committed, so a keydown cannot reach the handlers holding them.
+  if (timelineViewIsStale(viewSession, sessionId)) {
+    setViewSession(sessionId);
+    setPlayhead(0);
+    setSelected(null);
+  }
 
   const grid = deriveGridFlicks(clips) ?? 23543520n;
   const gridNumber = Number(grid);
