@@ -105,6 +105,31 @@ const completion: Completion = { path: null, revision: 'r2', wall_time_ms: 5, im
   assert(state.priorRunning === true, 'null sessionId does not reset tracking');
 }
 
+// OneTap.tsx applies the transition during render until it settles, so it must
+// be idempotent for unchanged inputs (no endless state updates) and still let
+// session B's own running job be tracked when B is already running at the switch.
+{
+  const same = (a: SessionState, b: SessionState) =>
+    a.currentSessionId === b.currentSessionId && a.priorRunning === b.priorRunning && a.staleNote === b.staleNote;
+  const settle = (s: SessionState, o: Parameters<typeof oneTapSessionTransition>[1]) => {
+    let cur = s;
+    for (let i = 0; i < 5; i++) {
+      const next = oneTapSessionTransition(cur, o);
+      if (same(next, cur)) return cur;
+      cur = next;
+    }
+    throw new Error('FAILED: transition did not settle');
+  };
+  const bRunning = settle({ currentSessionId: 1, priorRunning: true, staleNote: false }, { sessionId: 2, disposition: 'running' });
+  assert(bRunning.currentSessionId === 2 && bRunning.priorRunning && !bRunning.staleNote, 'A running -> B running settles tracking B');
+  const bLost = settle(bRunning, { sessionId: 2, disposition: null });
+  assert(bLost.staleNote, 'B own running job lost warns');
+  const aToBNull = settle({ currentSessionId: 1, priorRunning: true, staleNote: false }, { sessionId: 2, disposition: null });
+  assert(!aToBNull.staleNote && !aToBNull.priorRunning, 'A running -> B null settles without warning');
+  const aToANull = settle({ currentSessionId: 1, priorRunning: true, staleNote: false }, { sessionId: 1, disposition: null });
+  assert(aToANull.staleNote, 'A running -> A null settles with warning');
+}
+
 // Duration: only whole positive integers within u32 are accepted.
 for (const bad of ['', ' ', '0', '-5', '1.5', '15abc', '1e3', '4294967296', 'NaN']) {
   assert(!parseTargetSeconds(bad).ok, `rejects ${JSON.stringify(bad)}`);
