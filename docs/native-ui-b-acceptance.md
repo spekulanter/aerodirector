@@ -194,7 +194,7 @@ cd <the worktree you will launch from>
 H=$(git rev-parse HEAD)                                   # -> -ExpectRepoHead, 40 lowercase hex
 P=$(git status --porcelain)                               # must be EMPTY
 test -z "$P" && CLEAN=true || CLEAN=false
-B=$(git hash-object scripts/native-ui-b-acceptance.ps1)    # git BLOB id (SHA-1), not a sha256
+B=$(git hash-object --no-filters scripts/native-ui-b-acceptance.ps1)    # git BLOB id (SHA-1), not a sha256
 PD=$(printf '%s' "$P" | sha256sum | cut -d' ' -f1)         # porcelain_digest
 sha256sum scripts/native-ui-b-acceptance.ps1               # -> -ExpectScriptSha256
 printf '{"head":"%s","porcelain_empty":%s,"porcelain_digest":"%s","harness_blob_sha256":"%s","generated_at":"%s"}\n' \
@@ -205,10 +205,8 @@ cat attestation.json
 - `harness_blob_sha256` is a **misnomer kept for compatibility**: the value is a
   SHA-1 **git blob id**. The harness recomputes the blob id of the bytes it is
   actually executing and requires an exact case-sensitive match.
-- `generated_at` and `porcelain_digest` are required because a clean-tree *claim* is
-  not enough on its own: without a timestamp and a digest of the actual porcelain
-  output, an attestation produced while the tree was clean would still pass after a
-  later edit at the same head.
+- `generated_at` and `porcelain_digest` record context only. The actual head and blob
+  pins bind the source.
 - `porcelain_empty: false` is **refused**.
 - `-ExpectExeSha256` comes from a **different origin**: it is the sha256 of the
   prebuilt binary, recorded by whoever built it. Nothing in this recipe ties that
@@ -448,7 +446,7 @@ catching `Select-Clip $n - 1`.
 
 ### App-free regressions
 
-`powershell -File scripts\native-ui-b-acceptance.ps1 -SelfTest` runs **51** assertions covering B1-B5
+`powershell -File scripts\native-ui-b-acceptance.ps1 -SelfTest` runs **93** assertions covering B1-B5
 and the privacy and atomicity fixes, and exits non-zero on any failure. It launches no app, builds
 nothing, opens no GUI and never binds the product's CDP port; its only side effects are an ephemeral
 loopback listener (to prove port detection) and one temporary directory (to prove exclusive

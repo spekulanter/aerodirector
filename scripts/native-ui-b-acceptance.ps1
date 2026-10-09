@@ -176,9 +176,8 @@ function Split-SourcePaths($values) {
 function Get-AttestationDefect($att) {
     # Returns '' when a clean-tree attestation carries every field this harness
     # requires, else a one-line reason. Pure so the required-field contract is
-    # regression-tested rather than only exercised on a real launch. A missing
-    # generated_at lets a stale attestation outlive the tree it described; a
-    # missing porcelain_digest leaves the empty-status claim untied to any tree.
+    # regression-tested rather than only exercised on a real launch. generated_at
+    # and porcelain_digest record context only; head and blob pins bind the source.
     if ($null -eq $att) { return 'attestation is not readable JSON' }
     foreach ($f in @('head', 'porcelain_empty', 'harness_blob_sha256', 'generated_at', 'porcelain_digest')) {
         $has = $false
@@ -186,7 +185,7 @@ function Get-AttestationDefect($att) {
         if (-not $has) { return ('attestation is missing the required field ' + $f) }
         if ([string]$att.$f -eq '') { return ('attestation field ' + $f + ' is empty') }
     }
-    if ($att.porcelain_empty -ne $true) { return 'attestation reports a DIRTY worktree' }
+    if ($att.porcelain_empty -isnot [bool] -or -not $att.porcelain_empty) { return 'attestation reports a DIRTY worktree or is not a strict boolean' }
     return ''
 }
 function Test-SafePathLiteral([string]$value) {
@@ -618,6 +617,14 @@ function Invoke-SelfTest {
     St-Check 'R2 a null attestation is refused' ((Get-AttestationDefect $null) -ne '') (Get-AttestationDefect $null)
     # The documented recipe must emit exactly the fields the harness requires.
     St-Check 'R2 the documented attestation recipe names all five required fields' ((Select-String -LiteralPath $PSCommandPath -Pattern 'porcelain_digest' -Quiet) -and (Select-String -LiteralPath (Join-Path (Split-Path -Parent $PSCommandPath) '..\docs\native-ui-b-acceptance.md') -Pattern 'generated_at' -Quiet)) ''
+
+    $boolStr = [pscustomobject]@{ head = 'a'; porcelain_empty = 'true'; harness_blob_sha256 = 'b'; generated_at = 'c'; porcelain_digest = 'd' }
+    St-Check 'N4 a string "true" for porcelain_empty is refused as not a strict boolean' ((Get-AttestationDefect $boolStr) -match 'strict boolean') (Get-AttestationDefect $boolStr)
+    $boolNum = [pscustomobject]@{ head = 'a'; porcelain_empty = 1; harness_blob_sha256 = 'b'; generated_at = 'c'; porcelain_digest = 'd' }
+    St-Check 'N4 an integer 1 for porcelain_empty is refused as not a strict boolean' ((Get-AttestationDefect $boolNum) -match 'strict boolean') (Get-AttestationDefect $boolNum)
+
+    $fakeBanner = [pscustomobject]@{ scope = 'screen'; nodes = 1; text = 'cannot decode C:\private\owner\clip.mp4' }
+    St-Check 'N1 Banner-Describe emits categorical data only, never the raw text' (-not ((Banner-Describe $fakeBanner) -match 'C:\\private')) (Banner-Describe $fakeBanner)
 
     Write-Host ''
     Write-Host ('self-test: pass=' + $script:stPass + ' fail=' + $script:stFail)
@@ -3028,7 +3035,7 @@ function Main-Flow {
     $script:obs['c9_repro'] = [pscustomobject]@{
         selection_after_switch = $(if ($selC9) { $selC9.sel } else { 'unreadable' })
         clips_after_switch = $clipsC9
-        banner_after_split = (Scrub-Private ([string]$bannerC9))
+        banner_after_split = (Banner-Classify ([string]$bannerC9))
         rev_after_split = $revC9c
         clips_after_split = $clipsC9b
     }
