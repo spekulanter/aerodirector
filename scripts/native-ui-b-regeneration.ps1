@@ -213,6 +213,12 @@ $script:deadlineHit = $false
 $script:submitCalls = 0
 $script:runtimeErrorTotal = 0
 $script:runtimeErrorHard = 0
+$script:runtimeErrorExpectedFatal = 0
+# Messages this run threw on purpose through Fatal. Each is already a counted
+# failure and sets hadError, so its error record is classified rather than reported
+# a second time as an unexpected runtime error. The match is against this run's own
+# recorded messages - never a text pattern list.
+$script:fatalMessages = New-Object System.Collections.Generic.List[string]
 $script:runtimeErrorMessages = New-Object System.Collections.Generic.List[string]
 $script:keptPaths = @()
 $script:keptForRedaction = @()
@@ -515,7 +521,9 @@ function Validate-Pins {
         $gitBase = @('--git-dir', $gd, '--work-tree', $repo)
         $rHead = Invoke-Git ($gitBase + @('rev-parse', 'HEAD'))
         $rStat = Invoke-Git ($gitBase + @('status', '--porcelain', '--untracked-files=no'))
-        $rBlob = Invoke-Git ($gitBase + @('hash-object', '--', 'scripts/native-ui-b-regeneration.ps1'))
+        # Absolute path: this process's working directory is not the repository, and
+        # a relative one silently yields no blob.
+        $rBlob = Invoke-Git ($gitBase + @('hash-object', '--', $PSCommandPath))
         if ($rHead.ok -and $rStat.ok) {
             $head = $rHead.out
             $blob = $rBlob.out
@@ -585,6 +593,7 @@ function Note-Row-Errors([string]$row) {
     foreach ($e in $errs) {
         $m = Redact-Text ([string]$e)
         $msgs += $m
+        if (Test-Expected-Fatal ([string]$e)) { $script:runtimeErrorExpectedFatal++; continue }
         $script:runtimeErrorHard++
         Fail ($row + ': unexpected runtime error record: ' + $m)
     }
@@ -722,11 +731,11 @@ function Witness-Source-Immutability {
 }
 function Note-Runtime-Errors([string]$phase) {
     # A non-terminating runtime error is a harness defect even when every assertion
-    # passed: the review of the previous head proved it (an OrderedDictionary.Clone
-    # call that does not exist in PS 5.1 wrote a stderr record while the assertion
-    # count stayed green). Records naming a missing member or a null invocation fail
-    # the run; every record is written to the summary so a reviewer sees what the run
-    # would otherwise have swallowed.
+    # passed: an earlier head proved it (an OrderedDictionary.Clone call that does not
+    # exist in PS 5.1 wrote a stderr record while the assertion count stayed green).
+    # EVERY record fails the run except one this run threw through Fatal itself, which
+    # is already counted; all of them are written to the summary so a reviewer sees
+    # what the run would otherwise have swallowed.
     $errs = @($Error)
     $script:obs['runtime_error_records_' + $phase] = $errs.Count
     if ($errs.Count -eq 0) { return 0 }
@@ -738,7 +747,9 @@ function Note-Runtime-Errors([string]$phase) {
         $script:runtimeErrorTotal++
         $script:runtimeErrorMessages.Add($m)
         # No pattern is forgiven here. The only excused records are the ones a probe
-        # consumed at its own call site, and they never reach this list.
+        # consumed at its own call site (they never reach this list) and this run's
+        # own Fatal throws, which are already counted failures.
+        if (Test-Expected-Fatal ([string]$e)) { $script:runtimeErrorExpectedFatal++; continue }
         $hard++
         $script:runtimeErrorHard++
         Fail ('unexpected runtime error in ' + $phase + ': ' + $m)
@@ -801,7 +812,15 @@ function Block-Remaining($why) {
 function Fatal($msg) {
     if ($script:appProc -and -not (App-Alive)) { Note-AppExit ('fatal: ' + $msg) }
     Fail ("FATAL: " + $msg)
+    $script:fatalMessages.Add([string]$msg)
     throw $msg
+}
+function Test-Expected-Fatal([string]$msg) {
+    # True only for a record whose text is one this run threw through Fatal itself.
+    foreach ($f in $script:fatalMessages) {
+        if ($f -and $msg.StartsWith($f, [System.StringComparison]::Ordinal)) { return $true }
+    }
+    return $false
 }
 function Begin-Group([string]$row) {
     $script:rowInvalidated = $false
@@ -2261,6 +2280,28 @@ function Run-SelfCheck {
     & $sc 'a missing attestation file is refused, not ignored' ((Test-Attestation (Join-Path $RunRoot 'nope.json') $fakeHead $selfSha) -ne '')
     & $sc 'no attestation at all is refused when git could not verify' ((Test-Attestation '' $fakeHead $selfSha) -ne '')
     Remove-Item -LiteralPath $att -Force -ErrorAction SilentlyContinue
+
+    # 19b. A deliberate Fatal is already a counted failure, so its record is
+    #      classified instead of being reported twice - while an unrelated record
+    #      still fails. The classification matches this run's own thrown messages,
+    #      not a text pattern, so it cannot excuse anything else.
+    $snapF = Snapshot-RunState
+    $hardBeforeF = $script:runtimeErrorHard
+    $failBeforeF = $script:failures
+    try { Fatal 'self-check deliberate fatal' } catch { }
+    $Error.Add('self-check deliberate fatal')
+    Begin-Group 'g7e-below-anchor'
+    $Error.Add('self-check unrelated defect: Cannot convert value "x"')
+    End-Group
+    & $sc 'a deliberate Fatal record is classified, not double-counted as unexpected' ($script:runtimeErrorHard -eq ($hardBeforeF + 1))
+    & $sc 'the unrelated record still fails its row' ($script:ledgerRows['g7e-below-anchor']['state'] -eq 'FAIL')
+    & $sc 'the Fatal itself was counted as a failure' ($script:failures -ge ($failBeforeF + 2))
+    & $sc 'an unrecorded message is never treated as an expected Fatal' (-not (Test-Expected-Fatal 'some other text'))
+    & $sc 'the classified Fatal is reported separately in the summary' ($script:runtimeErrorExpectedFatal -ge 1)
+    Restore-RunState $snapF
+    $script:fatalMessages.Clear()
+    $script:runtimeErrorExpectedFatal = 0
+    $Error.Clear()
 
     # 20. N27: a BLOCK is never downgraded, and a deadline cannot create a PASS.
     $snap8 = Snapshot-RunState
@@ -4371,6 +4412,7 @@ $script:obs['pin_script_sha256'] = $script:pinScriptSha
 $script:obs['pin_worktree_clean'] = $script:pinWorktreeClean
 $script:obs['runtime_error_records_total'] = $script:runtimeErrorTotal
 $script:obs['runtime_error_records_unexpected'] = $script:runtimeErrorHard
+$script:obs['runtime_error_records_expected_fatal'] = $script:runtimeErrorExpectedFatal
 $script:obs['runtime_error_messages'] = @($script:runtimeErrorMessages)
 $script:obs['deadline_expired'] = [bool]$script:deadlineHit
 $script:obs['submit_calls'] = $script:submitCalls
