@@ -20,6 +20,7 @@ import { STATUS, decide, formatVerdict, parseEvents } from './verdict.mjs';
 
 const EXIT = { [STATUS.PASS]: 0, [STATUS.FAIL]: 1, [STATUS.UNPROVEN]: 2, [STATUS.BLOCK]: 3 };
 const HEX40 = /^[0-9a-f]{40}$/;
+const HEX64 = /^[0-9a-f]{64}$/;
 export const REQUIRED_PHASES = ['cdp_connect', 'dialog_open', 'window_poll', 'dialog_cancel'];
 // Must match the gate names the harness emits in Preflight/Preflight-Ui. An
 // input the harness never validated is treated as an input that failed.
@@ -54,6 +55,8 @@ function parseArgv(argv) {
       case '--arm': out.arm = next(); break;
       case '--base': out.base = next(); break;
       case '--head': out.head = next(); break;
+      case '--product-head': out.productHead = next(); break;
+      case '--exe-sha256': out.exeSha256 = next(); break;
       case '--port': out.port = Number(next()); break;
       case '--evidence-root': out.evidenceRoot = next(); break;
       case '--deadline-ms': out.deadlineMs = Number(next()); break;
@@ -68,12 +71,13 @@ function parseArgv(argv) {
 /** Validate the caller's own inputs before any run is trusted. */
 export function validateArgs(a) {
   const problems = [];
-  for (const k of ['events', 'script', 'arm', 'base', 'port', 'evidenceRoot']) {
+  for (const k of ['events', 'script', 'arm', 'base', 'port', 'evidenceRoot', 'exeSha256']) {
     if (a[k] === undefined || a[k] === '') problems.push(`missing --${k.replace(/([A-Z])/g, '-$1').toLowerCase()}`);
   }
   if (a.arm !== 'head' && a.arm !== 'base') problems.push(`--arm must be head or base, got ${JSON.stringify(a.arm)}`);
-  if (a.arm === 'head' && !HEX40.test(String(a.head))) problems.push('--head must be a full 40-hex sha when --arm head');
+  if (a.arm === 'head' && !HEX40.test(String(a.productHead))) problems.push('--product-head must be a full 40-hex sha when --arm head');
   if (!HEX40.test(String(a.base))) problems.push('--base must be a full 40-hex sha');
+  if (!HEX64.test(String(a.exeSha256))) problems.push('--exe-sha256 must be a full 64-hex sha');
   if (!Number.isInteger(a.port) || a.port <= 0 || a.port > 65535) problems.push(`--port must be an integer 1-65535, got ${JSON.stringify(a.port)}`);
   const deadline = a.deadlineMs ?? DEFAULT_DEADLINE_MS;
   if (!Number.isFinite(deadline) || deadline <= 0) problems.push(`--deadline-ms must be a positive number, got ${JSON.stringify(a.deadlineMs)}`);
@@ -84,21 +88,43 @@ export function validateArgs(a) {
  * The differential is what makes R-B66-1 about PR #66 rather than about dialogs.
  * It is only "observed" when the other arm produced a decidable verdict file.
  */
-export function checkDifferential(file, thisArm) {
+export function checkDifferential(file, thisArm, expArgs) {
   if (!file) return { observed: false, reason: 'no --differential-file: the other arm was not run' };
-  let other;
+  let otherRaw;
   try {
-    other = JSON.parse(readFileSync(file, 'utf8'));
+    otherRaw = readFileSync(file, 'utf8');
   } catch (e) {
     return { observed: false, reason: `--differential-file is unreadable: ${e.message}` };
   }
-  if (!other || typeof other !== 'object') return { observed: false, reason: '--differential-file is not a verdict object' };
-  if (other.arm === thisArm) return { observed: false, reason: `--differential-file is the same arm (${thisArm}), not the other one` };
-  if (!Object.values(STATUS).includes(other.overall)) {
-    return { observed: false, reason: `--differential-file has no usable overall verdict (${JSON.stringify(other.overall)})` };
+  const otherLog = parseEvents(otherRaw.split(/\r?\n/));
+  
+  const otherRs = otherLog.events.find(e => e.ev === 'run_start');
+  if (!otherRs) return { observed: false, reason: 'other arm events lack run_start' };
+  
+  if (otherRs.arm === thisArm) return { observed: false, reason: `--differential-file is the same arm (${thisArm}), not the other one` };
+  if (otherRs.script_sha256 !== expArgs.scriptSha256) return { observed: false, reason: `other arm script_sha256 mismatch` };
+  if (otherRs.exe_sha256 !== expArgs.exeSha256) return { observed: false, reason: `other arm exe_sha256 mismatch` };
+  
+  // Decide the other arm
+  const otherVerdict = decide(otherLog, { ...expArgs, arm: otherRs.arm, differentialObserved: true, productHead: otherRs.product_head });
+  
+  if (otherVerdict.overall === STATUS.BLOCK) return { observed: false, reason: `the ${otherRs.arm} arm was BLOCK` };
+  
+  if (otherRs.arm === 'base') {
+    if (!otherVerdict.p0prime.holds) return { observed: false, reason: 'base arm P0 prime did not hold' };
+    const r1 = otherVerdict.rows.find(r => r.id === 'R-B66-1');
+    if (!r1 || r1.status !== STATUS.FAIL || !r1.reasons.some(r => r.includes('was NOT disabled'))) {
+      return { observed: false, reason: 'base arm R-B66-1 did not FAIL on disabled loss' };
+    }
+    const marks = otherLog.events.filter(e => e.ev === 'timeline_mark' && e.phase === 'window');
+    if (marks.length >= 2) {
+      if (marks[0].playhead_left === marks[marks.length - 1].playhead_left) {
+        return { observed: false, reason: 'base arm . press did not change playhead' };
+      }
+    }
   }
-  if (other.overall === STATUS.BLOCK) return { observed: false, reason: `the ${other.arm} arm was BLOCK, so it cannot serve as a differential` };
-  return { observed: true, reason: `${other.arm} arm verdict: ${other.overall}` };
+
+  return { observed: true, reason: `${otherRs.arm} arm differential conditions met` };
 }
 
 export function main(argv = process.argv.slice(2)) {
@@ -134,10 +160,11 @@ function runMain(argv) {
   }
 
   const log = parseEvents(raw.split(/\r?\n/));
-  const diff = checkDifferential(a.differentialFile, a.arm);
-  const verdict = decide(log, {
+  
+  const expArgs = {
     base: a.base,
-    head: a.arm === 'head' ? a.head : a.base,
+    productHead: a.arm === 'head' ? a.productHead : a.base,
+    exeSha256: a.exeSha256,
     scriptSha256,
     cdpPort: a.port,
     evidenceRoot: a.evidenceRoot,
@@ -149,6 +176,12 @@ function runMain(argv) {
     minReadSpanMs: 2000,
     revDeltaExpected: 1,
     projectWritesExpected: 1,
+  };
+
+  const diff = checkDifferential(a.differentialFile, a.arm, expArgs);
+  
+  const verdict = decide(log, {
+    ...expArgs,
     differentialObserved: diff.observed,
   });
 

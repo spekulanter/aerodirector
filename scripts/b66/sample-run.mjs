@@ -20,9 +20,8 @@ export const disabledAll = (v) => Object.fromEntries(TOKENLESS_CONTROLS.map((c) 
 /** A run that genuinely observed the overlap and everything it claims. */
 export function goodRun() {
   return [
-    {
-      ev: 'run_start', ms: 0, arm: 'head', head: HEAD, base: BASE, script_sha256: SCRIPT,
-      dirty: 0, exe_kind: 'supplied', cdp_port: PORT, run_root: `${ROOT}/run-1`,
+    { ev: 'run_start', ms: 0, arm: 'head', head: HEAD, base: BASE, product_head: HEAD, script_sha256: SCRIPT,
+      dirty: 0, exe_kind: 'supplied', exe_sha256: '0000000000000000000000000000000000000000000000000000000000000000', cdp_port: PORT, run_root: `${ROOT}/run-1`,
     },
     ...INPUTS.map((name, i) => ({ ev: 'gate', ms: 1 + i, name, ok: true, detail: 'validated' })),
     { ev: 'app', ms: 100, state: 'launched', pid: 4242 },
@@ -41,19 +40,18 @@ export function goodRun() {
     { ev: 'action', ms: 8000, phase: 'setup', kind: 'uia_invoke', target: 'Generate', ok: true },
     { ev: 'timing', ms: 9500, phase: 'dialog_open', elapsed_ms: 1200, budget_ms: 25000, exceeded: false },
     // The measured window: Open clicked while the generation still runs.
-    { ev: 'action', ms: 9800, phase: 'window', kind: 'uia_invoke', target: 'Open', ok: true },
+    { ev: 'action', ms: 9800, phase: 'window', kind: 'dom_click', target: 'Open', ok: true },
+    { ev: 'probe', ms: 9900, phase: 'window', dialog_present: true, onetap: true, inflight: true, studio: false },
     { ev: 'dialog', ms: 10000, phase: 'window', state: 'open' },
     { ev: 'timing', ms: 10100, phase: 'window_poll', elapsed_ms: 2000, budget_ms: 60000, exceeded: false },
     { ev: 'nav', ms: 12000, from: 'OneTap', to: 'Studio', dialog_present: true },
     { ev: 'plan_applied', ms: 12100, clips: 1 },
     { ev: 'controls', ms: 12500, scope: '.TopBar-actions', dialog_present: true, items: disabledAll(true) },
-    { ev: 'timeline_mark', ms: 12600, clips: 1, playhead_left: null },
-    { ev: 'action', ms: 12700, phase: 'window', kind: 'keydown', target: 's', ok: true },
-    { ev: 'action', ms: 12800, phase: 'window', kind: 'keydown', target: ',', ok: true },
+    { ev: 'timeline_mark', ms: 12600, clips: 1, playhead_left: '0px' },
     { ev: 'controls', ms: 13500, scope: '.TopBar-actions', dialog_present: true, items: disabledAll(true) },
     { ev: 'action', ms: 13600, phase: 'window', kind: 'keydown', target: '.', ok: true },
     { ev: 'controls', ms: 14600, scope: '.TopBar-actions', dialog_present: true, items: disabledAll(true) },
-    { ev: 'timeline_mark', ms: 14700, clips: 1, playhead_left: null },
+    { ev: 'timeline_mark', ms: 14700, clips: 1, playhead_left: '0px' },
     { ev: 'timing', ms: 15000, phase: 'dialog_cancel', elapsed_ms: 300, budget_ms: 15000, exceeded: false },
     { ev: 'action', ms: 15000, phase: 'window', kind: 'dialog_cancel', target: 'Cancel', ok: true },
     { ev: 'dialog', ms: 15200, phase: 'window', state: 'gone' },
@@ -72,6 +70,8 @@ export function expectations(over = {}) {
   return {
     base: BASE,
     head: HEAD,
+    productHead: HEAD,
+    exeSha256: '0000000000000000000000000000000000000000000000000000000000000000',
     scriptSha256: SCRIPT,
     cdpPort: PORT,
     evidenceRoot: ROOT,

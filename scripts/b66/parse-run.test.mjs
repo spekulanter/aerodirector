@@ -11,7 +11,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { STATUS } from './verdict.mjs';
-import { BASE, HEAD, PORT, ROOT, goodRun } from './sample-run.mjs';
+import { BASE, HEAD, PORT, ROOT, goodRun, expectations, disabledAll } from './sample-run.mjs';
 import {
   REQUIRED_INPUTS,
   REQUIRED_PHASES,
@@ -57,7 +57,8 @@ function makeRun(mutate = (e) => e, over = {}) {
       '--script', script,
       '--arm', over.arm ?? 'head',
       '--base', over.base ?? BASE,
-      '--head', over.head ?? HEAD,
+      '--product-head', over.head ?? HEAD,
+      '--exe-sha256', over.exeSha256 ?? '0'.repeat(64),
       '--port', String(over.port ?? PORT),
       '--evidence-root', over.evidenceRoot ?? ROOT,
       ...(over.extra ?? []),
@@ -67,19 +68,19 @@ function makeRun(mutate = (e) => e, over = {}) {
 
 const drive = (r) => quiet(() => main(r.argv));
 
-test('a genuine run exits 0 and writes a verdict file', () => {
+test('a lone head run exits 2 (UNPROVEN) and writes a verdict file', () => {
   const r = makeRun(undefined, { extra: ['--out', join(mkdtempSync(join(tmpdir(), 'b66-out-')), 'verdict.json')] });
   const out = r.argv[r.argv.length - 1];
-  assert.equal(drive(r), EXIT[STATUS.PASS]);
+  assert.equal(drive(r), EXIT[STATUS.UNPROVEN]);
   const v = JSON.parse(readFileSync(out, 'utf8'));
-  assert.equal(v.overall, STATUS.PASS);
+  assert.equal(v.overall, STATUS.UNPROVEN);
   assert.equal(v.arm, 'head');
   assert.equal(v.script_sha256_recomputed, r.sha);
   assert.equal(v.differential.observed, false);
   assert.match(v.differential.reason, /was not run/);
   assert.deepEqual(v.rows.map((x) => [x.id, x.status]), [
-    ['R-B66-1', STATUS.PASS],
-    ['R-B66-2', STATUS.PASS],
+    ['R-B66-1', STATUS.UNPROVEN],
+    ['R-B66-2', STATUS.UNPROVEN],
     ['R-B66-3', STATUS.PASS],
   ]);
 });
@@ -160,16 +161,18 @@ test('validateArgs names every problem it finds', () => {
     'missing --base',
     'missing --port',
     'missing --evidence-root',
+    'missing --exe-sha256',
     '--arm must be head or base, got undefined',
     '--base must be a full 40-hex sha',
+    '--exe-sha256 must be a full 64-hex sha',
     '--port must be an integer 1-65535, got undefined',
   ]);
-  const p = validateArgs({ events: 'e', script: 's', arm: 'head', base: 'f95', port: 1, evidenceRoot: 'r' });
-  assert.ok(p.some((x) => /--head must be a full 40-hex/.test(x)), p.join('; '));
+  const p = validateArgs({ events: 'e', script: 's', arm: 'head', base: 'f95', port: 1, evidenceRoot: 'r', exeSha256: '0'.repeat(64) });
+  assert.ok(p.some((x) => /--product-head must be a full 40-hex/.test(x)), p.join('; '));
   assert.ok(p.some((x) => /--base must be a full 40-hex/.test(x)), p.join('; '));
-  // The base arm pins head to base, so --head is not required there.
+  // The base arm pins head to base, so --product-head is not required there.
   assert.deepEqual(
-    validateArgs({ events: 'e', script: 's', arm: 'base', base: BASE, port: PORT, evidenceRoot: ROOT }),
+    validateArgs({ events: 'e', script: 's', arm: 'base', base: BASE, port: PORT, evidenceRoot: ROOT, exeSha256: '0'.repeat(64) }),
     [],
   );
 });
@@ -183,29 +186,36 @@ test('UsageError carries the message and USAGE is printable', () => {
 
 test('the differential is only observed from a decidable verdict of the OTHER arm', () => {
   const dir = mkdtempSync(join(tmpdir(), 'b66-diff-'));
-  const write = (name, obj) => {
+  const write = (name, evs) => {
     const p = join(dir, name);
-    writeFileSync(p, JSON.stringify(obj));
+    writeFileSync(p, evs.map(e => JSON.stringify(e)).join('\n'));
     return p;
   };
-  assert.equal(checkDifferential(undefined, 'head').observed, false);
-  assert.match(checkDifferential(undefined, 'head').reason, /was not run/);
-  assert.equal(checkDifferential(join(dir, 'absent.json'), 'head').observed, false);
-  assert.equal(checkDifferential(write('same.json', { arm: 'head', overall: 'PASS' }), 'head').observed, false);
-  assert.match(checkDifferential(write('same2.json', { arm: 'head', overall: 'PASS' }), 'head').reason, /same arm/);
-  assert.equal(checkDifferential(write('blocked.json', { arm: 'base', overall: 'BLOCK' }), 'head').observed, false);
-  assert.match(checkDifferential(write('noverdict.json', { arm: 'base' }), 'head').reason, /no usable overall/);
-  const ok = checkDifferential(write('base.json', { arm: 'base', overall: 'FAIL' }), 'head');
+  const expArgs = expectations({ exeSha256: '0000000000000000000000000000000000000000000000000000000000000000' });
+  const modRs = (arm) => goodRun().map(e => e.ev === 'run_start' ? { ...e, arm } : e);
+  const blockRs = () => goodRun().map(e => e.ev === 'run_start' ? { ...e, arm: 'base', script_sha256: 'a' } : e);
+
+  assert.equal(checkDifferential(undefined, 'head', expArgs).observed, false);
+  assert.match(checkDifferential(undefined, 'head', expArgs).reason, /was not run/);
+  assert.equal(checkDifferential(join(dir, 'absent.jsonl'), 'head', expArgs).observed, false);
+  assert.equal(checkDifferential(write('same.jsonl', modRs('head')), 'head', expArgs).observed, false);
+  assert.match(checkDifferential(write('same2.jsonl', modRs('head')), 'head', expArgs).reason, /same arm/);
+  assert.equal(checkDifferential(write('blocked.jsonl', blockRs()), 'head', expArgs).observed, false);
+  // Remove the 'noverdict' case since parseEvents will always yield a decide structure now.
+
+  const baseEvents = goodRun().map(e => e.ev === 'run_start' ? { ...e, arm: 'base', head: BASE, product_head: BASE } : e).map(e => e.ev === 'controls' && e.dialog_present ? { ...e, items: disabledAll(false) } : e); // items: disabledAll(false) triggers FAIL for R-B66-1/2
+  const ok = checkDifferential(write('base.jsonl', baseEvents), 'head', expArgs);
   assert.equal(ok.observed, true);
-  assert.match(ok.reason, /base arm verdict: FAIL/);
+  assert.match(ok.reason, /base arm differential conditions met/);
 });
 
 test('with the base arm supplied, the head PASS no longer carries the lone-arm caveat', () => {
   const dir = mkdtempSync(join(tmpdir(), 'b66-both-'));
-  const baseVerdict = join(dir, 'base-verdict.json');
-  writeFileSync(baseVerdict, JSON.stringify({ arm: 'base', overall: STATUS.FAIL }));
+  const baseLog = join(dir, 'base-events.jsonl');
   const out = join(dir, 'head-verdict.json');
-  const r = makeRun(undefined, { extra: ['--differential-file', baseVerdict, '--out', out] });
+  const r = makeRun(undefined, { extra: ['--differential-file', baseLog, '--out', out] });
+  const baseEvents = goodRun().map(e => e.ev === 'run_start' ? { ...e, arm: 'base', head: BASE, product_head: BASE, script_sha256: r.sha } : e).map(e => e.ev === 'controls' && e.dialog_present ? { ...e, items: disabledAll(false) } : e);
+  writeFileSync(baseLog, baseEvents.map(e => JSON.stringify(e)).join('\n'));
   assert.equal(drive(r), EXIT[STATUS.PASS]);
   const v = JSON.parse(readFileSync(out, 'utf8'));
   assert.equal(v.differential.observed, true);

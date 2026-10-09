@@ -20,7 +20,7 @@ import {
 } from './verdict.mjs';
 import { BASE, disabledAll, expectations as exp, goodRun } from './sample-run.mjs';
 
-const run = (events, e = {}) => decide({ events, errors: [] }, exp(e));
+const run = (events, e = {}) => decide({ events, errors: [] }, exp({ differentialObserved: true, ...e }));
 const row = (v, id) => v.rows.find((r) => r.id === id);
 
 test('a run that really observed the overlap passes all three rows', () => {
@@ -35,10 +35,10 @@ test('a run that really observed the overlap passes all three rows', () => {
 });
 
 test('a single arm cannot claim the PR #66 differential', () => {
-  const v = run(goodRun());
-  assert.match(v.notes.join('\n'), /base arm/);
+  const v = run(goodRun(), { differentialObserved: false });
+  assert.match(v.rows.find((r) => r.id === 'R-B66-1').reasons.join('\n'), /downgraded to UNPROVEN/);
   const both = run(goodRun(), { differentialObserved: true });
-  assert.equal(both.notes.filter((n) => /base arm/.test(n)).length, 0);
+  assert.equal(both.overall, STATUS.PASS);
 });
 
 // --- false-pass resistance: the oracle -------------------------------------
@@ -134,7 +134,7 @@ test('a playhead that moved under ,/. fails R-B66-2', () => {
 
 test('dispatching no keys proves no refusal', () => {
   const ev = goodRun().filter((e) => e.kind !== 'keydown');
-  assert.match(row(run(ev), 'R-B66-2').reasons.join('\n'), /no edit keys were dispatched/);
+  assert.match(row(run(ev), 'R-B66-2').reasons.join('\n'), /no "\." edit key/);
 });
 
 // --- false-pass resistance: the aftermath ----------------------------------
@@ -313,9 +313,9 @@ test('running the base while claiming the head arm is rejected', () => {
 
 test('the base arm pins against the base sha', () => {
   const ev = goodRun().map((e) =>
-    e.ev === 'run_start' ? { ...e, arm: 'base', head: BASE } : e,
+    e.ev === 'run_start' ? { ...e, arm: 'base', head: BASE, product_head: BASE } : e,
   );
-  const v = run(ev, { arm: 'base' });
+  const v = run(ev, { arm: 'base', productHead: BASE });
   assert.equal(v.gates.pins.ok, true, v.gates.pins.reasons.join('; '));
   assert.equal(v.arm, 'base');
 });
