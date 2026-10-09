@@ -18,7 +18,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-b-gui-fixtures.
 nothing, writes no manifest, and ends with `FIXTURES_DRYRUN=0` - never with the success marker.
 `-PilotFrames <n>` generates the same seven file shapes at 320x240 with `n` frames into a
 `pilot-` named manifest, for cheap verification; a pilot run is labelled `pilot, NOT the delivered
-pool` and the two pool-sizing checks report `SKIP`, so it can never be mistaken for the pool.
+pool` and the two pool-sizing checks report `SKIP`, so it can never be mistaken for the pool. Pilot
+runs keep the pool file names (including `b-grid-48-1001f.mp4`), so a pilot root is identified by its
+`pilot-manifest.json` and `mode` field, never by the clip names - do not hand a pilot directory to a
+run as if it were the pool.
 
 The script refuses: a root that already exists (so every run owns a fresh, empty directory), a root
 whose path is shallow or trailing-separator-confusing (depth is checked after normalization, which
