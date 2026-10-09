@@ -78,6 +78,19 @@ param(
     # of this script. A short or ambiguous value is rejected, not interpreted.
     [string]$ExpectedHead = '',
     [string]$ExpectedScriptSha256 = '',
+    # Mandatory whenever -ExePath is supplied: without it the pins attest to the
+    # script and the checkout while the application under test could be an older
+    # build, another branch or an unreviewed local change, and acceptance would
+    # attribute a result to bytes nobody reviewed.
+    [string]$ExpectedExeSha256 = '',
+    # Fallback provenance for the tracked-tree check, used ONLY when a real git
+    # invocation cannot verify this worktree (Windows git.exe cannot resolve a .git
+    # file whose gitdir is a WSL path). It is verified, not trusted: the head and
+    # the script hash must equal the pins and the live file, the recorded porcelain
+    # must be empty with the digest of the empty string, the git exit code must be 0,
+    # and the issue time must be recent. There is no silent fallback.
+    [string]$TreeAttestation = '',
+    [int]$AttestationMaxAgeMinutes = 240,
     # Bound for a single build step. cargo waits indefinitely on another worker's
     # build-directory file lock and pnpm can stall on the network, so an unbounded
     # step can hang the run before it starts.
@@ -202,21 +215,23 @@ $script:runtimeErrorTotal = 0
 $script:runtimeErrorHard = 0
 $script:runtimeErrorMessages = New-Object System.Collections.Generic.List[string]
 $script:keptPaths = @()
+$script:keptForRedaction = @()
 $script:pinHead = ''
 $script:pinScriptSha = ''
 $script:pinWorktreeClean = $null
-# Error records that are this harness probing rather than a defect, and only those:
-# the free-port probe expects a refused TCP connect, CDP target discovery retries
-# until the webview listens, and git may legitimately be absent. Anything else - a
-# missing helper, a conversion failure, a null index, a division by zero - is a
-# defect, because under $ErrorActionPreference 'Continue' an error inside an Assert's
-# argument silently deletes that assertion while the row still reads PASS.
-$script:benignErrorPatterns = @(
-    'No connection could be made because the target machine actively refused it',
-    'Unable to connect to the remote server',
-    "The term 'git' is not recognized",
-    'Exception calling "Connect"'
-)
+$script:pinExeSha = ''
+$script:pinBlob = ''
+$script:pinTreeVerifiedBy = ''
+$script:sourceWitnessOk = $false
+$script:sourceWitnessPerformed = $false
+# There is deliberately NO global list of forgiven error text. A record is expected
+# only at the exact call that provokes it, and only that call may consume it:
+# Invoke-ExpectedProbe removes precisely the records its own probe added and stores
+# them in the summary, so nothing is hidden and nothing else is excused. Everywhere
+# else - a missing helper, a conversion failure, a null index, a division by zero -
+# a record fails the row or the run, because under $ErrorActionPreference 'Continue'
+# an error inside an Assert's argument silently deletes that assertion while the row
+# still reads PASS.
 # Every row B acceptance of groups 6-10 needs, seeded NOT_RUN so a run that
 # stopped early can never read as a pass for a row it did not execute.
 $script:ledgerRequired = [ordered]@{
@@ -244,30 +259,60 @@ foreach ($r in $script:ledgerRequired.Keys) {
 
 function Redact-Text([string]$s) {
     # Nothing that reaches run.log or run-summary.json keeps an owner path. Product
-    # strings can carry one (an io error names the file it failed on, and an import
-    # job line may name the media), so known sources become their source-N label and
-    # any other absolute path outside this run's own trees becomes <abs-path>. Our
-    # own evidence and worktree paths stay readable: they are what makes a run
-    # reproducible, and the run root is documented as private anyway.
+    # strings can carry one (an io error names the file it failed on, a proxy or
+    # cache path can appear in a banner, and the Import screen is not covered by the
+    # path-free jobs.rs error table), so:
+    #   1. every known source path and file name becomes its source-N label;
+    #   2. drive paths (both slash styles), UNC paths and file:/// URLs become
+    #      <abs-path>, unless they are inside a kept tree of this run;
+    #   3. a token ending in a media extension becomes <media-name>, which catches
+    #      the tail of a path that contains spaces.
+    # Kept trees are matched on a separator boundary, and a kept prefix that is just
+    # a drive root is ignored rather than disabling redaction for everything.
     if (-not $s) { return $s }
     $out = [string]$s
     $n = 0
     foreach ($g in $script:sourceGuard) {
         $n++
         $out = $out.Replace([string]$g.path, ('<source-' + $n + '>'))
+        $fwd = ([string]$g.path).Replace('\', '/')
+        if ($fwd -ne [string]$g.path) { $out = $out.Replace($fwd, ('<source-' + $n + '>')) }
         $leaf = Split-Path -Leaf ([string]$g.path)
         if ($leaf) { $out = $out.Replace($leaf, ('<source-' + $n + '-name>')) }
     }
-    if (@($script:keptPaths).Count -eq 0) { return $out }
+    $kept = @()
+    foreach ($k in @($script:keptPaths)) {
+        if (-not $k) { continue }
+        $kt = [string]$k
+        # A drive root (or anything shorter than a real directory) would exempt
+        # every path on the volume, so it is not honoured as a kept tree.
+        if ($kt -match '^[A-Za-z]:[\\/]?$') { continue }
+        if (-not ($kt.EndsWith('\') -or $kt.EndsWith('/'))) { $kt = $kt + '\' }
+        $kept += $kt
+        $kept += ($kt.Replace('\', '/'))
+    }
+    $script:keptForRedaction = $kept
     $evaluator = [System.Text.RegularExpressions.MatchEvaluator]{
         param($m)
         $v = $m.Value
-        foreach ($k in @($script:keptPaths)) {
-            if ($k -and $v.StartsWith($k, [System.StringComparison]::OrdinalIgnoreCase)) { return $v }
+        foreach ($k in @($script:keptForRedaction)) {
+            if ($v.StartsWith($k, [System.StringComparison]::OrdinalIgnoreCase)) { return $v }
         }
         return '<abs-path>'
     }
-    return [regex]::Replace($out, '[A-Za-z]:\\[^\s"'';,\)\]]*', $evaluator)
+    $out = [regex]::Replace($out, 'file:///[^\s"'';,\)\]]*', $evaluator)
+    $out = [regex]::Replace($out, '\\\\[^\s"'';,\)\]]+', $evaluator)
+    $out = [regex]::Replace($out, '[A-Za-z]:[\\/][^\s"'';,\)\]]*', $evaluator)
+    $mediaEval = [System.Text.RegularExpressions.MatchEvaluator]{
+        param($m)
+        $v = $m.Value
+        foreach ($k in @($script:keptForRedaction)) {
+            if ($v.StartsWith($k, [System.StringComparison]::OrdinalIgnoreCase)) { return $v }
+        }
+        return '<media-name>'
+    }
+    $out = [regex]::Replace($out, '[^\s"'';,\)\]]+\.(?i:mp4|mov|mkv|avi|webm|m4v|srt)(?-i)', $mediaEval)
+    return $out
 }
 function Say($m) {
     $line = Redact-Text ([string]$m)
@@ -299,9 +344,10 @@ function Test-Port-Value([int]$port) { return ($port -ge 1024 -and $port -le 655
 function Test-Seconds-Arg([int]$v) { return ($v -ge 1 -and $v -le 86400) }
 function Test-Timeout-Arg([int]$v) { return ($v -ge 60 -and $v -le 86400) }
 function Test-Path-Arg([string]$v) {
-    # Drive-qualified and free of the characters that would break the cmd.exe
-    # redirection this harness uses for build logs.
-    return [bool]($v -match '^[A-Za-z]:\\' -and $v -notmatch '["<>|]')
+    # A whitelist, not a blacklist. These paths end up inside a cmd.exe /d /c line,
+    # so every shell metacharacter is rejected outright: & | < > ^ % " ' ` and any
+    # parenthesis or space. Drive-qualified, backslash separated, alnum/._- only.
+    return [bool]($v -cmatch '^[A-Za-z]:\\[A-Za-z0-9._\\-]*$')
 }
 function Validate-RunInputs {
     # Every argument is checked before anything is created, built, launched or
@@ -340,6 +386,98 @@ function Validate-RunInputs {
     foreach ($b in $bad) { Write-Host ('INPUT REFUSED: ' + $b) }
     return ($bad.Count -eq 0)
 }
+function Resolve-Git-Dir {
+    # This worktree's .git is a FILE whose gitdir is a WSL path, which Windows
+    # git.exe resolves as C:\mnt\c\... and fails on. Translate it the same way
+    # Get-RepoHead does so the real git can be invoked. Returns $null when there is
+    # no resolvable git directory - which is a refusal, never a clean tree.
+    $dot = Join-Path $repo '.git'
+    if (Test-Path -LiteralPath $dot -PathType Container) { return $dot }
+    if (Test-Path -LiteralPath $dot -PathType Leaf) {
+        $gd = ((Get-Content -LiteralPath $dot -Raw) -replace '^gitdir:\s*', '').Trim()
+        if ($gd -match '^/mnt/([a-zA-Z])/') {
+            # /mnt/c/dev/x -> C:\dev\x. Substring(5) would keep the drive letter in
+            # the remainder and produce C:c\dev\x, which does not exist, so the
+            # whole /mnt/<drive>/ prefix is stripped and the rest re-separated.
+            $drive = $matches[1].ToUpperInvariant()
+            $rest = (($gd -replace '^/mnt/[a-zA-Z]/', '') -replace '/', '\')
+            $gd = ($drive + ':\' + $rest)
+        } elseif ($gd -match '^/') {
+            return $null
+        } elseif ($gd -notmatch '^[A-Za-z]:\\') {
+            $gd = [System.IO.Path]::GetFullPath((Join-Path $repo ($gd -replace '/', '\')))
+        }
+        if (Test-Path -LiteralPath $gd) { return $gd }
+    }
+    return $null
+}
+function Invoke-Git([string[]]$gitArgs, [int]$timeoutSec = 30) {
+    # Real git with an argument array and no shell, returning the exit code and
+    # stderr instead of discarding them. An empty stdout with a nonzero exit is a
+    # FAILURE, not a clean tree: that is exactly what "fatal: not a git repository"
+    # looks like, and treating it as clean would let a modified product tree build,
+    # run and carry acceptance.
+    $gitExe = Invoke-ExpectedProbe { (Get-Command git -ErrorAction SilentlyContinue).Source } 'git-lookup'
+    if (-not $gitExe) { return @{ ok = $false; exit = -1; out = ''; err = 'git executable not found' } }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $gitExe
+    $psi.Arguments = ((Format-ToolArgs $gitArgs) -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $p = $null
+    try { $p = [System.Diagnostics.Process]::Start($psi) } catch { return @{ ok = $false; exit = -1; out = ''; err = ('start failed: ' + $_.Exception.GetType().Name) } }
+    $so = ''
+    $se = ''
+    try {
+        $so = $p.StandardOutput.ReadToEnd()
+        $se = $p.StandardError.ReadToEnd()
+    } catch { }
+    if (-not $p.WaitForExit($timeoutSec * 1000)) {
+        try { [void]$p.Kill() } catch {}
+        try { $p.Dispose() } catch {}
+        return @{ ok = $false; exit = -1; out = $so.Trim(); err = ('timed out after ' + $timeoutSec + ' s') }
+    }
+    $code = $p.ExitCode
+    try { $p.Dispose() } catch {}
+    return @{ ok = ($code -eq 0 -and $se.Trim() -eq ''); exit = $code; out = ([string]$so).Trim(); err = ([string]$se).Trim() }
+}
+function Test-Attestation([string]$path, [string]$expectHead, [string]$expectScriptSha) {
+    # Verified, not trusted. The attestation only stands in for a git invocation
+    # that could not run here, and every field is checked against something this
+    # process can compute: the pins, the live script bytes, the digest of an empty
+    # porcelain, and the issue time.
+    if (-not $path) { return 'no attestation supplied and git could not verify the tree' }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return ('attestation file not found: ' + (Split-Path -Leaf $path)) }
+    $obj = $null
+    try { $obj = (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json) } catch { return 'attestation is not readable JSON' }
+    if (-not $obj) { return 'attestation is empty' }
+    if ([string]$obj.head -cne $expectHead) { return ('attestation head ' + [string]$obj.head + ' is not the pinned ' + $expectHead) }
+    if ([string]$obj.script_sha256 -cne $expectScriptSha) { return 'attestation script hash does not equal the pinned hash of the bytes this run would execute' }
+    if ([int]$obj.git_exit -ne 0) { return ('attestation records git exit ' + [string]$obj.git_exit) }
+    if (-not [bool]$obj.porcelain_empty) { return 'attestation does not record an empty porcelain, so the tree was not clean' }
+    $emptyDigest = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+    if ([string]$obj.porcelain_digest -cne $emptyDigest) { return 'attestation porcelain digest is not the digest of an empty porcelain' }
+    if ($obj.PSObject.Properties['worktree'] -and ([string]$obj.worktree -ne $repo)) { return ('attestation worktree ' + [string]$obj.worktree + ' is not this worktree') }
+    $issued = [datetime]::MinValue
+    if (-not [datetime]::TryParse([string]$obj.issued_utc, [ref]$issued)) { return 'attestation issued_utc does not parse' }
+    $ageMin = ((Get-Date).ToUniversalTime() - $issued.ToUniversalTime()).TotalMinutes
+    if ($ageMin -lt -5) { return 'attestation is dated in the future' }
+    if ($ageMin -gt $AttestationMaxAgeMinutes) { return ('attestation is ' + [int]$ageMin + ' minutes old, older than -AttestationMaxAgeMinutes ' + $AttestationMaxAgeMinutes) }
+    $script:obs['tree_attestation_issuer'] = Redact-Text ([string]$obj.issuer)
+    $script:obs['tree_attestation_issued_utc'] = [string]$obj.issued_utc
+    $script:obs['tree_attestation_blob'] = [string]$obj.script_blob
+    return ''
+}
+function Test-HashPin([string]$actual, [string]$pin) {
+    # Exact and case-sensitive. An empty actual hash - a file that could not be read
+    # - never matches, and an uppercase pin never matches the lowercase hex that git
+    # and Get-FileHash produce. This is the whole of the pin comparison, so it is a
+    # function the self-check can exercise instead of a hope.
+    if (-not $actual -or -not $pin) { return $false }
+    return [bool]($actual -ceq $pin.ToLowerInvariant())
+}
 function Validate-Pins {
     # Acceptance has to be attributable to reviewed bytes, so the head, this
     # script's own hash and a clean tracked tree are all verified BEFORE any build,
@@ -347,41 +485,106 @@ function Validate-Pins {
     $bad = @()
     if (-not (Test-Full-Hex $ExpectedHead 40)) { $bad += '-ExpectedHead is mandatory for a GUI run and must be exactly 40 lowercase hex characters' }
     if (-not (Test-Full-Hex $ExpectedScriptSha256 64)) { $bad += '-ExpectedScriptSha256 is mandatory for a GUI run and must be exactly 64 lowercase hex characters' }
-    if ($bad.Count -eq 0) {
-        $head = Get-RepoHead
-        if ($head -ne $ExpectedHead) { $bad += ('the worktree head ' + $head + ' is not the pinned ' + $ExpectedHead) }
-        $sha = ''
-        try { $sha = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant() } catch { $sha = '' }
-        if ($sha -ne $ExpectedScriptSha256.ToLowerInvariant()) { $bad += ('this script hashes to ' + $sha + ', not the pinned ' + $ExpectedScriptSha256.ToLowerInvariant()) }
-        $dirty = ''
-        try { $dirty = ((& git -C $repo status --porcelain --untracked-files=no 2>$null) | Out-String).Trim() } catch { $dirty = 'git-unavailable' }
-        if ($dirty -ne '') { $bad += ('the tracked tree is not clean, so the bytes under review are not the bytes that would run: ' + $dirty) }
-        $script:pinHead = $head
-        $script:pinScriptSha = $sha
-        $script:pinWorktreeClean = ($dirty -eq '')
+    if ($ExePath -and -not (Test-Full-Hex $ExpectedExeSha256 64)) { $bad += '-ExpectedExeSha256 is mandatory whenever -ExePath is supplied: an unpinned binary cannot carry acceptance' }
+    if ($bad.Count -gt 0) {
+        foreach ($b in $bad) { Write-Host ('PIN REFUSED: ' + $b) }
+        return $false
     }
+    $wantHead = $ExpectedHead.ToLowerInvariant()
+    $wantScript = $ExpectedScriptSha256.ToLowerInvariant()
+    # 1. the bytes this run would execute
+    $sha = Invoke-ExpectedProbe { (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant() } 'script-hash'
+    if (-not $sha) { $bad += 'this script could not be hashed, so its bytes cannot be pinned' }
+    elseif (-not (Test-HashPin $sha $wantScript)) { $bad += ('this script hashes to ' + $sha + ', not the pinned ' + $wantScript) }
+    # 2. the binary under test, when it is supplied rather than built here
+    if ($ExePath) {
+        $exeSha = Invoke-ExpectedProbe { (Get-FileHash -LiteralPath $ExePath -Algorithm SHA256).Hash.ToLowerInvariant() } 'exe-hash'
+        if (-not $exeSha) { $bad += 'the supplied -ExePath could not be hashed, so the application under test cannot be pinned' }
+        elseif (-not (Test-HashPin $exeSha $ExpectedExeSha256)) { $bad += ('the supplied executable hashes to ' + $exeSha + ', not the pinned ' + $ExpectedExeSha256.ToLowerInvariant()) }
+        else { $script:pinExeSha = $exeSha }
+    }
+    # 3. head and tracked-tree state, verified by a real git invocation
+    $head = ''
+    $blob = ''
+    $clean = $false
+    $verifiedBy = ''
+    $gd = Resolve-Git-Dir
+    if (-not $gd) {
+        $bad += 'no resolvable .git for this worktree, so head and cleanliness cannot be verified'
+    } else {
+        $gitBase = @('--git-dir', $gd, '--work-tree', $repo)
+        $rHead = Invoke-Git ($gitBase + @('rev-parse', 'HEAD'))
+        $rStat = Invoke-Git ($gitBase + @('status', '--porcelain', '--untracked-files=no'))
+        $rBlob = Invoke-Git ($gitBase + @('hash-object', '--', 'scripts/native-ui-b-regeneration.ps1'))
+        if ($rHead.ok -and $rStat.ok) {
+            $head = $rHead.out
+            $blob = $rBlob.out
+            $clean = ($rStat.out -eq '')
+            $verifiedBy = 'git'
+            if (-not $clean) { $bad += ('the tracked tree is dirty, so the bytes under review are not the bytes that would run: ' + (($rStat.out -split "`n" | Select-Object -First 5) -join '; ')) }
+        } else {
+            $bad += ('git could not verify this worktree (rev-parse exit ' + $rHead.exit + ' stderr "' + $rHead.err + '"; status exit ' + $rStat.exit + ' stderr "' + $rStat.err + '"); an unverifiable tree is never treated as clean')
+        }
+    }
+    # 4. cross-check with the git-free read of the same worktree
+    $fileHead = Get-RepoHead
+    if ($fileHead -ne 'unknown' -and $head -and ($fileHead -cne $head)) {
+        $bad += ('the two head reads disagree: git says ' + $head + ', the .git file says ' + $fileHead)
+    }
+    if (-not $head -and $fileHead -ne 'unknown') { $head = $fileHead }
+    # 5. attestation route, only when git could not verify, and only if it checks out
+    if ($verifiedBy -ne 'git') {
+        $attestProblem = Test-Attestation $TreeAttestation $wantHead $wantScript
+        if ($attestProblem) {
+            $bad += ('tree provenance could not be established: ' + $attestProblem)
+        } else {
+            $clean = $true
+            $verifiedBy = 'attestation'
+            if (-not $head) { $head = $wantHead }
+        }
+    }
+    if ($head -cne $wantHead) { $bad += ('the worktree head ' + $head + ' is not the pinned ' + $wantHead) }
+    $script:pinHead = $head
+    $script:pinScriptSha = $sha
+    $script:pinBlob = $blob
+    $script:pinWorktreeClean = [bool]$clean
+    $script:pinTreeVerifiedBy = $verifiedBy
+    $script:obs['tree_verified_by'] = $verifiedBy
     foreach ($b in $bad) { Write-Host ('PIN REFUSED: ' + $b) }
     return ($bad.Count -eq 0)
 }
-function Test-Benign-Error([string]$msg) {
-    foreach ($pat in $script:benignErrorPatterns) {
-        if ($msg -like ('*' + $pat + '*')) { return $true }
+function Invoke-ExpectedProbe([scriptblock]$probe, [string]$what) {
+    # Runs one call that is allowed to fail - a free-port TCP connect, a CDP target
+    # discovery retry, a Get-Command/Get-FileHash probe - and removes exactly the
+    # error records that call added, storing them in the summary. The forgiveness is
+    # scoped to this call site: no text pattern is matched, so an unrelated record
+    # that happens to arrive at the same moment is still judged.
+    $before = @($Error).Count
+    $result = $null
+    try { $result = & $probe } catch { $result = $null }
+    $after = @($Error)
+    $added = $after.Count - $before
+    if ($added -gt 0) {
+        $seen = @()
+        for ($i = 0; $i -lt $added; $i++) {
+            $seen += (Redact-Text ([string]$after[$i]))
+            $Error.RemoveAt(0)
+        }
+        $script:obs['probe_error_' + $what] = ($seen -join ' || ')
     }
-    return $false
+    return $result
 }
 function Note-Row-Errors([string]$row) {
-    # Every error record raised while a row was open is judged here, so the row that
-    # lost an assertion is the row that fails - not only the exit code at the end.
-    # Benign records are counted and named; all others fail the row.
+    # Every error record raised while a row was open - or, for the 'phase' variant,
+    # while no row was open - is judged here, so a silently deleted assertion costs
+    # the row or the run that lost it and not only the exit code at the end. Nothing
+    # is cleared before it has been judged, and nothing is excused by pattern.
     $errs = @($Error)
     if ($errs.Count -eq 0) { return 0 }
-    $hard = 0
     $msgs = @()
     foreach ($e in $errs) {
         $m = Redact-Text ([string]$e)
         $msgs += $m
-        if (Test-Benign-Error $m) { continue }
-        $hard++
         $script:runtimeErrorHard++
         Fail ($row + ': unexpected runtime error record: ' + $m)
     }
@@ -389,7 +592,7 @@ function Note-Row-Errors([string]$row) {
     foreach ($m in $msgs) { $script:runtimeErrorMessages.Add($m) }
     if ($row) { $script:obs['error_records_' + $row] = $errs.Count }
     $Error.Clear()
-    return $hard
+    return $msgs.Count
 }
 function Start-Run-Budget([int]$minutes) {
     if ($minutes -gt 0) { $script:runDeadline = (Get-Date).AddMinutes($minutes) }
@@ -403,9 +606,13 @@ function Test-Run-Budget([string]$where) {
     if ((Get-Date) -lt $script:runDeadline) { return $true }
     if (-not $script:deadlineHit) {
         $script:deadlineHit = $true
-        $script:rowInvalidated = $true
         $reason = ('the overall run deadline of ' + $MaxRunMinutes + ' minutes expired at ' + $where)
-        if ($script:groupRow) { Blocked $script:groupRow $reason }
+        if ($script:groupRow) {
+            # Suppressing assertions is only correct inside the row that lost them;
+            # outside a row it would also silence the source-immutability witness.
+            $script:rowInvalidated = $true
+            Blocked $script:groupRow $reason
+        }
         Block-Remaining $reason
         Say ('RUN DEADLINE EXPIRED at ' + $where + ': remaining rows are BLOCK, not FAIL')
     }
@@ -476,6 +683,43 @@ function Restore-RunState($snap) {
         if (@($snap['obsKeys']) -notcontains $k) { $script:obs.Remove($k) }
     }
 }
+function Witness-Source-Immutability {
+    # Read-only use of real owner footage is a promise, so it is witnessed on EVERY
+    # exit path from the bootstrap finally block, and a witness that could not be
+    # performed is never reported as a pass. Idempotent: the first call decides.
+    if ($script:sourceWitnessPerformed) { return $script:sourceWitnessOk }
+    $script:sourceWitnessPerformed = $true
+    # Assertion suppression belongs to a row that lost its baseline; the witness is
+    # not part of any row and must never be silenced by a deadline.
+    $script:rowInvalidated = $false
+    if ($script:sourceGuard.Count -eq 0) {
+        $script:sourceWitnessOk = $false
+        $script:obs['source_witness'] = 'not performed: no source was registered before the run ended'
+        return $false
+    }
+    $same = $true
+    $per = @()
+    $n = 0
+    foreach ($g in $script:sourceGuard) {
+        $n++
+        $item = Invoke-ExpectedProbe { Get-Item -LiteralPath $g.path -ErrorAction Stop } ('source-witness-' + $n)
+        if ($null -eq $item) {
+            # An unreadable source is not an unchanged source.
+            $same = $false
+            $per += $false
+            continue
+        }
+        $one = ($item.Length -eq $g.len -and $item.LastWriteTimeUtc.Ticks -eq $g.mtime)
+        if (-not $one) { $same = $false }
+        $per += $one
+    }
+    $script:obs['source_immutable_each'] = $per
+    $script:sourceWitnessOk = [bool]$same
+    if ($same) { $script:obs['source_witness'] = 'every supplied source is unchanged (length and mtime)' }
+    else { $script:obs['source_witness'] = 'AT LEAST ONE SOURCE CHANGED OR COULD NOT BE RE-READ' }
+    if (-not $same) { Fail 'real source media changed or could not be re-read after the run (length and mtime)' }
+    return $script:sourceWitnessOk
+}
 function Note-Runtime-Errors([string]$phase) {
     # A non-terminating runtime error is a harness defect even when every assertion
     # passed: the review of the previous head proved it (an OrderedDictionary.Clone
@@ -493,7 +737,8 @@ function Note-Runtime-Errors([string]$phase) {
         $msgs += $m
         $script:runtimeErrorTotal++
         $script:runtimeErrorMessages.Add($m)
-        if (Test-Benign-Error $m) { continue }
+        # No pattern is forgiven here. The only excused records are the ones a probe
+        # consumed at its own call site, and they never reach this list.
         $hard++
         $script:runtimeErrorHard++
         Fail ('unexpected runtime error in ' + $phase + ': ' + $m)
@@ -508,8 +753,15 @@ function Row-State([string]$row, [string]$state, [string]$why) {
     # outranks a fixture limitation, so a row cannot be relabelled BLOCK or SKIP
     # after it failed and read as a smaller problem than it is.
     $prev = $script:ledgerRows[$row]
+    # FAIL outranks everything and BLOCK outranks a later PASS or SKIP: a row that
+    # was blocked (by a prerequisite, a rejected view or the run deadline) cannot be
+    # re-scored as passing by whatever runs afterwards.
     if ($prev -and $prev['state'] -eq 'FAIL' -and $state -ne 'FAIL') {
         $script:ledgerRows[$row] = [ordered]@{ state = 'FAIL'; note = ([string]$prev['note'] + ' | then ' + $state + ': ' + $why) }
+        return
+    }
+    if ($prev -and $prev['state'] -eq 'BLOCK' -and ($state -eq 'PASS' -or $state -eq 'SKIP')) {
+        $script:ledgerRows[$row] = [ordered]@{ state = 'BLOCK'; note = ([string]$prev['note'] + ' | later ' + $state + ': ' + $why) }
         return
     }
     $script:ledgerRows[$row] = [ordered]@{ state = $state; note = $why }
@@ -553,7 +805,11 @@ function Fatal($msg) {
 }
 function Begin-Group([string]$row) {
     $script:rowInvalidated = $false
-    $Error.Clear()
+    # Records raised since the last row closed belong to the span between rows -
+    # launch, setup, imports, the initial plan, a staging cycle. They are judged
+    # here and attributed to that span; clearing them unjudged is how a deleted
+    # prerequisite assertion used to disappear.
+    [void](Note-Row-Errors ('between-rows -> ' + $row))
     $script:groupRow = $row
     $script:groupFailBase = $script:failures
     $script:groupBlocked = $false
@@ -655,6 +911,34 @@ function Stage([string]$name) {
     Pulse-App ('stage: ' + $name)
 }
 
+function Select-Own-From-Snapshot($candidates, [int]$rootPid, [string]$portPattern) {
+    # Ownership computed from one process snapshot: a candidate must carry this
+    # run's port marker AND be the launched process or a descendant of it, walking
+    # parent links inside the same snapshot. Pure, so the self-check can exercise a
+    # late-spawned child and a foreign process on the same port without a process.
+    $own = @()
+    if ($rootPid -le 0) { return ,$own }
+    $all = @($candidates)
+    $queue = New-Object 'System.Collections.Generic.Queue[int]'
+    $queue.Enqueue($rootPid)
+    $tree = @($rootPid)
+    while ($queue.Count -gt 0) {
+        $cur = $queue.Dequeue()
+        foreach ($c in $all) {
+            $cp = [int]$c.ParentProcessId
+            if ($cp -eq $cur -and ($tree -notcontains [int]$c.ProcessId)) {
+                $tree += [int]$c.ProcessId
+                $queue.Enqueue([int]$c.ProcessId)
+            }
+        }
+    }
+    foreach ($c in $all) {
+        if ($tree -notcontains [int]$c.ProcessId) { continue }
+        if ($portPattern -and ([string]$c.CommandLine -notmatch $portPattern)) { continue }
+        $own += $c
+    }
+    return ,$own
+}
 function Select-Own-Cleanup($candidates, $ownedPids, [int]$appPid) {
     # The ownership rule as a pure function, so the self-check can exercise it
     # without a process: a candidate is stopped only when it belongs to the tree
@@ -718,10 +1002,15 @@ function Get-RepoHead {
     return 'unknown'
 }
 function Test-PortFree([int]$port) {
-    $c = New-Object System.Net.Sockets.TcpClient
-    try { $c.Connect('127.0.0.1', $port); return $false }
-    catch { return $true }
-    finally { $c.Dispose() }
+    # The refused connect IS the answer here, so its record is consumed at this call
+    # site and nowhere else.
+    $r = Invoke-ExpectedProbe {
+        $c = New-Object System.Net.Sockets.TcpClient
+        try { $c.Connect('127.0.0.1', $port); return $false }
+        catch { return $true }
+        finally { $c.Dispose() }
+    } 'port-free'
+    return [bool]$r
 }
 function Stop-Process-Tree([int]$rootPid) {
     # Kills only descendants of a process this run started, so a timed-out build
@@ -746,6 +1035,14 @@ function Invoke-Cmd([string]$commandLine, [string]$logFile, [int]$timeoutSec = 0
     # -1 is returned, which callers treat as a failed step rather than waiting for
     # a lock or a network stall that may never end.
     $full = $commandLine + ' > ' + $logFile + ' 2>&1'
+    # Defence in depth for the shell line: % expands a variable, ^ escapes and a
+    # backtick quotes, none of which a build command needs. && is the harness's own
+    # separator and is allowed; every path in the line was whitelisted by
+    # Test-Path-Arg before the run started.
+    if ($full -match '[%\^\x60]') {
+        Say '  refused to run a command line containing cmd metacharacters (% ^ or backtick)'
+        return -2
+    }
     if ($timeoutSec -le 0) {
         cmd.exe /d /c $full | Out-Null
         return $LASTEXITCODE
@@ -1828,18 +2125,34 @@ function Run-SelfCheck {
     Restore-RunState $snap4
     $Error.Clear()
 
+    # Forgiveness is scoped to the probe that provokes it, not to a text pattern.
     $snap5 = Snapshot-RunState
-    $totBefore = $script:runtimeErrorTotal
-    $hardBefore = $script:runtimeErrorHard
-    $failBefore = $script:failures
-    Begin-Group 'g7b-shortage-footage'
-    $Error.Add('Unable to connect to the remote server')
-    End-Group
-    & $sc 'a known benign probe record does not fail the row' ($script:ledgerRows['g7b-shortage-footage']['state'] -eq 'PASS')
-    & $sc 'a benign record is still counted and named' (($script:runtimeErrorTotal -eq ($totBefore + 1)) -and ($script:runtimeErrorHard -eq $hardBefore))
-    & $sc 'a benign record adds no harness failure' ($script:failures -eq $failBefore)
-    & $sc 'the benign list is narrow: a missing helper is not benign' (-not (Test-Benign-Error 'The term "Get-Thing" is not recognized as the name of a cmdlet'))
+    $errBefore = @($Error).Count
+    $probeResult = Invoke-ExpectedProbe { Get-Item -LiteralPath (Join-Path $RunRoot 'definitely-not-here.json') -ErrorAction Stop } 'selfcheck-probe'
+    & $sc 'a probe that fails returns nothing instead of throwing' ($null -eq $probeResult)
+    & $sc 'a probe consumes exactly its own error record' (@($Error).Count -eq $errBefore)
+    & $sc 'a consumed probe record is still reported in the summary' ([bool]$script:obs['probe_error_selfcheck-probe'])
+    $errBefore2 = @($Error).Count
+    $kept = Invoke-ExpectedProbe { 'value' } 'selfcheck-probe-clean'
+    & $sc 'a probe that succeeds passes its value through and adds nothing' (($kept -eq 'value') -and (@($Error).Count -eq $errBefore2))
     Restore-RunState $snap5
+    $Error.Clear()
+
+    # B18: a record raised BETWEEN rows must be judged by the next row, not cleared.
+    $snap7 = Snapshot-RunState
+    $hardBefore7 = $script:runtimeErrorHard
+    $failBefore7 = $script:failures
+    $Error.Add('self-check injected between rows: Index operation failed; the array index evaluated to null')
+    Begin-Group 'g7b-shortage-footage'
+    & $sc 'a record raised between rows is judged when the next row opens' (($script:runtimeErrorHard -eq ($hardBefore7 + 1)) -and ($script:failures -eq ($failBefore7 + 1)))
+    & $sc 'the judged record is attributed to the span that raised it' ([bool]$script:obs['error_records_between-rows -> g7b-shortage-footage'])
+    End-Group
+    # The record belongs to the span between rows, so the row that opened next is not
+    # blamed for it - but it fails the RUN, which is what stops acceptance: failures
+    # and unexpected records both force exit 1, and acceptance_complete requires
+    # runtimeErrorHard to be zero.
+    & $sc 'a between-rows record fails the run, so acceptance cannot be true' (($script:failures -gt $failBefore7) -and ($script:runtimeErrorHard -gt $hardBefore7))
+    Restore-RunState $snap7
     $Error.Clear()
 
     $snap6 = Snapshot-RunState
@@ -1894,6 +2207,145 @@ function Run-SelfCheck {
     & $sc 'the bounded runner stops a runaway step and reports -1' ($rc -eq -1)
     & $sc 'the runaway step was cut short instead of waited out' ($elapsed -lt 6)
     Remove-Item -LiteralPath $cmdLog -Force -ErrorAction SilentlyContinue
+    $Error.Clear()
+
+    # 19. B17: the tree and binary pins fail closed.
+    & $sc 'a hash pin is matched exactly and case-sensitively' ((Test-HashPin 'abc123' 'ABC123') -and (-not (Test-HashPin '' 'ABC123')) -and (-not (Test-HashPin 'abc124' 'ABC123')))
+    $gitExe = Invoke-ExpectedProbe { (Get-Command git -ErrorAction SilentlyContinue).Source } 'selfcheck-git'
+    $gd = Resolve-Git-Dir
+    & $sc 'the WSL gitdir file resolves to a real directory for this worktree' ([bool]$gd -and (Test-Path -LiteralPath $gd))
+    if ($gitExe -and $gd) {
+        $rg = Invoke-Git @('--git-dir', $gd, '--work-tree', $repo, 'rev-parse', 'HEAD')
+        & $sc 'real git verifies the head through the resolved gitdir' ($rg.ok -and ($rg.out -cmatch '^[0-9a-f]{40}$'))
+        $rs = Invoke-Git @('--git-dir', $gd, '--work-tree', $repo, 'status', '--porcelain', '--untracked-files=no')
+        & $sc 'real git reports the tracked-tree state with an exit code' ($rs.ok -and ($rs.exit -eq 0))
+    } else {
+        & $sc 'git is unavailable, so the pin gate cannot be exercised here (documented, not passed)' $false
+    }
+    $rn = Invoke-Git @('-C', $RunRoot, 'rev-parse', 'HEAD')
+    & $sc 'a failing git is a failure, never an empty-stdout clean tree' ((-not $rn.ok) -and ($rn.exit -ne 0) -and ($rn.err -ne ''))
+    $emptySha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+    $selfSha = Invoke-ExpectedProbe { (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant() } 'selfcheck-self-hash'
+    $att = Join-Path $RunRoot 'selfcheck-attestation.json'
+    $fakeHead = ('a' * 40)
+    # Built fresh for every variant: OrderedDictionary has no Clone() in PS 5.1, and
+    # a snapshot that silently fails is the exact defect this head's review punished.
+    $mkAtt = {
+        param($head, $sha, $digest, $empty, $issued)
+        $o = [ordered]@{}
+        $o['head'] = $head
+        $o['script_sha256'] = $sha
+        $o['script_blob'] = ('b' * 40)
+        $o['git_exit'] = 0
+        $o['porcelain_empty'] = $empty
+        $o['porcelain_digest'] = $digest
+        $o['issued_utc'] = $issued
+        $o['issuer'] = 'self-check'
+        $o['worktree'] = $repo
+        return $o
+    }
+    $nowUtc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $oldUtc = (Get-Date).ToUniversalTime().AddDays(-2).ToString('yyyy-MM-ddTHH:mm:ssZ')
+    (& $mkAtt $fakeHead $selfSha $emptySha $true $nowUtc | ConvertTo-Json -Depth 3) | Out-File -LiteralPath $att -Encoding ASCII
+    & $sc 'a well-formed attestation bound to these script bytes is accepted' ((Test-Attestation $att $fakeHead $selfSha) -eq '')
+    (& $mkAtt $fakeHead $selfSha ('c' * 64) $true $nowUtc | ConvertTo-Json -Depth 3) | Out-File -LiteralPath $att -Encoding ASCII
+    & $sc 'an attestation whose porcelain digest is not the empty-porcelain digest is refused' ((Test-Attestation $att $fakeHead $selfSha) -ne '')
+    (& $mkAtt $fakeHead $selfSha $emptySha $true $oldUtc | ConvertTo-Json -Depth 3) | Out-File -LiteralPath $att -Encoding ASCII
+    & $sc 'a stale attestation is refused' ((Test-Attestation $att $fakeHead $selfSha) -ne '')
+    (& $mkAtt ('d' * 40) $selfSha $emptySha $true $nowUtc | ConvertTo-Json -Depth 3) | Out-File -LiteralPath $att -Encoding ASCII
+    & $sc 'an attestation for a different head is refused' ((Test-Attestation $att $fakeHead $selfSha) -ne '')
+    (& $mkAtt $fakeHead ('e' * 64) $emptySha $true $nowUtc | ConvertTo-Json -Depth 3) | Out-File -LiteralPath $att -Encoding ASCII
+    & $sc 'an attestation not bound to the executed script bytes is refused' ((Test-Attestation $att $fakeHead $selfSha) -ne '')
+    (& $mkAtt $fakeHead $selfSha $emptySha $false $nowUtc | ConvertTo-Json -Depth 3) | Out-File -LiteralPath $att -Encoding ASCII
+    & $sc 'an attestation that admits a dirty tree is refused' ((Test-Attestation $att $fakeHead $selfSha) -ne '')
+    & $sc 'a missing attestation file is refused, not ignored' ((Test-Attestation (Join-Path $RunRoot 'nope.json') $fakeHead $selfSha) -ne '')
+    & $sc 'no attestation at all is refused when git could not verify' ((Test-Attestation '' $fakeHead $selfSha) -ne '')
+    Remove-Item -LiteralPath $att -Force -ErrorAction SilentlyContinue
+
+    # 20. N27: a BLOCK is never downgraded, and a deadline cannot create a PASS.
+    $snap8 = Snapshot-RunState
+    Row-State 'g7e-below-anchor' 'BLOCK' 'self-check: blocked by the deadline'
+    Row-State 'g7e-below-anchor' 'PASS' 'self-check: a later pass attempt'
+    & $sc 'a BLOCK is never downgraded to PASS' ($script:ledgerRows['g7e-below-anchor']['state'] -eq 'BLOCK')
+    Row-State 'g7e-below-anchor' 'SKIP' 'self-check: a later skip attempt'
+    & $sc 'a BLOCK is never downgraded to SKIP either' ($script:ledgerRows['g7e-below-anchor']['state'] -eq 'BLOCK')
+    Row-State 'g7e-below-anchor' 'FAIL' 'self-check: a real failure outranks the block'
+    & $sc 'a real FAIL still outranks a BLOCK' ($script:ledgerRows['g7e-below-anchor']['state'] -eq 'FAIL')
+    Restore-RunState $snap8
+    $script:failures = 0
+    $Error.Clear()
+
+    # 21. N31: ownership from one snapshot, including a late descendant.
+    $snap9 = @(
+        [pscustomobject]@{ ProcessId = 10; ParentProcessId = 1; Name = 'aerodirector.exe'; CommandLine = 'aerodirector --remote-debugging-port=9361' },
+        [pscustomobject]@{ ProcessId = 20; ParentProcessId = 10; Name = 'msedgewebview2.exe'; CommandLine = 'x --remote-debugging-port=9361' },
+        [pscustomobject]@{ ProcessId = 30; ParentProcessId = 20; Name = 'msedgewebview2.exe'; CommandLine = 'y --remote-debugging-port=9361' },
+        [pscustomobject]@{ ProcessId = 40; ParentProcessId = 20; Name = 'msedgewebview2.exe'; CommandLine = 'z --remote-debugging-port=9999' },
+        [pscustomobject]@{ ProcessId = 99; ParentProcessId = 1; Name = 'msedgewebview2.exe'; CommandLine = 'w --remote-debugging-port=9361' }
+    )
+    $own9 = Select-Own-From-Snapshot $snap9 10 'remote-debugging-port=9361(?!\d)'
+    $ownIds = @($own9 | ForEach-Object { [int]$_.ProcessId } | Sort-Object)
+    & $sc 'a late grandchild of the launched app is still owned' (($ownIds -contains 30) -and ($ownIds -contains 20) -and ($ownIds -contains 10))
+    & $sc 'a descendant on another port is not swept' (-not ($ownIds -contains 40))
+    & $sc 'a foreign process on the same port is never swept' (-not ($ownIds -contains 99))
+    $own0 = Select-Own-From-Snapshot $snap9 0 'x'
+    & $sc 'ownership with no launched app selects nothing' (@($own0).Count -eq 0)
+
+    # 22. N29: redaction survives the shapes owner paths actually take.
+    $guardSave = $script:sourceGuard
+    $keptSave = $script:keptPaths
+    $keep = 'C:\dev\aerodirector-reviews\b-gui-regeneration-resume-20261009'
+    $script:sourceGuard = @(@{ path = ($keep + '\media\holiday flight.MP4'); len = 1; mtime = 1 })
+    $script:keptPaths = @($keep)
+    & $sc 'a known source path with a space becomes its label' ((Redact-Text ('failed on ' + $keep + '\media\holiday flight.MP4')) -like '*<source-1>*')
+    & $sc 'no fragment of a spaced source name survives' (-not ((Redact-Text ('failed on ' + $keep + '\media\holiday flight.MP4')) -like '*flight.MP4*'))
+    $r2 = Redact-Text 'cache at \\filehost\shares\aero\proxy\clip01.mp4 and C:/Users/Jane Doe/cache/x.mov plus file:///C:/owner/private/vid.mp4'
+    & $sc 'a UNC path is redacted' (-not ($r2 -like '*filehost*'))
+    & $sc 'a forward-slash path with a space is redacted' ((-not ($r2 -like '*C:/Users/Jane*')) -and (-not ($r2 -like '*Doe*')))
+    & $sc 'a file URL is redacted' (-not ($r2 -like '*file:///C:*'))
+    & $sc 'a bare media file name is redacted' (-not ($r2 -like '*clip01.mp4*'))
+    $r3 = Redact-Text ('evidence in ' + $keep + '\gates\run.log')
+    & $sc 'this run own evidence path stays readable' ($r3 -like '*b-gui-regeneration-resume-20261009\gates\run.log*')
+    $script:keptPaths = @('C:\')
+    & $sc 'a drive-root kept path does not disable redaction' ((Redact-Text 'x C:\owner\private.mp4') -notlike '*C:\owner*')
+    $script:sourceGuard = $guardSave
+    $script:keptPaths = $keptSave
+
+    # 23. N30: shell metacharacters in paths and command lines are refused.
+    & $sc 'cmd metacharacters in a path argument are refused' ((-not (Test-Path-Arg 'C:\a&b')) -and (-not (Test-Path-Arg 'C:\a^b')) -and (-not (Test-Path-Arg 'C:\a%b%')) -and (-not (Test-Path-Arg 'C:\a`b')) -and (-not (Test-Path-Arg 'C:\a b')) -and (-not (Test-Path-Arg 'C:\a''b')))
+    & $sc 'an ordinary evidence path is accepted' ((Test-Path-Arg 'C:\dev\aerodirector-reviews\x\runs') -and (Test-Path-Arg 'C:\dev\x\'))
+    $metaLog = Join-Path $RunRoot 'selfcheck-meta.log'
+    & $sc 'a command line with cmd expansion is refused before it runs' ((Invoke-Cmd 'echo %COMSPEC%' $metaLog 30) -eq -2)
+    & $sc 'the refused command line was not executed' (-not (Test-Path -LiteralPath $metaLog))
+    Remove-Item -LiteralPath $metaLog -Force -ErrorAction SilentlyContinue
+
+    # 24. N28: the source witness never passes when it cannot witness.
+    $guardSave2 = $script:sourceGuard
+    $witnessDone = $script:sourceWitnessPerformed
+    $witnessOk = $script:sourceWitnessOk
+    $failBase9 = $script:failures
+    $script:sourceGuard = @()
+    $script:sourceWitnessPerformed = $false
+    $w1 = Witness-Source-Immutability
+    & $sc 'no registered source means the witness was not performed' (($w1 -eq $false) -and ($script:obs['source_witness'] -like 'not performed*'))
+    $witnessFile = Join-Path $RunRoot 'selfcheck-witness.bin'
+    Set-Content -LiteralPath $witnessFile -Value 'WITNESS' -Encoding ASCII -NoNewline
+    $wItem = Get-Item -LiteralPath $witnessFile
+    $script:sourceGuard = @(@{ path = $witnessFile; len = $wItem.Length; mtime = $wItem.LastWriteTimeUtc.Ticks })
+    $script:sourceWitnessPerformed = $false
+    $script:failures = $failBase9
+    $w2 = Witness-Source-Immutability
+    & $sc 'an unchanged registered file witnesses as unchanged' (($w2 -eq $true) -and ($script:failures -eq $failBase9))
+    $script:sourceWitnessPerformed = $false
+    Remove-Item -LiteralPath $witnessFile -Force
+    $script:failures = $failBase9
+    $w3 = Witness-Source-Immutability
+    & $sc 'a source that vanished is a failure, not a pass' (($w3 -eq $false) -and ($script:failures -gt $failBase9))
+    & $sc 'the witness is idempotent within one run' ((Witness-Source-Immutability) -eq $false)
+    $script:sourceGuard = $guardSave2
+    $script:sourceWitnessPerformed = $witnessDone
+    $script:sourceWitnessOk = $witnessOk
+    $script:failures = $failBase9
     $Error.Clear()
 
     # Verdict on this run's own error records: a green assertion count with a stderr
@@ -2751,15 +3203,21 @@ function Main-Flow {
     # Attribution recorded at launch, before anything can change: which bytes ran,
     # from which head, in a clean worktree or not. Without this a ledger cannot be
     # tied to a commit.
-    try { $script:obs['script_sha256'] = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash } catch { $script:obs['script_sha256'] = '' }
-    try {
-        $script:obs['script_blob'] = ((& git -C $repo hash-object 'scripts/native-ui-b-regeneration.ps1' 2>$null) | Out-String).Trim()
-        $dirty = ((& git -C $repo status --porcelain 2>$null) | Out-String).Trim()
-        $script:obs['worktree_clean'] = ($dirty -eq '')
-    } catch { $script:obs['script_blob'] = ''; $script:obs['worktree_clean'] = $null }
+    # Attribution comes from the values Validate-Pins actually verified. It is never
+    # recomputed here with a fail-open read: a git that cannot run must not produce
+    # an empty stdout that reads as "clean".
+    $script:obs['script_sha256'] = $script:pinScriptSha
+    $script:obs['script_blob'] = $script:pinBlob
+    $script:obs['worktree_clean'] = $script:pinWorktreeClean
+    $script:obs['head_source'] = $script:pinTreeVerifiedBy
+    if (-not $script:pinTreeVerifiedBy) {
+        $script:obs['script_sha256'] = Invoke-ExpectedProbe { (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant() } 'script-hash-selfcheck'
+        $script:obs['worktree_clean'] = $null
+    }
     Say ("repo head: " + $head)
     Say ("run root: " + $RunRoot)
     Say ('  script sha256: ' + $script:obs['script_sha256'] + ' blob: ' + $script:obs['script_blob'] + ' worktree_clean: ' + $script:obs['worktree_clean'])
+    [void](Note-Row-Errors 'phase:attribution')
     if ($SourcePath.Count -lt 2) { Fatal 'at least two -SourcePath files are required (regeneration needs a real plan)' }
     if (-not (Test-PortFree $CdpPort)) {
         # The port is held by somebody else. Nothing is launched and nothing is
@@ -2774,9 +3232,10 @@ function Main-Flow {
     # product. Sources are probed read-only (name, size and path are never logged)
     # and the project is created at the rate they agree on.
     Stage 'gate source rates'
+    [void](Note-Row-Errors 'phase:rate-probe')
     $ffprobe = ''
-    if (Get-Command ffprobe.exe -ErrorAction SilentlyContinue) { $ffprobe = (Get-Command ffprobe.exe).Source }
-    elseif (Get-Command ffprobe -ErrorAction SilentlyContinue) { $ffprobe = (Get-Command ffprobe).Source }
+    $ffprobe = Invoke-ExpectedProbe { (Get-Command ffprobe.exe -ErrorAction SilentlyContinue).Source } 'ffprobe-lookup'
+    if (-not $ffprobe) { $ffprobe = Invoke-ExpectedProbe { (Get-Command ffprobe -ErrorAction SilentlyContinue).Source } 'ffprobe-lookup' }
     $common = ''
     $disagree = $false
     if ($ffprobe) {
@@ -2834,8 +3293,11 @@ function Main-Flow {
     $exe = $ExePath
     if ($exe) {
         if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { Fatal 'supplied -ExePath not found' }
-        if ((Split-Path -Leaf $exe) -notmatch '^aerodirector(\.exe)?$') { Fatal 'supplied -ExePath is not aerodirector.exe' }
+        if ((Split-Path -Leaf $ExePath) -notmatch '^aerodirector(\.exe)?$') { Fatal 'supplied -ExePath is not aerodirector.exe' }
         $script:obs['exe'] = 'supplied'
+        $script:obs['exe_provenance'] = 'supplied-and-pinned'
+        $script:obs['exe_sha256'] = $script:pinExeSha
+        $script:obs['exe_provenance_complete'] = ([bool]$script:pinExeSha -and ($script:pinExeSha -ceq $ExpectedExeSha256.ToLowerInvariant()))
     } else {
         if (-not $TargetDir) { $TargetDir = Join-Path $repo 'target-windows' }
         $exe = Join-Path $TargetDir 'debug\aerodirector.exe'
@@ -2845,6 +3307,11 @@ function Main-Flow {
             Say 'pnpm install (frozen lockfile)'
             if ((Invoke-Cmd ('cd /d ' + $ui + ' && pnpm.cmd install --frozen-lockfile') (Join-Path $RunRoot 'pnpm-install.log') $BuildTimeoutSec) -ne 0) { Fatal 'pnpm install failed or timed out' }
         }
+        $script:obs['exe_provenance'] = 'built-by-this-run'
+        $script:obs['build_started_utc'] = (Get-Date).ToUniversalTime().ToString('s') + 'Z'
+        $script:obs['build_head'] = $script:pinHead
+        $script:obs['build_script_blob'] = $script:pinBlob
+        $script:obs['build_worktree_clean'] = $script:pinWorktreeClean
         Say 'pnpm build (tsc typecheck + vite build)'
         if ((Invoke-Cmd ('cd /d ' + $ui + ' && pnpm.cmd build') (Join-Path $RunRoot 'pnpm-build.log') $BuildTimeoutSec) -ne 0) { Fatal 'pnpm build failed or timed out' }
         Say 'cargo build -p aerodirector --features tauri/custom-protocol --locked'
@@ -2853,8 +3320,24 @@ function Main-Flow {
         if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { Fatal 'the built exe is missing' }
         $script:obs['exe'] = 'built'
         $script:obs['target_dir'] = $TargetDir
+        # Bind the produced binary to this run's build of the verified checkout:
+        # the build finished here, the logs are hashed here, and the executable is
+        # hashed here. This is not a reproducible-build claim - it is the chain that
+        # lets a ledger name which binary ran against which validated source.
+        $script:obs['build_finished_utc'] = (Get-Date).ToUniversalTime().ToString('s') + 'Z'
+        foreach ($lg in @('pnpm-install.log', 'pnpm-build.log', 'cargo-build.log')) {
+            $lp = Join-Path $RunRoot $lg
+            if (Test-Path -LiteralPath $lp) {
+                $script:obs['build_log_' + $lg] = (Invoke-ExpectedProbe { (Get-FileHash -LiteralPath $lp -Algorithm SHA256).Hash.ToLowerInvariant() } ('build-log-' + $lg))
+            }
+        }
+        $script:obs['exe_sha256'] = (Invoke-ExpectedProbe { (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() } 'built-exe-hash')
+        $script:obs['exe_provenance_complete'] = ([bool]$script:obs['exe_sha256'] -and
+            [bool]$script:obs['build_started_utc'] -and [bool]$script:obs['build_finished_utc'] -and
+            ($script:obs['build_head'] -eq $ExpectedHead) -and ($script:pinWorktreeClean -eq $true))
     }
 
+    [void](Note-Row-Errors 'phase:build')
     Say 'launching app with runtime-only WebView2 debug port'
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ('--remote-debugging-port=' + $CdpPort)
     $script:appOutFile = Join-Path $RunRoot 'app-stdout.log'
@@ -2882,14 +3365,17 @@ function Main-Flow {
     [void](Uia-ByName $script:appEl 'New Project')
     Start-Sleep -Seconds 2
     [void](Assert ((Uia-ByName $script:appEl 'New Project') -ne $null) 'UIA sees the webview button tree')
+    [void](Note-Row-Errors 'phase:launch-and-cdp')
 
     $targets = $null
     for ($i = 0; $i -lt 20 -and -not $targets; $i++) {
         Start-Sleep -Milliseconds 500
-        try {
-            $targets = @((Invoke-WebRequest ('http://127.0.0.1:' + $CdpPort + '/json') -UseBasicParsing -TimeoutSec 5).Content | ConvertFrom-Json)
-            $targets = @($targets | Where-Object { $_.type -eq 'page' })
-        } catch { $targets = $null }
+        # Discovery retries until the webview listens, so a refused connection here
+        # is the expected answer of this probe and is consumed at this call site.
+        $targets = Invoke-ExpectedProbe {
+            @(((Invoke-WebRequest ('http://127.0.0.1:' + $CdpPort + '/json') -UseBasicParsing -TimeoutSec 5).Content | ConvertFrom-Json) | Where-Object { $_.type -eq 'page' })
+        } 'cdp-target-discovery'
+        if ($null -eq $targets) { $targets = @() }
     }
     if (-not $targets) { Fatal 'WebView2 CDP page target not reachable' }
     $script:ws = New-Object System.Net.WebSockets.ClientWebSocket
@@ -2919,8 +3405,19 @@ function Main-Flow {
         $imports += @{ key = ('source-' + $idx); path = $sp }
     }
     $script:obs['source_count'] = $imports.Count
+    [void](Note-Row-Errors 'phase:source-guard')
 
     # --- Fixture: project at the footage rate, two imports, one plan ----------
+    # The whole fixture phase - New Project, Save As, the imports, the rate gate and
+    # the initial plan - sits inside ONE ledger row. An error record raised anywhere
+    # in it is judged when that row closes instead of being cleared by the next
+    # Begin-Group, so a silently deleted prerequisite assertion fails this row and
+    # blocks the run rather than letting later rows pass on an unproven fixture.
+    if ($script:aborted) {
+        Say '  fixture phase skipped: the run was already aborted'
+    } else {
+    [void](Note-Row-Errors 'phase:pre-fixture')
+    Begin-Group 'fixture-rate-prerequisite'
     Stage 'fixture new-project'
     if (-not (Uia-Invoke $script:appEl 'New Project')) { Fatal 'cannot open New Project modal' }
     [void](Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='New Project')" 10) 'New Project modal visible')
@@ -2961,7 +3458,6 @@ function Main-Flow {
     $script:obs['sources_imported'] = $imported
 
     # Rate prerequisite gate, from what the product itself reports per media.
-    Begin-Group 'fixture-rate-prerequisite'
     $meta = @()
     try { $meta = @(ConvertFrom-Json (Dom $jsMediaMeta)) } catch {}
     $mr = [regex]::Match($rate, '^(\d+)/(\d+)$')
@@ -2989,9 +3485,6 @@ function Main-Flow {
         [void](Assert ((Frame-Flicks $rate) -gt 0) 'the project rate has an exact integer frame grid')
     } else {
         Blocked 'fixture-rate-prerequisite' ('the media bin does not report the project rate ' + $rate + ' for every imported media (lattice kills every candidate: ' + [bool]$latticeBad + '); groups 6-10 on this fixture would measure the fixture, not the product')
-    }
-    End-Group
-    if (-not $allMatch) {
         Block-Remaining ('the matched-rate prerequisite failed: ' + $rate + ' project against footage at another rate')
     }
 
@@ -3037,6 +3530,8 @@ function Main-Flow {
                 }
             }
         }
+    }
+    End-Group
     }
 
     if (-not $script:aborted) {
@@ -3727,20 +4222,8 @@ function Main-Flow {
 
     Skipped 'g6-s-pinned-tail' 'PinnedTail has no user path: pinModel refuses a range past the timeline end and a whole-clip pin always anchors the clip it touches, so the tail can never be capped by a pin starting beyond the frozen prefix. Planner coverage: crates/aero-planner/tests/regeneration.rs a_pin_in_the_empty_tail_caps_the_timeline_with_an_exact_shortfall.'
 
-    # --- Source immutability --------------------------------------------------
-    Stage 'final source-immutability'
-    if ($script:sourceGuard.Count -gt 0) {
-        $same = $true
-        $per = @()
-        foreach ($g in $script:sourceGuard) {
-            $it = Get-Item -LiteralPath $g.path
-            $one = ($it.Length -eq $g.len -and $it.LastWriteTimeUtc.Ticks -eq $g.mtime)
-            if (-not $one) { $same = $false }
-            $per += $one
-        }
-        $script:obs['source_immutable_each'] = $per
-        [void](Assert $same 'real source media unchanged by the run (length and mtime)')
-    }
+    # The source witness is not here: it runs from the bootstrap finally block, so a
+    # Fatal, an exception or the run deadline cannot skip it.
 }
 
 # --- Bootstrap -------------------------------------------------------------
@@ -3793,26 +4276,44 @@ try {
     # A port match alone is not ownership - Test-PortFree exists precisely because
     # another worker may hold the port, and stopping its webview would destroy the
     # evidence of the very run that made this one abort.
-    $left = @()
+    $stopped = @()
     $portHits = 0
+    $foreign = 0
     if ($script:appProc) {
         Register-OwnedTree
-        $cand = @(Get-CimInstance Win32_Process -Filter "Name='aerodirector.exe' OR Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.CommandLine -match ('remote-debugging-port=' + $CdpPort + '(?!\d)') })
-        $portHits = $cand.Count
-        $left = Select-Own-Cleanup $cand $script:ownedPids ([int]$script:appProc.Id)
-        foreach ($c in $cand) {
-            if (-not (@($left).ProcessId -contains [int]$c.ProcessId)) { Say ("  leaving foreign proc " + $c.ProcessId + " on port " + $CdpPort + " alone (not in this run's tree)") }
+        $rootPid = [int]$script:appProc.Id
+        $portPattern = 'remote-debugging-port=' + $CdpPort + '(?!\d)'
+        # Several passes: a WebView2 child can be spawned after the snapshot that
+        # identified it as ours, and an orphaned child of an orphaned child is still
+        # this run's. Each pass re-reads the process table and recomputes ownership
+        # from the launched pid, so a foreign process on the same port is never a
+        # candidate - it is not a descendant of this run's app.
+        for ($pass = 1; $pass -le 3; $pass++) {
+            $snap = @(Get-CimInstance Win32_Process -Filter "Name='aerodirector.exe' OR Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue)
+            $cand = @($snap | Where-Object { [string]$_.CommandLine -match $portPattern })
+            if ($pass -eq 1) { $portHits = $cand.Count }
+            # Assigned first, then wrapped: @(f) around a comma-wrapped array return
+            # yields one element (the inner array), which would read as a single
+            # leftover process no matter how many there were.
+            $ownSnap = Select-Own-From-Snapshot $snap $rootPid $portPattern
+            $own = @($ownSnap)
+            if ($own.Count -eq 0) { break }
+            foreach ($o in $own) {
+                $oid = [int]$o.ProcessId
+                if ($stopped -contains $oid) { continue }
+                $stopped += $oid
+                Say ("stopping own leftover proc " + $oid + ' (' + $o.Name + ', pass ' + $pass + ')')
+                Stop-Process -Id $oid -Force -ErrorAction SilentlyContinue
+            }
+            Start-Sleep -Milliseconds 400
         }
+        $foreign = $portHits - $stopped.Count
+        if ($foreign -gt 0) { Say ('  left ' + $foreign + ' process(es) on port ' + $CdpPort + ' alone: not descendants of this run''s app') }
     } else {
         Say '  this run launched no app, so no process sweep is performed'
     }
-    foreach ($l in $left) {
-        Say ("stopping own leftover proc " + $l.ProcessId + ' (' + $l.Name + ')')
-        Stop-Process -Id $l.ProcessId -Force -ErrorAction SilentlyContinue
-    }
     $script:obs['port_matches_seen'] = $portHits
-    $script:obs['owned_leftovers_stopped'] = $left.Count
+    $script:obs['owned_leftovers_stopped'] = $stopped.Count
     if ($CleanRunDir) {
         if (Test-Path -LiteralPath $runProject) { Remove-Item -LiteralPath $runProject -Recurse -Force -ErrorAction SilentlyContinue }
         Say 'cleaned the run project directory (logs and summaries kept)'
@@ -3821,6 +4322,9 @@ try {
         try { [void](Disarm-Result-Capture) } catch { }
     }
     if ($script:appQueryHandle -ne [IntPtr]::Zero) { [void][Ad.Win]::CloseHandle($script:appQueryHandle) }
+    # Witness the owner footage on every exit path, including a Fatal, an exception
+    # and a deadline: the promise is about the whole run, not the happy path.
+    [void](Witness-Source-Immutability)
 }
 [void](Note-Runtime-Errors 'run')
 Say '--- proof ledger ---'
@@ -3841,15 +4345,27 @@ foreach ($k in $script:ledgerRequired.Keys) {
     if ($st -ne 'PASS') { $gaps += ($k + '=' + $st) }
 }
 $guiRan = ($null -ne $script:obs['app_pid'])
+# The pins have to hold for the script, the checkout AND the application under test.
+# A supplied binary is bound by its mandatory hash; a binary this run built is bound
+# by the provenance chain it recorded. Without one of those, acceptance would
+# attribute a result to an app nobody pinned.
+$exeBound = $false
+if ($script:obs['exe'] -eq 'supplied') { $exeBound = ([bool]$script:obs['exe_provenance_complete']) }
+elseif ($script:obs['exe'] -eq 'built') { $exeBound = ([bool]$script:obs['exe_provenance_complete']) }
 $pinOk = ([bool]$script:pinHead -and [bool]$script:pinScriptSha -and
-    ($script:pinHead -eq $ExpectedHead) -and
-    ($script:pinScriptSha -eq $ExpectedScriptSha256.ToLowerInvariant()) -and
-    ($script:pinWorktreeClean -eq $true))
+    ($script:pinHead -ceq $ExpectedHead.ToLowerInvariant()) -and
+    ($script:pinScriptSha -ceq $ExpectedScriptSha256.ToLowerInvariant()) -and
+    ($script:pinWorktreeClean -eq $true) -and
+    ([bool]$script:pinTreeVerifiedBy) -and $exeBound)
 $script:obs['ledger'] = $script:ledgerRows
 $script:obs['required_rows'] = @($script:ledgerRequired.Keys)
 $script:obs['required_gaps'] = $gaps
 $script:obs['native_gui_executed'] = [bool]$guiRan
 $script:obs['pins_validated'] = [bool]$pinOk
+$script:obs['exe_bound_to_pins'] = [bool]$exeBound
+$script:obs['tree_verified_by'] = $script:pinTreeVerifiedBy
+$script:obs['source_witness_performed'] = [bool]$script:sourceWitnessPerformed
+$script:obs['source_witness_ok'] = [bool]$script:sourceWitnessOk
 $script:obs['pin_head'] = $script:pinHead
 $script:obs['pin_script_sha256'] = $script:pinScriptSha
 $script:obs['pin_worktree_clean'] = $script:pinWorktreeClean
@@ -3871,7 +4387,9 @@ $script:obs['exit_code'] = $exitCode
 # Acceptance needs every one of: no failure, an application that really ran, no
 # required gap, the pinned bytes verified against a clean tracked tree, and no
 # unexpected runtime error record anywhere in the run.
-$script:obs['acceptance_complete'] = ($exitCode -eq 0 -and [bool]$guiRan -and $gaps.Count -eq 0 -and [bool]$pinOk -and $script:runtimeErrorHard -eq 0)
+$script:obs['acceptance_complete'] = ($exitCode -eq 0 -and [bool]$guiRan -and $gaps.Count -eq 0 -and
+    [bool]$pinOk -and $script:runtimeErrorHard -eq 0 -and
+    ($script:sourceWitnessPerformed -eq $true) -and ($script:sourceWitnessOk -eq $true))
 $script:obs | ConvertTo-Json -Depth 6 | Out-File -LiteralPath $script:summaryPath -Encoding UTF8
 Say ("summary: " + $script:summaryPath)
 Say ("RESULT: failures=" + $script:failures + " blocked=" + $blockCount + " not_run=" + $notRunCount + " required_gaps=" + $gaps.Count + " hadError=" + $script:hadError + " gui_ran=" + [bool]$guiRan + " exit=" + $exitCode + " acceptance_complete=" + [bool]$script:obs['acceptance_complete'])

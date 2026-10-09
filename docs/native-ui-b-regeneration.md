@@ -27,6 +27,7 @@ takes a screenshot.
 powershell -NoProfile -ExecutionPolicy Bypass -Command "& '.\scripts\native-ui-b-regeneration.ps1' `
   -SourcePath @('<clip1.mp4>','<clip2.mp4>','<clip3.mp4>','<clip4.mp4>','<clip5.mp4>') `
   -ExpectedHead <40 lowercase hex> -ExpectedScriptSha256 <64 lowercase hex> `
+  -ExpectedExeSha256 <64 lowercase hex>   # mandatory whenever -ExePath is supplied `
   -CdpPort 9361 -TargetDir C:\dev\<worktree>\target-windows `
   -RunBase C:\dev\aerodirector-reviews\b-gui-regeneration\runs `
   -BuildTimeoutSec 2400 -MaxRunMinutes 360"
@@ -36,6 +37,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "& '.\scripts\native-ui-b
 powershell -File scripts\native-ui-b-regeneration.ps1 -SelfCheck `
   -RunBase C:\dev\aerodirector-reviews\b-gui-regeneration\selfcheck
 ```
+
+`-ExpectedExeSha256` is mandatory whenever `-ExePath` is supplied: without it the pins attest to the script
+and the checkout while the application under test could be an older build, another branch or an unreviewed
+local change. When this run builds instead, the binary is bound by a provenance chain recorded at build time
+(`build_started_utc`, `build_finished_utc`, the validated head and blob, the SHA-256 of each build log and
+of the produced executable). That is not a reproducible-build claim; it is what lets a ledger name which
+binary ran against which validated source. `acceptance_complete` requires one of the two.
+
+The tracked-tree check runs a **real git invocation** whose exit code and stderr are read, not discarded: an
+empty stdout with a nonzero exit is a refusal, never a clean tree. This worktree's `.git` is a file whose
+`gitdir` is a WSL path that Windows `git.exe` cannot resolve, so the harness translates it
+(`/mnt/c/dev/x` becomes `C:\dev\x`) and invokes git with `--git-dir`/`--work-tree`, cross-checking the
+result against the git-free read of the same worktree. If git still cannot verify the tree, the only
+alternative is `-TreeAttestation <file>`: a JSON attestation that is **verified, not trusted** - its head
+must equal `-ExpectedHead`, its `script_sha256` must equal both the pin and the live hash of the bytes this
+run would execute, `git_exit` must be 0, `porcelain_empty` must be true with `porcelain_digest` equal to the
+SHA-256 of the empty string, the worktree must match, and `issued_utc` must be within
+`-AttestationMaxAgeMinutes` (default 240) and not in the future. There is no silent fallback: unverifiable
+provenance exits 2.
 
 Refusals are deliberate and side-effect free: a missing or malformed pin, a bad
 argument, or a non-empty supplied `-RunRoot` all print `PIN REFUSED` / `INPUT REFUSED`
@@ -97,12 +117,26 @@ A failed DOM read is never treated as an empty timeline: `.TimelineClip` renders
 really is empty, so a null read fails loudly instead of becoming a zero count that later arithmetic
 silently inherits.
 
+**Errors are accounted everywhere, and nothing is forgiven by pattern.** There is no global list of benign
+error text. A record is expected only at the exact call that provokes it - `Invoke-ExpectedProbe` removes
+precisely the records its own probe added (the free-port TCP connect, CDP target discovery, the
+`Get-Command` and `Get-FileHash` lookups) and stores them in the summary. Everywhere else a record fails the
+row that was open, or the run when it was raised between rows: `Begin-Group` judges the span since the last
+row closed instead of clearing it, so the fixture phase, the imports and the initial plan cannot lose an
+assertion silently. The fixture phase and the initial plan sit inside the `fixture-rate-prerequisite` row
+for exactly that reason.
+
 **Errors are accounted per row.** The run executes under `$ErrorActionPreference = 'Continue'`, where an
 error inside an `Assert` argument silently deletes that assertion while the row still reads PASS. So each
 row's own error records are judged when it closes: everything except a short explicit benign list (the
 free-port probe's refused TCP connect, CDP target discovery retries, an absent `git`) fails that row, the
 messages are redacted and stored, and the run's exit code and `acceptance_complete` also require zero
-unexpected records. A dead observation channel is sticky: once the CDP channel fails, every later call
+unexpected records. The source-immutability witness runs from the bootstrap `finally`, so a `Fatal`, an exception or the run
+deadline cannot skip it; a witness that could not be performed (no source registered, or a source that
+cannot be re-read) is recorded as not performed and fails the run rather than passing quietly, and
+`acceptance_complete` requires it to have been performed and to have succeeded. A run deadline can block
+rows but can never turn a BLOCK into a PASS, and it never suppresses the witness. A dead observation channel
+is sticky: once the CDP channel fails, every later call
 throws the named failure instead of returning null and looking like a missing control.
 
 **Ledger.** `run-summary.json` carries every required row as `PASS`, `FAIL`, `BLOCK`, `SKIP` or `NOT_RUN`
@@ -291,8 +325,13 @@ not folded into this scripts PR: they get their own focused PR.
 ## Boundaries
 
 Product text is redacted before it is logged or stored: known source paths and file names become
-`<source-N>`, any other absolute path outside this run's own trees becomes `<abs-path>`, and the import
-proof keeps only `Import Job N - <state>`. That matters because a host `io` error names the file it failed
+`<source-N>`; drive paths in either slash style, UNC paths and `file:///` URLs outside this run's own trees
+become `<abs-path>`; a token ending in a media extension becomes `<media-name>`, which catches the tail of a
+path containing spaces; and the import proof keeps only `Import Job N - <state>`. Kept trees are matched on a
+separator boundary, and a kept prefix that is only a drive root is ignored, so a broad `-RunBase` cannot
+switch redaction off. Run paths are whitelisted rather than blacklisted
+(`^[A-Za-z]:\\[A-Za-z0-9._\\-]*$`), which rejects every cmd.exe metacharacter, and `Invoke-Cmd`
+independently refuses a command line containing `%`, `^` or a backtick. That matters because a host `io` error names the file it failed
 on, and the Import screen's own line is not covered by the path-free `jobs.rs` error table.
 
 **The whole run root is private evidence.** `run.log` and `run-summary.json` carry no source path, name,
@@ -308,9 +347,11 @@ disarmed before anything else happens, including cleanup, because a read-only bi
 final sweep guarantees no read-only attribute survives in the run root, and the self-check's
 outside-the-root probe writes under `-RunBase`, never `%TEMP%`.
 
-Process cleanup is scoped twice: this run must have launched the application, and a candidate must carry
-this run's exact port marker (digit-bounded) **and** belong to the process tree this run started,
-re-scanned at cleanup time because WebView2 children spawn later. A port match alone is not ownership -
+Process cleanup is scoped twice and repeated: this run must have launched the application, and a candidate
+must carry this run's exact port marker (digit-bounded) **and** be the launched process or a descendant of
+it, recomputed from a fresh process snapshot for up to three passes so a WebView2 child spawned after the
+first pass is still caught. Ownership comes from parent links, never from the port alone, so a foreign
+worker on the same port is left alone; the same rule bounds the tree kill of a timed-out build step. A port match alone is not ownership -
 if another worker holds the port, this run aborts at the port check and touches nothing of theirs. The
 harness never touches another worker's worktree, target dir, evidence tree or CDP port, and it changes no
 product file, dependency or A0 artifact.
