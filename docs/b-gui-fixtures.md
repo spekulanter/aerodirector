@@ -60,6 +60,20 @@ hardcoded manual fallback, so the 48/1 arms cannot pass vacuously.
 frames, flicks, SHA-256, size and probe facts. Every path in it is this script's own output root;
 no owner path, size, hash or mtime appears.
 
+## Which pending row uses which group
+
+| row | group | why it fits |
+|---|---|---|
+| rate-compatible One Tap | `pool-2997` | create the project at `30000/1001` (the modal default, `apps/desktop/ui/src/project/NewProjectModal.tsx:47`) and the lattice step is 1, so 3/5/8 s windows survive |
+| regeneration no-op (tail <= 25) | `pool-2997` | Highlight caps a clip at 3 s (`aero-planner/src/lib.rs:37`), so the 60 s preset asks for about 20 clips |
+| `BatchLimit` shortfall (26-49) | `pool-2997` | the 90 s preset asks for about 30 clips |
+| hard `BatchLimit` (exactly 50) | `pool-2997` | `MAX_BATCH_COMMANDS = 50` with `select()` filling a 150 s custom target (Custom accepts any positive whole seconds, `oneTapModel.ts:7-17`) needs 50 three-second clips; 5 sources x 12 candidate slots is 60, so the limit is reachable rather than starved |
+| cold-cancel | `pool-2997` | never-imported files in a fresh project, so the first generation carries the analysis and proxy work; poll the post-state readout, never a fixed wait |
+| manual frame grid | `grid-48` | project at `48/1`, two clips whose gcd is 1, so the manual grid is one frame (`F = 14 700 000` flicks) and differs from the `23 543 520` fallback |
+
+These are reachability arguments from the constants, not observations: the clip counts above depend
+on the analyzer accepting the content, which only a native run can show.
+
 ## What this does not prove
 
 `ffprobe` proves container facts only. Nothing here shows that analysis produced candidates, that
@@ -69,9 +83,9 @@ project is 3840x2160; that mismatch is the accepted A0 harness condition.
 
 ## Relationship to the existing generator
 
-`tools/fixtures/gen_fixtures.py` covers the Phase-0 codec matrix (SP-02/03/05/06/07): 3 s clips with
-barcode and drawtext overlays plus sample-accurate audio clicks, H.264/HEVC encoders, verified by
-its own barcode oracle. Its durations are far below the 20 s the candidate windows need, it carries
-no `48/1` clip, and its fixtures are keyed to the encode-route verification manifest. This script
-is a separate, minimal generator for GUI clip counts and rates; it does not modify that matrix, and
-the accepted A0 harness scripts stay frozen.
+`tools/fixtures/gen_fixtures.py` covers the Phase-0 codec matrix (SP-02/03/05/06/07): 15 clips of
+72 to 240 frames (2-3 s) with barcode and drawtext overlays plus sample-accurate audio clicks,
+H.264/HEVC encoders, verified by its own barcode oracle. Its durations are far below the 20 s the
+candidate windows need, it carries no `48/1` clip, and its fixtures are keyed to the encode-route
+verification manifest. This script is a separate, minimal generator for GUI clip counts and rates;
+it does not modify that matrix, and the accepted A0 harness scripts stay frozen.
