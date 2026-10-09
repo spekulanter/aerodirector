@@ -64,6 +64,7 @@ export function Studio({ setScreen }: StudioProps) {
             onExport={() => setShowExport(true)}
             onQuickAdjust={() => setScreen('QuickAdjust')}
             onImport={handleImport}
+            disabled={busy || generationBusy}
           />
         </div>
       </div>
