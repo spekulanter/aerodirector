@@ -430,6 +430,7 @@ function Invoke-Git([string[]]$gitArgs, [int]$timeoutSec = 30) {
     $psi.Arguments = ((Format-ToolArgs $gitArgs) -join ' ')
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
+    $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $p = New-Object System.Diagnostics.Process
@@ -440,6 +441,7 @@ function Invoke-Git([string[]]$gitArgs, [int]$timeoutSec = 30) {
     $p.add_ErrorDataReceived({ if ($_.Data -ne $null) { [void]$se.AppendLine($_.Data) } })
     try { 
         [void]$p.Start()
+        $p.StandardInput.Close()
         $p.BeginOutputReadLine()
         $p.BeginErrorReadLine()
     } catch { 
