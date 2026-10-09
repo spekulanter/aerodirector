@@ -22,8 +22,8 @@ interface ImportProps {
 }
 
 export function Import({ setScreen }: ImportProps) {
-  const { mode, failure, refresh } = useProject();
-  const { jobs, reconcileJob } = useJobs();
+  const { mode, busy, failure, refresh } = useProject();
+  const { jobs, reconcileJob, generationBusy } = useJobs();
   const [files, setFiles] = useState<ImportFile[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -112,7 +112,7 @@ export function Import({ setScreen }: ImportProps) {
           )}
 
           <div className="Home-actions">
-            <Button onClick={() => void handlePickNative()}>Choose Files</Button>
+            <Button onClick={() => void handlePickNative()} disabled={busy || generationBusy}>Choose Files</Button>
             {importJob && !isTerminal(importJob.state) && (
               <Button onClick={() => void handleCancelNative()}>Cancel Import</Button>
             )}

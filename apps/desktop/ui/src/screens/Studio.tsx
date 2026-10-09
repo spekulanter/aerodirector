@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { Screen } from './types';
 import { useProject } from '../project/store';
+import { useJobs } from '../project/jobStore';
 import { MediaBin } from '../studio/MediaBin';
 import { SourceMonitor } from '../studio/SourceMonitor';
 import { PreviewPane } from '../studio/PreviewPane';
@@ -15,7 +16,8 @@ interface StudioProps {
 }
 
 export function Studio({ setScreen }: StudioProps) {
-  const { mode, state, openProject } = useProject();
+  const { mode, state, busy, openProject } = useProject();
+  const { generationBusy } = useJobs();
   const [showExport, setShowExport] = useState(false);
   const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null);
   const media = useMemo(
@@ -45,6 +47,8 @@ export function Studio({ setScreen }: StudioProps) {
             thumbnails={state.thumbnails}
             selectedId={selectedMediaId}
             onPick={(id) => setSelectedMediaId(id)}
+            onImport={() => setScreen('Import')}
+            importDisabled={busy || generationBusy}
           />
         </div>
         <div className="Studio-center">
@@ -55,6 +59,8 @@ export function Studio({ setScreen }: StudioProps) {
           <Inspector
             onExport={() => setShowExport(true)}
             onQuickAdjust={() => setScreen('QuickAdjust')}
+            onImport={() => setScreen('Import')}
+            importDisabled={busy || generationBusy}
           />
         </div>
       </div>
