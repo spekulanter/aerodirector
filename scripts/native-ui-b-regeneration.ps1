@@ -435,27 +435,25 @@ function Invoke-Git([string[]]$gitArgs, [int]$timeoutSec = 30) {
     $psi.RedirectStandardError = $true
     $p = New-Object System.Diagnostics.Process
     $p.StartInfo = $psi
-    $so = New-Object System.Text.StringBuilder
-    $se = New-Object System.Text.StringBuilder
-    $p.add_OutputDataReceived({ if ($_.Data -ne $null) { [void]$so.AppendLine($_.Data) } })
-    $p.add_ErrorDataReceived({ if ($_.Data -ne $null) { [void]$se.AppendLine($_.Data) } })
-    try { 
+    # NOTE: PowerShell 5.1 has a race condition with async event handlers (BeginOutputReadLine/
+    # BeginErrorReadLine) where the second WaitForExit() call hangs indefinitely. Use synchronous
+    # reads (ReadToEnd) instead, which are simpler and more reliable.
+    try {
         [void]$p.Start()
         $p.StandardInput.Close()
-        $p.BeginOutputReadLine()
-        $p.BeginErrorReadLine()
-    } catch { 
-        return @{ ok = $false; exit = -1; out = ''; err = ('start failed: ' + $_.Exception.GetType().Name) } 
+        $outStr = $p.StandardOutput.ReadToEnd()
+        $errStr = $p.StandardError.ReadToEnd()
+    } catch {
+        return @{ ok = $false; exit = -1; out = ''; err = ('start failed: ' + $_.Exception.GetType().Name) }
     }
     if (-not $p.WaitForExit($timeoutSec * 1000)) {
         try { [void]$p.Kill() } catch {}
         try { $p.Dispose() } catch {}
-        return @{ ok = $false; exit = -1; out = $so.ToString().Trim(); err = ('timed out after ' + $timeoutSec + ' s') }
+        return @{ ok = $false; exit = -1; out = $outStr.Trim(); err = ('timed out after ' + $timeoutSec + ' s') }
     }
-    [void]$p.WaitForExit()
     $code = $p.ExitCode
     try { $p.Dispose() } catch {}
-    return @{ ok = ($code -eq 0 -and $se.ToString().Trim() -eq ''); exit = $code; out = $so.ToString().Trim(); err = $se.ToString().Trim() }
+    return @{ ok = ($code -eq 0 -and $errStr.Trim() -eq ''); exit = $code; out = $outStr.Trim(); err = $errStr.Trim() }
 }
 function Test-HashPin([string]$actual, [string]$pin) {
     # Exact and case-sensitive. An empty actual hash - a file that could not be read
