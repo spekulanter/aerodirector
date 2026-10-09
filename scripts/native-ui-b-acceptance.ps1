@@ -625,8 +625,8 @@ function Invoke-SelfTest {
 
     $fakeBanner = [pscustomobject]@{ scope = 'screen'; nodes = 1; text = 'cannot decode C:\private\owner\clip.mp4' }
     St-Check 'N1 Banner-Describe emits categorical data only, never the raw text' (-not ((Banner-Describe $fakeBanner) -match 'C:\\private')) (Banner-Describe $fakeBanner)
-    $bareBanner = [pscustomobject]@{ scope = 'screen'; nodes = 1; text = 'io_error: cannot decode myclip.MP4' }
-    St-Check 'N1 bare filename with no path separators is not leaked in preview' (-not ((Banner-Describe $bareBanner) -match 'myclip\.MP4')) (Banner-Describe $bareBanner)
+    $bareBanner = [pscustomobject]@{ scope = 'screen'; nodes = 1; text = 'io_error: cannot decode samplefile.mp3' }
+    St-Check 'N1 bare filename with no path separators is not leaked in preview' (-not ((Banner-Describe $bareBanner) -match 'samplefile')) (Banner-Describe $bareBanner)
 
     Write-Host ''
     Write-Host ('self-test: pass=' + $script:stPass + ' fail=' + $script:stFail)
