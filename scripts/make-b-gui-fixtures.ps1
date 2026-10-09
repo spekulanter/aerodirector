@@ -462,13 +462,14 @@ if ($pilot) {
 Write-VerdictManifest
 $manPath = Join-Path $root $script:manifestName
 $reOk = $false
-$reDetail = 'manifest missing'
+$reDetail = 'manifest written before this check, so its own counters exclude manifest-readback'
 if (Test-Path -LiteralPath $manPath -PathType Leaf) {
     try {
         $back = ConvertFrom-Json (Get-Content -LiteralPath $manPath -Raw)
-        $expectFailed = @($script:checks | Where-Object { $_.status -eq 'FAIL' }).Count
-        $reOk = ($back.overall -eq 'PASS') -and ($back.checks_failed -eq $expectFailed) -and (@($back.clips).Count -eq $clipCount)
-        $reDetail = ('re-read overall=' + $back.overall + ' checks_total=' + $back.checks_total + ' clips=' + @($back.clips).Count)
+        $expectFailed = @($script:checks | Where-Object { $_.status -eq 'FAIL' -and $_.id -ne 'manifest-readback' }).Count
+        $preReadback = @($script:checks).Count
+        $reOk = ($back.overall -eq 'PASS') -and ($back.checks_failed -eq $expectFailed) -and (@($back.clips).Count -eq $clipCount) -and ($back.checks_total -eq $preReadback)
+        $reDetail = ('re-read overall=' + $back.overall + ' checks_total=' + $back.checks_total + ' matches the pre-readback state (the log line counts one more, this check)' + ' clips=' + @($back.clips).Count)
     } catch { $reDetail = 'manifest did not re-parse: ' + $_.Exception.Message }
 }
 Add-Check 'manifest-readback' $(if ($reOk) { 'PASS' } else { 'FAIL' }) $reDetail

@@ -139,7 +139,10 @@ proxies were built, or that any GUI row passed - those stay with the native runs
 project is 3840x2160; that mismatch is the accepted A0 harness condition.
 
 `SKIP` is a result, not a pass: pilot runs skip the seven `window-` checks and the two pool-sizing
-checks, and the summary prints observed, arithmetic and skipped counts separately.
+checks, and the summary prints observed, arithmetic and skipped counts separately. The manifest is
+written before `manifest-readback` runs, so its own `checks_total` is one lower than the log line
+(63 against 64 in a pool run); the read-back compares `overall`, `checks_failed`, `checks_total` and
+the clip count against the pre-read-back state, which is exactly what it can honestly check.
 
 ## Relationship to the existing generator
 
