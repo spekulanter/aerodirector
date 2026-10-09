@@ -48,11 +48,12 @@ param(
     [string]$SequenceRate = '',
     # Target durations driven through the real form (seconds). In the matched
     # regime every clip is exactly the style cap long (Highlight 3 s, Cinematic
-    # 8 s), so the target also decides the tail clip count the rows need:
-    # <= 25 clips for the no-op, 26..49 for the BatchLimit shortfall, and the
-    # shortfall itself lands the tail on exactly 50, which the hard BatchLimit
-    # error needs (regen.rs: a tail over MAX_BATCH_COMMANDS is unreachable from
-    # the UI because the capped initial plan cannot produce one).
+    # 8 s), so the target also decides the tail clip count a row needs: <= 25 for
+    # the no-op (reproducing n clips needs n <= 50 - n) and 26..49 for the
+    # clip-limit shortfall. The shortfall does NOT land the tail on 50: with no
+    # anchor the whole tail is replaced, so nAfter = added = max_adds = 50 - n.
+    # The refusals are driven by manual appends instead (uncapped), at exactly 50
+    # and at 51, with a 49-clip control that proves the count is what refused.
     [int]$InitialTargetSeconds = 30,
     [int]$ShortageTargetSeconds = 1800,
     [int]$GrowTargetSeconds = 90,
@@ -98,11 +99,12 @@ public static extern bool GetExitCodeProcess(System.IntPtr h, out uint code);
 [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)]
 public static extern bool CloseHandle(System.IntPtr h);
 // Only the harness self-check calls this, on a file this run created inside its
-// own run root: std::fs::rename is documented as MoveFileExW with a fallback to
-// SetFileInformationByHandle, so MoveFileExW(REPLACE_EXISTING|WRITE_THROUGH) on
-// a regular-file destination is the entry point the product's own save reaches.
-// It re-demonstrates an OS primitive on this host; it is not evidence about the
-// application, which only a real run can supply.
+// own run root. It demonstrates one Win32 primitive (MoveFileExW with
+// REPLACE_EXISTING|WRITE_THROUGH, the documented shape of a replacing rename) on
+// this host. It does NOT claim that the pinned toolchain's std::fs::rename issues
+// this exact call: aero-api replace_file is fs::rename, and which Win32 route Rust
+// 1.99.0 takes is not asserted here. The applied-but-unsaved row is effect-based,
+// so a rename that did not refuse would fail that row rather than pass it falsely.
 [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true, CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
 public static extern bool MoveFileExW(string from, string to, uint flags);
 public static int LastWin32Error() { return System.Runtime.InteropServices.Marshal.GetLastWin32Error(); }
@@ -128,6 +130,16 @@ if ($RunRoot -match ' ' -or $RunBase -match ' ' -or $ExePath -match ' ' -or $Tar
     Write-Host 'paths with spaces are not supported by this harness'
     exit 2
 }
+# A run root is this run's own disposable output. If the caller names one that
+# already holds files, the trap, the sweep and -CleanRunDir could overwrite or
+# delete someone else's evidence, so the run refuses to start instead.
+if (Test-Path -LiteralPath $RunRoot) {
+    $existing = @(Get-ChildItem -LiteralPath $RunRoot -Force -ErrorAction SilentlyContinue)
+    if ($existing.Count -gt 0) {
+        Write-Host ('refusing to use a non-empty run root (' + $existing.Count + ' existing entries); pass a fresh -RunRoot/-RunBase')
+        exit 2
+    }
+}
 $runProject = Join-Path $RunRoot 'project'
 $projectJson = Join-Path $runProject 'project.json'
 $script:logPath = Join-Path $RunRoot 'run.log'
@@ -151,11 +163,18 @@ $script:cdpMid = 0
 $script:groupRow = ''
 $script:groupFailBase = 0
 $script:groupBlocked = $false
-$script:groupNote = ''
+$script:groupSkipped = $false
+$script:groupNotes = New-Object System.Collections.Generic.List[string]
 $script:trapArmed = $false
 $script:sourceGuard = @()
 $script:readOnlyFoundInSweep = -1
 $script:aborted = $false
+# Set when a row is known to have acted on a view the host rejected (for example a
+# stale revision across the close/reopen cycle). Its remaining assertions are then
+# not evaluated at all: they would measure the harness's own race instead of the
+# product, and counting them as failures would mislabel the row. The row stays
+# BLOCK, which already precludes acceptance.
+$script:rowInvalidated = $false
 # Every row B acceptance of groups 6-10 needs, seeded NOT_RUN so a run that
 # stopped early can never read as a pass for a row it did not execute.
 $script:ledgerRequired = [ordered]@{
@@ -169,7 +188,7 @@ $script:ledgerRequired = [ordered]@{
     'g7d-batchlimit-refusal'     = $true
     'g7e-below-anchor'            = $true
     'g8-cancel-analysis'          = $true
-    'g8-cancel-regenerate'        = $true
+    'g8-cancel-onetap'            = $true
     'g9-applied-unsaved'          = $true
     'g9-retry-refresh'            = $true
     'g10a-undo-redo-generation'   = $true
@@ -186,17 +205,25 @@ function Say($m) {
     if ($script:logPath) { Add-Content -LiteralPath $script:logPath -Value $line -Encoding UTF8 }
 }
 function Fail($msg) {
+    if ($script:rowInvalidated) { Say ("SKIPPED ASSERT (row already blocked on a rejected view): " + $msg); return }
     $script:failures++
     Say ("FAIL: " + $msg)
 }
 function Assert($cond, $name) {
+    if ($script:rowInvalidated) { Say ("SKIPPED ASSERT (row already blocked on a rejected view): " + $name); return $false }
     if ($cond) { Say ("PASS: " + $name) } else { Fail $name }
     return [bool]$cond
 }
 function Row-State([string]$row, [string]$state, [string]$why) {
-    # One named ledger row, one observed state. A row is only ever written from
-    # what the run actually did: PASS needs the group's assertions, BLOCK and
-    # SKIP name the prerequisite that failed, NOT_RUN is the seeded default.
+    # One named ledger row, one observed state, written only from what the run
+    # actually did. A recorded FAIL is never downgraded: a real assertion failure
+    # outranks a fixture limitation, so a row cannot be relabelled BLOCK or SKIP
+    # after it failed and read as a smaller problem than it is.
+    $prev = $script:ledgerRows[$row]
+    if ($prev -and $prev['state'] -eq 'FAIL' -and $state -ne 'FAIL') {
+        $script:ledgerRows[$row] = [ordered]@{ state = 'FAIL'; note = ([string]$prev['note'] + ' | then ' + $state + ': ' + $why) }
+        return
+    }
     $script:ledgerRows[$row] = [ordered]@{ state = $state; note = $why }
 }
 function Blocked($name, $why) {
@@ -204,9 +231,9 @@ function Blocked($name, $why) {
     # and never reported as a pass.
     Say ("BLOCK: " + $name + " -- " + $why)
     $script:obs['block_' + $name] = $why
-    if ($name -eq $script:groupRow) {
+    if ($script:groupRow -and $name -eq $script:groupRow) {
         $script:groupBlocked = $true
-        $script:groupNote = $why
+        $script:groupNotes.Add($why)
     } else {
         Row-State $name 'BLOCK' $why
     }
@@ -214,17 +241,19 @@ function Blocked($name, $why) {
 function Skipped($name, $why) {
     Say ("SKIP: " + $name + " -- " + $why)
     $script:obs['skip_' + $name] = $why
-    if ($name -eq $script:groupRow) {
-        $script:groupNote = 'skipped: ' + $why
+    if ($script:groupRow -and $name -eq $script:groupRow) {
+        $script:groupSkipped = $true
+        $script:groupNotes.Add('skipped: ' + $why)
     } else {
         Row-State $name 'SKIP' $why
     }
 }
 function Block-Remaining($why) {
-    # A prerequisite failed: every row that still needs it is BLOCK, not
-    # silently absent, and the run stops instead of clicking a broken fixture.
+    # A prerequisite failed: every row that still needs it is BLOCK, not silently
+    # absent, and the run stops instead of clicking a fixture that cannot plan.
     $script:aborted = $true
     Say ("BLOCK REMAINING: " + $why)
+    $script:obs['abort_reason'] = $why
     foreach ($r in @($script:ledgerRows.Keys)) {
         if ($script:ledgerRows[$r]['state'] -eq 'NOT_RUN') { Row-State $r 'BLOCK' $why }
     }
@@ -235,20 +264,33 @@ function Fatal($msg) {
     throw $msg
 }
 function Begin-Group([string]$row) {
+    $script:rowInvalidated = $false
     $script:groupRow = $row
     $script:groupFailBase = $script:failures
     $script:groupBlocked = $false
-    $script:groupNote = ''
+    $script:groupSkipped = $false
+    $script:groupNotes = New-Object System.Collections.Generic.List[string]
     Say ("=== " + $row + " ===")
 }
 function End-Group() {
+    # Precedence FAIL > BLOCK > SKIP > PASS, and every reason stays in the note.
     $st = 'PASS'
+    if ($script:groupSkipped) { $st = 'SKIP' }
     if ($script:groupBlocked) { $st = 'BLOCK' }
-    elseif ($script:failures -gt $script:groupFailBase) { $st = 'FAIL' }
-    Row-State $script:groupRow $st $script:groupNote
-    $suffix = ''
-    if ($script:groupNote) { $suffix = ' (' + $script:groupNote + ')' }
-    Say ("--- " + $script:groupRow + ": " + $st + $suffix)
+    if ($script:failures -gt $script:groupFailBase) { $st = 'FAIL' }
+    $note = ($script:groupNotes -join ' | ')
+    if (-not $note) {
+        if ($st -eq 'PASS') { $note = 'every assertion passed' } else { $note = 'no reason recorded' }
+    }
+    Row-State $script:groupRow $st $note
+    Say ("--- " + $script:groupRow + ": " + $st + ' (' + $note + ')')
+    $script:rowInvalidated = $false
+    # Closing the row is what makes a later Blocked/Skipped write its own ledger
+    # entry instead of vanishing into a group that has already been scored.
+    $script:groupRow = ''
+    $script:groupBlocked = $false
+    $script:groupSkipped = $false
+    $script:groupNotes = New-Object System.Collections.Generic.List[string]
 }
 
 # --- Application liveness --------------------------------------------------
@@ -321,6 +363,20 @@ function Stage([string]$name) {
     Pulse-App ('stage: ' + $name)
 }
 
+function Select-Own-Cleanup($candidates, $ownedPids, [int]$appPid) {
+    # The ownership rule as a pure function, so the self-check can exercise it
+    # without a process: a candidate is stopped only when it belongs to the tree
+    # this run launched. Matching the CDP port is necessary but not sufficient -
+    # another worker may hold the same port, and stopping its webview would destroy
+    # the evidence of the run that made this one abort.
+    $own = @()
+    if ($appPid -le 0) { return ,$own }
+    foreach ($c in @($candidates)) {
+        $cand2 = [int]$c.ProcessId
+        if ($cand2 -eq $appPid -or @($ownedPids) -contains $cand2) { $own += $c }
+    }
+    return ,$own
+}
 function Register-OwnedTree {
     # The only processes this run may stop: the app it launched plus its own
     # descendants. Another worker's webview on the same port is never touched.
@@ -599,16 +655,28 @@ function Cdp-Send($obj) {
     $script:ws.SendAsync($s, [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $script:tok).Wait() | Out-Null
 }
 function Cdp-Recv($wantId) {
+    # Bounded per receive, not just per call: a webview that stops answering must
+    # produce a named failure instead of a hung harness. Cancelling a receive
+    # aborts the socket, which is correct here - the channel is unusable and the
+    # run cannot keep observing the app through it.
     $deadline = (Get-Date).AddSeconds(30)
     while ((Get-Date) -lt $deadline) {
-        $buf = New-Object byte[] 262144
+        $leftMs = [int][Math]::Max(500, ($deadline - (Get-Date)).TotalMilliseconds)
+        $cts = New-Object System.Threading.CancellationTokenSource($leftMs)
         $sb = New-Object Text.StringBuilder
-        do {
-            $seg = New-Object ArraySegment[byte](,$buf)
-            $t = $script:ws.ReceiveAsync($seg, $script:tok)
-            $t.Wait() | Out-Null
-            $null = $sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $t.Result.Count))
-        } while (-not $t.Result.EndOfMessage)
+        try {
+            do {
+                $buf = New-Object byte[] 262144
+                $seg = New-Object ArraySegment[byte](,$buf)
+                $t = $script:ws.ReceiveAsync($seg, $cts.Token)
+                $t.Wait() | Out-Null
+                $null = $sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $t.Result.Count))
+            } while (-not $t.Result.EndOfMessage)
+        } catch {
+            throw ("cdp channel failure waiting for id " + $wantId + ": " + $_.Exception.GetType().Name)
+        } finally {
+            $cts.Dispose()
+        }
         $r = $sb.ToString() | ConvertFrom-Json
         if ($r.id -eq $wantId) { return $r }
     }
@@ -628,7 +696,17 @@ function Eval($js) {
 }
 function Dom($js) {
     try { return Eval $js } catch {
-        Say ("js eval failed: " + $_)
+        $msg = [string]$_
+        if ($msg -match 'cdp (timeout|channel failure)') {
+            # A dead observation channel is not a DOM failure: every later read
+            # would return null and look like a missing control, so the run stops
+            # with the reason recorded instead of reporting phantom failures.
+            Say ("js eval failed (observation channel): " + $msg)
+            $script:obs['cdp_channel_failure'] = $msg
+            if ($script:appProc -and -not (App-Alive)) { Note-AppExit 'cdp channel failure' }
+            throw
+        }
+        Say ("js eval failed: " + $msg)
         if ($script:appProc -and -not (App-Alive)) { Note-AppExit 'dom observation' }
         return $null
     }
@@ -645,11 +723,19 @@ function DomWait($jsBool, [int]$timeoutSec, [int]$intervalMs = 500) {
     }
     return $false
 }
-function Eval-Args([string]$js, [hashtable]$vars) {
+function Fill-Args([string]$js, [hashtable]$vars) {
     # JS templates are single-quoted constants with __NAME__ holes, so no
     # PowerShell interpolation ever touches the JavaScript source.
     foreach ($k in $vars.Keys) { $js = $js.Replace('__' + $k + '__', [string]$vars[$k]) }
-    return (Eval $js)
+    return $js
+}
+function DomArgs([string]$js, [hashtable]$vars) {
+    # Exactly one Runtime.evaluate per action, and its result is returned raw.
+    # Passing the substitution to Dom() as a second evaluate would send the
+    # returned token back to the page as JavaScript: 'clicked' and 'missing'
+    # throw, and a rate string such as 30000/1001 silently becomes 29.97, so a
+    # click that worked would read back as a failure.
+    return (Dom (Fill-Args $js $vars))
 }
 
 $jsHome = @'
@@ -669,6 +755,9 @@ $jsPercent = @'
 '@
 $jsBanners = @'
 JSON.stringify([...document.querySelectorAll('.Home .ErrorBanner span')].map(s=>s.textContent.replace(/[\u2013\u2014]/g,'-')))
+'@
+$jsStoreBanners = @'
+(()=>{const s=document.querySelector('.Screen');return JSON.stringify([...document.querySelectorAll('.ErrorBanner span')].filter(x=>!s||!s.contains(x)).map(x=>x.textContent.replace(/[\u2013\u2014]/g,'-')))})()
 '@
 $jsRegen = @'
 (()=>{const s=document.querySelector('.Home [role=status]');if(!s)return '';const o={headline:'',lines:[]};o.headline=(s.querySelector('strong')||{textContent:''}).textContent;[...s.querySelectorAll('div')].forEach(d=>o.lines.push(d.textContent.replace(/[\u2013\u2014]/g,'-')));return JSON.stringify(o)})()
@@ -709,6 +798,9 @@ $jsAppendKey = @'
 $jsRippleDeleteKey = @'
 (()=>{window.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',code:'Delete',shiftKey:true,bubbles:true}));return 'sent'})()
 '@
+$jsImportJob = @'
+(()=>{const d=[...document.querySelectorAll('.Home div')].filter(x=>x.children.length===0&&/^Import Job \d+ - /.test(x.textContent.trim()));return d.length?d[d.length-1].textContent.trim():''})()
+'@
 $jsMonitorReady = @'
 (()=>{const m=document.querySelectorAll('.Studio-center .Monitor');return !!(m.length&&m[0].innerText.indexOf('frame 0 /')>=0)})()
 '@
@@ -733,11 +825,30 @@ $jsSelectSet = @'
 $jsPinClickNth = @'
 (()=>{const b=[...document.querySelectorAll('.Studio-bottom ul[aria-label="Pinned ranges list"] li button')][__IDX__];if(!b)return 'missing';if(b.disabled)return 'disabled';b.click();return 'clicked'})()
 '@
-$jsTopActions = @'
-(()=>JSON.stringify([...document.querySelectorAll('.TopBar-actions .Button')].map(b=>({t:b.textContent.trim(),d:b.disabled}))))()
+$jsArmCapture = @'
+(()=>{if(window.__adCapObs){try{window.__adCapObs.disconnect()}catch(e){}}
+window.__adCap={line:'',state:'',kind:'',banners:[],storeBanners:[],regen:null,summary:'',note:'',navigated:false};
+const grab=()=>{const c=window.__adCap;const home=document.querySelector('.Home');if(!home){c.navigated=true;return;}
+const d=[...home.querySelectorAll('div')].filter(x=>x.children.length===0&&/^(One Tap|Regenerate): /.test(x.textContent.trim()));
+if(d.length){const line=d[0].textContent.trim();c.line=line;const m=line.match(/^(One Tap|Regenerate): (\w+)$/);if(m){c.kind=m[1];c.state=m[2];}}
+const b=[...home.querySelectorAll('.ErrorBanner span')].map(x=>x.textContent.replace(/[\u2013\u2014]/g,'-'));if(b.length){c.banners=b;}
+const scr=document.querySelector('.Screen');const db=[...document.querySelectorAll('.ErrorBanner span')].filter(x=>!scr||!scr.contains(x)).map(x=>x.textContent.replace(/[\u2013\u2014]/g,'-'));if(db.length){c.storeBanners=db;}
+const st=home.querySelector('[role=status]');
+if(st){c.regen={headline:(st.querySelector('strong')||{textContent:''}).textContent,lines:[...st.querySelectorAll('div')].map(x=>x.textContent.replace(/[\u2013\u2014]/g,'-'))};}
+const sm=[...home.querySelectorAll('div')].filter(x=>x.children.length===0&&/ clips, /.test(x.textContent));if(sm.length){c.summary=sm[0].textContent.trim();}
+const nt=[...home.querySelectorAll('div')].filter(x=>x.children.length===0&&/^Cancel was requested/.test(x.textContent.trim()));if(nt.length){c.note=nt[0].textContent.trim();}};
+const obs=new MutationObserver(grab);
+obs.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true});
+window.__adCapObs=obs;grab();return 'armed'})()
 '@
-$jsDoubleSubmit = @'
-(()=>{const b=[...document.querySelectorAll('.Home .Button')].find(x=>/Generate/.test(x.textContent));if(!b)return 'missing';b.click();b.click();return 'clicked-twice'})()
+$jsReadCapture = @'
+(()=>JSON.stringify(window.__adCap||null))()
+'@
+$jsDisarmCapture = @'
+(()=>{if(window.__adCapObs){try{window.__adCapObs.disconnect()}catch(e){}window.__adCapObs=null;}return window.__adCap?'kept':'none'})()
+'@
+$jsTopActions = @'
+(()=>JSON.stringify([...document.querySelectorAll('.TopBar-actions .Button')].map(b=>({name:b.textContent.trim(),disabled:b.disabled}))))()
 '@
 
 function Current-Screen { return (Dom $jsHome) }
@@ -760,14 +871,25 @@ function Job-State {
 function Job-Percent { $v = Dom $jsPercent; if ($null -eq $v) { return -1 } return [double]$v }
 function Clip-Fingerprint {
     # V1 is magnetic and gap-free, so DOM order is timeline order. The tuple is
-    # everything the product actually exposes per clip: its identity, its source
-    # media, its exact duration (the inline width is duration/1e7 flicks, which
-    # React writes back verbatim) and its protection lock.
-    return (Dom $jsClips)
+    # everything the product actually exposes per clip: its persisted identity
+    # (the title carries clip_id, so an identical-looking replacement is still
+    # detected), its source media, its exact duration (the inline width is
+    # duration/1e7 flicks, written back verbatim, no zoom state exists in the UI,
+    # and the 100 px CSS min-width only flattens clips under about 1.42 s, whose
+    # persisted ids still tell them apart) and its protection lock.
+    # A real empty timeline reads '[]'. A null read means the observation failed,
+    # and turning that into a zero count is how a cascade of arithmetic on nothing
+    # starts, so it is reported instead.
+    $j = Dom $jsClips
+    if ($null -eq $j -or $j -eq '') {
+        Fail 'the timeline read failed; that is not the same as an empty timeline'
+        return $null
+    }
+    return $j
 }
 function Clip-Rows([string]$json) {
     $rows = @()
-    if (-not $json) { return $rows }
+    if ($null -eq $json -or $json -eq '') { return ,$rows }
     try {
         foreach ($c in (ConvertFrom-Json $json)) {
             $key = '{0}|{1}|{2}|{3}' -f $c.id, $c.media, $c.w, $c.lock
@@ -777,7 +899,9 @@ function Clip-Rows([string]$json) {
     return ,$rows
 }
 function Prefix-Identical($beforeRows, $afterRows, [int]$count) {
-    # A negative count is a missing baseline, never a vacuously identical prefix.
+    # A negative count is a missing baseline, never a vacuously identical prefix,
+    # and a missing read on either side is never "identical" either.
+    if ($null -eq $beforeRows -or $null -eq $afterRows) { return $false }
     if ($count -lt 0) { return $false }
     if ($beforeRows.Count -lt $count -or $afterRows.Count -lt $count) { return $false }
     for ($i = 0; $i -lt $count; $i++) {
@@ -846,6 +970,38 @@ function Zero-Candidates([string]$src, [string]$seq) {
     $maxWindow = Div-Floor (8 * $sNum) $sDen
     return ($m -gt $maxWindow)
 }
+function Expected-Plan([int]$prefixClips, [int]$tailClips, [int64]$budgetFrames, [int64]$capFrames, [int]$poolClips) {
+    # The one rule every row predicts from, taken straight from the planner:
+    #   tail      = the clips after the frozen prefix          (regen.rs:270-273)
+    #   max_adds  = MAX_BATCH_COMMANDS - tail.len()            (regen.rs:280)
+    #   tail > 50            -> refused, nothing changes       (regen.rs:274-278)
+    #   tail == 50, budget>0 -> refused, nothing changes       (regen.rs:280-286)
+    #   budget <= 0          -> the tail is replaced by nothing
+    #   otherwise added = min(pool, max_adds, budget/cap)      (select(), lib.rs:344-397)
+    #   removed = tail, nAfter = prefix + added
+    #   reason  = reached | batch-limit (added == max_adds and frames left)
+    #             | footage (the pool ran out first) | no-candidates
+    # poolClips < 0 means "unknown but plentiful", which is what a real run knows.
+    $r = @{ refused = ''; maxAdds = 0; added = 0; removed = $tailClips; nAfter = $prefixClips; reason = '' }
+    if ($tailClips -gt 50) { $r['refused'] = 'over-cap'; return $r }
+    $maxAdds = 50 - $tailClips
+    $r['maxAdds'] = $maxAdds
+    if ($budgetFrames -gt 0 -and $maxAdds -eq 0) { $r['refused'] = 'at-cap'; return $r }
+    if ($budgetFrames -le 0) { $r['added'] = 0; $r['nAfter'] = $prefixClips; $r['reason'] = 'reached'; return $r }
+    $byBudget = $budgetFrames
+    if ($capFrames -gt 0) { $byBudget = Div-Floor $budgetFrames $capFrames }
+    $added = $byBudget
+    if ($maxAdds -lt $added) { $added = $maxAdds }
+    if ($poolClips -ge 0 -and $poolClips -lt $added) { $added = $poolClips }
+    if ($added -le 0) { $r['reason'] = 'no-candidates'; return $r }
+    $r['added'] = $added
+    $r['nAfter'] = $prefixClips + $added
+    $framesUsed = $added * $capFrames
+    if ($framesUsed -ge $budgetFrames) { $r['reason'] = 'reached' }
+    elseif ($added -eq $maxAdds) { $r['reason'] = 'batch-limit' }
+    else { $r['reason'] = 'footage' }
+    return $r
+}
 function Batch-Row([int]$n) {
     # Which group-7 row the observed tail clip count can drive, per the
     # planner's max_adds = MAX_BATCH_COMMANDS - tail.len() arithmetic
@@ -854,14 +1010,14 @@ function Batch-Row([int]$n) {
     #   26 <= n <= 49  a longer target needs more clips than max_adds allows,
     #                  so the run lands on exactly 50 with a BatchLimit shortfall
     #   n == 50        max_adds is 0, so any longer target is the hard error
-    #   n  > 50        unreachable from the UI: apply_initial_plan caps the
-    #                  first plan at 50 clips, so no legitimate action grows a
-    #                  tail past it (the ">50 tail" case in the old design note
-    #                  does not exist).
+    #   n  > 50        no generated plan can produce this (apply_initial_plan caps
+    #                  a plan at 50 and a regeneration caps at max_adds), but
+    #                  manual appends are uncapped, so a user CAN reach it - and
+    #                  then every regeneration is refused by the over-cap branch.
     if ($n -le 25) { return 'noop-and-shortage' }
     if ($n -ge 26 -and $n -le 49) { return 'batchlimit-shortfall' }
-    if ($n -eq 50) { return 'batchlimit-hard' }
-    return 'unreachable'
+    if ($n -eq 50) { return 'batchlimit-refusal-at-cap' }
+    return 'batchlimit-refusal-over-cap-manual-append-only'
 }
 function Cancel-Percent-Threshold([int]$mediaCount) {
     # jobs.rs sets percent = (n+1)*90/media.len() after each media. Reaching the
@@ -1002,15 +1158,17 @@ function Run-SelfCheck {
     & $sc 'a 150 s Highlight target is capped at 50 clips' ((Expected-Clip-Count 'Highlight' 150 '30000/1001') -eq 50)
     & $sc 'an over-long target never plans more than the batch limit' ((Expected-Clip-Count 'Highlight' 1800 '30000/1001') -eq 50)
 
-    # 3. Group-7 row selection from the OBSERVED tail clip count. The hard
-    #    BatchLimit error needs exactly 50 (a tail over 50 is unreachable from
-    #    the UI); the BatchLimit shortfall needs 26..49; the no-op needs <= 25.
+    # 3. Group-7 row selection from the OBSERVED tail clip count. The at-cap
+    #    refusal needs exactly 50; the clip-limit shortfall needs 26..49; the
+    #    no-op needs <= 25. A tail over 50 is not "unreachable": no GENERATED plan
+    #    can produce one, but manual appends are uncapped, and g7d drives 51 on
+    #    purpose. The old wording certified a claim this harness contradicts.
     & $sc 'N=10 drives the no-op and shortage rows' ((Batch-Row 10) -eq 'noop-and-shortage')
     & $sc 'N=25 still drives the no-op row' ((Batch-Row 25) -eq 'noop-and-shortage')
     & $sc 'N=26 drives the BatchLimit shortfall row' ((Batch-Row 26) -eq 'batchlimit-shortfall')
     & $sc 'N=49 still drives the BatchLimit shortfall row' ((Batch-Row 49) -eq 'batchlimit-shortfall')
-    & $sc 'N=50 drives the hard BatchLimit row' ((Batch-Row 50) -eq 'batchlimit-hard')
-    & $sc 'N=51 is unreachable from the UI and never assumed' ((Batch-Row 51) -eq 'unreachable')
+    & $sc 'N=50 drives the at-cap refusal row' ((Batch-Row 50) -eq 'batchlimit-refusal-at-cap')
+    & $sc 'N=51 is reachable only by manual append, and no generated plan exceeds the cap' (((Batch-Row 51) -eq 'batchlimit-refusal-over-cap-manual-append-only') -and ((Expected-Plan 0 0 999999 89 -1).added -le 50))
 
     # 4. Cancellation milestone maths (jobs.rs percent = (n+1)*90/media.len()).
     & $sc 'percent threshold with 3 media is 60' ((Cancel-Percent-Threshold 3) -eq 60)
@@ -1120,14 +1278,19 @@ function Run-SelfCheck {
     & $sc 'after disarming the same replacement succeeds' ($moved2 -and $state1.sha256 -ne $state0.sha256)
     & $sc 'no read-only bit remains on the owned output' (-not (Get-Item -LiteralPath $fake -Force).IsReadOnly)
 
-    # 9. The trap refuses to arm anywhere outside this run's own directory.
-    $outside = Join-Path ([System.IO.Path]::GetTempPath()) ('aero-b-selfcheck-' + $PID + '.json')
+    # 9. The trap refuses to arm anywhere outside this run's own directory. The
+    #    probe file is a sibling under -RunBase, never %TEMP%: this harness does
+    #    not write outside the evidence tree it was given.
+    $outsideDir = Join-Path (Split-Path -Parent $RunRoot) ('outside-probe-' + $PID)
+    New-Item -ItemType Directory -Force -Path $outsideDir | Out-Null
+    $outside = Join-Path $outsideDir ('aero-b-selfcheck-' + $PID + '.json')
     Set-Content -LiteralPath $outside -Value 'X' -Encoding ASCII -NoNewline
     $failBase = $script:failures
     [void](Set-RunReadOnly $outside $true)
     & $sc 'arming outside the run root is refused' (-not (Get-Item -LiteralPath $outside -Force).IsReadOnly)
     $script:failures = $failBase
     Remove-Item -LiteralPath $outside -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $outsideDir -Force -Recurse -ErrorAction SilentlyContinue
 
     # 10. The end-of-run sweep guarantees no read-only bit survives.
     [void](Set-RunReadOnly $fake $true)
@@ -1136,6 +1299,116 @@ function Run-SelfCheck {
     Remove-Item -LiteralPath $fake -Force -ErrorAction SilentlyContinue
     $swept = Sweep-RunReadOnly
     & $sc 'the run root ends with no read-only bit' ($swept -eq 0)
+
+
+    # 11. The one plan rule every row predicts from (regen.rs max_adds and tail).
+    $plan = Expected-Plan 0 10 899 89 -1
+    # A 30 s target at 29.97 is 899 frames and a Highlight clip is 89, so ten
+    # clips leave 9 frames over: the target is NOT exactly reached, and the honest
+    # classification is a footage-limited plan (added < max_adds). Asserting
+    # 'reached' here would have baked a wrong expectation into every row.
+    & $sc 'a 10 clip tail with a 30 s Highlight target plans 10 clips with 9 frames left over' ($plan.added -eq 10 -and $plan.nAfter -eq 10 -and $plan.reason -eq 'footage')
+    $planExact = Expected-Plan 0 10 890 89 -1
+    & $sc 'a target that is exactly ten clips long is classified as reached' ($planExact.reason -eq 'reached')
+    $plan2 = Expected-Plan 0 30 4495 89 -1
+    & $sc 'a 30 clip tail is capped at max_adds 20 and lands on nAfter = 50 - n' ($plan2.maxAdds -eq 20 -and $plan2.added -eq 20 -and $plan2.nAfter -eq 20 -and $plan2.reason -eq 'batch-limit')
+    $plan3 = Expected-Plan 0 50 899 89 -1
+    & $sc 'a 50 clip tail with any budget is refused at the cap' ($plan3.refused -eq 'at-cap')
+    $plan4 = Expected-Plan 0 51 899 89 -1
+    & $sc 'a 51 clip tail is refused over the cap' ($plan4.refused -eq 'over-cap')
+    $plan5 = Expected-Plan 1 49 0 89 -1
+    & $sc 'a target equal to the anchor replaces the whole tail with nothing' ($plan5.added -eq 0 -and $plan5.nAfter -eq 1 -and $plan5.reason -eq 'reached')
+    $plan6 = Expected-Plan 4 6 3585 239 -1
+    & $sc 'an anchored run keeps the prefix and counts max_adds from the tail only' ($plan6.maxAdds -eq 44 -and $plan6.nAfter -eq (4 + $plan6.added))
+    & $sc 'a short pool makes the footage the binding limit' ((Expected-Plan 0 10 53946 89 4).reason -eq 'footage')
+
+    # 12. Classification from counts alone, because an applied result navigates
+    #     away and its sentence may not be readable at all.
+    & $sc 'added == max_adds below the budget classifies as the clip limit' ((Classify-Shortfall 30 20 4495 89)['kind'] -eq 'clip-limit')
+    & $sc 'added below both limits classifies as footage' ((Classify-Shortfall 10 6 53946 89)['kind'] -eq 'footage')
+    & $sc 'added equal to the budget clips classifies as reached' ((Classify-Shortfall 10 10 899 89)['kind'] -eq 'reached')
+    & $sc 'nothing added classifies as none, never as a shortage' ((Classify-Shortfall 10 0 899 89)['kind'] -eq 'none')
+    & $sc 'the 49 clip control is legal: max_adds is 1, not an error' ((Classify-Shortfall 49 1 899 89)['kind'] -eq 'clip-limit')
+
+    # 13. Plan-Diff, the primary arithmetic of every applied row.
+    $d1 = Plan-Diff $br $ar
+    & $sc 'a four clip list whose fourth clip changed diffs to prefix 3' ($d1.ok -and $d1.prefix -eq 3)
+    & $sc 'the diff counts the removed tail and the added clips' ($d1.removed -eq 1 -and $d1.added -eq 2)
+    $d0 = Plan-Diff $br $br
+    & $sc 'an unchanged list diffs to a full prefix and nothing added' ($d0.prefix -eq 4 -and $d0.added -eq 0 -and $d0.removed -eq 0)
+    & $sc 'a failed read never diffs as identical' (-not (Plan-Diff $null $br).ok)
+
+    # 14. The ledger state machine, restored afterwards so the self-check cannot
+    #     leave fake rows behind.
+    $saveRows = $script:ledgerRows.Clone()
+    $saveFail = $script:failures
+    $saveAbort = $script:aborted
+    & $sc 'every required row starts as NOT_RUN' ((@($script:ledgerRows.Keys | Where-Object { $script:ledgerRows[$_]['state'] -ne 'NOT_RUN' })).Count -eq 0)
+    Begin-Group 'g7a-noop'
+    Blocked 'g7a-noop' 'self-check: fixture too small'
+    End-Group
+    & $sc 'an in-group BLOCK is written to the ledger' ($script:ledgerRows['g7a-noop']['state'] -eq 'BLOCK')
+    & $sc 'End-Group clears the open row' ($script:groupRow -eq '')
+    Blocked 'g9-retry-refresh' 'self-check: raised after the group closed'
+    & $sc 'a BLOCK raised after End-Group still writes its own row' ($script:ledgerRows['g9-retry-refresh']['state'] -eq 'BLOCK')
+    Begin-Group 'g7a-noop'
+    Fail 'self-check: a real assertion failed'
+    Blocked 'g7a-noop' 'self-check: and then the fixture turned out to be too small'
+    End-Group
+    & $sc 'FAIL outranks BLOCK inside one row' ($script:ledgerRows['g7a-noop']['state'] -eq 'FAIL')
+    Row-State 'g7a-noop' 'BLOCK' 'self-check: a later block cannot downgrade a failure'
+    & $sc 'a recorded FAIL is never downgraded later' ($script:ledgerRows['g7a-noop']['state'] -eq 'FAIL')
+    & $sc 'the surviving note keeps both reasons' ($script:ledgerRows['g7a-noop']['note'] -match 'then BLOCK')
+    $script:failures = $saveFail
+    Block-Remaining 'self-check: prerequisite failed'
+    & $sc 'a prerequisite failure marks every untouched row BLOCK' ((@($script:ledgerRows.Keys | Where-Object { $script:ledgerRows[$_]['state'] -eq 'NOT_RUN' })).Count -eq 0)
+    & $sc 'a prerequisite failure stops the run instead of clicking on' ($script:aborted -eq $true)
+    Begin-Group 'g6-prefix-freeze'
+    Blocked 'g6-prefix-freeze' 'self-check: the host rejected the view'
+    $script:rowInvalidated = $true
+    $before = $script:failures
+    [void](Assert $false 'self-check: this assertion must not be counted')
+    Fail 'self-check: this failure must not be counted'
+    & $sc 'a row blocked on a rejected view stops asserting' ($script:failures -eq $before)
+    End-Group
+    & $sc 'the invalidated row is scored BLOCK, not FAIL' ($script:ledgerRows['g6-prefix-freeze']['state'] -eq 'BLOCK')
+    $script:ledgerRows = $saveRows
+    $script:failures = $saveFail
+    $script:aborted = $saveAbort
+    $script:groupRow = ''
+    $script:rowInvalidated = $false
+
+    # 15. The cleanup ownership rule (pure, no process is touched here).
+    $cands = @(
+        [pscustomobject]@{ ProcessId = 111; Name = 'aerodirector.exe' },
+        [pscustomobject]@{ ProcessId = 222; Name = 'msedgewebview2.exe' },
+        [pscustomobject]@{ ProcessId = 333; Name = 'msedgewebview2.exe' }
+    )
+    $own = Select-Own-Cleanup $cands @(222) 111
+    & $sc 'cleanup selects the launched process and its own children' (@($own).Count -eq 2)
+    & $sc 'a foreign process on the same port is never selected' (-not (@($own).ProcessId -contains 333))
+    $none = Select-Own-Cleanup $cands @(222) 0
+    & $sc 'a run that launched nothing selects nothing at all' (@($none).Count -eq 0)
+    $forown = Select-Own-Cleanup @($cands[2]) @(222) 111
+    & $sc 'a lone foreign process is never selected even when the port matches' (@($forown).Count -eq 0)
+
+    # 16. Cancellation and job-kind labelling.
+    & $sc 'the job kind is read from the line the product printed' ((Job-Kind-From-Line 'Regenerate: Cancelled') -eq 'Regenerate')
+    & $sc 'a One Tap line is never relabelled as a Regenerate' ((Job-Kind-From-Line 'One Tap: Done') -eq 'One Tap')
+    & $sc 'an unrecognised line yields no kind rather than a guess' ((Job-Kind-From-Line 'Import Job 3 - Done') -eq '')
+
+    # 17. Static regressions against the defects this head fixes.
+    $self = ''
+    try { $self = [string](Get-Content -LiteralPath $PSCommandPath -Raw) } catch {}
+    $dbl = 'Dom (Eval-' + 'Args'
+    & $sc 'no call site re-evaluates a substituted template' (($self -ne '') -and ($self.IndexOf($dbl) -lt 0))
+    $hasNew = 'function Dom' + 'Args'
+    $hasOld = 'function Eval-' + 'Args'
+    & $sc 'the single-evaluation helper replaced the old one' (($self.IndexOf($hasNew) -ge 0) -and ($self.IndexOf($hasOld) -lt 0))
+    & $sc 'the result capture is armed around submits' (([regex]::Matches($self, 'Arm-Result-Capture')).Count -ge 2)
+    & $sc 'applied rows settle on Studio and diff real clip lists' (($self.IndexOf('Settle-On-Studio') -ge 0) -and ($self.IndexOf('Plan-Diff') -ge 0))
+    & $sc 'every generation row stages through the real reopen cycle' (([regex]::Matches($self, 'Stage-Generation')).Count -ge 10)
+    & $sc 'no row waits on busy alone before a cycle' (($self.IndexOf('Wait-Project-Settled') -ge 0) -and ($self.IndexOf('Assert-Idle-Before-Cycle') -ge 0))
 
     $results = [ordered]@{}
     $results['harness_self_check_failures'] = $script:selfCheckFailures
@@ -1160,7 +1433,7 @@ function Goto-Home {
     for ($i = 0; $i -lt 6; $i++) {
         $s = Current-Screen
         if ($s -eq 'Home') { return $true }
-        if ($s -eq 'One Tap' -or $s -eq 'Regenerate') { [void](Dom (Eval-Args $jsHomeClick @{ TEXT = 'Back' })); continue }
+        if ($s -eq 'One Tap' -or $s -eq 'Regenerate') { [void](DomArgs $jsHomeClick @{ TEXT = 'Back' }); continue }
         if ((Status-Text) -match 'No project open') {
             if (-not (Uia-Invoke $script:appEl 'Home')) { return $false }
             continue
@@ -1188,8 +1461,8 @@ function Cycle-To-OneTap {
     if (-not (Assert ((Current-Screen) -eq 'Home') 'Home reached after closing')) { return $false }
     if (-not (Uia-Invoke $script:appEl 'Open')) { Fail 'Open unreachable for the One Tap cycle'; return $false }
     if (-not (Pick-File $projectJson 'open')) { Fail 'the native Open dialog failed for the One Tap cycle'; return $false }
-    if (-not (DomWait "(()=>{const s=document.querySelector('.TopBar-status');return !!s&&/project\.json/.test(s.textContent)})()" 25)) {
-        Fail 'the saved project did not reopen'
+    if (-not (Wait-Project-Settled 40)) {
+        Fail 'the saved project did not reach a committed reopened state'
         return $false
     }
     if (-not (Assert ((Current-Screen) -eq 'Home') 'still on Home after reopening, because Open does not navigate')) { return $false }
@@ -1206,10 +1479,23 @@ function Stage-Generation([string]$row) {
     # status and file state are captured after the cycle, because a reopened
     # project restarts its revision at zero.
     if (-not (Goto-Studio)) { Say ('  ' + $row + ': Studio unreachable for staging'); return $null }
+    if (-not (Assert-Idle-Before-Cycle $row)) { return $null }
     if (-not (Assert (Wait-Saved 40) ($row + ': the state to build on is saved'))) { return $null }
     $fp = Clip-Fingerprint
+    if ($null -eq $fp) { Say ('  ' + $row + ': the timeline could not be read before staging'); return $null }
     $rows = Tail-Count
     if (-not (Cycle-To-OneTap)) { Say ('  ' + $row + ': the One Tap cycle failed'); return $null }
+    # The reopen has to be the COMMITTED one: busy is a single shared flag and can
+    # clear while an Open is still in flight, so the settled state is read from the
+    # session-derived status line (path plus revision plus save state) instead.
+    if (-not (Wait-Project-Settled 40)) {
+        Fail ($row + ': the reopened project never reached a committed state, so no baseline can be trusted')
+        return $null
+    }
+    if ((Dom $jsBanners) -match 'stale_revision|no_project|media_changed') {
+        Fail ($row + ': a session rejection banner is showing after the reopen, so the correct project is not established')
+        return $null
+    }
     $b = @{}
     $b['fp'] = $fp
     $b['rows'] = $rows
@@ -1232,7 +1518,7 @@ function Acknowledge-Result {
     # keeps showing that job and oneTapModel's submit gate stays closed ('Finish
     # or dismiss the current result first'), so the next submit would be refused.
     for ($i = 0; $i -lt 3; $i++) {
-        $r = Dom (Eval-Args $jsHomeClick @{ TEXT = 'Back to options' })
+        $r = DomArgs $jsHomeClick @{ TEXT = 'Back to options' }
         if ($r -eq 'clicked') {
             if (DomWait $jsFormReady 12) { return $true }
         } elseif ($r -eq 'missing') {
@@ -1255,7 +1541,7 @@ function Submit-Generation([string]$style, [int]$seconds) {
     if ((Job-Line) -ne '') { Fail 'a previous result is still shown on the One Tap screen'; return $false }
     $styleIdx = 0
     if ($style -eq 'Cinematic') { $styleIdx = 1 }
-    [void](Dom (Eval-Args $jsHomeRadioClick @{ IDX = $styleIdx }))
+    [void](DomArgs $jsHomeRadioClick @{ IDX = $styleIdx })
     $want = @($false, $false, $false, $false, $false, $false)
     $want[$styleIdx] = $true
     $presetIdx = -1
@@ -1264,13 +1550,13 @@ function Submit-Generation([string]$style, [int]$seconds) {
     elseif ($seconds -eq 90) { $presetIdx = 4 }
     if ($presetIdx -ge 0) {
         $want[$presetIdx] = $true
-        [void](Dom (Eval-Args $jsHomeRadioClick @{ IDX = $presetIdx }))
+        [void](DomArgs $jsHomeRadioClick @{ IDX = $presetIdx })
     } else {
         $want[5] = $true
-        [void](Dom (Eval-Args $jsHomeRadioClick @{ IDX = 5 }))
+        [void](DomArgs $jsHomeRadioClick @{ IDX = 5 })
         if (-not (DomWait $jsFormReady 8)) { Fail 'the style and target radios did not settle'; return $false }
-        $set = Dom (Eval-Args $jsInputSet @{ SEL = '.Home input[type=number]'; IDX = 0; VAL = [string]$seconds })
-        $back = Dom (Eval-Args $jsInputGet @{ SEL = '.Home input[type=number]'; IDX = 0 })
+        $set = DomArgs $jsInputSet @{ SEL = '.Home input[type=number]'; IDX = 0; VAL = [string]$seconds }
+        $back = DomArgs $jsInputGet @{ SEL = '.Home input[type=number]'; IDX = 0 }
         if ($set -ne [string]$seconds -or $back -ne [string]$seconds) {
             Fail ('custom target could not be set (set=' + $set + ' readback=' + $back + ')')
             return $false
@@ -1291,7 +1577,8 @@ function Submit-Generation([string]$style, [int]$seconds) {
     $text = 'Generate'
     if ($kind -eq 'Regenerate') { $text = 'Regenerate tail' }
     Say ('  submitting on the ' + $kind + ' form (' + $text + ')')
-    $r = Dom (Eval-Args $jsHomeClick @{ TEXT = $text })
+    if (-not (Assert (Arm-Result-Capture) 'the result capture is armed before the submit')) { return $false }
+    $r = DomArgs $jsHomeClick @{ TEXT = $text }
     if (-not (Assert ($r -eq 'clicked') ('submit button ' + $text + ' clicked'))) {
         Say ('  submit result was: ' + $r + '; buttons: ' + (Dom $jsHomeButtons))
         return $false
@@ -1302,23 +1589,70 @@ function Submit-Generation([string]$style, [int]$seconds) {
     }
     return $true
 }
+function Arm-Result-Capture {
+    # An applied result navigates the app to Studio as soon as its refresh lands
+    # (OneTap.tsx jumps when the job was watched in flight and is refreshed), so
+    # the completion block is unmounted before a later read could see it. A
+    # passive MutationObserver records the One Tap screen's own render at every
+    # change; it reads the DOM and writes only to a window property of this page.
+    # It never touches product state, never answers an IPC call and changes no
+    # behaviour - it is a camera, not a stub.
+    return ((Dom $jsArmCapture) -eq 'armed')
+}
+function Read-Result-Capture {
+    $j = Dom $jsReadCapture
+    if (-not $j -or $j -eq 'null') { return $null }
+    try { return (ConvertFrom-Json $j) } catch { Say ('  result capture unreadable: ' + $_); return $null }
+}
+function Disarm-Result-Capture {
+    return (Dom $jsDisarmCapture)
+}
+function Job-Kind-From-Line([string]$line) {
+    # 'One Tap: Running' against 'Regenerate: Done' - the kind the product itself
+    # printed, so a cancel row says which job it cancelled instead of assuming one
+    # from the timeline shape.
+    if ($line -match '^(One Tap|Regenerate):\s') { return $matches[1] }
+    return ''
+}
 function Wait-JobTerminal([int]$timeoutSec) {
     # Returns the observed terminal state ('Done', 'Failed', 'Cancelled'), or
-    # 'app_exited' / 'timeout'. Which of One Tap or Regenerate produced it is
-    # recorded from the same line, never assumed.
+    # 'app_exited' / 'timeout'. The state and the job kind come from the captured
+    # terminal render, with the live job line as a fallback when no capture is
+    # armed; which of One Tap or Regenerate produced it is recorded, never assumed.
     $pulse = 0
     $deadline = (Get-Date).AddSeconds($timeoutSec)
     while ((Get-Date) -lt $deadline) {
-        $l = Job-Line
-        if ($l -match ': (Done|Failed|Cancelled)$') {
-            Pulse-App ('job ' + $matches[1] + ' on ' + $l)
-            $script:obs['last_job_line'] = $l
-            return $matches[1]
+        $cap = Read-Result-Capture
+        $st = ''
+        $line = ''
+        if ($cap) { $st = [string]$cap.state; $line = [string]$cap.line }
+        if (-not $st) {
+            $line = Job-Line
+            if ($line -match ': (Done|Failed|Cancelled)$') { $st = $matches[1] }
+        }
+        if ($st -and -not $cap) { $script:obs['last_job_kind'] = (Job-Kind-From-Line $line) }
+        if ($st -eq 'Done' -or $st -eq 'Failed' -or $st -eq 'Cancelled') {
+            Pulse-App ('job ' + $st + ' on ' + $line)
+            $script:obs['last_job_line'] = $line
+            if ($cap) { $script:obs['last_job_kind'] = [string]$cap.kind }
+            return $st
+        }
+        if ($cap -and $cap.navigated -and (Dom $jsStudio) -eq $true) {
+            # The product only auto-navigates for an applied-and-refreshed result
+            # (OneTap.tsx: applied + refreshed + watched in flight), and it unmounts
+            # the panel that carries the state. Reading the vanished panel forever
+            # is how a success becomes a timeout, so navigation IS the terminal
+            # signal - recorded as an inference, never as a sampled 'Done'.
+            Pulse-App 'job applied and the app navigated to Studio'
+            $script:obs['last_job_line'] = $line
+            $script:obs['terminal_inferred_from_navigation'] = $true
+            if ($cap) { $script:obs['last_job_kind'] = [string]$cap.kind }
+            return 'Done'
         }
         $pulse++
-        if (($pulse % 20) -eq 0) { Pulse-App ('job still running (' + $l + ')') }
+        if (($pulse % 20) -eq 0) { Pulse-App ('job still running (' + $line + ')') }
         if ($script:appProc -and -not (App-Alive)) { Note-AppExit 'job wait'; return 'app_exited' }
-        Start-Sleep -Milliseconds 700
+        Start-Sleep -Milliseconds 400
     }
     return 'timeout'
 }
@@ -1326,22 +1660,44 @@ function Wait-JobRunning([int]$timeoutSec) {
     return (DomWait "(()=>{const d=[...document.querySelectorAll('.Home div')].filter(x=>x.children.length===0&&/^(One Tap|Regenerate): (Running|Queued)$/.test(x.textContent.trim()));return d.length>0})()" $timeoutSec 200)
 }
 function Obs-Generation([string]$tag) {
+    # One observation per generation. The result block, banners, plan summary and
+    # cancel note come from the captured terminal render (they can be gone from the
+    # live DOM by now); revision and dirty come from the TopBar, which survives
+    # navigation. Nothing here reads the timeline: the One Tap screen has no
+    # Timeline mounted, and a clip count there would come back as zero.
+    $cap = Read-Result-Capture
     $o = [ordered]@{}
-    $o['line'] = Job-Line
-    $o['state'] = Job-State
-    $o['banners'] = Dom $jsBanners
-    $o['regen'] = Dom $jsRegen
-    $o['summary'] = Dom $jsOneTapSummary
+    if ($cap) {
+        $o['line'] = [string]$cap.line
+        $o['state'] = [string]$cap.state
+        $o['kind'] = [string]$cap.kind
+        $o['banners'] = (ConvertTo-Json -Compress -InputObject @($cap.banners))
+        $o['store_banners'] = (ConvertTo-Json -Compress -InputObject @($cap.storeBanners))
+        if ($cap.regen) { $o['regen'] = (ConvertTo-Json -Compress -Depth 4 -InputObject $cap.regen) } else { $o['regen'] = '' }
+        $o['summary'] = [string]$cap.summary
+        $o['note'] = [string]$cap.note
+        $o['navigated_to_studio'] = [bool]$cap.navigated
+        $o['source'] = 'captured-render'
+    } else {
+        $o['line'] = Job-Line
+        $o['state'] = Job-State
+        $o['kind'] = ''
+        $o['banners'] = Dom $jsBanners
+        $o['store_banners'] = Dom $jsStoreBanners
+        $o['regen'] = Dom $jsRegen
+        $o['summary'] = Dom $jsOneTapSummary
+        $o['note'] = Dom $jsCancelNote
+        $o['navigated_to_studio'] = $false
+        $o['source'] = 'live-dom'
+    }
     $o['rev'] = Get-Rev
     $o['dirty'] = Get-Dirty
-    # No timeline read here: this runs on the One Tap screen, where the Studio
-    # Timeline is unmounted and a clip count would come back as zero. The clip
-    # counts below the plan line are what this screen itself reports.
     $sc = Summary-Clips $o
     if ($sc) { $o['summary_clips'] = $sc['clips'] } else { $o['summary_clips'] = -1 }
-    Say ('  ' + $tag + ' observed: ' + $o['line'] + ' | summary=' + $o['summary'] + ' | rev=' + $o['rev'])
+    Say ('  ' + $tag + ' observed (' + $o['source'] + '): ' + $o['line'] + ' | kind=' + $o['kind'] + ' | summary=' + $o['summary'] + ' | rev=' + $o['rev'])
     if ($o['regen']) { Say ('  ' + $tag + ' result view: ' + $o['regen']) }
     if ($o['banners'] -and $o['banners'] -ne '[]') { Say ('  ' + $tag + ' banners: ' + $o['banners']) }
+    if ($o['note']) { Say ('  ' + $tag + ' note: ' + $o['note']) }
     $script:obs[$tag] = $o
     return $o
 }
@@ -1407,7 +1763,9 @@ function Banner-Has-Code([string]$json, [string]$code) {
     return $false
 }
 function Tail-Count {
-    return (Clip-Rows (Clip-Fingerprint)).Count
+    $fp = Clip-Fingerprint
+    if ($null -eq $fp) { return -1 }
+    return (Clip-Rows $fp).Count
 }
 function Pin-Ranges([string]$json) {
     # Only pins the panel can label as an exact frame range (a known grid);
@@ -1433,7 +1791,7 @@ function Top-Action-Disabled([string]$name) {
     if (-not $json) { return $null }
     try {
         foreach ($b in (ConvertFrom-Json $json)) {
-            if (([string]$b.t).Trim() -eq $name) { return [bool]$b.d }
+            if (([string]$b.name).Trim() -eq $name) { return [bool]$b.disabled }
         }
     } catch {}
     return $null
@@ -1450,7 +1808,7 @@ function Protect-Selected([int]$index) {
         Fail 'the Protect control is not offered for the selected clip'
         return $false
     }
-    if ((Dom (Eval-Args $jsStudioClick @{ TEXT = 'Protect' })) -ne 'clicked') { Fail 'Protect could not be pressed'; return $false }
+    if ((DomArgs $jsStudioClick @{ TEXT = 'Protect' }) -ne 'clicked') { Fail 'Protect could not be pressed'; return $false }
     if (-not (DomWait ("(()=>{const c=document.querySelectorAll('.TimelineClip')[" + $index + "];return !!(c&&c.querySelector('.TimelineClip-lock'))})()") 25)) {
         Fail 'the protected clip shows no lock after the host state returned'
         return $false
@@ -1463,22 +1821,24 @@ function Unprotect-Selected([int]$index) {
         Fail 'the Unprotect control is not offered for the selected clip'
         return $false
     }
-    if ((Dom (Eval-Args $jsStudioClick @{ TEXT = 'Unprotect' })) -ne 'clicked') { Fail 'Unprotect could not be pressed'; return $false }
+    if ((DomArgs $jsStudioClick @{ TEXT = 'Unprotect' }) -ne 'clicked') { Fail 'Unprotect could not be pressed'; return $false }
     if (-not (DomWait ("(()=>{const c=document.querySelectorAll('.TimelineClip')[" + $index + "];return !!(c&&!c.querySelector('.TimelineClip-lock'))})()") 25)) {
         Fail 'the lock is still shown after Unprotect'
         return $false
     }
     return $true
 }
-function Pin-Selected-Clip([int]$index) {
+function Pin-Selected-Clip([int]$index, [int]$expectCount) {
     if ((Press-Clip $index) -ne 'clicked') { Fail ('clip ' + $index + ' not selectable'); return $false }
     if (-not (DomWait "(()=>{const b=[...document.querySelectorAll('.Studio-bottom .Button')].find(x=>x.textContent.replace(/^[^A-Za-z]+/,'').trim()==='Pin clip range');return !!b&&!b.disabled})()" 20)) {
         Fail 'the whole-clip pin control is not offered for the selected clip'
         return $false
     }
-    if ((Dom (Eval-Args $jsStudioClick @{ TEXT = 'Pin clip range' })) -ne 'clicked') { Fail 'Pin clip range could not be pressed'; return $false }
-    if (-not (DomWait "(()=>document.querySelectorAll('.Studio-bottom li span.StatusMono').length>0)()" 25)) {
-        Fail 'no pin appeared in the pinned ranges list'
+    if ((DomArgs $jsStudioClick @{ TEXT = 'Pin clip range' }) -ne 'clicked') { Fail 'Pin clip range could not be pressed'; return $false }
+    # Waiting for "any pin" would already be satisfied when pins exist, so the wait
+    # is for THIS pin: the list has to reach the expected count.
+    if (-not (Wait-For-Pin-Count $expectCount 30)) {
+        Fail ('the pinned ranges list did not reach ' + $expectCount + ' entries')
         return $false
     }
     return $true
@@ -1487,32 +1847,49 @@ function Set-Pin-Frame-Range([int64]$from, [int64]$to) {
     # The two frame inputs are React controlled and carry no type attribute, so
     # the value must go through the native input setter plus an input event, and
     # the run must read it back before trusting the Pin frames button.
-    $a = Dom (Eval-Args $jsInputSet @{ SEL = '.Studio-bottom input.StatusMono'; IDX = 0; VAL = [string]$from })
-    $b = Dom (Eval-Args $jsInputSet @{ SEL = '.Studio-bottom input.StatusMono'; IDX = 1; VAL = [string]$to })
+    $a = DomArgs $jsInputSet @{ SEL = '.Studio-bottom input.StatusMono'; IDX = 0; VAL = [string]$from }
+    $b = DomArgs $jsInputSet @{ SEL = '.Studio-bottom input.StatusMono'; IDX = 1; VAL = [string]$to }
     Say ('  pin frame inputs set to ' + $from + ' and ' + $to + ' (readback ' + $a + '/' + $b + ')')
     if ($a -ne [string]$from -or $b -ne [string]$to) { Fail 'the pin frame inputs did not keep the typed range'; return $false }
     if (-not (DomWait "(()=>{const b=[...document.querySelectorAll('.Studio-bottom .Button')].find(x=>x.textContent.replace(/^[^A-Za-z]+/,'').trim()==='Pin frames');return !!b&&!b.disabled})()" 20)) {
-        Say ('  frame inputs now: ' + (Dom (Eval-Args $jsInputState @{ SEL = '.Studio-bottom input.StatusMono' })))
+        Say ('  frame inputs now: ' + (DomArgs $jsInputState @{ SEL = '.Studio-bottom input.StatusMono' }))
         Fail 'the Pin frames button stayed disabled for the typed range'
         return $false
     }
-    if ((Dom (Eval-Args $jsStudioClick @{ TEXT = 'Pin frames' })) -ne 'clicked') { Fail 'Pin frames could not be pressed'; return $false }
+    if ((DomArgs $jsStudioClick @{ TEXT = 'Pin frames' }) -ne 'clicked') { Fail 'Pin frames could not be pressed'; return $false }
     return $true
 }
 function Import-Source($imp) {
     # One file through the real native Open dialog of the Import screen, then that
     # job's own terminal state. The screen stays mounted between picks (the product
     # shows one job at a time and adopts the state when it reports Done), so the
-    # media bin is verified once, on leaving. Requiring the job id to grow is what
-    # makes this prove THIS import rather than a stale line already on screen.
+    # media bin is verified once, on leaving. The proof is scoped to the Import
+    # screen's own job element and requires the job id to grow, which is what makes
+    # it about THIS import rather than a line already on screen - and it never scans
+    # document.body.innerText, where hidden explainers live forever.
+    $beforeLine = Dom $jsImportJob
     $beforeId = 0
-    $v = Dom "(()=>{const m=document.body.innerText.match(/Import Job (\d+)/);return m?Number(m[1]):0})()"
-    if ($null -ne $v) { $beforeId = [int]$v }
+    if ($beforeLine -match '^Import Job (\d+)') { $beforeId = [int]$matches[1] }
     if (-not (Uia-Invoke $script:appEl 'Choose Files')) { Fail 'Choose Files unreachable'; return $false }
     if (-not (Pick-File $imp.path 'open')) { Fail ('import dialog failed for ' + $imp.key); return $false }
-    $ok = DomWait ("(()=>{const t=document.body.innerText;const m=t.match(/Import Job (\d+)/);const id=m?Number(m[1]):0;return id>" + $beforeId + "&&/Import Job \d+ - Done/.test(t)&&/Imported \d+ files/.test(t)})()") $ImportTimeoutSec
-    if (-not (Assert $ok ('import job for ' + $imp.key + ' reached Done'))) {
-        Say ('  import screen now: ' + (Dom "(()=>{const d=[...document.querySelectorAll('.Home div')].filter(x=>x.children.length===0&&/Import Job/.test(x.textContent));return JSON.stringify(d.map(x=>x.textContent.trim()))})()"))
+    $ok = $false
+    $deadline = (Get-Date).AddSeconds($ImportTimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        $line = Dom $jsImportJob
+        if ($line -match '^Import Job (\d+) - Done' -and [int]$matches[1] -gt $beforeId) {
+            $ok = $true
+            $script:obs['import_job_line_' + $imp.key] = $line
+            break
+        }
+        if ($line -match '^Import Job (\d+) - (Failed|Cancelled)') {
+            $script:obs['import_job_line_' + $imp.key] = $line
+            break
+        }
+        if ($script:appProc -and -not (App-Alive)) { Note-AppExit 'import wait'; break }
+        Start-Sleep -Milliseconds 500
+    }
+    if (-not (Assert $ok ('import job for ' + $imp.key + ' reached Done with a higher job id'))) {
+        Say ('  import screen now: ' + (Dom $jsImportJob))
         return $false
     }
     return $true
@@ -1539,7 +1916,7 @@ function Enter-Import-After-Cycle {
     if (-not (Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='Import Media')" 15) 'Import screen visible after the cycle')) { return $false }
     if (-not (Uia-Invoke $script:appEl 'Open')) { Fail 'Open unreachable for the import cycle'; return $false }
     if (-not (Pick-File $projectJson 'open')) { Fail 'the Open dialog failed for the import cycle'; return $false }
-    return (Assert (DomWait "(()=>{const s=document.querySelector('.TopBar-status');return !!s&&/project\.json/.test(s.textContent)})()" 25) 'the saved project reopened from the Import screen')
+    return (Assert (Wait-Project-Settled 40) 'the saved project reopened from the Import screen and reached a committed state')
 }
 function Import-Fresh-Source($imp, [int]$expectMediaCount) {
     if (-not (Enter-Import-After-Cycle)) { return $false }
@@ -1553,7 +1930,7 @@ function Append-Whole-Clip([int]$expectCount) {
     # the app listens for. Each press is one revision and one autosave, and
     # unlike a generated plan it is not capped, which is how a tail can be grown
     # past MAX_BATCH_COMMANDS through legitimate UI at all.
-    if ((Dom (Eval-Args $jsClickMedia @{ IDX = 0 })) -ne 'clicked') { Fail 'no media item to select for the append'; return $false }
+    if ((DomArgs $jsClickMedia @{ IDX = 0 }) -ne 'clicked') { Fail 'no media item to select for the append'; return $false }
     if (-not (DomWait $jsMonitorReady 20)) { Fail 'the Source Monitor did not become ready'; return $false }
     [void](Dom $jsAppendKey)
     return (Assert (DomWait ("(()=>document.querySelectorAll('.TimelineClip').length>=" + $expectCount + ")()") 25) ('the append grew the timeline to ' + $expectCount + ' clips'))
@@ -1582,34 +1959,6 @@ function Grow-To-Clip-Count([int]$target) {
     }
     return ($n -ge $target)
 }
-function Test-OverCap-Refusal([string]$label) {
-    # One regeneration against a tail at or past MAX_BATCH_COMMANDS: the refusal
-    # must be visible and must change nothing. This never claims WHICH cap branch
-    # fired: regen.rs refuses a tail over 50 and a 50 clip tail with a budget in
-    # two different places, and jobs.rs collapses both (plus TimelineNotContiguous,
-    # AnchorOffFrameGrid and ClipIdInUse) into the single code regen_failed, so the
-    # UI cannot distinguish them and this run does not pretend to.
-    $b = Stage-Generation ('over-cap refusal ' + $label)
-    if ($null -eq $b) { return $false }
-    $revB = $b['rev']
-    $stB = $b['file']
-    $statusB = $b['status']
-    $fpB = $b['fp']
-    if (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) { return $false }
-    $t = Wait-JobTerminal $GenerationTimeoutSec
-    $o = Obs-Generation ('g7d-' + ($label -replace '[^A-Za-z0-9]', '-'))
-    [void](Assert ($t -eq 'Failed') ($label + ': an over-cap regeneration fails'))
-    [void](Assert (Banner-Has-Code $o['banners'] 'regen_failed') ($label + ': the visible code is regen_failed'))
-    [void](Assert ($o['banners'] -match 'the timeline is unchanged') ($label + ': the message says the timeline is unchanged'))
-    [void](Assert ($o['regen'] -eq '') ($label + ': a refused plan shows no completion view'))
-    [void](Assert ((Get-Rev) -eq $revB) ($label + ': the revision is unchanged'))
-    [void](Assert ((Status-Text) -eq $statusB) ($label + ': the undo and redo flags are unchanged'))
-    $stA = File-State $projectJson
-    [void](Assert ($stA.sha256 -eq $stB.sha256 -and $stA.mtime -eq $stB.mtime) ($label + ': the project file is byte-identical'))
-    if (-not (Goto-Studio)) { Fail ($label + ': Studio unreachable after the refusal') }
-    [void](Assert ((Clip-Fingerprint) -eq $fpB) ($label + ': every clip is unchanged'))
-    return ($t -eq 'Failed' -and [bool](Banner-Has-Code $o['banners'] 'regen_failed'))
-}
 function Format-ToolArgs([string[]]$toolArgs) {
     # Start-Process joins an argument array with single spaces and does not quote
     # elements containing spaces, which would split a footage path in two. Owner
@@ -1634,36 +1983,163 @@ function Wait-For-Fingerprint([string]$expected, [int]$timeoutSec) {
 function Wait-For-Pin-Count([int]$count, [int]$timeoutSec) {
     $deadline = (Get-Date).AddSeconds($timeoutSec)
     while ((Get-Date) -lt $deadline) {
-        if (@(Pin-Ranges (Pin-Labels)).Count -eq $count) { return $true }
+        if ((Pin-Ranges (Pin-Labels)).Count -eq $count) { return $true }
         if ($script:appProc -and -not (App-Alive)) { Note-AppExit 'pin list wait'; return $false }
         Start-Sleep -Milliseconds 400
     }
     return $false
 }
 
+function Plan-Diff($preRows, $postRows) {
+    # The primary arithmetic of every applied row, derived from the real clip list
+    # before and after: the length of the identical leading run, how many clips were
+    # removed behind it and how many were added. It needs no product-only number,
+    # so it survives the auto-navigation that unmounts the One Tap result block.
+    $r = @{ ok = $false; prefix = -1; removed = -1; added = -1; pre = -1; post = -1 }
+    if ($null -eq $preRows -or $null -eq $postRows) { return $r }
+    $pre = @($preRows).Count
+    $post = @($postRows).Count
+    $r['pre'] = $pre
+    $r['post'] = $post
+    $p = 0
+    while ($p -lt $pre -and $p -lt $post -and $preRows[$p][0] -eq $postRows[$p][0]) { $p++ }
+    $r['prefix'] = $p
+    $r['removed'] = $pre - $p
+    $r['added'] = $post - $p
+    $r['ok'] = $true
+    return $r
+}
+function Classify-Shortfall([int]$tailClips, [int]$added, [int64]$budgetFrames, [int64]$capFrames) {
+    # Which limit actually bound, from counts alone (no result-block sentence):
+    #   max_adds = 50 - tail                       (regen.rs:280)
+    #   budgetClips = floor(budget / clip cap)     (select(), lib.rs:344-397)
+    #   added == max_adds and below budget  -> the per-run clip limit bound
+    #   added == budgetClips and below max  -> the target was reached
+    #   added below both                    -> the footage ran out
+    # Anything else is reported as unknown rather than guessed.
+    $maxAdds = 50 - $tailClips
+    $budgetClips = -1
+    if ($capFrames -gt 0 -and $budgetFrames -ge 0) { $budgetClips = Div-Floor $budgetFrames $capFrames }
+    $r = @{ kind = 'unknown'; maxAdds = $maxAdds; budgetClips = $budgetClips }
+    if ($added -le 0) { $r['kind'] = 'none'; return $r }
+    if ($added -eq $maxAdds -and ($budgetClips -lt 0 -or $added -lt $budgetClips)) { $r['kind'] = 'clip-limit'; return $r }
+    if ($budgetClips -ge 0 -and $added -eq $budgetClips -and $added -lt $maxAdds) { $r['kind'] = 'reached'; return $r }
+    if ($added -lt $maxAdds -and ($budgetClips -lt 0 -or $added -lt $budgetClips)) { $r['kind'] = 'footage'; return $r }
+    return $r
+}
+function Assert-Idle-Before-Cycle([string]$row) {
+    # project_open cancels every job (main.rs), so staging while a job is in flight
+    # would silently cancel it and leave the next baseline describing a state this
+    # run never accounted for. 'Working...' is the store's own busy marker.
+    $st = Status-Text
+    $busy = ($st -match 'Working')
+    $script:obs['stage_busy_' + $row] = [bool]$busy
+    if ($busy) {
+        Fail ($row + ': the app was still busy, and reopening the project would cancel that job')
+        return $false
+    }
+    return $true
+}
+function Settle-On-Studio([string]$row) {
+    # After a terminal state the app is either still on the One Tap screen (no-op,
+    # refusal, cancellation, applied-but-unsaved) or already on Studio (an applied
+    # and refreshed result auto-navigates). Either way the row's proof is read from
+    # Studio, so get there and say which route was taken.
+    if ((Dom $jsStudio) -eq $true) {
+        $script:obs[$row + '_studio_route'] = 'auto-navigated'
+        return $true
+    }
+    if (-not (Goto-Studio)) {
+        $script:obs[$row + '_studio_route'] = 'unreachable'
+        return $false
+    }
+    $script:obs[$row + '_studio_route'] = 'navigated-by-harness'
+    return $true
+}
+function Corroborate-Shortfall($obs, [string]$expectedKind, [string]$row) {
+    # The result block is corroborating, never primary: an applied and refreshed
+    # result auto-navigates to Studio and unmounts it, so the capture may hold
+    # nothing. What it does hold was really rendered. A captured sentence that
+    # disagrees with the count-derived classification is a failure, because one of
+    # the two readings is wrong; a missing capture is recorded, not invented.
+    $p = Regen-Parts $obs
+    $kind = Shortfall-Kind $obs
+    if (-not $obs['regen']) {
+        $script:obs[$row + '_panel_corroboration'] = 'unavailable (the applied result navigated to Studio before the block could be read back)'
+        Say ('  ' + $row + ': no result block was captured, so the shortfall reason is proven from counts alone')
+        return
+    }
+    $script:obs[$row + '_panel_corroboration'] = ('tone=' + $p['tone'] + ' reason=' + $kind + ' headline=' + $p['headline'])
+    [void](Assert ($p['tone'] -eq 'short') ($row + ': the captured result reports a shortfall'))
+    [void](Assert ($kind -eq $expectedKind) ($row + ': the captured reason (' + $kind + ') agrees with the count-derived classification (' + $expectedKind + ')'))
+}
+function Corroborate-Anchor($obs, [int64]$anchorEndFrames, [string]$row) {
+    $p = Regen-Parts $obs
+    if (-not $obs['regen']) {
+        $script:obs[$row + '_panel_corroboration'] = 'unavailable (the applied result navigated to Studio before the block could be read back)'
+        Say ('  ' + $row + ': no result block was captured, so the frozen prefix is proven from the clip list and the pin label alone')
+        return
+    }
+    $script:obs[$row + '_panel_corroboration'] = ('kept_frames=' + $p['anchor'] + ' headline=' + $p['headline'])
+    [void](Assert ($p['anchor'] -eq $anchorEndFrames) ($row + ': the captured kept-prefix frame count (' + $p['anchor'] + ') equals the pinned clip end frame ' + $anchorEndFrames))
+}
+function Assert-Session-Usable([string]$row, $obs) {
+    # stale_revision is what the host answers when an edit carries a revision from
+    # a view that no longer matches the open session (aero-api check_revision). It
+    # is a rejection, not a product defect - but it does mean this row acted on a
+    # stale view, so its intended effect and revision claims cannot be made. The
+    # row is BLOCKed with the reason and the run re-settles on the real project.
+    # It is never counted as a pass and never becomes its own expected row.
+    foreach ($code in @('stale_revision', 'no_project', 'media_changed')) {
+        if (Banner-Has-Code $obs['banners'] $code) {
+            $script:obs[$row + '_session_rejection'] = $code
+            $script:rowInvalidated = $true
+            Blocked $row ('the host rejected the action with ' + $code + ', so the row acted on a stale view and its effect and revision claims cannot be established')
+            return $false
+        }
+        if (Banner-Has-Code $obs['store_banners'] $code) {
+            $script:obs[$row + '_session_rejection'] = $code
+            $script:rowInvalidated = $true
+            Blocked $row ('a store-level banner reported ' + $code + ', so the row acted on a stale view and its effect and revision claims cannot be established')
+            return $false
+        }
+    }
+    return $true
+}
+function Wait-Project-Settled([int]$timeoutSec) {
+    # Wait for the COMMITTED post-open state, not for busy to clear: busy is one
+    # shared flag and can go false while an Open is still in flight, which would
+    # let the harness read or edit a UI that is still showing the previous project.
+    # The status line is session-derived, so path plus revision plus a save state
+    # is the effect that proves the reopen landed.
+    return (DomWait "(()=>{const s=document.querySelector('.TopBar-status');if(!s)return false;const t=s.textContent;return /project\.json/.test(t)&&/rev \d+/.test(t)&&(/unsaved changes/.test(t)||(/saved/.test(t)&&!/Working/.test(t)))})()" $timeoutSec 200)
+}
+
 # --- Main flow -------------------------------------------------------------
 $script:g6PinIndex = -1
+$script:g6PinEnd = -1
 function Shrink-To-Initial-Tail {
     # Bring the timeline back to the small, unanchored shape the later rows need.
     # A tail of exactly MAX_BATCH_COMMANDS clips is a dead end for the UI: with no
-    # anchor, max_adds is 0, so every target longer than the anchors is the hard
-    # BatchLimit error and a shorter one is refused. The only legitimate way out
-    # is to anchor the first clip and ask for a target whose frame count equals
-    # that anchor exactly: three seconds at the project rate is precisely one
-    # Highlight clip (the style cap is floor(3*num/den) frames), the budget then
-    # becomes zero and the plan replaces the whole tail with nothing. Every step
-    # is a real click on real controls.
+    # anchor, max_adds is 0, so every target is refused. The only legitimate way
+    # out is to anchor the first clip and ask for a target whose frame count equals
+    # that anchor exactly - three seconds at the project rate is precisely one
+    # Highlight clip (the style cap is floor(3*num/den) frames) - which makes the
+    # budget zero and replaces the whole tail with nothing. Every step is a real
+    # click, and every count is read on Studio, where the Timeline is mounted.
     if (-not (Goto-Studio)) { return $false }
     $n = Tail-Count
     Say ('  tail reset requested at ' + $n + ' clips')
     if ($n -eq 50) {
         if (-not (Protect-Selected 0)) { Say '  the truncate could not anchor the first clip'; return $false }
-        if ($null -eq (Stage-Generation 'tail-reset')) { return $false }
+        $b = Stage-Generation 'tail-reset'
+        if ($null -eq $b) { return $false }
         if (-not (Submit-Generation 'Highlight' 3)) { Say '  the anchored truncate could not be submitted'; return $false }
         $t = Wait-JobTerminal $GenerationTimeoutSec
         $o = Obs-Generation 'reset-truncate'
+        if ($script:groupRow) { [void](Assert-Session-Usable $script:groupRow $o) }
         if ($t -ne 'Done') { Say ('  the anchored truncate ended as ' + $t + ' (' + (Error-Code $o['banners']) + ')'); return $false }
-        if (-not (Goto-Studio)) { return $false }
+        if (-not (Settle-On-Studio 'reset-truncate')) { return $false }
         if (-not (Assert ((Tail-Count) -eq 1) 'the anchored truncate left exactly the one protected clip')) { return $false }
         if (-not (Unprotect-Selected 0)) { return $false }
         $n = Tail-Count
@@ -1672,15 +2148,77 @@ function Shrink-To-Initial-Tail {
         Say ('  tail is already ' + $n + ' clips, no regeneration needed')
         return $true
     }
-    if ($null -eq (Stage-Generation 'tail-regrow')) { return $false }
+    $b2 = Stage-Generation 'tail-regrow'
+    if ($null -eq $b2) { return $false }
     if (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) { return $false }
     $t = Wait-JobTerminal $GenerationTimeoutSec
     $o = Obs-Generation 'reset-regrow'
+    if ($script:groupRow) { [void](Assert-Session-Usable $script:groupRow $o) }
     if ($t -ne 'Done') { Say ('  the regrow ended as ' + $t + ' (' + (Error-Code $o['banners']) + ')'); return $false }
-    if (-not (Goto-Studio)) { return $false }
+    if (-not (Settle-On-Studio 'reset-regrow')) { return $false }
     $n = Tail-Count
     Say ('  tail regrown to ' + $n + ' clips')
     return ($n -ge 6)
+}
+function Test-Cap-Control([int]$tailClips, [int64]$budgetFrames, [int64]$capFrames) {
+    # The control that makes the refusals attributable. At one clip below the cap a
+    # regeneration is legal: max_adds is 1, so the whole tail is replaced by a
+    # single clip. If this succeeds and the very next clip count refuses the same
+    # submit, the count is the only thing that changed - which is the attribution
+    # a generic regen_failed code cannot give on its own (seven or more planner and
+    # host causes collapse into that one code, jobs.rs:922-934).
+    $b = Stage-Generation 'g7d-control'
+    if ($null -eq $b) { return $false }
+    if (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) { Fail 'the cap control could not be submitted'; return $false }
+    $t = Wait-JobTerminal $GenerationTimeoutSec
+    $o = Obs-Generation 'g7d-control'
+    [void](Assert-Session-Usable 'g7d-batchlimit-refusal' $o)
+    [void](Assert ($t -eq 'Done') ('the control at ' + $tailClips + ' clips succeeds instead of being refused (' + $t + ')'))
+    if (-not (Settle-On-Studio 'g7d-control')) { return $false }
+    $post = Clip-Rows (Clip-Fingerprint)
+    $d = Plan-Diff (Clip-Rows $b['fp']) $post
+    [void](Assert $d.ok 'the control timeline was readable before and after')
+    [void](Assert ($d.removed -eq $tailClips) ('the control replaced the whole ' + $tailClips + ' clip tail (removed ' + $d.removed + ')'))
+    [void](Assert ($d.added -eq 1) ('the control added exactly max_adds = 1 clip (added ' + $d.added + ')'))
+    [void](Assert ($d.post -eq 1) ('the control left one clip on the timeline (' + $d.post + ')'))
+    [void](Assert ((Get-Rev) -eq ($b['rev'] + 1)) 'the control advanced the revision by exactly one')
+    $cl = Classify-Shortfall $tailClips $d.added $budgetFrames $capFrames
+    $script:obs['g7d_control_classification'] = $cl['kind']
+    [void](Assert ($cl['kind'] -eq 'clip-limit') ('the control shortfall is the clip limit by count (max_adds ' + $cl['maxAdds'] + ', budget clips ' + $cl['budgetClips'] + ')'))
+    return ($t -eq 'Done' -and $d.added -eq 1)
+}
+function Test-OverCap-Refusal([string]$label) {
+    # One regeneration against a tail at or past MAX_BATCH_COMMANDS: the refusal must
+    # be visible and must change nothing. This never claims WHICH cap branch fired:
+    # regen.rs refuses a tail over 50 and a 50 clip tail with a budget in two
+    # different places, and jobs.rs collapses both (plus TimelineNotContiguous,
+    # AnchorOffFrameGrid, ClipIdInUse and every other Plan error) into the single
+    # code regen_failed, so the UI cannot distinguish them and this run does not
+    # pretend to. Attribution comes from Test-Cap-Control, not from the code.
+    $b = Stage-Generation ('over-cap refusal ' + $label)
+    if ($null -eq $b) { return $false }
+    $revB = $b['rev']
+    $stB = $b['file']
+    $statusB = $b['status']
+    $fpB = $b['fp']
+    if (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) { return $false }
+    $t = Wait-JobTerminal $GenerationTimeoutSec
+    $o = Obs-Generation ('g7d-' + ($label -replace '[^A-Za-z0-9]', '-'))
+    [void](Assert-Session-Usable 'g7d-batchlimit-refusal' $o)
+    [void](Assert ($t -eq 'Failed') ($label + ': an over-cap regeneration fails'))
+    [void](Assert (Banner-Has-Code $o['banners'] 'regen_failed') ($label + ': the visible code is regen_failed'))
+    [void](Assert (-not (Banner-Has-Code $o['banners'] 'regen_no_candidates')) ($label + ': the refusal is not a candidate shortage'))
+    [void](Assert ($o['banners'] -match 'the timeline is unchanged') ($label + ': the message says the timeline is unchanged'))
+    [void](Assert ($o['regen'] -eq '') ($label + ': a refused plan shows no completion view'))
+    [void](Assert ((Get-Rev) -eq $revB) ($label + ': the revision is unchanged'))
+    [void](Assert ((Status-Text) -eq $statusB) ($label + ': the undo and redo flags are unchanged'))
+    $stA = File-State $projectJson
+    [void](Assert ($stA.sha256 -eq $stB.sha256 -and $stA.mtime -eq $stB.mtime) ($label + ': the project file is byte-identical and was not rewritten'))
+    [void](Assert (Wait-Saved 30) ($label + ': the app reports a clean saved state after the refusal'))
+    if (-not (Settle-On-Studio ('g7d-' + $label))) { Fail ($label + ': Studio unreachable after the refusal') }
+    [void](Assert ((Clip-Fingerprint) -eq $fpB) ($label + ': every clip is unchanged'))
+    [void](Acknowledge-Result)
+    return ($t -eq 'Failed' -and [bool](Banner-Has-Code $o['banners'] 'regen_failed'))
 }
 function Main-Flow {
     Say ("native-ui-b-regeneration start " + (Get-Date) + " port=" + $CdpPort)
@@ -1688,27 +2226,40 @@ function Main-Flow {
     $script:obs['repo_head'] = $head
     $script:obs['run_root'] = $RunRoot
     $script:obs['cdp_port'] = $CdpPort
+    # Attribution recorded at launch, before anything can change: which bytes ran,
+    # from which head, in a clean worktree or not. Without this a ledger cannot be
+    # tied to a commit.
+    try { $script:obs['script_sha256'] = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash } catch { $script:obs['script_sha256'] = '' }
+    try {
+        $script:obs['script_blob'] = ((& git -C $repo hash-object 'scripts/native-ui-b-regeneration.ps1' 2>$null) | Out-String).Trim()
+        $dirty = ((& git -C $repo status --porcelain 2>$null) | Out-String).Trim()
+        $script:obs['worktree_clean'] = ($dirty -eq '')
+    } catch { $script:obs['script_blob'] = ''; $script:obs['worktree_clean'] = $null }
     Say ("repo head: " + $head)
     Say ("run root: " + $RunRoot)
+    Say ('  script sha256: ' + $script:obs['script_sha256'] + ' blob: ' + $script:obs['script_blob'] + ' worktree_clean: ' + $script:obs['worktree_clean'])
     if ($SourcePath.Count -lt 2) { Fatal 'at least two -SourcePath files are required (regeneration needs a real plan)' }
-    if (-not (Test-PortFree $CdpPort)) { Fatal ("CDP port " + $CdpPort + " already in use") }
+    if (-not (Test-PortFree $CdpPort)) {
+        # The port is held by somebody else. Nothing is launched and nothing is
+        # stopped: the sweep in the cleanup only ever touches this run's own tree.
+        Fatal ("CDP port " + $CdpPort + " is already in use; pass a unique -CdpPort")
+    }
 
-    # Rate prerequisite, settled before anything launches. The planner lattice
-    # needs the project rate to equal the footage rate: a drop-frame source in an
-    # integer-rate project needs lattice steps above the analyzer's 8 s ceiling,
-    # so every candidate dies and each row would measure the fixture instead of
-    # the product. Sources are probed read-only and the project is created at the
-    # rate they agree on; no path, name, size or hash is logged.
+    # Rate prerequisite, settled before anything launches. The planner lattice needs
+    # the project rate to equal the footage rate: a drop-frame source in an
+    # integer-rate project needs lattice steps above the analyzer's 8 s ceiling, so
+    # every candidate dies and each row would measure the fixture instead of the
+    # product. Sources are probed read-only (name, size and path are never logged)
+    # and the project is created at the rate they agree on.
     Stage 'gate source rates'
     $ffprobe = ''
     if (Get-Command ffprobe.exe -ErrorAction SilentlyContinue) { $ffprobe = (Get-Command ffprobe.exe).Source }
     elseif (Get-Command ffprobe -ErrorAction SilentlyContinue) { $ffprobe = (Get-Command ffprobe).Source }
     $common = ''
     $disagree = $false
-    $rateFromProbe = ''
     if ($ffprobe) {
         foreach ($sp in $SourcePath) {
-            if (-not (Test-Path -LiteralPath $sp -PathType Leaf)) { Fatal 'a -SourcePath file is missing' }
+            if (-not (Test-Path -LiteralPath $sp -PathType Leaf)) { Fatal 'a -SourcePath entry is missing or is not a file' }
             $of = Join-Path $RunRoot 'ffprobe-rate.txt'
             $ef = Join-Path $RunRoot 'ffprobe-rate.err.txt'
             $p = $null
@@ -1727,7 +2278,6 @@ function Main-Flow {
             if ($common -eq '') { $common = $r }
             elseif ($r -ne $common) { $disagree = $true }
         }
-        $rateFromProbe = $common
         $script:obs['source_rate_probe'] = 'probed'
         $script:obs['source_rates_agree'] = (-not [bool]$disagree)
     } else {
@@ -1742,15 +2292,22 @@ function Main-Flow {
         Say ("  project rate derived from the sources: " + $rate)
     }
     if (-not (Test-Supported-Rate $rate)) { Fatal 'the sequence rate is not one the modal offers, so no exact frame grid exists' }
-    if ($ffprobe -and $common -and ($common -ne $rate)) {
+    $capHi = Style-Cap-Frames 'Highlight' $rate
+    $capCin = Style-Cap-Frames 'Cinematic' $rate
+    if ($ffprobe -and -not $disagree -and $common -and ($common -ne $rate)) {
+        # An explicit rate that contradicts the footage cannot plan at all, so
+        # nothing is launched and no row is clicked through.
         Say ('  the requested rate ' + $rate + ' disagrees with the sources at ' + $common + ' (lattice step ' + (Lattice-Step $common $rate) + ' source frames, zero candidates: ' + [bool](Zero-Candidates $common $rate) + ')')
         $script:obs['rate_mismatch_requested'] = $rate
         $script:obs['rate_mismatch_sources'] = $common
+        Blocked 'fixture-rate-prerequisite' ('the requested -SequenceRate ' + $rate + ' is not the rate the sources carry (' + $common + '), so the planner lattice would kill every candidate')
+        Block-Remaining ('fixture rate prerequisite failed before launch: ' + $rate + ' requested against ' + $common + ' footage')
+        return
     }
     $script:obs['sequence_rate'] = $rate
     $script:obs['sequence_rate_frame_flicks'] = Frame-Flicks $rate
-    $script:obs['highlight_cap_frames'] = Style-Cap-Frames 'Highlight' $rate
-    $script:obs['cinematic_cap_frames'] = Style-Cap-Frames 'Cinematic' $rate
+    $script:obs['highlight_cap_frames'] = $capHi
+    $script:obs['cinematic_cap_frames'] = $capCin
 
     $exe = $ExePath
     if ($exe) {
@@ -1825,6 +2382,7 @@ function Main-Flow {
     $idx = 0
     foreach ($sp in $SourcePath) {
         $idx++
+        if (-not (Test-Path -LiteralPath $sp -PathType Leaf)) { Fatal ('source-' + $idx + ' is missing or is not a file') }
         $it = Get-Item -LiteralPath $sp
         $script:sourceGuard += @{ path = $sp; len = $it.Length; mtime = $it.LastWriteTimeUtc.Ticks }
         $imports += @{ key = ('source-' + $idx); path = $sp }
@@ -1835,7 +2393,7 @@ function Main-Flow {
     Stage 'fixture new-project'
     if (-not (Uia-Invoke $script:appEl 'New Project')) { Fatal 'cannot open New Project modal' }
     [void](Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='New Project')" 10) 'New Project modal visible')
-    $rateSet = Dom (Eval-Args $jsSelectSet @{ SCOPE = '.Modal'; VAL = $rate })
+    $rateSet = DomArgs $jsSelectSet @{ SCOPE = '.Modal'; VAL = $rate }
     [void](Assert ($rateSet -eq $rate) ('the modal select carries ' + $rate + ' (readback ' + $rateSet + ')'))
     if (-not (Uia-Invoke $script:appEl 'Create')) { Fatal 'cannot create project' }
     [void](Assert (DomWait $jsStudio 20) 'Studio screen after Create')
@@ -1844,8 +2402,8 @@ function Main-Flow {
     Stage 'fixture save-as'
     if (-not (Uia-Invoke $script:appEl 'Save As')) { Fatal 'Save As unreachable' }
     if (-not (Pick-File $projectJson 'save')) { Fatal 'Save As dialog flow failed' }
-    [void](Assert (DomWait "(()=>{const s=document.querySelector('.TopBar-status');return !!s&&/project\.json/.test(s.textContent)&&/saved/.test(s.textContent)&&!/unsaved/.test(s.textContent)})()" 25) 'project saved to the run root through the native Save dialog')
-    [void](Assert (Wait-Saved 25) 'the saved project reports a clean state')
+    [void](Assert (Wait-Saved 30) 'the project is saved to the run root through the native Save dialog')
+    [void](Assert ((Status-Text) -match 'project\.json') 'the status line names this run''s disposable project file')
     $s0 = File-State $projectJson
     [void](Assert ($s0 -and $s0.sha256.Length -eq 64) 'disposable project.json exists with a readable hash')
 
@@ -1856,8 +2414,9 @@ function Main-Flow {
     if (-not (Uia-Invoke $script:appEl 'Import Footage')) { Fatal 'Import Footage unreachable' }
     [void](Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='Import Media')" 15) 'Import screen visible')
     # The Import screen owns no project of its own: a real user reopens the saved
-    # project first, which is also what makes each import autosave into this run's
-    # disposable file instead of an untitled one.
+    # project from there, which is also what makes each import autosave into this
+    # run's disposable file instead of an untitled one. Both picks then happen on
+    # this one screen, as they do for a user adding a second clip.
     if (-not (Uia-Invoke $script:appEl 'Open')) { Fatal 'Open unreachable' }
     if (-not (Pick-File $projectJson 'open')) { Fatal 'Open dialog flow failed' }
     [void](Assert (DomWait "(()=>{const s=document.querySelector('.TopBar-status');return !!s&&/project\.json/.test(s.textContent)})()" 25) 'saved project reopened through the native Open dialog')
@@ -1868,6 +2427,7 @@ function Main-Flow {
     }
     if (-not (Leave-Import $imported)) { Fatal 'the media bin did not adopt the fixture imports' }
     [void](Assert (Wait-Saved 30) 'the fixture is saved after the imports')
+    $script:obs['sources_imported'] = $imported
 
     # Rate prerequisite gate, from what the product itself reports per media.
     Begin-Group 'fixture-rate-prerequisite'
@@ -1878,15 +2438,21 @@ function Main-Flow {
     $seqDen = [int64]$mr.Groups[2].Value
     $allMatch = ($meta.Count -eq $imported)
     $latticeBad = $false
+    $steps = @()
     foreach ($mm in $meta) {
-        if (-not $mm) { $allMatch = $false; continue }
+        if (-not $mm) { $allMatch = $false; $steps += -1; continue }
+        $srcRate = ([string]$mm.num + '/' + [string]$mm.den)
+        # The step that matters is this media's own rate against the project rate:
+        # a matched pair is 1, and anything above 8 s of source kills its candidates.
+        $steps += (Lattice-Step $srcRate $rate)
         if ([int64]$mm.num * $seqDen -ne [int64]$mm.den * $seqNum) {
             $allMatch = $false
-            if ([bool](Zero-Candidates ([string]$mm.num + '/' + [string]$mm.den) $rate)) { $latticeBad = $true }
+            if ([bool](Zero-Candidates $srcRate $rate)) { $latticeBad = $true }
         }
     }
     $script:obs['media_rate_matched'] = [bool]$allMatch
-    $script:obs['media_lattice_step'] = (Lattice-Step $rate $rate)
+    $script:obs['media_lattice_steps'] = $steps
+    $script:obs['media_zero_candidate'] = [bool]$latticeBad
     if ($allMatch) {
         [void](Assert $true 'every media rate equals the project sequence rate (matched regime)')
         [void](Assert ((Frame-Flicks $rate) -gt 0) 'the project rate has an exact integer frame grid')
@@ -1894,55 +2460,64 @@ function Main-Flow {
         Blocked 'fixture-rate-prerequisite' ('the media bin does not report the project rate ' + $rate + ' for every imported media (lattice kills every candidate: ' + [bool]$latticeBad + '); groups 6-10 on this fixture would measure the fixture, not the product')
     }
     End-Group
+    if (-not $allMatch) {
+        Block-Remaining ('the matched-rate prerequisite failed: ' + $rate + ' project against footage at another rate')
+    }
 
     if (-not $script:aborted) {
         Stage 'fixture initial plan'
-        # A user reaches this screen the same way after the imports: close the
-        # project, Home, reopen the saved file, One Tap.
-        if (-not (Goto-Studio)) { Fatal 'Studio unreachable before the initial plan' }
-        if (-not (Cycle-To-OneTap)) { Fatal 'cannot reach the One Tap screen' }
-        Say ('  expected clip count at ' + $InitialTargetSeconds + ' s Highlight: ' + (Expected-Clip-Count 'Highlight' $InitialTargetSeconds $rate))
-        if (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) { Fatal 'the initial One Tap could not be submitted' }
-        $term0 = Wait-JobTerminal $GenerationTimeoutSec
-        $obs0 = Obs-Generation 'g0-initial-plan'
-        [void](Assert ($term0 -eq 'Done') ('the initial One Tap reached Done (observed ' + $term0 + ')'))
-        if ((Error-Code $obs0['banners']) -eq 'one_tap_no_candidates') {
-            Blocked 'fixture-rate-prerequisite' 'one_tap_no_candidates: the planner found no candidate at all, so no regeneration row can run on this fixture'
+        $b0 = Stage-Generation 'g0-initial-plan'
+        if ($null -eq $b0) {
+            Block-Remaining 'the initial plan could not be staged on a saved, reopened project'
+        } else {
+            Say ('  expected clip count at ' + $InitialTargetSeconds + ' s Highlight: ' + (Expected-Clip-Count 'Highlight' $InitialTargetSeconds $rate))
+            if (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) { Fatal 'the initial One Tap could not be submitted' }
+            $term0 = Wait-JobTerminal $GenerationTimeoutSec
+            $obs0 = Obs-Generation 'g0-initial-plan'
+            [void](Assert ($term0 -eq 'Done') ('the initial One Tap reached a terminal applied state (observed ' + $term0 + ')'))
+            if ((Error-Code $obs0['banners']) -eq 'one_tap_no_candidates') {
+                Blocked 'fixture-rate-prerequisite' 'one_tap_no_candidates: the planner found no candidate at all, so no regeneration row can run on this fixture'
+                Block-Remaining 'the initial plan produced no candidates (fixture, not product)'
+            }
+            if (-not (Settle-On-Studio 'g0-initial-plan')) { Fatal 'Studio unreachable after the initial plan' }
+            $n0 = Tail-Count
+            $script:obs['initial_plan_clips'] = $n0
+            [void](Assert ($n0 -gt 0) ('the initial plan put ' + $n0 + ' clips on the timeline'))
+            [void](Assert ((Get-Rev) -eq ($b0['rev'] + 1)) 'the initial plan is exactly one revision')
+            [void](Assert (Wait-Saved 40) 'the initial plan autosaved into the disposable project file')
+            $sAfter = File-State $projectJson
+            [void](Assert ($sAfter.sha256 -ne $b0['file'].sha256) 'the autosaved file differs from the pre-plan file')
+            [void](Acknowledge-Result)
         }
-        [void](Acknowledge-Result)
-        if (-not (Goto-Studio)) { Fatal 'Studio unreachable after the initial plan' }
-        $n0 = Tail-Count
-        $script:obs['initial_plan_clips'] = $n0
-        [void](Assert ($n0 -gt 0) ('the initial plan put ' + $n0 + ' clips on the timeline'))
-        [void](Assert (Wait-Saved 30) 'the initial plan autosaved into the disposable project file')
     }
 
     if (-not $script:aborted) {
         # --- Group 7a: an identical regeneration is a no-op -------------------
+        # A no-op reports Done with changed:false, which skips the refresh, so the
+        # app does NOT auto-navigate and the result block stays observable.
         Begin-Group 'g7a-noop'
         $bA = Stage-Generation 'g7a-noop'
-        if ($null -eq $bA) { Blocked 'g7a-noop' 'the row could not be staged on a saved, reopened project with a fresh form' }
-        $rows = $bA['rows']
-        if ($rows -gt 25) {
-            Blocked 'g7a-noop' ('the timeline holds ' + $rows + ' clips; the no-op needs 25 or fewer, otherwise select() cannot reproduce it inside max_adds')
+        if ($null -eq $bA) {
+            Blocked 'g7a-noop' 'the row could not be staged on a saved, reopened project with a fresh form'
+        } elseif ($bA['rows'] -gt 25) {
+            Blocked 'g7a-noop' ('the timeline holds ' + $bA['rows'] + ' clips; reproducing it needs n <= 50 - n, so 25 is the ceiling for a no-op')
+        } elseif (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) {
+            Fail 'the no-op regeneration could not be submitted'
         } else {
-            $revB = $bA['rev']
-            $fpB = $bA['fp']
-            $stB = $bA['file']
-            if (-not (Submit-Generation 'Highlight' $InitialTargetSeconds)) { Fail 'the no-op regeneration could not be submitted' }
-            else {
-                $t = Wait-JobTerminal $GenerationTimeoutSec
-                $o = Obs-Generation 'g7a'
-                $p = Regen-Parts $o
-                [void](Assert ($t -eq 'Done') 'the identical regeneration reaches Done')
-                [void](Assert ($p['tone'] -eq 'noop') 'the result says the tail already matches the plan')
-                [void](Assert ((Get-Rev) -eq $revB) 'the no-op leaves the revision unchanged')
-                [void](Assert (-not (Get-Dirty)) 'the no-op leaves the project clean (autosave skipped)')
-                $stA = File-State $projectJson
-                [void](Assert ($stA.sha256 -eq $stB.sha256 -and $stA.mtime -eq $stB.mtime) 'the no-op leaves the project file byte-identical')
-                if (-not (Goto-Studio)) { Fail 'Studio unreachable after the no-op' }
-                [void](Assert ((Clip-Fingerprint) -eq $fpB) 'the no-op leaves every clip unchanged')
-            }
+            $t = Wait-JobTerminal $GenerationTimeoutSec
+            $o = Obs-Generation 'g7a'
+            [void](Assert-Session-Usable 'g7a-noop' $o)
+            $p = Regen-Parts $o
+            [void](Assert ($t -eq 'Done') 'the identical regeneration reaches Done')
+            [void](Assert ($o['navigated_to_studio'] -eq $false) 'a no-op does not trigger the applied auto-navigation, because nothing was refreshed')
+            [void](Assert ($p['tone'] -eq 'noop') 'the result says the tail already matches the plan')
+            [void](Assert ((Get-Rev) -eq $bA['rev']) 'the no-op leaves the revision unchanged')
+            [void](Assert (-not (Get-Dirty)) 'the no-op leaves the project clean (autosave skipped)')
+            $stA = File-State $projectJson
+            [void](Assert ($stA.sha256 -eq $bA['file'].sha256 -and $stA.mtime -eq $bA['file'].mtime) 'the no-op leaves the project file byte-identical')
+            [void](Acknowledge-Result)
+            if (-not (Settle-On-Studio 'g7a')) { Fail 'Studio unreachable after the no-op' }
+            [void](Assert ((Clip-Fingerprint) -eq $bA['fp']) 'the no-op leaves every clip unchanged')
         }
         End-Group
     }
@@ -1951,17 +2526,15 @@ function Main-Flow {
         # --- Group 7b: shortage because the footage ran out -------------------
         Begin-Group 'g7b-shortage-footage'
         $bB = Stage-Generation 'g7b-shortage-footage'
-        if ($null -eq $bB) { Blocked 'g7b-shortage-footage' 'the shortage run could not be staged on a saved, reopened project' }
-        $revB = $bB['rev']
-        $stB = $bB['file']
-        if (-not (Submit-Generation 'Highlight' $ShortageTargetSeconds)) { Fail 'the shortage regeneration could not be submitted' }
-        else {
+        if ($null -eq $bB) {
+            Blocked 'g7b-shortage-footage' 'the shortage run could not be staged on a saved, reopened project'
+        } elseif (-not (Submit-Generation 'Highlight' $ShortageTargetSeconds)) {
+            Fail 'the shortage regeneration could not be submitted'
+        } else {
             $t = Wait-JobTerminal $GenerationTimeoutSec
             $o = Obs-Generation 'g7b'
-            $p = Regen-Parts $o
-            $kind = Shortfall-Kind $o
-            if (-not (Goto-Studio)) { Fail 'Studio unreachable after the shortage run' }
-            $script:obs['g7b_clips_after'] = Tail-Count
+            [void](Assert-Session-Usable 'g7b-shortage-footage' $o)
+            $budget = Frames-For-Seconds $ShortageTargetSeconds $rate
             if ($t -eq 'Failed') {
                 $code = Error-Code $o['banners']
                 if ($code -eq 'regen_no_candidates') {
@@ -1970,45 +2543,56 @@ function Main-Flow {
                     Fail ('the shortage submit failed with ' + $code)
                 }
             } else {
-                [void](Assert ($t -eq 'Done') 'the shortage regeneration reaches Done')
-                [void](Assert ($p['tone'] -eq 'short') 'the result reports a shortfall')
-                [void](Assert ($p['achieved'] -lt $p['target'] -and $p['target'] -gt 0) ('achieved ' + $p['achieved'] + ' frames is below the ' + $p['target'] + ' frame target'))
-                if ($kind -eq 'footage') {
-                    [void](Assert $true 'the shortage reason is not enough usable footage (InsufficientCandidates)')
-                    [void](Assert ((Get-Rev) -eq ($revB + 1)) 'the shortage advances the revision by exactly one')
-                    $stA = File-State $projectJson
-                    [void](Assert ($stA.sha256 -ne $stB.sha256) 'the shortage autosaved the new plan to the project file')
-                } elseif ($kind -eq 'clip-limit') {
-                    Blocked 'g7b-shortage-footage' ('the pool filled max_adds (tail is now ' + $script:obs['g7b_clips_after'] + ' clips), so this footage reports the per-run clip limit rather than a shortage of material; the planner rule is covered by crates/aero-planner/tests/regeneration.rs mixed_rates_land_exactly_and_undersupply_is_reported_not_padded')
+                [void](Assert ($t -eq 'Done') 'the shortage regeneration reaches an applied terminal state')
+                if (-not (Settle-On-Studio 'g7b')) { Fail 'Studio unreachable after the shortage run' }
+                [void](Assert (Wait-Saved 40) 'the shortage plan autosaved')
+                $post = Clip-Rows (Clip-Fingerprint)
+                $d = Plan-Diff (Clip-Rows $bB['fp']) $post
+                $script:obs['g7b_clips_after'] = $d.post
+                [void](Assert $d.ok 'the shortage timeline was readable before and after')
+                [void](Assert ($d.removed -eq $bB['rows']) ('the whole unanchored tail was replaced (removed ' + $d.removed + ' of ' + $bB['rows'] + ')'))
+                $cl = Classify-Shortfall $bB['rows'] $d.added $budget $capHi
+                $script:obs['g7b_classification'] = $cl['kind']
+                $script:obs['g7b_max_adds'] = $cl['maxAdds']
+                $script:obs['g7b_budget_clips'] = $cl['budgetClips']
+                $stA = File-State $projectJson
+                [void](Assert ($stA.sha256 -ne $bB['file'].sha256) 'the shortage autosaved a new plan to the project file')
+                [void](Assert ((Get-Rev) -eq ($bB['rev'] + 1)) 'the shortage advances the revision by exactly one')
+                if ($cl['kind'] -eq 'footage') {
+                    [void](Assert ($d.added -lt $cl['maxAdds']) ('the plan added ' + $d.added + ' clips, fewer than max_adds ' + $cl['maxAdds'] + ', so the footage ran out first'))
+                    [void](Assert (($d.added * $capHi) -lt $budget) ('the planned ' + ($d.added * $capHi) + ' frames are below the ' + $budget + ' frame target'))
+                    Corroborate-Shortfall $o $cl['kind'] 'g7b'
+                } elseif ($cl['kind'] -eq 'clip-limit') {
+                    Blocked 'g7b-shortage-footage' ('the pool filled max_adds (added ' + $d.added + ' of ' + $cl['maxAdds'] + ', tail now ' + $d.post + '), so this footage reports the per-run clip limit rather than a shortage of material; the planner rule is covered by crates/aero-planner/tests/regeneration.rs mixed_rates_land_exactly_and_undersupply_is_reported_not_padded')
                 } else {
-                    Blocked 'g7b-shortage-footage' ('the reported shortfall reason was neither of the two the UI can name: ' + $p['headline'])
+                    Blocked 'g7b-shortage-footage' ('the count-derived classification was ' + $cl['kind'] + ' (added ' + $d.added + ', max_adds ' + $cl['maxAdds'] + ', budget clips ' + $cl['budgetClips'] + '), which is not a footage shortage')
                 }
             }
+            [void](Acknowledge-Result)
         }
         End-Group
     }
 
     if (-not $script:aborted) {
-        # --- Group 7c: BatchLimit as a shortfall reason -----------------------
+        # --- Group 7c: the per-run clip limit as a shortfall ------------------
         Begin-Group 'g7c-shortage-batchlimit'
-        # The shortfall needs 26..49 tail clips with a target wanting more than
-        # max_adds = 50 - N, so it is the row that depends on a matched-rate
-        # fixture with enough usable material. The over-cap refusal row does not
-        # depend on it: appends reach the cap without any pool at all.
-        if (-not (Shrink-To-Initial-Tail)) { Fail 'the tail could not be prepared for the clip-limit rows' }
-        else {
+        if (-not (Shrink-To-Initial-Tail)) {
+            Blocked 'g7c-shortage-batchlimit' 'the tail could not be prepared for the clip-limit row'
+        } else {
             if (-not (Goto-Studio)) { Fail 'Studio unreachable before the clip-limit rows' }
             $nNow = Tail-Count
             Say ('  tail is ' + $nNow + ' clips (' + (Batch-Row $nNow) + ') before the grow run')
             $bG = Stage-Generation 'g7c-grow'
-            if ($null -eq $bG) { Blocked 'g7c-shortage-batchlimit' 'the grow run could not be staged on a saved, reopened project' }
-            if (-not (Submit-Generation 'Highlight' $GrowTargetSeconds)) { Fail 'the grow run could not be submitted' }
-            else {
+            if ($null -eq $bG) {
+                Blocked 'g7c-shortage-batchlimit' 'the grow run could not be staged on a saved, reopened project'
+            } elseif (-not (Submit-Generation 'Highlight' $GrowTargetSeconds)) {
+                Fail 'the grow run could not be submitted'
+            } else {
                 $tg = Wait-JobTerminal $GenerationTimeoutSec
                 $og = Obs-Generation 'g7c-grow'
-                [void](Assert ($tg -eq 'Done') ('the grow run reached Done (' + $tg + ')'))
-                [void](Acknowledge-Result)
-                if (-not (Goto-Studio)) { Fail 'Studio unreachable after the grow run' }
+                [void](Assert-Session-Usable 'g7c-shortage-batchlimit' $og)
+                [void](Assert ($tg -eq 'Done') ('the grow run reached an applied terminal state (' + $tg + ')'))
+                if (-not (Settle-On-Studio 'g7c-grow')) { Fail 'Studio unreachable after the grow run' }
                 $n = Tail-Count
                 $script:obs['g7c_tail_clips'] = $n
                 $script:obs['g7c_row'] = (Batch-Row $n)
@@ -2017,27 +2601,38 @@ function Main-Flow {
                     Blocked 'g7c-shortage-batchlimit' ('the tail holds ' + $n + ' clips, outside the 26..49 window the clip-limit shortfall needs: the candidate pool or the footage is shorter than ' + $GrowTargetSeconds + ' s of clips')
                 } else {
                     $bS = Stage-Generation 'g7c-capped'
-                    if ($null -eq $bS) { Blocked 'g7c-shortage-batchlimit' 'the capped run could not be staged on a saved, reopened project' }
-                    $revB = $bS['rev']
-                    if (-not (Submit-Generation 'Highlight' $BatchLimitTargetSeconds)) { Fail 'the clip-limit submit could not be sent' }
-                    else {
+                    if ($null -eq $bS) {
+                        Blocked 'g7c-shortage-batchlimit' 'the capped run could not be staged on a saved, reopened project'
+                    } elseif (-not (Submit-Generation 'Highlight' $BatchLimitTargetSeconds)) {
+                        Fail 'the clip-limit submit could not be sent'
+                    } else {
                         $t = Wait-JobTerminal $GenerationTimeoutSec
                         $o = Obs-Generation 'g7c'
-                        $p = Regen-Parts $o
-                        $kind = Shortfall-Kind $o
-                        [void](Assert ($t -eq 'Done') 'the clip-limit regeneration reaches Done')
-                        if (-not (Goto-Studio)) { Fail 'Studio unreachable after the clip-limit shortfall' }
-                        if ($kind -eq 'clip-limit') {
-                            [void](Assert $true 'the shortage reason is the per-run clip limit (BatchLimit)')
-                            [void](Assert ((Get-Rev) -eq ($revB + 1)) 'the clip-limit shortfall advances the revision by one')
-                            $nAfter = Tail-Count
-                            [void](Assert ($nAfter -eq 50) ('the capped run lands the tail on exactly ' + $nAfter + ' clips'))
-                            [void](Assert ($p['added'] -eq (50 - $n)) ('it added ' + $p['added'] + ' clips, which is max_adds for a ' + $n + ' clip tail'))
-                        } elseif ($kind -eq 'footage') {
-                            Blocked 'g7c-shortage-batchlimit' ('the pool ran dry before max_adds, so this footage reports a shortage of material instead of the clip limit (tail ' + (Tail-Count) + ' clips)')
+                        [void](Assert-Session-Usable 'g7c-shortage-batchlimit' $o)
+                        [void](Assert ($t -eq 'Done') 'the capped regeneration reaches an applied terminal state')
+                        if (-not (Settle-On-Studio 'g7c')) { Fail 'Studio unreachable after the clip-limit shortfall' }
+                        [void](Assert (Wait-Saved 40) 'the capped plan autosaved')
+                        $post = Clip-Rows (Clip-Fingerprint)
+                        $d = Plan-Diff (Clip-Rows $bS['fp']) $post
+                        $budget = Frames-For-Seconds $BatchLimitTargetSeconds $rate
+                        $cl = Classify-Shortfall $n $d.added $budget $capHi
+                        $script:obs['g7c_classification'] = $cl['kind']
+                        $script:obs['g7c_max_adds'] = $cl['maxAdds']
+                        $script:obs['g7c_budget_clips'] = $cl['budgetClips']
+                        [void](Assert $d.ok 'the capped timeline was readable before and after')
+                        [void](Assert ($d.removed -eq $n) ('the whole unanchored tail was replaced (removed ' + $d.removed + ')'))
+                        if ($cl['kind'] -eq 'clip-limit') {
+                            [void](Assert ($d.added -eq (50 - $n)) ('it added ' + $d.added + ' clips, which is max_adds = 50 - ' + $n))
+                            [void](Assert ($d.post -eq $d.added) ('with no anchor the tail after the run is exactly the added clips (' + $d.post + ')'))
+                            [void](Assert (($d.added * $capHi) -lt $budget) ('the planned ' + ($d.added * $capHi) + ' frames stay below the ' + $budget + ' frame target, so the run really fell short'))
+                            [void](Assert ((Get-Rev) -eq ($bS['rev'] + 1)) 'the clip-limit shortfall advances the revision by one')
+                            Corroborate-Shortfall $o $cl['kind'] 'g7c'
+                        } elseif ($cl['kind'] -eq 'footage') {
+                            Blocked 'g7c-shortage-batchlimit' ('the pool ran dry before max_adds (added ' + $d.added + ' of ' + $cl['maxAdds'] + '), so this footage reports a shortage of material instead of the clip limit')
                         } else {
-                            Blocked 'g7c-shortage-batchlimit' 'the run reported no shortfall at all, so max_adds was never the binding limit'
+                            Blocked 'g7c-shortage-batchlimit' ('the count-derived classification was ' + $cl['kind'] + ', so max_adds was not the binding limit')
                         }
+                        [void](Acknowledge-Result)
                     }
                 }
             }
@@ -2046,46 +2641,55 @@ function Main-Flow {
     }
 
     if (-not $script:aborted) {
-        # --- Group 7d: an over-cap regeneration is refused, unchanged ------
+        # --- Group 7d: over-cap refusals, attributed by a 49-clip control -----
         Begin-Group 'g7d-batchlimit-refusal'
-        if (-not (Goto-Studio)) { Fail 'Studio unreachable for the over-cap refusal row' }
-        else {
-            # Manual appends carry no batch cap, so the tail can be walked up to
-            # and past MAX_BATCH_COMMANDS with real actions. This needs no long
-            # fixture, no cache manipulation and no write trap: eligibility is
-            # satisfied by a native project with one imported media, and with any
-            # clips at all the One Tap form is already the Regenerate form.
+        if (-not (Goto-Studio)) {
+            Fail 'Studio unreachable for the over-cap refusal row'
+        } else {
+            # Manual appends carry no batch cap, so the tail can be walked up to and
+            # past MAX_BATCH_COMMANDS with real actions: no long fixture, no cache
+            # manipulation and no write trap. The control at 49 is what makes the
+            # refusals attributable to the count rather than to the generic code.
             $countBefore = Tail-Count
             $script:obs['g7d_count_before'] = $countBefore
             [void](Goto-Studio)
-            if (-not (Grow-To-Clip-Count 50)) {
-                Blocked 'g7d-batchlimit-refusal' ('the appends stopped at ' + (Tail-Count) + ' clips, short of the 50 clip batch cap')
+            if (-not (Grow-To-Clip-Count 49)) {
+                Blocked 'g7d-batchlimit-refusal' ('the appends stopped at ' + (Tail-Count) + ' clips, short of the 49 clip control')
             } else {
-                $ok50 = Test-OverCap-Refusal 'at 50 clips'
-                $script:obs['g7d_refused_at_50'] = [bool]$ok50
-                $ok51 = $false
+                $budgetCtl = Frames-For-Seconds $InitialTargetSeconds $rate
+                $okCtl = Test-Cap-Control 49 $budgetCtl $capHi
+                $script:obs['g7d_control_passed'] = [bool]$okCtl
                 [void](Goto-Studio)
-                if (-not (Grow-To-Clip-Count 51)) {
-                    Blocked 'g7d-batchlimit-refusal' 'the tail could not be grown one clip past the cap, so the over-50 branch was not exercised'
+                if (-not (Grow-To-Clip-Count 50)) {
+                    Blocked 'g7d-batchlimit-refusal' ('the appends stopped at ' + (Tail-Count) + ' clips, short of the 50 clip cap')
                 } else {
-                    $ok51 = Test-OverCap-Refusal 'at 51 clips'
-                    $script:obs['g7d_refused_at_51'] = [bool]$ok51
-                }
-                [void](Goto-Studio)
-                # Walk back under the cap with real ripple deletes so the later
-                # rows can plan again; a tail at or over the cap refuses every
-                # regeneration, including a shrink.
-                $dn = Tail-Count
-                while ($dn -gt 40) {
-                    if (-not (Ripple-Delete-Selected-Clip ($dn - 1) ($dn - 1))) { break }
+                    $ok50 = Test-OverCap-Refusal 'at 50 clips'
+                    $script:obs['g7d_refused_at_50'] = [bool]$ok50
+                    [void](Goto-Studio)
+                    $ok51 = $false
+                    if (-not (Grow-To-Clip-Count 51)) {
+                        Blocked 'g7d-batchlimit-refusal' 'the tail could not be grown one clip past the cap, so the over-cap branch was not exercised'
+                    } else {
+                        $ok51 = Test-OverCap-Refusal 'at 51 clips'
+                        $script:obs['g7d_refused_at_51'] = [bool]$ok51
+                    }
+                    [void](Goto-Studio)
+                    # Walk back under the cap with real ripple deletes: at or over the
+                    # cap every regeneration is refused, including a shrink.
                     $dn = Tail-Count
-                }
-                $script:obs['g7d_count_after_recovery'] = $dn
-                [void](Assert ($dn -lt 50) ('the recovery deletes brought the tail back under the cap (' + $dn + ' clips)'))
-                if (-not ($ok50 -and $ok51)) {
-                    Blocked 'g7d-batchlimit-refusal' ('the refusal was not observed at both counts (50 clips: ' + [bool]$ok50 + ', 51 clips: ' + [bool]$ok51 + ')')
-                } else {
-                    Say ('  which cap branch fired is not distinguishable from the UI: regen.rs refuses a tail over 50 and a 50 clip tail with budget in separate branches, and jobs.rs maps both plus TimelineNotContiguous, AnchorOffFrameGrid and ClipIdInUse onto the single code regen_failed')
+                    while ($dn -gt 40) {
+                        if (-not (Ripple-Delete-Selected-Clip ($dn - 1) ($dn - 1))) { break }
+                        $dn = Tail-Count
+                    }
+                    $script:obs['g7d_count_after_recovery'] = $dn
+                    [void](Assert ($dn -lt 50) ('the recovery deletes brought the tail back under the cap (' + $dn + ' clips)'))
+                    if (-not $okCtl) {
+                        Blocked 'g7d-batchlimit-refusal' 'the 49 clip control did not succeed, so a refusal at 50 or 51 cannot be attributed to the clip count'
+                    } elseif (-not ($ok50 -and $ok51)) {
+                        Blocked 'g7d-batchlimit-refusal' ('the refusal was not observed at both counts (50 clips: ' + [bool]$ok50 + ', 51 clips: ' + [bool]$ok51 + ')')
+                    } else {
+                        Say '  which cap branch fired is not distinguishable from the UI: regen.rs refuses a tail over 50 and a 50 clip tail with a budget in separate branches, and jobs.rs maps both plus TimelineNotContiguous, AnchorOffFrameGrid, ClipIdInUse and every other Plan error onto the single code regen_failed'
+                    }
                 }
             }
         }
@@ -2095,8 +2699,9 @@ function Main-Flow {
     if (-not $script:aborted) {
         # --- Group 7e: a target shorter than the anchors is refused -----------
         Begin-Group 'g7e-below-anchor'
-        if (-not (Shrink-To-Initial-Tail)) { Fail 'the tail could not be prepared for the below-anchor row' }
-        else {
+        if (-not (Shrink-To-Initial-Tail)) {
+            Blocked 'g7e-below-anchor' 'the tail could not be prepared for the below-anchor row'
+        } else {
             if (-not (Goto-Studio)) { Fail 'Studio unreachable before the below-anchor row' }
             $rows = Tail-Count
             $last = $rows - 1
@@ -2105,22 +2710,25 @@ function Main-Flow {
                 Blocked 'g7e-below-anchor' 'the last clip could not be protected, so there is no anchor to undershoot'
             } else {
                 $bE = Stage-Generation 'g7e-below-anchor'
-                if ($null -eq $bE) { Blocked 'g7e-below-anchor' 'the below-anchor refusal could not be staged on a saved, reopened project' }
-                $revB = $bE['rev']
-                $stB = $bE['file']
-                if (-not (Submit-Generation 'Highlight' 1)) { Fail 'the one second target could not be submitted' }
-                else {
+                if ($null -eq $bE) {
+                    Blocked 'g7e-below-anchor' 'the below-anchor refusal could not be staged on a saved, reopened project'
+                } elseif (-not (Submit-Generation 'Highlight' 1)) {
+                    Fail 'the one second target could not be submitted'
+                } else {
                     $t = Wait-JobTerminal $GenerationTimeoutSec
                     $o = Obs-Generation 'g7e'
+                    [void](Assert-Session-Usable 'g7e-below-anchor' $o)
                     [void](Assert ($t -eq 'Failed') 'a target shorter than the anchors fails')
                     [void](Assert (Banner-Has-Code $o['banners'] 'regen_target_too_short') ('the terminal code is regen_target_too_short (banners ' + $o['banners'] + ')'))
                     [void](Assert ($o['regen'] -eq '') 'a refused target carries no completion view')
-                    [void](Assert ((Get-Rev) -eq $revB) 'the refusal leaves the revision unchanged')
+                    [void](Assert ((Get-Rev) -eq $bE['rev']) 'the refusal leaves the revision unchanged')
                     $stA = File-State $projectJson
-                    [void](Assert ($stA.sha256 -eq $stB.sha256) 'the refusal leaves the project file unchanged')
+                    [void](Assert ($stA.sha256 -eq $bE['file'].sha256 -and $stA.mtime -eq $bE['file'].mtime) 'the refusal leaves the project file byte-identical and unwritten')
                     [void](Acknowledge-Result)
+                    if (-not (Settle-On-Studio 'g7e')) { Fail 'Studio unreachable after the refusal' }
+                    [void](Assert ((Clip-Fingerprint) -eq $bE['fp']) 'the refusal leaves every clip unchanged')
                 }
-                if (-not (Goto-Studio)) { Fail 'Studio unreachable after the refusal' }
+                if (-not (Goto-Studio)) { Fail 'Studio unreachable to release the anchor' }
                 if (-not (Unprotect-Selected $last)) { Fail 'the anchor protection could not be removed through the UI' }
                 [void](Assert (Wait-Saved 30) 'the released anchor is saved')
             }
@@ -2143,7 +2751,7 @@ function Main-Flow {
             $script:g6PinIndex = $idxPin
             $okP = Protect-Selected $idxProtect
             $okN = $false
-            if ($okP) { $okN = Pin-Selected-Clip $idxPin }
+            if ($okP) { $okN = Pin-Selected-Clip $idxPin 1 }
             if (-not ($okP -and $okN)) {
                 Blocked 'g6-prefix-freeze' 'the protected clip and the pinned clip could not both be created through the UI'
             } else {
@@ -2153,43 +2761,48 @@ function Main-Flow {
                 [void](Assert (Wait-Saved 30) 'the protection and the pin are saved')
                 $anchorEnd = -1
                 if (@($pr).Count -ge 1) { $anchorEnd = $pr[0][1] }
+                $script:g6PinEnd = $anchorEnd
                 $script:obs['g6_pin_ranges'] = $pins
                 $script:obs['g6_anchor_end_frames'] = $anchorEnd
                 $b6 = Stage-Generation 'g6-prefix-freeze'
-                if ($null -eq $b6) { Blocked 'g6-prefix-freeze' 'the prefix run could not be staged on the saved, reopened project' }
-                $revB = $b6['rev']
-                $stB = $b6['file']
-                $pre2 = Clip-Rows $b6['fp']
-                if (-not (Submit-Generation 'Cinematic' $PrefixTargetSeconds)) { Fail 'the prefix regeneration could not be submitted' }
-                else {
+                if ($null -eq $b6) {
+                    Blocked 'g6-prefix-freeze' 'the prefix run could not be staged on the saved, reopened project'
+                } elseif (-not (Submit-Generation 'Cinematic' $PrefixTargetSeconds)) {
+                    Fail 'the prefix regeneration could not be submitted'
+                } else {
                     $t = Wait-JobTerminal $GenerationTimeoutSec
                     $o = Obs-Generation 'g6'
-                    $p = Regen-Parts $o
-                    [void](Assert ($t -eq 'Done') 'the prefix regeneration reaches Done')
-                    [void](Assert ($p['tone'] -ne '') 'the result block rendered')
-                    [void](Assert ($p['tone'] -ne 'noop') 'the prefix run changed the tail')
-                    [void](Assert ($p['anchor'] -eq $anchorEnd) ('the kept prefix is ' + $p['anchor'] + ' frames, exactly the pinned clip end frame ' + $anchorEnd))
-                    [void](Assert ($o['regen'] -match 'protected and pin-touched clips and everything before them') 'the result names both freeze mechanisms')
-                    [void](Assert ((Get-Rev) -eq ($revB + 1)) 'the regeneration is exactly one revision')
+                    [void](Assert-Session-Usable 'g6-prefix-freeze' $o)
+                    [void](Assert ($t -eq 'Done') 'the prefix regeneration reaches an applied terminal state')
+                    if (-not (Settle-On-Studio 'g6')) { Fail 'Studio unreachable after the prefix run' }
+                    [void](Assert (Wait-Saved 40) 'the prefix plan autosaved')
+                    $postJson = Clip-Fingerprint
+                    $post = Clip-Rows $postJson
+                    $d = Plan-Diff (Clip-Rows $b6['fp']) $post
+                    [void](Assert $d.ok 'the prefix timeline was readable before and after')
+                    [void](Assert ($d.prefix -eq $prefixLen) ('the identical leading run is exactly ' + $d.prefix + ' clips, ending at the pinned clip ' + $idxPin))
+                    [void](Assert (Prefix-Identical (Clip-Rows $b6['fp']) $post $prefixLen) ('the first ' + $prefixLen + ' clips are identical through regeneration'))
+                    [void](Assert (Suffix-Changed (Clip-Rows $b6['fp']) $post $prefixLen) 'every clip after the frozen prefix differs by identity, media, length or lock')
+                    [void](Assert ($d.removed -eq ($d.pre - $prefixLen)) ('removed ' + $d.removed + ' clips equals the counted tail ' + ($d.pre - $prefixLen)))
+                    [void](Assert ($d.added -eq ($d.post - $prefixLen)) ('added ' + $d.added + ' clips equals the new tail ' + ($d.post - $prefixLen)))
+                    [void](Assert ((Get-Rev) -eq ($b6['rev'] + 1)) 'the regeneration is exactly one revision')
                     $stA = File-State $projectJson
-                    [void](Assert ($stA.sha256 -ne $stB.sha256) 'the autosaved project file carries the new plan')
-                    if (-not (Goto-Studio)) { Fail 'Studio unreachable after the prefix run' }
-                    $post = Clip-Rows (Clip-Fingerprint)
-                    [void](Assert (Prefix-Identical $pre2 $post $prefixLen) ('the first ' + $prefixLen + ' clips are identical through regeneration'))
-                    [void](Assert (Suffix-Changed $pre2 $post $prefixLen) 'every clip after the frozen prefix differs')
-                    [void](Assert ($p['removed'] -eq ($pre2.Count - $prefixLen)) ('removed ' + $p['removed'] + ' clips equals the counted tail ' + ($pre2.Count - $prefixLen)))
-                    [void](Assert ($p['added'] -eq ($post.Count - $prefixLen)) ('added ' + $p['added'] + ' clips equals the new tail ' + ($post.Count - $prefixLen)))
-                    # Reopen: the frozen prefix, the lock and the pin must survive.
+                    [void](Assert ($stA.sha256 -ne $b6['file'].sha256) 'the autosaved project file carries the new plan')
+                    Corroborate-Anchor $o $anchorEnd 'g6'
+                    # Reopen: the frozen prefix, the lock and the pin must survive,
+                    # and the revision restarts at zero (main.rs
+                    # command_reopen_preserves_timeline_and_revision).
                     if (-not (Uia-Invoke $script:appEl 'Close')) { Fail 'Close unreachable after the prefix run' }
                     [void](Assert (DomWait "(()=>{const s=document.querySelector('.TopBar-status');return !!s&&/No project open/.test(s.textContent)})()" 15) 'project closed after the prefix run')
                     if (-not (Uia-Invoke $script:appEl 'Open')) { Fail 'Open unreachable after the prefix run' }
                     if (-not (Pick-File $projectJson 'open')) { Fail 'reopen dialog failed after the prefix run' }
                     [void](Assert (DomWait $jsStudio 30) 'Studio is back after the reopen')
                     $re = Clip-Rows (Clip-Fingerprint)
-                    [void](Assert (Prefix-Identical $pre2 $re $prefixLen) 'the frozen prefix survives close and reopen')
-                    [void](Assert (@(Pin-Ranges (Pin-Labels)).Count -ge 1) 'the pinned range survives close and reopen')
+                    [void](Assert (Prefix-Identical (Clip-Rows $b6['fp']) $re $prefixLen) 'the frozen prefix survives close and reopen')
+                    [void](Assert ((Clip-Fingerprint) -eq $postJson) 'the whole applied plan survived close and reopen, clip for clip')
+                    [void](Assert ((Pin-Labels) -eq $pins) ('the pinned range survives close and reopen with the same label: ' + (Pin-Labels)))
                     [void](Assert (Clip-Locked $idxProtect) 'the protected clip is still locked after the reopen')
-                    [void](Assert ((Get-Rev) -eq 0) 'a reopened project starts again at rev 0 from its saved content')
+                    [void](Assert ((Get-Rev) -eq 0) 'a reopened project restarts at rev 0 with no undo history')
                 }
             }
         }
@@ -2208,7 +2821,7 @@ function Main-Flow {
             # Extend the whole-clip pin by a single frame. The typed range then
             # covers the next clip only partially, and the product claims a pinned
             # range freezes every clip it touches (pinModel PIN_PARTIAL_NOTE), so
-            # the frozen prefix must reach that clip's end, not the pinned end.
+            # the identical leading run must grow by exactly that one clip.
             $a = $pr[0][0]
             $b = $pr[0][1]
             $revB = Get-Rev
@@ -2224,23 +2837,29 @@ function Main-Flow {
                 [void](Assert ((Dom $jsPartialNote) -eq $true) 'the panel states a pinned range freezes every clip it touches')
                 [void](Assert (DomWait "(()=>[...document.querySelectorAll('.Studio-bottom li')].some(li=>li.textContent.indexOf('overlaps another pin')>=0))()" 20) 'the overlapping pin is marked in the list')
                 [void](Assert (Wait-Saved 30) 'the partial pin is saved')
+                [void](Assert ((Get-Rev) -eq ($revB + 1)) 'creating the partial pin is exactly one revision')
                 $b6b = Stage-Generation 'g6b-partial-pin-freeze'
-                if ($null -eq $b6b) { Blocked 'g6b-partial-pin-freeze' 'the partial-pin run could not be staged on the saved, reopened project' }
-                $pre4 = Clip-Rows $b6b['fp']
-                if (-not (Submit-Generation 'Cinematic' $PartialTargetSeconds)) { Fail 'the partial-pin regeneration could not be submitted' }
-                else {
+                if ($null -eq $b6b) {
+                    Blocked 'g6b-partial-pin-freeze' 'the partial-pin run could not be staged on the saved, reopened project'
+                } elseif (-not (Submit-Generation 'Cinematic' $PartialTargetSeconds)) {
+                    Fail 'the partial-pin regeneration could not be submitted'
+                } else {
                     $t = Wait-JobTerminal $GenerationTimeoutSec
                     $o = Obs-Generation 'g6b'
-                    $p = Regen-Parts $o
-                    [void](Assert ($t -eq 'Done') 'the partial-pin regeneration reaches Done')
-                    [void](Assert ($p['anchor'] -gt ($b + 1)) ('the frozen prefix is ' + $p['anchor'] + ' frames, past the pinned range end ' + ($b + 1) + ', so the whole touched clip is frozen'))
-                    if (-not (Goto-Studio)) { Fail 'Studio unreachable after the partial-pin run' }
+                    [void](Assert-Session-Usable 'g6b-partial-pin-freeze' $o)
+                    [void](Assert ($t -eq 'Done') 'the partial-pin regeneration reaches an applied terminal state')
+                    if (-not (Settle-On-Studio 'g6b')) { Fail 'Studio unreachable after the partial-pin run' }
+                    [void](Assert (Wait-Saved 40) 'the partial-pin plan autosaved')
                     $post = Clip-Rows (Clip-Fingerprint)
+                    $d = Plan-Diff (Clip-Rows $b6b['fp']) $post
                     $frozen = $script:g6PinIndex + 2
-                    [void](Assert (Prefix-Identical $pre4 $post $frozen) ('the clips through the partially touched clip (' + $frozen + ') are unchanged'))
+                    [void](Assert $d.ok 'the partial-pin timeline was readable before and after')
+                    [void](Assert ($d.prefix -eq $frozen) ('the identical leading run grew to ' + $d.prefix + ' clips, one past the fully pinned clip, so the whole touched clip is frozen'))
                     [void](Assert ($post.Count -gt $frozen) 'a tail exists past the frozen prefix')
-                    [void](Assert (Suffix-Changed $pre4 $post $frozen) 'the clips after the touched clip were replanned')
-                    [void](Assert ((Get-Rev) -eq ($revB + 2)) 'the partial pin and the regeneration were two separate revisions')
+                    [void](Assert (Suffix-Changed (Clip-Rows $b6b['fp']) $post $frozen) 'the clips after the touched clip were replanned')
+                    [void](Assert ((Get-Rev) -eq ($b6b['rev'] + 1)) 'the partial-pin regeneration is one revision on top of the reopened baseline')
+                    [void](Assert ((Pin-Labels) -eq $pins2) 'both pins survived the regeneration unchanged')
+                    [void](Acknowledge-Result)
                 }
             }
         }
@@ -2251,25 +2870,27 @@ function Main-Flow {
         # --- Group 9: applied but unsaved, then a real Save -------------------
         Begin-Group 'g9-applied-unsaved'
         if (-not (Goto-Studio)) { Fail 'Studio unreachable for the applied-unsaved row' }
-        $stPre = File-State $projectJson
-        $revPre = Get-Rev
-        $fpPre = Clip-Rows (Clip-Fingerprint)
-        [void](Assert (Wait-Saved 30) 'a clean saved state before arming the trap')
+        [void](Assert (Wait-Saved 40) 'a clean saved state before arming the trap')
         [void](Assert (Test-InsideRunRoot $projectJson) 'the trap target is inside this run root')
         $armed = Set-RunReadOnly $projectJson $true
         if (-not $armed) {
             Blocked 'g9-applied-unsaved' 'the write trap could not be armed on the owned project file'
         } else {
+            $stPre = File-State $projectJson
+            $fpPre = Clip-Rows (Clip-Fingerprint)
             try {
+                # A different style from the previous row at the same target, so the
+                # plan cannot be a no-op: a no-op never calls publish_applied and
+                # would therefore never reach the autosave at all.
                 $b9 = Stage-Generation 'g9-applied-unsaved'
-                if ($null -eq $b9) { Blocked 'g9-applied-unsaved' 'the trapped run could not be staged while the trap was armed' }
-                $revBeforeArm = $b9['rev']
-                $stArmed = $b9['file']
-                if (-not (Submit-Generation 'Cinematic' $PartialTargetSeconds)) {
+                if ($null -eq $b9) {
+                    Blocked 'g9-applied-unsaved' 'the trapped run could not be staged while the trap was armed'
+                } elseif (-not (Submit-Generation 'Highlight' $PartialTargetSeconds)) {
                     Blocked 'g9-applied-unsaved' 'the trapped regeneration could not be submitted'
                 } else {
                     $t = Wait-JobTerminal $GenerationTimeoutSec
                     $o = Obs-Generation 'g9'
+                    [void](Assert-Session-Usable 'g9-applied-unsaved' $o)
                     [void](Assert ($t -eq 'Failed') 'a failed autosave reports the job as Failed')
                     [void](Assert (Banner-Has-Code $o['banners'] 'autosave_failed') ('the terminal code is autosave_failed (banners ' + $o['banners'] + ')'))
                     [void](Assert ($o['banners'] -match 'applied to the timeline, but the project could not be saved') 'the applied-but-unsaved banner is rendered')
@@ -2277,75 +2898,94 @@ function Main-Flow {
                     # which oneTapModel derives from Failed plus an attached
                     # completion plus this exact code, so the completion being
                     # present is proven by the banner rather than asserted apart.
-                    [void](Assert ((Get-Rev) -eq ($revBeforeArm + 1)) 'the plan still advanced the revision by exactly one')
+                    [void](Assert ((Get-Rev) -eq ($b9['rev'] + 1)) 'the plan still advanced the revision by exactly one')
                     [void](Assert (Get-Dirty) 'the status line reports unsaved changes')
                     $stNow = File-State $projectJson
-                    [void](Assert ($stNow.sha256 -eq $stArmed.sha256 -and $stNow.mtime -eq $stArmed.mtime) 'the blocked save left the file byte-identical')
+                    [void](Assert ($stNow.sha256 -eq $stPre.sha256 -and $stNow.mtime -eq $stPre.mtime) 'the blocked save left the file byte-identical and unwritten')
                     [void](Assert ((Temp-Siblings $projectJson) -eq 0) 'the failed save removed its own temp file')
-                    # The store re-reads the authoritative state for exactly this
-                    # shape, so the applied plan must be visible in the timeline.
-                    # Read while still on the One Tap screen: the auto-refresh ran
-                    # for this exact disposition and no Retry refresh affordance
-                    # should have appeared, because getState succeeded.
-                    [void](Assert ((Dom "(()=>[...document.querySelectorAll('.Home .Button')].some(b=>b.textContent.trim()==='Retry refresh'))()") -eq $false) 'no Retry refresh button rendered, because getState succeeded')
+                    # Read while still on the One Tap screen: this disposition does
+                    # not auto-navigate, and the refresh it triggered succeeded, so
+                    # no Retry refresh affordance may exist.
+                    [void](Assert ((Dom "(()=>[...document.querySelectorAll('.Home .Button')].some(b=>b.textContent.trim()==='Retry refresh'))()") -eq $false) 'no Retry refresh button rendered, because the refresh succeeded')
                     [void](Acknowledge-Result)
-                    if (-not (Goto-Studio)) { Fail 'Studio unreachable after the trapped run' }
+                    if (-not (Settle-On-Studio 'g9')) { Fail 'Studio unreachable after the trapped run' }
                     $post = Clip-Rows (Clip-Fingerprint)
-                    [void](Assert ($post.Count -ne $fpPre.Count -or (Suffix-Changed $fpPre $post 0)) 'the timeline shows the applied plan')
+                    $d = Plan-Diff $fpPre $post
+                    [void](Assert $d.ok 'the trapped timeline was readable before and after')
+                    [void](Assert (-not (Prefix-Identical $fpPre $post $d.pre)) 'the timeline is not the pre-trap timeline, so the plan really was applied')
                     if ($script:g6PinIndex -ge 0) {
                         [void](Assert (Prefix-Identical $fpPre $post $script:g6PinIndex) 'the frozen prefix still survived the trapped run')
                     } else {
                         Say '  no prefix baseline from the pin row, so no prefix assertion is claimed here'
                     }
+                    $script:obs['g9_applied_clips'] = $d.post
                 }
             } finally {
                 [void](Set-RunReadOnly $projectJson $false)
                 [void](Assert (-not (Get-Item -LiteralPath $projectJson -Force).IsReadOnly) 'the trap is disarmed before anything else runs')
             }
-            if ((Get-Rev) -eq ($revPre + 1)) {
+            if ((Get-Rev) -eq ($b9['rev'] + 1) -and -not $script:groupBlocked) {
                 if (-not (Goto-Studio)) { Fail 'Studio unreachable for the recovery Save' }
                 if (-not (Uia-Invoke $script:appEl 'Save')) { Fail 'Save unreachable after disarming' }
                 [void](Assert (Wait-Saved 40) 'the real Save clears the unsaved state')
                 $stPost = File-State $projectJson
                 [void](Assert ($stPost.sha256 -ne $stPre.sha256) 'the manual Save rewrote the project file')
                 [void](Assert ((Temp-Siblings $projectJson) -eq 0) 'the successful save left no temp file either')
+                $appliedFp = Clip-Fingerprint
                 [void](Uia-Invoke $script:appEl 'Close')
                 [void](Assert (DomWait "(()=>{const s=document.querySelector('.TopBar-status');return !!s&&/No project open/.test(s.textContent)})()" 15) 'project closed after the manual Save')
                 if (-not (Uia-Invoke $script:appEl 'Open')) { Fail 'Open unreachable after the manual Save' }
                 if (-not (Pick-File $projectJson 'open')) { Fail 'reopen failed after the manual Save' }
-                [void](Assert (DomWait "(()=>document.querySelectorAll('.TimelineClip').length>0)()" 30) 'the applied plan persists in the saved file')
+                [void](Assert (DomWait $jsStudio 30) 'Studio is back after the recovery reopen')
+                # The applied plan itself must have persisted, not merely a
+                # non-empty timeline: compare the fingerprints clip for clip.
+                [void](Assert ((Clip-Fingerprint) -eq $appliedFp) 'the applied plan persisted through the manual Save and reopen, clip for clip')
                 [void](Assert ((Get-Rev) -eq 0) 'the reopened project restarts its revision from the saved content')
+                $script:obs['g9_recovery_saved'] = $true
             } else {
                 Blocked 'g9-applied-unsaved' 'the revision never advanced while the trap was armed, so there was nothing applied to save'
+                $script:obs['g9_recovery_saved'] = $false
             }
             [void](Acknowledge-Result)
         }
         End-Group
-        Blocked 'g9-retry-refresh' 'the Retry refresh button renders only when refreshFailed is set, which needs getState to fail; no non-invasive UI action makes it fail, so the banner, the button and its re-invocation stay unproven. The identical refresh path ran and succeeded in the row above.'
+        if ($script:ledgerRows['g9-applied-unsaved']['state'] -eq 'PASS') {
+            Blocked 'g9-retry-refresh' 'the Retry refresh button renders only when refreshFailed is set, which needs getState to fail; get_state cannot fail on open state (a job could not even start, since submit reads timeline_view first), the write trap cannot cause it, and the product has no user-facing manual Refresh at all. The row above ran the same refresh path successfully, so the banner, the button and a re-invocation after a failed refresh stay unproven and uncovered at every layer.'
+        } else {
+            Blocked 'g9-retry-refresh' 'the Retry refresh button renders only when refreshFailed is set, which needs getState to fail; get_state cannot fail on open state, the write trap cannot cause it, and the product has no user-facing manual Refresh at all. The applied-unsaved row did not pass in this run, so no refresh path was observed either: the banner, the button and a re-invocation stay unproven and uncovered at every layer.'
+        }
     }
 
     if (-not $script:aborted) {
         # --- Group 10: undo and redo are single atomic steps ------------------
         Begin-Group 'g10a-undo-redo-generation'
-        if (-not (Goto-Studio)) { Fail 'Studio unreachable for the undo rows' }
-        [void](Wait-Saved 30)
         $b10 = Stage-Generation 'g10a-undo-redo-generation'
-        if ($null -eq $b10) { Blocked 'g10a-undo-redo-generation' 'the generation could not be staged on a saved, reopened project' }
+        if ($null -eq $b10) {
+            Blocked 'g10a-undo-redo-generation' 'the generation could not be staged on a saved, reopened project'
+        }
         $f0 = $b10['fp']
         $rev0 = $b10['rev']
-        if (-not (Submit-Generation 'Highlight' $GrowTargetSeconds)) { Fail 'the undo-row generation could not be submitted' }
-        else {
-            [void](Wait-JobRunning 120)
-            $uD = Top-Action-Disabled 'Undo'
-            $rD = Top-Action-Disabled 'Redo'
-            $script:obs['g10_undo_disabled_in_flight'] = $uD
-            $script:obs['g10_redo_disabled_in_flight'] = $rD
-            [void](Assert ($uD -eq $true) 'Undo is disabled while a generation is in flight')
-            [void](Assert ($rD -eq $true) 'Redo is disabled while a generation is in flight')
+        if (-not (Submit-Generation 'Highlight' $GrowTargetSeconds)) {
+            if ($null -eq $b10) { Say '  (staging had already failed; the submit was not attempted on a real form)' } else { Fail 'the undo-row generation could not be submitted' }
+        } else {
+            $sawRunning = Wait-JobRunning 120
+            $script:obs['g10_saw_running'] = [bool]$sawRunning
+            if ($sawRunning) {
+                $uD = Top-Action-Disabled 'Undo'
+                $rD = Top-Action-Disabled 'Redo'
+                $script:obs['g10_undo_disabled_in_flight'] = $uD
+                $script:obs['g10_redo_disabled_in_flight'] = $rD
+                [void](Assert ($uD -eq $true) 'Undo is disabled while a generation is genuinely in flight')
+                [void](Assert ($rD -eq $true) 'Redo is disabled while a generation is genuinely in flight')
+            } else {
+                Say '  the job never showed a running state on this cached-media regeneration, so no in-flight claim is made here (the cold g8 analysis carries that observation)'
+            }
             $t = Wait-JobTerminal $GenerationTimeoutSec
             $o = Obs-Generation 'g10a'
-            [void](Assert ($t -eq 'Done') 'the generation reaches Done')
-            if (-not (Goto-Studio)) { Fail 'Studio unreachable after the generation' }
+            [void](Assert-Session-Usable 'g10a-undo-redo-generation' $o)
+            [void](Assert ($t -eq 'Done') 'the generation reaches an applied terminal state')
+            if (-not (Settle-On-Studio 'g10a')) { Fail 'Studio unreachable after the generation' }
+            [void](Assert (Wait-Saved 40) 'the generation autosaved')
             $f1 = Clip-Fingerprint
             $rev1 = Get-Rev
             if ($f1 -eq $f0) {
@@ -2375,6 +3015,7 @@ function Main-Flow {
                 [void](Assert ((Get-Rev) -eq ($revB + 1)) 'protecting one clip is exactly one revision')
                 if (-not (Uia-Invoke $script:appEl 'Undo')) { Fail 'Undo unreachable for the protection step' }
                 [void](Assert (DomWait "(()=>{const c=document.querySelectorAll('.TimelineClip')[2];return !!(c&&!c.querySelector('.TimelineClip-lock'))})()" 30) 'one Undo removes the protection again')
+                [void](Assert ((Get-Rev) -eq ($revB + 2)) 'the protection undo is its own revision')
                 if (-not (Uia-Invoke $script:appEl 'Redo')) { Fail 'Redo unreachable for the protection step' }
                 [void](Assert (DomWait "(()=>{const c=document.querySelectorAll('.TimelineClip')[2];return !!(c&&c.querySelector('.TimelineClip-lock'))})()" 30) 'one Redo restores the protection exactly')
                 [void](Assert ((Get-Rev) -eq ($revB + 3)) 'undo and redo of the protection are separate revisions')
@@ -2385,20 +3026,26 @@ function Main-Flow {
 
         Begin-Group 'g10c-undo-redo-pin'
         if (-not (Goto-Studio)) { Fail 'Studio unreachable for the pin undo' }
-        $pinsB = @(Pin-Ranges (Pin-Labels)).Count
+        $pinsB = (Pin-Ranges (Pin-Labels)).Count
+        $listB = Pin-Labels
         [void](Assert ($pinsB -ge 1) ('the panel lists ' + $pinsB + ' pins before the pin undo row'))
-        if (-not (Pin-Selected-Clip 0)) {
+        $revB = Get-Rev
+        if (-not (Pin-Selected-Clip 0 ($pinsB + 1))) {
             Blocked 'g10c-undo-redo-pin' 'a second pin could not be created through the whole-clip control'
         } else {
-            $pinsA = @(Pin-Ranges (Pin-Labels)).Count
-            $listB = Pin-Labels
+            $pinsA = (Pin-Ranges (Pin-Labels)).Count
+            $listA = Pin-Labels
             [void](Assert ($pinsA -eq ($pinsB + 1)) ('the whole-clip pin grew the list from ' + $pinsB + ' to ' + $pinsA))
+            [void](Assert ((Get-Rev) -eq ($revB + 1)) 'creating one pin is exactly one revision')
             if (-not (Uia-Invoke $script:appEl 'Undo')) { Fail 'Undo unreachable for the pin step' }
             [void](Assert (Wait-For-Pin-Count $pinsB 30) 'one Undo removes the pin as a single step')
+            [void](Assert ((Get-Rev) -eq ($revB + 2)) 'the pin undo is its own revision')
             if (-not (Uia-Invoke $script:appEl 'Redo')) { Fail 'Redo unreachable for the pin step' }
             [void](Assert (Wait-For-Pin-Count $pinsA 30) 'one Redo brings the pin back')
-            [void](Assert ((Pin-Labels) -eq $listB) 'the restored pin list equals the list captured before the undo')
+            [void](Assert ((Pin-Labels) -eq $listA) 'the restored pin list equals the list captured before the undo')
+            [void](Assert ((Get-Rev) -eq ($revB + 3)) 'the pin redo is one revision too')
             [void](Assert (Wait-Saved 40) 'the pin steps are saved')
+            $script:obs['g10c_pin_labels_before'] = $listB
         }
         End-Group
     }
@@ -2420,7 +3067,9 @@ function Main-Flow {
             $attemptNo++
             # A cached analysis report returns instantly, so the only reachable
             # cancel window is a media no report exists for yet: one fresh import
-            # per attempt, each getting its own scoped cache directory.
+            # per attempt, each getting its own scoped cache directory. A Regenerate
+            # re-analyzes every media through cached_report_with, so a fresh import
+            # gives this Regenerate a real cold window (jobs.rs analyze_media).
             if ($used -lt $imports.Count) {
                 $imp = $imports[$used]
                 $used++
@@ -2454,7 +3103,7 @@ function Main-Flow {
             if ($kind -eq 'Regenerate') { $cancelLabel = 'Cancel Regenerate' }
             if ($sawMilestone) {
                 Say ('  analysis milestone reached (percent ' + $pcSeen + ' >= ' + $threshold + ' of ' + $mediaCount + ' media), pressing the real ' + $cancelLabel)
-                $cr = Dom (Eval-Args $jsHomeClick @{ TEXT = $cancelLabel })
+                $cr = DomArgs $jsHomeClick @{ TEXT = $cancelLabel }
                 $script:obs['g8_cancel_click_' + $attemptNo] = $cr
                 if ($cr -ne 'clicked') { Say ('  the cancel control reported: ' + $cr) }
             } else {
@@ -2462,24 +3111,30 @@ function Main-Flow {
             }
             $t = Wait-JobTerminal $GenerationTimeoutSec
             $o = Obs-Generation ('g8-attempt-' + $attemptNo)
+            [void](Assert-Session-Usable 'g8-cancel-analysis' $o)
             $script:obs['g8_attempt_' + $attemptNo] = [ordered]@{
                 media = $mediaCount; threshold = $threshold; milestone = [bool]$sawMilestone
-                milestone_percent = $pcSeen; terminal = $t; rev_before = $revPre; rev_after = (Get-Rev)
+                milestone_percent = $pcSeen; terminal = $t; job_kind = $o['kind']
+                form_kind = $kind; rev_before = $revPre; rev_after = (Get-Rev)
             }
-            $note = Dom $jsCancelNote
-            if ($note) { $raceSeen = $true; Say ('  the cancel-after-apply branch rendered: ' + $note) }
+            if ($o['note']) { $raceSeen = $true; Say ('  the cancel-after-apply branch rendered: ' + $o['note']) }
+            # The job kind is recorded from the product's own line, not assumed: with
+            # a non-empty timeline this is a Regenerate, and the row says so.
+            [void](Assert ($o['kind'] -eq 'Regenerate' -or $kind -eq 'Regenerate') ('the cancelled job kind is recorded (' + $o['kind'] + '/' + $kind + ') and is a Regenerate, because the timeline is not empty'))
             if ($t -eq 'Cancelled') {
                 $cancelled = $true
-                [void](Assert $true 'a genuine Cancelled terminal state was observed')
+                [void](Assert $true 'a genuine Cancelled terminal state was observed (jobs.rs maps a job_cancelled error onto JobState::Cancelled)')
                 [void](Assert ((Get-Rev) -eq $revPre) 'cancellation leaves the revision unchanged')
                 $stA = File-State $projectJson
                 [void](Assert ($stA.sha256 -eq $stPre.sha256 -and $stA.mtime -eq $stPre.mtime) 'cancellation leaves the project file byte-identical')
                 [void](Assert ((Temp-Siblings $projectJson) -eq 0) 'a cancelled job leaves no temp file behind')
-                if (-not (Goto-Studio)) { Fail 'Studio unreachable after the cancellation' }
+                if (-not (Settle-On-Studio 'g8-cancelled')) { Fail 'Studio unreachable after the cancellation' }
                 [void](Assert ((Clip-Fingerprint) -eq $fpPre) 'cancellation leaves the timeline unchanged')
+                [void](Acknowledge-Result)
             } elseif ($t -eq 'Done') {
-                Say ('  attempt ' + $attemptNo + ' settled Done: the cancel arrived after the commit, and a terminal state cannot be overwritten with Cancelled')
-                if (-not (Goto-Studio)) { Fail 'Studio unreachable after a race-lost cancel' }
+                Say ('  attempt ' + $attemptNo + ' settled Done: the cancel arrived after the commit, and a terminal state cannot be overwritten with Cancelled (jobs.rs update refuses it)')
+                if (-not (Settle-On-Studio ('g8-race-' + $attemptNo))) { Fail 'Studio unreachable after a race-lost cancel' }
+                [void](Acknowledge-Result)
             } elseif ($t -eq 'app_exited') {
                 Fatal 'the application exited during the cancellation row'
             } else {
@@ -2493,7 +3148,7 @@ function Main-Flow {
         $script:obs['g8_apply_after_cancel_observed'] = [bool]$raceSeen
         $script:obs['g8_attempts'] = $attemptNo
         End-Group
-        Skipped 'g8-cancel-regenerate' 'the Regenerate variant reuses the cached reports of an already analyzed project, so its cancel window is milliseconds and unreproducible; the shared publish_applied rule is proven once on the cold One Tap generation above and is not claimed twice'
+        Skipped 'g8-cancel-onetap' 'the One Tap variant needs an empty timeline plus cold media in the same session, which means a second disposable project with its own imports; this run keeps one project, so only the Regenerate cancel is executed. The terminal-ownership rule it would test is shared (jobs.rs update refuses to overwrite a terminal state) and is proven on the Regenerate cancel above, not claimed twice.'
     }
 
     Skipped 'g6-s-pinned-tail' 'PinnedTail has no user path: pinModel refuses a range past the timeline end and a whole-clip pin always anchors the clip it touches, so the tail can never be capped by a pin starting beyond the frozen prefix. Planner coverage: crates/aero-planner/tests/regeneration.rs a_pin_in_the_empty_tail_caps_the_timeline_with_an_exact_shortfall.'
@@ -2555,18 +3210,38 @@ try {
         if ($null -ne $c) { $script:obs['app_exit_code_final'] = $c }
         try { $script:obs['app_alive_seconds_final'] = [int](((Get-Date) - $script:appLaunchTime).TotalSeconds) } catch {}
     }
-    # Only processes carrying this run's exact port marker are ever stopped;
-    # the digit boundary keeps port 936 from claiming 9361's webview.
-    $left = @(Get-CimInstance Win32_Process -Filter "Name='aerodirector.exe' OR Name='msedgewebview2.exe'" |
-        Where-Object { $_.CommandLine -match ('remote-debugging-port=' + $CdpPort + '(?!\d)') })
+    # Leftover sweep, scoped twice over: this run must have launched the app, and a
+    # candidate must carry this run's exact port marker AND belong to the tree this
+    # run started (re-scanned now, because WebView2 children spawn after launch).
+    # A port match alone is not ownership - Test-PortFree exists precisely because
+    # another worker may hold the port, and stopping its webview would destroy the
+    # evidence of the very run that made this one abort.
+    $left = @()
+    $portHits = 0
+    if ($script:appProc) {
+        Register-OwnedTree
+        $cand = @(Get-CimInstance Win32_Process -Filter "Name='aerodirector.exe' OR Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -match ('remote-debugging-port=' + $CdpPort + '(?!\d)') })
+        $portHits = $cand.Count
+        $left = Select-Own-Cleanup $cand $script:ownedPids ([int]$script:appProc.Id)
+        foreach ($c in $cand) {
+            if (-not (@($left).ProcessId -contains [int]$c.ProcessId)) { Say ("  leaving foreign proc " + $c.ProcessId + " on port " + $CdpPort + " alone (not in this run's tree)") }
+        }
+    } else {
+        Say '  this run launched no app, so no process sweep is performed'
+    }
     foreach ($l in $left) {
-        Say ("stopping owned leftover proc " + $l.ProcessId + ' (' + $l.Name + ')')
+        Say ("stopping own leftover proc " + $l.ProcessId + ' (' + $l.Name + ')')
         Stop-Process -Id $l.ProcessId -Force -ErrorAction SilentlyContinue
     }
-    $script:obs['owned_leftovers_after_cleanup'] = $left.Count
+    $script:obs['port_matches_seen'] = $portHits
+    $script:obs['owned_leftovers_stopped'] = $left.Count
     if ($CleanRunDir) {
         if (Test-Path -LiteralPath $runProject) { Remove-Item -LiteralPath $runProject -Recurse -Force -ErrorAction SilentlyContinue }
         Say 'cleaned the run project directory (logs and summaries kept)'
+    }
+    if ($script:ws -and $script:ws.State -eq [System.Net.WebSockets.WebSocketState]::Open) {
+        try { [void](Disarm-Result-Capture) } catch { }
     }
     if ($script:appQueryHandle -ne [IntPtr]::Zero) { [void][Ad.Win]::CloseHandle($script:appQueryHandle) }
 }
