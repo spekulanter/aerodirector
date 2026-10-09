@@ -9,6 +9,7 @@ import { nativeApi } from '../api/native';
 import type { OneTapStyle } from '../bindings';
 import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, REGENERATE_EXPLAINER, submitBlockReason } from './oneTapModel';
 import { describeRegeneration } from './regenModel';
+import { isStale, oneTapSessionTransition, type SessionState } from './oneTapSession';
 import { selectGenerationJob } from '../project/jobSession';
 
 interface OneTapProps {
@@ -25,7 +26,6 @@ export function OneTap({ setScreen }: OneTapProps) {
 
   const [cancelling, setCancelling] = useState(false);
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
-  const [staleNote, setStaleNote] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Only a job provably owned by the current project session is ever shown or
@@ -45,18 +45,21 @@ export function OneTap({ setScreen }: OneTapProps) {
   if (jobId !== null && (disposition === 'running' || disposition === 'pending')) watched.current = jobId;
 
   // The displayed job disappearing while in flight means the project session
-  // ended (close, switch, direct unsaved A -> unsaved B).
-  // Session switches reset stale tracking: the new session's jobs are unrelated
-  // to any job that was running in the previous session.
-  const lastRunning = useRef(false);
-  useEffect(() => {
-    lastRunning.current = false;
-    setStaleNote(false);
-  }, [sessionId]);
-  useEffect(() => {
-    if (disposition === null && lastRunning.current) setStaleNote(true);
-    lastRunning.current = disposition === 'running';
-  }, [disposition]);
+  // ended (close, direct unsaved A -> unsaved B). Session switches reset stale
+  // tracking inside oneTapSessionTransition: the new session's jobs are
+  // unrelated to a job that was running in the previous one. The transition is
+  // idempotent for unchanged inputs, so the render-time update settles.
+  const [session, setSession] = useState<SessionState>({ currentSessionId: sessionId, priorRunning: false, staleNote: false });
+  const nextSession = oneTapSessionTransition(session, { sessionId, disposition });
+  if (
+    nextSession.currentSessionId !== session.currentSessionId ||
+    nextSession.priorRunning !== session.priorRunning ||
+    nextSession.staleNote !== session.staleNote
+  ) {
+    setSession(nextSession);
+  }
+  const staleNote = isStale(nextSession);
+  const clearStaleNote = () => setSession((s) => ({ ...s, staleNote: false }));
 
   const eligibility = eligibilityMessage({
     mode,
@@ -86,7 +89,7 @@ export function OneTap({ setScreen }: OneTapProps) {
       return;
     }
     setErrorMsg(null);
-    setStaleNote(false);
+    clearStaleNote();
     // The job store captures the session before awaiting, deduplicates, and
     // keeps ownership correct even if this screen unmounts meanwhile.
     const error = await submitGeneration(formKind, state.revision.revision, style, parsed.seconds);
@@ -109,7 +112,7 @@ export function OneTap({ setScreen }: OneTapProps) {
 
   const reset = () => {
     if (jobId !== null) acknowledgeJob(jobId);
-    setStaleNote(false);
+    clearStaleNote();
     setErrorMsg(null);
   };
 
