@@ -137,14 +137,14 @@ function VerifyForeground($hwnd){
 # ============================================================
 function ReadSourceMonitorInOut($dumpPath){
   if(-not (Test-Path $dumpPath)){ return @{inMark=$null; outMark=$null; frame=$null; totalFrames=$null} }
-  $lines = Get-Content $dumpPath
+  $lines = Get-Content $dumpPath | ForEach-Object { $_.Trim() }
   $inMark=$null; $outMark=$null; $frame=$null; $totalFrames=$null
   for($i=0; $i -lt ($lines.Count - 1); $i++){
-    $line = $lines[$i]; $next = $lines[$i+1]
-    if($line -match "name='frame '" -and $next -match "name='(\d+)'"){ $frame=[int]$Matches[1] }
-    if($line -match "name=' · in '" -and $next -match "name='(\d+)'"){ $inMark=[int]$Matches[1] }
-    if($line -match "name=' · out '" -and $next -match "name='(\d+)'"){ $outMark=[int]$Matches[1] }
-    if($line -match "name=' / '" -and $next -match "name='(\d+)'"){ $totalFrames=[int]$Matches[1] }
+    $cur = $lines[$i]; $nxt = $lines[$i+1]
+    if($cur -like "*name='frame '*" -and $nxt -match "name='(\d+)'"){ $frame=[int]$Matches[1] }
+    if($cur -like "*in '*" -and $cur -notlike "*step frame*" -and $nxt -match "name='(\d+)'"){ $inMark=[int]$Matches[1] }
+    if($cur -like "*out '*" -and $cur -notlike "*step frame*" -and $nxt -match "name='(\d+)'"){ $outMark=[int]$Matches[1] }
+    if($cur -like "*name=' / '*" -and $nxt -match "name='(\d+)'"){ $totalFrames=[int]$Matches[1] }
   }
   return @{inMark=$inMark; outMark=$outMark; frame=$frame; totalFrames=$totalFrames}
 }
@@ -288,6 +288,13 @@ try {
   Say "SourceMonitor marks: in=$($marks.inMark) out=$($marks.outMark) frame=$($marks.frame) total=$($marks.totalFrames)"
   $marksValid = $marks.inMark -ne $null -and $marks.outMark -ne $null -and $marks.outMark -gt $marks.inMark
   Say "marks valid: $marksValid (in=$($marks.inMark) out=$($marks.outMark))"
+  if(-not $marksValid){
+    Say "MARK EXTRACTION FAILED - expected in=0 out=29 but got in=$($marks.inMark) out=$($marks.outMark)"
+    Say "Check UIA dump: $Root\uia-10a-marks-set.txt"
+    Stage 'marks' 'FAIL' "in=$($marks.inMark) out=$($marks.outMark) frame=$($marks.frame) total=$($marks.totalFrames)"
+    throw 'stop'
+  }
+  Stage 'marks' 'PASS' "in=$($marks.inMark) out=$($marks.outMark) frame=$($marks.frame) total=$($marks.totalFrames)"
 
   # BLOCKER 3: Re-confirm foreground before E
   [void][Ad.W]::SetForegroundWindow($hwnd); Start-Sleep -Milliseconds 300
@@ -337,6 +344,19 @@ try {
   # BLOCKER 1: Validate saved file clip records
   $savedClips=ValidateProjectJsonClips $projPath
   Say "saved file validation: valid=$($savedClips.valid) count=$($savedClips.clipCount)"
+  if($savedClips.clips){
+    foreach($c in $savedClips.clips){
+      Say "  clip id=$($c.id) seq.start=$($c.start) seq.end=$($c.end) idValid=$($c.idValid) seqValid=$($c.seqValid)"
+    }
+  }
+  # Cross-check: clip seq.start should match in mark
+  if($savedClips.valid -and $marksValid -and $savedClips.clips.Count -gt 0){
+    $firstClip = $savedClips.clips[0]
+    $expectedStart = $marks.inMark
+    $startMatch = ($firstClip.start -eq $expectedStart)
+    Say "clip cross-check: start=$($firstClip.start) expected=$expectedStart match=$startMatch"
+    if(-not $startMatch){ Say "WARNING: clip seq.start does not match in mark" }
+  }
   Stage 'save-as' $(if($projExists -and $savedClips.valid){'PASS'}else{'FAIL'}) "exists=$projExists valid=$($savedClips.valid) clips=$($savedClips.clipCount)"
 
   # ============================================================
