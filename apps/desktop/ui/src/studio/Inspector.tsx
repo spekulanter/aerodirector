@@ -16,31 +16,40 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
   const revision = state?.revision.revision ?? '0';
   const inFlight = useRef(false);
   const queue = useRef<EditRequest[]>([]);
+  const [queueError, setQueueError] = useState<string | null>(null);
 
-  const applyAudioEdit = useCallback(async (request: EditRequest) => {
-    // Always enqueue first, then drain. This ensures the initial edit and any
-    // queued edits follow the same FIFO path.
-    queue.current.push(request);
+  const drainQueue = useCallback(async () => {
     if (inFlight.current) return;
     inFlight.current = true;
     try {
       while (queue.current.length > 0) {
-        const next = queue.current.shift()!;
-        // Each edit() call captures the current revision via expectedRevision().
-        // On success, state is refreshed so the next edit gets a fresh revision.
-        // On failure, state is NOT refreshed, so we stop draining to avoid
-        // silently discarding remaining edits with stale revisions. They stay
-        // in the queue and will be retried on the next user interaction.
-        await edit(next);
+        // Peek at the head; only remove after successful edit.
+        const next = queue.current[0];
+        const ok = await edit(next);
+        if (!ok) {
+          // edit() returned false — error already surfaced via store failure state.
+          // Retain the failed request at the head plus all successors for retry.
+          setQueueError('Audio edit failed. Retry to try again.');
+          return;
+        }
+        // Success: remove the head and clear any previous error.
+        queue.current.shift();
+        setQueueError(null);
       }
-    } catch {
-      // Stop draining on first failure. Remaining edits stay in the queue.
-      // The backend's revision check ensures we don't apply stale edits.
-      // The next user interaction will retry the queue with a fresh revision.
     } finally {
       inFlight.current = false;
     }
   }, [edit]);
+
+  const applyAudioEdit = useCallback(async (request: EditRequest) => {
+    queue.current.push(request);
+    await drainQueue();
+  }, [drainQueue]);
+
+  const retryQueue = useCallback(async () => {
+    setQueueError(null);
+    await drainQueue();
+  }, [drainQueue]);
 
   if (!clip) {
     return (
@@ -66,6 +75,8 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
         clip={clip}
         revision={revision}
         onApply={applyAudioEdit}
+        queueError={queueError}
+        onRetry={retryQueue}
       />
 
       <div style={{ flex: 1 }} />
@@ -80,9 +91,11 @@ interface AudioSectionProps {
   clip: TimelineClip;
   revision: string;
   onApply: (request: EditRequest) => Promise<void>;
+  queueError: string | null;
+  onRetry: () => Promise<void>;
 }
 
-function AudioSection({ clip, onApply }: AudioSectionProps) {
+function AudioSection({ clip, onApply, queueError, onRetry }: AudioSectionProps) {
   const [gainValue, setGainValue] = useState(clip.audio_gain_db);
   const [fadeInValue, setFadeInValue] = useState(clip.audio_fade_in / 705_600_000);
   const [fadeOutValue, setFadeOutValue] = useState(clip.audio_fade_out / 705_600_000);
@@ -149,6 +162,26 @@ function AudioSection({ clip, onApply }: AudioSectionProps) {
   return (
     <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 'var(--space-2)' }}>
       <h4 style={{ fontSize: '13px', marginBottom: 'var(--space-2)' }}>Audio</h4>
+
+      {queueError && (
+        <div style={{
+          marginBottom: 'var(--space-2)',
+          padding: '6px 8px',
+          backgroundColor: 'var(--color-danger-bg, #fef2f2)',
+          border: '1px solid var(--color-danger, #dc2626)',
+          borderRadius: '4px',
+          fontSize: '11px',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '8px',
+        }}>
+          <span style={{ color: 'var(--color-danger, #dc2626)' }}>{queueError}</span>
+          <Button onClick={() => void onRetry()} style={{ fontSize: '11px', padding: '2px 8px' }}>
+            Retry
+          </Button>
+        </div>
+      )}
 
       <div style={{ marginBottom: 'var(--space-2)' }}>
         <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: '2px' }}>
