@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { useProject } from '../project/store';
 import type { TimelineClip } from '../bindings';
@@ -46,6 +46,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
       </div>
 
       <AudioSection
+        key={clip.clip_id}
         clip={clip}
         revision={revision}
         onApply={applyAudioEdit}
@@ -67,14 +68,25 @@ interface AudioSectionProps {
 
 function AudioSection({ clip, onApply }: AudioSectionProps) {
   const [gainValue, setGainValue] = useState(clip.audio_gain_db);
-  const [fadeInValue, setFadeInValue] = useState(clip.audio_fade_in);
-  const [fadeOutValue, setFadeOutValue] = useState(clip.audio_fade_out);
+  const [fadeInValue, setFadeInValue] = useState(clip.audio_fade_in / 705_600_000);
+  const [fadeOutValue, setFadeOutValue] = useState(clip.audio_fade_out / 705_600_000);
+  const editing = useRef(false);
+
+  // Sync local state when the clip's authoritative values change externally
+  // (undo/redo, batch edit) and the user is not actively editing.
+  useEffect(() => {
+    if (editing.current) return;
+    setGainValue(clip.audio_gain_db);
+    setFadeInValue(clip.audio_fade_in / 705_600_000);
+    setFadeOutValue(clip.audio_fade_out / 705_600_000);
+  }, [clip.audio_gain_db, clip.audio_fade_in, clip.audio_fade_out]);
 
   const gainDb = clip.audio_gain_db;
   const fadeInSec = clip.audio_fade_in / 705_600_000;
   const fadeOutSec = clip.audio_fade_out / 705_600_000;
 
   const handleGainChange = (newGain: number) => {
+    editing.current = true;
     setGainValue(newGain);
   };
 
@@ -82,12 +94,14 @@ function AudioSection({ clip, onApply }: AudioSectionProps) {
     const clamped = Math.max(-60, Math.min(12, gainValue));
     const rounded = Math.round(clamped * 10) / 10;
     setGainValue(rounded);
+    editing.current = false;
     if (rounded !== clip.audio_gain_db) {
       void onApply({ type: 'set_audio_gain', clip_id: clip.clip_id, gain_db: rounded });
     }
   };
 
   const handleFadeInChange = (newFadeIn: number) => {
+    editing.current = true;
     setFadeInValue(newFadeIn);
   };
 
@@ -95,12 +109,14 @@ function AudioSection({ clip, onApply }: AudioSectionProps) {
     const flicks = Math.round(fadeInValue * 705_600_000);
     const aligned = Math.round(flicks / 14700) * 14700;
     setFadeInValue(aligned / 705_600_000);
+    editing.current = false;
     if (aligned !== clip.audio_fade_in) {
       void onApply({ type: 'set_audio_fade_in', clip_id: clip.clip_id, duration: aligned });
     }
   };
 
   const handleFadeOutChange = (newFadeOut: number) => {
+    editing.current = true;
     setFadeOutValue(newFadeOut);
   };
 
@@ -108,6 +124,7 @@ function AudioSection({ clip, onApply }: AudioSectionProps) {
     const flicks = Math.round(fadeOutValue * 705_600_000);
     const aligned = Math.round(flicks / 14700) * 14700;
     setFadeOutValue(aligned / 705_600_000);
+    editing.current = false;
     if (aligned !== clip.audio_fade_out) {
       void onApply({ type: 'set_audio_fade_out', clip_id: clip.clip_id, duration: aligned });
     }
