@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { useProject } from '../project/store';
-import type { TimelineClip } from '../bindings';
+import type { EditRequest, TimelineClip } from '../bindings';
 
 interface InspectorProps {
   clip: TimelineClip | null;
@@ -16,7 +16,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
   const revision = state?.revision.revision ?? '0';
   const inFlight = useRef(false);
 
-  const applyAudioEdit = useCallback(async (request: Parameters<typeof edit>[0]) => {
+  const applyAudioEdit = useCallback(async (request: EditRequest) => {
     if (inFlight.current) return;
     inFlight.current = true;
     try {
@@ -63,7 +63,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
 interface AudioSectionProps {
   clip: TimelineClip;
   revision: string;
-  onApply: (request: Parameters<typeof useProject>()[0]['edit']) => Promise<void>;
+  onApply: (request: EditRequest) => Promise<void>;
 }
 
 function AudioSection({ clip, onApply }: AudioSectionProps) {
@@ -147,6 +147,7 @@ function AudioSection({ clip, onApply }: AudioSectionProps) {
             value={gainValue}
             onChange={(e) => handleGainChange(parseFloat(e.target.value))}
             onMouseUp={handleGainCommit}
+            onKeyUp={handleGainCommit}
             style={{ flex: 1 }}
           />
           <input
