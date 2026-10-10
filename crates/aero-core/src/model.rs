@@ -570,7 +570,8 @@ fn validate_clip(
 
     if has_audio {
         if clip.audio_gain_db.is_nan()
-            || (clip.audio_gain_db.abs() > f64::EPSILON && !(-60.0..=12.0).contains(&clip.audio_gain_db))
+            || (clip.audio_gain_db.abs() > f64::EPSILON
+                && !(-60.0..=12.0).contains(&clip.audio_gain_db))
         {
             return Err(ValidationError::GainOutOfRange {
                 clip: id,
