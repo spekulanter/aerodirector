@@ -151,7 +151,7 @@ try {
   # ============================================================
   Say "=== TIMELINE CLIP STAGE ==="
   # Find MediaItem by name 's.mp4' — must CLICK it (not just focus) to select
-  $mi=$script:win.FindFirst($TS::Descendants,(New-Object System.Windows.Automation.AndCondition((Cond $A::NameProperty 's.mp4'),(Cond $A::ControlTypeProperty ([System.Windows.Automation.ControlType]::Text]))))
+  $mi=$script:win.FindFirst($TS::Descendants,(New-Object System.Windows.Automation.AndCondition((Cond $A::NameProperty 's.mp4'),(Cond $A::ControlTypeProperty ([System.Windows.Automation.ControlType]::Text)))))
   if(-not $mi){ $mi=$script:win.FindFirst($TS::Descendants,(Cond $A::NameProperty 's.mp4')) }
   if($mi){ Say "MediaItem found: $($mi.Current.Name) rect=$($mi.Current.BoundingRectangle)"
     # Click center of the MediaItem element to trigger onPick
@@ -296,7 +296,7 @@ try {
   # ============================================================
   Say "=== FINAL SUMMARY ==="
   foreach($k in $stages.Keys){ Say "  $k = $($stages[$k])" }
-
+}
 catch { Say "STOP: $_" }
 finally {
   Shot '99-final'
