@@ -293,8 +293,8 @@ try {
   Shot '10a-marks-set'; Dump '10a-marks-set'
   $marks = ReadSourceMonitorInOut "$Root\uia-10a-marks-set.txt"
   Say "SourceMonitor marks: in=$($marks.inMark) out=$($marks.outMark) frame=$($marks.frame) total=$($marks.totalFrames)"
-  $marksValid = $marks.inMark -ne $null -and $marks.outMark -ne $null -and $marks.outMark -gt $marks.inMark
-  Say "marks valid: $marksValid (in=$($marks.inMark) out=$($marks.outMark))"
+  $marksValid = $marks.inMark -ne $null -and $marks.outMark -ne $null -and $marks.inMark -eq 0 -and $marks.outMark -eq 29
+  Say "marks valid: $marksValid (in=$($marks.inMark) out=$($marks.outMark) expected in=0 out=29)"
   if(-not $marksValid){
     Say "MARK EXTRACTION FAILED - expected in=0 out=29 but got in=$($marks.inMark) out=$($marks.outMark)"
     Say "Check UIA dump: $Root\uia-10a-marks-set.txt"
@@ -356,43 +356,96 @@ try {
       Say "  clip id=$($c.id) seq=[$($c.seqStart),$($c.seqEnd)] srcAnchor=$($c.srcAnchorTicks) tb=$($c.srcTbNum)/$($c.srcTbDen) offset=$($c.srcOffsetNum)/$($c.srcOffsetDen)"
     }
   }
-  # Cross-check: both seq endpoints and source anchor against marks
+  # Cross-check: both seq endpoints and source bounds against marks
+  # All comparisons use proper unit conversions — no trivially-equal zeros.
   $crossCheckOk = $true
-  if($savedClips.valid -and $marksValid -and $savedClips.clips.Count -gt 0){
+  # Constants for 29.97fps project rate (30000/1001)
+  $FLICKS_PER_SECOND = 705600000
+  $seqRateNum = 30000; $seqRateDen = 1001
+  $frameFlicks = [long]($FLICKS_PER_SECOND * $seqRateDen / $seqRateNum)  # 23543520
+
+  if(-not $savedClips.valid -or $savedClips.clipCount -eq 0){
+    Say "FAIL: no valid clips to cross-check (valid=$($savedClips.valid) count=$($savedClips.clipCount) error=$($savedClips.error))"
+    $crossCheckOk = $false
+  }
+  if(-not $marksValid){
+    Say "FAIL: marks not valid, cannot cross-check"
+    $crossCheckOk = $false
+  }
+  if($crossCheckOk){
     $fc = $savedClips.clips[0]
-    # 1. seq.start must equal inMark (in sequence flicks — inMark is frame 0 = 0 flicks)
-    if($fc.seqStart -ne $marks.inMark){
-      Say "FAIL: clip seq.start=$($fc.seqStart) != inMark=$($marks.inMark)"
+
+    # --- SEQUENCE ENDPOINTS (units: flicks = 1/705600000 s) ---
+    # seq.start must equal inMark * frameFlicks (frames -> flicks at project rate)
+    $expectedSeqStart = [long]$marks.inMark * $frameFlicks
+    if($fc.seqStart -ne $expectedSeqStart){
+      Say "FAIL: seq.start=$($fc.seqStart) fl != inMark*$frameFlicks = $expectedSeqStart fl (inMark=$($marks.inMark) frames)"
       $crossCheckOk = $false
+    } else {
+      Say "OK: seq.start=$($fc.seqStart) fl == inMark($($marks.inMark))*frameFlicks($frameFlicks) = $expectedSeqStart"
     }
-    # 2. seq.end must equal (outMark+1) frames at project rate (29.97fps = 30000/1001)
-    #    frame_flicks = 705600000 * 1001 / 30000 = 23543520
-    $frameFlicks = 23543520
-    $expectedSeqEnd = ($marks.outMark + 1) * $frameFlicks
+
+    # seq.end must equal (outMark+1) * frameFlicks
+    $expectedSeqEnd = [long]($marks.outMark + 1) * $frameFlicks
     if($fc.seqEnd -ne $expectedSeqEnd){
-      Say "FAIL: clip seq.end=$($fc.seqEnd) != expected=$expectedSeqEnd (outMark+1=$($marks.outMark+1) * frameFlicks=$frameFlicks)"
+      Say "FAIL: seq.end=$($fc.seqEnd) fl != (outMark+1)*frameFlicks = $expectedSeqEnd fl (outMark=$($marks.outMark) frames)"
       $crossCheckOk = $false
+    } else {
+      Say "OK: seq.end=$($fc.seqEnd) fl == (outMark+1)($($marks.outMark+1))*frameFlicks($frameFlicks) = $expectedSeqEnd"
     }
-    # 3. Grid alignment: seq.end must be multiple of frameFlicks
+
+    # Grid alignment: seq.end must be exact multiple of frameFlicks
     $gridQuotient = [math]::Floor($fc.seqEnd / $frameFlicks)
     $gridRemainder = $fc.seqEnd - ($gridQuotient * $frameFlicks)
     if($gridRemainder -ne 0){
-      Say "FAIL: clip seq.end=$($fc.seqEnd) not on frame grid (remainder=$gridRemainder frameFlicks=$frameFlicks)"
+      Say "FAIL: seq.end=$($fc.seqEnd) not on frame grid (remainder=$gridRemainder frameFlicks=$frameFlicks)"
       $crossCheckOk = $false
+    } else {
+      Say "OK: seq.end on frame grid ($gridQuotient frames * $frameFlicks fl/frame)"
     }
-    # 4. Source anchor ticks must equal inMark in source time base
-    #    At 1/30000 time base, inMark=0 → anchor ticks=0
+
+    # --- SOURCE BOUNDS (units: source time_base ticks) ---
+    # Source time base: 1/30000 s per tick. Fixture rate: 30000/1001 fps.
+    # Source ticks per frame = (1/tbNum * tbDen) / fps = tbDen / (fpsNum/fpsDen) = tbDen * fpsDen / (fpsNum * tbNum)
+    # For tb=1/30000, fps=30000/1001: ticksPerFrame = 30000 * 1001 / (30000 * 1) = 1001
+    $srcTbNum = [long]$fc.srcTbNum; $srcTbDen = [long]$fc.srcTbDen
+    $srcFpsNum = $seqRateNum; $srcFpsDen = $seqRateDen  # source rate matches fixture rate
+    $srcTicksPerFrame = [long]($srcTbDen * $srcFpsDen / ($srcFpsNum * $srcTbNum))
+    Say "source ticks/frame = $srcTbDen * $srcFpsDen / ($srcFpsNum * $srcTbNum) = $srcTicksPerFrame"
+
+    # Source anchor ticks must equal inMark * srcTicksPerFrame
     $srcAnchor = [long]$fc.srcAnchorTicks
-    if($srcAnchor -ne $marks.inMark){
-      Say "FAIL: source anchor ticks=$srcAnchor != inMark=$($marks.inMark)"
+    $expectedSrcAnchor = [long]$marks.inMark * $srcTicksPerFrame
+    if($srcAnchor -ne $expectedSrcAnchor){
+      Say "FAIL: source anchor=$srcAnchor ticks != inMark*$srcTicksPerFrame = $expectedSrcAnchor ticks (inMark=$($marks.inMark) frames)"
       $crossCheckOk = $false
+    } else {
+      Say "OK: source anchor=$srcAnchor ticks == inMark($($marks.inMark))*ticksPerFrame($srcTicksPerFrame) = $expectedSrcAnchor"
     }
-    # 5. Source time base must match fixture rate (1/30000 for 30000/1001 source)
-    if($fc.srcTbDen -ne 30000 -or $fc.srcTbNum -ne 1){
-      Say "FAIL: source time_base=$($fc.srcTbNum)/$($fc.srcTbDen) expected 1/30000"
+
+    # Source time base must be 1/30000
+    if($srcTbDen -ne 30000 -or $srcTbNum -ne 1){
+      Say "FAIL: source time_base=$srcTbNum/$srcTbDen expected 1/30000"
       $crossCheckOk = $false
+    } else {
+      Say "OK: source time_base=$srcTbNum/$srcTbDen"
     }
-    Say "clip cross-check: seq.start=$($fc.seqStart)==$($marks.inMark) seq.end=$($fc.seqEnd)==$expectedSeqEnd grid=$gridRemainder srcAnchor=$srcAnchor tb=$($fc.srcTbNum)/$($fc.srcTbDen) ok=$crossCheckOk"
+
+    # Source offset must be 0/1 (no offset)
+    $srcOffNum = $fc.srcOffsetNum; $srcOffDen = $fc.srcOffsetDen
+    if($srcOffNum -ne '0' -and $srcOffNum -ne 0){
+      Say "FAIL: source offset=$srcOffNum/$srcOffDen expected 0/1"
+      $crossCheckOk = $false
+    } else {
+      Say "OK: source offset=$srcOffNum/$srcOffDen"
+    }
+
+    # Source range duration: seq duration in flicks -> source ticks
+    # seqDurationFlicks = seq.end - seq.start; sourceDurationTicks = seqDurationFlicks * srcFpsNum * srcTbNum / (FLICKS_PER_SECOND * srcFpsDen * srcTbDen)
+    # Simplified for same-rate: sourceTicks = (seq.end - seq.start) / frameFlicks * srcTicksPerFrame
+    $seqDurFlicks = $fc.seqEnd - $fc.seqStart
+    $expectedSrcDurTicks = [long]($seqDurFlicks / $frameFlicks) * $srcTicksPerFrame
+    Say "source range duration: seqDur=$seqDurFlicks fl = $($seqDurFlicks / $frameFlicks) frames = $expectedSrcDurTicks source ticks"
   }
   if(-not $crossCheckOk){
     Stage 'save-as' 'FAIL' "clip cross-check failed - see above"
