@@ -15,6 +15,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
   const { edit, state } = useProject();
   const revision = state?.revision.revision ?? '0';
   const inFlight = useRef(false);
+  const blocked = useRef(false);
   const queue = useRef<EditRequest[]>([]);
   const [queueError, setQueueError] = useState<string | null>(null);
 
@@ -25,10 +26,17 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
       while (queue.current.length > 0) {
         // Peek at the head; only remove after successful edit.
         const next = queue.current[0];
-        const ok = await edit(next);
+        let ok = false;
+        try {
+          ok = await edit(next);
+        } catch {
+          // edit() rejected its Promise — treat same as returning false.
+          ok = false;
+        }
         if (!ok) {
-          // edit() returned false — error already surfaced via store failure state.
-          // Retain the failed request at the head plus all successors for retry.
+          // Retain the failed request at the head plus all successors.
+          // Enter blocked state: new arrivals will append but not drain.
+          blocked.current = true;
           setQueueError('Audio edit failed. Retry to try again.');
           return;
         }
@@ -43,10 +51,15 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
 
   const applyAudioEdit = useCallback(async (request: EditRequest) => {
     queue.current.push(request);
-    await drainQueue();
+    // Only drain if not blocked. Blocked queue waits for explicit Retry.
+    if (!blocked.current) {
+      await drainQueue();
+    }
   }, [drainQueue]);
 
   const retryQueue = useCallback(async () => {
+    // Clear blocked state and resume FIFO drain from the retained head.
+    blocked.current = false;
     setQueueError(null);
     await drainQueue();
   }, [drainQueue]);
