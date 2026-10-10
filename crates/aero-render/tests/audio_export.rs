@@ -507,9 +507,9 @@ fn default_export_is_silent() {
         source_end_frame: 30,
         sequence_first_frame: 0,
         frame_count: 30,
-                audio_gain_db: 0.0,
-                audio_fade_in: SeqTime::ZERO,
-                audio_fade_out: SeqTime::ZERO,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
     };
 
     let graph = RenderGraph {
@@ -604,9 +604,9 @@ fn source_audio_export_includes_audio_stream() {
         source_end_frame: 30,
         sequence_first_frame: 0,
         frame_count: 30,
-                audio_gain_db: 0.0,
-                audio_fade_in: SeqTime::ZERO,
-                audio_fade_out: SeqTime::ZERO,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
     };
 
     let graph = RenderGraph {
@@ -725,9 +725,9 @@ fn mixed_audio_timeline_synthesizes_silence() {
         source_end_frame: 30,
         sequence_first_frame: 0,
         frame_count: 30,
-                audio_gain_db: 0.0,
-                audio_fade_in: SeqTime::ZERO,
-                audio_fade_out: SeqTime::ZERO,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
     };
 
     let segment2 = RenderSegment {
@@ -740,9 +740,9 @@ fn mixed_audio_timeline_synthesizes_silence() {
         source_end_frame: 30,
         sequence_first_frame: 30,
         frame_count: 30,
-                audio_gain_db: 0.0,
-                audio_fade_in: SeqTime::ZERO,
-                audio_fade_out: SeqTime::ZERO,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
     };
 
     let graph = RenderGraph {
@@ -955,9 +955,9 @@ fn audio_trim_matches_video_trim() {
         source_end_frame: 60,
         sequence_first_frame: 0,
         frame_count: 30,
-                audio_gain_db: 0.0,
-                audio_fade_in: SeqTime::ZERO,
-                audio_fade_out: SeqTime::ZERO,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
     };
 
     let graph = RenderGraph {
@@ -1073,9 +1073,9 @@ fn audio_trim_with_offset_over_one_second() {
         source_end_frame: 90,
         sequence_first_frame: 0,
         frame_count: 30,
-                audio_gain_db: 0.0,
-                audio_fade_in: SeqTime::ZERO,
-                audio_fade_out: SeqTime::ZERO,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
     };
 
     let graph = RenderGraph {

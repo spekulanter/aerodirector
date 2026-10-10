@@ -376,32 +376,40 @@ fn filter_script_for_decode(
                 let start_frac = start_ms % 1000;
                 let end_secs = end_ms / 1000;
                 let end_frac = end_ms % 1000;
-                
+
                 // Build audio filter chain: atrim + asetpts + optional gain/fades
                 let mut audio_filters = format!(
                     "atrim=start={}.{:03}:end={}.{:03},asetpts=PTS-STARTPTS",
                     start_secs, start_frac, end_secs, end_frac
                 );
-                
+
                 // Apply gain if non-zero
                 if s.audio_gain_db.abs() > f64::EPSILON {
                     audio_filters.push_str(&format!(",volume={:.1}dB", s.audio_gain_db));
                 }
-                
+
                 // Apply fade-in if non-zero
                 if s.audio_fade_in.0 > 0 {
+                    #[allow(clippy::float_arithmetic)]
                     let fade_duration_secs = s.audio_fade_in.0 as f64 / 705_600_000.0;
-                    audio_filters.push_str(&format!(",afade=t=in:st=0:d={:.3}", fade_duration_secs));
+                    audio_filters
+                        .push_str(&format!(",afade=t=in:st=0:d={:.3}", fade_duration_secs));
                 }
-                
+
                 // Apply fade-out if non-zero
                 if s.audio_fade_out.0 > 0 {
+                    #[allow(clippy::float_arithmetic)]
                     let clip_duration_secs = (s.duration.0 as f64) / 705_600_000.0;
+                    #[allow(clippy::float_arithmetic)]
                     let fade_duration_secs = s.audio_fade_out.0 as f64 / 705_600_000.0;
+                    #[allow(clippy::float_arithmetic)]
                     let fade_start = clip_duration_secs - fade_duration_secs;
-                    audio_filters.push_str(&format!(",afade=t=out:st={:.3}:d={:.3}", fade_start, fade_duration_secs));
+                    audio_filters.push_str(&format!(
+                        ",afade=t=out:st={:.3}:d={:.3}",
+                        fade_start, fade_duration_secs
+                    ));
                 }
-                
+
                 script.push_str(&format!("[{i}:a:0]{audio_filters}[a{i}];\n"));
                 audio_labels.push(format!("[a{i}]"));
             } else {

@@ -2,8 +2,8 @@
 
 use aero_core::ids::{ClipId, MediaId, ProjectId, TrackId};
 use aero_core::model::{
-    Clip, ClipContent, MediaInfo, MediaRegistry, Project, Track, TrackKind, ValidationError,
-    AUDIO_GRID,
+    AUDIO_GRID, Clip, ClipContent, MediaInfo, MediaRegistry, Project, Track, TrackKind,
+    ValidationError,
 };
 use aero_core::source::SourceMap;
 use aero_core::time::{FrameRate, Rational32, SeqRange, SeqTime, SrcTime};
@@ -61,7 +61,7 @@ fn make_project(clip: Clip) -> Project {
 fn clip_audio_gain_validation_in_range() {
     let (media, media_id) = make_media_with_audio();
     let mut clip = make_clip_with_audio(media_id, 5); // 5 frames = 117,600,000 flicks
-    
+
     // Valid gain values
     clip.audio_gain_db = -60.0;
     let project = make_project(clip.clone());
@@ -70,7 +70,7 @@ fn clip_audio_gain_validation_in_range() {
         eprintln!("Validation error for -60dB: {:?}", e);
     }
     assert!(result.is_ok());
-    
+
     clip.audio_gain_db = 12.0;
     let project = make_project(clip.clone());
     let result = aero_core::model::validate(&project, &media);
@@ -84,13 +84,13 @@ fn clip_audio_gain_validation_in_range() {
 fn clip_audio_gain_validation_out_of_range() {
     let (media, media_id) = make_media_with_audio();
     let mut clip = make_clip_with_audio(media_id, 5); // 5 frames
-    
+
     // Invalid gain values
     clip.audio_gain_db = -61.0;
     let project = make_project(clip.clone());
     let err = aero_core::model::validate(&project, &media).unwrap_err();
     assert!(matches!(err, ValidationError::GainOutOfRange { .. }));
-    
+
     clip.audio_gain_db = 13.0;
     let project = make_project(clip.clone());
     let err = aero_core::model::validate(&project, &media).unwrap_err();
@@ -101,19 +101,22 @@ fn clip_audio_gain_validation_out_of_range() {
 fn clip_audio_fade_validation_exceeds_half_duration() {
     let (media, media_id) = make_media_with_audio();
     let mut clip = make_clip_with_audio(media_id, 10); // 10 frames
-    
+
     // Fade exceeds half duration (5 frames = 117,600,000 flicks)
     clip.audio_fade_in = SeqTime(6 * FrameRate::Fps30.frame_flicks());
     let project = make_project(clip.clone());
     let err = aero_core::model::validate(&project, &media).unwrap_err();
-    assert!(matches!(err, ValidationError::FadeExceedsHalfDuration { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::FadeExceedsHalfDuration { .. }
+    ));
 }
 
 #[test]
 fn clip_audio_fade_validation_grid_alignment() {
     let (media, media_id) = make_media_with_audio();
     let mut clip = make_clip_with_audio(media_id, 10); // 10 frames
-    
+
     // Fade not grid-aligned (100 is not a multiple of 14,700)
     clip.audio_fade_in = SeqTime(100);
     let project = make_project(clip.clone());
@@ -125,7 +128,7 @@ fn clip_audio_fade_validation_grid_alignment() {
 fn clip_audio_fade_validation_valid() {
     let (media, media_id) = make_media_with_audio();
     let mut clip = make_clip_with_audio(media_id, 10); // 10 frames
-    
+
     // Valid fade values (grid-aligned to 14,700, within half duration)
     // 2 * 14,700 = 29,400 flicks = ~1.25 frames at 30fps
     clip.audio_fade_in = SeqTime(2 * AUDIO_GRID.sample_flicks());
