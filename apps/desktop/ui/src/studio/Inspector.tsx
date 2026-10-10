@@ -13,22 +13,27 @@ export function Inspector({ clip, onExport, onQuickAdjust }: InspectorProps) {
   const { edit, state } = useProject();
   const revision = state?.revision.revision ?? '0';
   const inFlight = useRef(false);
-  const pending = useRef<EditRequest | null>(null);
+  const queue = useRef<EditRequest[]>([]);
 
   const applyAudioEdit = useCallback(async (request: EditRequest) => {
     if (inFlight.current) {
-      // Queue the latest edit; it will be applied after the current one finishes.
-      pending.current = request;
+      // Queue this edit; it will be applied after the current one finishes.
+      queue.current.push(request);
       return;
     }
     inFlight.current = true;
     try {
       await edit(request);
-      // After completing, check if a later edit was queued while we were in flight.
-      while (pending.current !== null) {
-        const next = pending.current;
-        pending.current = null;
-        await edit(next);
+      // Drain the queue sequentially. New arrivals during draining are appended
+      // to the array and picked up by the while-loop on the next iteration.
+      while (queue.current.length > 0) {
+        const next = queue.current.shift()!;
+        try {
+          await edit(next);
+        } catch {
+          // An error on one edit must not stall the remaining queued edits.
+          // The backend's revision check will reject stale edits naturally.
+        }
       }
     } finally {
       inFlight.current = false;
