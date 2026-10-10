@@ -15,10 +15,11 @@ use aero_core::{
     time::{FrameRate, Rational32, SeqTime, SrcTime},
 };
 use aero_render::{
-    AudioMode, CancellationToken, Encoder, OutputResolution, RenderGraph,
-    RenderSegment, RenderSettings, build_spec,
+    AudioMode, CancellationToken, Encoder, OutputResolution, RenderGraph, RenderSegment,
+    RenderSettings, build_spec,
 };
 use std::{
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -43,17 +44,174 @@ fn ffprobe() -> Option<PathBuf> {
         .or_else(|| Some("ffprobe".into()))
 }
 
+/// Verify FFmpeg is available and working. Panics if required but unavailable.
+/// Tests should call this at the start when FFmpeg is required.
+fn require_ffmpeg() -> PathBuf {
+    let ff = ffmpeg().expect("AERO_FFMPEG must be set for audio export tests");
+    if !ff.exists() {
+        panic!(
+            "FFmpeg not found at {:?}. Set AERO_FFMPEG to a valid FFmpeg binary path.",
+            ff
+        );
+    }
+    // Verify it actually works
+    let result = Command::new(&ff)
+        .args(["-version"])
+        .output()
+        .expect("FFmpeg should be executable");
+    if !result.status.success() {
+        panic!(
+            "FFmpeg at {:?} is not working: {}",
+            ff,
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    ff
+}
+
+/// Verify ffprobe is available and working. Panics if required but unavailable.
+fn require_ffprobe() -> PathBuf {
+    let probe = ffprobe().expect("AERO_FFPROBE must be set for audio export tests");
+    if !probe.exists() {
+        panic!(
+            "FFprobe not found at {:?}. Set AERO_FFPROBE to a valid FFprobe binary path.",
+            probe
+        );
+    }
+    let result = Command::new(&probe)
+        .args(["-version"])
+        .output()
+        .expect("FFprobe should be executable");
+    if !result.status.success() {
+        panic!(
+            "FFprobe at {:?} is not working: {}",
+            probe,
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    probe
+}
+
 fn tmp() -> PathBuf {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    std::env::temp_dir().join(format!(
-        "aero-audio-test-{}-{}",
-        std::process::id(),
-        COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ))
+
+    // Use Windows temp for Windows FFmpeg binaries
+    let ffmpeg_path = ffmpeg().unwrap_or_else(|| "ffmpeg".into());
+    let is_windows_ffmpeg = ffmpeg_path.to_string_lossy().contains("Users")
+        || ffmpeg_path.to_string_lossy().contains("Windows")
+        || ffmpeg_path.extension().map(|e| e == "exe").unwrap_or(false);
+
+    if is_windows_ffmpeg {
+        // Use a fixed Windows temp path - must be accessible from both WSL and Windows
+        // Use C:\Temp or fall back to user temp
+        let base = PathBuf::from("/mnt/c/Temp");
+        if base.exists() || std::fs::create_dir_all(&base).is_ok() {
+            return base.join(format!(
+                "aero-audio-{}-{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+        }
+        // Fallback to user temp
+        PathBuf::from("/mnt/c/Users/maros/AppData/Local/Temp").join(format!(
+            "aero-audio-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ))
+    } else {
+        std::env::temp_dir().join(format!(
+            "aero-audio-test-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ))
+    }
+}
+
+/// Get Windows path for use with Windows FFmpeg (converts /mnt/c/ to C:\)
+fn win_path(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    if s.starts_with("/mnt/") {
+        let chars: Vec<char> = s.chars().collect();
+        if chars.len() >= 6 {
+            let drive = chars[5].to_ascii_uppercase();
+            let rest: String = chars[6..].iter().collect();
+            return format!("{}:{}", drive, rest.replace('/', "\\"));
+        }
+    }
+    s.into_owned()
+}
+
+/// Convert paths in FFmpeg args from WSL format to Windows format.
+/// This handles the script file path and output paths that need conversion.
+fn convert_args_for_windows_ffmpeg(args: &[OsString]) -> Vec<OsString> {
+    let is_windows_ffmpeg = std::env::var_os("AERO_FFMPEG")
+        .map(|p| {
+            let s = p.to_string_lossy();
+            s.contains("Users") || s.contains("Windows") || s.ends_with(".exe")
+        })
+        .unwrap_or(false);
+
+    if !is_windows_ffmpeg {
+        return args.to_vec();
+    }
+
+    let mut result = Vec::with_capacity(args.len());
+    let mut prev_was_file_opt = false;
+
+    for arg in args {
+        let arg_str = arg.to_string_lossy();
+
+        // Check if this arg is a file path that needs conversion
+        if prev_was_file_opt || arg_str.starts_with("/mnt/") {
+            // Convert WSL path to Windows path
+            if arg_str.starts_with("/mnt/") {
+                let chars: Vec<char> = arg_str.chars().collect();
+                if chars.len() >= 6 {
+                    let drive = chars[5].to_ascii_uppercase();
+                    let rest: String = chars[6..].iter().collect();
+                    result.push(OsString::from(format!(
+                        "{}:{}",
+                        drive,
+                        rest.replace('/', "\\")
+                    )));
+                } else {
+                    result.push(arg.clone());
+                }
+            } else {
+                result.push(arg.clone());
+            }
+        } else {
+            result.push(arg.clone());
+        }
+
+        // Track if the next arg should be treated as a file path
+        prev_was_file_opt =
+            arg_str == "-i" || arg_str == "-/filter_complex" || arg_str == "-filter_complex";
+    }
+
+    result
+}
+
+/// Convert a WSL path to Windows format for Windows FFmpeg.
+fn to_windows_path(path: &Path) -> String {
+    let path_str = path.to_string_lossy();
+    if path_str.starts_with("/mnt/") {
+        let chars: Vec<char> = path_str.chars().collect();
+        if chars.len() >= 6 {
+            let drive = chars[5].to_ascii_uppercase();
+            let rest: String = chars[6..].iter().collect();
+            return format!("{}:{}", drive, rest.replace('/', "\\"));
+        }
+    }
+    path_str.into_owned()
 }
 
 /// Create a synthetic video file with a known audio tone.
+/// Duration is calculated from frame count at 29.97fps (30000/1001).
 fn create_video_with_audio(ff: &Path, path: &Path, frames: i64, has_audio: bool) {
+    // Duration: frames / (30000/1001) = frames * 1001 / 30000
+    let duration_secs = frames as f64 * 1001.0 / 30000.0;
+
     let mut args = vec![
         "-v".into(),
         "error".into(),
@@ -61,28 +219,27 @@ fn create_video_with_audio(ff: &Path, path: &Path, frames: i64, has_audio: bool)
         "lavfi".into(),
         "-i".into(),
         format!("testsrc2=size=64x64:rate=30000/1001"),
-        "-frames:v".into(),
-        frames.to_string(),
     ];
-    
+
     if has_audio {
-        // Generate a 440Hz tone (A4) at -6dB for audio verification.
-        // RMS should be approximately 0.5 (half amplitude) = -6dB.
         args.extend([
             "-f".into(),
             "lavfi".into(),
             "-i".into(),
-            "sine=frequency=440:duration=2".into(),
+            format!("sine=frequency=440:duration={:.3}", duration_secs),
         ]);
     }
-    
+
+    // Output options after all inputs
     args.extend([
+        "-frames:v".into(),
+        frames.to_string(),
         "-c:v".into(),
         "ffv1".into(),
         "-pix_fmt".into(),
         "yuv420p".into(),
     ]);
-    
+
     if has_audio {
         args.extend([
             "-c:a".into(),
@@ -91,9 +248,14 @@ fn create_video_with_audio(ff: &Path, path: &Path, frames: i64, has_audio: bool)
             "48000".into(),
         ]);
     }
-    
-    args.extend([path.to_string_lossy().into_owned()]);
-    
+
+    let output_path = if ff.extension().map(|e| e == "exe").unwrap_or(false) {
+        to_windows_path(path)
+    } else {
+        path.to_string_lossy().into_owned()
+    };
+    args.extend([output_path]);
+
     let out = Command::new(ff).args(&args).output().expect("create video");
     assert!(
         out.status.success(),
@@ -104,14 +266,23 @@ fn create_video_with_audio(ff: &Path, path: &Path, frames: i64, has_audio: bool)
 
 /// Check if output has an audio stream.
 fn has_audio_stream(probe: &Path, input: &Path) -> bool {
+    let input_path = if probe.extension().map(|e| e == "exe").unwrap_or(false) {
+        to_windows_path(input)
+    } else {
+        input.to_string_lossy().into_owned()
+    };
     let out = Command::new(probe)
         .args([
-            "-v", "error",
-            "-select_streams", "a",
-            "-show_entries", "stream=codec_type",
-            "-of", "csv=p=0",
+            "-v",
+            "error",
+            "-select_streams",
+            "a",
+            "-show_entries",
+            "stream=codec_type",
+            "-of",
+            "csv=p=0",
         ])
-        .arg(input)
+        .arg(&input_path)
         .output()
         .expect("ffprobe audio check");
     !out.stdout.is_empty()
@@ -119,64 +290,78 @@ fn has_audio_stream(probe: &Path, input: &Path) -> bool {
 
 /// Get audio duration in seconds.
 fn audio_duration_seconds(probe: &Path, input: &Path) -> Option<f64> {
+    let input_path = if probe.extension().map(|e| e == "exe").unwrap_or(false) {
+        to_windows_path(input)
+    } else {
+        input.to_string_lossy().into_owned()
+    };
     let out = Command::new(probe)
         .args([
-            "-v", "error",
-            "-select_streams", "a:0",
-            "-show_entries", "stream=duration",
-            "-of", "csv=p=0",
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=duration",
+            "-of",
+            "csv=p=0",
         ])
-        .arg(input)
+        .arg(&input_path)
         .output()
         .expect("ffprobe audio duration");
-    String::from_utf8_lossy(&out.stdout)
-        .trim()
-        .parse()
-        .ok()
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
 /// Get video duration in seconds.
 fn video_duration_seconds(probe: &Path, input: &Path) -> Option<f64> {
+    let input_path = if probe.extension().map(|e| e == "exe").unwrap_or(false) {
+        to_windows_path(input)
+    } else {
+        input.to_string_lossy().into_owned()
+    };
     let out = Command::new(probe)
         .args([
-            "-v", "error",
-            "-select_streams", "v:0",
-            "-show_entries", "stream=duration",
-            "-of", "csv=p=0",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=duration",
+            "-of",
+            "csv=p=0",
         ])
-        .arg(input)
+        .arg(&input_path)
         .output()
         .expect("ffprobe video duration");
-    String::from_utf8_lossy(&out.stdout)
-        .trim()
-        .parse()
-        .ok()
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
-/// Get audio RMS level in dB (approximate energy measurement).
-fn audio_rms_db(ff: &Path, input: &Path) -> Option<f64> {
-    // Use FFmpeg's ebur128 filter to get integrated loudness (approximates RMS).
+/// Get audio integrated loudness in LUFS using ebur128 filter.
+/// Returns None if no audio or measurement fails.
+/// For reference: -23 LUFS is broadcast standard, -70 or lower is effectively silence.
+fn audio_lufs(ff: &Path, input: &Path) -> Option<f64> {
+    let input_path = if ff.extension().map(|e| e == "exe").unwrap_or(false) {
+        to_windows_path(input)
+    } else {
+        input.to_string_lossy().into_owned()
+    };
+
+    // ebur128 outputs to stderr, capture it
     let out = Command::new(ff)
-        .args([
-            "-v", "error",
-            "-i", &input.to_string_lossy(),
-            "-af", "ebur128=framelogging=quiet",
-            "-f", "null",
-        ])
+        .args(["-i", &input_path, "-af", "ebur128", "-f", "null", "-"])
         .output()
-        .expect("ffmpeg rms measurement");
-    
-    // Parse "I:" line from stderr for integrated loudness.
+        .expect("ffmpeg ebur128 measurement");
+
+    // Parse the final "I: X.X LUFS" line from stderr
     let stderr = String::from_utf8_lossy(&out.stderr);
     for line in stderr.lines() {
-        if line.contains("I:") {
-            // Parse " I:         -6.0 LUFS" format
-            if let Some(pos) = line.find("I:") {
-                let rest = &line[pos + 2..];
-                if let Some(num_str) = rest.split_whitespace().next() {
-                    if let Ok(db) = num_str.parse::<f64>() {
-                        return Some(db);
-                    }
+        // Match: "    I:         -21.8 LUFS"
+        if line.trim().starts_with("I:") && line.contains("LUFS") {
+            // Extract the number between "I:" and "LUFS"
+            let rest = line.trim().strip_prefix("I:").unwrap_or("");
+            if let Some(num_str) = rest.split_whitespace().next() {
+                if let Ok(db) = num_str.parse::<f64>() {
+                    return Some(db);
                 }
             }
         }
@@ -187,15 +372,15 @@ fn audio_rms_db(ff: &Path, input: &Path) -> Option<f64> {
 /// Verify audio export is silent by default.
 #[test]
 fn default_export_is_silent() {
-    let Some(ff) = ffmpeg() else { return };
-    let Some(probe) = ffprobe() else { return };
-    
+    let ff = require_ffmpeg();
+    let probe = require_ffprobe();
+
     let dir = tmp();
     fs::create_dir_all(&dir).unwrap();
-    
+
     let source = dir.join("source.mkv");
     create_video_with_audio(&ff, &source, 30, true);
-    
+
     let segment = RenderSegment {
         media_id: MediaId(1),
         source_in: ExactTime::ZERO,
@@ -207,14 +392,17 @@ fn default_export_is_silent() {
         sequence_first_frame: 0,
         frame_count: 30,
     };
-    
+
     let graph = RenderGraph {
         frame_rate: Rational32::new(30_000, 1001),
-        resolution: OutputResolution { width: 64, height: 64 },
+        resolution: OutputResolution {
+            width: 64,
+            height: 64,
+        },
         segments: vec![segment],
         total_frames: 30,
     };
-    
+
     let media = vec![MediaDescriptor {
         id: MediaId(1),
         original_path: source.clone(),
@@ -223,16 +411,19 @@ fn default_export_is_silent() {
         time_base: Rational32::new(1, 30_000),
         frame_count: 30,
         duration: SrcTime::new(30 * 1001, Rational32::new(1, 30_000)),
-        resolution: Resolution { width: 64, height: 64 },
+        resolution: Resolution {
+            width: 64,
+            height: 64,
+        },
         has_audio: true,
         dji_summary: None,
         srt_path: None,
     }];
-    
+
     let output = dir.join("output.mp4");
     let script = dir.join("filter.txt");
     let cancel = CancellationToken::default();
-    
+
     // Build spec with default AudioMode::Silent
     let spec = build_spec(
         &graph,
@@ -244,38 +435,46 @@ fn default_export_is_silent() {
         &output,
         Encoder::Libx264,
         AudioMode::Silent,
-    ).unwrap();
-    
+    )
+    .unwrap();
+
+    // Convert paths for Windows FFmpeg
+    let args = convert_args_for_windows_ffmpeg(&spec.args);
+
     // Run the render
     let result = Command::new(&spec.program)
-        .args(&spec.args)
+        .args(&args)
         .output()
         .expect("render");
-    
-    assert!(result.status.success(), "render failed: {}", String::from_utf8_lossy(&result.stderr));
-    
+
+    assert!(
+        result.status.success(),
+        "render failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
     // Verify no audio stream in output
     assert!(
         !has_audio_stream(&probe, &output),
         "Default silent export should have no audio stream"
     );
-    
+
     let _ = fs::remove_dir_all(&dir);
 }
 
 /// Verify audio export includes source audio when enabled.
 #[test]
 fn source_audio_export_includes_audio_stream() {
-    let Some(ff) = ffmpeg() else { return };
-    let Some(probe) = ffprobe() else { return };
-    
+    let ff = require_ffmpeg();
+    let probe = require_ffprobe();
+
     let dir = tmp();
     fs::create_dir_all(&dir).unwrap();
-    
+
     // Create source with audio (30 frames = ~1 second at 29.97fps)
     let source = dir.join("source.mkv");
     create_video_with_audio(&ff, &source, 30, true);
-    
+
     let segment = RenderSegment {
         media_id: MediaId(1),
         source_in: ExactTime::ZERO,
@@ -287,14 +486,17 @@ fn source_audio_export_includes_audio_stream() {
         sequence_first_frame: 0,
         frame_count: 30,
     };
-    
+
     let graph = RenderGraph {
         frame_rate: Rational32::new(30_000, 1001),
-        resolution: OutputResolution { width: 64, height: 64 },
+        resolution: OutputResolution {
+            width: 64,
+            height: 64,
+        },
         segments: vec![segment],
         total_frames: 30,
     };
-    
+
     let media = vec![MediaDescriptor {
         id: MediaId(1),
         original_path: source.clone(),
@@ -303,16 +505,19 @@ fn source_audio_export_includes_audio_stream() {
         time_base: Rational32::new(1, 30_000),
         frame_count: 30,
         duration: SrcTime::new(30 * 1001, Rational32::new(1, 30_000)),
-        resolution: Resolution { width: 64, height: 64 },
+        resolution: Resolution {
+            width: 64,
+            height: 64,
+        },
         has_audio: true,
         dji_summary: None,
         srt_path: None,
     }];
-    
+
     let output = dir.join("output.mp4");
     let script = dir.join("filter.txt");
     let cancel = CancellationToken::default();
-    
+
     // Build spec with AudioMode::SourceAudio
     let spec = build_spec(
         &graph,
@@ -324,22 +529,30 @@ fn source_audio_export_includes_audio_stream() {
         &output,
         Encoder::Libx264,
         AudioMode::SourceAudio,
-    ).unwrap();
-    
+    )
+    .unwrap();
+
+    // Convert paths for Windows FFmpeg
+    let args = convert_args_for_windows_ffmpeg(&spec.args);
+
     // Run the render
     let result = Command::new(&spec.program)
-        .args(&spec.args)
+        .args(&args)
         .output()
         .expect("render");
-    
-    assert!(result.status.success(), "render failed: {}", String::from_utf8_lossy(&result.stderr));
-    
+
+    assert!(
+        result.status.success(),
+        "render failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
     // Verify audio stream exists in output
     assert!(
         has_audio_stream(&probe, &output),
         "SourceAudio export should have audio stream"
     );
-    
+
     // Verify audio duration matches video duration (within 100ms tolerance)
     let audio_dur = audio_duration_seconds(&probe, &output).expect("audio duration");
     let video_dur = video_duration_seconds(&probe, &output).expect("video duration");
@@ -347,27 +560,38 @@ fn source_audio_export_includes_audio_stream() {
     assert!(
         diff < 0.1,
         "Audio duration ({:.3}s) should match video ({:.3}s), diff={:.3}s",
-        audio_dur, video_dur, diff
+        audio_dur,
+        video_dur,
+        diff
     );
-    
+
+    // Verify audio has measurable energy (not silence)
+    // A 440Hz sine tone should have LUFS around -20 to -25
+    let lufs = audio_lufs(&ff, &output).expect("audio loudness measurement");
+    assert!(
+        lufs > -40.0,
+        "Audio should have measurable energy (LUFS={} should be > -40)",
+        lufs
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }
 
 /// Verify mixed timeline: clip with audio + clip without audio.
 #[test]
 fn mixed_audio_timeline_synthesizes_silence() {
-    let Some(ff) = ffmpeg() else { return };
-    let Some(probe) = ffprobe() else { return };
-    
+    let ff = require_ffmpeg();
+    let probe = require_ffprobe();
+
     let dir = tmp();
     fs::create_dir_all(&dir).unwrap();
-    
+
     // Create two sources: one with audio, one without
     let source_audio = dir.join("with_audio.mkv");
     let source_silent = dir.join("silent.mkv");
     create_video_with_audio(&ff, &source_audio, 30, true);
     create_video_with_audio(&ff, &source_silent, 30, false);
-    
+
     // Build timeline: 30 frames with audio + 30 frames silent
     let segment1 = RenderSegment {
         media_id: MediaId(1),
@@ -380,7 +604,7 @@ fn mixed_audio_timeline_synthesizes_silence() {
         sequence_first_frame: 0,
         frame_count: 30,
     };
-    
+
     let segment2 = RenderSegment {
         media_id: MediaId(2),
         source_in: ExactTime::ZERO,
@@ -392,14 +616,17 @@ fn mixed_audio_timeline_synthesizes_silence() {
         sequence_first_frame: 30,
         frame_count: 30,
     };
-    
+
     let graph = RenderGraph {
         frame_rate: Rational32::new(30_000, 1001),
-        resolution: OutputResolution { width: 64, height: 64 },
+        resolution: OutputResolution {
+            width: 64,
+            height: 64,
+        },
         segments: vec![segment1, segment2],
         total_frames: 60,
     };
-    
+
     let media = vec![
         MediaDescriptor {
             id: MediaId(1),
@@ -409,7 +636,10 @@ fn mixed_audio_timeline_synthesizes_silence() {
             time_base: Rational32::new(1, 30_000),
             frame_count: 30,
             duration: SrcTime::new(30 * 1001, Rational32::new(1, 30_000)),
-            resolution: Resolution { width: 64, height: 64 },
+            resolution: Resolution {
+                width: 64,
+                height: 64,
+            },
             has_audio: true,
             dji_summary: None,
             srt_path: None,
@@ -422,17 +652,20 @@ fn mixed_audio_timeline_synthesizes_silence() {
             time_base: Rational32::new(1, 30_000),
             frame_count: 30,
             duration: SrcTime::new(30 * 1001, Rational32::new(1, 30_000)),
-            resolution: Resolution { width: 64, height: 64 },
+            resolution: Resolution {
+                width: 64,
+                height: 64,
+            },
             has_audio: false,
             dji_summary: None,
             srt_path: None,
         },
     ];
-    
+
     let output = dir.join("output.mp4");
     let script = dir.join("filter.txt");
     let cancel = CancellationToken::default();
-    
+
     let spec = build_spec(
         &graph,
         &media,
@@ -443,21 +676,27 @@ fn mixed_audio_timeline_synthesizes_silence() {
         &output,
         Encoder::Libx264,
         AudioMode::SourceAudio,
-    ).unwrap();
-    
+    )
+    .unwrap();
+
+    let args = convert_args_for_windows_ffmpeg(&spec.args);
     let result = Command::new(&spec.program)
-        .args(&spec.args)
+        .args(&args)
         .output()
         .expect("render");
-    
-    assert!(result.status.success(), "render failed: {}", String::from_utf8_lossy(&result.stderr));
-    
+
+    assert!(
+        result.status.success(),
+        "render failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
     // Verify audio stream exists
     assert!(
         has_audio_stream(&probe, &output),
         "Mixed timeline with SourceAudio should have audio stream"
     );
-    
+
     // Verify total duration matches (60 frames = ~2 seconds)
     let audio_dur = audio_duration_seconds(&probe, &output).expect("audio duration");
     let video_dur = video_duration_seconds(&probe, &output).expect("video duration");
@@ -465,25 +704,39 @@ fn mixed_audio_timeline_synthesizes_silence() {
     assert!(
         diff < 0.15,
         "Audio duration ({:.3}s) should match video ({:.3}s), diff={:.3}s",
-        audio_dur, video_dur, diff
+        audio_dur,
+        video_dur,
+        diff
     );
-    
+
+    // Verify audio has energy (first half has tone, second half is silence)
+    // With 1 second of tone and 1 second of silence, LUFS should be around -23 to -26
+    // (integrated loudness averages over the whole duration)
+    let lufs = audio_lufs(&ff, &output).expect("audio loudness measurement");
+    // Note: With half the duration being silence, the integrated loudness will be lower
+    // than the pure tone case, but should still be measurable
+    assert!(
+        lufs > -45.0,
+        "Mixed timeline should have measurable energy from tone portion (LUFS={})",
+        lufs
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }
 
 /// Verify trimmed audio matches the trim points.
 #[test]
 fn audio_trim_matches_video_trim() {
-    let Some(ff) = ffmpeg() else { return };
-    let Some(probe) = ffprobe() else { return };
-    
+    let ff = require_ffmpeg();
+    let probe = require_ffprobe();
+
     let dir = tmp();
     fs::create_dir_all(&dir).unwrap();
-    
+
     // Create a 90-frame source (3 seconds at 29.97fps)
     let source = dir.join("source.mkv");
     create_video_with_audio(&ff, &source, 90, true);
-    
+
     // Trim to frames 30-60 (middle third = ~1 second)
     let segment = RenderSegment {
         media_id: MediaId(1),
@@ -496,14 +749,17 @@ fn audio_trim_matches_video_trim() {
         sequence_first_frame: 0,
         frame_count: 30,
     };
-    
+
     let graph = RenderGraph {
         frame_rate: Rational32::new(30_000, 1001),
-        resolution: OutputResolution { width: 64, height: 64 },
+        resolution: OutputResolution {
+            width: 64,
+            height: 64,
+        },
         segments: vec![segment],
         total_frames: 30,
     };
-    
+
     let media = vec![MediaDescriptor {
         id: MediaId(1),
         original_path: source,
@@ -512,15 +768,18 @@ fn audio_trim_matches_video_trim() {
         time_base: Rational32::new(1, 30_000),
         frame_count: 90,
         duration: SrcTime::new(90 * 1001, Rational32::new(1, 30_000)),
-        resolution: Resolution { width: 64, height: 64 },
+        resolution: Resolution {
+            width: 64,
+            height: 64,
+        },
         has_audio: true,
         dji_summary: None,
         srt_path: None,
     }];
-    
+
     let output = dir.join("output.mp4");
     let script = dir.join("filter.txt");
-    
+
     let spec = build_spec(
         &graph,
         &media,
@@ -531,38 +790,189 @@ fn audio_trim_matches_video_trim() {
         &output,
         Encoder::Libx264,
         AudioMode::SourceAudio,
-    ).unwrap();
-    
+    )
+    .unwrap();
+
+    let args = convert_args_for_windows_ffmpeg(&spec.args);
     let result = Command::new(&spec.program)
-        .args(&spec.args)
+        .args(&args)
         .output()
         .expect("render");
-    
-    assert!(result.status.success(), "render failed: {}", String::from_utf8_lossy(&result.stderr));
-    
+
+    assert!(
+        result.status.success(),
+        "render failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
     // Verify audio stream exists
-    assert!(has_audio_stream(&probe, &output), "Trimmed export should have audio");
-    
+    assert!(
+        has_audio_stream(&probe, &output),
+        "Trimmed export should have audio"
+    );
+
     // Verify duration is ~1 second (30 frames at 29.97fps)
     let audio_dur = audio_duration_seconds(&probe, &output).expect("audio duration");
     let video_dur = video_duration_seconds(&probe, &output).expect("video duration");
-    
+
     // Expected duration: 30 frames / (30000/1001 fps) ≈ 1.001 seconds
     let expected = 30.0 * 1001.0 / 30000.0;
     let audio_diff = (audio_dur - expected).abs();
     let video_diff = (video_dur - expected).abs();
-    
+
     assert!(
         video_diff < 0.05,
         "Video duration ({:.3}s) should be ~{:.3}s",
-        video_dur, expected
+        video_dur,
+        expected
     );
-    
+
     assert!(
         audio_diff < 0.05,
         "Audio duration ({:.3}s) should match video ({:.3}s)",
-        audio_dur, video_dur
+        audio_dur,
+        video_dur
     );
-    
+
+    let _ = fs::remove_dir_all(&dir);
+}
+/// Verify audio trim with start offset > 1 second uses correct time format.
+/// This tests the atrim time format bug: "0.{:03}" produces wrong values for ms >= 1000.
+#[test]
+fn audio_trim_with_offset_over_one_second() {
+    let ff = require_ffmpeg();
+    let probe = require_ffprobe();
+
+    let dir = tmp();
+    fs::create_dir_all(&dir).unwrap();
+
+    // Create a 150-frame source (5 seconds at 29.97fps)
+    let source = dir.join("source.mkv");
+    create_video_with_audio(&ff, &source, 150, true);
+
+    // Trim to frames 60-90 (2-3 seconds = start offset of 2 seconds)
+    // This should produce atrim=start=2.002:end=3.003
+    // But the buggy format produces atrim=start=0.2002:end=0.3003
+    let segment = RenderSegment {
+        media_id: MediaId(1),
+        source_in: ExactTime::new(60 * 1001, 30_000).unwrap(), // ~2 seconds
+        source_out: ExactTime::new(90 * 1001, 30_000).unwrap(), // ~3 seconds
+        seq_start: SeqTime::ZERO,
+        duration: SeqTime(30 * FrameRate::Fps29_97.frame_flicks()),
+        source_first_frame: 60,
+        source_end_frame: 90,
+        sequence_first_frame: 0,
+        frame_count: 30,
+    };
+
+    let graph = RenderGraph {
+        frame_rate: Rational32::new(30_000, 1001),
+        resolution: OutputResolution {
+            width: 64,
+            height: 64,
+        },
+        segments: vec![segment],
+        total_frames: 30,
+    };
+
+    let media = vec![MediaDescriptor {
+        id: MediaId(1),
+        original_path: source,
+        proxy_path: None,
+        frame_rate: Rational32::new(30_000, 1001),
+        time_base: Rational32::new(1, 30_000),
+        frame_count: 150,
+        duration: SrcTime::new(150 * 1001, Rational32::new(1, 30_000)),
+        resolution: Resolution {
+            width: 64,
+            height: 64,
+        },
+        has_audio: true,
+        dji_summary: None,
+        srt_path: None,
+    }];
+
+    let output = dir.join("output.mp4");
+    let script = dir.join("filter.txt");
+
+    let spec = build_spec(
+        &graph,
+        &media,
+        &Resolver,
+        RenderSettings::Export1080p,
+        &ff,
+        &script,
+        &output,
+        Encoder::Libx264,
+        AudioMode::SourceAudio,
+    )
+    .unwrap();
+
+    // Read the filter script and check the atrim format
+    let filter_script = std::fs::read_to_string(&script).unwrap();
+
+    // The atrim should have start > 1 second, not 0.2xxx
+    // Correct: atrim=start=2.002:end=3.003
+    // Buggy: atrim=start=0.2002:end=0.3003
+    if let Some(atrim_line) = filter_script.lines().find(|l| l.contains("atrim")) {
+        // Check that start is >= 2 (not 0.2)
+        if let Some(start_pos) = atrim_line.find("start=") {
+            let rest = &atrim_line[start_pos + 6..];
+            if let Some(end_pos) = rest.find(':') {
+                let start_val: f64 = rest[..end_pos].parse().unwrap_or(0.0);
+                assert!(
+                    start_val >= 1.9,
+                    "atrim start ({}) should be ~2.002s, not {}. Bug in time format!",
+                    start_val,
+                    atrim_line
+                );
+            }
+        }
+    }
+
+    let args = convert_args_for_windows_ffmpeg(&spec.args);
+    let result = Command::new(&spec.program)
+        .args(&args)
+        .output()
+        .expect("render");
+
+    assert!(
+        result.status.success(),
+        "render failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    // Verify audio stream exists
+    assert!(
+        has_audio_stream(&probe, &output),
+        "Trimmed export should have audio"
+    );
+
+    // Verify duration is ~1 second (30 frames at 29.97fps)
+    let audio_dur = audio_duration_seconds(&probe, &output).expect("audio duration");
+    let video_dur = video_duration_seconds(&probe, &output).expect("video duration");
+    let expected = 30.0 * 1001.0 / 30000.0; // ~1.001 seconds
+
+    assert!(
+        (video_dur - expected).abs() < 0.05,
+        "Video duration ({:.3}s) should be ~{:.3}s",
+        video_dur,
+        expected
+    );
+    assert!(
+        (audio_dur - video_dur).abs() < 0.05,
+        "Audio duration ({:.3}s) should match video ({:.3}s)",
+        audio_dur,
+        video_dur
+    );
+
+    // Verify audio has measurable energy (trimmed portion still has tone)
+    let lufs = audio_lufs(&ff, &output).expect("audio loudness measurement");
+    assert!(
+        lufs > -40.0,
+        "Trimmed audio should have measurable energy (LUFS={})",
+        lufs
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }
