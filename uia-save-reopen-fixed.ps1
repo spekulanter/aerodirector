@@ -171,20 +171,10 @@ try {
   Say "SourceMonitor media selected: $smHasMedia (SM=$hasSM name=$hasMediaName cls=$hasSelected)"
   if(-not $smHasMedia){ Stage 'timeline-clip' 'FAIL' 'media not selected in SourceMonitor'; throw 'stop' }
 
-  # Mark in at 0 (press I)
+  # Don't set explicit in/out marks — let the app use the full media duration
+  # and handle frame-grid alignment internally. Just press E to append.
   [void][Ad.W]::SetForegroundWindow($hwnd); Start-Sleep -Milliseconds 300
-  [System.Windows.Forms.SendKeys]::SendWait('i'); Say "sent I (mark in)"; Start-Sleep -Milliseconds 500
-
-  # Navigate to last frame before marking out — O marks at CURRENT playhead position
-  # Use End key to jump to last frame, or right-arrow 29 times for 30-frame fixture
-  [System.Windows.Forms.SendKeys]::SendWait('{END}'); Say "sent END (navigate to last frame)"; Start-Sleep -Milliseconds 500
-  # Also send right-arrow 29 times as fallback (in case End doesn't work in Source Monitor)
-  for($f=0; $f -lt 29; $f++){ [System.Windows.Forms.SendKeys]::SendWait('{RIGHT}'); Start-Sleep -Milliseconds 30 }
-  Say "sent 29x RIGHT (step to last frame)"
-  Start-Sleep -Milliseconds 300
-
-  # Mark out at last frame (press O)
-  [System.Windows.Forms.SendKeys]::SendWait('o'); Say "sent O (mark out at last frame)"; Start-Sleep -Milliseconds 500
+  Say "skipping explicit I/O marks — using full media duration"
 
   # Press E to append clip — window MUST have focus
   [void][Ad.W]::SetForegroundWindow($hwnd); Start-Sleep -Milliseconds 500
