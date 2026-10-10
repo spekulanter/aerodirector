@@ -38,7 +38,7 @@ pub enum ClipContent {
 }
 
 /// A timeline item with a half-open sequence range.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Clip {
     pub id: ClipId,
@@ -50,6 +50,27 @@ pub struct Clip {
     #[serde(default = "default_protected")]
     #[serde(skip_serializing_if = "is_true")]
     pub protected: bool,
+
+    /// Audio gain in dB (0.0 = unity, -6.0 = half amplitude, +6.0 = double).
+    /// Default 0.0 (no change). Range: -60.0 to +12.0 dB.
+    /// Only applies when clip's media has audio and AudioMode::SourceAudio.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "is_zero_db")]
+    pub audio_gain_db: f64,
+
+    /// Fade-in duration in sequence time (0 = no fade).
+    /// Default SeqTime::ZERO. Applied at clip start.
+    /// Must be grid-aligned to AUDIO_GRID (14,700 flicks = 1 sample at 48kHz).
+    #[serde(default)]
+    #[serde(skip_serializing_if = "is_zero_time")]
+    pub audio_fade_in: SeqTime,
+
+    /// Fade-out duration in sequence time (0 = no fade).
+    /// Default SeqTime::ZERO. Applied at clip end.
+    /// Must be grid-aligned to AUDIO_GRID (14,700 flicks = 1 sample at 48kHz).
+    #[serde(default)]
+    #[serde(skip_serializing_if = "is_zero_time")]
+    pub audio_fade_out: SeqTime,
 }
 
 pub fn default_protected() -> bool {
@@ -60,13 +81,21 @@ pub fn is_true(b: &bool) -> bool {
     *b
 }
 
+pub fn is_zero_db(v: &f64) -> bool {
+    v.abs() < f64::EPSILON
+}
+
+pub fn is_zero_time(t: &SeqTime) -> bool {
+    t.0 == 0
+}
+
 impl Clip {
     pub fn duration(&self) -> SeqTime {
         self.seq.saturating_duration()
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Track {
     pub id: TrackId,
@@ -191,7 +220,7 @@ impl Project {
 }
 
 /// Whole editable project state.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Project {
     pub id: ProjectId,
@@ -315,7 +344,7 @@ impl MediaRegistry {
 
 /// A timeline invariant violation. Every committed state must be free of
 /// these; Commands that would produce one are rejected.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum ValidationError {
     #[error("{clip} has an empty or negative duration")]
     EmptyClip { clip: ClipId },
@@ -359,6 +388,12 @@ pub enum ValidationError {
     InvalidSourceRule { index: usize },
     #[error("{0} must be sorted and unique")]
     NonCanonicalRules(&'static str),
+    #[error("{clip} audio gain {gain_db} dB is out of range [-60.0, +12.0]")]
+    GainOutOfRange { clip: ClipId, gain_db: f64 },
+    #[error("{clip} audio fade duration {duration} exceeds half the clip duration")]
+    FadeExceedsHalfDuration { clip: ClipId, duration: SeqTime },
+    #[error("{clip} audio fade duration {duration} is not on the 48 kHz sample grid")]
+    FadeMisaligned { clip: ClipId, duration: SeqTime },
 }
 
 /// Check every timeline invariant.
@@ -519,6 +554,48 @@ fn validate_clip(
             if !inside {
                 return Err(ValidationError::SourceOutOfMediaRange { clip: id });
             }
+        }
+    }
+    // Audio metadata validation (gain/fade) - only when media has audio
+    let has_audio = match &clip.content {
+        ClipContent::Media { media: media_id, .. } => {
+            media.get(*media_id).map(|m| m.has_audio).unwrap_or(false)
+        }
+        ClipContent::Title { .. } => false,
+    };
+    
+    if has_audio {
+        if clip.audio_gain_db.abs() > f64::EPSILON
+            && !(-60.0..=12.0).contains(&clip.audio_gain_db)
+        {
+            return Err(ValidationError::GainOutOfRange {
+                clip: id,
+                gain_db: clip.audio_gain_db,
+            });
+        }
+        let half_duration = clip.seq.saturating_duration().0 / 2;
+        if clip.audio_fade_in.0 > half_duration || clip.audio_fade_out.0 > half_duration {
+            let duration = if clip.audio_fade_in.0 > half_duration {
+                clip.audio_fade_in
+            } else {
+                clip.audio_fade_out
+            };
+            return Err(ValidationError::FadeExceedsHalfDuration {
+                clip: id,
+                duration,
+            });
+        }
+        let audio_grid = AUDIO_GRID.sample_flicks();
+        if clip.audio_fade_in.0 % audio_grid != 0 || clip.audio_fade_out.0 % audio_grid != 0 {
+            let duration = if clip.audio_fade_in.0 % audio_grid != 0 {
+                clip.audio_fade_in
+            } else {
+                clip.audio_fade_out
+            };
+            return Err(ValidationError::FadeMisaligned {
+                clip: id,
+                duration,
+            });
         }
     }
     Ok(())
