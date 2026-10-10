@@ -10,8 +10,7 @@ use aero_planner::{
     Shortfall, Style,
 };
 use aero_render::{
-    AudioMode, CancellationToken, DescriptorResolver, OutputResolution, RenderGraph,
-    RenderSettings,
+    AudioMode, CancellationToken, DescriptorResolver, OutputResolution, RenderGraph, RenderSettings,
 };
 use std::{
     collections::BTreeMap,
