@@ -390,6 +390,10 @@ pub enum ValidationError {
     NonCanonicalRules(&'static str),
     #[error("{clip} audio gain {gain_db} dB is out of range [-60.0, +12.0]")]
     GainOutOfRange { clip: ClipId, gain_db: f64 },
+    #[error("{clip} audio fade-in duration {duration} is negative")]
+    NegativeFadeIn { clip: ClipId, duration: SeqTime },
+    #[error("{clip} audio fade-out duration {duration} is negative")]
+    NegativeFadeOut { clip: ClipId, duration: SeqTime },
     #[error("{clip} audio fade duration {duration} exceeds half the clip duration")]
     FadeExceedsHalfDuration { clip: ClipId, duration: SeqTime },
     #[error("{clip} audio fade duration {duration} is not on the 48 kHz sample grid")]
@@ -565,11 +569,24 @@ fn validate_clip(
     };
 
     if has_audio {
-        if clip.audio_gain_db.abs() > f64::EPSILON && !(-60.0..=12.0).contains(&clip.audio_gain_db)
+        if clip.audio_gain_db.is_nan()
+            || (clip.audio_gain_db.abs() > f64::EPSILON && !(-60.0..=12.0).contains(&clip.audio_gain_db))
         {
             return Err(ValidationError::GainOutOfRange {
                 clip: id,
                 gain_db: clip.audio_gain_db,
+            });
+        }
+        if clip.audio_fade_in.0 < 0 {
+            return Err(ValidationError::NegativeFadeIn {
+                clip: id,
+                duration: clip.audio_fade_in,
+            });
+        }
+        if clip.audio_fade_out.0 < 0 {
+            return Err(ValidationError::NegativeFadeOut {
+                clip: id,
+                duration: clip.audio_fade_out,
             });
         }
         let half_duration = clip.seq.saturating_duration().0 / 2;
