@@ -59,7 +59,7 @@ impl<'de> Deserialize<'de> for Rev {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Intent {
     Edit {
@@ -80,14 +80,14 @@ pub enum Intent {
 /// Maximum Commands in one `timeline_apply` batch.
 pub const MAX_BATCH_COMMANDS: usize = 50;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Transaction {
     pub intent: Intent,
     pub ops: OpGroup,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum PublishError {
     #[error("preparation already published")]
     AlreadyPublished,
@@ -97,7 +97,7 @@ pub enum PublishError {
     Stale,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum HistoryError {
     #[error("nothing to undo")]
     NothingToUndo,
@@ -113,7 +113,7 @@ pub enum HistoryError {
     Publication(#[from] PublishError),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum AcceptError {
     #[error("draft is stale: based on {base:?}, main is at {head:?}")]
     Stale { base: Rev, head: Rev },
@@ -136,7 +136,7 @@ pub enum AcceptError {
 }
 
 /// Failure of an atomic draft batch. Every failure leaves the draft unchanged.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum BatchError {
     #[error("batch has no commands")]
     Empty,
@@ -161,7 +161,7 @@ pub const HISTORY_STATE_VERSION: u32 = 2;
 /// Previous control-state format, restorable via lossless normalization.
 pub const LEGACY_HISTORY_STATE_VERSION: u32 = 1;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BranchState {
     pub version: u32,
@@ -174,7 +174,7 @@ pub struct BranchState {
     pub redo: Vec<Transaction>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DraftState {
     pub version: u32,
@@ -225,7 +225,7 @@ fn normalized_version(version: u32, has_batch: bool) -> Result<u32, RestoreError
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum RestoreError {
     #[error("unsupported history state version {0}")]
     UnsupportedVersion(u32),
@@ -246,7 +246,7 @@ pub enum RestoreError {
 }
 
 /// Durable transaction classification; undo/redo remain new revisions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PreparedKind {
     Edit,

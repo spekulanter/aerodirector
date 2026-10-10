@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::{ClipId, TrackId};
 use crate::model::{Clip, PinnedRange, Project, SourceRule};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Op {
     InsertClip {
@@ -120,7 +120,7 @@ impl Op {
 
 /// An Op's precondition did not hold. Never expected for Ops compiled against
 /// the state they are applied to; it signals a stale or corrupt Op stream.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum OpError {
     #[error("unknown track {0}")]
     UnknownTrack(TrackId),
@@ -131,7 +131,7 @@ pub enum OpError {
 }
 
 /// One atomic transaction's Ops.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct OpGroup {
     pub ops: Vec<Op>,

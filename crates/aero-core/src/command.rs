@@ -25,7 +25,7 @@ pub enum Edge {
     Out,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     /// Place a new item. On a magnetic track `start` must be an item boundary
@@ -80,6 +80,12 @@ pub enum Command {
         rule: crate::model::SourceRule,
         add: bool,
     },
+    /// Set per-clip audio gain in dB.
+    SetAudioGain { clip: ClipId, gain_db: f64 },
+    /// Set per-clip audio fade-in duration.
+    SetAudioFadeIn { clip: ClipId, duration: SeqTime },
+    /// Set per-clip audio fade-out duration.
+    SetAudioFadeOut { clip: ClipId, duration: SeqTime },
 }
 
 impl Command {
@@ -96,11 +102,14 @@ impl Command {
             Command::ToggleProtection { .. } => "toggle_protection",
             Command::TogglePinnedRange { .. } => "toggle_pinned_range",
             Command::ToggleSourceRule { .. } => "toggle_source_rule",
+            Command::SetAudioGain { .. } => "set_audio_gain",
+            Command::SetAudioFadeIn { .. } => "set_audio_fade_in",
+            Command::SetAudioFadeOut { .. } => "set_audio_fade_out",
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum CommandError {
     #[error("editable revision exhausted")]
     RevisionExhausted,
@@ -288,6 +297,9 @@ impl Compiler {
                         .ok_or(CommandError::Overflow)?,
                     content: content.clone(),
                     protected: *protected,
+                    audio_gain_db: 0.0,
+                    audio_fade_in: SeqTime::ZERO,
+                    audio_fade_out: SeqTime::ZERO,
                 };
                 self.insert(*track, clip)
             }
@@ -334,6 +346,9 @@ impl Compiler {
                     seq: SeqRange::new(*at, c.seq.end),
                     content: shift_source(&c.content, c.id, offset)?,
                     protected: c.protected,
+                    audio_gain_db: c.audio_gain_db,
+                    audio_fade_in: c.audio_fade_in,
+                    audio_fade_out: c.audio_fade_out,
                 };
                 let mut left = c.clone();
                 left.seq.end = *at;
@@ -413,6 +428,27 @@ impl Compiler {
                     before: self.work.source_rules.clone(),
                     after,
                 });
+                Ok(())
+            }
+            Command::SetAudioGain { clip, gain_db } => {
+                let (track, _, c) = self.locate(*clip)?;
+                let mut after = c.clone();
+                after.audio_gain_db = *gain_db;
+                self.update(track, &c, after);
+                Ok(())
+            }
+            Command::SetAudioFadeIn { clip, duration } => {
+                let (track, _, c) = self.locate(*clip)?;
+                let mut after = c.clone();
+                after.audio_fade_in = *duration;
+                self.update(track, &c, after);
+                Ok(())
+            }
+            Command::SetAudioFadeOut { clip, duration } => {
+                let (track, _, c) = self.locate(*clip)?;
+                let mut after = c.clone();
+                after.audio_fade_out = *duration;
+                self.update(track, &c, after);
                 Ok(())
             }
         }
@@ -544,6 +580,9 @@ impl Compiler {
                     seq: SeqRange::new(range.start, sub(s.end, len)?),
                     content: shift_source(&c.content, c.id, cut)?,
                     protected: c.protected,
+                    audio_gain_db: c.audio_gain_db,
+                    audio_fade_in: c.audio_fade_in,
+                    audio_fade_out: c.audio_fade_out,
                 };
                 self.update(track, &c, after);
             }

@@ -50,7 +50,7 @@ pub struct MediaDescriptor {
     pub srt_path: Option<PathBuf>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EditRequest {
@@ -113,6 +113,21 @@ pub enum EditRequest {
         source_out: ExactTime,
         enabled: bool,
     },
+    /// Set per-clip audio gain in dB (-60.0 to +12.0). Only applies when media has audio.
+    SetAudioGain {
+        clip_id: ClipId,
+        gain_db: f64,
+    },
+    /// Set per-clip audio fade-in duration (sequence time, grid-aligned to 48kHz).
+    SetAudioFadeIn {
+        clip_id: ClipId,
+        duration: SeqTime,
+    },
+    /// Set per-clip audio fade-out duration (sequence time, grid-aligned to 48kHz).
+    SetAudioFadeOut {
+        clip_id: ClipId,
+        duration: SeqTime,
+    },
 }
 
 impl EditRequest {
@@ -125,7 +140,7 @@ impl EditRequest {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TimelineClip {
     pub clip_id: ClipId,
@@ -135,8 +150,11 @@ pub struct TimelineClip {
     pub source_in: ExactTime,
     pub source_out: ExactTime,
     pub protected: bool,
+    pub audio_gain_db: f64,
+    pub audio_fade_in: SeqTime,
+    pub audio_fade_out: SeqTime,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TimelineView {
     pub clips: Vec<TimelineClip>,
@@ -436,6 +454,18 @@ impl ProjectSession {
                 },
                 add: enabled,
             },
+            EditRequest::SetAudioGain { clip_id, gain_db } => Command::SetAudioGain {
+                clip: clip_id,
+                gain_db,
+            },
+            EditRequest::SetAudioFadeIn { clip_id, duration } => Command::SetAudioFadeIn {
+                clip: clip_id,
+                duration,
+            },
+            EditRequest::SetAudioFadeOut { clip_id, duration } => Command::SetAudioFadeOut {
+                clip: clip_id,
+                duration,
+            },
         })
     }
     fn add(
@@ -535,6 +565,9 @@ impl ProjectSession {
                         source_in,
                         source_out,
                         protected: clip.protected,
+                        audio_gain_db: clip.audio_gain_db,
+                        audio_fade_in: clip.audio_fade_in,
+                        audio_fade_out: clip.audio_fade_out,
                     });
                 }
             }
