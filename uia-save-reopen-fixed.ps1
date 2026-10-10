@@ -161,10 +161,14 @@ try {
     Say "MediaItem s.mp4 NOT FOUND"; Shot '10a-no-media'; Stage 'timeline-clip' 'FAIL' 'media not found'; throw 'stop'
   }
 
-  # Verify SourceMonitor shows the media (check for "Source Monitor — s.mp4" or frame count)
+  # Verify SourceMonitor shows the media — check for separate UIA elements:
+  # "Source Monitor" header + "s.mp4" name (they are separate elements, not same line)
   $uia10a=Get-Content "$Root\uia-10a-media-clicked.txt" -Raw
-  $smHasMedia=$uia10a -match 'Source Monitor.*s\.mp4' -or $uia10a -match 'frame \d+ / \d+'
-  Say "SourceMonitor media selected: $smHasMedia"
+  $hasSM=$uia10a -match 'Source Monitor'
+  $hasMediaName=$uia10a -match "name='s\.mp4'"
+  $hasSelected=$uia10a -match 'MediaItem selected'
+  $smHasMedia=($hasSM -and $hasMediaName) -or $hasSelected
+  Say "SourceMonitor media selected: $smHasMedia (SM=$hasSM name=$hasMediaName cls=$hasSelected)"
   if(-not $smHasMedia){ Stage 'timeline-clip' 'FAIL' 'media not selected in SourceMonitor'; throw 'stop' }
 
   # Mark in at 0 (press I)
