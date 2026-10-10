@@ -18,16 +18,13 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
   const queue = useRef<EditRequest[]>([]);
 
   const applyAudioEdit = useCallback(async (request: EditRequest) => {
-    if (inFlight.current) {
-      // Queue this edit; it will be applied after the current one finishes.
-      queue.current.push(request);
-      return;
-    }
+    // Always enqueue first, then drain. This ensures the initial edit and any
+    // queued edits follow the same FIFO path, and a failure on the initial
+    // edit cannot skip the drain of already-queued requests.
+    queue.current.push(request);
+    if (inFlight.current) return;
     inFlight.current = true;
     try {
-      await edit(request);
-      // Drain the queue sequentially. New arrivals during draining are appended
-      // to the array and picked up by the while-loop on the next iteration.
       while (queue.current.length > 0) {
         const next = queue.current.shift()!;
         try {
