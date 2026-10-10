@@ -8,6 +8,9 @@
 //!
 //! Run with: AERO_FFMPEG=/path/to/ffmpeg AERO_FFPROBE=/path/to/ffprobe cargo test --test audio_export
 
+// Test code: FFmpeg duration args require f64; format! in args is idiomatic
+#![allow(clippy::float_arithmetic, clippy::useless_format)]
+
 use aero_api::{MediaDescriptor, Resolution};
 use aero_core::{
     ids::MediaId,
@@ -128,7 +131,7 @@ fn tmp() -> PathBuf {
 }
 
 /// Get Windows path for use with Windows FFmpeg (converts /mnt/c/ to C:\)
-fn win_path(p: &Path) -> String {
+fn _win_path(p: &Path) -> String {
     let s = p.to_string_lossy();
     if s.starts_with("/mnt/") {
         let chars: Vec<char> = s.chars().collect();
@@ -359,14 +362,127 @@ fn audio_lufs(ff: &Path, input: &Path) -> Option<f64> {
         if line.trim().starts_with("I:") && line.contains("LUFS") {
             // Extract the number between "I:" and "LUFS"
             let rest = line.trim().strip_prefix("I:").unwrap_or("");
-            if let Some(num_str) = rest.split_whitespace().next() {
-                if let Ok(db) = num_str.parse::<f64>() {
-                    return Some(db);
-                }
+            if let Some(num_str) = rest.split_whitespace().next()
+                && let Ok(db) = num_str.parse::<f64>()
+            {
+                return Some(db);
             }
         }
     }
     None
+}
+
+/// Measure LUFS for a specific time interval in an audio file.
+/// Returns None if no audio in that interval or measurement fails.
+fn audio_lufs_interval(ff: &Path, input: &Path, start_sec: f64, duration_sec: f64) -> Option<f64> {
+    let input_path = if ff.extension().map(|e| e == "exe").unwrap_or(false) {
+        to_windows_path(input)
+    } else {
+        input.to_string_lossy().into_owned()
+    };
+
+    // Extract segment and measure LUFS in one pass
+    // -ss before -i for fast seeking, then apply ebur128 to the extracted segment
+    let out = Command::new(ff)
+        .args([
+            "-ss",
+            &format!("{:.3}", start_sec),
+            "-i",
+            &input_path,
+            "-t",
+            &format!("{:.3}", duration_sec),
+            "-af",
+            "ebur128",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .expect("ffmpeg interval measurement");
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for line in stderr.lines() {
+        if line.trim().starts_with("I:") && line.contains("LUFS") {
+            let rest = line.trim().strip_prefix("I:").unwrap_or("");
+            if let Some(num_str) = rest.split_whitespace().next()
+                && let Ok(db) = num_str.parse::<f64>()
+            {
+                return Some(db);
+            }
+        }
+    }
+    None
+}
+
+/// PCM volume statistics (peak and mean/RMS) for a time interval.
+struct PcmVolumeStats {
+    max_volume_db: f64,
+    mean_volume_db: f64,
+}
+
+/// Measure PCM peak and mean volume for a specific time interval using volumedetect.
+/// Returns None if measurement fails or no audio in interval.
+fn audio_pcm_stats(
+    ff: &Path,
+    input: &Path,
+    start_sec: f64,
+    duration_sec: f64,
+) -> Option<PcmVolumeStats> {
+    let input_path = if ff.extension().map(|e| e == "exe").unwrap_or(false) {
+        to_windows_path(input)
+    } else {
+        input.to_string_lossy().into_owned()
+    };
+
+    let out = Command::new(ff)
+        .args([
+            "-ss",
+            &format!("{:.3}", start_sec),
+            "-i",
+            &input_path,
+            "-t",
+            &format!("{:.3}", duration_sec),
+            "-af",
+            "volumedetect",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .expect("ffmpeg volumedetect measurement");
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let mut max_volume_db: Option<f64> = None;
+    let mut mean_volume_db: Option<f64> = None;
+
+    for line in stderr.lines() {
+        // Parse: [Parsed_volumedetect_0 @ ...] max_volume: -70.5 dB
+        if line.contains("max_volume:")
+            && let Some(pos) = line.find("max_volume:")
+        {
+            let rest = &line[pos + "max_volume:".len()..];
+            if let Some(num_str) = rest.split_whitespace().next() {
+                max_volume_db = num_str.parse::<f64>().ok();
+            }
+        }
+        // Parse: [Parsed_volumedetect_0 @ ...] mean_volume: -91.3 dB
+        if line.contains("mean_volume:")
+            && let Some(pos) = line.find("mean_volume:")
+        {
+            let rest = &line[pos + "mean_volume:".len()..];
+            if let Some(num_str) = rest.split_whitespace().next() {
+                mean_volume_db = num_str.parse::<f64>().ok();
+            }
+        }
+    }
+
+    match (max_volume_db, mean_volume_db) {
+        (Some(max_db), Some(mean_db)) => Some(PcmVolumeStats {
+            max_volume_db: max_db,
+            mean_volume_db: mean_db,
+        }),
+        _ => None,
+    }
 }
 
 /// Verify audio export is silent by default.
@@ -422,7 +538,7 @@ fn default_export_is_silent() {
 
     let output = dir.join("output.mp4");
     let script = dir.join("filter.txt");
-    let cancel = CancellationToken::default();
+    let _cancel = CancellationToken::default();
 
     // Build spec with default AudioMode::Silent
     let spec = build_spec(
@@ -516,7 +632,7 @@ fn source_audio_export_includes_audio_stream() {
 
     let output = dir.join("output.mp4");
     let script = dir.join("filter.txt");
-    let cancel = CancellationToken::default();
+    let _cancel = CancellationToken::default();
 
     // Build spec with AudioMode::SourceAudio
     let spec = build_spec(
@@ -664,7 +780,7 @@ fn mixed_audio_timeline_synthesizes_silence() {
 
     let output = dir.join("output.mp4");
     let script = dir.join("filter.txt");
-    let cancel = CancellationToken::default();
+    let _cancel = CancellationToken::default();
 
     let spec = build_spec(
         &graph,
@@ -710,15 +826,94 @@ fn mixed_audio_timeline_synthesizes_silence() {
     );
 
     // Verify audio has energy (first half has tone, second half is silence)
-    // With 1 second of tone and 1 second of silence, LUFS should be around -23 to -26
-    // (integrated loudness averages over the whole duration)
-    let lufs = audio_lufs(&ff, &output).expect("audio loudness measurement");
-    // Note: With half the duration being silence, the integrated loudness will be lower
-    // than the pure tone case, but should still be measurable
+    // Timeline: [tone 0-1s][silence 1-2s]
+    // Test interior windows avoiding boundary transitions:
+    // - Tone window: 0.3-0.7s (should have measurable energy)
+    // - Silence window: 1.3-1.7s (should be near zero)
+
+    // Measure tone portion (interior of first segment)
+    let tone_lufs = audio_lufs_interval(&ff, &output, 0.3, 0.4).expect("tone interval measurement");
     assert!(
-        lufs > -45.0,
-        "Mixed timeline should have measurable energy from tone portion (LUFS={})",
-        lufs
+        tone_lufs > -35.0,
+        "Tone interval (0.3-0.7s) should have measurable energy (LUFS={})",
+        tone_lufs
+    );
+
+    // Measure silence portion (interior of second segment)
+    let silence_lufs =
+        audio_lufs_interval(&ff, &output, 1.3, 0.4).expect("silence interval measurement");
+    // Silence should be near -70 LUFS or lower (effectively silent)
+    // Note: anullsrc produces digital silence (exact zeros), but AAC encoding
+    // may add minor quantization noise, so we allow some tolerance
+    assert!(
+        silence_lufs < -50.0,
+        "Silence interval (1.3-1.7s) should be near-silent (LUFS={}), not {}",
+        silence_lufs,
+        silence_lufs
+    );
+
+    // Verify tone is significantly louder than silence (LUFS)
+    let db_difference = tone_lufs - silence_lufs;
+    assert!(
+        db_difference > 15.0,
+        "Tone ({:.1} LUFS) should be significantly louder than silence ({:.1} LUFS), diff={:.1} dB",
+        tone_lufs,
+        silence_lufs,
+        db_difference
+    );
+
+    // PCM peak/RMS measurements (volumedetect) — independent silence proof
+    // Tone window: 0.3-0.7s (interior of first segment)
+    let tone_pcm = audio_pcm_stats(&ff, &output, 0.3, 0.4).expect("tone PCM stats");
+    // A 440Hz sine tone should have peak well above -30 dB
+    assert!(
+        tone_pcm.max_volume_db > -30.0,
+        "Tone interval peak ({:.1} dB) should be > -30 dB",
+        tone_pcm.max_volume_db
+    );
+    assert!(
+        tone_pcm.mean_volume_db > -40.0,
+        "Tone interval mean ({:.1} dB) should be > -40 dB",
+        tone_pcm.mean_volume_db
+    );
+
+    // Silence window: 1.3-1.7s (interior of second segment)
+    let silence_pcm = audio_pcm_stats(&ff, &output, 1.3, 0.4).expect("silence PCM stats");
+    // AAC-encoded silence should have peak below -50 dB
+    // (anullsrc produces exact zeros; AAC quantization noise is far below)
+    assert!(
+        silence_pcm.max_volume_db < -50.0,
+        "Silence interval peak ({:.1} dB) should be < -50 dB",
+        silence_pcm.max_volume_db
+    );
+    assert!(
+        silence_pcm.mean_volume_db < -60.0,
+        "Silence interval mean ({:.1} dB) should be < -60 dB",
+        silence_pcm.mean_volume_db
+    );
+
+    // Verify PCM peak ordering: tone peak >> silence peak
+    let pcm_peak_diff = tone_pcm.max_volume_db - silence_pcm.max_volume_db;
+    assert!(
+        pcm_peak_diff > 20.0,
+        "Tone peak ({:.1} dB) should be >20 dB above silence peak ({:.1} dB), diff={:.1} dB",
+        tone_pcm.max_volume_db,
+        silence_pcm.max_volume_db,
+        pcm_peak_diff
+    );
+
+    // Record measured values for report
+    eprintln!(
+        "Mixed timeline LUFS: tone={:.1}, silence={:.1}, diff={:.1} dB",
+        tone_lufs, silence_lufs, db_difference
+    );
+    eprintln!(
+        "Mixed timeline PCM:  tone_peak={:.1} dB, tone_mean={:.1} dB | silence_peak={:.1} dB, silence_mean={:.1} dB | peak_diff={:.1} dB",
+        tone_pcm.max_volume_db,
+        tone_pcm.mean_volume_db,
+        silence_pcm.max_volume_db,
+        silence_pcm.mean_volume_db,
+        pcm_peak_diff
     );
 
     let _ = fs::remove_dir_all(&dir);
