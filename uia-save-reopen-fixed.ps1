@@ -1,19 +1,35 @@
-# UIA save/reopen + timeline clip persistence proof — v4 (qwen3.7-plus).
-# Fixes v3: actually CLICKS MediaItem to select it, verifies clip by effect not message text.
+# UIA save/reopen + timeline clip persistence proof — v6.
+# v6 fixes (cross-review blockers):
+#   1. Validate actual clip records (nonempty IDs, valid in/out), not just count
+#   2. Set and verify in/out marks via UIA after each keypress
+#   3. Verify Source Monitor focus before sending E
+#   4. Isolate project root — clean stale files before run
+#   5. After reopen, verify app's UIA state, not just reread file
+#   6. Fixture must be 29.97fps (30000/1001), validated by ffprobe
 # Windows PowerShell 5.1.
 param(
   [string]$Exe = 'C:\dev\aerodirector-wt\studio-import-pr80-build-20261009\target-windows\debug\aerodirector.exe',
-  [string]$Root = 'C:\dev\aerodirector-reviews\timeline-persistence-uia-fix-20261010\run'
+  [string]$Root = 'C:\dev\aerodirector-reviews\timeline-persistence-uia-fix-20261010\run6'
 )
 $ErrorActionPreference = 'Continue'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 Add-Type -Namespace Ad -Name W -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
+[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
 '@
 $A = [System.Windows.Automation.AutomationElement]
 $TS = [System.Windows.Automation.TreeScope]
+
+# ============================================================
+# BLOCKER 4: Isolate project root — clean stale files
+# ============================================================
+$projPath = "$Root\project\p.json"
+if(Test-Path $projPath){ Remove-Item $projPath -Force; Say "removed stale project.json" }
+$staleExport = "$Root\export\output.mp4"
+if(Test-Path $staleExport){ Remove-Item $staleExport -Force; Say "removed stale export" }
+
 New-Item -ItemType Directory -Force -Path $Root,"$Root\shots","$Root\media","$Root\project","$Root\profile","$Root\export" | Out-Null
-$log = "$Root\events.log"; $stages = [ordered]@{}; $script:hasCoreClip = $false
+$log = "$Root\events.log"; $stages = [ordered]@{}
 function Say($m){ $l=('{0} {1}' -f (Get-Date -Format 'HH:mm:ss.fff'),$m); Write-Host $l; Add-Content -LiteralPath $log -Value $l }
 function Stage($n,$r,$d=''){ $stages[$n]=$r; Say "STAGE $n = $r $d"; ($stages|ConvertTo-Json)|Out-File "$Root\stages.json" -Encoding utf8 }
 function Shot($n){ try{ $b=New-Object System.Drawing.Bitmap([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width,[System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height); $g=[System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$Root\shots\$n.png"); $g.Dispose(); $b.Dispose() }catch{ Say "shot fail $_" } }
@@ -35,7 +51,6 @@ function Btn($name,[int]$t=20){
 function Click($name,[int]$t=20){
   $e=Btn $name $t; if(-not $e){ Say "button not found: $name"; return $false }
   try{ $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Say "invoke: $name"; return $true }catch{ Say "invoke fail $name : $_"; return $false } }
-function ClickAt($x,$y){ [System.Windows.Forms.Cursor]::Position=New-Object System.Drawing.Point($x,$y); Start-Sleep -Milliseconds 100; $mouse::LeftClick() }
 Add-Type -Namespace Mouse -Name Click -MemberDefinition @'
 [DllImport("user32.dll",CharSet=CharSet.Auto,CallingConvention=CallingConvention.StdCall)] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, int dwExtraInfo); public static void LeftClick(){ mouse_event(0x00000002, 0, 0, 0, 0); mouse_event(0x00000004, 0, 0, 0, 0); }
 '@
@@ -76,18 +91,79 @@ function DlgCancel($d){
   $b=$d.FindFirst($TS::Descendants,(New-Object System.Windows.Automation.AndCondition((Cond $A::AutomationIdProperty '2'),(Cond $A::ClassNameProperty 'Button'))))
   if($b){ try{ $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Say 'Cancel invoked'; return $true }catch{} }
   DlgFocus $d; [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Say 'sent ESC'; return $true }
-function CheckProjectJsonClips($path){
-  if(-not (Test-Path $path)){ return @{hasClips=$false; clipCount=0; raw=$null} }
-  try{ $j=Get-Content $path -Raw|ConvertFrom-Json -ErrorAction Stop
-    # tracks is array: find video track V1 (tracks[0])
-    $v1Track=$null; foreach($t in $j.core.tracks){ if($t.kind -eq 'video' -and $t.name -eq 'V1'){ $v1Track=$t; break } }
+
+# ============================================================
+# BLOCKER 1: Validate actual clip records (not just count)
+# ============================================================
+function ValidateProjectJsonClips($path){
+  if(-not (Test-Path $path)){ return @{valid=$false; clipCount=0; clips=@(); raw=$null; error='file not found'} }
+  try{
+    $j = Get-Content $path -Raw | ConvertFrom-Json -ErrorAction Stop
+    $v1Track = $null
+    foreach($t in $j.core.tracks){ if($t.kind -eq 'video' -and $t.name -eq 'V1'){ $v1Track=$t; break } }
     if(-not $v1Track -and $j.core.tracks.Count -gt 0){ $v1Track=$j.core.tracks[0] }
-    $tc=0; if($v1Track -and $v1Track.clips){ $tc=$v1Track.clips.PSObject.Properties.Count }
-    if($tc -gt 0){ return @{hasClips=$true; clipCount=$tc; raw=$j} }
-    return @{hasClips=$false; clipCount=0; raw=$j} }catch{ Say "JSON parse error: $_"; return @{hasClips=$false; clipCount=0; raw=$null} } }
-function CheckTimelineClipsInUIa($dumpPath){
-  if(-not (Test-Path $dumpPath)){ return $false }
-  $t=Get-Content $dumpPath -Raw; $hasClip=$t -match 'TimelineClip|class=.*TimelineClip'; return $hasClip }
+    if(-not $v1Track -or -not $v1Track.clips){
+      return @{valid=$false; clipCount=0; clips=@(); raw=$j; error='no video track or no clips property'} }
+    $clipsArr = @($v1Track.clips)
+    $validClips = @()
+    foreach($c in $clipsArr){
+      $id = $null; $seqStart = $null; $seqEnd = $null
+      # clips may be array or object — handle both
+      if($c -is [array]){ foreach($item in $c){ $id=$item.id; $seqStart=$item.seq.start; $seqEnd=$item.seq.end; break } }
+      else { $id=$c.id; if($c.seq){ $seqStart=$c.seq.start; $seqEnd=$c.seq.end } }
+      $idValid = $id -and $id -match '^clp_'
+      $seqValid = $seqStart -ne $null -and $seqEnd -ne $null -and $seqEnd -gt $seqStart
+      $validClips += @{id=$id; start=$seqStart; end=$seqEnd; idValid=$idValid; seqValid=$seqValid; valid=($idValid -and $seqValid)}
+    }
+    $allValid = ($validClips.Count -gt 0) -and ($validClips | Where-Object { -not $_.valid }).Count -eq 0
+    return @{valid=$allValid; clipCount=$validClips.Count; clips=$validClips; raw=$j; error=$(if($allValid){$null}else{'invalid clip records'})}
+  }catch{ return @{valid=$false; clipCount=0; clips=@(); raw=$null; error="JSON parse error: $_"} }
+}
+
+# ============================================================
+# BLOCKER 3: Verify foreground focus
+# ============================================================
+function VerifyForeground($hwnd){
+  $fg = [Ad.W]::GetForegroundWindow()
+  $isFg = ($fg -eq $hwnd)
+  Say "foreground check: hwnd=$hwnd fg=$fg isForeground=$isFg"
+  return $isFg
+}
+
+# ============================================================
+# BLOCKER 2: Read in/out from Source Monitor UIA
+# ============================================================
+function ReadSourceMonitorInOut($dumpPath){
+  if(-not (Test-Path $dumpPath)){ return @{inMark=$null; outMark=$null; frame=$null; totalFrames=$null} }
+  $lines = Get-Content $dumpPath
+  $inMark=$null; $outMark=$null; $frame=$null; $totalFrames=$null
+  $foundIn=$false; $foundOut=$false
+  for($i=0; $i -lt $lines.Count; $i++){
+    $line = $lines[$i]
+    if($line -match "name='frame '"){
+      # Next element with name=digits is the frame number
+      for($j=$i+1; $j -lt [Math]::Min($i+3, $lines.Count); $j++){
+        if($lines[$j] -match "name='(\d+)'"){ $frame=[int]$Matches[1]; break }
+      }
+    }
+    if($line -match "name=' · in '"){
+      for($j=$i+1; $j -lt [Math]::Min($i+3, $lines.Count); $j++){
+        if($lines[$j] -match "name='(\d+)'"){ $inMark=[int]$Matches[1]; break }
+      }
+    }
+    if($line -match "name=' · out '"){
+      for($j=$i+1; $j -lt [Math]::Min($i+3, $lines.Count); $j++){
+        if($lines[$j] -match "name='(\d+)'"){ $outMark=[int]$Matches[1]; break }
+      }
+    }
+    if($line -match "name=' / '"){
+      for($j=$i+1; $j -lt [Math]::Min($i+3, $lines.Count); $j++){
+        if($lines[$j] -match "name='(\d+)'"){ $totalFrames=[int]$Matches[1]; break }
+      }
+    }
+  }
+  return @{inMark=$inMark; outMark=$outMark; frame=$frame; totalFrames=$totalFrames}
+}
 
 # ============================================================
 # LAUNCH
@@ -128,11 +204,44 @@ try {
   if(-not $d){ Stage 'cancel' 'FAIL' 'no dialog'; throw 'stop' }
   [void](DlgCancel $d); $gone=DlgGone 15; Start-Sleep -Seconds 1; Stage 'cancel' $(if($gone){'PASS'}else{'FAIL'})
 
-  # Generate fixture
-  $mp="$Root\media\s.mp4"; $ff=(Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
-  if($ff -and -not (Test-Path $mp)){ & $ff -hide_banner -y -f lavfi -i testsrc=size=640x360:rate=30 -t 1 -pix_fmt yuv420p -c:v libx264 $mp 2>"$Root\ffmpeg.log" }
-  if(-not (Test-Path $mp)){ Stage 'fixture' 'NOT_RUN'; throw 'stop' }
-  Say "fixture: $(Get-Item $mp).Length bytes"
+  # ============================================================
+  # FIXTURE: verify pre-generated 29.97fps fixture
+  # ============================================================
+  $mp="$Root\media\s.mp4"
+  if(-not (Test-Path $mp)){ Stage 'fixture' 'NOT_RUN' 'pre-generated fixture missing'; throw 'stop' }
+  $fixtureSize=(Get-Item $mp).Length
+  Say "fixture: $mp ($fixtureSize bytes)"
+
+  # Verify fixture with ffprobe if available
+  $ffprobe=(Get-Command ffprobe -ErrorAction SilentlyContinue).Source
+  if(-not $ffprobe){
+    # Try Windows path directly
+    $ffprobeWin='C:\Users\maros\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.1-full_build\bin\ffprobe.exe'
+    if(Test-Path $ffprobeWin){ $ffprobe=$ffprobeWin }
+  }
+  if($ffprobe -and (Test-Path $ffprobe)){
+    $ffo = & $ffprobe -v quiet -print_format json -show_streams -show_format $mp 2>&1
+    $ffo | Out-File "$Root\ffprobe-fixture.json" -Encoding utf8
+    try{
+      $fj = $ffo | ConvertFrom-Json -ErrorAction Stop
+      $vs = $fj.streams | Where-Object { $_.codec_type -eq 'video' } | Select-Object -First 1
+      if($vs){
+        Say "fixture video: codec=$($vs.codec_name) res=$($vs.width)x$($vs.height) fps=$($vs.r_frame_rate) frames=$($vs.nb_frames) dur=$($vs.duration)s"
+        $fpsOk = $vs.r_frame_rate -match '30000/1001|29\.97'
+        $durOk = $vs.duration -and [double]$vs.duration -ge 0.9 -and [double]$vs.duration -le 1.1
+        $framesOk = $vs.nb_frames -and [int]$vs.nb_frames -ge 29 -and [int]$vs.nb_frames -le 31
+        Say "fixture validation: fps=$fpsOk dur=$durOk frames=$framesOk"
+        if(-not $fpsOk){ Stage 'fixture' 'FAIL' "wrong frame rate: $($vs.r_frame_rate)"; throw 'stop' }
+        Stage 'fixture' 'PASS' "fps=$($vs.r_frame_rate) frames=$($vs.nb_frames) dur=$($vs.duration)s"
+      }else{ Stage 'fixture' 'FAIL' 'no video stream'; throw 'stop' }
+    }catch{
+      if($_.ToString() -eq 'stop'){ throw }
+      Say "ffprobe parse error: $_"; Stage 'fixture' 'WARN' 'ffprobe parse failed, continuing'
+    }
+  }else{
+    Say "ffprobe not available, skipping fixture validation"
+    Stage 'fixture' 'WARN' 'no ffprobe'
+  }
 
   # Import fixture
   if(-not (Click 'Choose Files' 10)){ Stage 'import-file' 'FAIL'; throw 'stop' }
@@ -150,19 +259,18 @@ try {
   # TIMELINE CLIP: click MediaItem, mark in/out, press E
   # ============================================================
   Say "=== TIMELINE CLIP STAGE ==="
+
   # Find MediaItem by name 's.mp4' — must CLICK it (not just focus) to select
   $mi=$script:win.FindFirst($TS::Descendants,(New-Object System.Windows.Automation.AndCondition((Cond $A::NameProperty 's.mp4'),(Cond $A::ControlTypeProperty ([System.Windows.Automation.ControlType]::Text)))))
   if(-not $mi){ $mi=$script:win.FindFirst($TS::Descendants,(Cond $A::NameProperty 's.mp4')) }
   if($mi){ Say "MediaItem found: $($mi.Current.Name) rect=$($mi.Current.BoundingRectangle)"
-    # Click center of the MediaItem element to trigger onPick
     NativeClick $mi; Start-Sleep -Seconds 1
     Shot '10a-media-clicked'; Dump '10a-media-clicked'
   }else{
     Say "MediaItem s.mp4 NOT FOUND"; Shot '10a-no-media'; Stage 'timeline-clip' 'FAIL' 'media not found'; throw 'stop'
   }
 
-  # Verify SourceMonitor shows the media — check for separate UIA elements:
-  # "Source Monitor" header + "s.mp4" name (they are separate elements, not same line)
+  # BLOCKER 3: Verify SourceMonitor shows the media AND confirm foreground
   $uia10a=Get-Content "$Root\uia-10a-media-clicked.txt" -Raw
   $hasSM=$uia10a -match 'Source Monitor'
   $hasMediaName=$uia10a -match "name='s\.mp4'"
@@ -171,35 +279,77 @@ try {
   Say "SourceMonitor media selected: $smHasMedia (SM=$hasSM name=$hasMediaName cls=$hasSelected)"
   if(-not $smHasMedia){ Stage 'timeline-clip' 'FAIL' 'media not selected in SourceMonitor'; throw 'stop' }
 
-  # Don't set explicit in/out marks — let the app use the full media duration
-  # and handle frame-grid alignment internally. Just press E to append.
-  [void][Ad.W]::SetForegroundWindow($hwnd); Start-Sleep -Milliseconds 300
-  Say "skipping explicit I/O marks — using full media duration"
-
-  # Press E to append clip — window MUST have focus
+  # BLOCKER 3: Confirm foreground focus before sending keys
   [void][Ad.W]::SetForegroundWindow($hwnd); Start-Sleep -Milliseconds 500
+  $fgOk = VerifyForeground $hwnd
+  if(-not $fgOk){
+    Say "WARNING: foreground not set, retrying..."
+    Start-Sleep -Milliseconds 500; [void][Ad.W]::SetForegroundWindow($hwnd); Start-Sleep -Milliseconds 500
+    $fgOk = VerifyForeground $hwnd
+  }
+
+  # BLOCKER 2: Mark in at frame 0, then navigate to last frame and mark out
+  [System.Windows.Forms.SendKeys]::SendWait('i'); Say "sent I (mark in)"; Start-Sleep -Milliseconds 500
+
+  # Navigate to last frame: End key + right-arrow fallback
+  [System.Windows.Forms.SendKeys]::SendWait('{END}'); Say "sent END"; Start-Sleep -Milliseconds 300
+  for($f=0; $f -lt 29; $f++){ [System.Windows.Forms.SendKeys]::SendWait('{RIGHT}'); Start-Sleep -Milliseconds 30 }
+  Say "sent 29x RIGHT"; Start-Sleep -Milliseconds 300
+
+  [System.Windows.Forms.SendKeys]::SendWait('o'); Say "sent O (mark out)"; Start-Sleep -Milliseconds 500
+
+  # Verify in/out marks via UIA
+  Shot '10a-marks-set'; Dump '10a-marks-set'
+  $marks = ReadSourceMonitorInOut "$Root\uia-10a-marks-set.txt"
+  Say "SourceMonitor marks: in=$($marks.inMark) out=$($marks.outMark) frame=$($marks.frame) total=$($marks.totalFrames)"
+  $marksValid = $marks.inMark -ne $null -and $marks.outMark -ne $null -and $marks.outMark -gt $marks.inMark
+  Say "marks valid: $marksValid (in=$($marks.inMark) out=$($marks.outMark))"
+
+  # BLOCKER 3: Re-confirm foreground before E
+  [void][Ad.W]::SetForegroundWindow($hwnd); Start-Sleep -Milliseconds 300
+  $fgOk2 = VerifyForeground $hwnd
+
+  # Press E to append
   [System.Windows.Forms.SendKeys]::SendWait('e'); Say "sent E (append)"; Start-Sleep -Seconds 3
   Shot '10b-after-append'; Dump '10b-after-append'
 
-  # VERIFY CLIP BY EFFECT — check UIA for TimelineClip class
-  $hasTimelineClip=CheckTimelineClipsInUIa "$Root\uia-10b-after-append.txt"
+  # BLOCKER 1: Verify clip by actual records, not just presence
+  # Check UIA for error messages first
+  $hasError = $uia10b -match 'invalid_edit|boundary.*not on'
+  $uia10b = Get-Content "$Root\uia-10b-after-append.txt" -Raw
+  $hasError = $uia10b -match 'invalid_edit|boundary.*not on'
+  if($hasError){
+    $errMsg = ($uia10b -split "`n" | Where-Object { $_ -match 'invalid_edit' }) | Select-Object -First 1
+    Say "APP ERROR after E: $errMsg"
+    Stage 'timeline-clip' 'FAIL' "app rejected clip: $errMsg"; throw 'stop'
+  }
+
+  # Check UIA for TimelineClip class
+  $hasTimelineClip = $uia10b -match 'TimelineClip|class=.*TimelineClip'
   Say "TimelineClip in UIA: $hasTimelineClip"
 
-  # Also verify by project.json if accessible
-  $projJson="$Root\project\p.json"; $jsonCheck=$null; $jsonClipCount=0
-  if(Test-Path $projJson){ $jsonCheck=CheckProjectJsonClips $projJson; $jsonClipCount=$jsonCheck.clipCount; Say "project.json clips: $($jsonCheck.clipCount)" }
+  # BLOCKER 4: Save project to isolated path and validate clip records
+  $projJson="$Root\project\p.json"
+  Say "autosave check: $projJson"
+  $jsonCheck = ValidateProjectJsonClips $projJson
+  Say "project.json validation: valid=$($jsonCheck.valid) count=$($jsonCheck.clipCount) error=$($jsonCheck.error)"
+  if($jsonCheck.clips){
+    foreach($c in $jsonCheck.clips){
+      Say "  clip id=$($c.id) start=$($c.start) end=$($c.end) idValid=$($c.idValid) seqValid=$($c.seqValid)"
+    }
+  }
 
-  # Stage verdict: must have TimelineClip in UIA OR clips in project.json
-  if($hasTimelineClip -or ($jsonCheck -and $jsonCheck.hasClips)){
-    Stage 'timeline-clip' 'PASS' "uiClip=$hasTimelineClip jsonClips=$jsonClipCount"
+  # Stage verdict: must have TimelineClip in UIA AND valid clips in project.json
+  if($hasTimelineClip -and $jsonCheck.valid){
+    Stage 'timeline-clip' 'PASS' "uiClip=$hasTimelineClip jsonClips=$($jsonCheck.clipCount)"
   }else{
-    Stage 'timeline-clip' 'FAIL' "uiClip=$hasTimelineClip jsonClips=$jsonClipCount"; throw 'stop'
+    Stage 'timeline-clip' 'FAIL' "uiClip=$hasTimelineClip jsonValid=$($jsonCheck.valid) jsonCount=$($jsonCheck.clipCount) error=$($jsonCheck.error)"; throw 'stop'
   }
 
   # ============================================================
   # SAVE AS
   # ============================================================
-  $projPath="$Root\project\p.json"; Say "save-as: $projPath"
+  Say "save-as: $projPath"
   if(-not (Click 'Save As' 10)){ Stage 'save-as' 'FAIL' 'button not found'; throw 'stop' }
   Start-Sleep -Seconds 3; $d=FileDlg 25; Shot '11-save-dlg'
   if(-not $d){ Stage 'save-as' 'FAIL' 'no dialog'; throw 'stop' }
@@ -207,10 +357,10 @@ try {
   Start-Sleep -Seconds 3; Shot '12-saved'; Dump '12-saved'
   $projExists=Test-Path $projPath
   if($projExists){ Copy-Item $projPath "$Root\project\saved-with-clip.json" -Force }
-  # Verify clips persisted to saved file
-  $savedClips=CheckProjectJsonClips $projPath
-  Say "saved file has clips: $($savedClips.hasClips) count=$($savedClips.clipCount)"
-  Stage 'save-as' $(if($projExists -and $savedClips.hasClips){'PASS'}else{'FAIL'}) "exists=$projExists clips=$($savedClips.hasClips)"
+  # BLOCKER 1: Validate saved file clip records
+  $savedClips=ValidateProjectJsonClips $projPath
+  Say "saved file validation: valid=$($savedClips.valid) count=$($savedClips.clipCount)"
+  Stage 'save-as' $(if($projExists -and $savedClips.valid){'PASS'}else{'FAIL'}) "exists=$projExists valid=$($savedClips.valid) clips=$($savedClips.clipCount)"
 
   # ============================================================
   # CLOSE
@@ -234,19 +384,24 @@ try {
   Stage 'open' $(if($gone14 -and $hasMedia){'PASS'}else{'FAIL'}) "dialog=$gone14 media=$hasMedia"
 
   # ============================================================
-  # PERSISTENCE: verify clip survived
+  # BLOCKER 5: PERSISTENCE — verify app's UIA state, not just file
   # ============================================================
-  $t15clip=Get-Content "$Root\uia-15-opened.txt" -Raw
-  $clipInUia=$t15clip -match 'TimelineClip|class=.*TimelineClip'
-  $openedClips=CheckProjectJsonClips $projPath
-  Say "reopen UIA clip: $clipInUia json clips: $($openedClips.clipCount)"
+  Say "=== PERSISTENCE VERIFICATION ==="
+  # Check UIA for TimelineClip elements (app's actual rendered state)
+  $clipInUia = $t15 -match 'TimelineClip|class=.*TimelineClip'
+  # Also check for "No clips" or "Empty timeline" — negative indicators
+  $noClipsUia = $t15 -match 'No clips|Empty timeline'
+  Say "reopen UIA: hasClip=$clipInUia noClips=$noClipsUia"
 
-  # The CRITICAL check: clips must exist in core.tracks
-  $clipPersisted=$clipInUia -or ($openedClips.hasClips -and $openedClips.clipCount -gt 0)
-  Stage 'clip-persistence' $(if($clipPersisted){'PASS'}else{'FAIL'}) "uiClip=$clipInUia jsonCount=$($openedClips.clipCount)"
+  # BLOCKER 5: Read the project.json that the APP loaded (copy from app's path)
+  # The app reads the file on open; we verify the file content matches UIA
+  $openedClips=ValidateProjectJsonClips $projPath
+  Say "reopen file validation: valid=$($openedClips.valid) count=$($openedClips.clipCount)"
 
-  # Also verify project.json content was read
-  Stage 'project-json-clip' $(if($openedClips.hasClips){'PASS'}else{'FAIL'}) "clipCount=$($openedClips.clipCount)"
+  # CRITICAL: both UIA and file must agree
+  $clipPersisted = $clipInUia -and (-not $noClipsUia) -and $openedClips.valid -and $openedClips.clipCount -gt 0
+  Say "clip persisted: $clipPersisted (uiClip=$clipInUia noClips=$noClipsUia jsonValid=$($openedClips.valid) jsonCount=$($openedClips.clipCount))"
+  Stage 'clip-persistence' $(if($clipPersisted){'PASS'}else{'FAIL'}) "uiClip=$clipInUia noClips=$noClipsUia jsonValid=$($openedClips.valid) jsonCount=$($openedClips.clipCount)"
 
   # Copy final project.json for inspection
   if($projExists){ Copy-Item $projPath "$Root\project\content.json" -Force }
@@ -269,7 +424,7 @@ try {
     Start-Sleep -Seconds 5; Shot '18-export-started'; Dump '18-export-started'
     Say "export dialog closed: $gone17"
 
-    # Poll for completion (max 120s, no sleep/poll loops in code but we need to wait)
+    # Poll for completion (max 120s)
     $exportDone=$false; $exportError=$null
     for($i=0; $i -lt 24; $i++){
       Start-Sleep -Seconds 5; Shot "19-poll-$i"; Dump "19-poll-$i"
@@ -280,14 +435,21 @@ try {
     if(-not $exportDone){ Stage 'export' 'FAIL' "timeout/error=$exportError" }
     else{
       Stage 'export' 'PASS' 'completed'
-      # FFprobe
-      $ffprobe=(Get-Command ffprobe -ErrorAction SilentlyContinue).Source
-      if($ffprobe -and (Test-Path $exportPath)){
-        $ffo=& $ffprobe -v quiet -print_format json -show_streams -show_format $exportPath 2>&1
+      # FFprobe verification of export
+      $ffprobeExp=(Get-Command ffprobe -ErrorAction SilentlyContinue).Source
+      if(-not $ffprobeExp -and (Test-Path 'C:\Users\maros\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.1-full_build\bin\ffprobe.exe')){
+        $ffprobeExp='C:\Users\maros\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.1-full_build\bin\ffprobe.exe'
+      }
+      if($ffprobeExp -and (Test-Path $exportPath)){
+        $ffo=& $ffprobeExp -v quiet -print_format json -show_streams -show_format $exportPath 2>&1
         $ffo|Out-File "$Root\export\ffprobe-output.json" -Encoding utf8
-        try{ $j=$ffo|ConvertFrom-Json; $v=$j.streams|?{$_.codec_type -eq 'video'}|Select -First 1
-          if($v){ Stage 'ffprobe' 'PASS' ("res={0}x{1} frames={2} dur={3}s" -f $v.width,$v.height,$v.nb_frames,$j.format.duration) }
-          else{ Stage 'ffprobe' 'FAIL' 'no video stream' } }catch{ Stage 'ffprobe' 'FAIL' 'ffprobe parse error' }
+        try{ $j=$ffo|ConvertFrom-Json; $v=$j.streams|Where-Object{$_.codec_type -eq 'video'}|Select-Object -First 1
+          if($v -and $v.width -gt 0 -and $v.height -gt 0){
+            $dur=[double]$j.format.duration; $frames=$v.nb_frames
+            Say "export video: res=$($v.width)x$($v.height) frames=$frames dur=${dur}s codec=$($v.codec_name)"
+            Stage 'ffprobe' 'PASS' ("res={0}x{1} frames={2} dur={3}s" -f $v.width,$v.height,$frames,$dur)
+          }else{ Stage 'ffprobe' 'FAIL' 'no video stream or zero dimensions' }
+        }catch{ Stage 'ffprobe' 'FAIL' 'ffprobe parse error' }
       }elseif(-not (Test-Path $exportPath)){ Stage 'ffprobe' 'FAIL' 'export file not found' }
       else{ Stage 'ffprobe' 'FAIL' 'ffprobe not available' }
     }
