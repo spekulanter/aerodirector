@@ -64,14 +64,19 @@ function orderedBoxes(clips: TimelineClip[], refs: Map<string, HTMLDivElement>, 
     .sort((a, z) => a.clip.sequence_start - z.clip.sequence_start);
 }
 
-export function Timeline() {
+interface TimelineProps {
+  selectedClipId?: string | null;
+  onClipSelect?: (clipId: string | null) => void;
+}
+
+export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: TimelineProps = {}) {
   const { mode, state, busy: projectBusy, edit, undo, redo } = useProject();
   // Manual edits wait for an in-flight One Tap / regeneration of this project.
   const { generationBusy } = useJobs();
   const busy = projectBusy || generationBusy;
   const clips = state?.timeline.clips ?? [];
   const revision = state?.revision.revision ?? '0';
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(externalSelectedId ?? null);
   const [playhead, setPlayhead] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
   const [markerLeft, setMarkerLeft] = useState<number | null>(null);
@@ -245,6 +250,7 @@ export function Timeline() {
             onClick={(e) => {
               e.stopPropagation();
               setSelected(c.clip_id);
+              onClipSelect?.(c.clip_id);
               setPlayheadFromClientX(e.clientX);
             }}
             title={`clip ${c.clip_id} · media ${c.media_id} · ${formatSeqTime(c.duration, 705600000, gridNumber)}${c.protected ? ' · protected' : ''}`}

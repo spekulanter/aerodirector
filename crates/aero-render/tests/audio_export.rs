@@ -1189,3 +1189,238 @@ fn audio_trim_with_offset_over_one_second() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Helper: render a single-segment timeline with given audio parameters and return the output path.
+fn render_with_audio_params(
+    ff: &Path,
+    dir: &Path,
+    frames: i64,
+    gain_db: f64,
+    fade_in: SeqTime,
+    fade_out: SeqTime,
+) -> PathBuf {
+    fs::create_dir_all(dir).unwrap();
+    let source = dir.join("source.mkv");
+    create_video_with_audio(ff, &source, frames, true);
+
+    let segment = RenderSegment {
+        media_id: MediaId(1),
+        source_in: ExactTime::ZERO,
+        source_out: ExactTime::new((frames * 1001).into(), 30_000).unwrap(),
+        seq_start: SeqTime::ZERO,
+        duration: SeqTime(frames * FrameRate::Fps29_97.frame_flicks()),
+        source_first_frame: 0,
+        source_end_frame: frames,
+        sequence_first_frame: 0,
+        frame_count: frames as u64,
+        audio_gain_db: gain_db,
+        audio_fade_in: fade_in,
+        audio_fade_out: fade_out,
+    };
+
+    let graph = RenderGraph {
+        frame_rate: Rational32::new(30_000, 1001),
+        resolution: OutputResolution {
+            width: 64,
+            height: 64,
+        },
+        segments: vec![segment],
+        total_frames: frames as u64,
+    };
+
+    let media = vec![MediaDescriptor {
+        id: MediaId(1),
+        original_path: source,
+        proxy_path: None,
+        frame_rate: Rational32::new(30_000, 1001),
+        time_base: Rational32::new(1, 30_000),
+        frame_count: frames as u64,
+        duration: SrcTime::new((frames * 1001).into(), Rational32::new(1, 30_000)),
+        resolution: Resolution {
+            width: 64,
+            height: 64,
+        },
+        has_audio: true,
+        dji_summary: None,
+        srt_path: None,
+    }];
+
+    let output = dir.join("output.mp4");
+    let script = dir.join("filter.txt");
+    let _cancel = CancellationToken::default();
+
+    let spec = build_spec(
+        &graph,
+        &media,
+        &Resolver,
+        RenderSettings::Export1080p,
+        ff,
+        &script,
+        &output,
+        Encoder::Libx264,
+        AudioMode::SourceAudio,
+    )
+    .unwrap();
+
+    let args = convert_args_for_windows_ffmpeg(&spec.args);
+    let result = Command::new(&spec.program)
+        .args(&args)
+        .output()
+        .expect("render");
+
+    assert!(
+        result.status.success(),
+        "render failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    output
+}
+
+/// Verify that -6dB gain reduces measured volume by approximately 6dB compared to unity.
+#[test]
+fn gain_reduces_measured_volume() {
+    let ff = require_ffmpeg();
+    let _probe = require_ffprobe();
+
+    let dir = tmp();
+    fs::create_dir_all(&dir).unwrap();
+
+    // 90 frames = ~3 seconds at 29.97fps
+    let frames = 90;
+
+    // Render at unity (0dB)
+    let unity_output = render_with_audio_params(
+        &ff,
+        &dir.join("unity"),
+        frames,
+        0.0,
+        SeqTime::ZERO,
+        SeqTime::ZERO,
+    );
+    // Render at -6dB gain
+    let gain_output = render_with_audio_params(
+        &ff,
+        &dir.join("gain"),
+        frames,
+        -6.0,
+        SeqTime::ZERO,
+        SeqTime::ZERO,
+    );
+
+    let unity_lufs = audio_lufs(&ff, &unity_output).expect("unity LUFS");
+    let gain_lufs = audio_lufs(&ff, &gain_output).expect("gain LUFS");
+
+    // -6dB gain should reduce LUFS by approximately 6dB (allow tolerance for codec)
+    let diff = unity_lufs - gain_lufs;
+    assert!(
+        diff > 3.0 && diff < 9.0,
+        "Gain -6dB should reduce LUFS by ~6dB, but unity={:.1} LUFS, gain={:.1} LUFS, diff={:.1}dB",
+        unity_lufs,
+        gain_lufs,
+        diff
+    );
+
+    // PCM peak: gain output should have lower peak
+    let unity_pcm = audio_pcm_stats(&ff, &unity_output, 0.5, 1.0).expect("unity PCM");
+    let gain_pcm = audio_pcm_stats(&ff, &gain_output, 0.5, 1.0).expect("gain PCM");
+
+    assert!(
+        gain_pcm.max_volume_db < unity_pcm.max_volume_db,
+        "Gain -6dB peak ({:.1}dB) should be lower than unity peak ({:.1}dB)",
+        gain_pcm.max_volume_db,
+        unity_pcm.max_volume_db
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Verify that fade-in makes the beginning quiet while the middle stays loud.
+#[test]
+fn fade_in_starts_quiet_ends_loud() {
+    let ff = require_ffmpeg();
+    let probe = require_ffprobe();
+
+    let dir = tmp();
+    fs::create_dir_all(&dir).unwrap();
+
+    // 150 frames = ~5 seconds at 29.97fps
+    let frames = 150;
+    // Fade-in: 2 seconds = 2 * 705_600_000 flicks
+    let fade_in_flicks = SeqTime(2 * 705_600_000);
+
+    let output = render_with_audio_params(&ff, &dir, frames, 0.0, fade_in_flicks, SeqTime::ZERO);
+
+    assert!(
+        has_audio_stream(&probe, &output),
+        "Fade-in export should have audio stream"
+    );
+
+    // First 0.5s should be quiet (within the 2s fade-in)
+    let start_lufs = audio_lufs_interval(&ff, &output, 0.0, 0.5).expect("start LUFS");
+    // Middle 1s (2.5-3.5s) should be loud (past the fade-in)
+    let mid_lufs = audio_lufs_interval(&ff, &output, 2.5, 1.0).expect("mid LUFS");
+
+    let diff = mid_lufs - start_lufs;
+    assert!(
+        diff > 6.0,
+        "Fade-in: middle ({:.1} LUFS) should be >6dB louder than start ({:.1} LUFS), diff={:.1}dB",
+        mid_lufs,
+        start_lufs,
+        diff
+    );
+
+    assert!(
+        start_lufs < -25.0,
+        "Fade-in start should be quiet ({} LUFS), expected < -25 LUFS",
+        start_lufs
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Verify that fade-out makes the end quiet while the beginning stays loud.
+#[test]
+fn fade_out_starts_loud_ends_quiet() {
+    let ff = require_ffmpeg();
+    let probe = require_ffprobe();
+
+    let dir = tmp();
+    fs::create_dir_all(&dir).unwrap();
+
+    // 150 frames = ~5 seconds at 29.97fps
+    let frames = 150;
+    // Fade-out: 2 seconds
+    let fade_out_flicks = SeqTime(2 * 705_600_000);
+
+    let output = render_with_audio_params(&ff, &dir, frames, 0.0, SeqTime::ZERO, fade_out_flicks);
+
+    assert!(
+        has_audio_stream(&probe, &output),
+        "Fade-out export should have audio stream"
+    );
+
+    // Middle (1-2s) should be loud
+    let mid_lufs = audio_lufs_interval(&ff, &output, 1.0, 1.0).expect("mid LUFS");
+    // Last 0.8s should be quiet (within the 2s fade-out)
+    let total_dur = frames as f64 * 1001.0 / 30000.0;
+    let end_start = total_dur - 1.0;
+    let end_lufs = audio_lufs_interval(&ff, &output, end_start, 0.8).expect("end LUFS");
+
+    let diff = mid_lufs - end_lufs;
+    assert!(
+        diff > 6.0,
+        "Fade-out: middle ({:.1} LUFS) should be >6dB louder than end ({:.1} LUFS), diff={:.1}dB",
+        mid_lufs,
+        end_lufs,
+        diff
+    );
+
+    assert!(
+        end_lufs < -25.0,
+        "Fade-out end should be quiet ({} LUFS), expected < -25 LUFS",
+        end_lufs
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

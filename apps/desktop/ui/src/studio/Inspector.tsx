@@ -1,18 +1,185 @@
+import { useCallback, useRef, useState } from 'react';
 import { Button } from '../components/Button';
+import { useProject } from '../project/store';
+import type { TimelineClip } from '../bindings';
 
 interface InspectorProps {
+  clip: TimelineClip | null;
   onExport: () => void;
   onQuickAdjust: () => void;
 }
 
-export function Inspector({ onExport, onQuickAdjust }: InspectorProps) {
+export function Inspector({ clip, onExport, onQuickAdjust }: InspectorProps) {
+  const { edit, state } = useProject();
+  const revision = state?.revision.revision ?? '0';
+  const inFlight = useRef(false);
+
+  const applyAudioEdit = useCallback(async (request: Parameters<typeof edit>[0]) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      await edit(request);
+    } finally {
+      inFlight.current = false;
+    }
+  }, [edit]);
+
+  if (!clip) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+        <h3>Inspector</h3>
+        <p style={{ color: 'var(--color-text-muted)' }}>Select a clip</p>
+        <div style={{ flex: 1 }} />
+        <Button primary onClick={onExport} style={{ marginTop: 'var(--space-4)', width: '100%' }}>Export</Button>
+        <Button onClick={onQuickAdjust} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Quick Adjust</Button>
+      </div>
+    );
+  }
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto' }}>
       <h3>Inspector</h3>
-      <p style={{ color: 'var(--color-text-muted)' }}>Select a clip</p>
+      <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
+        Clip {clip.clip_id.slice(-8)}
+      </div>
+
+      <AudioSection
+        clip={clip}
+        revision={revision}
+        onApply={applyAudioEdit}
+      />
+
       <div style={{ flex: 1 }} />
       <Button primary onClick={onExport} style={{ marginTop: 'var(--space-4)', width: '100%' }}>Export</Button>
       <Button onClick={onQuickAdjust} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Quick Adjust</Button>
+    </div>
+  );
+}
+
+interface AudioSectionProps {
+  clip: TimelineClip;
+  revision: string;
+  onApply: (request: Parameters<typeof useProject>()[0]['edit']) => Promise<void>;
+}
+
+function AudioSection({ clip, onApply }: AudioSectionProps) {
+  const [gainValue, setGainValue] = useState(clip.audio_gain_db);
+  const [fadeInValue, setFadeInValue] = useState(clip.audio_fade_in);
+  const [fadeOutValue, setFadeOutValue] = useState(clip.audio_fade_out);
+
+  const gainDb = clip.audio_gain_db;
+  const fadeInSec = clip.audio_fade_in / 705_600_000;
+  const fadeOutSec = clip.audio_fade_out / 705_600_000;
+
+  const handleGainChange = (newGain: number) => {
+    setGainValue(newGain);
+  };
+
+  const handleGainCommit = () => {
+    const clamped = Math.max(-60, Math.min(12, gainValue));
+    const rounded = Math.round(clamped * 10) / 10;
+    setGainValue(rounded);
+    if (rounded !== clip.audio_gain_db) {
+      void onApply({ type: 'set_audio_gain', clip_id: clip.clip_id, gain_db: rounded });
+    }
+  };
+
+  const handleFadeInChange = (newFadeIn: number) => {
+    setFadeInValue(newFadeIn);
+  };
+
+  const handleFadeInCommit = () => {
+    const flicks = Math.round(fadeInValue * 705_600_000);
+    const aligned = Math.round(flicks / 14700) * 14700;
+    setFadeInValue(aligned / 705_600_000);
+    if (aligned !== clip.audio_fade_in) {
+      void onApply({ type: 'set_audio_fade_in', clip_id: clip.clip_id, duration: aligned });
+    }
+  };
+
+  const handleFadeOutChange = (newFadeOut: number) => {
+    setFadeOutValue(newFadeOut);
+  };
+
+  const handleFadeOutCommit = () => {
+    const flicks = Math.round(fadeOutValue * 705_600_000);
+    const aligned = Math.round(flicks / 14700) * 14700;
+    setFadeOutValue(aligned / 705_600_000);
+    if (aligned !== clip.audio_fade_out) {
+      void onApply({ type: 'set_audio_fade_out', clip_id: clip.clip_id, duration: aligned });
+    }
+  };
+
+  return (
+    <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 'var(--space-2)' }}>
+      <h4 style={{ fontSize: '13px', marginBottom: 'var(--space-2)' }}>Audio</h4>
+
+      <div style={{ marginBottom: 'var(--space-2)' }}>
+        <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: '2px' }}>
+          Gain (dB)
+        </label>
+        <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+          <input
+            type="range"
+            min={-60}
+            max={12}
+            step={0.1}
+            value={gainValue}
+            onChange={(e) => handleGainChange(parseFloat(e.target.value))}
+            onMouseUp={handleGainCommit}
+            style={{ flex: 1 }}
+          />
+          <input
+            type="number"
+            min={-60}
+            max={12}
+            step={0.1}
+            value={gainValue}
+            onChange={(e) => handleGainChange(parseFloat(e.target.value) || 0)}
+            onBlur={handleGainCommit}
+            style={{ width: '60px', fontSize: '11px' }}
+          />
+        </div>
+        <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
+          Current: {gainDb.toFixed(1)} dB
+        </div>
+      </div>
+
+      <div style={{ marginBottom: 'var(--space-2)' }}>
+        <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: '2px' }}>
+          Fade-in (seconds)
+        </label>
+        <input
+          type="number"
+          min={0}
+          step={0.001}
+          value={fadeInValue}
+          onChange={(e) => handleFadeInChange(parseFloat(e.target.value) || 0)}
+          onBlur={handleFadeInCommit}
+          style={{ width: '80px', fontSize: '11px' }}
+        />
+        <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
+          Current: {fadeInSec.toFixed(3)}s
+        </div>
+      </div>
+
+      <div style={{ marginBottom: 'var(--space-2)' }}>
+        <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: '2px' }}>
+          Fade-out (seconds)
+        </label>
+        <input
+          type="number"
+          min={0}
+          step={0.001}
+          value={fadeOutValue}
+          onChange={(e) => handleFadeOutChange(parseFloat(e.target.value) || 0)}
+          onBlur={handleFadeOutCommit}
+          style={{ width: '80px', fontSize: '11px' }}
+        />
+        <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
+          Current: {fadeOutSec.toFixed(3)}s
+        </div>
+      </div>
     </div>
   );
 }
