@@ -19,21 +19,24 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
 
   const applyAudioEdit = useCallback(async (request: EditRequest) => {
     // Always enqueue first, then drain. This ensures the initial edit and any
-    // queued edits follow the same FIFO path, and a failure on the initial
-    // edit cannot skip the drain of already-queued requests.
+    // queued edits follow the same FIFO path.
     queue.current.push(request);
     if (inFlight.current) return;
     inFlight.current = true;
     try {
       while (queue.current.length > 0) {
         const next = queue.current.shift()!;
-        try {
-          await edit(next);
-        } catch {
-          // An error on one edit must not stall the remaining queued edits.
-          // The backend's revision check will reject stale edits naturally.
-        }
+        // Each edit() call captures the current revision via expectedRevision().
+        // On success, state is refreshed so the next edit gets a fresh revision.
+        // On failure, state is NOT refreshed, so we stop draining to avoid
+        // silently discarding remaining edits with stale revisions. They stay
+        // in the queue and will be retried on the next user interaction.
+        await edit(next);
       }
+    } catch {
+      // Stop draining on first failure. Remaining edits stay in the queue.
+      // The backend's revision check ensures we don't apply stale edits.
+      // The next user interaction will retry the queue with a fresh revision.
     } finally {
       inFlight.current = false;
     }
