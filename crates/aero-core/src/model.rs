@@ -558,15 +558,14 @@ fn validate_clip(
     }
     // Audio metadata validation (gain/fade) - only when media has audio
     let has_audio = match &clip.content {
-        ClipContent::Media { media: media_id, .. } => {
-            media.get(*media_id).map(|m| m.has_audio).unwrap_or(false)
-        }
+        ClipContent::Media {
+            media: media_id, ..
+        } => media.get(*media_id).map(|m| m.has_audio).unwrap_or(false),
         ClipContent::Title { .. } => false,
     };
-    
+
     if has_audio {
-        if clip.audio_gain_db.abs() > f64::EPSILON
-            && !(-60.0..=12.0).contains(&clip.audio_gain_db)
+        if clip.audio_gain_db.abs() > f64::EPSILON && !(-60.0..=12.0).contains(&clip.audio_gain_db)
         {
             return Err(ValidationError::GainOutOfRange {
                 clip: id,
@@ -580,10 +579,7 @@ fn validate_clip(
             } else {
                 clip.audio_fade_out
             };
-            return Err(ValidationError::FadeExceedsHalfDuration {
-                clip: id,
-                duration,
-            });
+            return Err(ValidationError::FadeExceedsHalfDuration { clip: id, duration });
         }
         let audio_grid = AUDIO_GRID.sample_flicks();
         if clip.audio_fade_in.0 % audio_grid != 0 || clip.audio_fade_out.0 % audio_grid != 0 {
@@ -592,10 +588,7 @@ fn validate_clip(
             } else {
                 clip.audio_fade_out
             };
-            return Err(ValidationError::FadeMisaligned {
-                clip: id,
-                duration,
-            });
+            return Err(ValidationError::FadeMisaligned { clip: id, duration });
         }
     }
     Ok(())

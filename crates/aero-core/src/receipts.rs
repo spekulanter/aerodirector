@@ -593,8 +593,12 @@ impl From<ReceiptCommand> for Command {
             },
             ReceiptCommand::ToggleSourceRule { rule, add } => Self::ToggleSourceRule { rule, add },
             ReceiptCommand::SetAudioGain { clip, gain_db } => Self::SetAudioGain { clip, gain_db },
-            ReceiptCommand::SetAudioFadeIn { clip, duration } => Self::SetAudioFadeIn { clip, duration },
-            ReceiptCommand::SetAudioFadeOut { clip, duration } => Self::SetAudioFadeOut { clip, duration },
+            ReceiptCommand::SetAudioFadeIn { clip, duration } => {
+                Self::SetAudioFadeIn { clip, duration }
+            }
+            ReceiptCommand::SetAudioFadeOut { clip, duration } => {
+                Self::SetAudioFadeOut { clip, duration }
+            }
         }
     }
 }
