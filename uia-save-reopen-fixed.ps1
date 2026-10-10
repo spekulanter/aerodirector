@@ -130,7 +130,7 @@ try {
 
   # Generate fixture
   $mp="$Root\media\s.mp4"; $ff=(Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
-  if($ff){ & $ff -hide_banner -y -f lavfi -i testsrc=size=640x360:rate=30 -t 2 -pix_fmt yuv420p -c:v libx264 $mp 2>"$Root\ffmpeg.log" }
+  if($ff -and -not (Test-Path $mp)){ & $ff -hide_banner -y -f lavfi -i testsrc=size=640x360:rate=30 -t 1 -pix_fmt yuv420p -c:v libx264 $mp 2>"$Root\ffmpeg.log" }
   if(-not (Test-Path $mp)){ Stage 'fixture' 'NOT_RUN'; throw 'stop' }
   Say "fixture: $(Get-Item $mp).Length bytes"
 
