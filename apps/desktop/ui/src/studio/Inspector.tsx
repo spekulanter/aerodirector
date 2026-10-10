@@ -12,57 +12,7 @@ interface InspectorProps {
 }
 
 export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }: InspectorProps) {
-  const { edit, state } = useProject();
-  const revision = state?.revision.revision ?? '0';
-  const inFlight = useRef(false);
-  const blocked = useRef(false);
-  const queue = useRef<EditRequest[]>([]);
-  const [queueError, setQueueError] = useState<string | null>(null);
-
-  const drainQueue = useCallback(async () => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    try {
-      while (queue.current.length > 0) {
-        // Peek at the head; only remove after successful edit.
-        const next = queue.current[0];
-        let ok = false;
-        try {
-          ok = await edit(next);
-        } catch {
-          // edit() rejected its Promise — treat same as returning false.
-          ok = false;
-        }
-        if (!ok) {
-          // Retain the failed request at the head plus all successors.
-          // Enter blocked state: new arrivals will append but not drain.
-          blocked.current = true;
-          setQueueError('Audio edit failed. Retry to try again.');
-          return;
-        }
-        // Success: remove the head and clear any previous error.
-        queue.current.shift();
-        setQueueError(null);
-      }
-    } finally {
-      inFlight.current = false;
-    }
-  }, [edit]);
-
-  const applyAudioEdit = useCallback(async (request: EditRequest) => {
-    queue.current.push(request);
-    // Only drain if not blocked. Blocked queue waits for explicit Retry.
-    if (!blocked.current) {
-      await drainQueue();
-    }
-  }, [drainQueue]);
-
-  const retryQueue = useCallback(async () => {
-    // Clear blocked state and resume FIFO drain from the retained head.
-    blocked.current = false;
-    setQueueError(null);
-    await drainQueue();
-  }, [drainQueue]);
+  const { edit } = useProject();
 
   if (!clip) {
     return (
@@ -86,10 +36,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
       <AudioSection
         key={clip.clip_id}
         clip={clip}
-        revision={revision}
-        onApply={applyAudioEdit}
-        queueError={queueError}
-        onRetry={retryQueue}
+        edit={edit}
       />
 
       <div style={{ flex: 1 }} />
@@ -102,20 +49,60 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
 
 interface AudioSectionProps {
   clip: TimelineClip;
-  revision: string;
-  onApply: (request: EditRequest) => Promise<void>;
-  queueError: string | null;
-  onRetry: () => Promise<void>;
+  edit: (request: EditRequest) => Promise<boolean>;
 }
 
-function AudioSection({ clip, onApply, queueError, onRetry }: AudioSectionProps) {
+function AudioSection({ clip, edit }: AudioSectionProps) {
   const [gainValue, setGainValue] = useState(clip.audio_gain_db);
   const [fadeInValue, setFadeInValue] = useState(clip.audio_fade_in / 705_600_000);
   const [fadeOutValue, setFadeOutValue] = useState(clip.audio_fade_out / 705_600_000);
   const editing = useRef(false);
 
-  // Sync local state when the clip's authoritative values change externally
-  // (undo/redo, batch edit) and the user is not actively editing.
+  // Queue state lives here (keyed by clip_id) so it resets on clip change.
+  const inFlight = useRef(false);
+  const blocked = useRef(false);
+  const queue = useRef<EditRequest[]>([]);
+  const [queueError, setQueueError] = useState<string | null>(null);
+
+  const drainQueue = useCallback(async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      while (queue.current.length > 0) {
+        const next = queue.current[0];
+        let ok = false;
+        try {
+          ok = await edit(next);
+        } catch {
+          ok = false;
+        }
+        if (!ok) {
+          blocked.current = true;
+          setQueueError('Audio edit failed. Retry to try again.');
+          return;
+        }
+        queue.current.shift();
+        setQueueError(null);
+      }
+    } finally {
+      inFlight.current = false;
+    }
+  }, [edit]);
+
+  const applyAudioEdit = useCallback(async (request: EditRequest) => {
+    queue.current.push(request);
+    if (!blocked.current) {
+      await drainQueue();
+    }
+  }, [drainQueue]);
+
+  const retryQueue = useCallback(async () => {
+    blocked.current = false;
+    setQueueError(null);
+    await drainQueue();
+  }, [drainQueue]);
+
+  // Sync local state when the clip's authoritative values change externally.
   useEffect(() => {
     if (editing.current) return;
     setGainValue(clip.audio_gain_db);
@@ -132,13 +119,13 @@ function AudioSection({ clip, onApply, queueError, onRetry }: AudioSectionProps)
     setGainValue(newGain);
   };
 
-  const handleGainCommit = () => {
+  const commitGain = () => {
     const clamped = Math.max(-60, Math.min(12, gainValue));
     const rounded = Math.round(clamped * 10) / 10;
     setGainValue(rounded);
     editing.current = false;
     if (rounded !== clip.audio_gain_db) {
-      void onApply({ type: 'set_audio_gain', clip_id: clip.clip_id, gain_db: rounded });
+      void applyAudioEdit({ type: 'set_audio_gain', clip_id: clip.clip_id, gain_db: rounded });
     }
   };
 
@@ -147,13 +134,13 @@ function AudioSection({ clip, onApply, queueError, onRetry }: AudioSectionProps)
     setFadeInValue(newFadeIn);
   };
 
-  const handleFadeInCommit = () => {
+  const commitFadeIn = () => {
     const flicks = Math.round(fadeInValue * 705_600_000);
     const aligned = Math.round(flicks / 14700) * 14700;
     setFadeInValue(aligned / 705_600_000);
     editing.current = false;
     if (aligned !== clip.audio_fade_in) {
-      void onApply({ type: 'set_audio_fade_in', clip_id: clip.clip_id, duration: aligned });
+      void applyAudioEdit({ type: 'set_audio_fade_in', clip_id: clip.clip_id, duration: aligned });
     }
   };
 
@@ -162,13 +149,13 @@ function AudioSection({ clip, onApply, queueError, onRetry }: AudioSectionProps)
     setFadeOutValue(newFadeOut);
   };
 
-  const handleFadeOutCommit = () => {
+  const commitFadeOut = () => {
     const flicks = Math.round(fadeOutValue * 705_600_000);
     const aligned = Math.round(flicks / 14700) * 14700;
     setFadeOutValue(aligned / 705_600_000);
     editing.current = false;
     if (aligned !== clip.audio_fade_out) {
-      void onApply({ type: 'set_audio_fade_out', clip_id: clip.clip_id, duration: aligned });
+      void applyAudioEdit({ type: 'set_audio_fade_out', clip_id: clip.clip_id, duration: aligned });
     }
   };
 
@@ -190,7 +177,7 @@ function AudioSection({ clip, onApply, queueError, onRetry }: AudioSectionProps)
           gap: '8px',
         }}>
           <span style={{ color: 'var(--color-danger, #dc2626)' }}>{queueError}</span>
-          <Button onClick={() => void onRetry()} style={{ fontSize: '11px', padding: '2px 8px' }}>
+          <Button onClick={() => void retryQueue()} style={{ fontSize: '11px', padding: '2px 8px' }}>
             Retry
           </Button>
         </div>
@@ -208,8 +195,9 @@ function AudioSection({ clip, onApply, queueError, onRetry }: AudioSectionProps)
             step={0.1}
             value={gainValue}
             onChange={(e) => handleGainChange(parseFloat(e.target.value))}
-            onMouseUp={handleGainCommit}
-            onKeyUp={handleGainCommit}
+            onMouseUp={commitGain}
+            onKeyUp={commitGain}
+            onBlur={commitGain}
             style={{ flex: 1 }}
           />
           <input
@@ -219,7 +207,7 @@ function AudioSection({ clip, onApply, queueError, onRetry }: AudioSectionProps)
             step={0.1}
             value={gainValue}
             onChange={(e) => handleGainChange(parseFloat(e.target.value) || 0)}
-            onBlur={handleGainCommit}
+            onBlur={commitGain}
             style={{ width: '60px', fontSize: '11px' }}
           />
         </div>
@@ -238,7 +226,7 @@ function AudioSection({ clip, onApply, queueError, onRetry }: AudioSectionProps)
           step={0.001}
           value={fadeInValue}
           onChange={(e) => handleFadeInChange(parseFloat(e.target.value) || 0)}
-          onBlur={handleFadeInCommit}
+          onBlur={commitFadeIn}
           style={{ width: '80px', fontSize: '11px' }}
         />
         <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
@@ -256,7 +244,7 @@ function AudioSection({ clip, onApply, queueError, onRetry }: AudioSectionProps)
           step={0.001}
           value={fadeOutValue}
           onChange={(e) => handleFadeOutChange(parseFloat(e.target.value) || 0)}
-          onBlur={handleFadeOutCommit}
+          onBlur={commitFadeOut}
           style={{ width: '80px', fontSize: '11px' }}
         />
         <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
