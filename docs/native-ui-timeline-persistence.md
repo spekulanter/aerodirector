@@ -1,3 +1,5 @@
+# UNVALIDATED EXPERIMENTAL HARNESS - DO NOT RUN
+
 # Native UI Timeline Persistence Proof
 
 This script proves that the AeroDirector app correctly persists clips across save/close/reopen cycles.
