@@ -104,13 +104,15 @@ function ValidateProjectJsonClips($path){
     if(-not $v1Track -and $j.core.tracks.Count -gt 0){ $v1Track=$j.core.tracks[0] }
     if(-not $v1Track -or -not $v1Track.clips){
       return @{valid=$false; clipCount=0; clips=@(); raw=$j; error='no video track or no clips property'} }
-    $clipsArr = @($v1Track.clips)
     $validClips = @()
-    foreach($c in $clipsArr){
-      $id = $null; $seqStart = $null; $seqEnd = $null
-      # clips may be array or object — handle both
-      if($c -is [array]){ foreach($item in $c){ $id=$item.id; $seqStart=$item.seq.start; $seqEnd=$item.seq.end; break } }
-      else { $id=$c.id; if($c.seq){ $seqStart=$c.seq.start; $seqEnd=$c.seq.end } }
+    # clips is a dict keyed by clip ID (e.g. {"clp_0000000000000001": {id, seq, content}})
+    $clipsObj = $v1Track.clips
+    $clipEntries = $clipsObj.PSObject.Properties
+    foreach($prop in $clipEntries){
+      $c = $prop.Value
+      $id = $prop.Name  # dict key is the clip ID
+      $seqStart = $null; $seqEnd = $null
+      if($c.seq){ $seqStart=$c.seq.start; $seqEnd=$c.seq.end }
       $idValid = $id -and $id -match '^clp_'
       $seqValid = $seqStart -ne $null -and $seqEnd -ne $null -and $seqEnd -gt $seqStart
       $validClips += @{id=$id; start=$seqStart; end=$seqEnd; idValid=$idValid; seqValid=$seqValid; valid=($idValid -and $seqValid)}
