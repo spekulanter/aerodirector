@@ -44,6 +44,54 @@ fn ffprobe() -> Option<PathBuf> {
         .or_else(|| Some("ffprobe".into()))
 }
 
+/// Verify FFmpeg is available and working. Panics if required but unavailable.
+/// Tests should call this at the start when FFmpeg is required.
+fn require_ffmpeg() -> PathBuf {
+    let ff = ffmpeg().expect("AERO_FFMPEG must be set for audio export tests");
+    if !ff.exists() {
+        panic!(
+            "FFmpeg not found at {:?}. Set AERO_FFMPEG to a valid FFmpeg binary path.",
+            ff
+        );
+    }
+    // Verify it actually works
+    let result = Command::new(&ff)
+        .args(["-version"])
+        .output()
+        .expect("FFmpeg should be executable");
+    if !result.status.success() {
+        panic!(
+            "FFmpeg at {:?} is not working: {}",
+            ff,
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    ff
+}
+
+/// Verify ffprobe is available and working. Panics if required but unavailable.
+fn require_ffprobe() -> PathBuf {
+    let probe = ffprobe().expect("AERO_FFPROBE must be set for audio export tests");
+    if !probe.exists() {
+        panic!(
+            "FFprobe not found at {:?}. Set AERO_FFPROBE to a valid FFprobe binary path.",
+            probe
+        );
+    }
+    let result = Command::new(&probe)
+        .args(["-version"])
+        .output()
+        .expect("FFprobe should be executable");
+    if !result.status.success() {
+        panic!(
+            "FFprobe at {:?} is not working: {}",
+            probe,
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    probe
+}
+
 fn tmp() -> PathBuf {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -288,34 +336,32 @@ fn video_duration_seconds(probe: &Path, input: &Path) -> Option<f64> {
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
-/// Get audio RMS level in dB (approximate energy measurement).
-fn audio_rms_db(ff: &Path, input: &Path) -> Option<f64> {
-    // Use FFmpeg's ebur128 filter to get integrated loudness (approximates RMS).
-    let out = Command::new(ff)
-        .args([
-            "-v",
-            "error",
-            "-i",
-            &input.to_string_lossy(),
-            "-af",
-            "ebur128=framelogging=quiet",
-            "-f",
-            "null",
-        ])
-        .output()
-        .expect("ffmpeg rms measurement");
+/// Get audio integrated loudness in LUFS using ebur128 filter.
+/// Returns None if no audio or measurement fails.
+/// For reference: -23 LUFS is broadcast standard, -70 or lower is effectively silence.
+fn audio_lufs(ff: &Path, input: &Path) -> Option<f64> {
+    let input_path = if ff.extension().map(|e| e == "exe").unwrap_or(false) {
+        to_windows_path(input)
+    } else {
+        input.to_string_lossy().into_owned()
+    };
 
-    // Parse "I:" line from stderr for integrated loudness.
+    // ebur128 outputs to stderr, capture it
+    let out = Command::new(ff)
+        .args(["-i", &input_path, "-af", "ebur128", "-f", "null", "-"])
+        .output()
+        .expect("ffmpeg ebur128 measurement");
+
+    // Parse the final "I: X.X LUFS" line from stderr
     let stderr = String::from_utf8_lossy(&out.stderr);
     for line in stderr.lines() {
-        if line.contains("I:") {
-            // Parse " I:         -6.0 LUFS" format
-            if let Some(pos) = line.find("I:") {
-                let rest = &line[pos + 2..];
-                if let Some(num_str) = rest.split_whitespace().next() {
-                    if let Ok(db) = num_str.parse::<f64>() {
-                        return Some(db);
-                    }
+        // Match: "    I:         -21.8 LUFS"
+        if line.trim().starts_with("I:") && line.contains("LUFS") {
+            // Extract the number between "I:" and "LUFS"
+            let rest = line.trim().strip_prefix("I:").unwrap_or("");
+            if let Some(num_str) = rest.split_whitespace().next() {
+                if let Ok(db) = num_str.parse::<f64>() {
+                    return Some(db);
                 }
             }
         }
@@ -326,8 +372,8 @@ fn audio_rms_db(ff: &Path, input: &Path) -> Option<f64> {
 /// Verify audio export is silent by default.
 #[test]
 fn default_export_is_silent() {
-    let Some(ff) = ffmpeg() else { return };
-    let Some(probe) = ffprobe() else { return };
+    let ff = require_ffmpeg();
+    let probe = require_ffprobe();
 
     let dir = tmp();
     fs::create_dir_all(&dir).unwrap();
@@ -419,8 +465,8 @@ fn default_export_is_silent() {
 /// Verify audio export includes source audio when enabled.
 #[test]
 fn source_audio_export_includes_audio_stream() {
-    let Some(ff) = ffmpeg() else { return };
-    let Some(probe) = ffprobe() else { return };
+    let ff = require_ffmpeg();
+    let probe = require_ffprobe();
 
     let dir = tmp();
     fs::create_dir_all(&dir).unwrap();
@@ -519,14 +565,23 @@ fn source_audio_export_includes_audio_stream() {
         diff
     );
 
+    // Verify audio has measurable energy (not silence)
+    // A 440Hz sine tone should have LUFS around -20 to -25
+    let lufs = audio_lufs(&ff, &output).expect("audio loudness measurement");
+    assert!(
+        lufs > -40.0,
+        "Audio should have measurable energy (LUFS={} should be > -40)",
+        lufs
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }
 
 /// Verify mixed timeline: clip with audio + clip without audio.
 #[test]
 fn mixed_audio_timeline_synthesizes_silence() {
-    let Some(ff) = ffmpeg() else { return };
-    let Some(probe) = ffprobe() else { return };
+    let ff = require_ffmpeg();
+    let probe = require_ffprobe();
 
     let dir = tmp();
     fs::create_dir_all(&dir).unwrap();
@@ -654,14 +709,26 @@ fn mixed_audio_timeline_synthesizes_silence() {
         diff
     );
 
+    // Verify audio has energy (first half has tone, second half is silence)
+    // With 1 second of tone and 1 second of silence, LUFS should be around -23 to -26
+    // (integrated loudness averages over the whole duration)
+    let lufs = audio_lufs(&ff, &output).expect("audio loudness measurement");
+    // Note: With half the duration being silence, the integrated loudness will be lower
+    // than the pure tone case, but should still be measurable
+    assert!(
+        lufs > -45.0,
+        "Mixed timeline should have measurable energy from tone portion (LUFS={})",
+        lufs
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }
 
 /// Verify trimmed audio matches the trim points.
 #[test]
 fn audio_trim_matches_video_trim() {
-    let Some(ff) = ffmpeg() else { return };
-    let Some(probe) = ffprobe() else { return };
+    let ff = require_ffmpeg();
+    let probe = require_ffprobe();
 
     let dir = tmp();
     fs::create_dir_all(&dir).unwrap();
@@ -773,8 +840,8 @@ fn audio_trim_matches_video_trim() {
 /// This tests the atrim time format bug: "0.{:03}" produces wrong values for ms >= 1000.
 #[test]
 fn audio_trim_with_offset_over_one_second() {
-    let Some(ff) = ffmpeg() else { return };
-    let Some(probe) = ffprobe() else { return };
+    let ff = require_ffmpeg();
+    let probe = require_ffprobe();
 
     let dir = tmp();
     fs::create_dir_all(&dir).unwrap();
@@ -879,6 +946,32 @@ fn audio_trim_with_offset_over_one_second() {
     assert!(
         has_audio_stream(&probe, &output),
         "Trimmed export should have audio"
+    );
+
+    // Verify duration is ~1 second (30 frames at 29.97fps)
+    let audio_dur = audio_duration_seconds(&probe, &output).expect("audio duration");
+    let video_dur = video_duration_seconds(&probe, &output).expect("video duration");
+    let expected = 30.0 * 1001.0 / 30000.0; // ~1.001 seconds
+
+    assert!(
+        (video_dur - expected).abs() < 0.05,
+        "Video duration ({:.3}s) should be ~{:.3}s",
+        video_dur,
+        expected
+    );
+    assert!(
+        (audio_dur - video_dur).abs() < 0.05,
+        "Audio duration ({:.3}s) should match video ({:.3}s)",
+        audio_dur,
+        video_dur
+    );
+
+    // Verify audio has measurable energy (trimmed portion still has tone)
+    let lufs = audio_lufs(&ff, &output).expect("audio loudness measurement");
+    assert!(
+        lufs > -40.0,
+        "Trimmed audio should have measurable energy (LUFS={})",
+        lufs
     );
 
     let _ = fs::remove_dir_all(&dir);
