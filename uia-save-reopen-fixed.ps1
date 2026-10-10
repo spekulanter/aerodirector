@@ -112,10 +112,17 @@ function ValidateProjectJsonClips($path){
       $c = $prop.Value
       $id = $prop.Name  # dict key is the clip ID
       $seqStart = $null; $seqEnd = $null
+      $srcAnchorTicks = $null; $srcTbNum = $null; $srcTbDen = $null
+      $srcOffsetNum = $null; $srcOffsetDen = $null
       if($c.seq){ $seqStart=$c.seq.start; $seqEnd=$c.seq.end }
+      if($c.content -and $c.content.source){
+        $src = $c.content.source
+        if($src.anchor){ $srcAnchorTicks=$src.anchor.ticks; if($src.anchor.time_base){ $srcTbNum=$src.anchor.time_base.num; $srcTbDen=$src.anchor.time_base.den } }
+        if($src.offset){ $srcOffsetNum=$src.offset.num; $srcOffsetDen=$src.offset.den }
+      }
       $idValid = $id -and $id -match '^clp_'
       $seqValid = $seqStart -ne $null -and $seqEnd -ne $null -and $seqEnd -gt $seqStart
-      $validClips += @{id=$id; start=$seqStart; end=$seqEnd; idValid=$idValid; seqValid=$seqValid; valid=($idValid -and $seqValid)}
+      $validClips += @{id=$id; seqStart=$seqStart; seqEnd=$seqEnd; idValid=$idValid; seqValid=$seqValid; srcAnchorTicks=$srcAnchorTicks; srcTbNum=$srcTbNum; srcTbDen=$srcTbDen; srcOffsetNum=$srcOffsetNum; srcOffsetDen=$srcOffsetDen; valid=($idValid -and $seqValid)}
     }
     $allValid = ($validClips.Count -gt 0) -and ($validClips | Where-Object { -not $_.valid }).Count -eq 0
     return @{valid=$allValid; clipCount=$validClips.Count; clips=$validClips; raw=$j; error=$(if($allValid){$null}else{'invalid clip records'})}
@@ -346,16 +353,50 @@ try {
   Say "saved file validation: valid=$($savedClips.valid) count=$($savedClips.clipCount)"
   if($savedClips.clips){
     foreach($c in $savedClips.clips){
-      Say "  clip id=$($c.id) seq.start=$($c.start) seq.end=$($c.end) idValid=$($c.idValid) seqValid=$($c.seqValid)"
+      Say "  clip id=$($c.id) seq=[$($c.seqStart),$($c.seqEnd)] srcAnchor=$($c.srcAnchorTicks) tb=$($c.srcTbNum)/$($c.srcTbDen) offset=$($c.srcOffsetNum)/$($c.srcOffsetDen)"
     }
   }
-  # Cross-check: clip seq.start should match in mark
+  # Cross-check: both seq endpoints and source anchor against marks
+  $crossCheckOk = $true
   if($savedClips.valid -and $marksValid -and $savedClips.clips.Count -gt 0){
-    $firstClip = $savedClips.clips[0]
-    $expectedStart = $marks.inMark
-    $startMatch = ($firstClip.start -eq $expectedStart)
-    Say "clip cross-check: start=$($firstClip.start) expected=$expectedStart match=$startMatch"
-    if(-not $startMatch){ Say "WARNING: clip seq.start does not match in mark" }
+    $fc = $savedClips.clips[0]
+    # 1. seq.start must equal inMark (in sequence flicks — inMark is frame 0 = 0 flicks)
+    if($fc.seqStart -ne $marks.inMark){
+      Say "FAIL: clip seq.start=$($fc.seqStart) != inMark=$($marks.inMark)"
+      $crossCheckOk = $false
+    }
+    # 2. seq.end must equal (outMark+1) frames at project rate (29.97fps = 30000/1001)
+    #    frame_flicks = 705600000 * 1001 / 30000 = 23543520
+    $frameFlicks = 23543520
+    $expectedSeqEnd = ($marks.outMark + 1) * $frameFlicks
+    if($fc.seqEnd -ne $expectedSeqEnd){
+      Say "FAIL: clip seq.end=$($fc.seqEnd) != expected=$expectedSeqEnd (outMark+1=$($marks.outMark+1) * frameFlicks=$frameFlicks)"
+      $crossCheckOk = $false
+    }
+    # 3. Grid alignment: seq.end must be multiple of frameFlicks
+    $gridQuotient = [math]::Floor($fc.seqEnd / $frameFlicks)
+    $gridRemainder = $fc.seqEnd - ($gridQuotient * $frameFlicks)
+    if($gridRemainder -ne 0){
+      Say "FAIL: clip seq.end=$($fc.seqEnd) not on frame grid (remainder=$gridRemainder frameFlicks=$frameFlicks)"
+      $crossCheckOk = $false
+    }
+    # 4. Source anchor ticks must equal inMark in source time base
+    #    At 1/30000 time base, inMark=0 → anchor ticks=0
+    $srcAnchor = [long]$fc.srcAnchorTicks
+    if($srcAnchor -ne $marks.inMark){
+      Say "FAIL: source anchor ticks=$srcAnchor != inMark=$($marks.inMark)"
+      $crossCheckOk = $false
+    }
+    # 5. Source time base must match fixture rate (1/30000 for 30000/1001 source)
+    if($fc.srcTbDen -ne 30000 -or $fc.srcTbNum -ne 1){
+      Say "FAIL: source time_base=$($fc.srcTbNum)/$($fc.srcTbDen) expected 1/30000"
+      $crossCheckOk = $false
+    }
+    Say "clip cross-check: seq.start=$($fc.seqStart)==$($marks.inMark) seq.end=$($fc.seqEnd)==$expectedSeqEnd grid=$gridRemainder srcAnchor=$srcAnchor tb=$($fc.srcTbNum)/$($fc.srcTbDen) ok=$crossCheckOk"
+  }
+  if(-not $crossCheckOk){
+    Stage 'save-as' 'FAIL' "clip cross-check failed - see above"
+    throw 'stop'
   }
   Stage 'save-as' $(if($projExists -and $savedClips.valid){'PASS'}else{'FAIL'}) "exists=$projExists valid=$($savedClips.valid) clips=$($savedClips.clipCount)"
 
