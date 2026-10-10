@@ -136,3 +136,70 @@ fn clip_audio_fade_validation_valid() {
     let project = make_project(clip.clone());
     assert!(aero_core::model::validate(&project, &media).is_ok());
 }
+
+/// Backward compatibility: a Clip JSON without audio fields deserializes with zero defaults.
+/// This ensures old project files (saved before gain/fades were added) still load correctly.
+#[test]
+fn old_clip_json_without_audio_fields_deserializes_with_defaults() {
+    // Simulate a v1-era clip JSON that has no audio_gain_db, audio_fade_in, audio_fade_out
+    let old_clip_json = r#"{
+        "id": "clp_0000000000000001",
+        "seq": { "start": 0, "end": 235200000 },
+        "content": {
+            "type": "media",
+            "media": "med_0000000000000001",
+            "source": { "anchor": { "ticks": "0", "time_base": { "num": 1, "den": 48000 } }, "offset": { "num": "0", "den": "1" } }
+        }
+    }"#;
+
+    let clip: Clip = serde_json::from_str(old_clip_json).expect("old clip JSON should deserialize");
+    assert_eq!(
+        clip.audio_gain_db, 0.0,
+        "Default gain should be 0dB (unity)"
+    );
+    assert_eq!(
+        clip.audio_fade_in,
+        SeqTime::ZERO,
+        "Default fade-in should be ZERO"
+    );
+    assert_eq!(
+        clip.audio_fade_out,
+        SeqTime::ZERO,
+        "Default fade-out should be ZERO"
+    );
+}
+
+/// Backward compatibility: a Project JSON without audio fields in clips loads correctly.
+#[test]
+fn old_project_json_without_audio_fields_deserializes() {
+    let old_project_json = r#"{
+        "id": "prj_0000000000000001",
+        "frame_rate": "30/1",
+        "tracks": [{
+            "id": "trk_0000000000000001",
+            "name": "V1",
+            "kind": "video",
+            "magnetic": true,
+            "clips": {
+                "clp_0000000000000001": {
+                    "id": "clp_0000000000000001",
+                    "seq": { "start": 0, "end": 235200000 },
+                    "content": {
+                        "type": "media",
+                        "media": "med_0000000000000001",
+                        "source": { "anchor": { "ticks": "0", "time_base": { "num": 1, "den": 48000 } }, "offset": { "num": "0", "den": "1" } }
+                    }
+                }
+            }
+        }],
+        "pinned_ranges": [],
+        "source_rules": []
+    }"#;
+
+    let project: Project =
+        serde_json::from_str(old_project_json).expect("old project JSON should deserialize");
+    let clip = &project.tracks[0].clips[&ClipId(1)];
+    assert_eq!(clip.audio_gain_db, 0.0);
+    assert_eq!(clip.audio_fade_in, SeqTime::ZERO);
+    assert_eq!(clip.audio_fade_out, SeqTime::ZERO);
+}
