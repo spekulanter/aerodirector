@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { useProject } from '../project/store';
 import type { EditRequest, TimelineClip } from '../bindings';
+import { prepareGain, prepareFade, dedupCommit, FLICKS_PER_SEC } from './inspectorAudioDedup';
 
 interface InspectorProps {
   clip: TimelineClip | null;
@@ -54,9 +55,15 @@ interface AudioSectionProps {
 
 function AudioSection({ clip, edit }: AudioSectionProps) {
   const [gainValue, setGainValue] = useState(clip.audio_gain_db);
-  const [fadeInValue, setFadeInValue] = useState(clip.audio_fade_in / 705_600_000);
-  const [fadeOutValue, setFadeOutValue] = useState(clip.audio_fade_out / 705_600_000);
+  const [fadeInValue, setFadeInValue] = useState(clip.audio_fade_in / FLICKS_PER_SEC);
+  const [fadeOutValue, setFadeOutValue] = useState(clip.audio_fade_out / FLICKS_PER_SEC);
   const editing = useRef(false);
+
+  // Track last committed values to suppress duplicate submissions from
+  // rapid mouseup/blur/keyup events while the clip hasn't changed.
+  const lastCommittedGain = useRef(clip.audio_gain_db);
+  const lastCommittedFadeIn = useRef(clip.audio_fade_in);
+  const lastCommittedFadeOut = useRef(clip.audio_fade_out);
 
   // Queue state lives here (keyed by clip_id) so it resets on clip change.
   const inFlight = useRef(false);
@@ -102,60 +109,73 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
     await drainQueue();
   }, [drainQueue]);
 
-  // Sync local state when the clip's authoritative values change externally.
+  // Sync local state and dedup tracking when the clip's authoritative values change externally.
   useEffect(() => {
     if (editing.current) return;
     setGainValue(clip.audio_gain_db);
-    setFadeInValue(clip.audio_fade_in / 705_600_000);
-    setFadeOutValue(clip.audio_fade_out / 705_600_000);
-  }, [clip.audio_gain_db, clip.audio_fade_in, clip.audio_fade_out]);
+    setFadeInValue(clip.audio_fade_in / FLICKS_PER_SEC);
+    setFadeOutValue(clip.audio_fade_out / FLICKS_PER_SEC);
+    lastCommittedGain.current = clip.audio_gain_db;
+    lastCommittedFadeIn.current = clip.audio_fade_in;
+    lastCommittedFadeOut.current = clip.audio_fade_out;
+  }, [clip.clip_id, clip.audio_gain_db, clip.audio_fade_in, clip.audio_fade_out]);
 
   const gainDb = clip.audio_gain_db;
-  const fadeInSec = clip.audio_fade_in / 705_600_000;
-  const fadeOutSec = clip.audio_fade_out / 705_600_000;
+  const fadeInSec = clip.audio_fade_in / FLICKS_PER_SEC;
+  const fadeOutSec = clip.audio_fade_out / FLICKS_PER_SEC;
 
   const handleGainChange = (newGain: number) => {
     editing.current = true;
-    setGainValue(newGain);
+    setGainValue(Number.isFinite(newGain) ? newGain : 0);
   };
 
   const commitGain = () => {
-    const clamped = Math.max(-60, Math.min(12, gainValue));
-    const rounded = Math.round(clamped * 10) / 10;
+    const rounded = prepareGain(gainValue);
     setGainValue(rounded);
     editing.current = false;
-    if (rounded !== clip.audio_gain_db) {
-      void applyAudioEdit({ type: 'set_audio_gain', clip_id: clip.clip_id, gain_db: rounded });
+    const value = dedupCommit(rounded, lastCommittedGain.current);
+    if (value !== null) {
+      lastCommittedGain.current = value;
+      void applyAudioEdit({ type: 'set_audio_gain', clip_id: clip.clip_id, gain_db: value });
     }
   };
 
   const handleFadeInChange = (newFadeIn: number) => {
     editing.current = true;
-    setFadeInValue(newFadeIn);
+    setFadeInValue(Number.isFinite(newFadeIn) ? Math.max(0, newFadeIn) : 0);
   };
 
   const commitFadeIn = () => {
-    const flicks = Math.round(fadeInValue * 705_600_000);
-    const aligned = Math.round(flicks / 14700) * 14700;
-    setFadeInValue(aligned / 705_600_000);
+    const aligned = prepareFade(fadeInValue);
+    setFadeInValue(aligned / FLICKS_PER_SEC);
     editing.current = false;
-    if (aligned !== clip.audio_fade_in) {
-      void applyAudioEdit({ type: 'set_audio_fade_in', clip_id: clip.clip_id, duration: aligned });
+    const value = dedupCommit(aligned, lastCommittedFadeIn.current);
+    if (value !== null) {
+      lastCommittedFadeIn.current = value;
+      void applyAudioEdit({ type: 'set_audio_fade_in', clip_id: clip.clip_id, duration: value });
     }
   };
 
   const handleFadeOutChange = (newFadeOut: number) => {
     editing.current = true;
-    setFadeOutValue(newFadeOut);
+    setFadeOutValue(Number.isFinite(newFadeOut) ? Math.max(0, newFadeOut) : 0);
   };
 
   const commitFadeOut = () => {
-    const flicks = Math.round(fadeOutValue * 705_600_000);
-    const aligned = Math.round(flicks / 14700) * 14700;
-    setFadeOutValue(aligned / 705_600_000);
+    const aligned = prepareFade(fadeOutValue);
+    setFadeOutValue(aligned / FLICKS_PER_SEC);
     editing.current = false;
-    if (aligned !== clip.audio_fade_out) {
-      void applyAudioEdit({ type: 'set_audio_fade_out', clip_id: clip.clip_id, duration: aligned });
+    const value = dedupCommit(aligned, lastCommittedFadeOut.current);
+    if (value !== null) {
+      lastCommittedFadeOut.current = value;
+      void applyAudioEdit({ type: 'set_audio_fade_out', clip_id: clip.clip_id, duration: value });
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent, commit: () => void) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commit();
     }
   };
 
@@ -208,6 +228,7 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
             value={gainValue}
             onChange={(e) => handleGainChange(parseFloat(e.target.value) || 0)}
             onBlur={commitGain}
+            onKeyDown={(e) => handleKeyDown(e, commitGain)}
             style={{ width: '60px', fontSize: '11px' }}
           />
         </div>
@@ -227,6 +248,7 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
           value={fadeInValue}
           onChange={(e) => handleFadeInChange(parseFloat(e.target.value) || 0)}
           onBlur={commitFadeIn}
+          onKeyDown={(e) => handleKeyDown(e, commitFadeIn)}
           style={{ width: '80px', fontSize: '11px' }}
         />
         <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
@@ -245,6 +267,7 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
           value={fadeOutValue}
           onChange={(e) => handleFadeOutChange(parseFloat(e.target.value) || 0)}
           onBlur={commitFadeOut}
+          onKeyDown={(e) => handleKeyDown(e, commitFadeOut)}
           style={{ width: '80px', fontSize: '11px' }}
         />
         <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>

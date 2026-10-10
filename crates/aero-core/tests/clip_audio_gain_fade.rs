@@ -203,3 +203,36 @@ fn old_project_json_without_audio_fields_deserializes() {
     assert_eq!(clip.audio_fade_in, SeqTime::ZERO);
     assert_eq!(clip.audio_fade_out, SeqTime::ZERO);
 }
+
+/// Regression: negative fade-in must be rejected by validate_clip.
+#[test]
+fn clip_audio_fade_validation_negative_fade_in() {
+    let (media, media_id) = make_media_with_audio();
+    let mut clip = make_clip_with_audio(media_id, 10);
+    clip.audio_fade_in = SeqTime(-14_700);
+    let project = make_project(clip.clone());
+    let err = aero_core::model::validate(&project, &media).unwrap_err();
+    assert!(matches!(err, ValidationError::NegativeFadeIn { .. }));
+}
+
+/// Regression: negative fade-out must be rejected by validate_clip.
+#[test]
+fn clip_audio_fade_validation_negative_fade_out() {
+    let (media, media_id) = make_media_with_audio();
+    let mut clip = make_clip_with_audio(media_id, 10);
+    clip.audio_fade_out = SeqTime(-29_400);
+    let project = make_project(clip.clone());
+    let err = aero_core::model::validate(&project, &media).unwrap_err();
+    assert!(matches!(err, ValidationError::NegativeFadeOut { .. }));
+}
+
+/// Regression: NaN gain must be rejected (previously slipped through the abs() > EPSILON guard).
+#[test]
+fn clip_audio_gain_validation_rejects_nan() {
+    let (media, media_id) = make_media_with_audio();
+    let mut clip = make_clip_with_audio(media_id, 5);
+    clip.audio_gain_db = f64::NAN;
+    let project = make_project(clip.clone());
+    let err = aero_core::model::validate(&project, &media).unwrap_err();
+    assert!(matches!(err, ValidationError::GainOutOfRange { .. }));
+}
