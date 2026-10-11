@@ -26,6 +26,7 @@ use super::*;
 use aero_api::TimelineView;
 use aero_core::model::{SourceRuleKind, V1};
 use aero_core::time::SeqTime;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RegenShortfall {
@@ -667,6 +668,15 @@ pub fn plan_gap_regeneration(
     // Total anchor frames (sum of all anchor clip durations).
     let total_anchor_frames: i128 = anchor_boundaries.iter().map(|&(s, e)| e - s).sum();
 
+    // If the target ends before the last fixed anchor, no plan is possible.
+    let last_anchor_end = anchor_boundaries.last().map_or(prefix_frames, |&(_, e)| e);
+    if target_frames < last_anchor_end {
+        return Err(GapRegenError::TargetShorterThanAnchors {
+            anchor_frames: to_u64(last_anchor_end)?,
+            target_frames: to_u64(target_frames)?,
+        });
+    }
+
     // Budget = target - prefix (everything after the frozen prefix).
     let total_budget = target_frames - prefix_frames;
 
@@ -710,23 +720,14 @@ pub fn plan_gap_regeneration(
         let mut gap_pool_sorted = gap_pool;
         sort_pool(&mut gap_pool_sorted);
 
-        let picks = solve_gap(&gap_pool_sorted, gap_size)?;
-        let gap_clips = materialize_gap(&mut next_clip_id, &gap_pool_sorted, &picks)?;
+        let picks = solve_gap(&gap_pool_sorted, gap_start, gap_end)?;
+        let (gap_clips, index_to_clip_id) =
+            materialize_gap(&mut next_clip_id, &gap_pool_sorted, &picks)?;
 
         // Collect outcomes for this gap's pool.
-        let picked_indices: BTreeSet<usize> = picks.iter().map(|&(idx, _, _)| idx).collect();
         for (idx, c) in gap_pool_sorted.iter().enumerate() {
-            let decision = if picked_indices.contains(&idx) {
-                Decision::Selected(
-                    gap_clips
-                        .iter()
-                        .find(|pc| {
-                            pc.media_id == c.media_id
-                                && pc.source_in_frame == to_u64(c.source_in).unwrap_or(0)
-                        })
-                        .map(|pc| pc.clip_id)
-                        .unwrap_or(ClipId(0)),
-                )
+            let decision = if let Some(&clip_id) = index_to_clip_id.get(&idx) {
+                Decision::Selected(clip_id)
             } else {
                 Decision::Skipped(SkipReason::TargetReached)
             };
@@ -998,7 +999,12 @@ type GapPick = (usize, i128, i128);
 /// maximum lattice-aligned usage first (greedy), then backtracks to smaller
 /// usages and skips. Overlap within a media is prevented by tracking the
 /// last source_out per media in the current partial solution.
-fn solve_gap(pool: &[Pending], gap_frames: i128) -> Result<Vec<GapPick>, GapRegenError> {
+fn solve_gap(
+    pool: &[Pending],
+    gap_start: i128,
+    gap_end: i128,
+) -> Result<Vec<GapPick>, GapRegenError> {
+    let gap_frames = gap_end - gap_start;
     if gap_frames == 0 {
         return Ok(Vec::new());
     }
@@ -1007,8 +1013,8 @@ fn solve_gap(pool: &[Pending], gap_frames: i128) -> Result<Vec<GapPick>, GapRege
         .any(|c| c.step <= gap_frames && c.lattice <= c.source_out - c.source_in);
     if !any_usable {
         return Err(GapRegenError::GapUnfillable {
-            start_frame: 0,
-            end_frame: to_u64(gap_frames).unwrap_or(0),
+            start_frame: to_u64(gap_start)?,
+            end_frame: to_u64(gap_end)?,
         });
     }
     let mut picks = Vec::new();
@@ -1017,8 +1023,8 @@ fn solve_gap(pool: &[Pending], gap_frames: i128) -> Result<Vec<GapPick>, GapRege
         Ok(picks)
     } else {
         Err(GapRegenError::GapUnfillable {
-            start_frame: 0,
-            end_frame: to_u64(gap_frames).unwrap_or(0),
+            start_frame: to_u64(gap_start)?,
+            end_frame: to_u64(gap_end)?,
         })
     }
 }
@@ -1096,12 +1102,15 @@ fn gap_backtrack(
 }
 
 /// Build `PlannedClip`s from gap solver picks, assigning sequential clip ids.
+/// Returns the clips and a mapping from pool index to assigned clip id,
+/// preserving the exact association between each pick and its clip.
 fn materialize_gap(
     next_id: &mut ClipId,
     pool: &[Pending],
     picks: &[GapPick],
-) -> Result<Vec<PlannedClip>, PlanError> {
+) -> Result<(Vec<PlannedClip>, BTreeMap<usize, ClipId>), PlanError> {
     let mut clips = Vec::with_capacity(picks.len());
+    let mut index_to_clip_id = BTreeMap::new();
     for &(idx, out, frames) in picks {
         let c = &pool[idx];
         let clip_id = *next_id;
@@ -1109,6 +1118,7 @@ fn materialize_gap(
             .0
             .checked_add(1)
             .ok_or(PlanError::ClipIdOverflow(clip_id))?;
+        index_to_clip_id.insert(idx, clip_id);
         clips.push(PlannedClip {
             clip_id,
             media_id: c.media_id,
@@ -1120,5 +1130,5 @@ fn materialize_gap(
             reasons: c.reasons.to_vec(),
         });
     }
-    Ok(clips)
+    Ok((clips, index_to_clip_id))
 }

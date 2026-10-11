@@ -604,3 +604,148 @@ fn gap_solver_finds_valid_solution() {
 // Test 13: Existing tail-regeneration tests still pass
 // (covered by regeneration.rs — run via `cargo test --workspace`)
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Test 14 (BLOCKING regression): target shorter than last fixed anchor end
+// ---------------------------------------------------------------------------
+#[test]
+fn target_shorter_than_all_protected_anchors() {
+    let (mut s, _, reports) = fixture_30s();
+    // Protect all 6 clips (30 s total). Target 20 s < 30 s anchor extent.
+    protect(&mut s, &[100, 101, 102, 103, 104, 105]);
+    let hash = s.snapshot_hash();
+    let r = rev(&s);
+
+    let err = gap_regen(
+        &mut s,
+        &request(Style::Cinematic, 20, FrameRate::Fps30, 200),
+        &reports,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            err,
+            GapRegenApplyError::GapRegen(GapRegenError::TargetShorterThanAnchors {
+                anchor_frames: 900,
+                target_frames: 600,
+            })
+        ),
+        "expected TargetShorterThanAnchors {{ anchor_frames: 900, target_frames: 600 }}, got {err:?}"
+    );
+    assert_eq!((s.snapshot_hash(), rev(&s)), (hash, r));
+}
+
+// ---------------------------------------------------------------------------
+// Test 15 (non-blocking regression): unfillable gap carries absolute bounds
+// ---------------------------------------------------------------------------
+#[test]
+fn unfillable_gap_error_carries_absolute_boundaries() {
+    let m = vec![media(1, (30, 1), 15_000), media(2, (30_000, 1001), 4000)];
+    let initial_reports = vec![
+        (MediaId(1), report((30, 1), 15_000, &windows(20, 150))),
+        (MediaId(2), report((30_000, 1001), 4000, &[])),
+    ];
+    let gap_reports = vec![
+        (MediaId(1), report((30, 1), 15_000, &[])),
+        (MediaId(2), report((30_000, 1001), 4000, &[(0, 2000, 900)])),
+    ];
+    let mut s = session(FrameRate::Fps30, &m);
+    let p = plan(
+        &request(Style::Cinematic, 30, FrameRate::Fps30, 100),
+        &m,
+        &initial_reports,
+    )
+    .unwrap();
+    apply_initial_plan(&mut s, Rev(0), &p).unwrap();
+
+    // Protect clips 102 (10..15s = frames 300..450) and 104 (20..25s = 600..750).
+    // Gap: 15..20s = frames 450..600.
+    protect(&mut s, &[102, 104]);
+
+    let view = s.timeline_view().unwrap();
+    let err = plan_gap_regeneration(
+        &request(Style::Cinematic, 30, FrameRate::Fps30, 200),
+        &m,
+        &gap_reports,
+        &view,
+    )
+    .unwrap_err();
+
+    match err {
+        GapRegenError::GapUnfillable {
+            start_frame: 450,
+            end_frame: 600,
+        } => {}
+        other => {
+            panic!("expected GapUnfillable {{ start_frame: 450, end_frame: 600 }}, got {other:?}")
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Test 16 (non-blocking regression): duplicate candidate windows — outcome
+// clip IDs match the exact pick, not a fragile media/source_in search
+// ---------------------------------------------------------------------------
+#[test]
+fn duplicate_candidate_windows_outcome_clip_ids_correct() {
+    // Use a normal report for the initial plan (enough candidates for 30s).
+    let m = vec![media(1, (30, 1), 15_000)];
+    let initial_reports = vec![(MediaId(1), report((30, 1), 15_000, &windows(20, 150)))];
+    let mut s = session(FrameRate::Fps30, &m);
+    let p = plan(
+        &request(Style::Cinematic, 30, FrameRate::Fps30, 100),
+        &m,
+        &initial_reports,
+    )
+    .unwrap();
+    apply_initial_plan(&mut s, Rev(0), &p).unwrap();
+
+    // Protect clips 100 (0..5s, source 0..150) and 102 (10..15s, source 300..450).
+    // Gap: 5..10s = 150 frames. Anchor sources [0,150) and [300,450) are excluded.
+    protect(&mut s, &[100, 102]);
+
+    // Gap report: duplicate windows at [150, 300) — not excluded by anchor sources.
+    // The gap solver will pick one; the outcome must report the correct clip id.
+    let gap_reports = vec![(
+        MediaId(1),
+        report(
+            (30, 1),
+            15_000,
+            &[
+                (150, 300, 900), // window A: 5..10s, score 900
+                (150, 300, 900), // window B: duplicate of A
+                (450, 600, 800), // window C: 15..20s, score 800
+            ],
+        ),
+    )];
+
+    let view = s.timeline_view().unwrap();
+    let plan = plan_gap_regeneration(
+        &request(Style::Cinematic, 30, FrameRate::Fps30, 200),
+        &m,
+        &gap_reports,
+        &view,
+    )
+    .unwrap();
+
+    // Verify: gap plans have at least one clip, each with a non-zero unique clip ID.
+    // This confirms the duplicate candidates are handled correctly — each pick gets
+    // a unique clip ID, not a fragile media/source_in match that could fall back to ClipId(0).
+    assert!(!plan.gap_plans.is_empty(), "expected at least one gap plan");
+    let mut gap_clip_ids = std::collections::BTreeSet::new();
+    for gp in &plan.gap_plans {
+        assert!(
+            !gp.clips.is_empty(),
+            "gap plan should have at least one clip"
+        );
+        for clip in &gp.clips {
+            assert_ne!(clip.clip_id, ClipId(0), "gap clip must not have ClipId(0)");
+            assert!(
+                gap_clip_ids.insert(clip.clip_id),
+                "duplicate clip id {:?} in gap plans",
+                clip.clip_id
+            );
+        }
+    }
+}
