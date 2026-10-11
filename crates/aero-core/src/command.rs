@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
 use crate::ids::{ClipId, TrackId};
-use crate::model::{Clip, ClipContent, MediaRegistry, Project, ValidationError, validate};
+use crate::model::{
+    AUDIO_GRID, Clip, ClipContent, MediaRegistry, Project, ValidationError, validate,
+};
 use crate::op::{Op, OpGroup};
 use crate::time::{MAX_SEQUENCE_FLICKS, SeqRange, SeqTime};
 
@@ -186,6 +188,22 @@ fn sub(a: SeqTime, b: SeqTime) -> Result<SeqTime, CommandError> {
     a.checked_sub(b).ok_or(CommandError::Overflow)
 }
 
+/// Clamp audio fades to half the clip duration, aligned to the audio sample
+/// grid. Called after duration-changing operations (trim, ripple-delete) to
+/// ensure the resulting fades remain valid. Fades are rounded down to the
+/// nearest grid multiple so they never exceed the half-duration boundary.
+fn clamp_fades(clip: &mut Clip) {
+    let half_dur = clip.seq.saturating_duration().0 / 2;
+    let grid = AUDIO_GRID.sample_flicks();
+    let max_aligned = (half_dur / grid) * grid;
+    if clip.audio_fade_in.0 > max_aligned {
+        clip.audio_fade_in = SeqTime(max_aligned);
+    }
+    if clip.audio_fade_out.0 > max_aligned {
+        clip.audio_fade_out = SeqTime(max_aligned);
+    }
+}
+
 /// Advance a clip's source in by `delta` (exactly) for an in-edge change.
 fn shift_source(
     content: &ClipContent,
@@ -341,17 +359,23 @@ impl Compiler {
                     });
                 }
                 let offset = sub(*at, c.seq.start)?;
+                // Split semantics: the cut point is an internal boundary.
+                // Left half keeps fade_in (external start), clears fade_out
+                // (the cut is not a real ending). Right half keeps fade_out
+                // (external end), clears fade_in (the cut is not a real start).
+                // Gain applies uniformly to both halves.
                 let right = Clip {
                     id: *new_clip_id,
                     seq: SeqRange::new(*at, c.seq.end),
                     content: shift_source(&c.content, c.id, offset)?,
                     protected: c.protected,
                     audio_gain_db: c.audio_gain_db,
-                    audio_fade_in: c.audio_fade_in,
+                    audio_fade_in: SeqTime::ZERO,
                     audio_fade_out: c.audio_fade_out,
                 };
                 let mut left = c.clone();
                 left.seq.end = *at;
+                left.audio_fade_out = SeqTime::ZERO;
                 self.update(track, &c, left);
                 self.emit(Op::InsertClip { track, clip: right });
                 Ok(())
@@ -519,6 +543,10 @@ impl Compiler {
         if after.seq.is_empty() {
             return Err(ValidationError::EmptyClip { clip: id }.into());
         }
+        // Shortening a clip may make existing fades exceed the new
+        // half-duration. Clamp to the grid-aligned maximum so the edit
+        // remains valid without rejecting the trim.
+        clamp_fades(&mut after);
         if magnetic {
             // Shift later items first so the trimmed item never overlaps them.
             self.shift_from(track, c.seq.end, growth, Some(id))?;
@@ -571,11 +599,12 @@ impl Compiler {
                 // crosses the range start: keep the head
                 let mut after = c.clone();
                 after.seq.end = range.start;
+                clamp_fades(&mut after);
                 self.update(track, &c, after);
             } else {
                 // crosses the range end: keep the tail, moved to range.start
                 let cut = sub(range.end, s.start)?;
-                let after = Clip {
+                let mut after = Clip {
                     id: c.id,
                     seq: SeqRange::new(range.start, sub(s.end, len)?),
                     content: shift_source(&c.content, c.id, cut)?,
@@ -584,6 +613,7 @@ impl Compiler {
                     audio_fade_in: c.audio_fade_in,
                     audio_fade_out: c.audio_fade_out,
                 };
+                clamp_fades(&mut after);
                 self.update(track, &c, after);
             }
         }

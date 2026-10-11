@@ -560,54 +560,50 @@ fn validate_clip(
             }
         }
     }
-    // Audio metadata validation (gain/fade) - only when media has audio
-    let has_audio = match &clip.content {
-        ClipContent::Media {
-            media: media_id, ..
-        } => media.get(*media_id).map(|m| m.has_audio).unwrap_or(false),
-        ClipContent::Title { .. } => false,
-    };
-
-    if has_audio {
-        if clip.audio_gain_db.is_nan()
-            || (clip.audio_gain_db.abs() > f64::EPSILON
-                && !(-60.0..=12.0).contains(&clip.audio_gain_db))
-        {
-            return Err(ValidationError::GainOutOfRange {
-                clip: id,
-                gain_db: clip.audio_gain_db,
-            });
-        }
-        if clip.audio_fade_in.0 < 0 {
-            return Err(ValidationError::NegativeFadeIn {
-                clip: id,
-                duration: clip.audio_fade_in,
-            });
-        }
-        if clip.audio_fade_out.0 < 0 {
-            return Err(ValidationError::NegativeFadeOut {
-                clip: id,
-                duration: clip.audio_fade_out,
-            });
-        }
-        let half_duration = clip.seq.saturating_duration().0 / 2;
-        if clip.audio_fade_in.0 > half_duration || clip.audio_fade_out.0 > half_duration {
-            let duration = if clip.audio_fade_in.0 > half_duration {
-                clip.audio_fade_in
-            } else {
-                clip.audio_fade_out
-            };
-            return Err(ValidationError::FadeExceedsHalfDuration { clip: id, duration });
-        }
-        let audio_grid = AUDIO_GRID.sample_flicks();
-        if clip.audio_fade_in.0 % audio_grid != 0 || clip.audio_fade_out.0 % audio_grid != 0 {
-            let duration = if clip.audio_fade_in.0 % audio_grid != 0 {
-                clip.audio_fade_in
-            } else {
-                clip.audio_fade_out
-            };
-            return Err(ValidationError::FadeMisaligned { clip: id, duration });
-        }
+    // Audio metadata validation (gain/fade) — unconditional.
+    // The fields always exist on Clip and must always be valid regardless of
+    // whether the media has audio. A clip without audio still carries the
+    // fields (defaults: 0dB gain, ZERO fades); if they are corrupt the
+    // project is invalid. This prevents silent data corruption from bypassing
+    // validation on non-audio clips.
+    if clip.audio_gain_db.is_nan()
+        || (clip.audio_gain_db.abs() > f64::EPSILON
+            && !(-60.0..=12.0).contains(&clip.audio_gain_db))
+    {
+        return Err(ValidationError::GainOutOfRange {
+            clip: id,
+            gain_db: clip.audio_gain_db,
+        });
+    }
+    if clip.audio_fade_in.0 < 0 {
+        return Err(ValidationError::NegativeFadeIn {
+            clip: id,
+            duration: clip.audio_fade_in,
+        });
+    }
+    if clip.audio_fade_out.0 < 0 {
+        return Err(ValidationError::NegativeFadeOut {
+            clip: id,
+            duration: clip.audio_fade_out,
+        });
+    }
+    let half_duration = clip.seq.saturating_duration().0 / 2;
+    if clip.audio_fade_in.0 > half_duration || clip.audio_fade_out.0 > half_duration {
+        let duration = if clip.audio_fade_in.0 > half_duration {
+            clip.audio_fade_in
+        } else {
+            clip.audio_fade_out
+        };
+        return Err(ValidationError::FadeExceedsHalfDuration { clip: id, duration });
+    }
+    let audio_grid = AUDIO_GRID.sample_flicks();
+    if clip.audio_fade_in.0 % audio_grid != 0 || clip.audio_fade_out.0 % audio_grid != 0 {
+        let duration = if clip.audio_fade_in.0 % audio_grid != 0 {
+            clip.audio_fade_in
+        } else {
+            clip.audio_fade_out
+        };
+        return Err(ValidationError::FadeMisaligned { clip: id, duration });
     }
     Ok(())
 }

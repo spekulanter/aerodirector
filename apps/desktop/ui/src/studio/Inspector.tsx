@@ -56,6 +56,16 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
   const [fadeOutValue, setFadeOutValue] = useState(clip.audio_fade_out / FLICKS_PER_SEC);
   const editing = useRef(false);
 
+  // Text buffer state for number inputs. While focused, the input shows
+  // whatever the user types (including intermediate "-" or "."); the
+  // committed numeric value is only updated on blur or Enter.
+  const [gainText, setGainText] = useState(clip.audio_gain_db.toFixed(1));
+  const [fadeInText, setFadeInText] = useState((clip.audio_fade_in / FLICKS_PER_SEC).toFixed(3));
+  const [fadeOutText, setFadeOutText] = useState((clip.audio_fade_out / FLICKS_PER_SEC).toFixed(3));
+  const gainFocused = useRef(false);
+  const fadeInFocused = useRef(false);
+  const fadeOutFocused = useRef(false);
+
   // Track last committed values to suppress duplicate submissions from
   // rapid mouseup/blur/keyup events while the clip hasn't changed.
   const lastCommittedGain = useRef(clip.audio_gain_db);
@@ -115,20 +125,40 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
     lastCommittedGain.current = clip.audio_gain_db;
     lastCommittedFadeIn.current = clip.audio_fade_in;
     lastCommittedFadeOut.current = clip.audio_fade_out;
+    // Also sync text buffers when not focused.
+    if (!gainFocused.current) setGainText(clip.audio_gain_db.toFixed(1));
+    if (!fadeInFocused.current) setFadeInText((clip.audio_fade_in / FLICKS_PER_SEC).toFixed(3));
+    if (!fadeOutFocused.current) setFadeOutText((clip.audio_fade_out / FLICKS_PER_SEC).toFixed(3));
   }, [clip.clip_id, clip.audio_gain_db, clip.audio_fade_in, clip.audio_fade_out]);
 
   const gainDb = clip.audio_gain_db;
   const fadeInSec = clip.audio_fade_in / FLICKS_PER_SEC;
   const fadeOutSec = clip.audio_fade_out / FLICKS_PER_SEC;
 
-  const handleGainChange = (newGain: number) => {
+  const handleGainSliderChange = (newGain: number) => {
     editing.current = true;
-    setGainValue(Number.isFinite(newGain) ? newGain : 0);
+    const safe = Number.isFinite(newGain) ? newGain : 0;
+    setGainValue(safe);
+    setGainText(safe.toFixed(1));
   };
 
   const commitGain = () => {
     const rounded = prepareGain(gainValue);
     setGainValue(rounded);
+    setGainText(rounded.toFixed(1));
+    editing.current = false;
+    const value = dedupCommit(rounded, lastCommittedGain.current);
+    if (value !== null) {
+      lastCommittedGain.current = value;
+      void applyAudioEdit({ type: 'set_audio_gain', clip_id: clip.clip_id, gain_db: value });
+    }
+  };
+
+  const commitGainFromText = () => {
+    const parsed = parseFloat(gainText);
+    const rounded = prepareGain(Number.isFinite(parsed) ? parsed : gainValue);
+    setGainValue(rounded);
+    setGainText(rounded.toFixed(1));
     editing.current = false;
     const value = dedupCommit(rounded, lastCommittedGain.current);
     if (value !== null) {
@@ -145,6 +175,21 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
   const commitFadeIn = () => {
     const aligned = prepareFade(fadeInValue);
     setFadeInValue(aligned / FLICKS_PER_SEC);
+    setFadeInText((aligned / FLICKS_PER_SEC).toFixed(3));
+    editing.current = false;
+    const value = dedupCommit(aligned, lastCommittedFadeIn.current);
+    if (value !== null) {
+      lastCommittedFadeIn.current = value;
+      void applyAudioEdit({ type: 'set_audio_fade_in', clip_id: clip.clip_id, duration: value });
+    }
+  };
+
+  const commitFadeInFromText = () => {
+    const parsed = parseFloat(fadeInText);
+    const safe = Number.isFinite(parsed) ? Math.max(0, parsed) : fadeInValue;
+    const aligned = prepareFade(safe);
+    setFadeInValue(aligned / FLICKS_PER_SEC);
+    setFadeInText((aligned / FLICKS_PER_SEC).toFixed(3));
     editing.current = false;
     const value = dedupCommit(aligned, lastCommittedFadeIn.current);
     if (value !== null) {
@@ -161,6 +206,21 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
   const commitFadeOut = () => {
     const aligned = prepareFade(fadeOutValue);
     setFadeOutValue(aligned / FLICKS_PER_SEC);
+    setFadeOutText((aligned / FLICKS_PER_SEC).toFixed(3));
+    editing.current = false;
+    const value = dedupCommit(aligned, lastCommittedFadeOut.current);
+    if (value !== null) {
+      lastCommittedFadeOut.current = value;
+      void applyAudioEdit({ type: 'set_audio_fade_out', clip_id: clip.clip_id, duration: value });
+    }
+  };
+
+  const commitFadeOutFromText = () => {
+    const parsed = parseFloat(fadeOutText);
+    const safe = Number.isFinite(parsed) ? Math.max(0, parsed) : fadeOutValue;
+    const aligned = prepareFade(safe);
+    setFadeOutValue(aligned / FLICKS_PER_SEC);
+    setFadeOutText((aligned / FLICKS_PER_SEC).toFixed(3));
     editing.current = false;
     const value = dedupCommit(aligned, lastCommittedFadeOut.current);
     if (value !== null) {
@@ -172,6 +232,7 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
   const handleKeyDown = (e: React.KeyboardEvent, commit: () => void) => {
     if (e.key === 'Enter') {
       e.preventDefault();
+      (e.target as HTMLInputElement).blur();
       commit();
     }
   };
@@ -211,21 +272,20 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
             max={12}
             step={0.1}
             value={gainValue}
-            onChange={(e) => handleGainChange(parseFloat(e.target.value))}
+            onChange={(e) => handleGainSliderChange(parseFloat(e.target.value))}
             onMouseUp={commitGain}
             onKeyUp={commitGain}
             onBlur={commitGain}
             style={{ flex: 1 }}
           />
           <input
-            type="number"
-            min={-60}
-            max={12}
-            step={0.1}
-            value={gainValue}
-            onChange={(e) => handleGainChange(parseFloat(e.target.value) || 0)}
-            onBlur={commitGain}
-            onKeyDown={(e) => handleKeyDown(e, commitGain)}
+            type="text"
+            inputMode="decimal"
+            value={gainText}
+            onChange={(e) => setGainText(e.target.value)}
+            onFocus={() => { gainFocused.current = true; }}
+            onBlur={() => { gainFocused.current = false; commitGainFromText(); }}
+            onKeyDown={(e) => handleKeyDown(e, commitGainFromText)}
             style={{ width: '60px', fontSize: '11px' }}
           />
         </div>
@@ -239,13 +299,13 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
           Fade-in (seconds)
         </label>
         <input
-          type="number"
-          min={0}
-          step={0.001}
-          value={fadeInValue}
-          onChange={(e) => handleFadeInChange(parseFloat(e.target.value) || 0)}
-          onBlur={commitFadeIn}
-          onKeyDown={(e) => handleKeyDown(e, commitFadeIn)}
+          type="text"
+          inputMode="decimal"
+          value={fadeInText}
+          onChange={(e) => setFadeInText(e.target.value)}
+          onFocus={() => { fadeInFocused.current = true; }}
+          onBlur={() => { fadeInFocused.current = false; commitFadeInFromText(); }}
+          onKeyDown={(e) => handleKeyDown(e, commitFadeInFromText)}
           style={{ width: '80px', fontSize: '11px' }}
         />
         <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
@@ -258,13 +318,13 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
           Fade-out (seconds)
         </label>
         <input
-          type="number"
-          min={0}
-          step={0.001}
-          value={fadeOutValue}
-          onChange={(e) => handleFadeOutChange(parseFloat(e.target.value) || 0)}
-          onBlur={commitFadeOut}
-          onKeyDown={(e) => handleKeyDown(e, commitFadeOut)}
+          type="text"
+          inputMode="decimal"
+          value={fadeOutText}
+          onChange={(e) => setFadeOutText(e.target.value)}
+          onFocus={() => { fadeOutFocused.current = true; }}
+          onBlur={() => { fadeOutFocused.current = false; commitFadeOutFromText(); }}
+          onKeyDown={(e) => handleKeyDown(e, commitFadeOutFromText)}
           style={{ width: '80px', fontSize: '11px' }}
         />
         <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
