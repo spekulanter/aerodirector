@@ -311,7 +311,7 @@ fn make_branch_with_gain_and_fades(
 /// Both halves keep the gain. The cut point is an internal boundary with no fade.
 #[test]
 fn split_clears_internal_fades_keeps_external() {
-    let (media, media_id) = make_media_with_audio();
+    let (_media, media_id) = make_media_with_audio();
     let grid = AUDIO_GRID.sample_flicks();
     // 10 frames, gain -6dB, fade_in = 2*grid, fade_out = 3*grid
     let (mut branch, media_reg) =
@@ -355,7 +355,7 @@ fn split_clears_internal_fades_keeps_external() {
 /// TrimClip shortening a clip clamps fades that exceed the new half-duration.
 #[test]
 fn trim_clamps_fades_to_half_duration() {
-    let (media, media_id) = make_media_with_audio();
+    let (_media, media_id) = make_media_with_audio();
     let grid = AUDIO_GRID.sample_flicks();
     // 10 frames at 30fps. Half-duration = 5 frames = 117,600,000 flicks.
     // Max aligned fade = 8000 * grid = 117,600,000 (exactly half).
@@ -400,7 +400,7 @@ fn trim_clamps_fades_to_half_duration() {
 /// Ripple-delete shortening a clip clamps fades.
 #[test]
 fn ripple_delete_clamps_fades_on_shortened_clip() {
-    let (media, media_id) = make_media_with_audio();
+    let (_media, media_id) = make_media_with_audio();
     let grid = AUDIO_GRID.sample_flicks();
     let frame_flicks = FrameRate::Fps30.frame_flicks();
 
@@ -438,7 +438,7 @@ fn ripple_delete_clamps_fades_on_shortened_clip() {
 /// Undo restores the original audio fields exactly.
 #[test]
 fn undo_restores_audio_fieldsexactly() {
-    let (media, media_id) = make_media_with_audio();
+    let (_media, media_id) = make_media_with_audio();
     let grid = AUDIO_GRID.sample_flicks();
     let (mut branch, media_reg) =
         make_branch_with_gain_and_fades(media_id, 10, -6.0, 2 * grid, 3 * grid);
@@ -484,7 +484,7 @@ fn undo_restores_audio_fieldsexactly() {
 /// Undo after split restores the original clip with its fades intact.
 #[test]
 fn undo_after_split_restores_original_fades() {
-    let (media, media_id) = make_media_with_audio();
+    let (_media, media_id) = make_media_with_audio();
     let grid = AUDIO_GRID.sample_flicks();
     let frame_flicks = FrameRate::Fps30.frame_flicks();
     let (mut branch, media_reg) =
@@ -648,4 +648,232 @@ fn undo_after_trim_restores_fades() {
     branch.redo(&media_reg).unwrap();
     let clip2 = &branch.project().tracks[0].clips[&ClipId(1)];
     assert_eq!(clip2.audio_fade_out.0, 0, "redo: fade_out reduced to 0");
+}
+
+// ─── Edge::In geometry tests ──────────────────────────────────────────────
+
+/// Edge::In on a NON-MAGNETIC track: the clip's start moves right (shrinks from left).
+/// The fade_in is at the start boundary → reduce fade_in by the removed duration.
+/// The fade_out is at the end boundary → preserve fade_out.
+#[test]
+fn trim_in_non_magnetic_reduces_fade_in_preserves_fade_out() {
+    let (_media, media_id) = make_media_with_audio();
+    let grid = AUDIO_GRID.sample_flicks();
+    let frame_flicks = FrameRate::Fps30.frame_flicks();
+    let tb = Rational32::new(1, 48_000);
+
+    // Create a non-magnetic track (V2)
+    let fade_in_4 = SeqTime((4 * frame_flicks / grid) * grid);
+    let fade_out_3 = SeqTime((3 * frame_flicks / grid) * grid);
+    let clip = Clip {
+        id: ClipId(1),
+        seq: SeqRange::new(SeqTime::ZERO, SeqTime(10 * frame_flicks)),
+        content: ClipContent::Media {
+            media: media_id,
+            source: SourceMap::new(SrcTime::new(0, tb)),
+        },
+        protected: true,
+        audio_gain_db: -6.0,
+        audio_fade_in: fade_in_4,
+        audio_fade_out: fade_out_3,
+    };
+    let project = Project {
+        id: ProjectId(1),
+        frame_rate: FrameRate::Fps30,
+        tracks: vec![Track {
+            id: TrackId(2), // V2 is non-magnetic
+            name: "V2".to_string(),
+            kind: TrackKind::Video,
+            magnetic: false,
+            clips: [(clip.id, clip)].into_iter().collect(),
+        }],
+        pinned_ranges: vec![],
+        source_rules: vec![],
+    };
+    let (media_reg, _) = make_media_with_audio();
+    let mut branch = Branch::new(project, &media_reg).unwrap();
+
+    // Trim In by +2 frames (start moves right, clip shrinks from left)
+    branch
+        .execute(
+            Command::TrimClip {
+                clip: ClipId(1),
+                edge: Edge::In,
+                delta: SeqTime(2 * frame_flicks),
+            },
+            &media_reg,
+        )
+        .unwrap();
+
+    let clip = &branch.project().tracks[0].clips[&ClipId(1)];
+    let expected_fade_in = fade_in_4.0 - 2 * frame_flicks;
+    let expected_aligned = (expected_fade_in / grid) * grid;
+
+    assert_eq!(
+        clip.audio_fade_in.0, expected_aligned,
+        "non-magnetic Edge::In reduces fade_in by removed duration"
+    );
+    assert_eq!(
+        clip.audio_fade_out.0, fade_out_3.0,
+        "non-magnetic Edge::In preserves fade_out (end unchanged)"
+    );
+    assert_eq!(clip.audio_gain_db, -6.0, "gain preserved");
+}
+
+/// Edge::In on a MAGNETIC track: the clip's end moves left (shrinks from right).
+/// The start is pinned by magnetic packing. The fade_out is at the end boundary
+/// → reduce fade_out by the removed duration. The fade_in is at the start boundary
+/// → preserve fade_in.
+///
+/// This is the KEY GEOMETRY: on a magnetic track, Edge::In trims the END, not the start.
+#[test]
+fn trim_in_magnetic_reduces_fade_out_preserves_fade_in() {
+    let (_media, media_id) = make_media_with_audio();
+    let grid = AUDIO_GRID.sample_flicks();
+    let frame_flicks = FrameRate::Fps30.frame_flicks();
+    let tb = Rational32::new(1, 48_000);
+
+    // Create a magnetic track (V1)
+    let fade_in_4 = SeqTime((4 * frame_flicks / grid) * grid);
+    let fade_out_3 = SeqTime((3 * frame_flicks / grid) * grid);
+    let clip = Clip {
+        id: ClipId(1),
+        seq: SeqRange::new(SeqTime::ZERO, SeqTime(10 * frame_flicks)),
+        content: ClipContent::Media {
+            media: media_id,
+            source: SourceMap::new(SrcTime::new(0, tb)),
+        },
+        protected: true,
+        audio_gain_db: -6.0,
+        audio_fade_in: fade_in_4,
+        audio_fade_out: fade_out_3,
+    };
+    let project = Project {
+        id: ProjectId(1),
+        frame_rate: FrameRate::Fps30,
+        tracks: vec![Track {
+            id: TrackId(1), // V1 is magnetic
+            name: "V1".to_string(),
+            kind: TrackKind::Video,
+            magnetic: true,
+            clips: [(clip.id, clip)].into_iter().collect(),
+        }],
+        pinned_ranges: vec![],
+        source_rules: vec![],
+    };
+    let (media_reg, _) = make_media_with_audio();
+    let mut branch = Branch::new(project, &media_reg).unwrap();
+
+    // Trim In by +2 frames on magnetic track
+    // On magnetic: start is pinned, end moves left (clip shrinks from right)
+    branch
+        .execute(
+            Command::TrimClip {
+                clip: ClipId(1),
+                edge: Edge::In,
+                delta: SeqTime(2 * frame_flicks),
+            },
+            &media_reg,
+        )
+        .unwrap();
+
+    let clip = &branch.project().tracks[0].clips[&ClipId(1)];
+    let expected_fade_out = fade_out_3.0 - 2 * frame_flicks;
+    let expected_aligned = (expected_fade_out / grid) * grid;
+
+    assert_eq!(
+        clip.audio_fade_in.0, fade_in_4.0,
+        "magnetic Edge::In preserves fade_in (start is pinned)"
+    );
+    assert_eq!(
+        clip.audio_fade_out.0, expected_aligned,
+        "magnetic Edge::In reduces fade_out (end moves left)"
+    );
+    assert_eq!(clip.audio_gain_db, -6.0, "gain preserved");
+
+    // Verify the geometry: start unchanged, end moved left
+    assert_eq!(clip.seq.start.0, 0, "magnetic track: start is pinned at 0");
+    assert_eq!(
+        clip.seq.end.0,
+        10 * frame_flicks - 2 * frame_flicks,
+        "magnetic track: end moved left by 2 frames"
+    );
+}
+
+/// Undo/redo for Edge::In on magnetic track: restores original fades exactly.
+#[test]
+fn undo_redo_trim_in_magnetic_restores_fades() {
+    let (_media, media_id) = make_media_with_audio();
+    let grid = AUDIO_GRID.sample_flicks();
+    let frame_flicks = FrameRate::Fps30.frame_flicks();
+    let tb = Rational32::new(1, 48_000);
+
+    let fade_in_4 = SeqTime((4 * frame_flicks / grid) * grid);
+    let fade_out_3 = SeqTime((3 * frame_flicks / grid) * grid);
+    let clip = Clip {
+        id: ClipId(1),
+        seq: SeqRange::new(SeqTime::ZERO, SeqTime(10 * frame_flicks)),
+        content: ClipContent::Media {
+            media: media_id,
+            source: SourceMap::new(SrcTime::new(0, tb)),
+        },
+        protected: true,
+        audio_gain_db: -6.0,
+        audio_fade_in: fade_in_4,
+        audio_fade_out: fade_out_3,
+    };
+    let project = Project {
+        id: ProjectId(1),
+        frame_rate: FrameRate::Fps30,
+        tracks: vec![Track {
+            id: TrackId(1),
+            name: "V1".to_string(),
+            kind: TrackKind::Video,
+            magnetic: true,
+            clips: [(clip.id, clip)].into_iter().collect(),
+        }],
+        pinned_ranges: vec![],
+        source_rules: vec![],
+    };
+    let (media_reg, _) = make_media_with_audio();
+    let mut branch = Branch::new(project, &media_reg).unwrap();
+
+    // Trim In by +2 frames on magnetic track
+    branch
+        .execute(
+            Command::TrimClip {
+                clip: ClipId(1),
+                edge: Edge::In,
+                delta: SeqTime(2 * frame_flicks),
+            },
+            &media_reg,
+        )
+        .unwrap();
+
+    // Undo restores original fades
+    branch.undo(&media_reg).unwrap();
+    let clip_restored = &branch.project().tracks[0].clips[&ClipId(1)];
+    assert_eq!(clip_restored.audio_gain_db, -6.0);
+    assert_eq!(
+        clip_restored.audio_fade_in.0, fade_in_4.0,
+        "undo restores fade_in"
+    );
+    assert_eq!(
+        clip_restored.audio_fade_out.0, fade_out_3.0,
+        "undo restores fade_out"
+    );
+
+    // Redo reapplies trim with adjusted fades
+    branch.redo(&media_reg).unwrap();
+    let clip_redone = &branch.project().tracks[0].clips[&ClipId(1)];
+    let expected_fade_out = fade_out_3.0 - 2 * frame_flicks;
+    let expected_aligned = (expected_fade_out / grid) * grid;
+    assert_eq!(
+        clip_redone.audio_fade_in.0, fade_in_4.0,
+        "redo preserves fade_in"
+    );
+    assert_eq!(
+        clip_redone.audio_fade_out.0, expected_aligned,
+        "redo reduces fade_out"
+    );
 }

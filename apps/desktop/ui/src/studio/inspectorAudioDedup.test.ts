@@ -85,4 +85,16 @@ simulateFadeCommit(0.5); // valid new value
 assert(fadeSubmitted.length === 1, 'valid fade submitted once');
 assert(fadeSubmitted[0] === 352_800_000, 'fade value is 0.5s in flicks');
 
+// --- prepareFade with maxSeconds cap ---
+// 1s fade capped to 0.25s max → 0.25s aligned
+assert(prepareFade(1.0, 0.25) === prepareFade(0.25), 'prepareFade caps to maxSeconds');
+// 0.1s fade with 0.5s max → no capping needed
+assert(prepareFade(0.1, 0.5) === prepareFade(0.1), 'prepareFade no cap when under max');
+// 0 fade with any max → 0
+assert(prepareFade(0, 0.5) === 0, 'prepareFade zero stays zero with cap');
+// Negative fade with cap → 0
+assert(prepareFade(-1, 0.5) === 0, 'prepareFade negative clamped to 0 with cap');
+// maxSeconds = 0 → always 0
+assert(prepareFade(1.0, 0) === 0, 'prepareFade maxSeconds=0 forces 0');
+
 console.log('All inspectorAudioDedup tests passed.');

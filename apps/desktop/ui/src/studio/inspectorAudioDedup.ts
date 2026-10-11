@@ -13,11 +13,20 @@ export function prepareGain(raw: number): number {
   return Math.round(clamped * 10) / 10;
 }
 
-/** Align a fade duration (seconds) to the 48 kHz sample grid, clamped to >= 0. */
-export function prepareFade(seconds: number): number {
+/**
+ * Align a fade duration (seconds) to the 48 kHz sample grid, clamped to >= 0.
+ * Optional `maxSeconds` enforces a duration-aware cap (e.g., half clip duration)
+ * so invalid fades are prevented before submit rather than rejected after.
+ */
+export function prepareFade(seconds: number, maxSeconds?: number): number {
   const safe = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
   const flicks = Math.round(safe * FLICKS_PER_SEC);
-  const aligned = Math.round(flicks / AUDIO_GRID_FLICKS) * AUDIO_GRID_FLICKS;
+  let aligned = Math.round(flicks / AUDIO_GRID_FLICKS) * AUDIO_GRID_FLICKS;
+  if (maxSeconds !== undefined) {
+    const maxFlicks = Math.max(0, Math.round(maxSeconds * FLICKS_PER_SEC));
+    const maxAligned = Math.round(maxFlicks / AUDIO_GRID_FLICKS) * AUDIO_GRID_FLICKS;
+    aligned = Math.min(aligned, maxAligned);
+  }
   return aligned;
 }
 

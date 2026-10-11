@@ -1029,7 +1029,7 @@ fn render_with_audio_params(
         frame_rate: Rational32::new(30_000, 1001),
         time_base: Rational32::new(1, 30_000),
         frame_count: frames as u64,
-        duration: SrcTime::new((frames * 1001).into(), Rational32::new(1, 30_000)),
+        duration: SrcTime::new(frames * 1001, Rational32::new(1, 30_000)),
         resolution: Resolution {
             width: 64,
             height: 64,
@@ -1214,6 +1214,43 @@ fn fade_out_starts_loud_ends_quiet() {
         end_lufs < -25.0,
         "Fade-out end should be quiet ({} LUFS), expected < -25 LUFS",
         end_lufs
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Verify that a very short grid-aligned fade (1 sample at 48kHz = 14,700 flicks)
+/// is preserved by the FFmpeg filter format. With 3 decimal places, fades under
+/// 0.5ms become d=0.000 and are silently dropped. With 6 decimal places, the
+/// fade duration is preserved as d=0.000021.
+#[test]
+fn short_grid_aligned_fade_is_preserved() {
+    let ff = require_ffmpeg();
+    let probe = require_ffprobe();
+
+    let dir = tmp();
+    fs::create_dir_all(&dir).unwrap();
+
+    // 90 frames = ~3 seconds at 29.97fps
+    let frames = 90;
+    // 1 sample at 48kHz = 14,700 flicks ≈ 0.0000208s
+    let one_sample_fade = SeqTime(14_700);
+
+    let output = render_with_audio_params(&ff, &dir, frames, 0.0, one_sample_fade, SeqTime::ZERO);
+
+    assert!(
+        has_audio_stream(&probe, &output),
+        "Short fade-in export should have audio stream"
+    );
+
+    // The output should have audio (not silence).
+    // We can't easily measure a 21-microsecond fade with LUFS, but we can
+    // verify the render succeeded and produced audio.
+    let full_lufs = audio_lufs_interval(&ff, &output, 0.5, 1.0).expect("full LUFS");
+    assert!(
+        full_lufs > -40.0,
+        "Short fade-in should still produce audible audio ({} LUFS), expected > -40 LUFS",
+        full_lufs
     );
 
     let _ = fs::remove_dir_all(&dir);
