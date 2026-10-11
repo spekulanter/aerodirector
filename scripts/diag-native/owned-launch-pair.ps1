@@ -134,25 +134,30 @@ function Invoke-Run([string]$name, [string]$kind) {
         #    GetProcessById opens a handle bound to the specific process instance.
         #    StartTime is verified through the handle; .Kill() acts on the handle,
         #    not the PID number, so a PID-reused successor cannot be killed.
-        $killed = @(); $handles = @()
-        $resolved = Resolve-SafeKillList $owned $PROTECTED
-        foreach ($s in $resolved.skipped) { if ($s.reason -eq 'identity-mismatch') { Log "SKIP pid=$($s.pid) StartTime mismatch (PID reuse)" } }
-        foreach ($proc in $resolved.to_kill) {
-            try { $proc.handle.Kill(); $killed += [pscustomobject]@{ pid = $proc.pid; name = $proc.name }; $handles += $proc.handle }
-            catch { Log "kill $($proc.pid) failed: $($_.Exception.Message)"; $proc.handle.Dispose() }
-        }
-        Start-Sleep -Seconds 4
-        $retryResolved = Resolve-SafeKillList $owned $PROTECTED
-        $remaining = @($retryResolved.to_kill | ForEach-Object { $_.pid })
-        if ($remaining.Count) {
-            foreach ($proc in $retryResolved.to_kill) {
-                try { $proc.handle.Kill(); $handles += $proc.handle } catch { $proc.handle.Dispose() }
+        #    ALL handles are tracked and disposed in a finally block to prevent leaks.
+        $killed = @(); $allHandles = @()
+        try {
+            $resolved = Resolve-SafeKillList $owned $PROTECTED
+            foreach ($s in $resolved.skipped) { if ($s.reason -eq 'identity-mismatch') { Log "SKIP pid=$($s.pid) StartTime mismatch (PID reuse)" } }
+            foreach ($proc in $resolved.to_kill) {
+                try { $proc.handle.Kill(); $killed += [pscustomobject]@{ pid = $proc.pid; name = $proc.name }; $allHandles += $proc.handle }
+                catch { Log "kill $($proc.pid) failed: $($_.Exception.Message)"; $proc.handle.Dispose() }
             }
-            Start-Sleep -Seconds 3
-            $retryResolved2 = Resolve-SafeKillList $owned $PROTECTED
-            $remaining = @($retryResolved2.to_kill | ForEach-Object { $_.pid })
+            Start-Sleep -Seconds 4
+            $retryResolved = Resolve-SafeKillList $owned $PROTECTED
+            $remaining = @($retryResolved.to_kill | ForEach-Object { $_.pid })
+            if ($remaining.Count) {
+                foreach ($proc in $retryResolved.to_kill) {
+                    try { $proc.handle.Kill(); $allHandles += $proc.handle } catch { $proc.handle.Dispose() }
+                }
+                Start-Sleep -Seconds 3
+                $retryResolved2 = Resolve-SafeKillList $owned $PROTECTED
+                $remaining = @($retryResolved2.to_kill | ForEach-Object { $_.pid })
+                foreach ($proc in $retryResolved2.to_kill) { $allHandles += $proc.handle }
+            }
+        } finally {
+            foreach ($h in $allHandles) { try { $h.Dispose() } catch {} }
         }
-        foreach ($h in $handles) { $h.Dispose() }
         Set-Content -LiteralPath (Join-Path $OutDir ($name + '-app-stdout.log')) -Value $cap.OutText() -Encoding UTF8
         Set-Content -LiteralPath (Join-Path $OutDir ($name + '-app-stderr.log')) -Value $cap.ErrText() -Encoding UTF8
         $removed = $false; try { Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction Stop; $removed = $true } catch { Log "profile removal: $($_.Exception.Message)" }

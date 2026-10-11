@@ -105,6 +105,21 @@ if ($SelfTest) {
         $origTime = $ownedPreserve[[int]$pingProc.Id]
         $null = Resolve-SafeKillList $ownedPreserve @()
         Chk ($ownedPreserve[[int]$pingProc.Id] -eq $origTime) 'toctou-never-overwrites-recorded-identity'
+        # 3f. Handle disposal: returned handles can be disposed without error, and double-dispose is safe.
+        $ownedDisp = @{ [int]$pingProc.Id = $pingProc.StartTime }
+        $resDisp = Resolve-SafeKillList $ownedDisp @()
+        if ($resDisp.to_kill.Count -eq 1) {
+            $h = $resDisp.to_kill[0].handle
+            $dispErr = $null
+            try { $h.Dispose() } catch { $dispErr = $_.Exception.Message }
+            Chk ($null -eq $dispErr) 'toctou-handle-dispose-no-error' $dispErr
+            $doubleErr = $null
+            try { $h.Dispose() } catch { $doubleErr = $_.Exception.Message }
+            Chk ($null -eq $doubleErr) 'toctou-handle-double-dispose-safe' $doubleErr
+        } else {
+            Chk $false 'toctou-handle-dispose-no-error' ("to_kill=" + $resDisp.to_kill.Count)
+            Chk $false 'toctou-handle-double-dispose-safe' "skipped (no handle)"
+        }
     } finally { if (-not $pingProc.HasExited) { $pingProc.Kill() } }
     Write-Host ("SELFTEST " + $(if ($script:fail -eq 0) { 'PASS' } else { 'FAIL' }))
     exit $script:fail
