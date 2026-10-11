@@ -284,7 +284,14 @@ pub fn filter_script(
     settings: RenderSettings,
     audio: AudioMode,
 ) -> Result<String, RenderError> {
-    filter_script_for_decode(graph, media, resolver, settings, DecodeMode::Software, audio)
+    filter_script_for_decode(
+        graph,
+        media,
+        resolver,
+        settings,
+        DecodeMode::Software,
+        audio,
+    )
 }
 
 fn filter_script_for_decode(
@@ -341,15 +348,13 @@ fn filter_script_for_decode(
 
         // Audio handling: trim source audio where available, else synthesize silence.
         if include_audio {
-
             if m.has_audio {
                 // Trim source audio to match the video trim duration.
                 // The audio stream's PTS starts at 0, so trim from 0 to the
                 // duration of the segment (source_end_frame - source_first_frame).
-                let duration_sec =
-                    i128::from(s.source_end_frame - s.source_first_frame)
-                        * i128::from(m.frame_rate.den)
-                        / i128::from(m.frame_rate.num);
+                let duration_sec = i128::from(s.source_end_frame - s.source_first_frame)
+                    * i128::from(m.frame_rate.den)
+                    / i128::from(m.frame_rate.num);
                 let duration_f = duration_sec.max(1) as f64;
                 script.push_str(&format!(
                     "[{i}:a:0]atrim=start=0.0000:end={duration_f:.4},asetpts=PTS-STARTPTS[a{i}];\n",
@@ -357,10 +362,9 @@ fn filter_script_for_decode(
                 audio_labels.push(format!("[a{i}]"));
             } else {
                 // No audio in source: synthesize silence of matching duration.
-                let duration_sec =
-                    i128::from(s.source_end_frame - s.source_first_frame)
-                        * i128::from(m.frame_rate.den)
-                        / i128::from(m.frame_rate.num);
+                let duration_sec = i128::from(s.source_end_frame - s.source_first_frame)
+                    * i128::from(m.frame_rate.den)
+                    / i128::from(m.frame_rate.num);
                 let duration_f = duration_sec.max(1) as f64;
                 script.push_str(&format!(
                     "anullsrc=r=48000:cl=stereo,atrim=0:{duration_f:.4}[a{i}];\n",
@@ -1090,25 +1094,27 @@ mod tests {
     fn audio_filter_script_has_correct_format() {
         // Verify audio filter generation produces valid FFmpeg filter syntax
         // without needing actual FFmpeg execution.
-        
+
         let dir = std::env::temp_dir().join(format!(
             "aero-audio-filter-test-{}-{}",
             std::process::id(),
-            std::sync::atomic::AtomicU64::new(0)
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            std::sync::atomic::AtomicU64::new(0).fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        
+
         // Create dummy source files (they don't need real content)
         let source = dir.join("test.mp4");
         std::fs::File::create(&source).unwrap();
-        
+
         // Verify the file exists
         assert!(source.exists(), "test file should exist");
-        
+
         let g = RenderGraph {
             frame_rate: Rational32::new(30_000, 1001),
-            resolution: OutputResolution { width: 64, height: 64 },
+            resolution: OutputResolution {
+                width: 64,
+                height: 64,
+            },
             segments: vec![RenderSegment {
                 media_id: MediaId(1),
                 source_in: ExactTime::ZERO,
@@ -1122,7 +1128,7 @@ mod tests {
             }],
             total_frames: 30,
         };
-        
+
         let media_with_audio = vec![MediaDescriptor {
             id: MediaId(1),
             original_path: source.clone(),
@@ -1131,12 +1137,15 @@ mod tests {
             time_base: Rational32::new(1, 30_000),
             frame_count: 30,
             duration: SrcTime::new(30 * 1001, Rational32::new(1, 30_000)),
-            resolution: Resolution { width: 64, height: 64 },
+            resolution: Resolution {
+                width: 64,
+                height: 64,
+            },
             has_audio: true,
             dji_summary: None,
             srt_path: None,
         }];
-        
+
         let media_no_audio = vec![MediaDescriptor {
             id: MediaId(1),
             original_path: source.clone(),
@@ -1145,12 +1154,15 @@ mod tests {
             time_base: Rational32::new(1, 30_000),
             frame_count: 30,
             duration: SrcTime::new(30 * 1001, Rational32::new(1, 30_000)),
-            resolution: Resolution { width: 64, height: 64 },
+            resolution: Resolution {
+                width: 64,
+                height: 64,
+            },
             has_audio: false,
             dji_summary: None,
             srt_path: None,
         }];
-        
+
         // Test 1: SourceAudio with audio source produces atrim filter
         let script_audio = filter_script(
             &g,
@@ -1158,13 +1170,23 @@ mod tests {
             &DescriptorResolver,
             RenderSettings::Export1080p,
             AudioMode::SourceAudio,
-        ).expect("filter_script with audio should succeed");
-        
-        assert!(script_audio.contains("[0:a:0]atrim="), "should have audio trim filter");
+        )
+        .expect("filter_script with audio should succeed");
+
+        assert!(
+            script_audio.contains("[0:a:0]atrim="),
+            "should have audio trim filter"
+        );
         assert!(script_audio.contains("[a0]"), "should have audio label");
-        assert!(script_audio.contains("concat=n=1:v=1:a=1"), "should concat audio");
-        assert!(script_audio.contains("[outv][outa]"), "should have audio output");
-        
+        assert!(
+            script_audio.contains("concat=n=1:v=1:a=1"),
+            "should concat audio"
+        );
+        assert!(
+            script_audio.contains("[outv][outa]"),
+            "should have audio output"
+        );
+
         // Test 2: SourceAudio with no-audio source synthesizes silence
         let script_silent = filter_script(
             &g,
@@ -1172,12 +1194,19 @@ mod tests {
             &DescriptorResolver,
             RenderSettings::Export1080p,
             AudioMode::SourceAudio,
-        ).expect("filter_script silent should succeed");
-        
-        assert!(script_silent.contains("anullsrc"), "should synthesize silence");
-        assert!(script_silent.contains("r=48000"), "should use 48kHz sample rate");
+        )
+        .expect("filter_script silent should succeed");
+
+        assert!(
+            script_silent.contains("anullsrc"),
+            "should synthesize silence"
+        );
+        assert!(
+            script_silent.contains("r=48000"),
+            "should use 48kHz sample rate"
+        );
         assert!(script_silent.contains("[a0]"), "should have audio label");
-        
+
         // Test 3: Silent mode produces no audio filters
         let script_silent_mode = filter_script(
             &g,
@@ -1185,12 +1214,22 @@ mod tests {
             &DescriptorResolver,
             RenderSettings::Export1080p,
             AudioMode::Silent,
-        ).expect("filter_script silent mode should succeed");
-        
-        assert!(!script_silent_mode.contains("atrim"), "should not have audio trim");
-        assert!(!script_silent_mode.contains("anullsrc"), "should not have silence synth");
-        assert!(script_silent_mode.contains("concat=n=1:v=1:a=0"), "should concat without audio");
-        
+        )
+        .expect("filter_script silent mode should succeed");
+
+        assert!(
+            !script_silent_mode.contains("atrim"),
+            "should not have audio trim"
+        );
+        assert!(
+            !script_silent_mode.contains("anullsrc"),
+            "should not have silence synth"
+        );
+        assert!(
+            script_silent_mode.contains("concat=n=1:v=1:a=0"),
+            "should concat without audio"
+        );
+
         // Test 4: Preview is always silent regardless of AudioMode
         // For Preview, we need a proxy path since it uses MediaQuality::Proxy
         let media_with_proxy = vec![MediaDescriptor {
@@ -1201,23 +1240,33 @@ mod tests {
             time_base: Rational32::new(1, 30_000),
             frame_count: 30,
             duration: SrcTime::new(30 * 1001, Rational32::new(1, 30_000)),
-            resolution: Resolution { width: 64, height: 64 },
+            resolution: Resolution {
+                width: 64,
+                height: 64,
+            },
             has_audio: true,
             dji_summary: None,
             srt_path: None,
         }];
-        
+
         let script_preview = filter_script(
             &g,
             &media_with_proxy,
             &DescriptorResolver,
             RenderSettings::Preview,
             AudioMode::SourceAudio,
-        ).expect("filter_script preview should succeed");
-        
-        assert!(!script_preview.contains("atrim"), "preview should not have audio");
-        assert!(script_preview.contains("concat=n=1:v=1:a=0"), "preview should concat without audio");
-        
+        )
+        .expect("filter_script preview should succeed");
+
+        assert!(
+            !script_preview.contains("atrim"),
+            "preview should not have audio"
+        );
+        assert!(
+            script_preview.contains("concat=n=1:v=1:a=0"),
+            "preview should concat without audio"
+        );
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
