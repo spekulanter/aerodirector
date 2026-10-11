@@ -1219,39 +1219,116 @@ fn fade_out_starts_loud_ends_quiet() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// Verify that a very short grid-aligned fade (1 sample at 48kHz = 14,700 flicks)
-/// is preserved by the FFmpeg filter format. With 3 decimal places, fades under
-/// 0.5ms become d=0.000 and are silently dropped. With 6 decimal places, the
-/// fade duration is preserved as d=0.000021.
+/// Verify that sub-millisecond sample-grid fades are preserved in the FFmpeg
+/// filter script (not rounded to d=0.000). At 48kHz, 1 AUDIO_GRID unit = 1
+/// sample = 1/48000 sec ≈ 0.000021s. With 3 decimal places this becomes
+/// d=0.000 and the fade is silently dropped. With 6 decimal places the
+/// duration is preserved as d=0.000208 (10 samples).
 #[test]
-fn short_grid_aligned_fade_is_preserved() {
+fn sub_millisecond_fade_preserved_in_filter_script() {
     let ff = require_ffmpeg();
-    let probe = require_ffprobe();
+    let _probe = require_ffprobe();
 
     let dir = tmp();
     fs::create_dir_all(&dir).unwrap();
 
-    // 90 frames = ~3 seconds at 29.97fps
-    let frames = 90;
-    // 1 sample at 48kHz = 14,700 flicks ≈ 0.0000208s
-    let one_sample_fade = SeqTime(14_700);
+    let frames = 150; // ~5 seconds
+    // 10 AUDIO_GRID units = 10 samples at 48kHz = 10 * 14700 = 147000 flicks
+    let fade_in_flicks = SeqTime(10 * 14_700);
 
-    let output = render_with_audio_params(&ff, &dir, frames, 0.0, one_sample_fade, SeqTime::ZERO);
+    let source = dir.join("source.mkv");
+    create_video_with_audio(&ff, &source, frames, true);
 
+    let segment = RenderSegment {
+        media_id: MediaId(1),
+        source_in: ExactTime::ZERO,
+        source_out: ExactTime::new((frames * 1001).into(), 30_000).unwrap(),
+        seq_start: SeqTime::ZERO,
+        duration: SeqTime(frames * FrameRate::Fps29_97.frame_flicks()),
+        source_first_frame: 0,
+        source_end_frame: frames,
+        sequence_first_frame: 0,
+        frame_count: frames as u64,
+        audio_gain_db: 0.0,
+        audio_fade_in: fade_in_flicks,
+        audio_fade_out: SeqTime::ZERO,
+    };
+
+    let graph = RenderGraph {
+        frame_rate: Rational32::new(30_000, 1001),
+        resolution: OutputResolution {
+            width: 64,
+            height: 64,
+        },
+        segments: vec![segment],
+        total_frames: frames as u64,
+    };
+
+    let media = vec![MediaDescriptor {
+        id: MediaId(1),
+        original_path: source,
+        proxy_path: None,
+        frame_rate: Rational32::new(30_000, 1001),
+        time_base: Rational32::new(1, 30_000),
+        frame_count: frames as u64,
+        duration: SrcTime::new(frames * 1001, Rational32::new(1, 30_000)),
+        resolution: Resolution {
+            width: 64,
+            height: 64,
+        },
+        has_audio: true,
+        dji_summary: None,
+        srt_path: None,
+    }];
+
+    let output = dir.join("output.mp4");
+    let script = dir.join("filter.txt");
+    let _cancel = CancellationToken::default();
+
+    let _spec = build_spec(
+        &graph,
+        &media,
+        &Resolver,
+        RenderSettings::Export1080p,
+        &ff,
+        &script,
+        &output,
+        Encoder::Libx264,
+        AudioMode::SourceAudio,
+    )
+    .unwrap();
+
+    // Read the filter script and verify the afade duration is non-zero
+    let filter_script = std::fs::read_to_string(&script).unwrap();
+
+    // The afade filter should contain d=0.000208 (10/48000), not d=0.000
     assert!(
-        has_audio_stream(&probe, &output),
-        "Short fade-in export should have audio stream"
+        filter_script.contains("afade=t=in"),
+        "Filter script should contain afade=t=in"
     );
 
-    // The output should have audio (not silence).
-    // We can't easily measure a 21-microsecond fade with LUFS, but we can
-    // verify the render succeeded and produced audio.
-    let full_lufs = audio_lufs_interval(&ff, &output, 0.5, 1.0).expect("full LUFS");
-    assert!(
-        full_lufs > -40.0,
-        "Short fade-in should still produce audible audio ({} LUFS), expected > -40 LUFS",
-        full_lufs
-    );
+    // Extract the duration value from the afade filter
+    if let Some(afade_pos) = filter_script.find("afade=t=in") {
+        let afade_region = &filter_script[afade_pos..];
+        if let Some(d_pos) = afade_region.find("d=") {
+            let d_start = d_pos + 2;
+            let d_end = afade_region[d_start..]
+                .find(|c: char| !c.is_ascii_digit() && c != '.')
+                .unwrap_or(afade_region.len() - d_start);
+            let d_value: f64 = afade_region[d_start..d_start + d_end]
+                .parse()
+                .unwrap_or(0.0);
+            assert!(
+                d_value > 0.0001,
+                "Sub-millisecond fade duration ({}) should be preserved, not rounded to 0.000. Filter: {}",
+                d_value,
+                afade_region
+            );
+            eprintln!("Sub-millisecond fade preserved: d={:.6}s", d_value);
+        } else {
+            panic!("afade filter missing d= parameter");
+        }
+    }
 
     let _ = fs::remove_dir_all(&dir);
 }

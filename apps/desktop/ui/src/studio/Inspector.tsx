@@ -77,6 +77,7 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
 
   // Queue state lives here (keyed by clip_id) so it resets on clip change.
   const inFlight = useRef(false);
+  const blocked = useRef(false);
   const queue = useRef<EditRequest[]>([]);
   const [queueError, setQueueError] = useState<string | null>(null);
 
@@ -92,15 +93,16 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
         } catch {
           ok = false;
         }
-        // Always discard the head request (whether it succeeded or failed)
-        // so a rejected item cannot permanently wedge later valid requests.
-        queue.current.shift();
         if (!ok) {
-          setQueueError('Audio edit failed; discarded. Later edits can proceed.');
-          // Continue draining — later valid requests should not be blocked
-          // by one failed request.
-          continue;
+          // Pop the failed request so Retry doesn't re-send the same
+          // invalid value (e.g. fade exceeding half-duration). The UI
+          // sync effect will reset controls to the last good value.
+          queue.current.shift();
+          blocked.current = true;
+          setQueueError('Audio edit rejected. Values reset to last valid.');
+          return;
         }
+        queue.current.shift();
         setQueueError(null);
       }
     } finally {
@@ -110,14 +112,26 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
 
   const applyAudioEdit = useCallback(async (request: EditRequest) => {
     queue.current.push(request);
-    await drainQueue();
+    if (!blocked.current) {
+      await drainQueue();
+    }
   }, [drainQueue]);
 
   const retryQueue = useCallback(async () => {
+    blocked.current = false;
     setQueueError(null);
-    // No-op: failed requests are already discarded by drainQueue.
-    // This handler remains for UI consistency (clears the error message).
-  }, []);
+    // Reset controls to the clip's authoritative values (the last good state).
+    setGainValue(clip.audio_gain_db);
+    setGainText(clip.audio_gain_db.toFixed(1));
+    setFadeInValue(clip.audio_fade_in / FLICKS_PER_SEC);
+    setFadeInText((clip.audio_fade_in / FLICKS_PER_SEC).toFixed(3));
+    setFadeOutValue(clip.audio_fade_out / FLICKS_PER_SEC);
+    setFadeOutText((clip.audio_fade_out / FLICKS_PER_SEC).toFixed(3));
+    lastCommittedGain.current = clip.audio_gain_db;
+    lastCommittedFadeIn.current = clip.audio_fade_in;
+    lastCommittedFadeOut.current = clip.audio_fade_out;
+    await drainQueue();
+  }, [drainQueue, clip]);
 
   // Sync local state and dedup tracking when the clip's authoritative values change externally.
   useEffect(() => {
