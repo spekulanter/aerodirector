@@ -6,8 +6,8 @@ use aero_core::{
 };
 use aero_media::runner::ProcessSpec;
 use aero_render::{
-    Encoder, MediaResolver, OutputResolution, RenderGraph, RenderSegment, RenderSettings,
-    build_spec,
+    AudioMode, Encoder, MediaResolver, OutputResolution, RenderGraph, RenderSegment,
+    RenderSettings, build_spec,
 };
 use std::{
     path::{Path, PathBuf},
@@ -162,6 +162,7 @@ fn ffmpeg_cut_reorder_is_frame_exact() {
         &script,
         &output,
         Encoder::Libx264,
+        AudioMode::Silent,
     )
     .unwrap();
     force_software_decode(&mut spec);
@@ -280,6 +281,7 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
         &script,
         &output,
         Encoder::Libx264,
+        AudioMode::Silent,
     )
     .unwrap();
     force_software_decode(&mut spec);
@@ -392,6 +394,7 @@ fn ffmpeg_deep_seek_is_frame_exact() {
         &script,
         &output,
         Encoder::Libx264,
+        AudioMode::Silent,
     )
     .unwrap();
     force_software_decode(&mut spec);

@@ -10,7 +10,8 @@ use aero_planner::{
     Shortfall, Style,
 };
 use aero_render::{
-    CancellationToken, DescriptorResolver, OutputResolution, RenderGraph, RenderSettings,
+    AudioMode, CancellationToken, DescriptorResolver, OutputResolution, RenderGraph,
+    RenderSettings,
 };
 use std::{
     collections::BTreeMap,
@@ -471,11 +472,12 @@ pub fn export_preset(
     preset: ExportPreset,
     out_path: String,
     overwrite: bool,
+    include_audio: bool,
 ) -> Result<u32, ApiError> {
     start_render(
         &state,
         None,
-        Some((preset, PathBuf::from(out_path), overwrite)),
+        Some((preset, PathBuf::from(out_path), overwrite, include_audio)),
         cache_root(&app)?,
         emitter(app),
     )
@@ -483,7 +485,7 @@ pub fn export_preset(
 fn start_render(
     state: &AppState,
     expected: Option<Rev>,
-    export: Option<(ExportPreset, PathBuf, bool)>,
+    export: Option<(ExportPreset, PathBuf, bool, bool)>,
     root: PathBuf,
     emit: Emit,
 ) -> Result<u32, ApiError> {
@@ -556,7 +558,7 @@ fn start_render(
                     s.total_frames = Some(r.total_frames);
                 })
             };
-            let (path, elapsed) = if let Some((_, path, overwrite)) = export {
+            let (path, elapsed) = if let Some((_, path, overwrite, include_audio)) = export {
                 let parent = path
                     .parent()
                     .filter(|p| !p.as_os_str().is_empty())
@@ -584,6 +586,11 @@ fn start_render(
                 std::fs::create_dir(&stage_dir).map_err(|_| error("render_failed"))?;
                 let stage_dir = TemporaryDirectory(stage_dir);
                 let stage = TemporaryOutput::new(stage_dir.0.join("export.mp4"));
+                let audio_mode = if include_audio {
+                    AudioMode::SourceAudio
+                } else {
+                    AudioMode::Silent
+                };
                 let (_, _, elapsed) = aero_render::export(
                     &SystemRunner,
                     &graph,
@@ -594,6 +601,7 @@ fn start_render(
                     &stage.path,
                     false,
                     &token,
+                    audio_mode,
                     progress,
                 )
                 .map_err(|_| error("render_failed"))?;

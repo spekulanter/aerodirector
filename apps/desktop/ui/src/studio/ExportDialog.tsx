@@ -26,6 +26,8 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
   // user action; left unchecked the backend reports a real error for an existing
   // destination instead of silently replacing it.
   const [allowOverwrite, setAllowOverwrite] = useState(false);
+  // Opt-in to include source audio in the export. Default is silent (current behavior).
+  const [includeAudio, setIncludeAudio] = useState(false);
 
   const activeJob = exportJobId !== null ? jobs[exportJobId] : null;
 
@@ -41,7 +43,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
       const path = await nativeApi.pickExportPath(defaultName);
       if (!path) return; // user cancelled the destination picker
 
-      const id = await nativeApi.exportPreset(preset, path, allowOverwrite);
+      const id = await nativeApi.exportPreset(preset, path, allowOverwrite, includeAudio);
       setExportJobId(id);
       // Events may have preceded the returned id; reconcile against the host.
       await reconcileJob(id);
@@ -118,6 +120,14 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                   onChange={(e) => setAllowOverwrite(e.target.checked)}
                 />
                 {' '}Replace the destination file if it already exists
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={includeAudio}
+                  onChange={(e) => setIncludeAudio(e.target.checked)}
+                />
+                {' '}Include source audio (where available)
               </label>
             </div>
           )}

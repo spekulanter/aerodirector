@@ -117,9 +117,9 @@ async renderPreview(expectedRevision: string) : Promise<Result<number, ApiError>
     else return { status: "error", error: e  as any };
 }
 },
-async exportPreset(preset: ExportPreset, outPath: string, overwrite: boolean) : Promise<Result<number, ApiError>> {
+async exportPreset(preset: ExportPreset, outPath: string, overwrite: boolean, includeAudio: boolean) : Promise<Result<number, ApiError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("export_preset", { preset, outPath, overwrite }) };
+    return { status: "ok", data: await TAURI_INVOKE("export_preset", { preset, outPath, overwrite, includeAudio }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
