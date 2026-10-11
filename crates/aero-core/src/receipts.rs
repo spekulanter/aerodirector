@@ -15,7 +15,9 @@ use crate::time::{SeqRange, SeqTime};
 use serde::{Deserialize, Serialize};
 
 pub const RECEIPT_VERSION: u32 = 1;
-pub const DIGEST_VERSION: u32 = 1;
+/// Bumped to 2 for SetAudioGain/SetAudioFadeIn/SetAudioFadeOut command
+/// variants. Older rows with version 1 cannot represent audio commands.
+pub const DIGEST_VERSION: u32 = 2;
 const DIGEST_DOMAIN: &[u8] = b"aerodirector/mutation-input/v1\n";
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -117,7 +119,7 @@ pub enum TaskType {
     ColorSuggestion,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 enum Input {
     TaskStart {
@@ -132,7 +134,7 @@ enum Input {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RequestWire {
     namespace: Namespace,
@@ -142,7 +144,7 @@ struct RequestWire {
 
 /// Only typed supported inputs can enter the digest. Constructors validate
 /// transport shape, not edit preconditions; compilation remains Command's job.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "RequestWire", into = "RequestWire")]
 pub struct Request(RequestWire);
 impl TryFrom<RequestWire> for Request {
@@ -293,7 +295,7 @@ pub enum SavedEffect {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecordWire {
     receipt_version: u32,
@@ -304,7 +306,7 @@ struct RecordWire {
 
 /// Restore validates version, recomputed request digest and effect consistency.
 /// Never pass untrusted serialized records off as proof of commit/authentication.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "RecordWire", into = "RecordWire")]
 pub struct Receipt(RecordWire);
 impl From<Receipt> for RecordWire {
@@ -404,7 +406,7 @@ pub fn lookup_after_authorization<'a>(
 // values are exact JSON numbers. Any change to Command fields requires a
 // corresponding update here and a DIGEST_VERSION bump to prevent serialization
 // failures on older rows.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum ReceiptCommand {
     AddClip {
@@ -461,6 +463,20 @@ enum ReceiptCommand {
     ToggleSourceRule {
         rule: crate::model::SourceRule,
         add: bool,
+    },
+    SetAudioGain {
+        clip: ClipId,
+        gain_db: f64,
+    },
+    SetAudioFadeIn {
+        clip: ClipId,
+        #[serde(with = "seq_decimal")]
+        duration: SeqTime,
+    },
+    SetAudioFadeOut {
+        clip: ClipId,
+        #[serde(with = "seq_decimal")]
+        duration: SeqTime,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -521,6 +537,9 @@ impl From<Command> for ReceiptCommand {
                 add,
             },
             Command::ToggleSourceRule { rule, add } => Self::ToggleSourceRule { rule, add },
+            Command::SetAudioGain { clip, gain_db } => Self::SetAudioGain { clip, gain_db },
+            Command::SetAudioFadeIn { clip, duration } => Self::SetAudioFadeIn { clip, duration },
+            Command::SetAudioFadeOut { clip, duration } => Self::SetAudioFadeOut { clip, duration },
         }
     }
 }
@@ -575,6 +594,13 @@ impl From<ReceiptCommand> for Command {
                 add,
             },
             ReceiptCommand::ToggleSourceRule { rule, add } => Self::ToggleSourceRule { rule, add },
+            ReceiptCommand::SetAudioGain { clip, gain_db } => Self::SetAudioGain { clip, gain_db },
+            ReceiptCommand::SetAudioFadeIn { clip, duration } => {
+                Self::SetAudioFadeIn { clip, duration }
+            }
+            ReceiptCommand::SetAudioFadeOut { clip, duration } => {
+                Self::SetAudioFadeOut { clip, duration }
+            }
         }
     }
 }

@@ -358,6 +358,120 @@ fn audio_lufs(ff: &Path, input: &Path) -> Option<f64> {
     None
 }
 
+/// Measure LUFS for a specific time interval in an audio file.
+/// Returns None if no audio in that interval or measurement fails.
+fn audio_lufs_interval(ff: &Path, input: &Path, start_sec: f64, duration_sec: f64) -> Option<f64> {
+    let input_path = if ff.extension().map(|e| e == "exe").unwrap_or(false) {
+        to_windows_path(input)
+    } else {
+        input.to_string_lossy().into_owned()
+    };
+
+    // Extract segment and measure LUFS in one pass
+    // -ss before -i for fast seeking, then apply ebur128 to the extracted segment
+    let out = Command::new(ff)
+        .args([
+            "-ss",
+            &format!("{:.3}", start_sec),
+            "-i",
+            &input_path,
+            "-t",
+            &format!("{:.3}", duration_sec),
+            "-af",
+            "ebur128",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .expect("ffmpeg interval measurement");
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for line in stderr.lines() {
+        if line.trim().starts_with("I:") && line.contains("LUFS") {
+            let rest = line.trim().strip_prefix("I:").unwrap_or("");
+            if let Some(num_str) = rest.split_whitespace().next()
+                && let Ok(db) = num_str.parse::<f64>()
+            {
+                return Some(db);
+            }
+        }
+    }
+    None
+}
+
+/// PCM volume statistics (peak and mean/RMS) for a time interval.
+#[allow(dead_code)]
+struct PcmVolumeStats {
+    max_volume_db: f64,
+    mean_volume_db: f64,
+}
+
+/// Measure PCM peak and mean volume for a specific time interval using volumedetect.
+/// Returns None if measurement fails or no audio in interval.
+fn audio_pcm_stats(
+    ff: &Path,
+    input: &Path,
+    start_sec: f64,
+    duration_sec: f64,
+) -> Option<PcmVolumeStats> {
+    let input_path = if ff.extension().map(|e| e == "exe").unwrap_or(false) {
+        to_windows_path(input)
+    } else {
+        input.to_string_lossy().into_owned()
+    };
+
+    let out = Command::new(ff)
+        .args([
+            "-ss",
+            &format!("{:.3}", start_sec),
+            "-i",
+            &input_path,
+            "-t",
+            &format!("{:.3}", duration_sec),
+            "-af",
+            "volumedetect",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .expect("ffmpeg volumedetect measurement");
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let mut max_volume_db: Option<f64> = None;
+    let mut mean_volume_db: Option<f64> = None;
+
+    for line in stderr.lines() {
+        // Parse: [Parsed_volumedetect_0 @ ...] max_volume: -70.5 dB
+        if line.contains("max_volume:")
+            && let Some(pos) = line.find("max_volume:")
+        {
+            let rest = &line[pos + "max_volume:".len()..];
+            if let Some(num_str) = rest.split_whitespace().next() {
+                max_volume_db = num_str.parse::<f64>().ok();
+            }
+        }
+        // Parse: [Parsed_volumedetect_0 @ ...] mean_volume: -91.3 dB
+        if line.contains("mean_volume:")
+            && let Some(pos) = line.find("mean_volume:")
+        {
+            let rest = &line[pos + "mean_volume:".len()..];
+            if let Some(num_str) = rest.split_whitespace().next() {
+                mean_volume_db = num_str.parse::<f64>().ok();
+            }
+        }
+    }
+
+    match (max_volume_db, mean_volume_db) {
+        (Some(max_db), Some(mean_db)) => Some(PcmVolumeStats {
+            max_volume_db: max_db,
+            mean_volume_db: mean_db,
+        }),
+        _ => None,
+    }
+}
+
 /// Verify audio export is silent by default.
 #[test]
 fn default_export_is_silent() {
@@ -380,6 +494,9 @@ fn default_export_is_silent() {
         source_end_frame: 30,
         sequence_first_frame: 0,
         frame_count: 30,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
     };
 
     let graph = RenderGraph {
@@ -474,6 +591,9 @@ fn source_audio_export_includes_audio_stream() {
         source_end_frame: 30,
         sequence_first_frame: 0,
         frame_count: 30,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
     };
 
     let graph = RenderGraph {
@@ -592,6 +712,9 @@ fn mixed_audio_timeline_synthesizes_silence() {
         source_end_frame: 30,
         sequence_first_frame: 0,
         frame_count: 30,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
     };
 
     let segment2 = RenderSegment {
@@ -604,6 +727,9 @@ fn mixed_audio_timeline_synthesizes_silence() {
         source_end_frame: 30,
         sequence_first_frame: 30,
         frame_count: 30,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
     };
 
     let graph = RenderGraph {
@@ -737,6 +863,9 @@ fn audio_trim_matches_video_trim() {
         source_end_frame: 60,
         sequence_first_frame: 0,
         frame_count: 30,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
     };
 
     let graph = RenderGraph {
@@ -852,6 +981,9 @@ fn audio_trim_with_offset_over_one_second() {
         source_end_frame: 90,
         sequence_first_frame: 0,
         frame_count: 30,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
     };
 
     let graph = RenderGraph {
@@ -962,6 +1094,355 @@ fn audio_trim_with_offset_over_one_second() {
         "Trimmed audio should have measurable energy (LUFS={})",
         lufs
     );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Helper: render a single-segment timeline with given audio parameters and return the output path.
+fn render_with_audio_params(
+    ff: &Path,
+    dir: &Path,
+    frames: i64,
+    gain_db: f64,
+    fade_in: SeqTime,
+    fade_out: SeqTime,
+) -> PathBuf {
+    fs::create_dir_all(dir).unwrap();
+    let source = dir.join("source.mkv");
+    create_video_with_audio(ff, &source, frames, true);
+
+    let segment = RenderSegment {
+        media_id: MediaId(1),
+        source_in: ExactTime::ZERO,
+        source_out: ExactTime::new((frames * 1001).into(), 30_000).unwrap(),
+        seq_start: SeqTime::ZERO,
+        duration: SeqTime(frames * FrameRate::Fps29_97.frame_flicks()),
+        source_first_frame: 0,
+        source_end_frame: frames,
+        sequence_first_frame: 0,
+        frame_count: frames as u64,
+        audio_gain_db: gain_db,
+        audio_fade_in: fade_in,
+        audio_fade_out: fade_out,
+    };
+
+    let graph = RenderGraph {
+        frame_rate: Rational32::new(30_000, 1001),
+        resolution: OutputResolution {
+            width: 64,
+            height: 64,
+        },
+        segments: vec![segment],
+        total_frames: frames as u64,
+    };
+
+    let media = vec![MediaDescriptor {
+        id: MediaId(1),
+        original_path: source,
+        proxy_path: None,
+        frame_rate: Rational32::new(30_000, 1001),
+        time_base: Rational32::new(1, 30_000),
+        frame_count: frames as u64,
+        duration: SrcTime::new(frames * 1001, Rational32::new(1, 30_000)),
+        resolution: Resolution {
+            width: 64,
+            height: 64,
+        },
+        has_audio: true,
+        dji_summary: None,
+        srt_path: None,
+    }];
+
+    let output = dir.join("output.mp4");
+    let script = dir.join("filter.txt");
+    let _cancel = CancellationToken::default();
+
+    let spec = build_spec(
+        &graph,
+        &media,
+        &Resolver,
+        RenderSettings::Export1080p,
+        ff,
+        &script,
+        &output,
+        Encoder::Libx264,
+        AudioMode::SourceAudio,
+    )
+    .unwrap();
+
+    let args = convert_args_for_windows_ffmpeg(&spec.args);
+    let result = Command::new(&spec.program)
+        .args(&args)
+        .output()
+        .expect("render");
+
+    assert!(
+        result.status.success(),
+        "render failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    output
+}
+
+/// Verify that -6dB gain reduces measured volume by approximately 6dB compared to unity.
+#[test]
+fn gain_reduces_measured_volume() {
+    let ff = require_ffmpeg();
+    let _probe = require_ffprobe();
+
+    let dir = tmp();
+    fs::create_dir_all(&dir).unwrap();
+
+    // 90 frames = ~3 seconds at 29.97fps
+    let frames = 90;
+
+    // Render at unity (0dB)
+    let unity_output = render_with_audio_params(
+        &ff,
+        &dir.join("unity"),
+        frames,
+        0.0,
+        SeqTime::ZERO,
+        SeqTime::ZERO,
+    );
+    // Render at -6dB gain
+    let gain_output = render_with_audio_params(
+        &ff,
+        &dir.join("gain"),
+        frames,
+        -6.0,
+        SeqTime::ZERO,
+        SeqTime::ZERO,
+    );
+
+    let unity_lufs = audio_lufs(&ff, &unity_output).expect("unity LUFS");
+    let gain_lufs = audio_lufs(&ff, &gain_output).expect("gain LUFS");
+
+    // -6dB gain should reduce LUFS by approximately 6dB (allow tolerance for codec)
+    let diff = unity_lufs - gain_lufs;
+    assert!(
+        diff > 3.0 && diff < 9.0,
+        "Gain -6dB should reduce LUFS by ~6dB, but unity={:.1} LUFS, gain={:.1} LUFS, diff={:.1}dB",
+        unity_lufs,
+        gain_lufs,
+        diff
+    );
+
+    // PCM peak: gain output should have lower peak
+    let unity_pcm = audio_pcm_stats(&ff, &unity_output, 0.5, 1.0).expect("unity PCM");
+    let gain_pcm = audio_pcm_stats(&ff, &gain_output, 0.5, 1.0).expect("gain PCM");
+
+    assert!(
+        gain_pcm.max_volume_db < unity_pcm.max_volume_db,
+        "Gain -6dB peak ({:.1}dB) should be lower than unity peak ({:.1}dB)",
+        gain_pcm.max_volume_db,
+        unity_pcm.max_volume_db
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Verify that fade-in makes the beginning quiet while the middle stays loud.
+#[test]
+fn fade_in_starts_quiet_ends_loud() {
+    let ff = require_ffmpeg();
+    let probe = require_ffprobe();
+
+    let dir = tmp();
+    fs::create_dir_all(&dir).unwrap();
+
+    // 150 frames = ~5 seconds at 29.97fps
+    let frames = 150;
+    // Fade-in: 2 seconds = 2 * 705_600_000 flicks
+    let fade_in_flicks = SeqTime(2 * 705_600_000);
+
+    let output = render_with_audio_params(&ff, &dir, frames, 0.0, fade_in_flicks, SeqTime::ZERO);
+
+    assert!(
+        has_audio_stream(&probe, &output),
+        "Fade-in export should have audio stream"
+    );
+
+    // First 0.5s should be quiet (within the 2s fade-in)
+    let start_lufs = audio_lufs_interval(&ff, &output, 0.0, 0.5).expect("start LUFS");
+    // Middle 1s (2.5-3.5s) should be loud (past the fade-in)
+    let mid_lufs = audio_lufs_interval(&ff, &output, 2.5, 1.0).expect("mid LUFS");
+
+    let diff = mid_lufs - start_lufs;
+    assert!(
+        diff > 6.0,
+        "Fade-in: middle ({:.1} LUFS) should be >6dB louder than start ({:.1} LUFS), diff={:.1}dB",
+        mid_lufs,
+        start_lufs,
+        diff
+    );
+
+    assert!(
+        start_lufs < -25.0,
+        "Fade-in start should be quiet ({} LUFS), expected < -25 LUFS",
+        start_lufs
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Verify that fade-out makes the end quiet while the beginning stays loud.
+#[test]
+fn fade_out_starts_loud_ends_quiet() {
+    let ff = require_ffmpeg();
+    let probe = require_ffprobe();
+
+    let dir = tmp();
+    fs::create_dir_all(&dir).unwrap();
+
+    // 150 frames = ~5 seconds at 29.97fps
+    let frames = 150;
+    // Fade-out: 2 seconds
+    let fade_out_flicks = SeqTime(2 * 705_600_000);
+
+    let output = render_with_audio_params(&ff, &dir, frames, 0.0, SeqTime::ZERO, fade_out_flicks);
+
+    assert!(
+        has_audio_stream(&probe, &output),
+        "Fade-out export should have audio stream"
+    );
+
+    // Middle (1-2s) should be loud
+    let mid_lufs = audio_lufs_interval(&ff, &output, 1.0, 1.0).expect("mid LUFS");
+    // Last 0.8s should be quiet (within the 2s fade-out)
+    let total_dur = frames as f64 * 1001.0 / 30000.0;
+    let end_start = total_dur - 1.0;
+    let end_lufs = audio_lufs_interval(&ff, &output, end_start, 0.8).expect("end LUFS");
+
+    let diff = mid_lufs - end_lufs;
+    assert!(
+        diff > 6.0,
+        "Fade-out: middle ({:.1} LUFS) should be >6dB louder than end ({:.1} LUFS), diff={:.1}dB",
+        mid_lufs,
+        end_lufs,
+        diff
+    );
+
+    assert!(
+        end_lufs < -25.0,
+        "Fade-out end should be quiet ({} LUFS), expected < -25 LUFS",
+        end_lufs
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Verify that sub-millisecond sample-grid fades are preserved in the FFmpeg
+/// filter script (not rounded to d=0.000). At 48kHz, 1 AUDIO_GRID unit = 1
+/// sample = 1/48000 sec ≈ 0.000021s. With 3 decimal places this becomes
+/// d=0.000 and the fade is silently dropped. With 6 decimal places the
+/// duration is preserved as d=0.000208 (10 samples).
+#[test]
+fn sub_millisecond_fade_preserved_in_filter_script() {
+    let ff = require_ffmpeg();
+    let _probe = require_ffprobe();
+
+    let dir = tmp();
+    fs::create_dir_all(&dir).unwrap();
+
+    let frames = 150; // ~5 seconds
+    // 10 AUDIO_GRID units = 10 samples at 48kHz = 10 * 14700 = 147000 flicks
+    let fade_in_flicks = SeqTime(10 * 14_700);
+
+    let source = dir.join("source.mkv");
+    create_video_with_audio(&ff, &source, frames, true);
+
+    let segment = RenderSegment {
+        media_id: MediaId(1),
+        source_in: ExactTime::ZERO,
+        source_out: ExactTime::new((frames * 1001).into(), 30_000).unwrap(),
+        seq_start: SeqTime::ZERO,
+        duration: SeqTime(frames * FrameRate::Fps29_97.frame_flicks()),
+        source_first_frame: 0,
+        source_end_frame: frames,
+        sequence_first_frame: 0,
+        frame_count: frames as u64,
+        audio_gain_db: 0.0,
+        audio_fade_in: fade_in_flicks,
+        audio_fade_out: SeqTime::ZERO,
+    };
+
+    let graph = RenderGraph {
+        frame_rate: Rational32::new(30_000, 1001),
+        resolution: OutputResolution {
+            width: 64,
+            height: 64,
+        },
+        segments: vec![segment],
+        total_frames: frames as u64,
+    };
+
+    let media = vec![MediaDescriptor {
+        id: MediaId(1),
+        original_path: source,
+        proxy_path: None,
+        frame_rate: Rational32::new(30_000, 1001),
+        time_base: Rational32::new(1, 30_000),
+        frame_count: frames as u64,
+        duration: SrcTime::new(frames * 1001, Rational32::new(1, 30_000)),
+        resolution: Resolution {
+            width: 64,
+            height: 64,
+        },
+        has_audio: true,
+        dji_summary: None,
+        srt_path: None,
+    }];
+
+    let output = dir.join("output.mp4");
+    let script = dir.join("filter.txt");
+    let _cancel = CancellationToken::default();
+
+    let _spec = build_spec(
+        &graph,
+        &media,
+        &Resolver,
+        RenderSettings::Export1080p,
+        &ff,
+        &script,
+        &output,
+        Encoder::Libx264,
+        AudioMode::SourceAudio,
+    )
+    .unwrap();
+
+    // Read the filter script and verify the afade duration is non-zero
+    let filter_script = std::fs::read_to_string(&script).unwrap();
+
+    // The afade filter should contain d=0.000208 (10/48000), not d=0.000
+    assert!(
+        filter_script.contains("afade=t=in"),
+        "Filter script should contain afade=t=in"
+    );
+
+    // Extract the duration value from the afade filter
+    if let Some(afade_pos) = filter_script.find("afade=t=in") {
+        let afade_region = &filter_script[afade_pos..];
+        if let Some(d_pos) = afade_region.find("d=") {
+            let d_start = d_pos + 2;
+            let d_end = afade_region[d_start..]
+                .find(|c: char| !c.is_ascii_digit() && c != '.')
+                .unwrap_or(afade_region.len() - d_start);
+            let d_value: f64 = afade_region[d_start..d_start + d_end]
+                .parse()
+                .unwrap_or(0.0);
+            assert!(
+                d_value > 0.0001,
+                "Sub-millisecond fade duration ({}) should be preserved, not rounded to 0.000. Filter: {}",
+                d_value,
+                afade_region
+            );
+            eprintln!("Sub-millisecond fade preserved: d={:.6}s", d_value);
+        } else {
+            panic!("afade filter missing d= parameter");
+        }
+    }
 
     let _ = fs::remove_dir_all(&dir);
 }

@@ -57,7 +57,7 @@ export const demoApi = {
   getState: async (): Promise<ProjectState> => ({
     ...demoState(),
     timeline: {
-      clips: (await getTimeline()).clips.map((c) => ({ ...c, protected: false })),
+      clips: (await getTimeline()).clips.map((c) => ({ ...c, protected: false, audio_gain_db: 0, audio_fade_in: 0, audio_fade_out: 0 })),
       pinned_ranges: [],
       source_rules: [],
     },
@@ -70,7 +70,10 @@ export const demoApi = {
       request.type === 'insert' ||
       request.type === 'set_protected' ||
       request.type === 'set_pinned_range' ||
-      request.type === 'set_source_rule'
+      request.type === 'set_source_rule' ||
+      request.type === 'set_audio_gain' ||
+      request.type === 'set_audio_fade_in' ||
+      request.type === 'set_audio_fade_out'
     ) {
       notSimulated(`${request.type} edit`);
     }

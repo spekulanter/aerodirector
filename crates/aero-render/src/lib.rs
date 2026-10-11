@@ -24,7 +24,7 @@ pub struct OutputResolution {
     pub height: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RenderSegment {
     pub media_id: MediaId,
     pub source_in: ExactTime,
@@ -35,9 +35,12 @@ pub struct RenderSegment {
     pub source_end_frame: i64,
     pub sequence_first_frame: i64,
     pub frame_count: u64,
+    pub audio_gain_db: f64,
+    pub audio_fade_in: SeqTime,
+    pub audio_fade_out: SeqTime,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RenderGraph {
     pub frame_rate: Rational32,
     pub resolution: OutputResolution,
@@ -147,6 +150,9 @@ impl RenderGraph {
                 source_end_frame: source_end,
                 sequence_first_frame: seq_first,
                 frame_count: count,
+                audio_gain_db: clip.audio_gain_db,
+                audio_fade_in: clip.audio_fade_in,
+                audio_fade_out: clip.audio_fade_out,
             });
             expected_seq = sequence_end;
         }
@@ -364,10 +370,44 @@ fn filter_script_for_decode(
                 let start_frac = ((start_us % 1_000_000) / 100) as u64;
                 let end_secs = (end_us / 1_000_000) as u64;
                 let end_frac = ((end_us % 1_000_000) / 100) as u64;
-                script.push_str(&format!(
-                    "[{i}:a:0]atrim=start={}.{:04}:end={}.{:04},asetpts=PTS-STARTPTS[a{i}];\n",
+
+                // Build audio filter chain: atrim + asetpts + optional gain/fades
+                let mut audio_filters = format!(
+                    "atrim=start={}.{:04}:end={}.{:04},asetpts=PTS-STARTPTS",
                     start_secs, start_frac, end_secs, end_frac
-                ));
+                );
+
+                // Apply gain if non-zero
+                if s.audio_gain_db.abs() > f64::EPSILON {
+                    audio_filters.push_str(&format!(",volume={:.1}dB", s.audio_gain_db));
+                }
+
+                // Apply fade-in if non-zero
+                if s.audio_fade_in.0 > 0 {
+                    #[allow(clippy::float_arithmetic)]
+                    let fade_duration_secs = s.audio_fade_in.0 as f64 / 705_600_000.0;
+                    // 6 decimal places preserves sub-millisecond grid-aligned
+                    // fades (1 sample at 48kHz ≈ 0.000021s). With 3 decimals,
+                    // fades under 0.5ms become d=0.000 and are silently dropped.
+                    audio_filters
+                        .push_str(&format!(",afade=t=in:st=0:d={:.6}", fade_duration_secs));
+                }
+
+                // Apply fade-out if non-zero
+                if s.audio_fade_out.0 > 0 {
+                    #[allow(clippy::float_arithmetic)]
+                    let clip_duration_secs = (s.duration.0 as f64) / 705_600_000.0;
+                    #[allow(clippy::float_arithmetic)]
+                    let fade_duration_secs = s.audio_fade_out.0 as f64 / 705_600_000.0;
+                    #[allow(clippy::float_arithmetic)]
+                    let fade_start = clip_duration_secs - fade_duration_secs;
+                    audio_filters.push_str(&format!(
+                        ",afade=t=out:st={:.6}:d={:.6}",
+                        fade_start, fade_duration_secs
+                    ));
+                }
+
+                script.push_str(&format!("[{i}:a:0]{audio_filters}[a{i}];\n"));
                 audio_labels.push(format!("[a{i}]"));
             } else {
                 // No audio in source: synthesize silence of matching duration.
@@ -1135,6 +1175,9 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 0,
                 frame_count: 30,
+                audio_gain_db: 0.0,
+                audio_fade_in: SeqTime::ZERO,
+                audio_fade_out: SeqTime::ZERO,
             }],
             total_frames: 30,
         };
