@@ -68,6 +68,8 @@ export const nativeApi = {
     unwrapResult(await commands.oneTap(expectedRevision, style, targetSeconds)),
   regenerateTail: async (expectedRevision: string, style: 'Cinematic' | 'Highlight', targetSeconds: number): Promise<number> =>
     unwrapResult(await commands.regenerateTail(expectedRevision, style, targetSeconds)),
+  regenerateUnprotected: async (expectedRevision: string, style: 'Cinematic' | 'Highlight', targetSeconds: number): Promise<number> =>
+    unwrapResult(await commands.regenerateUnprotected(expectedRevision, style, targetSeconds)),
   cancelJob: async (id: number): Promise<null> =>
     unwrapResult(await commands.cancelJob(id)),
   jobStatus: async (id: number): Promise<JobStatus> =>

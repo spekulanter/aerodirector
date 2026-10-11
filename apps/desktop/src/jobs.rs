@@ -108,22 +108,27 @@ pub struct OneTapSummary {
     pub candidates: u32,
     pub skipped_candidates: u32,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
+pub enum RegenScope {
+    EndOfTimeline,
+    AllUnprotectedParts,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
 pub enum RegenShortfallReason {
     InsufficientCandidates,
     BatchLimit,
     PinnedTail,
 }
-/// Authoritative result of a tail regeneration. Only the unprotected tail after
-/// the frozen prefix (through the last protected or pinned clip) is replaced;
-/// the plan, rules and batch never reach the UI. Durations are exact rational
+/// Authoritative result of a regeneration (tail or interior gaps).
+/// The plan, rules and batch never reach the UI. Durations are exact rational
 /// seconds, so the UI never recomputes time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct RegenSummary {
     pub style: OneTapStyle,
+    pub scope: RegenScope,
     pub requested_seconds: u32,
     pub sequence_rate: FrameRate,
-    /// False when the tail already matched the plan: no revision was created.
+    /// False when the timeline already matched the plan: no revision was created.
     pub changed: bool,
     #[specta(type = f64)]
     pub anchor_frames: u64,
@@ -140,6 +145,7 @@ pub struct RegenSummary {
     pub shortfall_reason: Option<RegenShortfallReason>,
     pub deleted_clips: u32,
     pub added_clips: u32,
+    pub gaps_filled: u32,
     pub analyzed_media: Vec<MediaId>,
     pub skipped_media: Vec<MediaId>,
 }
@@ -193,6 +199,9 @@ fn error(code: &str) -> ApiError {
             "one_tap_failed" => "One Tap could not build a timeline",
             "autosave_failed" => "The change was applied but the project could not be saved",
             "regen_no_candidates" => "No valid shots can fill the tail; the timeline is unchanged",
+            "regen_gap_unfillable" => {
+                "An interior gap cannot be filled exactly; the timeline is unchanged"
+            }
             "regen_target_too_short" => "The target ends before the protected or pinned clips",
             "regen_target_in_pin" => "The target ends inside a pinned range",
             "regen_failed" => "The tail could not be regenerated; the timeline is unchanged",
@@ -921,6 +930,28 @@ pub fn regenerate_tail(
         expected_revision,
         style,
         target_seconds,
+        RegenScope::EndOfTimeline,
+        cache_root(&app)?,
+        ffmpeg_program(),
+        emitter(app),
+    )
+}
+/// Regenerate all unprotected interior parts between anchors, plus the tail.
+#[tauri::command]
+#[specta::specta]
+pub fn regenerate_unprotected(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    expected_revision: Rev,
+    style: OneTapStyle,
+    target_seconds: u32,
+) -> Result<u32, ApiError> {
+    start_regeneration(
+        &state,
+        expected_revision,
+        style,
+        target_seconds,
+        RegenScope::AllUnprotectedParts,
         cache_root(&app)?,
         ffmpeg_program(),
         emitter(app),
@@ -939,11 +970,28 @@ fn regen_error(e: RegenApplyError) -> ApiError {
         },
     }
 }
-fn start_regeneration(
+fn gap_regen_error(e: aero_planner::GapRegenApplyError) -> ApiError {
+    match e {
+        aero_planner::GapRegenApplyError::Session(e) => e.into(),
+        aero_planner::GapRegenApplyError::SequenceRateMismatch { .. } => error("media_changed"),
+        aero_planner::GapRegenApplyError::GapRegen(e) => match e {
+            aero_planner::GapRegenError::Plan(PlanError::InvalidTarget(_)) => {
+                error("invalid_target")
+            }
+            aero_planner::GapRegenError::GapUnfillable { .. } => error("regen_gap_unfillable"),
+            aero_planner::GapRegenError::TargetShorterThanAnchors { .. } => {
+                error("regen_target_too_short")
+            }
+            _ => error("regen_failed"),
+        },
+    }
+}
+pub(crate) fn start_regeneration(
     state: &AppState,
     expected: Rev,
     style: OneTapStyle,
     target_seconds: u32,
+    scope: RegenScope,
     root: PathBuf,
     ffmpeg: PathBuf,
     emit: Emit,
@@ -1002,50 +1050,107 @@ fn start_regeneration(
             if p.session.sequence_settings() != settings || p.session.media_list() != media {
                 return Err(error("media_changed"));
             }
-            let outcome =
-                aero_planner::apply_regeneration(&mut p.session, expected, &request, &reports)
+            let count = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
+            let (
+                revision,
+                changed,
+                anchor_frames,
+                target_frames,
+                achieved_frames,
+                shortfall_frames,
+                shortfall,
+                shortfall_reason,
+                deleted_clips,
+                added_clips,
+                gaps_filled,
+            ) = match scope {
+                RegenScope::EndOfTimeline => {
+                    let outcome = aero_planner::apply_regeneration(
+                        &mut p.session,
+                        expected,
+                        &request,
+                        &reports,
+                    )
                     .map_err(regen_error)?;
+                    (
+                        outcome.revision,
+                        outcome.changed,
+                        outcome.anchor_frames,
+                        outcome.target_frames,
+                        outcome.achieved_frames,
+                        outcome.shortfall_frames,
+                        outcome.shortfall,
+                        outcome.shortfall_reason,
+                        outcome.deleted_clips,
+                        outcome.added_clips,
+                        0,
+                    )
+                }
+                RegenScope::AllUnprotectedParts => {
+                    let outcome = aero_planner::apply_gap_regeneration(
+                        &mut p.session,
+                        expected,
+                        &request,
+                        &reports,
+                    )
+                    .map_err(gap_regen_error)?;
+                    (
+                        outcome.revision,
+                        outcome.changed,
+                        outcome.anchor_frames,
+                        outcome.target_frames,
+                        outcome.achieved_frames,
+                        outcome.shortfall_frames,
+                        outcome.shortfall,
+                        outcome.shortfall_reason,
+                        outcome.deleted_clips,
+                        outcome.added_clips,
+                        count(outcome.gaps_filled),
+                    )
+                }
+            };
             let (qn, qd) = settings.0.fps();
             let seconds = |frames: u64| {
                 ExactTime::new(i128::from(frames) * i128::from(qd), i128::from(qn))
                     .map_err(|_| error("regen_failed"))
             };
-            let count = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
             let done = Completion {
                 path: None,
-                revision: Some(outcome.revision),
+                revision: Some(revision),
                 wall_time_ms: started.elapsed().as_millis() as u64,
                 imported: vec![],
                 thumbnails: vec![],
                 one_tap: None,
                 regeneration: Some(RegenSummary {
                     style,
+                    scope,
                     requested_seconds: target_seconds,
                     sequence_rate: settings.0,
-                    changed: outcome.changed,
-                    anchor_frames: outcome.anchor_frames,
-                    target_frames: outcome.target_frames,
-                    achieved_frames: outcome.achieved_frames,
-                    shortfall_frames: outcome.shortfall_frames,
-                    anchor: seconds(outcome.anchor_frames)?,
-                    target: seconds(outcome.target_frames)?,
-                    achieved: seconds(outcome.achieved_frames)?,
-                    shortfall: outcome.shortfall,
-                    shortfall_reason: outcome.shortfall_reason.map(|r| match r {
+                    changed,
+                    anchor_frames,
+                    target_frames,
+                    achieved_frames,
+                    shortfall_frames,
+                    anchor: seconds(anchor_frames)?,
+                    target: seconds(target_frames)?,
+                    achieved: seconds(achieved_frames)?,
+                    shortfall,
+                    shortfall_reason: shortfall_reason.map(|r| match r {
                         RegenShortfall::InsufficientCandidates => {
                             RegenShortfallReason::InsufficientCandidates
                         }
                         RegenShortfall::BatchLimit => RegenShortfallReason::BatchLimit,
                         RegenShortfall::PinnedTail => RegenShortfallReason::PinnedTail,
                     }),
-                    deleted_clips: count(outcome.deleted_clips),
-                    added_clips: count(outcome.added_clips),
+                    deleted_clips: count(deleted_clips),
+                    added_clips: count(added_clips),
+                    gaps_filled,
                     analyzed_media: analyzed,
                     skipped_media: skipped,
                 }),
             };
-            if !outcome.changed {
-                // An up-to-date tail made no revision: nothing to save.
+            if !changed {
+                // An up-to-date plan made no revision: nothing to save.
                 jobs.update(id, |s| {
                     s.state = JobState::Done;
                     s.completion = Some(done.clone());

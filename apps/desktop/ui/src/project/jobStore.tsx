@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import type { ReactNode } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import type { JobStatus, OneTapStyle } from '../bindings';
+import type { JobStatus, OneTapStyle, RegenScope } from '../bindings';
 import { isTauriEnvironment } from '../env';
 import { nativeApi } from '../api/native';
 import { mergeJobStatus } from './jobReducer';
@@ -33,9 +33,15 @@ interface JobContextValue {
   generationBusy: boolean;
   // Some job (import, preview, export, generation) is still queued or running.
   anyJobActive: boolean;
-  // Submit the initial One Tap plan (empty timeline) or a tail regeneration.
+  // Submit the initial One Tap plan (empty timeline) or a tail/unprotected regeneration.
   // Deduplicated; resolves with a user-facing error message or null.
-  submitGeneration: (kind: 'OneTap' | 'Regenerate', expectedRevision: string, style: OneTapStyle, seconds: number) => Promise<string | null>;
+  submitGeneration: (
+    kind: 'OneTap' | 'Regenerate',
+    expectedRevision: string,
+    style: OneTapStyle,
+    seconds: number,
+    scope?: RegenScope,
+  ) => Promise<string | null>;
 }
 
 const JobContext = createContext<JobContextValue | null>(null);
@@ -115,7 +121,13 @@ export function JobProvider({ children }: { children: ReactNode }) {
   );
 
   const submitGeneration = useCallback(
-    async (kind: 'OneTap' | 'Regenerate', expectedRevision: string, style: OneTapStyle, seconds: number): Promise<string | null> => {
+    async (
+      kind: 'OneTap' | 'Regenerate',
+      expectedRevision: string,
+      style: OneTapStyle,
+      seconds: number,
+      scope?: RegenScope,
+    ): Promise<string | null> => {
       // Captured before the await: ownership is the submitting session even if
       // the project changes while the command is in flight (never adopted then).
       const ownerSession = sessionRef.current;
@@ -130,7 +142,9 @@ export function JobProvider({ children }: { children: ReactNode }) {
         }
         const id =
           kind === 'Regenerate'
-            ? await nativeApi.regenerateTail(expectedRevision, style, seconds)
+            ? scope === 'AllUnprotectedParts'
+              ? await nativeApi.regenerateUnprotected(expectedRevision, style, seconds)
+              : await nativeApi.regenerateTail(expectedRevision, style, seconds)
             : await nativeApi.oneTap(expectedRevision, style, seconds);
         trackJob(id, ownerSession);
         // Events may have arrived before the id; pull the authoritative status.

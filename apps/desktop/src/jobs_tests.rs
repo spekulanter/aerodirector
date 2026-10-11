@@ -808,6 +808,7 @@ fn start_regen(
         rev,
         OneTapStyle::Cinematic,
         seconds,
+        RegenScope::EndOfTimeline,
         root.to_path_buf(),
         ffmpeg.into(),
         emit,
@@ -821,6 +822,35 @@ fn run_regen(
     ffmpeg: &str,
 ) -> JobStatus {
     let id = start_regen(state, rev, seconds, root, ffmpeg, Arc::new(|_| {})).unwrap();
+    wait(state, id)
+}
+fn start_regen_unprotected(
+    state: &AppState,
+    rev: Rev,
+    seconds: u32,
+    root: &std::path::Path,
+    ffmpeg: &str,
+    emit: Emit,
+) -> Result<u32, ApiError> {
+    start_regeneration(
+        state,
+        rev,
+        OneTapStyle::Cinematic,
+        seconds,
+        RegenScope::AllUnprotectedParts,
+        root.to_path_buf(),
+        ffmpeg.into(),
+        emit,
+    )
+}
+fn run_regen_unprotected(
+    state: &AppState,
+    rev: Rev,
+    seconds: u32,
+    root: &std::path::Path,
+    ffmpeg: &str,
+) -> JobStatus {
+    let id = start_regen_unprotected(state, rev, seconds, root, ffmpeg, Arc::new(|_| {})).unwrap();
     wait(state, id)
 }
 /// A saved 30 fps project holding media 1 and its 30 s One Tap timeline (3 clips, Rev 1).
@@ -1235,6 +1265,7 @@ fn native_regenerate_tail_reuses_cached_analysis_and_keeps_the_protected_prefix(
         r,
         OneTapStyle::Highlight,
         12,
+        RegenScope::EndOfTimeline,
         cache.clone(),
         NO_FFMPEG.into(),
         noop,
@@ -1260,5 +1291,229 @@ fn native_regenerate_tail_reuses_cached_analysis_and_keeps_the_protected_prefix(
         undo(state.clone(), after.revision.revision).unwrap();
         assert_eq!(get_state_inner(&state).unwrap().timeline, before.timeline);
     }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn regenerate_unprotected_replaces_gaps_and_tail_keeping_anchors_and_positions_in_one_undo_step() {
+    let root = one_tap_test_root("unprot-apply");
+    let app = tauri::test::mock_app();
+    let (state, saved) = regen_project(&app, &root);
+    let generated = get_state_inner(&state).unwrap();
+    let ids: Vec<_> = generated.timeline.clips.iter().map(|c| c.clip_id).collect();
+    assert_eq!(ids.len(), 3);
+
+    // Setup 4 clips on timeline:
+    // Clip 0: 0..240 (unprotected prefix before first anchor)
+    // Clip 1: 240..480 (first anchor, protected)
+    // Clip 2: 480..720 (interior gap, 240 frames)
+    // Clip 3: 720..900 (second anchor, 180 frames, protected)
+    let ff = FrameRate::Fps30.frame_flicks();
+    let r = apply_edit_inner(
+        &state,
+        Rev(1),
+        EditRequest::Trim {
+            clip_id: ids[2],
+            edge: aero_core::command::Edge::Out,
+            delta: aero_core::time::SeqTime(-180 * ff),
+        },
+    );
+    let r = apply_edit_inner(
+        &state,
+        r,
+        EditRequest::Append {
+            clip_id: ClipId(4),
+            media_id: MediaId(1),
+            source_in: ExactTime::new(0, 1).unwrap(),
+            source_out: ExactTime::new(6, 1).unwrap(),
+        },
+    );
+    // Protect Clip 1 (first anchor) and Clip 4 (second anchor).
+    let r = protect_clip(&state, r, ids[1]);
+    let r = protect_clip(&state, r, ClipId(4));
+
+    // Register media 2 with SHOT_D (240 frames, score 950).
+    register_media_dev(state.clone(), seeded_media(&root, 2, SHOT_D)).unwrap();
+    let before = get_state_inner(&state).unwrap();
+    assert_eq!(before.timeline.clips.len(), 4);
+    let unprot_prefix = before.timeline.clips[0].clone();
+    let anchor_1 = before.timeline.clips[1].clone();
+    let anchor_2 = before.timeline.clips[3].clone();
+    assert_eq!(unprot_prefix.protected, false);
+    assert_eq!(anchor_1.protected, true);
+    assert_eq!(anchor_2.protected, true);
+
+    // Run unprotected regeneration for 30 seconds target.
+    let done = run_regen_unprotected(&state, r, 30, &root, NO_FFMPEG);
+    assert_eq!(done.state, JobState::Done, "{done:?}");
+    assert_eq!(done.kind, JobKind::Regenerate);
+    let completion = done.completion.unwrap();
+    let expected_rev = Rev(r.0 + 1);
+    assert_eq!(completion.revision, Some(expected_rev));
+
+    let summary = completion.regeneration.unwrap();
+    assert_eq!(summary.scope, RegenScope::AllUnprotectedParts);
+    assert!(summary.changed);
+    assert_eq!(summary.gaps_filled, 1);
+    // Anchor frames is the sum of anchors (clip 1 = 240 frames, clip 3 = 180 frames: sum = 420 frames).
+    assert_eq!(summary.anchor_frames, 420);
+    assert_eq!(summary.target_frames, 900);
+    assert_eq!(summary.achieved_frames, 900);
+    assert_eq!(summary.shortfall_frames, 0);
+    assert_eq!(summary.shortfall_reason, None);
+    assert_eq!((summary.deleted_clips, summary.added_clips), (1, 1));
+
+    let after = get_state_inner(&state).unwrap();
+    assert_eq!(after.revision.revision, expected_rev);
+    assert!(!after.dirty, "regeneration autosaves");
+
+    // Unprotected clip before first anchor is completely untouched.
+    assert_eq!(
+        after.timeline.clips[0], unprot_prefix,
+        "prefix before first anchor is untouched"
+    );
+    // Anchors clip 1 and clip 3 are completely untouched and at exact positions.
+    assert_eq!(
+        after.timeline.clips[1], anchor_1,
+        "first anchor is untouched"
+    );
+    assert_eq!(
+        after.timeline.clips[3], anchor_2,
+        "second anchor is untouched"
+    );
+    // Interior gap clip 2 was replaced by new clip from media 2.
+    assert_ne!(after.timeline.clips[2].clip_id, ids[2]);
+    assert_eq!(after.timeline.clips[2].media_id, MediaId(2));
+    assert_eq!(
+        after.timeline.clips[2].sequence_start,
+        before.timeline.clips[2].sequence_start
+    );
+    assert_eq!(
+        after.timeline.clips[2].duration,
+        before.timeline.clips[2].duration
+    );
+
+    assert_eq!(
+        ProjectSession::open(&saved)
+            .unwrap()
+            .timeline_view()
+            .unwrap(),
+        after.timeline
+    );
+
+    // Exactly one undo reverts all changes back to before state.
+    undo(state.clone(), expected_rev).unwrap();
+    assert_eq!(get_state_inner(&state).unwrap().timeline, before.timeline);
+    redo(state.clone(), Rev(expected_rev.0 + 1)).unwrap();
+    assert_eq!(get_state_inner(&state).unwrap().timeline, after.timeline);
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn regenerate_unprotected_unfillable_gap_fails_atomically_leaving_session_unchanged() {
+    let root = one_tap_test_root("unprot-unfillable");
+    let app = tauri::test::mock_app();
+    let (state, _) = regen_project(&app, &root);
+    let ids: Vec<_> = get_state_inner(&state)
+        .unwrap()
+        .timeline
+        .clips
+        .iter()
+        .map(|c| c.clip_id)
+        .collect();
+    let r = protect_clip(&state, Rev(1), ids[0]);
+    let r = protect_clip(&state, r, ids[2]);
+    // Ban media 1 from 0 to 30s. Since media 1 was the only media, no candidate can fill the 240 frame gap!
+    let r = apply_edit_inner(
+        &state,
+        r,
+        EditRequest::SetSourceRule {
+            kind: aero_core::model::SourceRuleKind::NeverUse,
+            media_id: MediaId(1),
+            source_in: ExactTime::new(0, 1).unwrap(),
+            source_out: ExactTime::new(30, 1).unwrap(),
+            enabled: true,
+        },
+    );
+    let before = get_state_inner(&state).unwrap();
+    let status = run_regen_unprotected(&state, r, 30, &root, NO_FFMPEG);
+    assert_eq!(status.state, JobState::Failed, "{status:?}");
+    assert_eq!(status.error.unwrap().code, "regen_gap_unfillable");
+    assert!(status.completion.is_none());
+    assert_unchanged(&state, &before);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn regenerate_unprotected_stale_cancel_and_close_never_apply() {
+    let root = one_tap_test_root("unprot-cancel");
+    let app = tauri::test::mock_app();
+    let (state, saved) = regen_project(&app, &root);
+    let ids: Vec<_> = get_state_inner(&state)
+        .unwrap()
+        .timeline
+        .clips
+        .iter()
+        .map(|c| c.clip_id)
+        .collect();
+    let r = protect_clip(&state, Rev(1), ids[0]);
+    let r = protect_clip(&state, r, ids[2]);
+    register_media_dev(state.clone(), seeded_media(&root, 2, SHOT_D)).unwrap();
+    project_save(state.clone()).unwrap();
+    let before = get_state_inner(&state).unwrap();
+
+    // 1. Stale revision submission fails immediately
+    let stale_err =
+        start_regen_unprotected(&state, Rev(99), 30, &root, NO_FFMPEG, Arc::new(|_| {}))
+            .unwrap_err();
+    assert_eq!(stale_err.code, "stale_revision");
+    assert_unchanged(&state, &before);
+
+    // 2. Cancelled while queued
+    let release = barrier(&state.jobs);
+    let queued =
+        start_regen_unprotected(&state, r, 30, &root, NO_FFMPEG, Arc::new(|_| {})).unwrap();
+    cancel_job(state.clone(), queued).unwrap();
+    release.send(()).unwrap();
+    assert_eq!(wait(&state, queued).state, JobState::Cancelled);
+    assert_unchanged(&state, &before);
+
+    // 3. Cancelled and closed while running
+    for close in [false, true] {
+        let (running, rx) = mpsc::channel();
+        let emit: Emit = Arc::new(move |s| {
+            if s.state == JobState::Running {
+                let _ = running.send(());
+            }
+        });
+        let release = barrier(&state.jobs);
+        let job = start_regen_unprotected(&state, r, 30, &root, NO_FFMPEG, emit).unwrap();
+        let mut guard = state.project.lock().unwrap();
+        release.send(()).unwrap();
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        if close {
+            state.jobs.cancel_all();
+            *guard = None;
+        } else {
+            let mut entries = state.jobs.entries.lock().unwrap();
+            Jobs::cancel_entry(entries.get_mut(&job).unwrap());
+        }
+        drop(guard);
+        let status = wait(&state, job);
+        assert_eq!(status.state, JobState::Cancelled, "{status:?}");
+        assert!(status.completion.is_none());
+        if !close {
+            assert_unchanged(&state, &before);
+        }
+    }
+    let release = barrier(&state.jobs);
+    release.send(()).unwrap();
+    project_open(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
+    assert_eq!(
+        get_state_inner(&state).unwrap().timeline,
+        before.timeline,
+        "a closed session never applied unprotected regen"
+    );
     std::fs::remove_dir_all(root).unwrap();
 }

@@ -31,16 +31,30 @@ assert(quickAdjustEligibilityMessage({ mode: 'native', project: { mediaCount: 5,
 // Duration overflow is already tested in oneTapModel.test.ts (MAX u32 = 4294967295).
 // The parseTargetSeconds contract rejects > MAX and accepts exactly MAX.
 
-// Stale session detection: session switch must reset the running job tracking
-// so that switching to a new project with no job does not show a false "stale" note.
-// This tests the model-level contract: the UI component's session reset effect
-// is what implements it, but the logic is: a session change means any previous
-// running job is unrelated to the new session.
-{
-  // Simulate: session A has running job, user switches to session B with no job.
-  // The staleNote should NOT be set because the new session never had a job.
-  // (This is a UI lifecycle test, but the contract is that session identity
-  // bounds the stale detection.)
-}
+// Scope options: default is EndOfTimeline; explainers distinguish the two modes.
+import {
+  DEFAULT_QUICK_ADJUST_SCOPE,
+  QUICK_ADJUST_SCOPE_OPTIONS,
+  quickAdjustExplainer,
+} from './quickAdjustModel.ts';
+
+assert(DEFAULT_QUICK_ADJUST_SCOPE === 'EndOfTimeline', 'default scope is EndOfTimeline');
+assert(QUICK_ADJUST_SCOPE_OPTIONS.length === 2, 'two scope options');
+assert(QUICK_ADJUST_SCOPE_OPTIONS[0].scope === 'EndOfTimeline', 'first option is EndOfTimeline');
+assert(QUICK_ADJUST_SCOPE_OPTIONS[0].label === 'End of timeline', 'first option label is End of timeline');
+assert(QUICK_ADJUST_SCOPE_OPTIONS[1].scope === 'AllUnprotectedParts', 'second option is AllUnprotectedParts');
+assert(QUICK_ADJUST_SCOPE_OPTIONS[1].label === 'All unprotected parts', 'second option label is All unprotected parts');
+
+assert(
+  quickAdjustExplainer('EndOfTimeline').includes('replans only the end of the timeline') &&
+    quickAdjustExplainer('EndOfTimeline').includes('and everything before them stay exactly as they are'),
+  'tail explainer covers tail mode'
+);
+assert(
+  quickAdjustExplainer('AllUnprotectedParts').includes('replans all unprotected sections between protected clips and pins') &&
+    !quickAdjustExplainer('AllUnprotectedParts').includes('and everything before them'),
+  'unprotected explainer never mentions everything before them'
+);
+assert(quickAdjustExplainer() === quickAdjustExplainer('EndOfTimeline'), 'default explainer is EndOfTimeline');
 
 console.log('quickAdjustModel: all checks passed');

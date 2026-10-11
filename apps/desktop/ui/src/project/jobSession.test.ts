@@ -190,6 +190,7 @@ const end = (s: SessionState) => sessionReducer(s, { type: 'end' });
 // Tail regeneration jobs: distinct kind, same ownership rules.
 {
   const summary = (changed: boolean): RegenSummary => ({
+    scope: 'EndOfTimeline', gaps_filled: 0,
     style: 'Highlight', requested_seconds: 30, sequence_rate: '30/1', changed, anchor_frames: 0, target_frames: 900, achieved_frames: 900,
     shortfall_frames: 0, anchor: { num: '0', den: '1' }, target: { num: '30', den: '1' }, achieved: { num: '30', den: '1' },
     shortfall: { num: '0', den: '1' }, shortfall_reason: null, deleted_clips: 1, added_clips: 2, analyzed_media: [], skipped_media: [],

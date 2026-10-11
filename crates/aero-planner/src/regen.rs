@@ -754,6 +754,16 @@ pub fn plan_gap_regeneration(
         // Start position in flicks for Insert placement.
         let start_flicks = gap_start * ff;
 
+        // Exclude selected candidate source ranges from subsequent gaps and tail.
+        for c in &gap_clips {
+            let (num, den) = (i128::from(c.source_rate.num), i128::from(c.source_rate.den));
+            let sin = ExactTime::new(i128::from(c.source_in_frame) * den, num)
+                .map_err(|_| PlanError::Overflow)?;
+            let sout = ExactTime::new(i128::from(c.source_out_frame) * den, num)
+                .map_err(|_| PlanError::Overflow)?;
+            exclude.push((c.media_id, sin, sout));
+        }
+
         all_gap_clips.extend(gap_clips.clone());
         all_gap_plans.push(GapPlan {
             start_frame: to_u64(gap_start)?,
