@@ -141,10 +141,6 @@ impl RenderGraph {
             total_frames = total_frames
                 .checked_add(count)
                 .ok_or(RenderError::NonContiguous)?;
-            // Subtract transition overlap: xfade reduces output by transition_frames
-            if clip.transition_in_frames > 0 {
-                total_frames = total_frames.saturating_sub(clip.transition_in_frames);
-            }
             segments.push(RenderSegment {
                 media_id: clip.media_id,
                 source_in: clip.source_in,
@@ -443,20 +439,25 @@ fn filter_script_for_decode(
         for (i, s) in graph.segments.iter().enumerate().skip(1) {
             if s.transition_in_frames > 0 {
                 let offset = graph.segments[i - 1].frame_count - s.transition_in_frames;
+                let next_label = if i == graph.segments.len() - 1 {
+                    "[vfinal]".to_string()
+                } else {
+                    format!("[xfade{}]", i)
+                };
                 script.push_str(&format!(
-                    "{}{}xfade=transition=fade:duration={}:offset={}[xfade{}];\n",
+                    "{}{}xfade=transition=fade:duration={}:offset={}{};\n",
                     current_label,
                     video_labels[i],
                     s.transition_in_frames as f64
                         / (graph.frame_rate.num as f64 / graph.frame_rate.den as f64),
                     offset,
-                    i
+                    next_label
                 ));
-                current_label = format!("[xfade{}]", i);
+                current_label = next_label;
             } else {
                 // Hard cut: just concat this segment
                 let next_label = if i == graph.segments.len() - 1 {
-                    "[outv]".to_string()
+                    "[vfinal]".to_string()
                 } else {
                     format!("[concat{}]", i)
                 };
@@ -487,16 +488,26 @@ fn filter_script_for_decode(
             inputs.push_str(a);
         }
         script.push_str(&format!(
-            "{}concat=n={}:v=1:a=1[outv][outa]\n",
+            "{}concat=n={}:v=1:a=1[vfinal][outa]\n",
             inputs,
             video_labels.len()
         ));
     } else {
         script.push_str(&format!(
-            "{}concat=n={}:v=1:a=0[outv]\n",
+            "{}concat=n={}:v=1:a=0[vfinal]\n",
             video_labels.join(""),
             video_labels.len()
         ));
+    }
+    let overlap_frames: u64 = graph.segments.iter().map(|s| s.transition_in_frames).sum();
+    if overlap_frames > 0 {
+        // xfade consumes transition frames; restore them so the encoded output
+        // matches the full duration represented by the timeline model.
+        script.push_str(&format!(
+            "[vfinal]tpad=stop_mode=clone:stop={overlap_frames}[outv]\n"
+        ));
+    } else {
+        script.push_str("[vfinal]null[outv]\n");
     }
     Ok(script)
 }
@@ -1289,7 +1300,7 @@ mod tests {
             "should concat audio"
         );
         assert!(
-            script_audio.contains("[outv][outa]"),
+            script_audio.contains("[vfinal][outa]"),
             "should have audio output"
         );
 

@@ -95,6 +95,95 @@ fn force_software_decode(spec: &mut ProcessSpec) {
 }
 
 #[test]
+fn ffmpeg_dissolve_preserves_model_frame_count() {
+    let ff = ffmpeg().expect("ffmpeg path");
+    if Command::new(&ff).arg("-version").output().is_err() {
+        return;
+    }
+    let dir = tmp();
+    let source = dir.join("dissolve-source.mkv");
+    run(
+        &ff,
+        &[
+            "-v".into(),
+            "error".into(),
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            "testsrc2=size=64x64:rate=30".into(),
+            "-frames:v".into(),
+            "60".into(),
+            "-c:v".into(),
+            "ffv1".into(),
+            source.to_string_lossy().into_owned(),
+        ],
+    );
+    let rate = Rational32::new(30, 1);
+    let segment = |first: i64, count: i64, transition| RenderSegment {
+        media_id: MediaId(1),
+        source_in: ExactTime::new(i128::from(first), 30).unwrap(),
+        source_out: ExactTime::new(i128::from(first + count), 30).unwrap(),
+        seq_start: SeqTime(first * FrameRate::Fps30.frame_flicks()),
+        duration: SeqTime(count * FrameRate::Fps30.frame_flicks()),
+        source_first_frame: first,
+        source_end_frame: first + count,
+        sequence_first_frame: first,
+        frame_count: count as u64,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
+        transition_in_frames: transition,
+    };
+    let graph = RenderGraph {
+        frame_rate: rate,
+        resolution: OutputResolution {
+            width: 64,
+            height: 64,
+        },
+        segments: vec![segment(0, 30, 0), segment(30, 30, 24)],
+        total_frames: 60,
+    };
+    let media = vec![descriptor(&source, rate, Rational32::new(1, 30))];
+    let script = dir.join("dissolve.filter");
+    let output = dir.join("dissolve-output.mkv");
+    let mut spec = build_spec(
+        &graph,
+        &media,
+        &Resolver,
+        RenderSettings::Export1080p,
+        ff.clone(),
+        &script,
+        &output,
+        Encoder::Libx264,
+        AudioMode::Silent,
+    )
+    .unwrap();
+    force_software_decode(&mut spec);
+    for arg in &mut spec.args {
+        if arg == "libx264" {
+            *arg = "ffv1".into();
+        }
+        if arg == "mp4" {
+            *arg = "matroska".into();
+        }
+    }
+    let child = Command::new(&spec.program)
+        .args(&spec.args)
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    assert_eq!(frame_md5(&ff, &output).len(), graph.total_frames as usize);
+    let filter = std::fs::read_to_string(script).unwrap();
+    assert!(filter.contains("xfade=transition=fade"));
+    assert!(filter.contains("tpad=stop_mode=clone:stop=24"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn ffmpeg_cut_reorder_is_frame_exact() {
     let Some(ff) = ffmpeg() else { return };
     if Command::new(&ff).arg("-version").output().is_err() {
