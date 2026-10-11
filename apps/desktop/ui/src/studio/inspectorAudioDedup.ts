@@ -17,6 +17,8 @@ export function prepareGain(raw: number): number {
  * Align a fade duration (seconds) to the 48 kHz sample grid, clamped to >= 0.
  * Optional `maxSeconds` enforces a duration-aware cap (e.g., half clip duration)
  * so invalid fades are prevented before submit rather than rejected after.
+ * The max cap uses floor alignment to ensure the result never exceeds the
+ * exact backend half-duration (which uses floor/grid division).
  */
 export function prepareFade(seconds: number, maxSeconds?: number): number {
   const safe = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
@@ -24,7 +26,8 @@ export function prepareFade(seconds: number, maxSeconds?: number): number {
   let aligned = Math.round(flicks / AUDIO_GRID_FLICKS) * AUDIO_GRID_FLICKS;
   if (maxSeconds !== undefined) {
     const maxFlicks = Math.max(0, Math.round(maxSeconds * FLICKS_PER_SEC));
-    const maxAligned = Math.round(maxFlicks / AUDIO_GRID_FLICKS) * AUDIO_GRID_FLICKS;
+    // Floor-align the max so prepared duration <= exact backend half-duration
+    const maxAligned = Math.floor(maxFlicks / AUDIO_GRID_FLICKS) * AUDIO_GRID_FLICKS;
     aligned = Math.min(aligned, maxAligned);
   }
   return aligned;

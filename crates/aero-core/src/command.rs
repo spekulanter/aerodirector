@@ -566,16 +566,14 @@ impl Compiler {
         // Trim-relative fade adjustment: when shortening from a fade's edge,
         // reduce that fade by the removed duration. Then cap at the
         // grid-aligned half-duration as a safety net.
+        // Edge::In always trims the media in-point (start), so it adjusts
+        // audio_fade_in regardless of magnetic track packing.
         let grid = AUDIO_GRID.sample_flicks();
         let removed = delta.0.abs();
         match edge {
-            Edge::In if !magnetic && delta.0 > 0 && after.audio_fade_in.0 > 0 => {
+            Edge::In if delta.0 > 0 && after.audio_fade_in.0 > 0 => {
                 let reduced = after.audio_fade_in.0.saturating_sub(removed);
                 after.audio_fade_in = SeqTime((reduced / grid) * grid);
-            }
-            Edge::In if magnetic && delta.0 > 0 && after.audio_fade_out.0 > 0 => {
-                let reduced = after.audio_fade_out.0.saturating_sub(removed);
-                after.audio_fade_out = SeqTime((reduced / grid) * grid);
             }
             Edge::Out if delta.0 < 0 && after.audio_fade_out.0 > 0 => {
                 let reduced = after.audio_fade_out.0.saturating_sub(removed);
