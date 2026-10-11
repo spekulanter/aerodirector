@@ -381,22 +381,20 @@ fn trim_clamps_fades_to_half_duration() {
     let half_dur = clip.seq.saturating_duration().0 / 2;
     let max_aligned = (half_dur / grid) * grid;
 
-    // After trim to 5 frames, half = ~2.5 frames. Fades must be clamped.
+    // After trim to 5 frames:
+    // Trim-relative: fade_out was 8000*grid (= 5 frames = the removed amount),
+    // so it reduces to 0. fade_in was 8000*grid but the half-duration cap
+    // brings it to max_aligned.
+    assert_eq!(
+        clip.audio_fade_out.0, 0,
+        "fade_out should be 0 (entirely within removed 5 frames)"
+    );
     assert!(
         clip.audio_fade_in.0 <= max_aligned,
-        "fade_in ({}) should be clamped to half-duration grid ({})",
+        "fade_in ({}) should be capped to half-duration grid ({})",
         clip.audio_fade_in.0,
         max_aligned
     );
-    assert!(
-        clip.audio_fade_out.0 <= max_aligned,
-        "fade_out ({}) should be clamped to half-duration grid ({})",
-        clip.audio_fade_out.0,
-        max_aligned
-    );
-    // Both should be exactly max_aligned since original was the old maximum
-    assert_eq!(clip.audio_fade_in.0, max_aligned);
-    assert_eq!(clip.audio_fade_out.0, max_aligned);
 }
 
 /// Ripple-delete shortening a clip clamps fades.
@@ -516,4 +514,138 @@ fn undo_after_split_restores_original_fades() {
     assert_eq!(clip.audio_gain_db, -6.0);
     assert_eq!(clip.audio_fade_in.0, 2 * grid);
     assert_eq!(clip.audio_fade_out.0, 3 * grid);
+}
+
+/// Split inside a retained fade: the fade is clamped to the new segment extent.
+#[test]
+fn split_inside_fade_clamps_to_segment() {
+    let (_media, media_id) = make_media_with_audio();
+    let grid = AUDIO_GRID.sample_flicks();
+    let frame_flicks = FrameRate::Fps30.frame_flicks();
+
+    // 10 frames, fade_in = 4 frames (extends past split at frame 3,
+    // but within half-duration of 5 frames)
+    let fade_in_4 = SeqTime((4 * frame_flicks / grid) * grid);
+
+    let tb = Rational32::new(1, 48_000);
+    let clip = Clip {
+        id: ClipId(1),
+        seq: SeqRange::new(SeqTime::ZERO, SeqTime(10 * frame_flicks)),
+        content: ClipContent::Media {
+            media: media_id,
+            source: SourceMap::new(SrcTime::new(0, tb)),
+        },
+        protected: true,
+        audio_gain_db: -3.0,
+        audio_fade_in: fade_in_4,
+        audio_fade_out: SeqTime::ZERO,
+    };
+    let project = make_project(clip);
+    let (media_reg, _) = make_media_with_audio();
+    let mut branch = Branch::new(project, &media_reg).unwrap();
+
+    // Split at frame 3 (inside the 4-frame fade_in)
+    branch
+        .execute(
+            Command::SplitClip {
+                clip: ClipId(1),
+                at: SeqTime(3 * frame_flicks),
+                new_clip_id: ClipId(2),
+            },
+            &media_reg,
+        )
+        .unwrap();
+
+    let left = &branch.project().tracks[0].clips[&ClipId(1)];
+    let right = &branch.project().tracks[0].clips[&ClipId(2)];
+    let left_half = (3 * frame_flicks) / 2;
+    let max_left_fade = (left_half / grid) * grid;
+
+    // Left: fade_in clamped to half-duration (3 frames / 2 = 1.5 frames, grid-aligned)
+    assert_eq!(
+        left.audio_fade_in.0, max_left_fade,
+        "fade_in clamped to half-duration of left segment"
+    );
+    assert_eq!(
+        left.audio_fade_out.0, 0,
+        "fade_out cleared at internal boundary"
+    );
+
+    // Right: no fade_in (cut is not a real start), no fade_out (original had none)
+    assert_eq!(right.audio_fade_in.0, 0);
+    assert_eq!(right.audio_fade_out.0, 0);
+    assert_eq!(right.audio_gain_db, -3.0, "right keeps gain");
+}
+
+/// Trim from Out edge reduces fade_out by the removed duration.
+#[test]
+fn trim_out_reduces_fade_out() {
+    let (_media, media_id) = make_media_with_audio();
+    let grid = AUDIO_GRID.sample_flicks();
+    let frame_flicks = FrameRate::Fps30.frame_flicks();
+
+    let fade_out_3 = SeqTime((3 * frame_flicks / grid) * grid);
+    let (mut branch, media_reg) =
+        make_branch_with_gain_and_fades(media_id, 10, 0.0, 0, fade_out_3.0);
+
+    // Trim Out by -2 frames
+    branch
+        .execute(
+            Command::TrimClip {
+                clip: ClipId(1),
+                edge: Edge::Out,
+                delta: SeqTime(-2 * frame_flicks),
+            },
+            &media_reg,
+        )
+        .unwrap();
+
+    let clip = &branch.project().tracks[0].clips[&ClipId(1)];
+    let expected = fade_out_3.0 - 2 * frame_flicks;
+    let expected_aligned = (expected / grid) * grid;
+
+    assert_eq!(
+        clip.audio_fade_out.0, expected_aligned,
+        "fade_out reduced by 2 frames (trim from Out edge)"
+    );
+}
+
+/// Undo after trim restores original fades exactly.
+#[test]
+fn undo_after_trim_restores_fades() {
+    let (_media, media_id) = make_media_with_audio();
+    let grid = AUDIO_GRID.sample_flicks();
+    let frame_flicks = FrameRate::Fps30.frame_flicks();
+
+    let fade_in_3 = SeqTime((3 * frame_flicks / grid) * grid);
+    let fade_out_2 = SeqTime((2 * frame_flicks / grid) * grid);
+    let (mut branch, media_reg) =
+        make_branch_with_gain_and_fades(media_id, 10, -6.0, fade_in_3.0, fade_out_2.0);
+
+    // Trim Out by -2 frames
+    branch
+        .execute(
+            Command::TrimClip {
+                clip: ClipId(1),
+                edge: Edge::Out,
+                delta: SeqTime(-2 * frame_flicks),
+            },
+            &media_reg,
+        )
+        .unwrap();
+
+    // Undo restores original fades
+    branch.undo(&media_reg).unwrap();
+    let clip = &branch.project().tracks[0].clips[&ClipId(1)];
+    assert_eq!(clip.audio_gain_db, -6.0);
+    assert_eq!(clip.audio_fade_in.0, fade_in_3.0, "undo restores fade_in");
+    assert_eq!(
+        clip.audio_fade_out.0, fade_out_2.0,
+        "undo restores fade_out"
+    );
+
+    // Redo reapplies trim with adjusted fades
+    branch.redo(&media_reg).unwrap();
+    let clip2 = &branch.project().tracks[0].clips[&ClipId(1)];
+    assert_eq!(clip2.audio_fade_out.0, 0, "redo: fade_out reduced to 0");
 }

@@ -364,6 +364,25 @@ impl Compiler {
                 // (the cut is not a real ending). Right half keeps fade_out
                 // (external end), clears fade_in (the cut is not a real start).
                 // Gain applies uniformly to both halves.
+                // If the cut lies inside a retained fade, clamp it to the new
+                // segment extent and grid-align downward.
+                let grid = AUDIO_GRID.sample_flicks();
+                let left_dur = sub(*at, c.seq.start)?.0;
+                let right_dur = sub(c.seq.end, *at)?.0;
+                // Clamp retained fades to both the new segment extent AND
+                // the half-duration (whichever is smaller), then grid-align.
+                let left_half = left_dur / 2;
+                let left_fade_in = if c.audio_fade_in.0 > left_half {
+                    SeqTime((left_half / grid) * grid)
+                } else {
+                    c.audio_fade_in
+                };
+                let right_half = right_dur / 2;
+                let right_fade_out = if c.audio_fade_out.0 > right_half {
+                    SeqTime((right_half / grid) * grid)
+                } else {
+                    c.audio_fade_out
+                };
                 let right = Clip {
                     id: *new_clip_id,
                     seq: SeqRange::new(*at, c.seq.end),
@@ -371,10 +390,11 @@ impl Compiler {
                     protected: c.protected,
                     audio_gain_db: c.audio_gain_db,
                     audio_fade_in: SeqTime::ZERO,
-                    audio_fade_out: c.audio_fade_out,
+                    audio_fade_out: right_fade_out,
                 };
                 let mut left = c.clone();
                 left.seq.end = *at;
+                left.audio_fade_in = left_fade_in;
                 left.audio_fade_out = SeqTime::ZERO;
                 self.update(track, &c, left);
                 self.emit(Op::InsertClip { track, clip: right });
@@ -543,9 +563,27 @@ impl Compiler {
         if after.seq.is_empty() {
             return Err(ValidationError::EmptyClip { clip: id }.into());
         }
-        // Shortening a clip may make existing fades exceed the new
-        // half-duration. Clamp to the grid-aligned maximum so the edit
-        // remains valid without rejecting the trim.
+        // Trim-relative fade adjustment: when shortening from a fade's edge,
+        // reduce that fade by the removed duration. Then cap at the
+        // grid-aligned half-duration as a safety net.
+        let grid = AUDIO_GRID.sample_flicks();
+        let removed = delta.0.abs();
+        match edge {
+            Edge::In if !magnetic && delta.0 > 0 && after.audio_fade_in.0 > 0 => {
+                let reduced = after.audio_fade_in.0.saturating_sub(removed);
+                after.audio_fade_in = SeqTime((reduced / grid) * grid);
+            }
+            Edge::In if magnetic && delta.0 > 0 && after.audio_fade_out.0 > 0 => {
+                let reduced = after.audio_fade_out.0.saturating_sub(removed);
+                after.audio_fade_out = SeqTime((reduced / grid) * grid);
+            }
+            Edge::Out if delta.0 < 0 && after.audio_fade_out.0 > 0 => {
+                let reduced = after.audio_fade_out.0.saturating_sub(removed);
+                after.audio_fade_out = SeqTime((reduced / grid) * grid);
+            }
+            _ => {}
+        }
+        // Safety cap: fades must not exceed half the new duration.
         clamp_fades(&mut after);
         if magnetic {
             // Shift later items first so the trimmed item never overlaps them.
@@ -596,14 +634,22 @@ impl Compiler {
             } else if s.start < range.start && s.end > range.end {
                 return Err(CommandError::RangeInsideClip { clip: c.id });
             } else if s.start < range.start {
-                // crosses the range start: keep the head
+                // crosses the range start: keep the head (trimmed from Out edge)
                 let mut after = c.clone();
+                let removed_dur = sub(s.end, range.start)?.0;
                 after.seq.end = range.start;
+                // Reduce fade_out by the removed duration from the end.
+                let audio_grid = AUDIO_GRID.sample_flicks();
+                if after.audio_fade_out.0 > 0 {
+                    let reduced = after.audio_fade_out.0.saturating_sub(removed_dur);
+                    after.audio_fade_out = SeqTime((reduced / audio_grid) * audio_grid);
+                }
                 clamp_fades(&mut after);
                 self.update(track, &c, after);
             } else {
-                // crosses the range end: keep the tail, moved to range.start
+                // crosses the range end: keep the tail, moved to range.start (trimmed from In edge)
                 let cut = sub(range.end, s.start)?;
+                let removed_dur = cut.0;
                 let mut after = Clip {
                     id: c.id,
                     seq: SeqRange::new(range.start, sub(s.end, len)?),
@@ -613,6 +659,12 @@ impl Compiler {
                     audio_fade_in: c.audio_fade_in,
                     audio_fade_out: c.audio_fade_out,
                 };
+                // Reduce fade_in by the removed duration from the start.
+                let audio_grid = AUDIO_GRID.sample_flicks();
+                if after.audio_fade_in.0 > 0 {
+                    let reduced = after.audio_fade_in.0.saturating_sub(removed_dur);
+                    after.audio_fade_in = SeqTime((reduced / audio_grid) * audio_grid);
+                }
                 clamp_fades(&mut after);
                 self.update(track, &c, after);
             }
