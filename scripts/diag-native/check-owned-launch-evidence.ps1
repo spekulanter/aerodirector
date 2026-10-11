@@ -26,6 +26,24 @@ if ($SelfTest) {
     Chk (-not ($sel.Values -join '|').Contains('hunter2')) 'parser-drops-unrequested'
     $empty = [OwnedEnv]::Select([OwnedEnv]::Build(@('A=b')), $ALLOWED)
     Chk ($empty.Count -eq 0) 'parser-absent-key-yields-nothing'
+    # 1b. duplicate keys in block: last-wins (Dictionary assignment overwrites).
+    $dup = [OwnedEnv]::Select([OwnedEnv]::Build(@('WEBVIEW2_USER_DATA_FOLDER=C:\first', 'WEBVIEW2_USER_DATA_FOLDER=C:\second')), $ALLOWED)
+    Chk ($dup.Count -eq 1) 'parser-dup-key-single-entry' ("count=" + $dup.Count)
+    Chk ($dup['WEBVIEW2_USER_DATA_FOLDER'] -eq 'C:\second') 'parser-dup-key-last-wins'
+    # 1c. malformed entries (no usable '=') are silently skipped.
+    $mal = [OwnedEnv]::Select([OwnedEnv]::Build(@('NOEQUALS', '=JUSTEQ', 'WEBVIEW2_USER_DATA_FOLDER=C:\ok')), $ALLOWED)
+    Chk ($mal.Count -eq 1) 'parser-malformed-skipped' ("count=" + $mal.Count)
+    Chk ($mal['WEBVIEW2_USER_DATA_FOLDER'] -eq 'C:\ok') 'parser-malformed-value-ok'
+    # 1d. block without terminating empty entry — parser reaches end of buffer safely.
+    $raw_no_term = [System.Text.Encoding]::Unicode.GetBytes("WEBVIEW2_USER_DATA_FOLDER=C:\unterminated")
+    $nt = [OwnedEnv]::Select($raw_no_term, $ALLOWED)
+    Chk ($nt.Count -eq 1) 'parser-no-terminator-entry-found' ("count=" + $nt.Count)
+    Chk ($nt['WEBVIEW2_USER_DATA_FOLDER'] -eq 'C:\unterminated') 'parser-no-terminator-value-ok'
+    # 1e. unrequested values are never returned — key-level proof across a wider set.
+    $broad = [OwnedEnv]::Select([OwnedEnv]::Build(@('=C:=C:\x', 'PATH=C:\bin', 'SECRET_TOKEN=hunter2', 'COMPUTERNAME=DESKTOP', 'OS=Windows_NT', 'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--foo')), $ALLOWED)
+    $leaked = @($broad.Keys | Where-Object { $_ -notin $ALLOWED })
+    Chk ($leaked.Count -eq 0) 'parser-unrequested-keys-never-in-dict' ("leaked=" + ($leaked -join ','))
+    Chk ($broad.Count -eq 1) 'parser-unrequested-count-is-one' ("count=" + $broad.Count)
     # 2. reader against a process we spawn ourselves (ping, ~5 s, harmless).
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = "$env:SystemRoot\System32\PING.EXE"; $psi.Arguments = '-n 8 127.0.0.1'
