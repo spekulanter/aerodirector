@@ -294,14 +294,6 @@ pub fn filter_script(
     )
 }
 
-/// Format integer microseconds as a seconds string with 4 decimal places.
-/// e.g. 1_001_000 → "1.0010", 33_366 → "0.0334"
-fn format_us_time(us: i128) -> String {
-    let secs = (us / 1_000_000) as u64;
-    let frac = ((us % 1_000_000).abs() / 100) as u64;
-    format!("{secs}.{frac:04}")
-}
-
 fn filter_script_for_decode(
     graph: &RenderGraph,
     media: &[MediaDescriptor],
@@ -357,32 +349,38 @@ fn filter_script_for_decode(
         // Audio handling: trim source audio where available, else synthesize silence.
         if include_audio {
             if m.has_audio {
-                // Trim source audio to match the segment's source range.
-                // The audio stream's PTS starts at 0, so source_first_frame
-                // maps directly to a time offset in the audio stream.
-                // Compute in integer microseconds to avoid float arithmetic.
+                // Trim audio to match the video trim using time-based atrim.
+                // Compute in integer microseconds to avoid float arithmetic,
+                // preserving 100μs precision (4 decimal places).
                 let start_us =
-                    i128::from(s.source_first_frame) * i128::from(m.frame_rate.den) * 1_000_000
-                        / i128::from(m.frame_rate.num);
+                    (i128::from(s.source_first_frame) * i128::from(m.frame_rate.den) * 1_000_000
+                        / i128::from(m.frame_rate.num))
+                    .max(0);
                 let end_us =
-                    i128::from(s.source_end_frame) * i128::from(m.frame_rate.den) * 1_000_000
-                        / i128::from(m.frame_rate.num);
+                    (i128::from(s.source_end_frame) * i128::from(m.frame_rate.den) * 1_000_000
+                        / i128::from(m.frame_rate.num))
+                    .max(1);
+                let start_secs = (start_us / 1_000_000) as u64;
+                let start_frac = ((start_us % 1_000_000) / 100) as u64;
+                let end_secs = (end_us / 1_000_000) as u64;
+                let end_frac = ((end_us % 1_000_000) / 100) as u64;
                 script.push_str(&format!(
-                    "[{i}:a:0]atrim=start={}:end={},asetpts=PTS-STARTPTS[a{i}];\n",
-                    format_us_time(start_us),
-                    format_us_time(end_us),
+                    "[{i}:a:0]atrim=start={}.{:04}:end={}.{:04},asetpts=PTS-STARTPTS[a{i}];\n",
+                    start_secs, start_frac, end_secs, end_frac
                 ));
                 audio_labels.push(format!("[a{i}]"));
             } else {
                 // No audio in source: synthesize silence of matching duration.
-                let duration_us = i128::from(s.source_end_frame - s.source_first_frame)
+                let duration_us = (i128::from(s.source_end_frame - s.source_first_frame)
                     * i128::from(m.frame_rate.den)
                     * 1_000_000
-                    / i128::from(m.frame_rate.num);
-                let duration_us = duration_us.max(1);
+                    / i128::from(m.frame_rate.num))
+                .max(1);
+                let dur_secs = (duration_us / 1_000_000) as u64;
+                let dur_frac = ((duration_us % 1_000_000) / 100) as u64;
                 script.push_str(&format!(
-                    "anullsrc=r=48000:cl=stereo,atrim=0:{}[a{i}];\n",
-                    format_us_time(duration_us),
+                    "anullsrc=r=48000:cl=stereo,atrim=0:{}.{:04}[a{i}];\n",
+                    dur_secs, dur_frac
                 ));
                 audio_labels.push(format!("[a{i}]"));
             }
@@ -390,18 +388,15 @@ fn filter_script_for_decode(
     }
 
     if include_audio && !audio_labels.is_empty() {
-        // FFmpeg's concat filter expects inputs interleaved per segment:
-        // [v0][a0][v1][a1]... not [v0][v1][a0][a1].
-        let mut concat_inputs = String::new();
-        for i in 0..video_labels.len() {
-            concat_inputs.push_str(&video_labels[i]);
-            if i < audio_labels.len() {
-                concat_inputs.push_str(&audio_labels[i]);
-            }
+        // Interleave video and audio labels: [v0][a0][v1][a1]...
+        let mut inputs = String::new();
+        for (v, a) in video_labels.iter().zip(audio_labels.iter()) {
+            inputs.push_str(v);
+            inputs.push_str(a);
         }
         script.push_str(&format!(
             "{}concat=n={}:v=1:a=1[outv][outa]\n",
-            concat_inputs,
+            inputs,
             video_labels.len()
         ));
     } else {
