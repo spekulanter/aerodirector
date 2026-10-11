@@ -2206,13 +2206,19 @@ function Run-SelfCheck {
     $gitExe = Invoke-ExpectedProbe { (Get-Command git -ErrorAction SilentlyContinue).Source } 'selfcheck-git'
     $gd = Resolve-Git-Dir
     & $sc 'the WSL gitdir file resolves to a real directory for this worktree' ([bool]$gd -and (Test-Path -LiteralPath $gd))
+    # Track which branch executes so the final assertion count can be derived, not hardcoded.
+    # The if-branch runs 2 assertions; the else-branch runs 1. The unconditional assertions
+    # number 187, so the total is 187 + 2 = 189 when git is available, or 187 + 1 = 188 when not.
+    $gitBranchAssertions = 0
     if ($gitExe -and $gd) {
         $rg = Invoke-Git @('--git-dir', $gd, '--work-tree', $repo, 'rev-parse', 'HEAD')
         & $sc 'real git verifies the head through the resolved gitdir' ($rg.ok -and ($rg.out -cmatch '^[0-9a-f]{40}$'))
         $rs = Invoke-Git @('--git-dir', $gd, '--work-tree', $repo, 'status', '--porcelain', '--untracked-files=no')
         & $sc 'real git reports the tracked-tree state with an exit code' ($rs.ok -and ($rs.exit -eq 0))
+        $gitBranchAssertions = 2
     } else {
         & $sc 'git is unavailable, so the pin gate cannot be exercised here (documented, not passed)' $false
+        $gitBranchAssertions = 1
     }
     $rn = Invoke-Git @('-C', $RunRoot, 'rev-parse', 'HEAD')
     & $sc 'a failing git is a failure, never an empty-stdout clean tree' ((-not $rn.ok) -and ($rn.exit -ne 0) -and ($rn.err -ne ''))
@@ -2360,9 +2366,12 @@ function Run-SelfCheck {
     $script:sourceWitnessPerformed = $witnessDone
     $script:sourceWitnessOk = $witnessOk
     $script:failures = $failBase9
-    # The script defines 190 assertions. When git is available, the if branch runs 2 assertions,
-    # and the else branch with 1 assertion is skipped. The final count check runs as the 189th.
-    & $sc 'the self-check executed all expected assertions' ($script:selfCheckAssertions -eq 188)
+    # The unconditional assertions number 187 (including this count check). The conditional
+    # git block adds 2 when git is available, or 1 when it is not. The expected total is
+    # 187 + $gitBranchAssertions - 1 (because this count check is the 187th unconditional,
+    # and it compares the pre-increment count, which is 186 + $gitBranchAssertions).
+    $expectedAssertions = 186 + $gitBranchAssertions
+    & $sc 'the self-check executed all expected assertions' ($script:selfCheckAssertions -eq $expectedAssertions)
 
     # Verdict on this run's own error records: a green assertion count with a stderr
     # record is not a clean gate.
