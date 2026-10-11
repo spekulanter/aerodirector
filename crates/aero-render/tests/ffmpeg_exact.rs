@@ -137,6 +137,7 @@ fn ffmpeg_cut_reorder_is_frame_exact() {
             audio_gain_db: 0.0,
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
+            transition_in_frames: 0,
         });
         let _ = index;
     }
@@ -261,6 +262,7 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
         audio_gain_db: 0.0,
         audio_fade_in: SeqTime::ZERO,
         audio_fade_out: SeqTime::ZERO,
+        transition_in_frames: 0,
     };
     let graph = RenderGraph {
         frame_rate: Rational32::new(30_000, 1001),
@@ -376,6 +378,7 @@ fn ffmpeg_deep_seek_is_frame_exact() {
         audio_gain_db: 0.0,
         audio_fade_in: SeqTime::ZERO,
         audio_fade_out: SeqTime::ZERO,
+        transition_in_frames: 0,
     };
     let graph = RenderGraph {
         frame_rate: Rational32::new(30_000, 1001),

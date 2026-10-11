@@ -38,6 +38,7 @@ pub struct RenderSegment {
     pub audio_gain_db: f64,
     pub audio_fade_in: SeqTime,
     pub audio_fade_out: SeqTime,
+    pub transition_in_frames: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -140,6 +141,10 @@ impl RenderGraph {
             total_frames = total_frames
                 .checked_add(count)
                 .ok_or(RenderError::NonContiguous)?;
+            // Subtract transition overlap: xfade reduces output by transition_frames
+            if clip.transition_in_frames > 0 {
+                total_frames = total_frames.saturating_sub(clip.transition_in_frames);
+            }
             segments.push(RenderSegment {
                 media_id: clip.media_id,
                 source_in: clip.source_in,
@@ -153,6 +158,7 @@ impl RenderGraph {
                 audio_gain_db: clip.audio_gain_db,
                 audio_fade_in: clip.audio_fade_in,
                 audio_fade_out: clip.audio_fade_out,
+                transition_in_frames: clip.transition_in_frames,
             });
             expected_seq = sequence_end;
         }
@@ -427,7 +433,53 @@ fn filter_script_for_decode(
         }
     }
 
-    if include_audio && !audio_labels.is_empty() {
+    // Check if any segment has transitions
+    let has_transitions = graph.segments.iter().any(|s| s.transition_in_frames > 0);
+
+    if has_transitions {
+        // Use xfade for transitions instead of concat
+        // Build a chain of xfades: [v0][v1]xfade=...[tmp1]; [tmp1][v2]xfade=...[tmp2]; ...
+        let mut current_label = video_labels[0].clone();
+        for (i, s) in graph.segments.iter().enumerate().skip(1) {
+            if s.transition_in_frames > 0 {
+                let offset = graph.segments[i - 1].frame_count - s.transition_in_frames;
+                script.push_str(&format!(
+                    "{}{}xfade=transition=fade:duration={}:offset={}[xfade{}];\n",
+                    current_label,
+                    video_labels[i],
+                    s.transition_in_frames as f64
+                        / (graph.frame_rate.num as f64 / graph.frame_rate.den as f64),
+                    offset,
+                    i
+                ));
+                current_label = format!("[xfade{}]", i);
+            } else {
+                // Hard cut: just concat this segment
+                let next_label = if i == graph.segments.len() - 1 {
+                    "[outv]".to_string()
+                } else {
+                    format!("[concat{}]", i)
+                };
+                script.push_str(&format!(
+                    "{}{}concat=n=2:v=1:a=0{};\n",
+                    current_label, video_labels[i], next_label
+                ));
+                current_label = next_label;
+            }
+        }
+        // Handle audio separately with concat (audio doesn't xfade)
+        if include_audio && !audio_labels.is_empty() {
+            let mut inputs = String::new();
+            for a in &audio_labels {
+                inputs.push_str(a);
+            }
+            script.push_str(&format!(
+                "{}concat=n={}:v=0:a=1[outa]\n",
+                inputs,
+                audio_labels.len()
+            ));
+        }
+    } else if include_audio && !audio_labels.is_empty() {
         // Interleave video and audio labels: [v0][a0][v1][a1]...
         let mut inputs = String::new();
         for (v, a) in video_labels.iter().zip(audio_labels.iter()) {
@@ -1178,6 +1230,7 @@ mod tests {
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
+                transition_in_frames: 0,
             }],
             total_frames: 30,
         };

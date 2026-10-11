@@ -322,6 +322,7 @@ pub fn plan_regeneration(
         &pool,
         chosen,
         decisions,
+        false, // apply_transitions: regeneration does not get transitions
     )?;
 
     let added: i128 = new_clips
@@ -821,6 +822,7 @@ pub fn plan_gap_regeneration(
         &tail_pool_sorted,
         chosen,
         decisions,
+        false, // apply_transitions: regeneration does not get transitions
     )?;
 
     let tail_added: i128 = tail_clips
@@ -1128,6 +1130,7 @@ fn materialize_gap(
             sequence_frames: to_u64(frames)?,
             score: c.score,
             reasons: c.reasons.to_vec(),
+            transition_in_frames: 0,
         });
     }
     Ok((clips, index_to_clip_id))
