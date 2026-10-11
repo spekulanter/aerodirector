@@ -25,7 +25,7 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
       <div className="MediaBin">
         {media.length === 0 && (
           <div style={{ color: 'var(--color-text-muted)', fontSize: '12px', padding: 'var(--space-2)' }}>
-            No media registered. Import wiring arrives with A0.4b.
+            No media registered. Use "Import Media" to add footage.
           </div>
         )}
         {media.map((m) => (
