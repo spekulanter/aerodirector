@@ -6,9 +6,15 @@ import { ErrorBanner } from '../components/ErrorBanner';
 import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { nativeApi } from '../api/native';
-import type { OneTapStyle } from '../bindings';
+import type { OneTapStyle, RegenScope } from '../bindings';
 import { classifyJob, parseTargetSeconds } from './oneTapModel';
-import { quickAdjustEligibilityMessage, quickAdjustSubmitBlockReason, QUICK_ADJUST_EXPLAINER } from './quickAdjustModel';
+import {
+  quickAdjustEligibilityMessage,
+  quickAdjustSubmitBlockReason,
+  quickAdjustExplainer,
+  DEFAULT_QUICK_ADJUST_SCOPE,
+  QUICK_ADJUST_SCOPE_OPTIONS,
+} from './quickAdjustModel';
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 
@@ -20,6 +26,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   const { mode, state, sessionId } = useProject();
   const { jobs, reconcileJob, ownership, acknowledged, acknowledgeJob, refreshFailed, retryRefresh, submitting, anyJobActive, submitGeneration } = useJobs();
 
+  const [scope, setScope] = useState<RegenScope>(DEFAULT_QUICK_ADJUST_SCOPE);
   const [style, setStyle] = useState<OneTapStyle>('Highlight');
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('30');
@@ -76,7 +83,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     // Quick Adjust ALWAYS submits 'Regenerate' kind, never 'OneTap'.
     // The job store captures the session before awaiting, deduplicates, and
     // keeps ownership correct even if this screen unmounts meanwhile.
-    const error = await submitGeneration('Regenerate', state.revision.revision, style, parsed.seconds);
+    const error = await submitGeneration('Regenerate', state.revision.revision, style, parsed.seconds, scope);
     if (error !== null) setErrorMsg(error);
   };
 
@@ -121,7 +128,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
       <h2>Quick Adjust</h2>
 
       {disposition === null && blockReason !== null && <ErrorBanner message={blockReason} />}
-      {disposition === null && blockReason === null && <div role="note">{QUICK_ADJUST_EXPLAINER}</div>}
+      {disposition === null && blockReason === null && <div role="note">{quickAdjustExplainer(scope)}</div>}
       {errorMsg && <ErrorBanner message={errorMsg} />}
       {disposition === 'failed' && activeJob?.error && (
         <ErrorBanner message={`${activeJob.error.code}: ${activeJob.error.message}`} />
@@ -175,6 +182,21 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: '400px', margin: '0 auto' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label><strong>Scope</strong></label>
+            {QUICK_ADJUST_SCOPE_OPTIONS.map((opt) => (
+              <label key={opt.scope}>
+                <input
+                  type="radio"
+                  name="scope"
+                  checked={scope === opt.scope}
+                  onChange={() => setScope(opt.scope)}
+                />
+                {opt.label}
+              </label>
+            ))}
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Style</strong></label>
             <label>
               <input type="radio" checked={style === 'Highlight'} onChange={() => setStyle('Highlight')} />
@@ -213,7 +235,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
           <div className="Home-actions" style={{ marginTop: '20px' }}>
             <Button onClick={() => setScreen('Studio')}>Back</Button>
             <Button primary onClick={() => void handleSubmit()} disabled={blockReason !== null}>
-              Regenerate tail
+              {scope === 'EndOfTimeline' ? 'Regenerate tail' : 'Regenerate all unprotected parts'}
             </Button>
           </div>
         </div>
