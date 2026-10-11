@@ -61,8 +61,8 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
   // whatever the user types (including intermediate "-" or "."); the
   // committed numeric value is only updated on blur or Enter.
   const [gainText, setGainText] = useState(clip.audio_gain_db.toFixed(1));
-  const [fadeInText, setFadeInText] = useState((clip.audio_fade_in / FLICKS_PER_SEC).toFixed(3));
-  const [fadeOutText, setFadeOutText] = useState((clip.audio_fade_out / FLICKS_PER_SEC).toFixed(3));
+  const [fadeInText, setFadeInText] = useState((clip.audio_fade_in / FLICKS_PER_SEC).toFixed(6));
+  const [fadeOutText, setFadeOutText] = useState((clip.audio_fade_out / FLICKS_PER_SEC).toFixed(6));
   const gainFocused = useRef(false);
   const fadeInFocused = useRef(false);
   const fadeOutFocused = useRef(false);
@@ -121,8 +121,8 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
     lastCommittedFadeOut.current = clip.audio_fade_out;
     // Also sync text buffers when not focused.
     if (!gainFocused.current) setGainText(clip.audio_gain_db.toFixed(1));
-    if (!fadeInFocused.current) setFadeInText((clip.audio_fade_in / FLICKS_PER_SEC).toFixed(3));
-    if (!fadeOutFocused.current) setFadeOutText((clip.audio_fade_out / FLICKS_PER_SEC).toFixed(3));
+    if (!fadeInFocused.current) setFadeInText((clip.audio_fade_in / FLICKS_PER_SEC).toFixed(6));
+    if (!fadeOutFocused.current) setFadeOutText((clip.audio_fade_out / FLICKS_PER_SEC).toFixed(6));
   }, [clip.clip_id, clip.audio_gain_db, clip.audio_fade_in, clip.audio_fade_out]);
 
   const gainDb = clip.audio_gain_db;
@@ -168,7 +168,7 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
     const parsed = parseFloat(fadeInText);
     const safe = Number.isFinite(parsed) ? Math.max(0, parsed) : clip.audio_fade_in / FLICKS_PER_SEC;
     const aligned = prepareFade(safe, halfDurationSec);
-    setFadeInText((aligned / FLICKS_PER_SEC).toFixed(3));
+    setFadeInText((aligned / FLICKS_PER_SEC).toFixed(6));
     editing.current = false;
     const value = dedupCommit(aligned, lastCommittedFadeIn.current);
     if (value !== null) {
@@ -181,7 +181,7 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
     const parsed = parseFloat(fadeOutText);
     const safe = Number.isFinite(parsed) ? Math.max(0, parsed) : clip.audio_fade_out / FLICKS_PER_SEC;
     const aligned = prepareFade(safe, halfDurationSec);
-    setFadeOutText((aligned / FLICKS_PER_SEC).toFixed(3));
+    setFadeOutText((aligned / FLICKS_PER_SEC).toFixed(6));
     editing.current = false;
     const value = dedupCommit(aligned, lastCommittedFadeOut.current);
     if (value !== null) {

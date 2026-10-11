@@ -164,5 +164,41 @@ assert(queue.length === 0, 'queue is completely drained');
 const staleQueueLength = queue.length;
 assert(staleQueueLength === 0, 'stale rejected request was popped and not left in queue for Retry');
 
+// --- Regression: sub-millisecond fade survives display round-trip at 6 decimals ---
+// A 48kHz one-sample fade = 1 grid unit = 14,700 flicks ≈ 0.0000208s.
+// At .toFixed(3) this displayed as "0.000" and blur committed zero — data loss.
+// At .toFixed(6) the display shows "0.000021" and parses back to a non-zero value.
+const oneSampleFlicks = AUDIO_GRID_FLICKS; // 14,700
+const oneSampleSec = oneSampleFlicks / FLICKS_PER_SEC;
+assert(oneSampleSec > 0 && oneSampleSec < 0.001, 'one-sample fade is sub-millisecond');
+
+// The old .toFixed(3) would round to "0.000" — verify this is indeed the bug
+assert((oneSampleSec).toFixed(3) === '0.000', 'toFixed(3) loses sub-millisecond fade (the bug)');
+
+// The fix: .toFixed(6) preserves microsecond precision
+const displayText = oneSampleSec.toFixed(6);
+assert(displayText !== '0.000000', `toFixed(6) preserves sub-millisecond fade: "${displayText}"`);
+const parsedBack = parseFloat(displayText);
+assert(parsedBack > 0, `parsed-back value is non-zero: ${parsedBack}`);
+
+// Full round-trip: prepareFade → display → parse → prepareFade
+const oneSamplePrepared = prepareFade(oneSampleSec);
+assert(oneSamplePrepared === oneSampleFlicks, `prepareFade preserves one-sample: ${oneSamplePrepared} === ${oneSampleFlicks}`);
+const redisplayed = (oneSamplePrepared / FLICKS_PER_SEC).toFixed(6);
+const reparsed = parseFloat(redisplayed);
+const reprepared = prepareFade(reparsed);
+assert(reprepared === oneSamplePrepared, `full round-trip preserves value: ${reprepared} === ${oneSamplePrepared}`);
+
+// Dedup: blur without editing should suppress commit (no data loss)
+assert(dedupCommit(oneSamplePrepared, oneSamplePrepared) === null, 'dedup suppresses blur-without-edit on sub-millisecond fade');
+
+// Verify a slightly larger sub-millisecond value (10 samples) also survives
+const tenSamplesFlicks = 10 * AUDIO_GRID_FLICKS;
+const tenSamplesSec = tenSamplesFlicks / FLICKS_PER_SEC;
+const tenDisplay = tenSamplesSec.toFixed(6);
+const tenParsed = parseFloat(tenDisplay);
+const tenReprepared = prepareFade(tenParsed);
+assert(tenReprepared === tenSamplesFlicks, `10-sample round-trip: ${tenReprepared} === ${tenSamplesFlicks}`);
+
 console.log('All inspectorAudioDedup tests passed.');
 
