@@ -74,7 +74,6 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
 
   // Queue state lives here (keyed by clip_id) so it resets on clip change.
   const inFlight = useRef(false);
-  const blocked = useRef(false);
   const queue = useRef<EditRequest[]>([]);
   const [queueError, setQueueError] = useState<string | null>(null);
 
@@ -90,12 +89,15 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
         } catch {
           ok = false;
         }
-        if (!ok) {
-          blocked.current = true;
-          setQueueError('Audio edit failed. Retry to try again.');
-          return;
-        }
+        // Always discard the head request (whether it succeeded or failed)
+        // so a rejected item cannot permanently wedge later valid requests.
         queue.current.shift();
+        if (!ok) {
+          setQueueError('Audio edit failed; discarded. Later edits can proceed.');
+          // Continue draining — later valid requests should not be blocked
+          // by one failed request.
+          continue;
+        }
         setQueueError(null);
       }
     } finally {
@@ -105,16 +107,14 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
 
   const applyAudioEdit = useCallback(async (request: EditRequest) => {
     queue.current.push(request);
-    if (!blocked.current) {
-      await drainQueue();
-    }
+    await drainQueue();
   }, [drainQueue]);
 
   const retryQueue = useCallback(async () => {
-    blocked.current = false;
     setQueueError(null);
-    await drainQueue();
-  }, [drainQueue]);
+    // No-op: failed requests are already discarded by drainQueue.
+    // This handler remains for UI consistency (clears the error message).
+  }, []);
 
   // Sync local state and dedup tracking when the clip's authoritative values change externally.
   useEffect(() => {
@@ -134,6 +134,9 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
   const gainDb = clip.audio_gain_db;
   const fadeInSec = clip.audio_fade_in / FLICKS_PER_SEC;
   const fadeOutSec = clip.audio_fade_out / FLICKS_PER_SEC;
+  // Duration-aware cap: fades must not exceed half the clip duration.
+  const clipDurationSec = clip.duration / FLICKS_PER_SEC;
+  const halfDurationSec = clipDurationSec / 2;
 
   const handleGainSliderChange = (newGain: number) => {
     editing.current = true;
@@ -173,7 +176,7 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
   };
 
   const commitFadeIn = () => {
-    const aligned = prepareFade(fadeInValue);
+    const aligned = prepareFade(fadeInValue, halfDurationSec);
     setFadeInValue(aligned / FLICKS_PER_SEC);
     setFadeInText((aligned / FLICKS_PER_SEC).toFixed(3));
     editing.current = false;
@@ -187,7 +190,7 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
   const commitFadeInFromText = () => {
     const parsed = parseFloat(fadeInText);
     const safe = Number.isFinite(parsed) ? Math.max(0, parsed) : fadeInValue;
-    const aligned = prepareFade(safe);
+    const aligned = prepareFade(safe, halfDurationSec);
     setFadeInValue(aligned / FLICKS_PER_SEC);
     setFadeInText((aligned / FLICKS_PER_SEC).toFixed(3));
     editing.current = false;
@@ -204,7 +207,7 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
   };
 
   const commitFadeOut = () => {
-    const aligned = prepareFade(fadeOutValue);
+    const aligned = prepareFade(fadeOutValue, halfDurationSec);
     setFadeOutValue(aligned / FLICKS_PER_SEC);
     setFadeOutText((aligned / FLICKS_PER_SEC).toFixed(3));
     editing.current = false;
@@ -218,7 +221,7 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
   const commitFadeOutFromText = () => {
     const parsed = parseFloat(fadeOutText);
     const safe = Number.isFinite(parsed) ? Math.max(0, parsed) : fadeOutValue;
-    const aligned = prepareFade(safe);
+    const aligned = prepareFade(safe, halfDurationSec);
     setFadeOutValue(aligned / FLICKS_PER_SEC);
     setFadeOutText((aligned / FLICKS_PER_SEC).toFixed(3));
     editing.current = false;

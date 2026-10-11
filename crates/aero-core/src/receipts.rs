@@ -15,7 +15,9 @@ use crate::time::{SeqRange, SeqTime};
 use serde::{Deserialize, Serialize};
 
 pub const RECEIPT_VERSION: u32 = 1;
-pub const DIGEST_VERSION: u32 = 1;
+/// Bumped to 2 for SetAudioGain/SetAudioFadeIn/SetAudioFadeOut command
+/// variants. Older rows with version 1 cannot represent audio commands.
+pub const DIGEST_VERSION: u32 = 2;
 const DIGEST_DOMAIN: &[u8] = b"aerodirector/mutation-input/v1\n";
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

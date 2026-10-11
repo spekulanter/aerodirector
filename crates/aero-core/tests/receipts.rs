@@ -292,13 +292,13 @@ fn wrong_lookup_key_is_rejected_instead_of_replaying_other_result() {
 #[test]
 fn canonical_digest_golden_uses_domain_version_and_decimal_revision() {
     let r = edit_at(u64::MAX);
-    let expected = "{\"digest_version\":1,\"request\":{\"namespace\":{\"kind\":\"task\",\"project\":\"prj_0000000000000001\",\"grant\":\"grt_0000000000000002\",\"task\":\"tsk_0000000000000003\"},\"request_id\":\"request-1\",\"input\":{\"operation\":\"timeline_apply\",\"draft\":\"dft_0000000000000004\",\"expected_rev\":\"18446744073709551615\",\"commands\":[{\"type\":\"remove_clip\",\"clip\":\"clp_0000000000000005\"}]}}}";
+    let expected = "{\"digest_version\":2,\"request\":{\"namespace\":{\"kind\":\"task\",\"project\":\"prj_0000000000000001\",\"grant\":\"grt_0000000000000002\",\"task\":\"tsk_0000000000000003\"},\"request_id\":\"request-1\",\"input\":{\"operation\":\"timeline_apply\",\"draft\":\"dft_0000000000000004\",\"expected_rev\":\"18446744073709551615\",\"commands\":[{\"type\":\"remove_clip\",\"clip\":\"clp_0000000000000005\"}]}}}";
     assert_eq!(r.canonical_bytes(), expected.as_bytes());
     let mut h = blake3::Hasher::new();
     h.update(b"aerodirector/mutation-input/v1\n");
     h.update(expected.as_bytes());
     assert_eq!(r.digest().hash(), h.finalize().as_bytes());
-    assert_eq!(r.digest().version(), 1);
+    assert_eq!(r.digest().version(), 2);
     let reordered = r#"{"input":{"commands":[{"clip":"clp_0000000000000005","type":"remove_clip"}],"expected_rev":"18446744073709551615","draft":"dft_0000000000000004","operation":"timeline_apply"},"request_id":"request-1","namespace":{"task":"tsk_0000000000000003","grant":"grt_0000000000000002","project":"prj_0000000000000001","kind":"task"}}"#;
     assert_eq!(
         serde_json::from_str::<Request>(reordered).unwrap().digest(),
@@ -482,7 +482,7 @@ fn valid_record_roundtrip_and_tampered_records_fail_closed() {
     );
     for (path, bad) in [
         (vec!["receipt_version"], serde_json::json!(2)),
-        (vec!["digest", "version"], serde_json::json!(2)),
+        (vec!["digest", "version"], serde_json::json!(3)),
         (
             vec!["request", "input", "draft"],
             serde_json::json!("dft_0000000000000099"),

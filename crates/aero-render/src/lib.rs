@@ -392,8 +392,11 @@ fn filter_script_for_decode(
                 if s.audio_fade_in.0 > 0 {
                     #[allow(clippy::float_arithmetic)]
                     let fade_duration_secs = s.audio_fade_in.0 as f64 / 705_600_000.0;
+                    // 6 decimal places preserves sub-millisecond grid-aligned
+                    // fades (1 sample at 48kHz ≈ 0.000021s). With 3 decimals,
+                    // fades under 0.5ms become d=0.000 and are silently dropped.
                     audio_filters
-                        .push_str(&format!(",afade=t=in:st=0:d={:.3}", fade_duration_secs));
+                        .push_str(&format!(",afade=t=in:st=0:d={:.6}", fade_duration_secs));
                 }
 
                 // Apply fade-out if non-zero
@@ -405,7 +408,7 @@ fn filter_script_for_decode(
                     #[allow(clippy::float_arithmetic)]
                     let fade_start = clip_duration_secs - fade_duration_secs;
                     audio_filters.push_str(&format!(
-                        ",afade=t=out:st={:.3}:d={:.3}",
+                        ",afade=t=out:st={:.6}:d={:.6}",
                         fade_start, fade_duration_secs
                     ));
                 }
