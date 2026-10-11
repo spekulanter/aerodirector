@@ -1,8 +1,9 @@
 // Lifecycle and ownership checks for project-session identity and One Tap job
 // adoption. Self-asserting script, same convention as jobReducer.test.ts.
 // Run: node --experimental-strip-types src/project/jobSession.test.ts
-import { decideInit, decideOpenOrCreate, decideResync, generationInFlight, hasActiveJob, initialSession, isOwnedBy, needsRefresh, recordOwner, selectGenerationJob, selectOneTapJob, selectOwnedJob, sessionReducer } from './jobSession.ts';
+import { decideInit, decideOpenOrCreate, decideResync, generationInFlight, hasActiveJob, initialSession, isOwnedBy, needsRefresh, recordOwner, selectGenerationJob, selectOneTapJob, selectOwnedJob, sessionReducer, timelineViewIsStale } from './jobSession.ts';
 import { mergeJobStatus } from './jobReducer.ts';
+import { formatId, nextId } from '../api/ids.ts';
 import type { Ownership, SessionState } from './jobSession.ts';
 import type { Completion, JobStatus, RegenSummary } from '../bindings.ts';
 
@@ -133,6 +134,57 @@ const end = (s: SessionState) => sessionReducer(s, { type: 'end' });
   // Init response arriving after a close started must not resurrect a session.
   const closed = end(t);
   assert(decideInit(0, 1, closed.current, true) === 'none' && closed.current === null, 'stale init cannot resurrect a closed session');
+}
+
+// Timeline view state (playhead + selection) is keyed to the session, replayed
+// with the reducer and call-site deciders the store actually uses. Repro values:
+// project A at 48/1 (one frame = 14 700 000 flicks), playhead after 500 steps =
+// 7 350 000 000, selection = the first clip id.
+{
+  const a = begin(initialSession);
+  const viewSession = a.current;
+  const playhead = 7_350_000_000;
+  const selected = formatId('clp', nextId('clp', []));
+
+  // Same session: an edit, save, save-as, refresh, undo or redo dispatches no
+  // session event, so the user's playhead and selection survive their own edits.
+  assert(!timelineViewIsStale(viewSession, a.current), 'same session keeps the captured view');
+
+  // Every project mints the same first clip id, so "the selected clip is still
+  // in the timeline" cannot detect a switch: clp_...0001 exists in both.
+  assert(selected === 'clp_0000000000000001', 'first clip id is minted identically per project');
+  const projectBClips = [selected, formatId('clp', nextId('clp', [selected]))];
+  assert(projectBClips.includes(selected), 'precondition: the stale selection is a clip of the new project too');
+
+  // Cancelled Open (native pick dismissed, or no project returned): nothing
+  // dispatches, so the view of the still-open project must survive.
+  let s = a;
+  if (decideOpenOrCreate(false) === 'begin') s = begin(s);
+  assert(s.current === a.current && !timelineViewIsStale(viewSession, s.current), 'cancelled open keeps the view');
+
+  // In-place Open of a project at another rate (48/1 -> 30000/1001): the stale
+  // playhead is off the new grid (7 350 000 000 mod 23 543 520 = 4 421 760), so
+  // split/move submitted it and the host rejected the command.
+  assert(playhead % 23_543_520 === 4_421_760, 'precondition: stale playhead is off-grid at 30000/1001');
+  const crossRate = begin(s);
+  assert(crossRate.current !== a.current, 'open begins a new session');
+  assert(timelineViewIsStale(viewSession, crossRate.current), 'cross-rate switch drops the view');
+
+  // In-place Open of a project at the SAME rate: the stale playhead lands
+  // exactly on the new project's grid and the selected id is in it, so nothing
+  // looks invalid and the host accepts a split at a position inherited from
+  // another project. Identity alone decides, so it is dropped anyway.
+  assert(playhead % 14_700_000 === 0, 'precondition: stale playhead is on-grid at 48/1');
+  const sameRate = begin(s);
+  assert(timelineViewIsStale(viewSession, sameRate.current), 'same-rate switch drops an on-grid view');
+  assert(!timelineViewIsStale(viewSession, s.current), 'and still keeps it for the unchanged session');
+
+  // Close ends the session; the reopen mints a never-reused id, so a view
+  // captured long ago can never alias the session that follows it.
+  const closed = end(sameRate);
+  assert(timelineViewIsStale(viewSession, closed.current), 'closed session is not the captured one');
+  const reopened = begin(closed);
+  assert(reopened.current !== viewSession && timelineViewIsStale(viewSession, reopened.current), 'reopen never aliases an old session');
 }
 
 // Tail regeneration jobs: distinct kind, same ownership rules.

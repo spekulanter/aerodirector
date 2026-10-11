@@ -21,6 +21,17 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
   return state.current === null ? state : { ...state, current: null };
 }
 
+// A pane's view state that indexes the open project (timeline playhead in
+// sequence flicks, selected clip id) belongs to the session it was captured in.
+// Ids repeat in every project (`clp_0000000000000001` is always the first clip)
+// and flicks mean different times at different sequence rates, so a view from
+// another session is meaningless rather than merely suspicious: identity alone
+// decides, never whether the old value still looks valid in the new project.
+// Because ids are never reused, an old view can never alias a later session.
+export function timelineViewIsStale(viewSession: number | null, currentSession: number | null): boolean {
+  return viewSession !== currentSession;
+}
+
 // jobId -> session that was current when the job was submitted. Recorded from
 // the captured submission-time session, never from "whatever is open now".
 export type Ownership = Record<number, number>;
