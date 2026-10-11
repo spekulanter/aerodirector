@@ -250,7 +250,7 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
           style={{ width: '80px', fontSize: '11px' }}
         />
         <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
-          Current: {fadeInSec.toFixed(3)}s
+          Current: {fadeInSec.toFixed(6)}s
         </div>
       </div>
 
@@ -269,7 +269,7 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
           style={{ width: '80px', fontSize: '11px' }}
         />
         <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
-          Current: {fadeOutSec.toFixed(3)}s
+          Current: {fadeOutSec.toFixed(6)}s
         </div>
       </div>
     </div>
