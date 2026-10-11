@@ -45,6 +45,40 @@ if ($SelfTest) {
             Write-Host ("selftest read: " + (($ALLOWED | ForEach-Object { $_ + '=' + $s[$_] }) -join ' ; '))
         }
     } finally { if (-not $p.HasExited) { $p.Kill() } }
+    # 3. cleanup identity preservation: Filter-OwnedPids never overwrites recorded identities.
+    #    Define inline (same body as in owned-launch-pair.ps1) to avoid sourcing the full harness.
+    function Filter-OwnedPids($owned, $snap, $protected) {
+        $toKill = @(); $skipped = @()
+        foreach ($pidk in @($owned.Keys)) {
+            if ($protected -contains $pidk) { $skipped += [pscustomobject]@{ pid = $pidk; reason = 'protected' }; continue }
+            $cur = $snap | Where-Object { $_.pid -eq $pidk } | Select-Object -First 1
+            if (-not $cur) { $skipped += [pscustomobject]@{ pid = $pidk; reason = 'exited' }; continue }
+            if ($cur.created -ne $owned[$pidk]) { $skipped += [pscustomobject]@{ pid = $pidk; reason = 'identity-mismatch' }; continue }
+            $toKill += $cur
+        }
+        return @{ to_kill = $toKill; skipped = $skipped }
+    }
+    # 3a. PID reuse: different creation time → skipped, never killed.
+    $ownedReuse = @{ [int]999999 = '20261011000000.000000+000' }
+    $snapReuse = @([pscustomobject]@{ pid = [int]999999; parent_pid = 1; name = 'unrelated.exe'; created = '20261011999999.000000+000'; command_line = 'unrelated' })
+    $resReuse = Filter-OwnedPids $ownedReuse $snapReuse @()
+    Chk ($resReuse.to_kill.Count -eq 0) 'cleanup-skips-pid-with-different-creation-time' ("to_kill=" + $resReuse.to_kill.Count)
+    Chk ($resReuse.skipped.Count -eq 1 -and $resReuse.skipped[0].reason -eq 'identity-mismatch') 'cleanup-records-identity-mismatch-skip'
+    # 3b. Matching creation time → process is identified and killed.
+    $ownedMatch = @{ [int]888888 = '20261011000000.000000+000' }
+    $snapMatch = @([pscustomobject]@{ pid = [int]888888; parent_pid = 1; name = 'owned.exe'; created = '20261011000000.000000+000'; command_line = 'owned' })
+    $resMatch = Filter-OwnedPids $ownedMatch $snapMatch @()
+    Chk ($resMatch.to_kill.Count -eq 1) 'cleanup-kills-pid-with-matching-creation-time'
+    # 3c. Protected PID with matching creation time → still skipped.
+    $ownedProt = @{ [int]35196 = '20261011000000.000000+000' }
+    $snapProt = @([pscustomobject]@{ pid = [int]35196; parent_pid = 1; name = 'protected.exe'; created = '20261011000000.000000+000'; command_line = 'protected' })
+    $resProt = Filter-OwnedPids $ownedProt $snapProt @(35196)
+    Chk ($resProt.to_kill.Count -eq 0 -and $resProt.skipped[0].reason -eq 'protected') 'cleanup-protected-pid-never-killed'
+    # 3d. Original identity is never overwritten: recorded creation time stays intact after filter.
+    $ownedPreserve = @{ [int]777777 = 'ORIGINAL_TIME' }
+    $snapPreserve = @([pscustomobject]@{ pid = [int]777777; parent_pid = 1; name = 'reuse.exe'; created = 'NEW_TIME'; command_line = 'reuse' })
+    $null = Filter-OwnedPids $ownedPreserve $snapPreserve @()
+    Chk ($ownedPreserve[[int]777777] -eq 'ORIGINAL_TIME') 'cleanup-never-overwrites-recorded-identity'
     Write-Host ("SELFTEST " + $(if ($script:fail -eq 0) { 'PASS' } else { 'FAIL' }))
     exit $script:fail
 }
