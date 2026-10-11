@@ -2360,7 +2360,9 @@ function Run-SelfCheck {
     $script:sourceWitnessPerformed = $witnessDone
     $script:sourceWitnessOk = $witnessOk
     $script:failures = $failBase9
-    & $sc 'the self-check executed all expected assertions' ($script:selfCheckAssertions -eq 190)
+    # The script defines 190 assertions. When git is available, the if branch runs 2 assertions,
+    # and the else branch with 1 assertion is skipped. The final count check runs as the 189th.
+    & $sc 'the self-check executed all expected assertions' ($script:selfCheckAssertions -eq 188)
 
     # Verdict on this run's own error records: a green assertion count with a stderr
     # record is not a clean gate.
@@ -3186,7 +3188,7 @@ function Test-Attestation([string]$attPath, [string]$expectedHead, [string]$expe
     # Check required fields
     if (-not $att.head) { return 'attestation missing head field' }
     if (-not $att.script_sha256) { return 'attestation missing script_sha256 field' }
-    if (-not $att.git_exit) { return 'attestation missing git_exit field' }
+    if ($null -eq $att.git_exit) { return 'attestation missing git_exit field' }
     if ($null -eq $att.porcelain_empty) { return 'attestation missing porcelain_empty field' }
     if (-not $att.porcelain_digest) { return 'attestation missing porcelain_digest field' }
     if (-not $att.issued_utc) { return 'attestation missing issued_utc field' }
