@@ -151,7 +151,7 @@ fn native_synthetic_import_preview_export_and_session_cancellation() {
         let job = start_render(
             &state,
             None,
-            Some((preset, destination.clone(), false)),
+            Some((preset, destination.clone(), false, false)),
             cache.clone(),
             emit.clone(),
         )
@@ -167,7 +167,7 @@ fn native_synthetic_import_preview_export_and_session_cancellation() {
         let refused = start_render(
             &state,
             None,
-            Some((preset, destination.clone(), false)),
+            Some((preset, destination.clone(), false, false)),
             cache.clone(),
             emit.clone(),
         )
@@ -177,7 +177,7 @@ fn native_synthetic_import_preview_export_and_session_cancellation() {
         let overwrite = start_render(
             &state,
             None,
-            Some((preset, destination, true)),
+            Some((preset, destination, true, false)),
             cache.clone(),
             emit.clone(),
         )
@@ -192,6 +192,7 @@ fn native_synthetic_import_preview_export_and_session_cancellation() {
             ExportPreset::Export1080p,
             source.with_file_name("unsafe.mp4"),
             true,
+            false,
         )),
         cache.clone(),
         emit.clone(),
@@ -262,6 +263,7 @@ fn native_synthetic_import_preview_export_and_session_cancellation() {
             ExportPreset::Export1080p,
             root.join("exports/stale.mp4"),
             false,
+            false,
         )),
         cache.clone(),
         emit.clone(),
@@ -301,6 +303,7 @@ fn native_synthetic_import_preview_export_and_session_cancellation() {
             Some((
                 ExportPreset::Export4K30,
                 root.join("exports/25fps.mp4"),
+                false,
                 false
             )),
             cache,
