@@ -61,10 +61,8 @@ fn create_video_with_audio(ff: &Path, path: &Path, frames: i64, has_audio: bool)
         "lavfi".into(),
         "-i".into(),
         format!("testsrc2=size=64x64:rate=30000/1001"),
-        "-frames:v".into(),
-        frames.to_string(),
     ];
-    
+
     if has_audio {
         // Generate a 440Hz tone (A4) at -6dB for audio verification.
         // RMS should be approximately 0.5 (half amplitude) = -6dB.
@@ -75,8 +73,10 @@ fn create_video_with_audio(ff: &Path, path: &Path, frames: i64, has_audio: bool)
             "sine=frequency=440:duration=2".into(),
         ]);
     }
-    
+
     args.extend([
+        "-frames:v".into(),
+        frames.to_string(),
         "-c:v".into(),
         "ffv1".into(),
         "-pix_fmt".into(),
