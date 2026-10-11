@@ -55,8 +55,6 @@ interface AudioSectionProps {
 
 function AudioSection({ clip, edit }: AudioSectionProps) {
   const [gainValue, setGainValue] = useState(clip.audio_gain_db);
-  const [fadeInValue, setFadeInValue] = useState(clip.audio_fade_in / FLICKS_PER_SEC);
-  const [fadeOutValue, setFadeOutValue] = useState(clip.audio_fade_out / FLICKS_PER_SEC);
   const editing = useRef(false);
 
   // Text buffer state for number inputs. While focused, the input shows
@@ -77,9 +75,7 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
 
   // Queue state lives here (keyed by clip_id) so it resets on clip change.
   const inFlight = useRef(false);
-  const blocked = useRef(false);
   const queue = useRef<EditRequest[]>([]);
-  const [queueError, setQueueError] = useState<string | null>(null);
 
   const drainQueue = useCallback(async () => {
     if (inFlight.current) return;
@@ -93,52 +89,33 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
         } catch {
           ok = false;
         }
-        if (!ok) {
-          // Pop the failed request so Retry doesn't re-send the same
-          // invalid value (e.g. fade exceeding half-duration). The UI
-          // sync effect will reset controls to the last good value.
-          queue.current.shift();
-          blocked.current = true;
-          setQueueError('Audio edit rejected. Values reset to last valid.');
-          return;
-        }
+        // Always pop the head request whether it succeeded or failed.
+        // A rejected edit (e.g. fade exceeding half-duration) is discarded
+        // so later valid edits can proceed without waiting for Retry.
         queue.current.shift();
-        setQueueError(null);
+        if (!ok) {
+          // Reset dedup tracking to the clip's authoritative values so the
+          // next user edit is compared against the last known good state.
+          lastCommittedGain.current = clip.audio_gain_db;
+          lastCommittedFadeIn.current = clip.audio_fade_in;
+          lastCommittedFadeOut.current = clip.audio_fade_out;
+          continue;
+        }
       }
     } finally {
       inFlight.current = false;
     }
-  }, [edit]);
+  }, [edit, clip]);
 
   const applyAudioEdit = useCallback(async (request: EditRequest) => {
     queue.current.push(request);
-    if (!blocked.current) {
-      await drainQueue();
-    }
-  }, [drainQueue]);
-
-  const retryQueue = useCallback(async () => {
-    blocked.current = false;
-    setQueueError(null);
-    // Reset controls to the clip's authoritative values (the last good state).
-    setGainValue(clip.audio_gain_db);
-    setGainText(clip.audio_gain_db.toFixed(1));
-    setFadeInValue(clip.audio_fade_in / FLICKS_PER_SEC);
-    setFadeInText((clip.audio_fade_in / FLICKS_PER_SEC).toFixed(3));
-    setFadeOutValue(clip.audio_fade_out / FLICKS_PER_SEC);
-    setFadeOutText((clip.audio_fade_out / FLICKS_PER_SEC).toFixed(3));
-    lastCommittedGain.current = clip.audio_gain_db;
-    lastCommittedFadeIn.current = clip.audio_fade_in;
-    lastCommittedFadeOut.current = clip.audio_fade_out;
     await drainQueue();
-  }, [drainQueue, clip]);
+  }, [drainQueue]);
 
   // Sync local state and dedup tracking when the clip's authoritative values change externally.
   useEffect(() => {
     if (editing.current) return;
     setGainValue(clip.audio_gain_db);
-    setFadeInValue(clip.audio_fade_in / FLICKS_PER_SEC);
-    setFadeOutValue(clip.audio_fade_out / FLICKS_PER_SEC);
     lastCommittedGain.current = clip.audio_gain_db;
     lastCommittedFadeIn.current = clip.audio_fade_in;
     lastCommittedFadeOut.current = clip.audio_fade_out;
@@ -187,59 +164,23 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
     }
   };
 
-  const handleFadeInChange = (newFadeIn: number) => {
-    editing.current = true;
-    setFadeInValue(Number.isFinite(newFadeIn) ? Math.max(0, newFadeIn) : 0);
-  };
-
-  const commitFadeIn = () => {
-    const aligned = prepareFade(fadeInValue, halfDurationSec);
-    setFadeInValue(aligned / FLICKS_PER_SEC);
-    setFadeInText((aligned / FLICKS_PER_SEC).toFixed(3));
-    editing.current = false;
-    const value = dedupCommit(aligned, lastCommittedFadeIn.current);
-    if (value !== null) {
-      lastCommittedFadeIn.current = value;
-      void applyAudioEdit({ type: 'set_audio_fade_in', clip_id: clip.clip_id, duration: value });
-    }
-  };
-
   const commitFadeInFromText = () => {
     const parsed = parseFloat(fadeInText);
-    const safe = Number.isFinite(parsed) ? Math.max(0, parsed) : fadeInValue;
+    const safe = Number.isFinite(parsed) ? Math.max(0, parsed) : clip.audio_fade_in / FLICKS_PER_SEC;
     const aligned = prepareFade(safe, halfDurationSec);
-    setFadeInValue(aligned / FLICKS_PER_SEC);
     setFadeInText((aligned / FLICKS_PER_SEC).toFixed(3));
     editing.current = false;
     const value = dedupCommit(aligned, lastCommittedFadeIn.current);
     if (value !== null) {
       lastCommittedFadeIn.current = value;
       void applyAudioEdit({ type: 'set_audio_fade_in', clip_id: clip.clip_id, duration: value });
-    }
-  };
-
-  const handleFadeOutChange = (newFadeOut: number) => {
-    editing.current = true;
-    setFadeOutValue(Number.isFinite(newFadeOut) ? Math.max(0, newFadeOut) : 0);
-  };
-
-  const commitFadeOut = () => {
-    const aligned = prepareFade(fadeOutValue, halfDurationSec);
-    setFadeOutValue(aligned / FLICKS_PER_SEC);
-    setFadeOutText((aligned / FLICKS_PER_SEC).toFixed(3));
-    editing.current = false;
-    const value = dedupCommit(aligned, lastCommittedFadeOut.current);
-    if (value !== null) {
-      lastCommittedFadeOut.current = value;
-      void applyAudioEdit({ type: 'set_audio_fade_out', clip_id: clip.clip_id, duration: value });
     }
   };
 
   const commitFadeOutFromText = () => {
     const parsed = parseFloat(fadeOutText);
-    const safe = Number.isFinite(parsed) ? Math.max(0, parsed) : fadeOutValue;
+    const safe = Number.isFinite(parsed) ? Math.max(0, parsed) : clip.audio_fade_out / FLICKS_PER_SEC;
     const aligned = prepareFade(safe, halfDurationSec);
-    setFadeOutValue(aligned / FLICKS_PER_SEC);
     setFadeOutText((aligned / FLICKS_PER_SEC).toFixed(3));
     editing.current = false;
     const value = dedupCommit(aligned, lastCommittedFadeOut.current);
@@ -260,26 +201,6 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
   return (
     <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 'var(--space-2)' }}>
       <h4 style={{ fontSize: '13px', marginBottom: 'var(--space-2)' }}>Audio</h4>
-
-      {queueError && (
-        <div style={{
-          marginBottom: 'var(--space-2)',
-          padding: '6px 8px',
-          backgroundColor: 'var(--color-danger-bg, #fef2f2)',
-          border: '1px solid var(--color-danger, #dc2626)',
-          borderRadius: '4px',
-          fontSize: '11px',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '8px',
-        }}>
-          <span style={{ color: 'var(--color-danger, #dc2626)' }}>{queueError}</span>
-          <Button onClick={() => void retryQueue()} style={{ fontSize: '11px', padding: '2px 8px' }}>
-            Retry
-          </Button>
-        </div>
-      )}
 
       <div style={{ marginBottom: 'var(--space-2)' }}>
         <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: '2px' }}>

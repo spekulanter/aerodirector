@@ -356,7 +356,6 @@ fn filter_script_for_decode(
         if include_audio {
             if m.has_audio {
                 // Trim audio to match the video trim using time-based atrim.
-<<<<<<< HEAD
                 // Compute in integer microseconds to avoid float arithmetic,
                 // preserving 100μs precision (4 decimal places).
                 let start_us =

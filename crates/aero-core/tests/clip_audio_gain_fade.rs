@@ -727,15 +727,16 @@ fn trim_in_nonmagnetic_reduces_fade_in() {
     );
 }
 
-/// Magnetic track, Edge::In, shortening: the end moves left (start is pinned
-/// by magnetic packing), so fade_out is reduced. fade_in is unaffected.
+/// Magnetic track, Edge::In, shortening: Edge::In always trims the media
+/// in-point (start), so fade_in is reduced regardless of magnetic packing.
+/// fade_out is preserved (the Out edge fade is unaffected).
 #[test]
-fn trim_in_magnetic_reduces_fade_out() {
+fn trim_in_magnetic_reduces_fade_in() {
     let (_media, media_id) = make_media_with_audio();
     let grid = AUDIO_GRID.sample_flicks();
     let frame_flicks = FrameRate::Fps30.frame_flicks();
 
-    // 10 frames, fade_in = 3 frames, fade_out = 4 frames
+    // 10 frames, fade_in = 3 frames, fade_out = 4 frames (distinct values)
     let fade_in_3 = SeqTime((3 * frame_flicks / grid) * grid);
     let fade_out_4 = SeqTime((4 * frame_flicks / grid) * grid);
     let (mut branch, media_reg) =
@@ -755,24 +756,24 @@ fn trim_in_magnetic_reduces_fade_out() {
 
     let clip = &branch.project().tracks[0].clips[&ClipId(1)];
 
-    // fade_in unchanged (In edge didn't actually move on magnetic track)
+    // fade_in reduced by 2 frames (Edge::In always trims the media start)
+    let expected_fade_in = fade_in_3.0 - 2 * frame_flicks;
+    let expected_aligned = (expected_fade_in / grid) * grid;
     assert_eq!(
-        clip.audio_fade_in.0, fade_in_3.0,
-        "magnetic Edge::In: fade_in unchanged"
+        clip.audio_fade_in.0, expected_aligned,
+        "magnetic Edge::In: fade_in reduced by removed duration"
     );
 
-    // fade_out reduced by 2 frames (end moved left)
-    let expected_fade_out = fade_out_4.0 - 2 * frame_flicks;
-    let expected_aligned = (expected_fade_out / grid) * grid;
+    // fade_out preserved (Out edge fade is unaffected by In trim)
     assert_eq!(
-        clip.audio_fade_out.0, expected_aligned,
-        "magnetic Edge::In: fade_out reduced by removed duration"
+        clip.audio_fade_out.0, fade_out_4.0,
+        "magnetic Edge::In: fade_out preserved"
     );
 }
 
-/// Undo/redo round-trip for magnetic Edge::In trim preserves and restores fades.
+/// Undo/redo round-trip for Edge::In trim restores both fades exactly.
 #[test]
-fn undo_redo_trim_in_magnetic_restores_fades() {
+fn undo_redo_trim_in_restores_both_fades() {
     let (_media, media_id) = make_media_with_audio();
     let grid = AUDIO_GRID.sample_flicks();
     let frame_flicks = FrameRate::Fps30.frame_flicks();
@@ -782,7 +783,7 @@ fn undo_redo_trim_in_magnetic_restores_fades() {
     let (mut branch, media_reg) =
         make_branch_with_gain_and_fades(media_id, 10, -3.0, fade_in_2.0, fade_out_3.0);
 
-    // Trim In by +1 frame on magnetic track
+    // Trim In by +1 frame
     branch
         .execute(
             Command::TrimClip {
@@ -794,7 +795,18 @@ fn undo_redo_trim_in_magnetic_restores_fades() {
         )
         .unwrap();
 
-    // Undo restores original
+    // After trim: fade_in reduced, fade_out preserved
+    let clip_after = &branch.project().tracks[0].clips[&ClipId(1)];
+    assert!(
+        clip_after.audio_fade_in.0 < fade_in_2.0,
+        "trim: fade_in reduced"
+    );
+    assert_eq!(
+        clip_after.audio_fade_out.0, fade_out_3.0,
+        "trim: fade_out preserved"
+    );
+
+    // Undo restores both fades exactly
     branch.undo(&media_reg).unwrap();
     let clip = &branch.project().tracks[0].clips[&ClipId(1)];
     assert_eq!(clip.audio_gain_db, -3.0);
@@ -804,15 +816,12 @@ fn undo_redo_trim_in_magnetic_restores_fades() {
         "undo restores fade_out"
     );
 
-    // Redo reapplies
+    // Redo reapplies: fade_in reduced again, fade_out still preserved
     branch.redo(&media_reg).unwrap();
     let clip2 = &branch.project().tracks[0].clips[&ClipId(1)];
+    assert!(clip2.audio_fade_in.0 < fade_in_2.0, "redo: fade_in reduced");
     assert_eq!(
-        clip2.audio_fade_in.0, fade_in_2.0,
-        "redo: fade_in unchanged"
-    );
-    assert!(
-        clip2.audio_fade_out.0 < fade_out_3.0,
-        "redo: fade_out reduced"
+        clip2.audio_fade_out.0, fade_out_3.0,
+        "redo: fade_out preserved"
     );
 }

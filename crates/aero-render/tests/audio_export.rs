@@ -358,6 +358,120 @@ fn audio_lufs(ff: &Path, input: &Path) -> Option<f64> {
     None
 }
 
+/// Measure LUFS for a specific time interval in an audio file.
+/// Returns None if no audio in that interval or measurement fails.
+fn audio_lufs_interval(ff: &Path, input: &Path, start_sec: f64, duration_sec: f64) -> Option<f64> {
+    let input_path = if ff.extension().map(|e| e == "exe").unwrap_or(false) {
+        to_windows_path(input)
+    } else {
+        input.to_string_lossy().into_owned()
+    };
+
+    // Extract segment and measure LUFS in one pass
+    // -ss before -i for fast seeking, then apply ebur128 to the extracted segment
+    let out = Command::new(ff)
+        .args([
+            "-ss",
+            &format!("{:.3}", start_sec),
+            "-i",
+            &input_path,
+            "-t",
+            &format!("{:.3}", duration_sec),
+            "-af",
+            "ebur128",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .expect("ffmpeg interval measurement");
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for line in stderr.lines() {
+        if line.trim().starts_with("I:") && line.contains("LUFS") {
+            let rest = line.trim().strip_prefix("I:").unwrap_or("");
+            if let Some(num_str) = rest.split_whitespace().next()
+                && let Ok(db) = num_str.parse::<f64>()
+            {
+                return Some(db);
+            }
+        }
+    }
+    None
+}
+
+/// PCM volume statistics (peak and mean/RMS) for a time interval.
+#[allow(dead_code)]
+struct PcmVolumeStats {
+    max_volume_db: f64,
+    mean_volume_db: f64,
+}
+
+/// Measure PCM peak and mean volume for a specific time interval using volumedetect.
+/// Returns None if measurement fails or no audio in interval.
+fn audio_pcm_stats(
+    ff: &Path,
+    input: &Path,
+    start_sec: f64,
+    duration_sec: f64,
+) -> Option<PcmVolumeStats> {
+    let input_path = if ff.extension().map(|e| e == "exe").unwrap_or(false) {
+        to_windows_path(input)
+    } else {
+        input.to_string_lossy().into_owned()
+    };
+
+    let out = Command::new(ff)
+        .args([
+            "-ss",
+            &format!("{:.3}", start_sec),
+            "-i",
+            &input_path,
+            "-t",
+            &format!("{:.3}", duration_sec),
+            "-af",
+            "volumedetect",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .expect("ffmpeg volumedetect measurement");
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let mut max_volume_db: Option<f64> = None;
+    let mut mean_volume_db: Option<f64> = None;
+
+    for line in stderr.lines() {
+        // Parse: [Parsed_volumedetect_0 @ ...] max_volume: -70.5 dB
+        if line.contains("max_volume:")
+            && let Some(pos) = line.find("max_volume:")
+        {
+            let rest = &line[pos + "max_volume:".len()..];
+            if let Some(num_str) = rest.split_whitespace().next() {
+                max_volume_db = num_str.parse::<f64>().ok();
+            }
+        }
+        // Parse: [Parsed_volumedetect_0 @ ...] mean_volume: -91.3 dB
+        if line.contains("mean_volume:")
+            && let Some(pos) = line.find("mean_volume:")
+        {
+            let rest = &line[pos + "mean_volume:".len()..];
+            if let Some(num_str) = rest.split_whitespace().next() {
+                mean_volume_db = num_str.parse::<f64>().ok();
+            }
+        }
+    }
+
+    match (max_volume_db, mean_volume_db) {
+        (Some(max_db), Some(mean_db)) => Some(PcmVolumeStats {
+            max_volume_db: max_db,
+            mean_volume_db: mean_db,
+        }),
+        _ => None,
+    }
+}
+
 /// Verify audio export is silent by default.
 #[test]
 fn default_export_is_silent() {

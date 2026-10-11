@@ -66,7 +66,7 @@ assert(submitted.length === 1, `new value then duplicate: expected 1 submit, got
 assert(submitted[0] === 8, 'submitted value is 8');
 
 // --- Simulated negative fade scenario ---
-let fadeSubmitted: number[] = [];
+const fadeSubmitted: number[] = [];
 let lastFadeCommitted = 0;
 
 function simulateFadeCommit(rawValue: number) {
@@ -97,4 +97,72 @@ assert(prepareFade(-1, 0.5) === 0, 'prepareFade negative clamped to 0 with cap')
 // maxSeconds = 0 → always 0
 assert(prepareFade(1.0, 0) === 0, 'prepareFade maxSeconds=0 forces 0');
 
+// --- prepareFade floor alignment for odd half-durations ---
+// At 29.97fps, 1 frame = 23,543,520 flicks. Half = 11,771,760 flicks.
+// 11,771,760 / 14,700 = 800.8 → floor = 800 * 14,700 = 11,760,000.
+// With Math.round this would be 801 * 14,700 = 11,774,700 > 11,771,760 (exceeds backend half-dur).
+const halfFrameFlicks = 11_771_760; // half of 1 frame at 29.97fps
+const halfFrameSecs = halfFrameFlicks / FLICKS_PER_SEC;
+const prepared = prepareFade(1.0, halfFrameSecs); // 1s fade capped to half-frame
+assert(prepared <= halfFrameFlicks, `prepareFade floor: ${prepared} <= ${halfFrameFlicks} (exact half-dur)`);
+assert(prepared === 800 * AUDIO_GRID_FLICKS, `prepareFade floor: 800 grid units = ${800 * AUDIO_GRID_FLICKS}`);
+assert(prepared % AUDIO_GRID_FLICKS === 0, 'prepareFade result is grid-aligned');
+
+// --- Regression test: rejected backend edit does not trap later edits or replay stale on retry ---
+// Simulates AudioSection queue logic:
+// 1. Rejected edit pops head immediately, resets lastCommittedGain to clip's authoritative value.
+// 2. Later valid edit is processed without waiting for Retry or being blocked.
+// 3. Any retry mechanism will not replay stale rejected requests.
+interface MockEditRequest {
+  type: string;
+  gain_db?: number;
+}
+
+let clipAuthoritativeGain = 0;
+const queue: MockEditRequest[] = [];
+let lastCommittedRef = clipAuthoritativeGain;
+const processed: MockEditRequest[] = [];
+
+async function mockDrainQueue(mockBackend: (req: MockEditRequest) => Promise<boolean>) {
+  while (queue.length > 0) {
+    const next = queue[0];
+    let ok = false;
+    try {
+      ok = await mockBackend(next);
+    } catch {
+      ok = false;
+    }
+    queue.shift(); // always popped
+    processed.push(next);
+    if (!ok) {
+      // Authoritative reset after rejection
+      lastCommittedRef = clipAuthoritativeGain;
+      continue;
+    }
+    if (next.gain_db !== undefined) {
+      clipAuthoritativeGain = next.gain_db;
+      lastCommittedRef = next.gain_db;
+    }
+  }
+}
+
+// Scenario 1: First request fails (rejected by backend), second request succeeds.
+queue.push({ type: 'set_audio_gain', gain_db: 999 }); // invalid / rejected
+queue.push({ type: 'set_audio_gain', gain_db: 3.0 }); // valid
+
+await mockDrainQueue(async (req) => {
+  return (req.gain_db ?? 0) <= 12; // reject > 12dB
+});
+
+assert(processed.length === 2, 'both requests processed; second request was not blocked by first failure');
+assert(clipAuthoritativeGain === 3.0, 'authoritative gain updated by second valid request');
+assert(lastCommittedRef === 3.0, 'lastCommitted tracking matches authoritative value');
+assert(queue.length === 0, 'queue is completely drained');
+
+// Scenario 2: Stale rejected request is not replayed on retry.
+// Simulating retry action when error occurred:
+const staleQueueLength = queue.length;
+assert(staleQueueLength === 0, 'stale rejected request was popped and not left in queue for Retry');
+
 console.log('All inspectorAudioDedup tests passed.');
+
