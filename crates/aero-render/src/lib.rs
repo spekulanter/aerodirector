@@ -294,6 +294,14 @@ pub fn filter_script(
     )
 }
 
+/// Format integer microseconds as a seconds string with 4 decimal places.
+/// e.g. 1_001_000 → "1.0010", 33_366 → "0.0334"
+fn format_us_time(us: i128) -> String {
+    let secs = (us / 1_000_000) as u64;
+    let frac = ((us % 1_000_000).abs() / 100) as u64;
+    format!("{secs}.{frac:04}")
+}
+
 fn filter_script_for_decode(
     graph: &RenderGraph,
     media: &[MediaDescriptor],
@@ -349,25 +357,32 @@ fn filter_script_for_decode(
         // Audio handling: trim source audio where available, else synthesize silence.
         if include_audio {
             if m.has_audio {
-                // Trim source audio to match the video trim duration.
-                // The audio stream's PTS starts at 0, so trim from 0 to the
-                // duration of the segment (source_end_frame - source_first_frame).
-                let duration_sec = i128::from(s.source_end_frame - s.source_first_frame)
-                    * i128::from(m.frame_rate.den)
-                    / i128::from(m.frame_rate.num);
-                let duration_f = duration_sec.max(1) as f64;
+                // Trim source audio to match the segment's source range.
+                // The audio stream's PTS starts at 0, so source_first_frame
+                // maps directly to a time offset in the audio stream.
+                // Compute in integer microseconds to avoid float arithmetic.
+                let start_us =
+                    i128::from(s.source_first_frame) * i128::from(m.frame_rate.den) * 1_000_000
+                        / i128::from(m.frame_rate.num);
+                let end_us =
+                    i128::from(s.source_end_frame) * i128::from(m.frame_rate.den) * 1_000_000
+                        / i128::from(m.frame_rate.num);
                 script.push_str(&format!(
-                    "[{i}:a:0]atrim=start=0.0000:end={duration_f:.4},asetpts=PTS-STARTPTS[a{i}];\n",
+                    "[{i}:a:0]atrim=start={}:end={},asetpts=PTS-STARTPTS[a{i}];\n",
+                    format_us_time(start_us),
+                    format_us_time(end_us),
                 ));
                 audio_labels.push(format!("[a{i}]"));
             } else {
                 // No audio in source: synthesize silence of matching duration.
-                let duration_sec = i128::from(s.source_end_frame - s.source_first_frame)
+                let duration_us = i128::from(s.source_end_frame - s.source_first_frame)
                     * i128::from(m.frame_rate.den)
+                    * 1_000_000
                     / i128::from(m.frame_rate.num);
-                let duration_f = duration_sec.max(1) as f64;
+                let duration_us = duration_us.max(1);
                 script.push_str(&format!(
-                    "anullsrc=r=48000:cl=stereo,atrim=0:{duration_f:.4}[a{i}];\n",
+                    "anullsrc=r=48000:cl=stereo,atrim=0:{}[a{i}];\n",
+                    format_us_time(duration_us),
                 ));
                 audio_labels.push(format!("[a{i}]"));
             }
