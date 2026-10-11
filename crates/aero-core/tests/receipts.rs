@@ -481,8 +481,8 @@ fn valid_record_roundtrip_and_tampered_records_fail_closed() {
         receipt
     );
     for (path, bad) in [
-        (vec!["receipt_version"], serde_json::json!(2)),
-        (vec!["digest", "version"], serde_json::json!(3)),
+        (vec!["receipt_version"], serde_json::json!(99)),
+        (vec!["digest", "version"], serde_json::json!(99)),
         (
             vec!["request", "input", "draft"],
             serde_json::json!("dft_0000000000000099"),
