@@ -57,16 +57,19 @@ function Resolve-SafeKillList($owned, $protected) {
     $toKill = @(); $skipped = @()
     foreach ($pidk in @($owned.Keys)) {
         if ($protected -contains $pidk) { $skipped += [pscustomobject]@{ pid = $pidk; reason = 'protected' }; continue }
+        $p = $null
         try {
             $p = [System.Diagnostics.Process]::GetProcessById($pidk)
             $recordedDt = Convert-ToDotNetDateTime $owned[$pidk]
             if ($p.StartTime -ne $recordedDt) {
                 $skipped += [pscustomobject]@{ pid = $pidk; reason = 'identity-mismatch' }
-                $p.Dispose(); continue
+                $p.Dispose(); $p = $null; continue
             }
             $toKill += [pscustomobject]@{ pid = $pidk; name = $p.ProcessName; handle = $p }
+            $p = $null
         } catch {
             $skipped += [pscustomobject]@{ pid = $pidk; reason = 'exited' }
+            if ($null -ne $p) { try { $p.Dispose() } catch {} ; $p = $null }
         }
     }
     return @{ to_kill = $toKill; skipped = $skipped }

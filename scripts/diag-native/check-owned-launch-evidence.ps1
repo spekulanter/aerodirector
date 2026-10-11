@@ -56,16 +56,19 @@ if ($SelfTest) {
         $toKill = @(); $skipped = @()
         foreach ($pidk in @($owned.Keys)) {
             if ($protected -contains $pidk) { $skipped += [pscustomobject]@{ pid = $pidk; reason = 'protected' }; continue }
+            $p = $null
             try {
                 $p = [System.Diagnostics.Process]::GetProcessById($pidk)
                 $recordedDt = Convert-ToDotNetDateTime $owned[$pidk]
                 if ($p.StartTime -ne $recordedDt) {
                     $skipped += [pscustomobject]@{ pid = $pidk; reason = 'identity-mismatch' }
-                    $p.Dispose(); continue
+                    $p.Dispose(); $p = $null; continue
                 }
                 $toKill += [pscustomobject]@{ pid = $pidk; name = $p.ProcessName; handle = $p }
+                $p = $null
             } catch {
                 $skipped += [pscustomobject]@{ pid = $pidk; reason = 'exited' }
+                if ($null -ne $p) { try { $p.Dispose() } catch {} ; $p = $null }
             }
         }
         return @{ to_kill = $toKill; skipped = $skipped }
@@ -119,6 +122,21 @@ if ($SelfTest) {
         } else {
             Chk $false 'toctou-handle-dispose-no-error' ("to_kill=" + $resDisp.to_kill.Count)
             Chk $false 'toctou-handle-double-dispose-safe' "skipped (no handle)"
+        }
+        # 3g. Resolver handles concurrent process exit gracefully (GetProcessById may succeed
+        #     but StartTime may throw if process exits between the two calls). The resolver
+        #     must not throw and must dispose any acquired handle on the exception path.
+        $rapidProc = [System.Diagnostics.Process]::Start("$env:SystemRoot\System32\PING.EXE", '-n 1 127.0.0.1')
+        $rapidPid = $rapidProc.Id
+        $rapidProc.WaitForExit()
+        $ownedRapid = @{ [int]$rapidPid = [DateTime]::Now }
+        $rapidErr = $null
+        try { $resRapid = Resolve-SafeKillList $ownedRapid @() } catch { $rapidErr = $_.Exception.Message }
+        Chk ($null -eq $rapidErr) 'toctou-resolver-survives-concurrent-exit' $rapidErr
+        if ($null -eq $rapidErr) {
+            Chk ($resRapid.to_kill.Count -eq 0) 'toctou-concurrent-exit-not-in-kill-list' ("to_kill=" + $resRapid.to_kill.Count)
+        } else {
+            Chk $false 'toctou-concurrent-exit-not-in-kill-list' "resolver threw"
         }
     } finally { if (-not $pingProc.HasExited) { $pingProc.Kill() } }
     Write-Host ("SELFTEST " + $(if ($script:fail -eq 0) { 'PASS' } else { 'FAIL' }))
