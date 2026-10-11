@@ -986,6 +986,7 @@ fn gap_regen_error(e: aero_planner::GapRegenApplyError) -> ApiError {
         },
     }
 }
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn start_regeneration(
     state: &AppState,
     expected: Rev,

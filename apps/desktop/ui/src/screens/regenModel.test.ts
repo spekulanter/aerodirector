@@ -63,7 +63,7 @@ const text = (s: RegenSummary) => {
   assert(!text({ ...base, changed: false }).includes('removed'), 'no-op does not report edits');
 }
 
-// AllUnprotectedParts mode checks: wording, sections count, never tail prefix wording.
+// AllUnprotectedParts mode checks: wording, interior gap count, never tail prefix wording.
 {
   const unprotBase: RegenSummary = {
     ...base,
@@ -83,15 +83,22 @@ const text = (s: RegenSummary) => {
   );
   assert(!text(unprotBase).includes('and everything before them'), 'never mention and everything before them');
   assert(
-    vReached.lines[1] === 'Changed: 2 sections refreshed, 3 clips removed, 4 clips added.',
-    'plural sections count reported'
+    vReached.lines[1] === 'Changed: 2 gaps between protected or pinned clips refreshed, 3 clips removed, 4 clips added.',
+    'plural gap count reported'
   );
 
-  // Singular section refreshed
+  // Singular gap refreshed
   const vSingular = describeRegeneration({ ...unprotBase, gaps_filled: 1, deleted_clips: 1, added_clips: 1 });
   assert(
-    vSingular.lines[1] === 'Changed: 1 section refreshed, 1 clip removed, 1 clip added.',
-    'singular section and clip count'
+    vSingular.lines[1] === 'Changed: 1 gap between protected or pinned clips refreshed, 1 clip removed, 1 clip added.',
+    'singular gap and clip count'
+  );
+
+  // Tail-only change: no interior gaps, the count names what it measures.
+  assert(
+    describeRegeneration({ ...unprotBase, gaps_filled: 0 }).lines[1] ===
+      'Changed: 0 gaps between protected or pinned clips refreshed, 3 clips removed, 4 clips added.',
+    'zero interior gaps reported exactly'
   );
 
   // No-op

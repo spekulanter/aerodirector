@@ -1306,11 +1306,12 @@ fn regenerate_unprotected_replaces_gaps_and_tail_keeping_anchors_and_positions_i
     let ids: Vec<_> = generated.timeline.clips.iter().map(|c| c.clip_id).collect();
     assert_eq!(ids.len(), 3);
 
-    // Setup 4 clips on timeline:
+    // Setup 4 clips on timeline (frames at 30 fps):
     // Clip 0: 0..240 (unprotected prefix before first anchor)
     // Clip 1: 240..480 (first anchor, protected)
-    // Clip 2: 480..720 (interior gap, 240 frames)
-    // Clip 3: 720..900 (second anchor, 180 frames, protected)
+    // Clip 2: 480..540 (unprotected interior gap, 60 frames)
+    // Clip 3: 540..720 (second anchor, 180 frames, protected)
+    // The empty tail 720..900 is filled up to the 30 s target.
     let ff = FrameRate::Fps30.frame_flicks();
     let r = apply_edit_inner(
         &state,
@@ -1321,19 +1322,29 @@ fn regenerate_unprotected_replaces_gaps_and_tail_keeping_anchors_and_positions_i
             delta: aero_core::time::SeqTime(-180 * ff),
         },
     );
+    // A fresh id for the appended second anchor, never one One Tap already used.
+    let anchor_id = ClipId(ids.iter().map(|c| c.0).max().unwrap() + 1);
     let r = apply_edit_inner(
         &state,
         r,
         EditRequest::Append {
-            clip_id: ClipId(4),
+            clip_id: anchor_id,
             media_id: MediaId(1),
             source_in: ExactTime::new(0, 1).unwrap(),
             source_out: ExactTime::new(6, 1).unwrap(),
         },
     );
-    // Protect Clip 1 (first anchor) and Clip 4 (second anchor).
+    // Human edits protect what they touch: the appended clip is already the
+    // second anchor, and the trimmed gap clip must be released again.
+    let r = apply_edit_inner(
+        &state,
+        r,
+        EditRequest::SetProtected {
+            clip_id: ids[2],
+            protected: false,
+        },
+    );
     let r = protect_clip(&state, r, ids[1]);
-    let r = protect_clip(&state, r, ClipId(4));
 
     // Register media 2 with SHOT_D (240 frames, score 950).
     register_media_dev(state.clone(), seeded_media(&root, 2, SHOT_D)).unwrap();
@@ -1342,9 +1353,9 @@ fn regenerate_unprotected_replaces_gaps_and_tail_keeping_anchors_and_positions_i
     let unprot_prefix = before.timeline.clips[0].clone();
     let anchor_1 = before.timeline.clips[1].clone();
     let anchor_2 = before.timeline.clips[3].clone();
-    assert_eq!(unprot_prefix.protected, false);
-    assert_eq!(anchor_1.protected, true);
-    assert_eq!(anchor_2.protected, true);
+    assert!(!unprot_prefix.protected);
+    assert!(anchor_1.protected);
+    assert!(anchor_2.protected);
 
     // Run unprotected regeneration for 30 seconds target.
     let done = run_regen_unprotected(&state, r, 30, &root, NO_FFMPEG);
@@ -1364,7 +1375,8 @@ fn regenerate_unprotected_replaces_gaps_and_tail_keeping_anchors_and_positions_i
     assert_eq!(summary.achieved_frames, 900);
     assert_eq!(summary.shortfall_frames, 0);
     assert_eq!(summary.shortfall_reason, None);
-    assert_eq!((summary.deleted_clips, summary.added_clips), (1, 1));
+    // The gap clip is replaced (1 deleted, 1 added) and one tail clip is added.
+    assert_eq!((summary.deleted_clips, summary.added_clips), (1, 2));
 
     let after = get_state_inner(&state).unwrap();
     assert_eq!(after.revision.revision, expected_rev);
@@ -1394,6 +1406,19 @@ fn regenerate_unprotected_replaces_gaps_and_tail_keeping_anchors_and_positions_i
     assert_eq!(
         after.timeline.clips[2].duration,
         before.timeline.clips[2].duration
+    );
+
+    // The tail fills 720..900 exactly, and no new clip reuses source frames.
+    assert_eq!(after.timeline.clips.len(), 5);
+    let tail = &after.timeline.clips[4];
+    assert_eq!(tail.sequence_start.0, 720 * ff);
+    assert_eq!(tail.sequence_start.0 + tail.duration.0, 900 * ff);
+    let (gap, tail) = (&after.timeline.clips[2], &after.timeline.clips[4]);
+    assert!(
+        gap.media_id != tail.media_id
+            || gap.source_out.cmp_exact(tail.source_in).unwrap().is_le()
+            || tail.source_out.cmp_exact(gap.source_in).unwrap().is_le(),
+        "gap and tail never share source frames: {gap:?} {tail:?}"
     );
 
     assert_eq!(

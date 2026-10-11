@@ -200,27 +200,27 @@ one_tap?: OneTapSummary | null;
  */
 regeneration?: RegenSummary | null }
 export type Edge = "in" | "out"
-export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange } |
+export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange } | 
 /**
  * Human-only: protect or unprotect one clip.
  */
-{ type: "set_protected"; clip_id: string; protected: boolean } |
+{ type: "set_protected"; clip_id: string; protected: boolean } | 
 /**
  * Human-only: pin (or unpin) an exact sequence range on a track.
  */
-{ type: "set_pinned_range"; track_id: string; range: SeqRange; pinned: boolean } |
+{ type: "set_pinned_range"; track_id: string; range: SeqRange; pinned: boolean } | 
 /**
  * Human-only: add or remove a never-use/prefer exact source interval.
  */
-{ type: "set_source_rule"; kind: SourceRuleKind; media_id: string; source_in: ExactTime; source_out: ExactTime; enabled: boolean } |
+{ type: "set_source_rule"; kind: SourceRuleKind; media_id: string; source_in: ExactTime; source_out: ExactTime; enabled: boolean } | 
 /**
  * Set per-clip audio gain in dB (-60.0 to +12.0). Only applies when media has audio.
  */
-{ type: "set_audio_gain"; clip_id: string; gain_db: number } |
+{ type: "set_audio_gain"; clip_id: string; gain_db: number } | 
 /**
  * Set per-clip audio fade-in duration (sequence time, grid-aligned to 48kHz).
  */
-{ type: "set_audio_fade_in"; clip_id: string; duration: number } |
+{ type: "set_audio_fade_in"; clip_id: string; duration: number } | 
 /**
  * Set per-clip audio fade-out duration (sequence time, grid-aligned to 48kHz).
  */

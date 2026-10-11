@@ -65,7 +65,7 @@ export function describeRegeneration(s: RegenSummary): RegenResultView {
   }
 
   const changed = isUnprotected
-    ? `Changed: ${s.gaps_filled} ${s.gaps_filled === 1 ? 'section' : 'sections'} refreshed, ${s.deleted_clips} ${s.deleted_clips === 1 ? 'clip' : 'clips'} removed, ${s.added_clips} ${s.added_clips === 1 ? 'clip' : 'clips'} added.`
+    ? `Changed: ${s.gaps_filled} ${s.gaps_filled === 1 ? 'gap' : 'gaps'} between protected or pinned clips refreshed, ${s.deleted_clips} ${s.deleted_clips === 1 ? 'clip' : 'clips'} removed, ${s.added_clips} ${s.added_clips === 1 ? 'clip' : 'clips'} added.`
     : `Changed: ${s.deleted_clips} tail ${s.deleted_clips === 1 ? 'clip' : 'clips'} removed, ${s.added_clips} ${s.added_clips === 1 ? 'clip' : 'clips'} added.`;
 
   const lines = [
