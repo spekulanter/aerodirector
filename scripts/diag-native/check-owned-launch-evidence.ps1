@@ -45,40 +45,67 @@ if ($SelfTest) {
             Write-Host ("selftest read: " + (($ALLOWED | ForEach-Object { $_ + '=' + $s[$_] }) -join ' ; '))
         }
     } finally { if (-not $p.HasExited) { $p.Kill() } }
-    # 3. cleanup identity preservation: Filter-OwnedPids never overwrites recorded identities.
+    # 3. cleanup identity preservation: Resolve-SafeKillList uses process handles for TOCTOU safety.
     #    Define inline (same body as in owned-launch-pair.ps1) to avoid sourcing the full harness.
-    function Filter-OwnedPids($owned, $snap, $protected) {
+    function Convert-ToDotNetDateTime($cimOrDt) {
+        if ($cimOrDt -is [DateTime]) { return $cimOrDt }
+        if ($cimOrDt -is [string]) { return [System.Management.ManagementDateTimeConverter]::ToDateTime($cimOrDt) }
+        return $cimOrDt
+    }
+    function Resolve-SafeKillList($owned, $protected) {
         $toKill = @(); $skipped = @()
         foreach ($pidk in @($owned.Keys)) {
             if ($protected -contains $pidk) { $skipped += [pscustomobject]@{ pid = $pidk; reason = 'protected' }; continue }
-            $cur = $snap | Where-Object { $_.pid -eq $pidk } | Select-Object -First 1
-            if (-not $cur) { $skipped += [pscustomobject]@{ pid = $pidk; reason = 'exited' }; continue }
-            if ($cur.created -ne $owned[$pidk]) { $skipped += [pscustomobject]@{ pid = $pidk; reason = 'identity-mismatch' }; continue }
-            $toKill += $cur
+            try {
+                $p = [System.Diagnostics.Process]::GetProcessById($pidk)
+                $recordedDt = Convert-ToDotNetDateTime $owned[$pidk]
+                if ($p.StartTime -ne $recordedDt) {
+                    $skipped += [pscustomobject]@{ pid = $pidk; reason = 'identity-mismatch' }
+                    $p.Dispose(); continue
+                }
+                $toKill += [pscustomobject]@{ pid = $pidk; name = $p.ProcessName; handle = $p }
+            } catch {
+                $skipped += [pscustomobject]@{ pid = $pidk; reason = 'exited' }
+            }
         }
         return @{ to_kill = $toKill; skipped = $skipped }
     }
-    # 3a. PID reuse: different creation time → skipped, never killed.
-    $ownedReuse = @{ [int]999999 = '20261011000000.000000+000' }
-    $snapReuse = @([pscustomobject]@{ pid = [int]999999; parent_pid = 1; name = 'unrelated.exe'; created = '20261011999999.000000+000'; command_line = 'unrelated' })
-    $resReuse = Filter-OwnedPids $ownedReuse $snapReuse @()
-    Chk ($resReuse.to_kill.Count -eq 0) 'cleanup-skips-pid-with-different-creation-time' ("to_kill=" + $resReuse.to_kill.Count)
-    Chk ($resReuse.skipped.Count -eq 1 -and $resReuse.skipped[0].reason -eq 'identity-mismatch') 'cleanup-records-identity-mismatch-skip'
-    # 3b. Matching creation time → process is identified and killed.
-    $ownedMatch = @{ [int]888888 = '20261011000000.000000+000' }
-    $snapMatch = @([pscustomobject]@{ pid = [int]888888; parent_pid = 1; name = 'owned.exe'; created = '20261011000000.000000+000'; command_line = 'owned' })
-    $resMatch = Filter-OwnedPids $ownedMatch $snapMatch @()
-    Chk ($resMatch.to_kill.Count -eq 1) 'cleanup-kills-pid-with-matching-creation-time'
-    # 3c. Protected PID with matching creation time → still skipped.
-    $ownedProt = @{ [int]35196 = '20261011000000.000000+000' }
-    $snapProt = @([pscustomobject]@{ pid = [int]35196; parent_pid = 1; name = 'protected.exe'; created = '20261011000000.000000+000'; command_line = 'protected' })
-    $resProt = Filter-OwnedPids $ownedProt $snapProt @(35196)
-    Chk ($resProt.to_kill.Count -eq 0 -and $resProt.skipped[0].reason -eq 'protected') 'cleanup-protected-pid-never-killed'
-    # 3d. Original identity is never overwritten: recorded creation time stays intact after filter.
-    $ownedPreserve = @{ [int]777777 = 'ORIGINAL_TIME' }
-    $snapPreserve = @([pscustomobject]@{ pid = [int]777777; parent_pid = 1; name = 'reuse.exe'; created = 'NEW_TIME'; command_line = 'reuse' })
-    $null = Filter-OwnedPids $ownedPreserve $snapPreserve @()
-    Chk ($ownedPreserve[[int]777777] -eq 'ORIGINAL_TIME') 'cleanup-never-overwrites-recorded-identity'
+    # 3a. Exited process (fake PID) -> skipped as 'exited', never killed.
+    $ownedDead = @{ [int]999999 = [DateTime]::Now }
+    $resDead = Resolve-SafeKillList $ownedDead @()
+    Chk ($resDead.to_kill.Count -eq 0) 'toctou-exited-process-not-in-kill-list'
+    Chk ($resDead.skipped.Count -eq 1 -and $resDead.skipped[0].reason -eq 'exited') 'toctou-exited-process-recorded-as-exited'
+    # 3b. Protected PID -> skipped as 'protected' even if process exists.
+    $ownedProt = @{ [int]35196 = [DateTime]::Now }
+    $resProt = Resolve-SafeKillList $ownedProt @(35196)
+    Chk ($resProt.to_kill.Count -eq 0 -and $resProt.skipped[0].reason -eq 'protected') 'toctou-protected-pid-never-in-kill-list'
+    # 3c. Live process with matching StartTime -> handle returned for safe termination.
+    $pingPsi = New-Object System.Diagnostics.ProcessStartInfo
+    $pingPsi.FileName = "$env:SystemRoot\System32\PING.EXE"; $pingPsi.Arguments = '-n 6 127.0.0.1'
+    $pingPsi.UseShellExecute = $false; $pingPsi.CreateNoWindow = $true
+    $pingProc = [System.Diagnostics.Process]::Start($pingPsi)
+    try {
+        Start-Sleep -Milliseconds 500
+        $ownedLive = @{ [int]$pingProc.Id = $pingProc.StartTime }
+        $resLive = Resolve-SafeKillList $ownedLive @()
+        Chk ($resLive.to_kill.Count -eq 1) 'toctou-live-process-handle-resolved' ("to_kill=" + $resLive.to_kill.Count)
+        if ($resLive.to_kill.Count -eq 1) {
+            Chk ($resLive.to_kill[0].handle -ne $null) 'toctou-handle-is-process-object'
+            Chk ($resLive.to_kill[0].handle.StartTime -eq $pingProc.StartTime) 'toctou-handle-starttime-matches-recorded'
+            $resLive.to_kill[0].handle.Dispose()
+        }
+        # 3d. TOCTOU identity change: recorded wrong StartTime -> skipped as identity-mismatch.
+        #     Simulates the scenario where the original process exited and a new one reused the PID.
+        $ownedBad = @{ [int]$pingProc.Id = ([DateTime]::Now.AddDays(-1)) }
+        $resBad = Resolve-SafeKillList $ownedBad @()
+        Chk ($resBad.to_kill.Count -eq 0) 'toctou-identity-change-skips-kill' ("to_kill=" + $resBad.to_kill.Count)
+        Chk ($resBad.skipped.Count -eq 1 -and $resBad.skipped[0].reason -eq 'identity-mismatch') 'toctou-identity-mismatch-recorded'
+        # 3e. Original identity is never overwritten by Resolve-SafeKillList.
+        $ownedPreserve = @{ [int]$pingProc.Id = $pingProc.StartTime }
+        $origTime = $ownedPreserve[[int]$pingProc.Id]
+        $null = Resolve-SafeKillList $ownedPreserve @()
+        Chk ($ownedPreserve[[int]$pingProc.Id] -eq $origTime) 'toctou-never-overwrites-recorded-identity'
+    } finally { if (-not $pingProc.HasExited) { $pingProc.Kill() } }
     Write-Host ("SELFTEST " + $(if ($script:fail -eq 0) { 'PASS' } else { 'FAIL' }))
     exit $script:fail
 }

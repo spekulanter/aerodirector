@@ -42,17 +42,32 @@ function Http-Get([string]$url, [int]$ms = 3000) {
         return @{ ok = $true; status = 200; body = $b } }
     catch { return @{ ok = $false; status = 0; body = ('ERROR: ' + $_.Exception.Message) } }
 }
-# Filter owned PIDs by identity (PID + creation time). Never overwrites recorded
-# identities — if a PID's current creation time differs from what was recorded,
-# the PID has been reused by an unrelated process and is skipped.
-function Filter-OwnedPids($owned, $snap, $protected) {
+# Convert CIM datetime (Win32_Process.CreationDate) to .NET DateTime.
+# Pass-through for already-converted values.
+function Convert-ToDotNetDateTime($cimOrDt) {
+    if ($cimOrDt -is [DateTime]) { return $cimOrDt }
+    if ($cimOrDt -is [string]) { return [System.Management.ManagementDateTimeConverter]::ToDateTime($cimOrDt) }
+    return $cimOrDt
+}
+# Resolve owned PIDs to safe kill list using process handles for TOCTOU-safe identity.
+# GetProcessById opens a handle bound to the specific process instance; the handle
+# cannot act on a PID-reused successor. StartTime is verified through the handle
+# before the process is returned for termination. Never overwrites $owned.
+function Resolve-SafeKillList($owned, $protected) {
     $toKill = @(); $skipped = @()
     foreach ($pidk in @($owned.Keys)) {
         if ($protected -contains $pidk) { $skipped += [pscustomobject]@{ pid = $pidk; reason = 'protected' }; continue }
-        $cur = $snap | Where-Object { $_.pid -eq $pidk } | Select-Object -First 1
-        if (-not $cur) { $skipped += [pscustomobject]@{ pid = $pidk; reason = 'exited' }; continue }
-        if ($cur.created -ne $owned[$pidk]) { $skipped += [pscustomobject]@{ pid = $pidk; reason = 'identity-mismatch' }; continue }
-        $toKill += $cur
+        try {
+            $p = [System.Diagnostics.Process]::GetProcessById($pidk)
+            $recordedDt = Convert-ToDotNetDateTime $owned[$pidk]
+            if ($p.StartTime -ne $recordedDt) {
+                $skipped += [pscustomobject]@{ pid = $pidk; reason = 'identity-mismatch' }
+                $p.Dispose(); continue
+            }
+            $toKill += [pscustomobject]@{ pid = $pidk; name = $p.ProcessName; handle = $p }
+        } catch {
+            $skipped += [pscustomobject]@{ pid = $pidk; reason = 'exited' }
+        }
     }
     return @{ to_kill = $toKill; skipped = $skipped }
 }
@@ -85,9 +100,9 @@ function Invoke-Run([string]$name, [string]$kind) {
              $hasBrowser = @($tree | Where-Object { $_.name -eq 'msedgewebview2.exe' }).Count -gt 0
         } while (-not $hasBrowser -and (Get-Date) -lt $deadline -and -not $proc.HasExited)
         Start-Sleep -Seconds 3; $snap = Snapshot; $tree = @(Get-Tree $snap $ownerPid)
-        foreach ($t in $tree) { $owned[$t.pid] = $t.created }
+        foreach ($t in $tree) { $owned[$t.pid] = Convert-ToDotNetDateTime $t.created }
         # also processes started after launch whose command line carries OUR unique profile dir
-        foreach ($s in $snap) { if ($s.command_line -and $s.command_line.Contains($profile) -and $s.created -ge $t0.AddSeconds(-2)) { $owned[$s.pid] = $s.created } }
+        foreach ($s in $snap) { if ($s.command_line -and $s.command_line.Contains($profile) -and $s.created -ge $t0.AddSeconds(-2)) { $owned[$s.pid] = Convert-ToDotNetDateTime $s.created } }
         $res.owner_exited_early = $proc.HasExited
         if ($proc.HasExited) { $res.owner_exit_code = $proc.ExitCode }
         J @($snap | Where-Object { $owned.ContainsKey($_.pid) } | Sort-Object pid) ($name + '-processes.json')
@@ -115,21 +130,29 @@ function Invoke-Run([string]$name, [string]$kind) {
         $res.alive_at_end = -not $proc.HasExited
     } catch { $res.harness_error = $_.Exception.Message; Log ("ERROR " + $_.Exception.Message) }
     finally {
-        # 5. cleanup: preserve original owner identity, verify before traverse/terminate, never overwrite.
-        $killed = @(); $snap2 = Snapshot
-        $filtered = Filter-OwnedPids $owned $snap2 $PROTECTED
-        foreach ($s in $filtered.skipped) { if ($s.reason -eq 'identity-mismatch') { Log "SKIP pid=$($s.pid) creation-time mismatch (PID reuse)" } }
-        foreach ($proc in $filtered.to_kill) {
-            try { Stop-Process -Id $proc.pid -Force -ErrorAction Stop; $killed += [pscustomobject]@{ pid = $proc.pid; name = $proc.name } }
-            catch { Log "kill $($proc.pid) failed: $($_.Exception.Message)" }
+        # 5. cleanup: TOCTOU-safe termination via process handles.
+        #    GetProcessById opens a handle bound to the specific process instance.
+        #    StartTime is verified through the handle; .Kill() acts on the handle,
+        #    not the PID number, so a PID-reused successor cannot be killed.
+        $killed = @(); $handles = @()
+        $resolved = Resolve-SafeKillList $owned $PROTECTED
+        foreach ($s in $resolved.skipped) { if ($s.reason -eq 'identity-mismatch') { Log "SKIP pid=$($s.pid) StartTime mismatch (PID reuse)" } }
+        foreach ($proc in $resolved.to_kill) {
+            try { $proc.handle.Kill(); $killed += [pscustomobject]@{ pid = $proc.pid; name = $proc.name }; $handles += $proc.handle }
+            catch { Log "kill $($proc.pid) failed: $($_.Exception.Message)"; $proc.handle.Dispose() }
         }
         Start-Sleep -Seconds 4
-        $snap3 = Snapshot
-        $byPid = @{}; foreach ($s in $snap3) { $byPid[$s.pid] = $s }
-        $remaining = @(); foreach ($pidk in @($owned.Keys)) { if ($byPid.ContainsKey($pidk) -and $byPid[$pidk].created -eq $owned[$pidk]) { $remaining += $pidk } }
-        if ($remaining.Count) { foreach ($rp in $remaining) { if ($PROTECTED -notcontains $rp) { Stop-Process -Id $rp -Force -ErrorAction SilentlyContinue } }; Start-Sleep -Seconds 3
-            $snap3 = Snapshot; $byPid = @{}; foreach ($s in $snap3) { $byPid[$s.pid] = $s }
-            $remaining = @(); foreach ($pidk in @($owned.Keys)) { if ($byPid.ContainsKey($pidk) -and $byPid[$pidk].created -eq $owned[$pidk]) { $remaining += $pidk } } }
+        $retryResolved = Resolve-SafeKillList $owned $PROTECTED
+        $remaining = @($retryResolved.to_kill | ForEach-Object { $_.pid })
+        if ($remaining.Count) {
+            foreach ($proc in $retryResolved.to_kill) {
+                try { $proc.handle.Kill(); $handles += $proc.handle } catch { $proc.handle.Dispose() }
+            }
+            Start-Sleep -Seconds 3
+            $retryResolved2 = Resolve-SafeKillList $owned $PROTECTED
+            $remaining = @($retryResolved2.to_kill | ForEach-Object { $_.pid })
+        }
+        foreach ($h in $handles) { $h.Dispose() }
         Set-Content -LiteralPath (Join-Path $OutDir ($name + '-app-stdout.log')) -Value $cap.OutText() -Encoding UTF8
         Set-Content -LiteralPath (Join-Path $OutDir ($name + '-app-stderr.log')) -Value $cap.ErrText() -Encoding UTF8
         $removed = $false; try { Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction Stop; $removed = $true } catch { Log "profile removal: $($_.Exception.Message)" }
