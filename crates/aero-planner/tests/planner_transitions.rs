@@ -69,19 +69,23 @@ fn cinematic_style_sets_24_frame_transitions() {
         sequence_rate: RATE,
         first_clip_id: ClipId(1),
     };
-    
+
     let media = vec![descriptor()];
     let (media_id, report) = report();
     let reports = vec![(media_id, report)];
-    
+
     let plan = plan(&request, &media, &reports).unwrap();
-    
+
     // Should have multiple clips
-    assert!(plan.clips.len() >= 2, "Expected at least 2 clips, got {}", plan.clips.len());
-    
+    assert!(
+        plan.clips.len() >= 2,
+        "Expected at least 2 clips, got {}",
+        plan.clips.len()
+    );
+
     // First clip should have no transition
     assert_eq!(plan.clips[0].transition_in_frames, 0);
-    
+
     // Subsequent clips should have 24-frame transitions
     for clip in plan.clips.iter().skip(1) {
         assert_eq!(clip.transition_in_frames, 24);
@@ -96,13 +100,13 @@ fn highlight_style_uses_hard_cuts() {
         sequence_rate: RATE,
         first_clip_id: ClipId(1),
     };
-    
+
     let media = vec![descriptor()];
     let (media_id, report) = report();
     let reports = vec![(media_id, report)];
-    
+
     let plan = plan(&request, &media, &reports).unwrap();
-    
+
     // All clips should have 0 transition (hard cuts)
     for clip in &plan.clips {
         assert_eq!(clip.transition_in_frames, 0);
@@ -117,20 +121,20 @@ fn plan_requests_include_set_transition_commands() {
         sequence_rate: RATE,
         first_clip_id: ClipId(1),
     };
-    
+
     let media = vec![descriptor()];
     let (media_id, report) = report();
     let reports = vec![(media_id, report)];
-    
+
     let plan = plan(&request, &media, &reports).unwrap();
     let requests = plan.requests().unwrap();
-    
+
     // Count SetTransition commands
     let transition_count = requests
         .iter()
         .filter(|r| matches!(r, aero_api::EditRequest::SetTransition { .. }))
         .count();
-    
+
     // Should have one SetTransition per clip except the first
     assert_eq!(transition_count, plan.clips.len() - 1);
 }

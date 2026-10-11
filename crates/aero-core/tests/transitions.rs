@@ -37,7 +37,7 @@ fn media_content() -> ClipContent {
 fn transition_field_defaults_to_zero() {
     let project = new_project();
     let reg = media_registry();
-    
+
     // Add a clip without transition
     let cmd = Command::AddClip {
         track: V1,
@@ -47,11 +47,11 @@ fn transition_field_defaults_to_zero() {
         duration: SeqTime(10 * F),
         protected: true,
     };
-    
+
     let ops = compile(&cmd, &project, &reg).unwrap();
     let mut project_after = project.clone();
     ops.apply(&mut project_after).unwrap();
-    
+
     let clip = project_after.find_clip(ClipId(1)).unwrap().1;
     assert_eq!(clip.transition_in_frames, 0);
 }
@@ -60,7 +60,7 @@ fn transition_field_defaults_to_zero() {
 fn set_transition_command_updates_clip() {
     let mut project = new_project();
     let reg = media_registry();
-    
+
     // Add a clip
     let cmd = Command::AddClip {
         track: V1,
@@ -72,7 +72,7 @@ fn set_transition_command_updates_clip() {
     };
     let ops = compile(&cmd, &project, &reg).unwrap();
     ops.apply(&mut project).unwrap();
-    
+
     // Set transition
     let cmd = Command::SetTransition {
         clip: ClipId(1),
@@ -80,7 +80,7 @@ fn set_transition_command_updates_clip() {
     };
     let ops = compile(&cmd, &project, &reg).unwrap();
     ops.apply(&mut project).unwrap();
-    
+
     let clip = project.find_clip(ClipId(1)).unwrap().1;
     assert_eq!(clip.transition_in_frames, 24);
 }
@@ -89,7 +89,7 @@ fn set_transition_command_updates_clip() {
 fn set_transition_undo_restores_zero() {
     let mut project = new_project();
     let reg = media_registry();
-    
+
     // Add a clip
     let cmd = Command::AddClip {
         track: V1,
@@ -101,7 +101,7 @@ fn set_transition_undo_restores_zero() {
     };
     let ops = compile(&cmd, &project, &reg).unwrap();
     ops.apply(&mut project).unwrap();
-    
+
     // Set transition
     let cmd = Command::SetTransition {
         clip: ClipId(1),
@@ -110,10 +110,10 @@ fn set_transition_undo_restores_zero() {
     let ops = compile(&cmd, &project, &reg).unwrap();
     let inverse = ops.inverse();
     ops.apply(&mut project).unwrap();
-    
+
     // Undo
     inverse.apply(&mut project).unwrap();
-    
+
     let clip = project.find_clip(ClipId(1)).unwrap().1;
     assert_eq!(clip.transition_in_frames, 0);
 }
@@ -130,7 +130,7 @@ fn backward_compatible_serialization_omits_zero_transition() {
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
     };
-    
+
     let json = serde_json::to_string(&clip).unwrap();
     assert!(!json.contains("transition_in_frames"));
 }
@@ -149,13 +149,13 @@ fn backward_compatible_deserialization_defaults_to_zero() {
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
     };
-    
+
     let mut json_value = serde_json::to_value(&clip).unwrap();
     // Remove the transition_in_frames field to simulate old JSON
     if let Some(obj) = json_value.as_object_mut() {
         obj.remove("transition_in_frames");
     }
-    
+
     let deserialized: aero_core::model::Clip = serde_json::from_value(json_value).unwrap();
     assert_eq!(deserialized.transition_in_frames, 0);
 }
@@ -172,7 +172,7 @@ fn serialization_includes_nonzero_transition() {
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 24,
     };
-    
+
     let json = serde_json::to_string(&clip).unwrap();
     assert!(json.contains("transition_in_frames"));
     assert!(json.contains("24"));
