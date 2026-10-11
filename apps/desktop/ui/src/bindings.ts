@@ -150,6 +150,17 @@ async regenerateTail(expectedRevision: string, style: OneTapStyle, targetSeconds
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Regenerate all unprotected interior parts between anchors, plus the tail.
+ */
+async regenerateUnprotected(expectedRevision: string, style: OneTapStyle, targetSeconds: number) : Promise<Result<number, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("regenerate_unprotected", { expectedRevision, style, targetSeconds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async cancelJob(id: number) : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("cancel_job", { id }) };
@@ -189,27 +200,27 @@ one_tap?: OneTapSummary | null;
  */
 regeneration?: RegenSummary | null }
 export type Edge = "in" | "out"
-export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange } |
+export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange } | 
 /**
  * Human-only: protect or unprotect one clip.
  */
-{ type: "set_protected"; clip_id: string; protected: boolean } |
+{ type: "set_protected"; clip_id: string; protected: boolean } | 
 /**
  * Human-only: pin (or unpin) an exact sequence range on a track.
  */
-{ type: "set_pinned_range"; track_id: string; range: SeqRange; pinned: boolean } |
+{ type: "set_pinned_range"; track_id: string; range: SeqRange; pinned: boolean } | 
 /**
  * Human-only: add or remove a never-use/prefer exact source interval.
  */
-{ type: "set_source_rule"; kind: SourceRuleKind; media_id: string; source_in: ExactTime; source_out: ExactTime; enabled: boolean } |
+{ type: "set_source_rule"; kind: SourceRuleKind; media_id: string; source_in: ExactTime; source_out: ExactTime; enabled: boolean } | 
 /**
  * Set per-clip audio gain in dB (-60.0 to +12.0). Only applies when media has audio.
  */
-{ type: "set_audio_gain"; clip_id: string; gain_db: number } |
+{ type: "set_audio_gain"; clip_id: string; gain_db: number } | 
 /**
  * Set per-clip audio fade-in duration (sequence time, grid-aligned to 48kHz).
  */
-{ type: "set_audio_fade_in"; clip_id: string; duration: number } |
+{ type: "set_audio_fade_in"; clip_id: string; duration: number } | 
 /**
  * Set per-clip audio fade-out duration (sequence time, grid-aligned to 48kHz).
  */
@@ -263,18 +274,18 @@ export type ProjectState = { revision: RevisionState; timeline: TimelineView; me
  * A positive rational number `num / den`, used for stream time bases.
  */
 export type Rational32 = { num: number; den: number }
+export type RegenScope = "EndOfTimeline" | "AllUnprotectedParts"
 export type RegenShortfallReason = "InsufficientCandidates" | "BatchLimit" | "PinnedTail"
 /**
- * Authoritative result of a tail regeneration. Only the unprotected tail after
- * the frozen prefix (through the last protected or pinned clip) is replaced;
- * the plan, rules and batch never reach the UI. Durations are exact rational
+ * Authoritative result of a regeneration (tail or interior gaps).
+ * The plan, rules and batch never reach the UI. Durations are exact rational
  * seconds, so the UI never recomputes time.
  */
-export type RegenSummary = { style: OneTapStyle; requested_seconds: number; sequence_rate: FrameRate; 
+export type RegenSummary = { style: OneTapStyle; scope: RegenScope; requested_seconds: number; sequence_rate: FrameRate; 
 /**
- * False when the tail already matched the plan: no revision was created.
+ * False when the timeline already matched the plan: no revision was created.
  */
-changed: boolean; anchor_frames: number; target_frames: number; achieved_frames: number; shortfall_frames: number; anchor: ExactTime; target: ExactTime; achieved: ExactTime; shortfall: ExactTime; shortfall_reason: RegenShortfallReason | null; deleted_clips: number; added_clips: number; analyzed_media: string[]; skipped_media: string[] }
+changed: boolean; anchor_frames: number; target_frames: number; achieved_frames: number; shortfall_frames: number; anchor: ExactTime; target: ExactTime; achieved: ExactTime; shortfall: ExactTime; shortfall_reason: RegenShortfallReason | null; deleted_clips: number; added_clips: number; gaps_filled: number; analyzed_media: string[]; skipped_media: string[] }
 export type Resolution = { width: number; height: number }
 export type RevisionState = { revision: string; can_undo: boolean; can_redo: boolean }
 /**

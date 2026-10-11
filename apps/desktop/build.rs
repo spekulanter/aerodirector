@@ -19,6 +19,7 @@ const APP_COMMANDS: &[&str] = &[
     "export_preset",
     "one_tap",
     "regenerate_tail",
+    "regenerate_unprotected",
     "cancel_job",
     "job_status",
 ];

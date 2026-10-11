@@ -435,10 +435,28 @@ fn mixed_ntsc_rates_exact_flick_grid() {
 
     protect(&mut s, &[100, 102]);
 
+    let reports_regen = vec![
+        (MediaId(1), report((30_000, 1001), 3000, &[(0, 2000, 900)])),
+        (MediaId(2), report((60_000, 1001), 6000, &[(0, 2000, 800)])),
+        (
+            MediaId(3),
+            report(
+                (30, 1),
+                15_000,
+                &[
+                    (1000, 1150, 950),
+                    (450, 600, 897),
+                    (600, 750, 896),
+                    (750, 900, 895),
+                ],
+            ),
+        ),
+    ];
+
     let out = gap_regen(
         &mut s,
         &request(Style::Cinematic, 30, FrameRate::Fps30, 200),
-        &reports_init,
+        &reports_regen,
     )
     .unwrap();
 
@@ -583,8 +601,22 @@ fn no_interior_gaps_pure_tail_regen() {
 // ---------------------------------------------------------------------------
 #[test]
 fn gap_solver_finds_valid_solution() {
-    let (mut s, _, reports) = fixture_30s();
+    let (mut s, _, _) = fixture_30s();
     protect(&mut s, &[100, 102]);
+
+    let reports = vec![(
+        MediaId(1),
+        report(
+            (30, 1),
+            15_000,
+            &[
+                (1000, 1150, 950),
+                (450, 600, 897),
+                (600, 750, 896),
+                (750, 900, 895),
+            ],
+        ),
+    )];
 
     let out = gap_regen(
         &mut s,
@@ -746,6 +778,115 @@ fn duplicate_candidate_windows_outcome_clip_ids_correct() {
                 "duplicate clip id {:?} in gap plans",
                 clip.clip_id
             );
+        }
+    }
+}
+
+#[test]
+fn no_source_reuse_across_two_gaps_plus_tail() {
+    let m = vec![media(1, (30, 1), 10_000)];
+    let mut s = session(FrameRate::Fps30, &m);
+
+    // Initial timeline: 5 clips of 5 seconds (150 frames) each, total 25s (750 frames).
+    // Clips:
+    // 100: [0, 5s) - anchor 1
+    // 101: [5, 10s) - gap 1
+    // 102: [10, 15s) - anchor 2
+    // 103: [15, 20s) - gap 2
+    // 104: [20, 25s) - anchor 3
+    let p = plan(
+        &request(Style::Cinematic, 25, FrameRate::Fps30, 100),
+        &m,
+        &[(
+            MediaId(1),
+            report(
+                (30, 1),
+                10_000,
+                &[
+                    (0, 150, 990),
+                    (150, 300, 980),
+                    (300, 450, 970),
+                    (450, 600, 960),
+                    (600, 750, 950),
+                ],
+            ),
+        )],
+    )
+    .unwrap();
+    apply_initial_plan(&mut s, Rev(0), &p).unwrap();
+
+    // Protect clips 100, 102, 104.
+    // Gaps to replan:
+    // - Gap 1: between clip 100 and 102 (5s = 150 frames)
+    // - Gap 2: between clip 102 and 104 (5s = 150 frames)
+    // - Tail: after clip 104 (target 35s => 10s tail = 300 frames)
+    protect(&mut s, &[100, 102, 104]);
+
+    // Provide candidates for regeneration:
+    // Window 1: [1000, 1150) (150 frames) score 900 - best candidate for a 150-frame gap!
+    // Window 2: [2000, 2150) (150 frames) score 800 - second best
+    // Window 3: [3000, 3240) (240 frames) score 700 - 240 frames (8s cinematic cap) for tail
+    let gap_reports = vec![(
+        MediaId(1),
+        report(
+            (30, 1),
+            10_000,
+            &[(1000, 1150, 900), (2000, 2150, 800), (3000, 3240, 700)],
+        ),
+    )];
+
+    let view = s.timeline_view().unwrap();
+    let plan = plan_gap_regeneration(
+        &request(Style::Cinematic, 33, FrameRate::Fps30, 200),
+        &m,
+        &gap_reports,
+        &view,
+    )
+    .unwrap();
+
+    assert_eq!(plan.gap_plans.len(), 2, "must have two interior gaps");
+    assert_eq!(plan.gap_plans[0].clips.len(), 1, "gap 1 has 1 clip");
+    assert_eq!(plan.gap_plans[1].clips.len(), 1, "gap 2 has 1 clip");
+    assert_eq!(plan.clips.len(), 1, "tail has 1 clip");
+
+    let gap1_clip = &plan.gap_plans[0].clips[0];
+    let gap2_clip = &plan.gap_plans[1].clips[0];
+    let tail_clip = &plan.clips[0];
+
+    // Gap 1 chose Window 1 [1000, 1150)
+    assert_eq!(
+        (gap1_clip.source_in_frame, gap1_clip.source_out_frame),
+        (1000, 1150)
+    );
+    // Gap 2 was prevented from reusing Window 1, and chose Window 2 [2000, 2150)
+    assert_eq!(
+        (gap2_clip.source_in_frame, gap2_clip.source_out_frame),
+        (2000, 2150)
+    );
+    // Tail was prevented from reusing Windows 1 and 2, and chose Window 3 [3000, 3240)
+    assert_eq!(
+        (tail_clip.source_in_frame, tail_clip.source_out_frame),
+        (3000, 3240)
+    );
+
+    // Verify all planned clips have disjoint source frame intervals on Media 1:
+    let all_clips = [gap1_clip, gap2_clip, tail_clip];
+    for (i, c1) in all_clips.iter().enumerate() {
+        for (j, c2) in all_clips.iter().enumerate() {
+            if i != j && c1.media_id == c2.media_id {
+                let disjoint = c1.source_out_frame <= c2.source_in_frame
+                    || c2.source_out_frame <= c1.source_in_frame;
+                assert!(
+                    disjoint,
+                    "clips {:?} and {:?} overlap in source frames: [{}, {}) vs [{}, {})",
+                    c1.clip_id,
+                    c2.clip_id,
+                    c1.source_in_frame,
+                    c1.source_out_frame,
+                    c2.source_in_frame,
+                    c2.source_out_frame
+                );
+            }
         }
     }
 }

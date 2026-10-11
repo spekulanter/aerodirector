@@ -1,8 +1,10 @@
+import type { RegenScope } from '../bindings.ts';
+
 // Pure Quick Adjust UI decisions, kept framework-free so they can be unit tested
 // with `node --test`. Quick Adjust always submits 'Regenerate' and blocks on
 // an empty timeline (unlike OneTap, which uses 'OneTap' for 0 clips).
 
-// Quick Adjust is a tail regeneration: the timeline must have at least one clip.
+// Quick Adjust is a regeneration: the timeline must have at least one clip.
 // An empty timeline should use One Tap for the initial plan instead.
 export function quickAdjustEligibilityMessage({
   mode,
@@ -17,10 +19,38 @@ export function quickAdjustEligibilityMessage({
   return null;
 }
 
+export const DEFAULT_QUICK_ADJUST_SCOPE: RegenScope = 'EndOfTimeline';
+
+export interface QuickAdjustScopeOption {
+  scope: RegenScope;
+  label: string;
+  explainer: string;
+}
+
+export const QUICK_ADJUST_SCOPE_OPTIONS: QuickAdjustScopeOption[] = [
+  {
+    scope: 'EndOfTimeline',
+    label: 'End of timeline',
+    explainer:
+      'Regenerate replans only the end of the timeline. Protected clips, clips touched by a pinned range, and everything before them stay exactly as they are.',
+  },
+  {
+    scope: 'AllUnprotectedParts',
+    label: 'All unprotected parts',
+    explainer:
+      'Regenerate replans all unprotected sections between protected clips and pins, plus the tail. Protected and pinned clips stay exactly as they are.',
+  },
+];
+
 // The explainer text for Quick Adjust - reused from oneTapModel but with
 // Quick Adjust-specific framing.
 export const QUICK_ADJUST_EXPLAINER =
   'Regenerate replans only the end of the timeline. Protected clips, clips touched by a pinned range, and everything before them stay exactly as they are.';
+
+export function quickAdjustExplainer(scope: RegenScope = DEFAULT_QUICK_ADJUST_SCOPE): string {
+  const opt = QUICK_ADJUST_SCOPE_OPTIONS.find((o) => o.scope === scope);
+  return opt ? opt.explainer : QUICK_ADJUST_EXPLAINER;
+}
 
 // Quick Adjust always submits 'Regenerate' kind, never 'OneTap'.
 // This is the key difference from OneTap's generationKind(clipCount) logic.

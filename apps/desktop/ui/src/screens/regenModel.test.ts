@@ -9,6 +9,7 @@ function assert(cond: boolean, what: string) {
 }
 
 const base: RegenSummary = {
+  scope: 'EndOfTimeline', gaps_filled: 0,
   style: 'Cinematic', requested_seconds: 30, sequence_rate: '30000/1001', changed: true,
   anchor_frames: 300, target_frames: 900, achieved_frames: 900, shortfall_frames: 0,
   anchor: { num: '3003', den: '300' }, target: { num: '9009', den: '300' }, achieved: { num: '9009', den: '300' },
@@ -24,6 +25,7 @@ const text = (s: RegenSummary) => {
   const v = describeRegeneration(base);
   assert(v.tone === 'reached' && reachedTarget(base), 'full plan reaches the target');
   assert(text(base).includes('300 frames') && text(base).includes('3 tail clips removed, 4 clips added'), 'kept and changed reported');
+  assert(text(base).includes('and everything before them'), 'tail mode includes prefix wording');
   assert(!text(base).includes('short'), 'no shortage wording when reached');
 }
 
@@ -59,6 +61,72 @@ const text = (s: RegenSummary) => {
   const v = describeRegeneration({ ...base, changed: false, deleted_clips: 0, added_clips: 0 });
   assert(v.tone === 'noop' && v.headline.includes('Nothing was changed'), 'no-op says nothing changed');
   assert(!text({ ...base, changed: false }).includes('removed'), 'no-op does not report edits');
+}
+
+// AllUnprotectedParts mode checks: wording, interior gap count, never tail prefix wording.
+{
+  const unprotBase: RegenSummary = {
+    ...base,
+    scope: 'AllUnprotectedParts',
+    gaps_filled: 2,
+    deleted_clips: 3,
+    added_clips: 4,
+  };
+
+  // Reached
+  const vReached = describeRegeneration(unprotBase);
+  assert(vReached.tone === 'reached', 'reached tone');
+  assert(vReached.headline === 'All unprotected parts were regenerated.', 'exact reached headline');
+  assert(
+    vReached.lines[0] === 'Kept unchanged: 300 frames (00:00:10:00) (protected and pin-touched clips).',
+    'kept unchanged does not mention everything before them'
+  );
+  assert(!text(unprotBase).includes('and everything before them'), 'never mention and everything before them');
+  assert(
+    vReached.lines[1] === 'Changed: 2 gaps between protected or pinned clips refreshed, 3 clips removed, 4 clips added.',
+    'plural gap count reported'
+  );
+
+  // Singular gap refreshed
+  const vSingular = describeRegeneration({ ...unprotBase, gaps_filled: 1, deleted_clips: 1, added_clips: 1 });
+  assert(
+    vSingular.lines[1] === 'Changed: 1 gap between protected or pinned clips refreshed, 1 clip removed, 1 clip added.',
+    'singular gap and clip count'
+  );
+
+  // Tail-only change: no interior gaps, the count names what it measures.
+  assert(
+    describeRegeneration({ ...unprotBase, gaps_filled: 0 }).lines[1] ===
+      'Changed: 0 gaps between protected or pinned clips refreshed, 3 clips removed, 4 clips added.',
+    'zero interior gaps reported exactly'
+  );
+
+  // No-op
+  const vNoop = describeRegeneration({ ...unprotBase, changed: false, deleted_clips: 0, added_clips: 0 });
+  assert(vNoop.tone === 'noop', 'noop tone');
+  assert(
+    vNoop.headline === 'All unprotected parts already match the plan. Nothing was changed.',
+    'exact noop headline'
+  );
+  assert(vNoop.lines.length === 1 && vNoop.lines[0].includes('(protected and pin-touched clips).'), 'noop kept line');
+  assert(!text({ ...unprotBase, changed: false }).includes('and everything before them'), 'noop no tail wording');
+
+  // Short
+  const unprotShort: RegenSummary = {
+    ...unprotBase,
+    achieved_frames: 800,
+    shortfall_frames: 100,
+    achieved: { num: '8008', den: '300' },
+    shortfall: { num: '1001', den: '300' },
+    shortfall_reason: 'InsufficientCandidates',
+  };
+  const vShort = describeRegeneration(unprotShort);
+  assert(vShort.tone === 'short', 'short tone');
+  assert(
+    vShort.headline ===
+      'All unprotected parts were regenerated but are shorter than requested: 100 frames (00:00:03:10) short because there was not enough usable footage.',
+    'exact short headline'
+  );
 }
 
 // Frame spans stay exact integers; unknown or unparsable rates fall back to exact seconds.

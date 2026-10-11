@@ -48,25 +48,46 @@ export interface RegenResultView {
 
 export function describeRegeneration(s: RegenSummary): RegenResultView {
   const span = (frames: number, exact: ExactTime) => formatFrameSpan(frames, s.sequence_rate, exact);
-  const kept = `Kept unchanged: ${span(s.anchor_frames, s.anchor)} (protected and pin-touched clips and everything before them).`;
+  const isUnprotected = s.scope === 'AllUnprotectedParts';
+
+  const kept = isUnprotected
+    ? `Kept unchanged: ${span(s.anchor_frames, s.anchor)} (protected and pin-touched clips).`
+    : `Kept unchanged: ${span(s.anchor_frames, s.anchor)} (protected and pin-touched clips and everything before them).`;
+
   if (!s.changed) {
     return {
       tone: 'noop',
-      headline: 'The tail already matches the plan. Nothing was changed.',
+      headline: isUnprotected
+        ? 'All unprotected parts already match the plan. Nothing was changed.'
+        : 'The tail already matches the plan. Nothing was changed.',
       lines: [kept],
     };
   }
-  const changed = `Changed: ${s.deleted_clips} tail ${s.deleted_clips === 1 ? 'clip' : 'clips'} removed, ${s.added_clips} ${s.added_clips === 1 ? 'clip' : 'clips'} added.`;
+
+  const changed = isUnprotected
+    ? `Changed: ${s.gaps_filled} ${s.gaps_filled === 1 ? 'gap' : 'gaps'} between protected or pinned clips refreshed, ${s.deleted_clips} ${s.deleted_clips === 1 ? 'clip' : 'clips'} removed, ${s.added_clips} ${s.added_clips === 1 ? 'clip' : 'clips'} added.`
+    : `Changed: ${s.deleted_clips} tail ${s.deleted_clips === 1 ? 'clip' : 'clips'} removed, ${s.added_clips} ${s.added_clips === 1 ? 'clip' : 'clips'} added.`;
+
   const lines = [
     kept,
     changed,
     `Timeline length: ${span(s.achieved_frames, s.achieved)} of the ${span(s.target_frames, s.target)} requested.`,
   ];
-  if (reachedTarget(s)) return { tone: 'reached', headline: 'The tail was regenerated.', lines };
+
+  if (reachedTarget(s)) {
+    return {
+      tone: 'reached',
+      headline: isUnprotected ? 'All unprotected parts were regenerated.' : 'The tail was regenerated.',
+      lines,
+    };
+  }
+
   const reason = s.shortfall_reason === null ? 'the plan fell short' : SHORTFALL_REASON[s.shortfall_reason];
   return {
     tone: 'short',
-    headline: `The tail was regenerated but is shorter than requested: ${span(s.shortfall_frames, s.shortfall)} short because ${reason}.`,
+    headline: isUnprotected
+      ? `All unprotected parts were regenerated but are shorter than requested: ${span(s.shortfall_frames, s.shortfall)} short because ${reason}.`
+      : `The tail was regenerated but is shorter than requested: ${span(s.shortfall_frames, s.shortfall)} short because ${reason}.`,
     lines,
   };
 }
