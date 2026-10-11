@@ -826,7 +826,7 @@ fn audio_trim_matches_video_trim() {
     let _ = fs::remove_dir_all(&dir);
 }
 /// Verify audio trim with start offset > 1 second uses correct time format.
-/// This tests the atrim time format bug: "0.{:03}" produces wrong values for ms >= 1000.
+/// This tests the atrim time format bug: "0.{:04}" produces wrong values for us >= 1_000_000.
 #[test]
 fn audio_trim_with_offset_over_one_second() {
     let ff = require_ffmpeg();
@@ -840,8 +840,8 @@ fn audio_trim_with_offset_over_one_second() {
     create_video_with_audio(&ff, &source, 150, true);
 
     // Trim to frames 60-90 (2-3 seconds = start offset of 2 seconds)
-    // This should produce atrim=start=2.002:end=3.003
-    // But the buggy format produces atrim=start=0.2002:end=0.3003
+    // This should produce atrim=start=2.0020:end=3.0030
+    // But the buggy format produces atrim=start=0.20020:end=0.30030
     let segment = RenderSegment {
         media_id: MediaId(1),
         source_in: ExactTime::new(60 * 1001, 30_000).unwrap(), // ~2 seconds
