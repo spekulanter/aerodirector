@@ -45,11 +45,38 @@ fn ffprobe() -> Option<PathBuf> {
 
 fn tmp() -> PathBuf {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    std::env::temp_dir().join(format!(
+    let dir_name = format!(
         "aero-audio-test-{}-{}",
         std::process::id(),
         COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ))
+    );
+
+    // When using a Windows ffmpeg binary under WSL, place temp files on the
+    // same Windows drive so the binary can resolve the paths. Use forward
+    // slashes so Rust's Linux path ops (create_dir_all, join, parent) parse
+    // the drive root correctly — Windows accepts both separators.
+    if let Some(ff) = ffmpeg() {
+        let ff_str = ff.to_string_lossy();
+        if ff_str.ends_with(".exe") {
+            if let Some(drive_root) = windows_drive_root(&ff_str) {
+                return PathBuf::from(format!("{}/{}", drive_root, dir_name));
+            }
+        }
+    }
+
+    std::env::temp_dir().join(dir_name)
+}
+
+/// Extract the Windows drive root from a WSL `/mnt/X/...` path.
+/// Returns forward-slash form (`C:/`) so Rust's Linux path ops parse it
+/// correctly; Windows ffmpeg/ffprobe accept both separators.
+fn windows_drive_root(wsl_path: &str) -> Option<String> {
+    let trimmed = wsl_path.strip_prefix("/mnt/")?;
+    let drive_letter = trimmed.chars().next()?;
+    if !drive_letter.is_ascii_alphabetic() {
+        return None;
+    }
+    Some(format!("{}/", drive_letter.to_ascii_uppercase()))
 }
 
 /// Create a synthetic video file with a known audio tone.
