@@ -21,7 +21,7 @@ $A = [System.Windows.Automation.AutomationElement]
 $TS = [System.Windows.Automation.TreeScope]
 
 $log = "$Root\events.log"
-function Say($m){ $l=('{0} {1}' -f (Get-Date -Format 'HH:mm:ss.fff'),$m); Write-Host $l; Add-Content -LiteralPath $log -Value $l }
+function Say($m){ $l=('{0} {1}' -f (Get-Date -Format 'HH:mm:ss.fff'),$m); Add-Content -LiteralPath $log -Value $l; Write-Host $l }
 
 # ============================================================
 # BLOCKER 4: Isolate project root — clean stale files
