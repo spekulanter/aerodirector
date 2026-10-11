@@ -20,6 +20,9 @@ Add-Type -Namespace Ad -Name W -MemberDefinition @'
 $A = [System.Windows.Automation.AutomationElement]
 $TS = [System.Windows.Automation.TreeScope]
 
+$log = "$Root\events.log"
+function Say($m){ $l=('{0} {1}' -f (Get-Date -Format 'HH:mm:ss.fff'),$m); Write-Host $l; Add-Content -LiteralPath $log -Value $l }
+
 # ============================================================
 # BLOCKER 4: Isolate project root — clean stale files
 # ============================================================
@@ -29,8 +32,8 @@ $staleExport = "$Root\export\output.mp4"
 if(Test-Path $staleExport){ Remove-Item $staleExport -Force; Say "removed stale export" }
 
 New-Item -ItemType Directory -Force -Path $Root,"$Root\shots","$Root\media","$Root\project","$Root\profile","$Root\export" | Out-Null
-$log = "$Root\events.log"; $stages = [ordered]@{}
-function Say($m){ $l=('{0} {1}' -f (Get-Date -Format 'HH:mm:ss.fff'),$m); Write-Host $l; Add-Content -LiteralPath $log -Value $l }
+$stages = [ordered]@{}
+$script:failed = $false
 function Stage($n,$r,$d=''){ $stages[$n]=$r; Say "STAGE $n = $r $d"; ($stages|ConvertTo-Json)|Out-File "$Root\stages.json" -Encoding utf8 }
 function Shot($n){ try{ $b=New-Object System.Drawing.Bitmap([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width,[System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height); $g=[System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$Root\shots\$n.png"); $g.Dispose(); $b.Dispose() }catch{ Say "shot fail $_" } }
 function Cond($p,$v){ New-Object System.Windows.Automation.PropertyCondition($p,$v) }
@@ -552,7 +555,7 @@ try {
   Say "=== FINAL SUMMARY ==="
   foreach($k in $stages.Keys){ Say "  $k = $($stages[$k])" }
 }
-catch { Say "STOP: $_" }
+catch { $script:failed = $true; Say "STOP: $_" }
 finally {
   Shot '99-final'
   $all=@(Get-CimInstance Win32_Process|?{ $_.Name -match '^(aerodirector|msedgewebview2)\.exe$' })
@@ -564,4 +567,7 @@ finally {
   Start-Sleep -Seconds 2
   $left=@($own|?{ Get-Process -Id $_ -ErrorAction SilentlyContinue }); Say "leftover owned: $($left -join ',')"
   $preAlive=@($pre|?{ Get-Process -Id $_ -ErrorAction SilentlyContinue }); Say "pre-existing alive: $($preAlive -join ',')"
+  # Check stages for any FAIL entries
+  foreach($k in $stages.Keys){ if($stages[$k] -eq 'FAIL'){ $script:failed = $true; break } }
+  if($script:failed){ Say "EXIT 1: one or more stages failed"; exit 1 }
 }
