@@ -4,11 +4,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import type { TimelineClip } from '../bindings';
 import { formatId, nextId, parseId, TRACK_V1 } from '../api/ids';
-import { deriveGridFlicks, formatSeqTime, snapToFlicks } from '../api/time';
+import { formatSeqTime, snapToFlicks } from '../api/time';
 import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { PinControls } from './PinControls';
 import { protectionToggle } from './protectionModel';
+import { resolveManualGrid } from './timelineGrid';
 
 interface Box {
   left: number;
@@ -65,7 +66,7 @@ function orderedBoxes(clips: TimelineClip[], refs: Map<string, HTMLDivElement>, 
 }
 
 export function Timeline() {
-  const { mode, state, busy: projectBusy, edit, undo, redo } = useProject();
+  const { mode, state, busy: projectBusy, edit, undo, redo, sequenceRate, sequenceRateStatus, sequenceRateError } = useProject();
   // Manual edits wait for an in-flight One Tap / regeneration of this project.
   const { generationBusy } = useJobs();
   const busy = projectBusy || generationBusy;
@@ -79,8 +80,13 @@ export function Timeline() {
   const clipRefs = useRef(new Map<string, HTMLDivElement>());
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  const grid = deriveGridFlicks(clips) ?? 23543520n;
-  const gridNumber = Number(grid);
+  // One authoritative frame for stepping, trimming, mouse snapping and every
+  // readout: the project's sequence rate, never the clip-boundary gcd (the gcd is
+  // a whole multiple of the frame, so ±1f could move the playhead by a full clip).
+  // A null grid means the native rate is not known yet: frame edits are gated, not guessed.
+  const manual = resolveManualGrid({ mode, sequenceRate, sequenceRateStatus, sequenceRateError, clips });
+  const grid = manual.grid;
+  const timecode = (x: number): string => (grid === null ? '—' : formatSeqTime(x, 705600000, Number(grid)));
 
   useLayoutEffect(() => {
     const ordered = orderedBoxes(clips, clipRefs.current, containerRef.current);
@@ -119,6 +125,10 @@ export function Timeline() {
       const key = e.key;
       if (key === 's' || key === 'S') {
         e.preventDefault();
+        if (grid === null) {
+          setMessage(manual.notice);
+          return;
+        }
         if (!selectedClip) {
           setMessage('Select a clip, then press S to split at the playhead.');
           return;
@@ -150,18 +160,27 @@ export function Timeline() {
         }
       } else if (key === '[' || key === ']') {
         e.preventDefault();
+        if (grid === null) {
+          setMessage(manual.notice);
+          return;
+        }
         if (!selectedClip) {
           setMessage('Select a clip first.');
           return;
         }
         const edge = key === '[' ? 'in' : 'out';
         // Plain trims one frame away at that edge; Shift adds one frame back.
-        const shrink = edge === 'in' ? gridNumber : -gridNumber;
+        const step = Number(grid);
+        const shrink = edge === 'in' ? step : -step;
         const delta = e.shiftKey ? -shrink : shrink;
         setMessage(null);
         void edit({ type: 'trim', clip_id: selectedClip.clip_id, edge, delta });
       } else if (key === 'm' || key === 'M') {
         e.preventDefault();
+        if (grid === null) {
+          setMessage(manual.notice);
+          return;
+        }
         if (!selectedClip) {
           setMessage('Select a clip, then press M to move it to the playhead.');
           return;
@@ -178,17 +197,25 @@ export function Timeline() {
         void redo();
       } else if (key === ',' || key === '.') {
         e.preventDefault();
-        const delta = key === ',' ? -gridNumber : gridNumber;
-        setPlayhead((p) => Math.max(0, Number(snapToFlicks(BigInt(p) + BigInt(delta), grid))));
+        if (grid === null) {
+          setMessage(manual.notice);
+          return;
+        }
+        const delta = key === ',' ? -grid : grid;
+        setPlayhead((p) => Math.max(0, Number(snapToFlicks(BigInt(p) + delta, grid))));
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [busy, selectedClip, playhead, grid, gridNumber, edit, undo, redo]);
+  }, [busy, selectedClip, playhead, grid, manual.notice, edit, undo, redo]);
 
   const setPlayheadFromClientX = (clientX: number) => {
     const container = containerRef.current;
     if (!container || clips.length === 0) return;
+    if (grid === null) {
+      setMessage(manual.notice);
+      return;
+    }
     const rect = container.getBoundingClientRect();
     const x = clientX - rect.left + container.scrollLeft;
     const flicks = flicksAtX(orderedBoxes(clips, clipRefs.current, container), x);
@@ -207,8 +234,8 @@ export function Timeline() {
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
       <div style={{ marginBottom: 'var(--space-2)', display: 'flex', gap: 'var(--space-3)', alignItems: 'center' }}>
         <span>Timeline — click to set playhead, click clip to select</span>
-        <span className="StatusMono">playhead {formatSeqTime(playhead, 705600000, gridNumber)}</span>
-        <span className="StatusMono">end {formatSeqTime(end, 705600000, gridNumber)}</span>
+        <span className="StatusMono">playhead {timecode(playhead)}</span>
+        <span className="StatusMono">end {timecode(end)}</span>
         <button
           type="button"
           className="Button"
@@ -228,9 +255,15 @@ export function Timeline() {
       </div>
       <PinControls clips={clips} selectedId={selected} />
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
-        keys: , . playhead ±1f · S split · [ ] trim edge (Shift extends) · M move to playhead · Del delete ·
+        keys: , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
+        S split · [ ] trim edge (Shift extends) · M move to playhead · Del delete ·
         Shift+Del ripple · Ctrl+Z/Y undo/redo
       </div>
+      {grid === null && (
+        <div role="status" style={{ color: 'var(--color-text-muted)', fontSize: '11px', marginBottom: '4px' }}>
+          {manual.notice}
+        </div>
+      )}
       {message && <div style={{ color: 'var(--color-danger)', fontSize: '12px', marginBottom: '4px' }}>{message}</div>}
       <div className="Timeline" onClick={onTimelineClick}>
         {clips.map((c) => (
@@ -247,7 +280,7 @@ export function Timeline() {
               setSelected(c.clip_id);
               setPlayheadFromClientX(e.clientX);
             }}
-            title={`clip ${c.clip_id} · media ${c.media_id} · ${formatSeqTime(c.duration, 705600000, gridNumber)}${c.protected ? ' · protected' : ''}`}
+            title={`clip ${c.clip_id} · media ${c.media_id} · ${timecode(c.duration)}${c.protected ? ' · protected' : ''}`}
           >
             {c.protected && (
               <span className="TimelineClip-lock" role="img" aria-label="Protected clip">
