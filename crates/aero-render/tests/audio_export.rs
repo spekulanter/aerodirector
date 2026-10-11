@@ -127,20 +127,6 @@ fn tmp() -> PathBuf {
     }
 }
 
-/// Get Windows path for use with Windows FFmpeg (converts /mnt/c/ to C:\)
-fn win_path(p: &Path) -> String {
-    let s = p.to_string_lossy();
-    if s.starts_with("/mnt/") {
-        let chars: Vec<char> = s.chars().collect();
-        if chars.len() >= 6 {
-            let drive = chars[5].to_ascii_uppercase();
-            let rest: String = chars[6..].iter().collect();
-            return format!("{}:{}", drive, rest.replace('/', "\\"));
-        }
-    }
-    s.into_owned()
-}
-
 /// Convert paths in FFmpeg args from WSL format to Windows format.
 /// This handles the script file path and output paths that need conversion.
 fn convert_args_for_windows_ffmpeg(args: &[OsString]) -> Vec<OsString> {
@@ -210,7 +196,10 @@ fn to_windows_path(path: &Path) -> String {
 /// Duration is calculated from frame count at 29.97fps (30000/1001).
 fn create_video_with_audio(ff: &Path, path: &Path, frames: i64, has_audio: bool) {
     // Duration: frames / (30000/1001) = frames * 1001 / 30000
-    let duration_secs = frames as f64 * 1001.0 / 30000.0;
+    // Compute in integer milliseconds to avoid float arithmetic.
+    let duration_ms = (frames as i128 * 1001 * 1000 / 30000) as u64;
+    let dur_secs = duration_ms / 1000;
+    let dur_frac = duration_ms % 1000;
 
     let mut args = vec![
         "-v".into(),
@@ -218,7 +207,7 @@ fn create_video_with_audio(ff: &Path, path: &Path, frames: i64, has_audio: bool)
         "-f".into(),
         "lavfi".into(),
         "-i".into(),
-        format!("testsrc2=size=64x64:rate=30000/1001"),
+        "testsrc2=size=64x64:rate=30000/1001".to_string(),
     ];
 
     if has_audio {
@@ -226,7 +215,7 @@ fn create_video_with_audio(ff: &Path, path: &Path, frames: i64, has_audio: bool)
             "-f".into(),
             "lavfi".into(),
             "-i".into(),
-            format!("sine=frequency=440:duration={:.3}", duration_secs),
+            format!("sine=frequency=440:duration={}.{:03}", dur_secs, dur_frac),
         ]);
     }
 
@@ -359,10 +348,10 @@ fn audio_lufs(ff: &Path, input: &Path) -> Option<f64> {
         if line.trim().starts_with("I:") && line.contains("LUFS") {
             // Extract the number between "I:" and "LUFS"
             let rest = line.trim().strip_prefix("I:").unwrap_or("");
-            if let Some(num_str) = rest.split_whitespace().next() {
-                if let Ok(db) = num_str.parse::<f64>() {
-                    return Some(db);
-                }
+            if let Some(num_str) = rest.split_whitespace().next()
+                && let Ok(db) = num_str.parse::<f64>()
+            {
+                return Some(db);
             }
         }
     }
@@ -422,7 +411,7 @@ fn default_export_is_silent() {
 
     let output = dir.join("output.mp4");
     let script = dir.join("filter.txt");
-    let cancel = CancellationToken::default();
+    let _cancel = CancellationToken::default();
 
     // Build spec with default AudioMode::Silent
     let spec = build_spec(
@@ -516,7 +505,7 @@ fn source_audio_export_includes_audio_stream() {
 
     let output = dir.join("output.mp4");
     let script = dir.join("filter.txt");
-    let cancel = CancellationToken::default();
+    let _cancel = CancellationToken::default();
 
     // Build spec with AudioMode::SourceAudio
     let spec = build_spec(
@@ -664,7 +653,7 @@ fn mixed_audio_timeline_synthesizes_silence() {
 
     let output = dir.join("output.mp4");
     let script = dir.join("filter.txt");
-    let cancel = CancellationToken::default();
+    let _cancel = CancellationToken::default();
 
     let spec = build_spec(
         &graph,
