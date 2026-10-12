@@ -163,13 +163,10 @@ impl RenderGraph {
         }
         // When transitions are present, FFmpeg's xfade produces
         // offset + transition_duration per xfade step, which means
-        // total = sum(frame_counts) - sum(transition_in_frames for segments 1..n).
+        // total = sum(frame_counts) - sum(effective_transition_frames for segments 1..n).
         // Note: segment 0 never has a transition applied (xfade starts at segment 1).
-        let transition_overlap: u64 = segments
-            .iter()
-            .skip(1)
-            .map(|s| s.transition_in_frames)
-            .sum();
+        // The effective transition duration is clamped to available frames to prevent underflow.
+        let transition_overlap = compute_effective_transition_overlap(&segments);
         if transition_overlap > 0 {
             total_frames = total_frames.saturating_sub(transition_overlap);
         }
@@ -441,8 +438,13 @@ fn filter_script_for_decode(
         }
     }
 
-    // Check if any segment has transitions
-    let has_transitions = graph.segments.iter().any(|s| s.transition_in_frames > 0);
+    // Check if any LATER segment (1..n) has transitions.
+    // Segment 0 never has a transition applied (xfade starts at segment 1).
+    let has_transitions = graph
+        .segments
+        .iter()
+        .skip(1)
+        .any(|s| s.transition_in_frames > 0);
     let last = graph.segments.len() - 1;
 
     if has_transitions {
@@ -518,6 +520,31 @@ fn filter_script_for_decode(
         ));
     }
     Ok(script)
+}
+
+/// Compute the total effective transition overlap for frame accounting.
+/// This matches the clamping logic used in filter_script_for_decode to ensure
+/// modeled output length equals rendered frames.
+fn compute_effective_transition_overlap(segments: &[RenderSegment]) -> u64 {
+    if segments.len() <= 1 {
+        return 0;
+    }
+    let mut overlap = 0u64;
+    let mut cumulative_frames = segments[0].frame_count;
+    for s in segments.iter().skip(1) {
+        if s.transition_in_frames > 0 {
+            // Clamp transition to available frames (same logic as filter generation).
+            let effective = s
+                .transition_in_frames
+                .min(cumulative_frames)
+                .min(s.frame_count);
+            overlap += effective;
+            cumulative_frames += s.frame_count - effective;
+        } else {
+            cumulative_frames += s.frame_count;
+        }
+    }
+    overlap
 }
 
 #[derive(Clone, Debug)]
@@ -1470,20 +1497,171 @@ mod tests {
     fn render_graph_total_frames_skips_first_segment_transition() {
         // Blocker 2: RenderGraph should only subtract transitions for segments 1..n,
         // not segment 0 (which never has a transition applied in the filter).
-        // This is tested indirectly via the FFmpeg integration test, but we document
-        // the contract here: segment 0's transition_in_frames is ignored in accounting.
-        // The actual subtraction happens in from_read_models at lines 167-173.
-        // See ffmpeg_exact.rs::ffmpeg_dissolve_preserves_model_frame_count for coverage.
+        let rate = Rational32::new(30, 1);
+        let segment = |first: i64, count: i64, transition| RenderSegment {
+            media_id: MediaId(1),
+            source_in: ExactTime::new(i128::from(first), 30).unwrap(),
+            source_out: ExactTime::new(i128::from(first + count), 30).unwrap(),
+            seq_start: SeqTime(first * FrameRate::Fps30.frame_flicks()),
+            duration: SeqTime(count * FrameRate::Fps30.frame_flicks()),
+            source_first_frame: first,
+            source_end_frame: first + count,
+            sequence_first_frame: first,
+            frame_count: count as u64,
+            audio_gain_db: 0.0,
+            audio_fade_in: SeqTime::ZERO,
+            audio_fade_out: SeqTime::ZERO,
+            transition_in_frames: transition,
+        };
+
+        // Test 1: First segment has nonzero transition (should be ignored).
+        let graph_with_first_transition = RenderGraph {
+            frame_rate: rate,
+            resolution: OutputResolution {
+                width: 64,
+                height: 64,
+            },
+            segments: vec![segment(0, 30, 10), segment(30, 30, 24)],
+            total_frames: 0, // Will be computed by from_read_models logic
+        };
+        // Manually compute expected: sum(frame_counts) - effective_transitions(1..n)
+        // = (30 + 30) - 24 = 36. First segment's 10 is ignored.
+        assert_eq!(
+            compute_effective_transition_overlap(&graph_with_first_transition.segments),
+            24,
+            "First segment transition must not contribute to overlap"
+        );
+
+        // Test 2: Verify has_transitions only checks segments 1..n.
+        let has_transitions = graph_with_first_transition
+            .segments
+            .iter()
+            .skip(1)
+            .any(|s| s.transition_in_frames > 0);
+        assert!(
+            has_transitions,
+            "has_transitions must detect second segment's transition"
+        );
+
+        // Test 3: If ONLY first segment has transition, has_transitions is false.
+        let graph_first_only = RenderGraph {
+            frame_rate: rate,
+            resolution: OutputResolution {
+                width: 64,
+                height: 64,
+            },
+            segments: vec![segment(0, 30, 10), segment(30, 30, 0)],
+            total_frames: 0,
+        };
+        let has_transitions_first_only = graph_first_only
+            .segments
+            .iter()
+            .skip(1)
+            .any(|s| s.transition_in_frames > 0);
+        assert!(
+            !has_transitions_first_only,
+            "has_transitions must be false when only first segment has transition"
+        );
+        assert_eq!(
+            compute_effective_transition_overlap(&graph_first_only.segments),
+            0,
+            "Overlap must be zero when only first segment has transition"
+        );
     }
 
     #[test]
     fn transition_duration_clamped_to_prevent_underflow() {
         // Blocker 3: Transition duration must be clamped to available frames
         // to prevent unsigned arithmetic underflow.
-        // This is tested indirectly via the filter_script generation - if clamping
-        // fails, the script would contain invalid negative offsets or durations.
-        // The actual clamping happens at lines 463-467 in filter_script_for_decode.
-        // See transition_offset_is_in_seconds_not_frames above for coverage of
-        // the clamping logic with a 24-frame transition on 30-frame clips.
+        let rate = Rational32::new(30, 1);
+        let segment = |first: i64, count: i64, transition| RenderSegment {
+            media_id: MediaId(1),
+            source_in: ExactTime::new(i128::from(first), 30).unwrap(),
+            source_out: ExactTime::new(i128::from(first + count), 30).unwrap(),
+            seq_start: SeqTime(first * FrameRate::Fps30.frame_flicks()),
+            duration: SeqTime(count * FrameRate::Fps30.frame_flicks()),
+            source_first_frame: first,
+            source_end_frame: first + count,
+            sequence_first_frame: first,
+            frame_count: count as u64,
+            audio_gain_db: 0.0,
+            audio_fade_in: SeqTime::ZERO,
+            audio_fade_out: SeqTime::ZERO,
+            transition_in_frames: transition,
+        };
+
+        // Test: Transition (50 frames) exceeds both preceding clip (30 frames) and current clip (20 frames).
+        // Must be clamped to min(30, 20) = 20 to prevent underflow.
+        let segments = vec![segment(0, 30, 0), segment(30, 20, 50)];
+        let effective_overlap = compute_effective_transition_overlap(&segments);
+
+        // The effective overlap must be the clamped value (20), not the requested value (50).
+        assert_eq!(
+            effective_overlap, 20,
+            "Transition must be clamped to min(cumulative_frames=30, segment_frames=20) = 20"
+        );
+
+        // Verify the filter script produces valid offset/duration.
+        let graph = RenderGraph {
+            frame_rate: rate,
+            resolution: OutputResolution {
+                width: 64,
+                height: 64,
+            },
+            segments: segments.clone(),
+            total_frames: 30 + 20 - effective_overlap, // 30 frames expected
+        };
+        let media = vec![MediaDescriptor {
+            id: MediaId(1),
+            original_path: "test.mp4".into(),
+            proxy_path: None,
+            frame_rate: rate,
+            time_base: Rational32::new(1, 30),
+            frame_count: 50,
+            duration: SrcTime::new(1_666_666_667, Rational32::new(1, 30)),
+            resolution: Resolution {
+                width: 64,
+                height: 64,
+            },
+            has_audio: false,
+            dji_summary: None,
+            srt_path: None,
+        }];
+        struct TestResolver;
+        impl MediaResolver for TestResolver {
+            fn resolve(&self, _: &MediaDescriptor, _: MediaQuality) -> Option<PathBuf> {
+                Some("test.mp4".into())
+            }
+        }
+        let script = filter_script_for_decode(
+            &graph,
+            &media,
+            &TestResolver,
+            RenderSettings::Export1080p,
+            DecodeMode::Software,
+            AudioMode::Silent,
+        )
+        .unwrap();
+
+        // Transition clamped to 20 frames.
+        // offset_frames = 30 - 20 = 10 frames. At 30fps: 10/30 = 0.333... seconds.
+        assert!(
+            script.contains("offset=0.333"),
+            "Offset must be computed from clamped transition. Script: {script}"
+        );
+        // duration = 20 frames / 30 fps = 0.666... seconds.
+        assert!(
+            script.contains("duration=0.666"),
+            "Duration must be clamped. Script: {script}"
+        );
+        // Verify no negative values or invalid offsets.
+        assert!(
+            !script.contains("offset=-"),
+            "Offset must not be negative. Script: {script}"
+        );
+        assert!(
+            !script.contains("duration=-"),
+            "Duration must not be negative. Script: {script}"
+        );
     }
 }
