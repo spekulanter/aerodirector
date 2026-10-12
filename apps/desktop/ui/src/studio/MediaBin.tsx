@@ -1,15 +1,18 @@
 import type { MediaDescriptor, Thumbnail } from '../bindings';
 import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
+import { Button } from '../components/Button';
 
 interface MediaBinProps {
   media: MediaDescriptor[];
   thumbnails?: Thumbnail[];
   selectedId: string | null;
   onPick: (id: string) => void;
+  onImport?: () => void;
+  importDisabled?: boolean;
 }
 
-export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBinProps) {
+export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport, importDisabled }: MediaBinProps) {
   const getThumbnailSrc = (mediaId: string) => {
     const thumb = thumbnails.find(t => t.media_id === mediaId);
     if (!thumb) return undefined;
@@ -21,11 +24,19 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
-      <div style={{ padding: 'var(--space-2)', borderBottom: '1px solid var(--color-border)' }}>Media Bin</div>
+      <div style={{ padding: 'var(--space-2)', borderBottom: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <span>Media Bin</span>
+        {onImport && (
+          <Button onClick={onImport} disabled={importDisabled} style={{ fontSize: '12px', padding: '4px 8px' }}>Import</Button>
+        )}
+      </div>
       <div className="MediaBin">
         {media.length === 0 && (
-          <div style={{ color: 'var(--color-text-muted)', fontSize: '12px', padding: 'var(--space-2)' }}>
-            No media registered. Use "Import Media" to add footage.
+          <div style={{ color: 'var(--color-text-muted)', fontSize: '12px', padding: 'var(--space-2)', textAlign: 'center' }}>
+            <p>No media registered.</p>
+            {onImport && (
+              <Button onClick={onImport} disabled={importDisabled} style={{ marginTop: 'var(--space-2)' }}>Import Media</Button>
+            )}
           </div>
         )}
         {media.map((m) => (
