@@ -35,14 +35,21 @@ const base = { clips, busy: false, hasGrid: true };
 // --- In-bounds reorder: move B (index 1) left -> index 0 ---
 const leftB = reorderAction({ ...base, selectedId: B, direction: 'left' });
 assert(leftB.kind === 'ready', 'B can move left');
-assert(leftB.kind === 'ready' && leftB.request.type === 'reorder', 'request type is reorder');
-assert(leftB.kind === 'ready' && leftB.request.clip_id === B, 'clip_id preserved');
-assert(leftB.kind === 'ready' && leftB.request.to_index === 0, 'target index is 0');
+if (leftB.kind === 'ready' && leftB.request.type === 'reorder') {
+  assert(leftB.request.clip_id === B, 'clip_id preserved');
+  assert(leftB.request.to_index === 0, 'target index is 0');
+} else {
+  throw new Error('FAILED: leftB should be ready with reorder request');
+}
 
 // --- In-bounds reorder: move B (index 1) right -> index 2 ---
 const rightB = reorderAction({ ...base, selectedId: B, direction: 'right' });
 assert(rightB.kind === 'ready', 'B can move right');
-assert(rightB.kind === 'ready' && rightB.request.to_index === 2, 'target index is 2');
+if (rightB.kind === 'ready' && rightB.request.type === 'reorder') {
+  assert(rightB.request.to_index === 2, 'target index is 2');
+} else {
+  throw new Error('FAILED: rightB should be ready with reorder request');
+}
 
 // --- Boundary no-op: A (index 0) cannot move left ---
 const leftA = reorderAction({ ...base, selectedId: A, direction: 'left' });
@@ -76,7 +83,11 @@ assert(stale.kind === 'disabled' && /not on the timeline/.test(stale.reason), 's
 const protClip = clip(B, 100, 100, true);
 const protResult = reorderAction({ ...base, selectedId: B, direction: 'left' });
 assert(protResult.kind === 'ready', 'protected clip can be reordered');
-assert(protResult.kind === 'ready' && protResult.request.clip_id === B, 'clip_id preserved for protected clip');
+if (protResult.kind === 'ready' && protResult.request.type === 'reorder') {
+  assert(protResult.request.clip_id === B, 'clip_id preserved for protected clip');
+} else {
+  throw new Error('FAILED: protResult should be ready with reorder request');
+}
 // The request is an absolute-index reorder; the core command preserves metadata.
 
 // --- Single clip: both directions are boundary no-ops ---
