@@ -133,6 +133,11 @@ pub enum EditRequest {
         clip_id: ClipId,
         frames: u64,
     },
+    /// Set or clear the project-level background music track.
+    SetBackgroundMusic {
+        file_path: Option<String>,
+        volume_db: f64,
+    },
 }
 
 impl EditRequest {
@@ -476,6 +481,13 @@ impl ProjectSession {
                 clip: clip_id,
                 frames,
             },
+            EditRequest::SetBackgroundMusic {
+                file_path,
+                volume_db,
+            } => Command::SetBackgroundMusic {
+                file_path: file_path.map(std::path::PathBuf::from),
+                volume_db,
+            },
         })
     }
     fn add(
@@ -555,6 +567,9 @@ impl ProjectSession {
     }
     pub fn media_list(&self) -> &[MediaDescriptor] {
         &self.media
+    }
+    pub fn background_music(&self) -> Option<&aero_core::model::BackgroundMusic> {
+        self.branch.project().background_music.as_ref()
     }
     pub fn timeline_view(&self) -> Result<TimelineView, SessionError> {
         let mut clips = Vec::new();

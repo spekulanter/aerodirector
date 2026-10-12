@@ -58,6 +58,13 @@ export const nativeApi = {
     if (picked === null) return [];
     return typeof picked === 'string' ? [picked] : picked;
   },
+  pickAudioFilePath: async (): Promise<string | null> => {
+    const picked = await open({
+      multiple: false,
+      filters: [{ name: 'Audio', extensions: ['mp3', 'wav', 'aac', 'm4a', 'ogg', 'flac'] }],
+    });
+    return typeof picked === 'string' ? picked : null;
+  },
   importMedia: async (paths: string[]): Promise<number> =>
     unwrapResult(await commands.importMedia(paths)),
   renderPreview: async (expectedRevision: string): Promise<number> =>

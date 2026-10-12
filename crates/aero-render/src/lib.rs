@@ -228,6 +228,13 @@ pub enum AudioMode {
     /// Include trimmed source audio where available, silence for clips without audio.
     SourceAudio,
 }
+
+/// Optional background music track mixed under clip audio during export.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BackgroundMusicSpec {
+    pub file_path: PathBuf,
+    pub volume_db: f64,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaQuality {
     Proxy,
@@ -301,6 +308,17 @@ pub fn filter_script(
     settings: RenderSettings,
     audio: AudioMode,
 ) -> Result<String, RenderError> {
+    filter_script_with_bgm(graph, media, resolver, settings, audio, None)
+}
+
+pub fn filter_script_with_bgm(
+    graph: &RenderGraph,
+    media: &[MediaDescriptor],
+    resolver: &dyn MediaResolver,
+    settings: RenderSettings,
+    audio: AudioMode,
+    bgm: Option<&BackgroundMusicSpec>,
+) -> Result<String, RenderError> {
     filter_script_for_decode(
         graph,
         media,
@@ -308,6 +326,7 @@ pub fn filter_script(
         settings,
         DecodeMode::Software,
         audio,
+        bgm,
     )
 }
 
@@ -318,6 +337,7 @@ fn filter_script_for_decode(
     settings: RenderSettings,
     decode_mode: DecodeMode,
     audio: AudioMode,
+    bgm: Option<&BackgroundMusicSpec>,
 ) -> Result<String, RenderError> {
     let quality = if settings == RenderSettings::Preview {
         MediaQuality::Proxy
@@ -519,6 +539,44 @@ fn filter_script_for_decode(
             video_labels.len()
         ));
     }
+
+    // Background music mixing: when BGM is present and audio is included,
+    // mix the BGM under the clip audio. The BGM input is at index N (after
+    // all N segment inputs). Trim/pad to match video duration, apply volume,
+    // then amix with [outa].
+    let include_bgm = bgm.is_some() && include_audio && settings != RenderSettings::Preview;
+    if include_bgm {
+        let bgm_spec = bgm.unwrap();
+        let bgm_input_index = graph.segments.len();
+        // Compute total video duration in seconds from total_frames and frame_rate.
+        let fps_num = graph.frame_rate.num as f64;
+        let fps_den = graph.frame_rate.den as f64;
+        let total_duration_secs = (graph.total_frames as f64 * fps_den) / fps_num;
+
+        // BGM filter chain: atrim to video duration, apply volume, pad if shorter
+        let mut bgm_filters = format!(
+            "atrim=0:{:.6},asetpts=PTS-STARTPTS",
+            total_duration_secs
+        );
+        if bgm_spec.volume_db.abs() > f64::EPSILON {
+            bgm_filters.push_str(&format!(",volume={:.1}dB", bgm_spec.volume_db));
+        }
+        // Pad with silence if BGM is shorter than video
+        bgm_filters.push_str(",apad");
+        // Final trim to exact video duration (apad may extend beyond)
+        bgm_filters.push_str(&format!(
+            ",atrim=0:{:.6},asetpts=PTS-STARTPTS",
+            total_duration_secs
+        ));
+
+        script.push_str(&format!(
+            "[{bgm_input_index}:a:0]{bgm_filters}[bgm];\n"
+        ));
+        // Mix BGM with clip audio: duration=first uses clip audio length,
+        // normalize=0 preserves original levels without renormalization.
+        script.push_str("[outa][bgm]amix=inputs=2:duration=first:normalize=0[outa]\n");
+    }
+
     Ok(script)
 }
 
@@ -592,6 +650,35 @@ pub fn build_spec(
         encoder,
         DecodeMode::Software,
         audio,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_spec_with_bgm(
+    graph: &RenderGraph,
+    media: &[MediaDescriptor],
+    resolver: &dyn MediaResolver,
+    settings: RenderSettings,
+    ffmpeg: impl Into<PathBuf>,
+    script_path: &Path,
+    output: &Path,
+    encoder: Encoder,
+    audio: AudioMode,
+    bgm: Option<&BackgroundMusicSpec>,
+) -> Result<ProcessSpec, RenderError> {
+    build_spec_with_decode(
+        graph,
+        media,
+        resolver,
+        settings,
+        ffmpeg,
+        script_path,
+        output,
+        encoder,
+        DecodeMode::Software,
+        audio,
+        bgm,
     )
 }
 
@@ -607,6 +694,7 @@ fn build_spec_with_decode(
     encoder: Encoder,
     decode_mode: DecodeMode,
     audio: AudioMode,
+    bgm: Option<&BackgroundMusicSpec>,
 ) -> Result<ProcessSpec, RenderError> {
     let quality = if settings == RenderSettings::Preview {
         MediaQuality::Proxy
@@ -644,7 +732,13 @@ fn build_spec_with_decode(
             p.into_os_string(),
         ]);
     }
-    let script = filter_script_for_decode(graph, media, resolver, settings, decode_mode, audio)?;
+    // Add BGM file as additional input when present and audio is included.
+    let include_bgm = bgm.is_some() && audio == AudioMode::SourceAudio && settings != RenderSettings::Preview;
+    if include_bgm {
+        let bgm_spec = bgm.unwrap();
+        args.extend(["-i".into(), bgm_spec.file_path.clone().into_os_string()]);
+    }
+    let script = filter_script_for_decode(graph, media, resolver, settings, decode_mode, audio, bgm)?;
     fs::write(script_path, &script)?;
 
     // Map outputs based on whether audio is included in the filter graph.
@@ -727,6 +821,37 @@ pub fn export<R: ProcessRunner>(
     overwrite: bool,
     cancel: &CancellationToken,
     audio: AudioMode,
+    progress: impl FnMut(RenderProgress),
+) -> Result<(Encoder, DecodeMode, Duration), RenderError> {
+    export_with_bgm(
+        runner,
+        graph,
+        media,
+        resolver,
+        settings,
+        ffmpeg,
+        out_path,
+        overwrite,
+        cancel,
+        audio,
+        None,
+        progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn export_with_bgm<R: ProcessRunner>(
+    runner: &R,
+    graph: &RenderGraph,
+    media: &[MediaDescriptor],
+    resolver: &dyn MediaResolver,
+    settings: RenderSettings,
+    ffmpeg: impl Into<PathBuf>,
+    out_path: &Path,
+    overwrite: bool,
+    cancel: &CancellationToken,
+    audio: AudioMode,
+    bgm: Option<&BackgroundMusicSpec>,
     mut progress: impl FnMut(RenderProgress),
 ) -> Result<(Encoder, DecodeMode, Duration), RenderError> {
     let ffmpeg = ffmpeg.into();
@@ -782,6 +907,7 @@ pub fn export<R: ProcessRunner>(
                 encoder,
                 decode_mode,
                 audio,
+                bgm,
             ) {
                 Ok(spec) => spec,
                 Err(RenderError::IncompatibleDecodeMode(_)) => continue,
@@ -930,6 +1056,7 @@ fn export_preview_inner<R: ProcessRunner>(
                 encoder,
                 decode_mode,
                 audio,
+                None,
             ) {
                 Ok(spec) => spec,
                 Err(RenderError::IncompatibleDecodeMode(_)) => continue,
@@ -1480,6 +1607,7 @@ mod tests {
             RenderSettings::Export1080p,
             DecodeMode::Software,
             AudioMode::Silent,
+            None,
         )
         .unwrap();
         // offset_frames = 30 - 24 = 6 frames. At 30fps: 6/30 = 0.2 seconds.
@@ -1640,6 +1768,7 @@ mod tests {
             RenderSettings::Export1080p,
             DecodeMode::Software,
             AudioMode::Silent,
+            None,
         )
         .unwrap();
 
@@ -1662,6 +1791,200 @@ mod tests {
         assert!(
             !script.contains("duration=-"),
             "Duration must not be negative. Script: {script}"
+        );
+    }
+
+    #[test]
+    fn bgm_filter_script_includes_mixing_filters() {
+        // Verify BGM filter generation produces valid FFmpeg filter syntax
+        // with volume adjustment, trimming, and amix when BGM is present.
+        let g = RenderGraph {
+            frame_rate: Rational32::new(30, 1),
+            resolution: OutputResolution {
+                width: 64,
+                height: 64,
+            },
+            segments: vec![RenderSegment {
+                media_id: MediaId(1),
+                source_in: ExactTime::new(0, 30).unwrap(),
+                source_out: ExactTime::new(30, 30).unwrap(),
+                seq_start: SeqTime::ZERO,
+                duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
+                source_first_frame: 0,
+                source_end_frame: 30,
+                sequence_first_frame: 0,
+                frame_count: 30,
+                audio_gain_db: 0.0,
+                audio_fade_in: SeqTime::ZERO,
+                audio_fade_out: SeqTime::ZERO,
+                transition_in_frames: 0,
+            }],
+            total_frames: 30,
+        };
+
+        let media = vec![MediaDescriptor {
+            id: MediaId(1),
+            original_path: "test.mp4".into(),
+            proxy_path: None,
+            frame_rate: Rational32::new(30, 1),
+            time_base: Rational32::new(1, 30),
+            frame_count: 30,
+            duration: SrcTime::new(1_000_000_000, Rational32::new(1, 30)),
+            resolution: Resolution {
+                width: 64,
+                height: 64,
+            },
+            has_audio: true,
+            dji_summary: None,
+            srt_path: None,
+        }];
+
+        struct TestResolver;
+        impl MediaResolver for TestResolver {
+            fn resolve(&self, _: &MediaDescriptor, _: MediaQuality) -> Option<PathBuf> {
+                Some("test.mp4".into())
+            }
+        }
+
+        // Test 1: BGM with volume adjustment produces correct filter chain
+        let bgm = BackgroundMusicSpec {
+            file_path: "bgm.mp3".into(),
+            volume_db: -6.0,
+        };
+        let script = filter_script_with_bgm(
+            &g,
+            &media,
+            &TestResolver,
+            RenderSettings::Export1080p,
+            AudioMode::SourceAudio,
+            Some(&bgm),
+        )
+        .expect("filter_script_with_bgm should succeed");
+
+        // BGM input should be at index 1 (after segment 0)
+        assert!(
+            script.contains("[1:a:0]"),
+            "BGM should use input index 1. Script: {script}"
+        );
+        // Volume adjustment should be applied
+        assert!(
+            script.contains("volume=-6.0dB"),
+            "BGM volume should be applied. Script: {script}"
+        );
+        // BGM should be trimmed to video duration (1.0 seconds at 30fps)
+        assert!(
+            script.contains("atrim=0:1.000000"),
+            "BGM should be trimmed to video duration. Script: {script}"
+        );
+        // apad should be present to pad shorter BGM
+        assert!(
+            script.contains("apad"),
+            "BGM should use apad for padding. Script: {script}"
+        );
+        // amix should combine BGM with clip audio
+        assert!(
+            script.contains("[outa][bgm]amix=inputs=2:duration=first:normalize=0[outa]"),
+            "BGM should be mixed with clip audio using amix. Script: {script}"
+        );
+
+        // Test 2: BGM with zero volume (no volume filter)
+        let bgm_zero = BackgroundMusicSpec {
+            file_path: "bgm.mp3".into(),
+            volume_db: 0.0,
+        };
+        let script_zero = filter_script_with_bgm(
+            &g,
+            &media,
+            &TestResolver,
+            RenderSettings::Export1080p,
+            AudioMode::SourceAudio,
+            Some(&bgm_zero),
+        )
+        .expect("filter_script_with_bgm should succeed");
+
+        assert!(
+            !script_zero.contains("volume="),
+            "Zero volume should not add volume filter. Script: {script_zero}"
+        );
+        assert!(
+            script_zero.contains("[outa][bgm]amix"),
+            "BGM should still be mixed even at zero volume. Script: {script_zero}"
+        );
+
+        // Test 3: No BGM produces no mixing filters
+        let script_no_bgm = filter_script_with_bgm(
+            &g,
+            &media,
+            &TestResolver,
+            RenderSettings::Export1080p,
+            AudioMode::SourceAudio,
+            None,
+        )
+        .expect("filter_script_with_bgm should succeed");
+
+        assert!(
+            !script_no_bgm.contains("[bgm]"),
+            "No BGM should produce no BGM filters. Script: {script_no_bgm}"
+        );
+        assert!(
+            !script_no_bgm.contains("amix"),
+            "No BGM should produce no amix filter. Script: {script_no_bgm}"
+        );
+
+        // Test 4: BGM is ignored when AudioMode is Silent
+        let script_silent = filter_script_with_bgm(
+            &g,
+            &media,
+            &TestResolver,
+            RenderSettings::Export1080p,
+            AudioMode::Silent,
+            Some(&bgm),
+        )
+        .expect("filter_script_with_bgm should succeed");
+
+        assert!(
+            !script_silent.contains("[bgm]"),
+            "BGM should be ignored when audio mode is Silent. Script: {script_silent}"
+        );
+        assert!(
+            !script_silent.contains("amix"),
+            "BGM should be ignored when audio mode is Silent. Script: {script_silent}"
+        );
+
+        // Test 5: BGM is ignored for Preview (always silent)
+        let media_with_proxy = vec![MediaDescriptor {
+            id: MediaId(1),
+            original_path: "test.mp4".into(),
+            proxy_path: Some("test.mp4".into()),
+            frame_rate: Rational32::new(30, 1),
+            time_base: Rational32::new(1, 30),
+            frame_count: 30,
+            duration: SrcTime::new(1_000_000_000, Rational32::new(1, 30)),
+            resolution: Resolution {
+                width: 64,
+                height: 64,
+            },
+            has_audio: true,
+            dji_summary: None,
+            srt_path: None,
+        }];
+        let script_preview = filter_script_with_bgm(
+            &g,
+            &media_with_proxy,
+            &TestResolver,
+            RenderSettings::Preview,
+            AudioMode::SourceAudio,
+            Some(&bgm),
+        )
+        .expect("filter_script_with_bgm should succeed");
+
+        assert!(
+            !script_preview.contains("[bgm]"),
+            "BGM should be ignored for Preview. Script: {script_preview}"
+        );
+        assert!(
+            !script_preview.contains("amix"),
+            "BGM should be ignored for Preview. Script: {script_preview}"
         );
     }
 }
