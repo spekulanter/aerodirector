@@ -543,7 +543,10 @@ fn reorder_preserves_protected_and_metadata() {
     // Protected flag is preserved.
     assert!(after.protected, "protected flag preserved after reorder");
     // Content (media, source map) is preserved.
-    assert_eq!(before.content, after.content, "content preserved after reorder");
+    assert_eq!(
+        before.content, after.content,
+        "content preserved after reorder"
+    );
     // Duration is preserved (only sequence position changes).
     assert_eq!(
         before.duration(),
