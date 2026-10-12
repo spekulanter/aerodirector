@@ -13,6 +13,8 @@ import { protectionToggle } from './protectionModel';
 import { reorderAction } from './reorderModel';
 import { dragReorderAction } from './dragReorderModel';
 import type { ClipBox } from './dragReorderModel';
+import { beginTrimDrag, updateTrimDrag, describeTrimAction, mediaSourceFlicks, trimEdgeAtX } from './dragTrimModel';
+import type { DragTrimAction, DragTrimEdge, TrimDragSession } from './dragTrimModel';
 import { trimAction, trimFromKeyEvent } from './trimModel';
 import { resolveManualGrid } from './timelineGrid';
 
@@ -81,6 +83,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const { generationBusy } = useJobs();
   const busy = projectBusy || generationBusy;
   const clips = state?.timeline.clips ?? [];
+  const media = state?.media ?? [];
   const revision = state?.revision.revision ?? '0';
   const [selected, setSelected] = useState<string | null>(externalSelectedId ?? null);
   const [playhead, setPlayhead] = useState(0);
@@ -89,9 +92,23 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const [viewSession, setViewSession] = useState<number | null>(sessionId);
   const [dragClipId, setDragClipId] = useState<string | null>(null);
   const [dropIndicatorLeft, setDropIndicatorLeft] = useState<number | null>(null);
+  const [trimSession, setTrimSession] = useState<{ clipId: string; edge: DragTrimEdge; action: DragTrimAction } | null>(null);
+  const [hoverEdge, setHoverEdge] = useState<{ clipId: string; edge: DragTrimEdge } | null>(null);
   const toggleInFlight = useRef(false);
   const clipRefs = useRef(new Map<string, HTMLDivElement>());
   const containerRef = useRef<HTMLDivElement | null>(null);
+  // Active edge-drag trim gesture (imperative: read by window listeners).
+  const trimRef = useRef<TrimDragSession | null>(null);
+  // Clip whose pointer-down claimed the gesture, so the native reorder drag is
+  // not started from a trim handle. Cleared on the next pointer-down/drag-end.
+  const suppressReorderRef = useRef<string | null>(null);
+  // An edge gesture also owns the trailing click, so it must not move the playhead.
+  const suppressClickRef = useRef(false);
+  // Latest busy/edit for the window listeners installed by the trim effect.
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const editRef = useRef(edit);
+  editRef.current = edit;
 
   // An in-place Open swaps the project state without unmounting this component,
   // so the previous project's playhead and selection would otherwise be
@@ -131,6 +148,91 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     }
   }, [clips, dragClipId]);
 
+  const clearTrimDrag = () => {
+    trimRef.current = null;
+    setTrimSession(null);
+  };
+
+  // A trim gesture never survives a clip disappearing from the timeline.
+  useEffect(() => {
+    if (trimSession !== null && !clips.some((c) => c.clip_id === trimSession.clipId)) clearTrimDrag();
+  }, [clips, trimSession]);
+
+  // Open/close of a project swaps the state under this component: drop any
+  // in-flight trim so a stale edge is never reinterpreted against the new one.
+  useEffect(() => {
+    trimRef.current = null;
+    setTrimSession(null);
+    setHoverEdge(null);
+    suppressReorderRef.current = null;
+    suppressClickRef.current = false;
+  }, [sessionId]);
+
+  // Edge-drag trim lifecycle: window listeners while a gesture is active, so a
+  // pointer that leaves the timeline still commits or cancels cleanly. One
+  // undoable TrimClip request is sent on pointer-up; Escape/unmount/session
+  // change cancel without an edit.
+  useEffect(() => {
+    if (trimSession === null) return;
+    const xAt = (clientX: number): number | null => {
+      const container = containerRef.current;
+      if (!container) return null;
+      const rect = container.getBoundingClientRect();
+      return clientX - rect.left + container.scrollLeft;
+    };
+    const finish = (commit: boolean, clientX: number) => {
+      const session = trimRef.current;
+      trimRef.current = null;
+      setTrimSession(null);
+      suppressReorderRef.current = null;
+      if (!commit || !session) return;
+      if (busyRef.current) {
+        setMessage('Another edit is in progress.');
+        return;
+      }
+      const x = xAt(clientX);
+      if (x === null) return;
+      const action = updateTrimDrag(session, x);
+      if (action.kind === 'ready') {
+        setMessage(null);
+        void editRef.current(action.request);
+      } else if (action.kind === 'noop') {
+        setMessage(null);
+      } else {
+        setMessage(action.reason);
+      }
+    };
+    const onMove = (e: PointerEvent) => {
+      const session = trimRef.current;
+      if (!session) return;
+      const x = xAt(e.clientX);
+      if (x === null) return;
+      const action = updateTrimDrag(session, x);
+      setTrimSession((cur) => (cur ? { ...cur, action } : cur));
+      setMessage(action.kind === 'disabled' ? action.reason : null);
+    };
+    const onUp = (e: PointerEvent) => finish(true, e.clientX);
+    const onCancel = () => finish(false, 0);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      finish(false, 0);
+      setMessage('Trim cancelled.');
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('keydown', onKey);
+    document.body.style.cursor = 'col-resize';
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKey);
+      document.body.style.cursor = '';
+    };
+  }, [trimSession !== null]);
+
   const selectedClip = clips.find((c) => c.clip_id === selected) ?? null;
 
   const toggle = protectionToggle({ clips, selectedId: selected, mode, busy });
@@ -156,8 +258,8 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       const target = e.target as HTMLElement | null;
       if (target && /^(input|textarea|select)$/i.test(target.tagName)) return;
       if (busy) return;
-      // Suppress all timeline hotkeys while a drag is in progress.
-      if (dragClipId !== null) return;
+      // Suppress all timeline hotkeys while a drag or trim is in progress.
+      if (dragClipId !== null || trimSession !== null) return;
       const key = e.key;
       if (key === 's' || key === 'S') {
         e.preventDefault();
@@ -258,7 +360,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [busy, selectedClip, playhead, grid, manual.notice, edit, undo, redo, clips, selected, dragClipId]);
+  }, [busy, selectedClip, playhead, grid, manual.notice, edit, undo, redo, clips, selected, dragClipId, trimSession]);
 
   const setPlayheadFromClientX = (clientX: number) => {
     const container = containerRef.current;
@@ -276,6 +378,12 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
 
   // Drag-and-drop reorder handlers.
   const onClipDragStart = (e: React.DragEvent<HTMLDivElement>, clipId: string) => {
+    // A trim gesture owns the pointer: never start a reorder from a trim handle.
+    if (trimRef.current !== null || suppressReorderRef.current === clipId) {
+      e.preventDefault();
+      suppressReorderRef.current = null;
+      return;
+    }
     if (busy || grid === null) {
       e.preventDefault();
       return;
@@ -285,6 +393,64 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     setDragClipId(clipId);
     setSelected(clipId);
     onClipSelect?.(clipId);
+  };
+
+  // Edge-drag trim: pointer-down on a clip's left/right handle starts a gesture;
+  // the native reorder drag is suppressed so a handle never reorders.
+  const onClipPointerDown = (e: React.PointerEvent<HTMLDivElement>, clipId: string) => {
+    suppressReorderRef.current = null;
+    suppressClickRef.current = false;
+    if (e.button !== 0 || busy || grid === null) return;
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const x = e.clientX - rect.left + container.scrollLeft;
+    const boxes: ClipBox[] = orderedBoxes(clips, clipRefs.current, container).map((o) => ({
+      clip: o.clip,
+      left: o.box.left,
+      width: o.box.width,
+    }));
+    const target = clips.find((c) => c.clip_id === clipId);
+    const start = beginTrimDrag({
+      boxes,
+      clipId,
+      pointerX: x,
+      grid,
+      busy,
+      mediaSourceFlicks: target ? mediaSourceFlicks(media, target.media_id) : null,
+    });
+    if (start.kind === 'no-edge') return;
+    // Claim the gesture from the reorder path and keep the trailing click.
+    suppressReorderRef.current = clipId;
+    suppressClickRef.current = true;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setSelected(clipId);
+    onClipSelect?.(clipId);
+    const grabbedEdge = start.kind === 'disabled' ? start.edge : start.session.edge;
+    setHoverEdge({ clipId, edge: grabbedEdge });
+    if (start.kind === 'disabled') {
+      setMessage(start.reason);
+      return;
+    }
+    trimRef.current = start.session;
+    setTrimSession({ clipId, edge: start.session.edge, action: updateTrimDrag(start.session, x) });
+    setMessage(null);
+  };
+
+  const onClipPointerMove = (e: React.PointerEvent<HTMLDivElement>, c: TimelineClip) => {
+    if (trimRef.current !== null || busy || grid === null) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const edge = trimEdgeAtX({ clip: c, left: 0, width: rect.width }, e.clientX - rect.left);
+    setHoverEdge((cur) => {
+      if (edge === null) return cur === null ? cur : null;
+      if (cur !== null && cur.clipId === c.clip_id && cur.edge === edge) return cur;
+      return { clipId: c.clip_id, edge };
+    });
+  };
+
+  const onClipPointerLeave = (c: TimelineClip) => {
+    setHoverEdge((cur) => (cur !== null && cur.clipId === c.clip_id ? null : cur));
   };
 
   const onTimelineDragOver = (e: React.DragEvent<HTMLDivElement>) => {
@@ -352,6 +518,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   };
 
   const onDragEnd = (e: React.DragEvent<HTMLDivElement>) => {
+    suppressReorderRef.current = null;
     // dropEffect === 'none' means the drag was cancelled (Escape or released outside any drop target).
     if (e.dataTransfer.dropEffect === 'none') {
       setMessage('Drop cancelled.');
@@ -394,11 +561,16 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
         keys: , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
         S split · [ ] trim ±1f (Shift extends) · M move to playhead · Del delete ·
-        Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · Ctrl+Z/Y undo/redo
+        Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · drag clip edge to trim · Ctrl+Z/Y undo/redo
       </div>
       {grid === null && (
         <div role="status" style={{ color: 'var(--color-text-muted)', fontSize: '11px', marginBottom: '4px' }}>
           {manual.notice}
+        </div>
+      )}
+      {trimSession && grid !== null && (
+        <div role="status" aria-live="polite" className="StatusMono" style={{ marginBottom: '4px' }}>
+          {describeTrimAction(trimSession.action, grid)} — drag to trim, Esc to cancel
         </div>
       )}
       {message && (
@@ -421,18 +593,25 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
               if (el) clipRefs.current.set(c.clip_id, el);
               else clipRefs.current.delete(c.clip_id);
             }}
-            className={`TimelineClip ${selected === c.clip_id ? 'selected' : ''} ${dragClipId === c.clip_id ? 'dragging' : ''}`}
+            className={`TimelineClip ${selected === c.clip_id ? 'selected' : ''} ${dragClipId === c.clip_id ? 'dragging' : ''} ${trimSession?.clipId === c.clip_id ? 'trimming' : ''} ${hoverEdge !== null && hoverEdge.clipId === c.clip_id ? (hoverEdge.edge === 'in' ? 'trim-in' : 'trim-out') : ''}`}
             style={{ width: `${Math.max(100, c.duration / 10000000)}px` }}
             draggable={!busy && grid !== null}
             onDragStart={(e) => onClipDragStart(e, c.clip_id)}
             onDragEnd={onDragEnd}
+            onPointerDown={(e) => onClipPointerDown(e, c.clip_id)}
+            onPointerMove={(e) => onClipPointerMove(e, c)}
+            onPointerLeave={() => onClipPointerLeave(c)}
             onClick={(e) => {
               e.stopPropagation();
+              if (suppressClickRef.current) {
+                suppressClickRef.current = false;
+                return;
+              }
               setSelected(c.clip_id);
               onClipSelect?.(c.clip_id);
               setPlayheadFromClientX(e.clientX);
             }}
-            title={`clip ${c.clip_id} · media ${c.media_id} · ${timecode(c.duration)}${c.protected ? ' · protected' : ''}`}
+            title={`clip ${c.clip_id} · media ${c.media_id} · ${timecode(c.duration)}${c.protected ? ' · protected' : ''}${grid !== null ? ' · drag edge to trim' : ''}`}
           >
             {c.protected && (
               <span className="TimelineClip-lock" role="img" aria-label="Protected clip">

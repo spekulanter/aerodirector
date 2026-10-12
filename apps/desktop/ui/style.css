@@ -94,6 +94,8 @@ body {
 .StatusMono { font-family: monospace; font-size: 11px; color: var(--color-text-muted); }
 .TimelinePlayhead { position: absolute; top: 0; bottom: 0; width: 2px; background: #ffb900; pointer-events: none; z-index: 5; }
 .TimelineClip.dragging { opacity: 0.5; }
+.TimelineClip.trim-in, .TimelineClip.trim-out { cursor: col-resize; }
+.TimelineClip.trimming { cursor: col-resize; outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .TimelineDropIndicator { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--color-focus); pointer-events: none; z-index: 4; border-radius: 1px; }
 .MediaItem.selected { border-color: var(--color-focus); border-width: 2px; }
 .MediaItem-sub { font-size: 10px; color: var(--color-text-muted); }
