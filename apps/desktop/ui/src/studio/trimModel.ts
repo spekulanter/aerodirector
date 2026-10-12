@@ -18,6 +18,16 @@ export interface TrimInput {
   grid: bigint | null;
 }
 
+/// Map a physical keyboard event to a trim edge + extend flag.
+/// Uses `e.code` (physical key) rather than `e.key` (produced character) so
+/// that Shift+[ / Shift+] work on US layouts where they produce `{` / `}`.
+/// Returns null for non-trim keys.
+export function trimFromKeyEvent(code: string, shiftKey: boolean): { edge: TrimEdge; extend: boolean } | null {
+  if (code === 'BracketLeft') return { edge: 'in', extend: shiftKey };
+  if (code === 'BracketRight') return { edge: 'out', extend: shiftKey };
+  return null;
+}
+
 /// Compute the trim request for ±1 frame at the selected clip's edge.
 /// Shift (extend) reverses the direction: instead of trimming 1 frame away,
 /// it adds 1 frame back. The delta is clamped so the clip never shrinks

@@ -11,7 +11,7 @@ import { timelineViewIsStale } from '../project/jobSession';
 import { PinControls } from './PinControls';
 import { protectionToggle } from './protectionModel';
 import { reorderAction } from './reorderModel';
-import { trimAction } from './trimModel';
+import { trimAction, trimFromKeyEvent } from './trimModel';
 import { resolveManualGrid } from './timelineGrid';
 
 interface Box {
@@ -179,10 +179,10 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           void edit({ type: 'delete', clip_id: selectedClip.clip_id });
           setSelected(null);
         }
-      } else if (key === '[' || key === ']') {
+      } else if (trimFromKeyEvent(e.code, e.shiftKey)) {
         e.preventDefault();
-        const edge = key === '[' ? 'in' as const : 'out' as const;
-        const action = trimAction({ clips, selectedId: selected, edge, extend: e.shiftKey, busy, grid });
+        const trim = trimFromKeyEvent(e.code, e.shiftKey)!;
+        const action = trimAction({ clips, selectedId: selected, edge: trim.edge, extend: trim.extend, busy, grid });
         if (action.kind === 'disabled') {
           setMessage(action.reason);
           return;

@@ -1,7 +1,7 @@
 // Focused checks for the frame-precision trim decision.
 // Self-asserting script, same convention as reorderModel.test.ts.
 // Run: node --experimental-strip-types src/studio/trimModel.test.ts
-import { trimAction } from './trimModel.ts';
+import { trimAction, trimFromKeyEvent } from './trimModel.ts';
 import type { TimelineClip } from '../bindings.ts';
 
 function assert(cond: boolean, what: string) {
@@ -170,3 +170,79 @@ const empty = trimAction({ clips: [], selectedId: A, edge: 'in', extend: false, 
 assert(empty.kind === 'disabled', 'empty timeline disables');
 
 console.log('trimModel.test.ts: all checks passed');
+
+// ─── trimFromKeyEvent: physical-key mapping ────────────────────────────
+// Uses e.code (physical key) so Shift+[ / Shift+] work on US layouts
+// where they produce { / } instead of [ / ].
+
+// BracketLeft without shift → trim In, no extend.
+const tlPlain = trimFromKeyEvent('BracketLeft', false);
+assert(tlPlain !== null, 'BracketLeft maps to trim');
+if (tlPlain) {
+  assert(tlPlain.edge === 'in', 'BracketLeft → in edge');
+  assert(tlPlain.extend === false, 'BracketLeft plain → no extend');
+}
+
+// BracketRight without shift → trim Out, no extend.
+const trPlain = trimFromKeyEvent('BracketRight', false);
+assert(trPlain !== null, 'BracketRight maps to trim');
+if (trPlain) {
+  assert(trPlain.edge === 'out', 'BracketRight → out edge');
+  assert(trPlain.extend === false, 'BracketRight plain → no extend');
+}
+
+// BracketLeft WITH shift → trim In, extend (grow).
+// On US layouts this is the { key — must still trigger trim.
+const tlShift = trimFromKeyEvent('BracketLeft', true);
+assert(tlShift !== null, 'BracketLeft+Shift maps to trim');
+if (tlShift) {
+  assert(tlShift.edge === 'in', 'BracketLeft+Shift → in edge');
+  assert(tlShift.extend === true, 'BracketLeft+Shift → extend');
+}
+
+// BracketRight WITH shift → trim Out, extend (grow).
+// On US layouts this is the } key — must still trigger trim.
+const trShift = trimFromKeyEvent('BracketRight', true);
+assert(trShift !== null, 'BracketRight+Shift maps to trim');
+if (trShift) {
+  assert(trShift.edge === 'out', 'BracketRight+Shift → out edge');
+  assert(trShift.extend === true, 'BracketRight+Shift → extend');
+}
+
+// Unrelated key codes → null (no trim).
+assert(trimFromKeyEvent('KeyA', false) === null, 'KeyA is not a trim key');
+assert(trimFromKeyEvent('KeyS', false) === null, 'KeyS is not a trim key (split)');
+assert(trimFromKeyEvent('Space', false) === null, 'Space is not a trim key');
+assert(trimFromKeyEvent('ArrowLeft', false) === null, 'ArrowLeft is not a trim key');
+assert(trimFromKeyEvent('BracketLeft', false) !== trimFromKeyEvent('KeyA', false), 'trim key differs from non-trim');
+
+// ─── Integration: trimFromKeyEvent → trimAction end-to-end ─────────────
+// Simulate the full path: physical key event → trim decision → EditRequest.
+
+// BracketLeft plain → In-edge shrink (+1 frame delta).
+const e2eIn = trimFromKeyEvent('BracketLeft', false);
+if (e2eIn) {
+  const result = trimAction({ ...base, selectedId: A, edge: e2eIn.edge, extend: e2eIn.extend });
+  assert(result.kind === 'ready', 'e2e BracketLeft → ready');
+  if (result.kind === 'ready' && result.request.type === 'trim') {
+    assert(result.request.edge === 'in', 'e2e BracketLeft → in edge');
+    assert(result.request.delta === FRAME, `e2e BracketLeft delta is +1 frame, got ${result.request.delta}`);
+  } else {
+    throw new Error('FAILED: e2e BracketLeft should produce trim request');
+  }
+}
+
+// BracketRight+Shift → Out-edge grow (+1 frame delta).
+const e2eOutGrow = trimFromKeyEvent('BracketRight', true);
+if (e2eOutGrow) {
+  const result = trimAction({ ...base, selectedId: A, edge: e2eOutGrow.edge, extend: e2eOutGrow.extend });
+  assert(result.kind === 'ready', 'e2e BracketRight+Shift → ready');
+  if (result.kind === 'ready' && result.request.type === 'trim') {
+    assert(result.request.edge === 'out', 'e2e BracketRight+Shift → out edge');
+    assert(result.request.delta === FRAME, `e2e BracketRight+Shift delta is +1 frame (grow), got ${result.request.delta}`);
+  } else {
+    throw new Error('FAILED: e2e BracketRight+Shift should produce trim request');
+  }
+}
+
+console.log('trimModel.test.ts: trimFromKeyEvent checks passed');
