@@ -146,7 +146,7 @@ fn undo_redo_background_music() {
     assert!(branch.project().background_music.is_some());
 
     // Undo
-    let rev_after_set = branch.head();
+    let _rev_after_set = branch.head();
     branch.undo(&media).unwrap();
     assert!(branch.project().background_music.is_none());
 
