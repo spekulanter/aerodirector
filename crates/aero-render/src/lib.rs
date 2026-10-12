@@ -491,8 +491,11 @@ fn filter_script_for_decode(
                     .min(s.frame_count);
                 // xfade offset is in SECONDS, not frames. Convert: offset_frames / fps = offset_secs.
                 let offset_frames = cumulative_frames - transition_frames;
+                #[allow(clippy::float_arithmetic)]
                 let fps = graph.frame_rate.num as f64 / graph.frame_rate.den as f64;
+                #[allow(clippy::float_arithmetic)]
                 let offset_secs = offset_frames as f64 / fps;
+                #[allow(clippy::float_arithmetic)]
                 let duration_secs = transition_frames as f64 / fps;
                 script.push_str(&format!(
                     "{}{}xfade=transition=fade:duration={}:offset={}{};\n",
@@ -551,6 +554,7 @@ fn filter_script_for_decode(
         // Compute total video duration in seconds from total_frames and frame_rate.
         let fps_num = graph.frame_rate.num as f64;
         let fps_den = graph.frame_rate.den as f64;
+        #[allow(clippy::float_arithmetic)]
         let total_duration_secs = (graph.total_frames as f64 * fps_den) / fps_num;
 
         // BGM filter chain: atrim to video duration, apply volume, pad if shorter
