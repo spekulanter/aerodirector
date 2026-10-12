@@ -7,7 +7,7 @@
 // Sibling of dragReorderModel.ts. The keyboard ±1-frame path is trimModel.ts;
 // this model shares its sign convention, minimum-duration rule and grid, and
 // adds pointer mapping plus source-duration bounds.
-import type { EditRequest, ExactTime, TimelineClip } from '../bindings.ts';
+import type { EditRequest, ExactTime, MediaDescriptor, SrcTime, TimelineClip } from '../bindings.ts';
 import { FLICKS_PER_SECOND, snapToFlicks } from '../api/time.ts';
 
 export type DragTrimEdge = 'in' | 'out';
@@ -149,4 +149,91 @@ export function dragTrimAction(input: DragTrimInput): DragTrimAction {
     delta,
     request: { type: 'trim', clip_id: clip.clip_id, edge, delta },
   };
+}
+
+/// Sequence flicks represented by a native source timestamp (ticks × time_base
+/// seconds → flicks). Integer-only; the exact rational time base is preserved.
+export function srcTimeFlicks(t: SrcTime): bigint {
+  const den = BigInt(t.time_base.den);
+  if (den === 0n) return 0n;
+  return (BigInt(t.ticks) * BigInt(t.time_base.num) * FLICKS_PER_SECOND) / den;
+}
+
+/// Total source length of a media descriptor in sequence flicks, or null when
+/// the media is not in the project. Used to bound the Out-edge grow.
+export function mediaSourceFlicks(media: readonly MediaDescriptor[], mediaId: string): bigint | null {
+  const descriptor = media.find((m) => m.id === mediaId);
+  return descriptor ? srcTimeFlicks(descriptor.duration) : null;
+}
+
+/// A trim gesture in progress: the grabbed edge, the pointer start, and the
+/// box/grid the drag was measured against. Immutable; updateTrimDrag returns a
+/// fresh action rather than mutating this.
+export interface TrimDragSession {
+  readonly clipId: string;
+  readonly edge: DragTrimEdge;
+  readonly startPointerX: number;
+  readonly box: ClipBox;
+  readonly grid: bigint;
+  readonly mediaSourceFlicks: bigint | null;
+}
+
+/// Outcome of a pointer-down on a clip: no edge was grabbed (so the reorder
+/// path is free to run), the edge was grabbed but trim is not allowed, or the
+/// edge was grabbed and a trim gesture started.
+export type TrimDragStart =
+  | { kind: 'no-edge' }
+  | { kind: 'disabled'; edge: DragTrimEdge; reason: string }
+  | { kind: 'active'; session: TrimDragSession };
+
+export interface BeginTrimDragInput {
+  boxes: readonly ClipBox[];
+  clipId: string;
+  /// Pointer X in container space at pointer-down.
+  pointerX: number;
+  grid: bigint | null;
+  busy: boolean;
+  mediaSourceFlicks: bigint | null;
+  handlePx?: number;
+}
+
+/// Decide whether pointer-down on a clip begins a trim gesture. The edge comes
+/// from the hit zone; the busy/unready/protected guards come from
+/// dragTrimAction, so a disabled outcome carries the model's reason.
+export function beginTrimDrag(input: BeginTrimDragInput): TrimDragStart {
+  const { boxes, clipId, pointerX, grid, busy, mediaSourceFlicks: source, handlePx } = input;
+  const box = boxes.find((b) => b.clip.clip_id === clipId);
+  if (!box) return { kind: 'no-edge' };
+  const edge = trimEdgeAtX(box, pointerX, handlePx);
+  if (edge === null) return { kind: 'no-edge' };
+  if (grid === null) return { kind: 'disabled', edge, reason: 'Timeline grid is not ready yet.' };
+  const guard = dragTrimAction({ box, edge, startPointerX: pointerX, pointerX, grid, busy, mediaSourceFlicks: source });
+  if (guard.kind === 'disabled') return { kind: 'disabled', edge, reason: guard.reason };
+  return {
+    kind: 'active',
+    session: { clipId, edge, startPointerX: pointerX, box, grid, mediaSourceFlicks: source },
+  };
+}
+
+/// Recompute the live action as the pointer moves during an active gesture.
+export function updateTrimDrag(session: TrimDragSession, pointerX: number): DragTrimAction {
+  return dragTrimAction({
+    box: session.box,
+    edge: session.edge,
+    startPointerX: session.startPointerX,
+    pointerX,
+    grid: session.grid,
+    busy: false,
+    mediaSourceFlicks: session.mediaSourceFlicks,
+  });
+}
+
+/// Human-readable, signed frame delta (or the reason/absence of a change) for
+/// the live status region during a drag.
+export function describeTrimAction(action: DragTrimAction, grid: bigint): string {
+  const edge = action.edge === 'in' ? 'in' : 'out';
+  if (action.kind === 'disabled') return action.reason;
+  if (action.kind === 'noop') return `Trim ${edge}: no frame change.`;
+  const frames = Math.round(action.delta / Number(grid));
+  return `Trim ${edge} ${frames > 0 ? '+' : ''}${frames}f`;
 }

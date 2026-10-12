@@ -1,9 +1,9 @@
 // Focused checks for the mouse edge-drag trim model.
 // Self-asserting script, same convention as dragReorderModel.test.ts.
 // Run: node --experimental-strip-types src/studio/dragTrimModel.test.ts
-import { dragTrimAction, trimEdgeAtX, TRIM_HANDLE_PX } from './dragTrimModel.ts';
+import { dragTrimAction, trimEdgeAtX, TRIM_HANDLE_PX, beginTrimDrag, updateTrimDrag, describeTrimAction, mediaSourceFlicks, srcTimeFlicks } from './dragTrimModel.ts';
 import type { ClipBox } from './dragTrimModel.ts';
-import type { ExactTime, TimelineClip } from '../bindings.ts';
+import type { ExactTime, MediaDescriptor, TimelineClip } from '../bindings.ts';
 
 function assert(cond: boolean, what: string) {
   if (!cond) throw new Error(`FAILED: ${what}`);
@@ -235,3 +235,66 @@ if (grabbed) {
 }
 
 console.log('dragTrimModel.test.ts: all checks passed');
+
+// ─── Event/model session: pointer-down → move → committed request ──────
+
+// mediaSourceFlicks: a descriptor whose duration is 2s = 60 frames at 30fps.
+const mediaDesc = { id: 'med_0000000000000001', duration: { ticks: '2', time_base: { num: 1, den: 1 } } } as unknown as MediaDescriptor;
+assert(srcTimeFlicks({ ticks: '1', time_base: { num: 1, den: 30 } }) === BigInt(FRAME), 'srcTimeFlicks: 1/30 s = 1 frame');
+assert(srcTimeFlicks({ ticks: '2', time_base: { num: 1, den: 1 } }) === BigInt(FRAME * 60), 'srcTimeFlicks: 2 s = 60 frames');
+assert(mediaSourceFlicks([mediaDesc], 'med_0000000000000001') === BigInt(FRAME * 60), 'mediaSourceFlicks resolves the descriptor');
+assert(mediaSourceFlicks([mediaDesc], 'med_ffffffffffffffff') === null, 'mediaSourceFlicks null for unknown media');
+
+const sessionBoxes: ClipBox[] = [boxA];
+
+// Grabbing the middle selects no edge, so the reorder path stays free.
+const midGrab = beginTrimDrag({ boxes: sessionBoxes, clipId: A, pointerX: 50, grid: GRID, busy: false, mediaSourceFlicks: MEDIA });
+assert(midGrab.kind === 'no-edge', 'middle grab is no-edge');
+
+// Grabbing the left handle starts an In gesture.
+const leftGrab = beginTrimDrag({ boxes: sessionBoxes, clipId: A, pointerX: 4, grid: GRID, busy: false, mediaSourceFlicks: MEDIA });
+assert(leftGrab.kind === 'active', 'left handle starts a trim');
+if (leftGrab.kind === 'active') {
+  assert(leftGrab.session.edge === 'in', 'session edge is in');
+  // Move the pointer 30px right → +3 frames shrink.
+  const moved = updateTrimDrag(leftGrab.session, 34);
+  assert(moved.kind === 'ready', 'move produces a ready request');
+  if (moved.kind === 'ready' && moved.request.type === 'trim') {
+    assert(moved.request.edge === 'in', 'session request edge is in');
+    assert(moved.request.delta === 3 * FRAME, `session delta is +3 frames, got ${moved.request.delta}`);
+    assert(moved.request.clip_id === A, 'session request clip_id preserved');
+    assert(describeTrimAction(moved, GRID) === 'Trim in +3f', `ready description, got ${describeTrimAction(moved, GRID)}`);
+  } else {
+    throw new Error('FAILED: moved should produce a trim request');
+  }
+  // Back to the start → noop, so no edit is committed.
+  const back = updateTrimDrag(leftGrab.session, 4);
+  assert(back.kind === 'noop', 'returning to the start is a noop');
+  assert(describeTrimAction(back, GRID) === 'Trim in: no frame change.', 'noop description');
+}
+
+// Grabbing the right handle starts an Out gesture.
+const rightGrab = beginTrimDrag({ boxes: sessionBoxes, clipId: A, pointerX: 96, grid: GRID, busy: false, mediaSourceFlicks: MEDIA });
+assert(rightGrab.kind === 'active', 'right handle starts a trim');
+if (rightGrab.kind === 'active') {
+  assert(rightGrab.session.edge === 'out', 'session edge is out');
+  // Out grow during the session is capped by the media tail (60 - 40 = 20f).
+  const big = updateTrimDrag(rightGrab.session, 496);
+  assert(big.kind === 'ready', 'oversized out grow is ready (clamped)');
+  if (big.kind === 'ready' && big.request.type === 'trim') {
+    assert(big.request.delta === 20 * FRAME, `session out grow clamps to 20 frames, got ${big.request.delta}`);
+  } else {
+    throw new Error('FAILED: big should produce a trim request');
+  }
+}
+
+// Guards surface as disabled starts carrying the model's reason.
+const protectedGrab = beginTrimDrag({ boxes: [{ clip: clip(A, 0, FRAME * 10, srcIn, srcOut, true), left: 0, width: 100 }], clipId: A, pointerX: 4, grid: GRID, busy: false, mediaSourceFlicks: MEDIA });
+assert(protectedGrab.kind === 'disabled', 'protected edge grab is disabled');
+if (protectedGrab.kind === 'disabled') assert(/Protected/.test(protectedGrab.reason), 'protected start reason');
+const busyGrab = beginTrimDrag({ boxes: sessionBoxes, clipId: A, pointerX: 4, grid: GRID, busy: true, mediaSourceFlicks: MEDIA });
+assert(busyGrab.kind === 'disabled', 'busy edge grab is disabled');
+const unreadyGrab = beginTrimDrag({ boxes: sessionBoxes, clipId: A, pointerX: 4, grid: null, busy: false, mediaSourceFlicks: MEDIA });
+assert(unreadyGrab.kind === 'disabled', 'unready edge grab is disabled');
+
+console.log('dragTrimModel.test.ts: session/event checks passed');
