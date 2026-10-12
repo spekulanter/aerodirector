@@ -36,6 +36,7 @@ function demoState(): ProjectState {
     project_path: 'demo://browser-only',
     dirty: true,
     thumbnails: [],
+    background_music: null,
   };
 }
 
@@ -73,7 +74,8 @@ export const demoApi = {
       request.type === 'set_source_rule' ||
       request.type === 'set_audio_gain' ||
       request.type === 'set_audio_fade_in' ||
-      request.type === 'set_audio_fade_out'
+      request.type === 'set_audio_fade_out' ||
+      request.type === 'set_background_music'
     ) {
       notSimulated(`${request.type} edit`);
     }
