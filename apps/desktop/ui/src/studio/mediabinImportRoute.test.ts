@@ -25,41 +25,6 @@ function readSource(relativeUrl: string): string {
   return readFileSync(new URL(relativeUrl, import.meta.url), 'utf8');
 }
 
-function findBlockEnd(src: string, start: number): number {
-  let depth = 0;
-  let i = start;
-  while (i < src.length) {
-    const c = src[i];
-    if (c === "'" || c === '"' || c === '`') {
-      const quote = c;
-      i += 1;
-      while (i < src.length && src[i] !== quote) {
-        if (src[i] === '\\') i += 1;
-        i += 1;
-      }
-      i += 1;
-      continue;
-    }
-    if (c === '/' && src[i + 1] === '/') {
-      while (i < src.length && src[i] !== '\n') i += 1;
-      continue;
-    }
-    if (c === '/' && src[i + 1] === '*') {
-      i += 2;
-      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i += 1;
-      i += 2;
-      continue;
-    }
-    if (c === '(' || c === '[' || c === '{') depth += 1;
-    if (c === ')' || c === ']' || c === '}') {
-      depth -= 1;
-      if (depth === 0) return i + 1;
-    }
-    i += 1;
-  }
-  return -1;
-}
-
 function findComponentEnd(src: string, start: number): number {
   let idx = start;
   let first = true;
