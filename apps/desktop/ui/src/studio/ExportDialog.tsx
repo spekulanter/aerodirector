@@ -92,6 +92,9 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                   Revision snapshot: {activeJob.completion.revision}
                 </div>
               )}
+              {activeJob.completion?.warning && (
+                <ErrorBanner message={activeJob.completion.warning} />
+              )}
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
