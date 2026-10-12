@@ -1,0 +1,179 @@
+//! Tests for transition (dissolve) support in the project model and commands.
+
+use aero_core::command::{Command, compile};
+use aero_core::ids::{ClipId, MediaId};
+use aero_core::model::{ClipContent, MediaRegistry, Project, V1};
+use aero_core::source::SourceMap;
+use aero_core::time::{FrameRate, Rational32, SeqTime, SrcTime};
+
+const RATE: FrameRate = FrameRate::Fps29_97;
+const F: i64 = RATE.frame_flicks();
+
+fn media_registry() -> MediaRegistry {
+    let mut reg = MediaRegistry::default();
+    reg.insert(aero_core::model::MediaInfo {
+        id: MediaId(1),
+        time_base: Rational32::new(1, 90_000),
+        available_start: SrcTime::new(0, Rational32::new(1, 90_000)),
+        available_end: SrcTime::new(9_000_000, Rational32::new(1, 90_000)),
+        has_video: true,
+        has_audio: false,
+    });
+    reg
+}
+
+fn new_project() -> Project {
+    Project::new_mvp(aero_core::ids::ProjectId(1), RATE)
+}
+
+fn media_content() -> ClipContent {
+    ClipContent::Media {
+        media: MediaId(1),
+        source: SourceMap::new(SrcTime::new(0, Rational32::new(1, 90_000))),
+    }
+}
+
+#[test]
+fn transition_field_defaults_to_zero() {
+    let project = new_project();
+    let reg = media_registry();
+
+    // Add a clip without transition
+    let cmd = Command::AddClip {
+        track: V1,
+        clip_id: ClipId(1),
+        content: media_content(),
+        start: SeqTime(0),
+        duration: SeqTime(10 * F),
+        protected: true,
+    };
+
+    let ops = compile(&cmd, &project, &reg).unwrap();
+    let mut project_after = project.clone();
+    ops.apply(&mut project_after).unwrap();
+
+    let clip = project_after.find_clip(ClipId(1)).unwrap().1;
+    assert_eq!(clip.transition_in_frames, 0);
+}
+
+#[test]
+fn set_transition_command_updates_clip() {
+    let mut project = new_project();
+    let reg = media_registry();
+
+    // Add a clip
+    let cmd = Command::AddClip {
+        track: V1,
+        clip_id: ClipId(1),
+        content: media_content(),
+        start: SeqTime(0),
+        duration: SeqTime(10 * F),
+        protected: true,
+    };
+    let ops = compile(&cmd, &project, &reg).unwrap();
+    ops.apply(&mut project).unwrap();
+
+    // Set transition
+    let cmd = Command::SetTransition {
+        clip: ClipId(1),
+        frames: 24,
+    };
+    let ops = compile(&cmd, &project, &reg).unwrap();
+    ops.apply(&mut project).unwrap();
+
+    let clip = project.find_clip(ClipId(1)).unwrap().1;
+    assert_eq!(clip.transition_in_frames, 24);
+}
+
+#[test]
+fn set_transition_undo_restores_zero() {
+    let mut project = new_project();
+    let reg = media_registry();
+
+    // Add a clip
+    let cmd = Command::AddClip {
+        track: V1,
+        clip_id: ClipId(1),
+        content: media_content(),
+        start: SeqTime(0),
+        duration: SeqTime(10 * F),
+        protected: true,
+    };
+    let ops = compile(&cmd, &project, &reg).unwrap();
+    ops.apply(&mut project).unwrap();
+
+    // Set transition
+    let cmd = Command::SetTransition {
+        clip: ClipId(1),
+        frames: 24,
+    };
+    let ops = compile(&cmd, &project, &reg).unwrap();
+    let inverse = ops.inverse();
+    ops.apply(&mut project).unwrap();
+
+    // Undo
+    inverse.apply(&mut project).unwrap();
+
+    let clip = project.find_clip(ClipId(1)).unwrap().1;
+    assert_eq!(clip.transition_in_frames, 0);
+}
+
+#[test]
+fn backward_compatible_serialization_omits_zero_transition() {
+    let clip = aero_core::model::Clip {
+        id: ClipId(1),
+        seq: aero_core::time::SeqRange::new(SeqTime(0), SeqTime(10 * F)),
+        content: media_content(),
+        protected: true,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
+        transition_in_frames: 0,
+    };
+
+    let json = serde_json::to_string(&clip).unwrap();
+    assert!(!json.contains("transition_in_frames"));
+}
+
+#[test]
+fn backward_compatible_deserialization_defaults_to_zero() {
+    // Create a clip with transition_in_frames = 0, serialize it,
+    // remove the field from JSON, then deserialize - should default to 0
+    let clip = aero_core::model::Clip {
+        id: ClipId(1),
+        seq: aero_core::time::SeqRange::new(SeqTime(0), SeqTime(10 * F)),
+        content: media_content(),
+        protected: true,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
+        transition_in_frames: 0,
+    };
+
+    let mut json_value = serde_json::to_value(&clip).unwrap();
+    // Remove the transition_in_frames field to simulate old JSON
+    if let Some(obj) = json_value.as_object_mut() {
+        obj.remove("transition_in_frames");
+    }
+
+    let deserialized: aero_core::model::Clip = serde_json::from_value(json_value).unwrap();
+    assert_eq!(deserialized.transition_in_frames, 0);
+}
+
+#[test]
+fn serialization_includes_nonzero_transition() {
+    let clip = aero_core::model::Clip {
+        id: ClipId(1),
+        seq: aero_core::time::SeqRange::new(SeqTime(0), SeqTime(10 * F)),
+        content: media_content(),
+        protected: true,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
+        transition_in_frames: 24,
+    };
+
+    let json = serde_json::to_string(&clip).unwrap();
+    assert!(json.contains("transition_in_frames"));
+    assert!(json.contains("24"));
+}

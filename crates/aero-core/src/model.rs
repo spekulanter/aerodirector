@@ -71,6 +71,16 @@ pub struct Clip {
     #[serde(default)]
     #[serde(skip_serializing_if = "is_zero_time")]
     pub audio_fade_out: SeqTime,
+
+    /// Transition duration in frames (0 = hard cut from previous clip).
+    /// Default 0. Applied at clip start as a dissolve from the previous clip.
+    /// Only applies to Cinematic One Tap style; Highlight uses hard cuts.
+    /// The renderer uses FFmpeg xfade to create the dissolve effect.
+    /// The timeline stays contiguous; the output is shorter by transition_frames
+    /// per transition (xfade overlaps the frames).
+    #[serde(default)]
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    pub transition_in_frames: u64,
 }
 
 pub fn default_protected() -> bool {
@@ -87,6 +97,10 @@ pub fn is_zero_db(v: &f64) -> bool {
 
 pub fn is_zero_time(t: &SeqTime) -> bool {
     t.0 == 0
+}
+
+pub fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
 }
 
 impl Clip {

@@ -106,6 +106,8 @@ pub struct PlannedClip {
     pub sequence_frames: u64,
     pub score: u16,
     pub reasons: Vec<String>,
+    /// Transition duration in frames (0 = hard cut). Cinematic uses 24-frame dissolve.
+    pub transition_in_frames: u64,
 }
 
 impl PlannedClip {
@@ -150,7 +152,17 @@ pub struct Plan {
 
 impl Plan {
     pub fn requests(&self) -> Option<Vec<EditRequest>> {
-        self.clips.iter().map(PlannedClip::request).collect()
+        let mut reqs: Vec<EditRequest> = Vec::new();
+        for clip in &self.clips {
+            reqs.push(clip.request()?);
+            if clip.transition_in_frames > 0 {
+                reqs.push(EditRequest::SetTransition {
+                    clip_id: clip.clip_id,
+                    frames: clip.transition_in_frames,
+                });
+            }
+        }
+        Some(reqs)
     }
 }
 
@@ -399,6 +411,7 @@ fn materialize(
     pool: &[Pending],
     mut chosen: Chosen,
     mut decisions: Vec<Option<Decision>>,
+    apply_transitions: bool,
 ) -> Result<(Vec<PlannedClip>, Vec<CandidateOutcome>), PlanError> {
     if style == Style::Cinematic {
         chosen.sort_by_key(|&(j, ..)| (pool[j].media_id, pool[j].source_in));
@@ -412,6 +425,14 @@ fn materialize(
             .map(ClipId)
             .ok_or(PlanError::ClipIdOverflow(first_clip_id))?;
         decisions[j] = Some(Decision::Selected(clip_id));
+        // Cinematic style: 24-frame dissolve between clips (except first).
+        // Highlight style: hard cuts (0 frames).
+        // Only apply transitions during initial planning, not regeneration.
+        let transition_in_frames = if apply_transitions && style == Style::Cinematic && k > 0 {
+            24
+        } else {
+            0
+        };
         clips.push(PlannedClip {
             clip_id,
             media_id: c.media_id,
@@ -421,6 +442,7 @@ fn materialize(
             sequence_frames: to_u64(frames)?,
             score: c.score,
             reasons: c.reasons.to_vec(),
+            transition_in_frames,
         });
     }
     let outcomes = pool
@@ -464,6 +486,7 @@ pub fn plan(
         &pool,
         chosen,
         decisions,
+        true, // apply_transitions: initial planning gets transitions
     )?;
 
     let achieved = target_frames - remaining;

@@ -478,6 +478,10 @@ enum ReceiptCommand {
         #[serde(with = "seq_decimal")]
         duration: SeqTime,
     },
+    SetTransition {
+        clip: ClipId,
+        frames: u64,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -540,6 +544,7 @@ impl From<Command> for ReceiptCommand {
             Command::SetAudioGain { clip, gain_db } => Self::SetAudioGain { clip, gain_db },
             Command::SetAudioFadeIn { clip, duration } => Self::SetAudioFadeIn { clip, duration },
             Command::SetAudioFadeOut { clip, duration } => Self::SetAudioFadeOut { clip, duration },
+            Command::SetTransition { clip, frames } => Self::SetTransition { clip, frames },
         }
     }
 }
@@ -601,6 +606,7 @@ impl From<ReceiptCommand> for Command {
             ReceiptCommand::SetAudioFadeOut { clip, duration } => {
                 Self::SetAudioFadeOut { clip, duration }
             }
+            ReceiptCommand::SetTransition { clip, frames } => Self::SetTransition { clip, frames },
         }
     }
 }
