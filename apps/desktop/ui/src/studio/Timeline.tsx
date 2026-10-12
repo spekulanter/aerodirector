@@ -179,16 +179,24 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           void edit({ type: 'delete', clip_id: selectedClip.clip_id });
           setSelected(null);
         }
-      } else if (trimFromKeyEvent(e.code, e.shiftKey, e.key)) {
-        e.preventDefault();
-        const trim = trimFromKeyEvent(e.code, e.shiftKey, e.key)!;
-        const action = trimAction({ clips, selectedId: selected, edge: trim.edge, extend: trim.extend, busy, grid });
-        if (action.kind === 'disabled') {
-          setMessage(action.reason);
-          return;
+      } else if (key === '[' || key === ']' || key === '{' || key === '}') {
+        // Skip trim if Ctrl/Meta is held without Alt (browser/OS shortcuts).
+        // Allow AltGr (Ctrl+Alt on Windows/Linux) for international bracket input.
+        if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+          // Ctrl/Meta without Alt → skip (browser shortcut like Ctrl+Z).
+        } else {
+          const trim = trimFromKeyEvent(e.shiftKey, e.key);
+          if (trim) {
+            e.preventDefault();
+            const action = trimAction({ clips, selectedId: selected, edge: trim.edge, extend: trim.extend, busy, grid });
+            if (action.kind === 'disabled') {
+              setMessage(action.reason);
+              return;
+            }
+            setMessage(null);
+            void edit(action.request);
+          }
         }
-        setMessage(null);
-        void edit(action.request);
       } else if (key === 'm' || key === 'M') {
         e.preventDefault();
         if (grid === null) {
