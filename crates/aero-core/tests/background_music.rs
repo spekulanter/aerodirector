@@ -3,9 +3,7 @@
 use aero_core::command::Command;
 use aero_core::history::Branch;
 use aero_core::ids::ProjectId;
-use aero_core::model::{
-    BackgroundMusic, MediaRegistry, Project, ValidationError,
-};
+use aero_core::model::{BackgroundMusic, MediaRegistry, Project, ValidationError};
 use aero_core::op::Op;
 use aero_core::snapshot::{canonical_bytes, from_canonical_bytes};
 use aero_core::time::FrameRate;

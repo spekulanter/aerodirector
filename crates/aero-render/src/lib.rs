@@ -554,10 +554,7 @@ fn filter_script_for_decode(
         let total_duration_secs = (graph.total_frames as f64 * fps_den) / fps_num;
 
         // BGM filter chain: atrim to video duration, apply volume, pad if shorter
-        let mut bgm_filters = format!(
-            "atrim=0:{:.6},asetpts=PTS-STARTPTS",
-            total_duration_secs
-        );
+        let mut bgm_filters = format!("atrim=0:{:.6},asetpts=PTS-STARTPTS", total_duration_secs);
         if bgm_spec.volume_db.abs() > f64::EPSILON {
             bgm_filters.push_str(&format!(",volume={:.1}dB", bgm_spec.volume_db));
         }
@@ -569,9 +566,7 @@ fn filter_script_for_decode(
             total_duration_secs
         ));
 
-        script.push_str(&format!(
-            "[{bgm_input_index}:a:0]{bgm_filters}[bgm];\n"
-        ));
+        script.push_str(&format!("[{bgm_input_index}:a:0]{bgm_filters}[bgm];\n"));
         // Mix BGM with clip audio: duration=first uses clip audio length,
         // normalize=0 preserves original levels without renormalization.
         script.push_str("[outa][bgm]amix=inputs=2:duration=first:normalize=0[outa]\n");
@@ -733,12 +728,14 @@ fn build_spec_with_decode(
         ]);
     }
     // Add BGM file as additional input when present and audio is included.
-    let include_bgm = bgm.is_some() && audio == AudioMode::SourceAudio && settings != RenderSettings::Preview;
+    let include_bgm =
+        bgm.is_some() && audio == AudioMode::SourceAudio && settings != RenderSettings::Preview;
     if include_bgm {
         let bgm_spec = bgm.unwrap();
         args.extend(["-i".into(), bgm_spec.file_path.clone().into_os_string()]);
     }
-    let script = filter_script_for_decode(graph, media, resolver, settings, decode_mode, audio, bgm)?;
+    let script =
+        filter_script_for_decode(graph, media, resolver, settings, decode_mode, audio, bgm)?;
     fs::write(script_path, &script)?;
 
     // Map outputs based on whether audio is included in the filter graph.
@@ -824,17 +821,7 @@ pub fn export<R: ProcessRunner>(
     progress: impl FnMut(RenderProgress),
 ) -> Result<(Encoder, DecodeMode, Duration), RenderError> {
     export_with_bgm(
-        runner,
-        graph,
-        media,
-        resolver,
-        settings,
-        ffmpeg,
-        out_path,
-        overwrite,
-        cancel,
-        audio,
-        None,
+        runner, graph, media, resolver, settings, ffmpeg, out_path, overwrite, cancel, audio, None,
         progress,
     )
 }

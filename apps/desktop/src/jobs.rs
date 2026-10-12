@@ -603,10 +603,12 @@ fn start_render(
                 let bgm_spec = {
                     let guard = project.lock().map_err(|_| error("render_failed"))?;
                     let p = guard.as_ref().ok_or_else(|| error("render_failed"))?;
-                    p.session.background_music().map(|bgm| aero_render::BackgroundMusicSpec {
-                        file_path: bgm.file_path.clone(),
-                        volume_db: bgm.volume_db,
-                    })
+                    p.session
+                        .background_music()
+                        .map(|bgm| aero_render::BackgroundMusicSpec {
+                            file_path: bgm.file_path.clone(),
+                            volume_db: bgm.volume_db,
+                        })
                 };
                 let (_, _, elapsed) = aero_render::export_with_bgm(
                     &SystemRunner,

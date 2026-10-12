@@ -185,10 +185,13 @@ fn get_state_inner(state: &AppState) -> Result<ProjectState, ApiError> {
             .map(|p| p.to_string_lossy().into_owned()),
         dirty: project.dirty,
         thumbnails: jobs::thumbnails(project.session.media_list()),
-        background_music: project.session.background_music().map(|bgm| BackgroundMusicState {
-            file_path: bgm.file_path.to_string_lossy().into_owned(),
-            volume_db: bgm.volume_db,
-        }),
+        background_music: project
+            .session
+            .background_music()
+            .map(|bgm| BackgroundMusicState {
+                file_path: bgm.file_path.to_string_lossy().into_owned(),
+                volume_db: bgm.volume_db,
+            }),
     })
 }
 /// Read-only project settings, straight from the open session.
