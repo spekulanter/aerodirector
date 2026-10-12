@@ -890,3 +890,36 @@ fn no_source_reuse_across_two_gaps_plus_tail() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Regression: consecutive protected anchors with Cinematic dissolves must not
+// produce a frame deficit.  The render graph total_frames is the timeline
+// extent (Σ durations), not the FFmpeg output length (Σ durations − transition
+// overlap).  The planner fills raw timeline gaps exactly, so achieved_frames
+// equals target_frames regardless of preserved dissolves between anchors.
+// ---------------------------------------------------------------------------
+#[test]
+fn consecutive_anchor_dissolves_do_not_cause_frame_deficit() {
+    // 30 fps, 6 clips of 5 s each (150 frames), Cinematic style with 24-frame
+    // dissolves between consecutive clips.
+    let (mut s, _, reports) = fixture_30s();
+
+    // Protect clips 100–103: four consecutive anchors with three 24-frame
+    // dissolves between them (72 frames of overlap).  The render graph must
+    // report the timeline extent (2700), not the FFmpeg output length.
+    protect(&mut s, &[100, 101, 102, 103]);
+
+    let out = gap_regen(
+        &mut s,
+        &request(Style::Cinematic, 90, FrameRate::Fps30, 200),
+        &reports,
+    )
+    .unwrap();
+
+    assert!(out.changed);
+    assert_eq!(out.target_frames, 2700);
+    assert_eq!(out.achieved_frames, 2700);
+    assert_eq!(out.shortfall_frames, 0);
+    assert_gap_free(&s);
+    assert_eq!(render_frames(&s), 2700);
+}
