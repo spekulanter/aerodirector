@@ -10,6 +10,7 @@ import { useJobs } from '../project/jobStore';
 import { timelineViewIsStale } from '../project/jobSession';
 import { PinControls } from './PinControls';
 import { protectionToggle } from './protectionModel';
+import { reorderAction } from './reorderModel';
 import { resolveManualGrid } from './timelineGrid';
 
 interface Box {
@@ -222,11 +223,25 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         }
         const delta = key === ',' ? -grid : grid;
         setPlayhead((p) => Math.max(0, Number(snapToFlicks(BigInt(p) + delta, grid))));
+      } else if (e.altKey && e.shiftKey && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+        e.preventDefault();
+        if (grid === null) {
+          setMessage(manual.notice);
+          return;
+        }
+        const direction = key === 'ArrowLeft' ? 'left' : 'right';
+        const action = reorderAction({ clips, selectedId: selected, direction, busy, hasGrid: true });
+        if (action.kind === 'disabled') {
+          setMessage(action.reason);
+          return;
+        }
+        setMessage(null);
+        void edit(action.request);
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [busy, selectedClip, playhead, grid, manual.notice, edit, undo, redo]);
+  }, [busy, selectedClip, playhead, grid, manual.notice, edit, undo, redo, clips, selected]);
 
   const setPlayheadFromClientX = (clientX: number) => {
     const container = containerRef.current;
@@ -276,7 +291,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
         keys: , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
         S split · [ ] trim edge (Shift extends) · M move to playhead · Del delete ·
-        Shift+Del ripple · Ctrl+Z/Y undo/redo
+        Shift+Del ripple · Alt+Shift+←/→ reorder · Ctrl+Z/Y undo/redo
       </div>
       {grid === null && (
         <div role="status" style={{ color: 'var(--color-text-muted)', fontSize: '11px', marginBottom: '4px' }}>
