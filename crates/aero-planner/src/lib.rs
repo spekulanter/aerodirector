@@ -476,9 +476,17 @@ pub fn plan(
         return Err(PlanError::InvalidTarget(request.target_seconds));
     }
 
+    // Batch command limit: Cinematic style generates 2N-1 commands for N clips
+    // (Append + SetTransition for each clip after the first), so max clips = 25.
+    // Highlight style generates N commands, so max clips = 50.
+    let max_clips = match request.style {
+        Style::Cinematic => MAX_BATCH_COMMANDS.div_ceil(2),
+        Style::Highlight => MAX_BATCH_COMMANDS,
+    };
+
     let mut pool = build_pool(request.style, request.sequence_rate, media, reports)?;
     sort_pool(&mut pool);
-    let (chosen, decisions, remaining) = select(&pool, target_frames, MAX_BATCH_COMMANDS)?;
+    let (chosen, decisions, remaining) = select(&pool, target_frames, max_clips)?;
     let selected = chosen.len();
     let (clips, outcomes) = materialize(
         request.style,
@@ -531,7 +539,16 @@ pub fn apply_initial_plan(
         return Err(ApplyError::EmptyPlan);
     }
     let ids: BTreeSet<_> = plan.clips.iter().map(|c| c.clip_id).collect();
-    if plan.clips.len() > MAX_BATCH_COMMANDS || ids.len() != plan.clips.len() {
+    // Validate actual command count, not just clip count.
+    // Cinematic style: N clips = 2N-1 commands (Append + SetTransition for each after first).
+    // Highlight style: N clips = N commands.
+    let command_count = plan.clips.len()
+        + plan
+            .clips
+            .iter()
+            .filter(|c| c.transition_in_frames > 0)
+            .count();
+    if command_count > MAX_BATCH_COMMANDS || ids.len() != plan.clips.len() {
         return Err(ApplyError::InvalidPlan);
     }
     let (rate, _) = session.sequence_settings();
