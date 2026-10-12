@@ -844,7 +844,23 @@ pub fn export_with_bgm<R: ProcessRunner>(
     mut progress: impl FnMut(RenderProgress),
 ) -> Result<(Encoder, DecodeMode, Duration, Option<String>), RenderError> {
     let ffmpeg = ffmpeg.into();
-    match export_with_bgm_inner(
+    // Validate the optional input before starting an encoder fallback chain. An
+    // invalid soundtrack is recoverable; failures after rendering starts are not.
+    let (bgm, warning) = if let Some(spec) =
+        bgm.filter(|_| audio == AudioMode::SourceAudio && settings != RenderSettings::Preview)
+    {
+        if soundtrack_has_audio(&ffmpeg, &spec.file_path)? {
+            (Some(spec), None)
+        } else {
+            (
+                None,
+                Some("Background music is missing, unreadable, or has no audio; exported without it.".into()),
+            )
+        }
+    } else {
+        (None, None)
+    };
+    let (encoder, decode, elapsed) = export_with_bgm_inner(
         runner,
         graph,
         media,
@@ -857,32 +873,47 @@ pub fn export_with_bgm<R: ProcessRunner>(
         audio,
         bgm,
         &mut progress,
-    ) {
-        Ok((encoder, decode, elapsed)) => Ok((encoder, decode, elapsed, None)),
-        Err(_) if bgm.is_some() && !cancel.is_cancelled() => {
-            let (encoder, decode, elapsed) = export_with_bgm_inner(
-                runner,
-                graph,
-                media,
-                resolver,
-                settings,
-                ffmpeg,
-                out_path,
-                overwrite,
-                cancel,
-                audio,
-                None,
-                &mut progress,
-            )?;
-            Ok((
-                encoder,
-                decode,
-                elapsed,
-                Some("Background music could not be read as audio; exported without it.".into()),
-            ))
-        }
-        Err(error) => Err(error),
+    )?;
+    Ok((encoder, decode, elapsed, warning))
+}
+
+fn soundtrack_has_audio(ffmpeg: &Path, soundtrack: &Path) -> Result<bool, RenderError> {
+    if !soundtrack.is_file() {
+        return Ok(false);
     }
+    let probe = if ffmpeg.components().count() > 1 || ffmpeg.is_absolute() {
+        ffmpeg.with_file_name(if cfg!(windows) {
+            "ffprobe.exe"
+        } else {
+            "ffprobe"
+        })
+    } else {
+        PathBuf::from(if cfg!(windows) {
+            "ffprobe.exe"
+        } else {
+            "ffprobe"
+        })
+    };
+    let output = std::process::Command::new(probe)
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=codec_type",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(soundtrack)
+        .output()
+        .map_err(|error| {
+            RenderError::Process(format!("could not inspect background music: {error}"))
+        })?;
+    Ok(output.status.success()
+        && String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .any(|line| line == "audio"))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1370,7 +1401,7 @@ mod tests {
             append(1, 1, 0, 30, (30_000, 1001), Rational32::new(1, 30_000)),
         )
         .unwrap();
-        let g = RenderGraph::from_session(
+        let mut g = RenderGraph::from_session(
             &s,
             FrameRate::Fps29_97,
             OutputResolution {
@@ -1402,6 +1433,44 @@ mod tests {
                 .all(|v| !v.to_string_lossy().contains("&&"))
         );
         assert!(fs::read_to_string(script).unwrap().contains("[0:v:0]"));
+        let mut repeated = g.segments[0].clone();
+        repeated.seq_start = SeqTime(24 * FrameRate::Fps29_97.frame_flicks());
+        repeated.sequence_first_frame = 24;
+        repeated.transition_in_frames = 6;
+        g.segments.push(repeated);
+        g.total_frames = 54;
+        let bgm_path = dir.join("music.wav");
+        let bgm_script = dir.join("multi.filters");
+        let multi = build_spec_with_bgm(
+            &g,
+            &ds,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+            "ffmpeg",
+            &bgm_script,
+            &dir.join("multi.mp4"),
+            Encoder::Libx264,
+            AudioMode::SourceAudio,
+            Some(&BackgroundMusicSpec {
+                file_path: bgm_path.clone(),
+                volume_db: -3.0,
+            }),
+        )
+        .unwrap();
+        let input_args = multi
+            .args
+            .windows(2)
+            .filter(|pair| pair[0] == "-i")
+            .map(|pair| pair[1].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(input_args.len(), 3);
+        assert_eq!(input_args[0], input_args[1]);
+        assert_eq!(input_args[2], bgm_path.as_os_str());
+        let multi_filter = fs::read_to_string(bgm_script).unwrap();
+        assert!(multi_filter.contains("[2:a:0]"));
+        assert!(multi_filter.contains("xfade=transition=fade"));
+        assert!(multi_filter.contains("concat=n=2:v=0:a=1[outa]"));
+        assert!(multi_filter.contains("amix=inputs=2:duration=first:normalize=0"));
         let _ = fs::remove_dir_all(dir);
     }
     #[test]
