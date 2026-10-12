@@ -69,7 +69,7 @@ pub enum SkipReason {
         step_frames: u64,
     },
     TargetReached,
-    /// `MAX_BATCH_COMMANDS` clips were already selected.
+    /// The style-specific clip cap was reached (Cinematic: 25, Highlight: 50).
     BatchLimit,
 }
 
@@ -211,7 +211,7 @@ pub enum ApplyError {
     },
     #[error("media {0} changed since the plan was built")]
     MediaChanged(MediaId),
-    #[error("plan has duplicate clip ids or more than {MAX_BATCH_COMMANDS} clips")]
+    #[error("plan has duplicate clip ids or exceeds {MAX_BATCH_COMMANDS} batch commands")]
     InvalidPlan,
     #[error(transparent)]
     Session(#[from] SessionError),
@@ -510,7 +510,7 @@ pub fn plan(
         shortfall: seconds(remaining, qn, qd)?,
         shortfall_reason: match (remaining, selected) {
             (0, _) => None,
-            (_, MAX_BATCH_COMMANDS) => Some(Shortfall::BatchLimit),
+            (_, s) if s == max_clips => Some(Shortfall::BatchLimit),
             _ => Some(Shortfall::InsufficientCandidates),
         },
         clips,

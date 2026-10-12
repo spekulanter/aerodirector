@@ -420,6 +420,42 @@ fn batch_limit_is_an_explicit_shortfall() {
     assert_eq!(s.timeline_view().unwrap().clips.len(), 50);
 }
 
+#[test]
+fn cinematic_batch_limit_at_25_clips_with_49_commands() {
+    // Cinematic style: 25 clips = 25 Append + 24 SetTransition = 49 commands.
+    // Reaching 25 clips with remaining target should report BatchLimit.
+    let media = [media(1, (30, 1), 3000)];
+    let reports = [(MediaId(1), report((30, 1), 3000, &windows(60, 30)))];
+    let p = plan(
+        &request(Style::Cinematic, 90, FrameRate::Fps30),
+        &media,
+        &reports,
+    )
+    .unwrap();
+    assert_eq!(p.clips.len(), 25, "Cinematic caps at 25 clips");
+    // 25 clips with 24-frame transitions: 25 + 24 = 49 commands.
+    let command_count = p.clips.len()
+        + p.clips
+            .iter()
+            .filter(|c| c.transition_in_frames > 0)
+            .count();
+    assert_eq!(command_count, 49, "25 Append + 24 SetTransition");
+    assert_eq!(
+        p.shortfall_reason,
+        Some(Shortfall::BatchLimit),
+        "reaching 25-clip cap reports BatchLimit"
+    );
+    assert!(p.achieved_frames < p.target_frames, "remaining target");
+    assert!(
+        p.outcomes[25..]
+            .iter()
+            .all(|o| o.decision == Decision::Skipped(SkipReason::BatchLimit))
+    );
+    let mut s = session(FrameRate::Fps30, &media);
+    apply_initial_plan(&mut s, Rev(0), &p).unwrap();
+    assert_eq!(s.timeline_view().unwrap().clips.len(), 25);
+}
+
 fn fixture() -> ([MediaDescriptor; 1], Plan) {
     let media = [media(1, (30, 1), 900)];
     let reports = [(MediaId(1), report((30, 1), 900, &windows(3, 90)))];
