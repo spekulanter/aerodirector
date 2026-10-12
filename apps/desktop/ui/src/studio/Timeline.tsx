@@ -11,6 +11,7 @@ import { timelineViewIsStale } from '../project/jobSession';
 import { PinControls } from './PinControls';
 import { protectionToggle } from './protectionModel';
 import { reorderAction } from './reorderModel';
+import { trimAction, trimFromKeyEvent } from './trimModel';
 import { resolveManualGrid } from './timelineGrid';
 
 interface Box {
@@ -178,23 +179,24 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           void edit({ type: 'delete', clip_id: selectedClip.clip_id });
           setSelected(null);
         }
-      } else if (key === '[' || key === ']') {
-        e.preventDefault();
-        if (grid === null) {
-          setMessage(manual.notice);
-          return;
+      } else if (key === '[' || key === ']' || key === '{' || key === '}') {
+        // Skip trim if Ctrl/Meta is held without Alt (browser/OS shortcuts).
+        // Allow AltGr (Ctrl+Alt on Windows/Linux) for international bracket input.
+        if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+          // Ctrl/Meta without Alt → skip (browser shortcut like Ctrl+Z).
+        } else {
+          const trim = trimFromKeyEvent(e.shiftKey, e.key);
+          if (trim) {
+            e.preventDefault();
+            const action = trimAction({ clips, selectedId: selected, edge: trim.edge, extend: trim.extend, busy, grid });
+            if (action.kind === 'disabled') {
+              setMessage(action.reason);
+              return;
+            }
+            setMessage(null);
+            void edit(action.request);
+          }
         }
-        if (!selectedClip) {
-          setMessage('Select a clip first.');
-          return;
-        }
-        const edge = key === '[' ? 'in' : 'out';
-        // Plain trims one frame away at that edge; Shift adds one frame back.
-        const step = Number(grid);
-        const shrink = edge === 'in' ? step : -step;
-        const delta = e.shiftKey ? -shrink : shrink;
-        setMessage(null);
-        void edit({ type: 'trim', clip_id: selectedClip.clip_id, edge, delta });
       } else if (key === 'm' || key === 'M') {
         e.preventDefault();
         if (grid === null) {
@@ -290,7 +292,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       <PinControls clips={clips} selectedId={selected} />
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
         keys: , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
-        S split · [ ] trim edge (Shift extends) · M move to playhead · Del delete ·
+        S split · [ ] trim ±1f (Shift extends) · M move to playhead · Del delete ·
         Shift+Del ripple · Alt+Shift+←/→ reorder · Ctrl+Z/Y undo/redo
       </div>
       {grid === null && (
