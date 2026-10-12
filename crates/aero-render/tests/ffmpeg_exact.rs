@@ -142,7 +142,8 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
         },
         segments: vec![segment(0, 30, 0), segment(30, 30, 24)],
         // Correct dissolve contract: xfade overlaps the previous clip.
-        // offset = prev_frames - transition = 30 - 24 = 6.
+        // offset_frames = prev_frames - transition = 30 - 24 = 6 frames.
+        // offset_secs = 6 frames / 30 fps = 0.2 seconds.
         // output = offset + transition = 6 + 24 = 30 from first xfade step,
         // plus remaining second-clip frames: 30 - 24 = 6.
         // Total = 30 + 6 = 36 = sum(frame_counts) - sum(transitions) = 60 - 24.
@@ -184,7 +185,8 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
     assert_eq!(frame_md5(&ff, &output).len(), graph.total_frames as usize);
     let filter = std::fs::read_to_string(script).unwrap();
     assert!(filter.contains("xfade=transition=fade"));
-    assert!(filter.contains("offset=6"));
+    // xfade offset is in SECONDS, not frames: 6 frames / 30 fps = 0.2s
+    assert!(filter.contains("offset=0.2"));
     let _ = std::fs::remove_dir_all(dir);
 }
 
