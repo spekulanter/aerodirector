@@ -11,6 +11,7 @@ import { timelineViewIsStale } from '../project/jobSession';
 import { PinControls } from './PinControls';
 import { protectionToggle } from './protectionModel';
 import { reorderAction } from './reorderModel';
+import { trimAction } from './trimModel';
 import { resolveManualGrid } from './timelineGrid';
 
 interface Box {
@@ -180,21 +181,14 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         }
       } else if (key === '[' || key === ']') {
         e.preventDefault();
-        if (grid === null) {
-          setMessage(manual.notice);
+        const edge = key === '[' ? 'in' as const : 'out' as const;
+        const action = trimAction({ clips, selectedId: selected, edge, extend: e.shiftKey, busy, grid });
+        if (action.kind === 'disabled') {
+          setMessage(action.reason);
           return;
         }
-        if (!selectedClip) {
-          setMessage('Select a clip first.');
-          return;
-        }
-        const edge = key === '[' ? 'in' : 'out';
-        // Plain trims one frame away at that edge; Shift adds one frame back.
-        const step = Number(grid);
-        const shrink = edge === 'in' ? step : -step;
-        const delta = e.shiftKey ? -shrink : shrink;
         setMessage(null);
-        void edit({ type: 'trim', clip_id: selectedClip.clip_id, edge, delta });
+        void edit(action.request);
       } else if (key === 'm' || key === 'M') {
         e.preventDefault();
         if (grid === null) {
@@ -290,7 +284,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       <PinControls clips={clips} selectedId={selected} />
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
         keys: , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
-        S split · [ ] trim edge (Shift extends) · M move to playhead · Del delete ·
+        S split · [ ] trim ±1f (Shift extends) · M move to playhead · Del delete ·
         Shift+Del ripple · Alt+Shift+←/→ reorder · Ctrl+Z/Y undo/redo
       </div>
       {grid === null && (

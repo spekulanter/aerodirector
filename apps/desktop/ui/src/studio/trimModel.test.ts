@@ -1,0 +1,172 @@
+// Focused checks for the frame-precision trim decision.
+// Self-asserting script, same convention as reorderModel.test.ts.
+// Run: node --experimental-strip-types src/studio/trimModel.test.ts
+import { trimAction } from './trimModel.ts';
+import type { TimelineClip } from '../bindings.ts';
+
+function assert(cond: boolean, what: string) {
+  if (!cond) throw new Error(`FAILED: ${what}`);
+}
+
+const exact = { ticks: '0', time_base: { num: 1, den: 24 } } as unknown as TimelineClip['source_in'];
+function clip(id: string, start: number, duration: number, prot = false): TimelineClip {
+  return {
+    clip_id: id,
+    media_id: 'med_0000000000000001',
+    sequence_start: start,
+    duration,
+    source_in: exact,
+    source_out: exact,
+    protected: prot,
+    audio_gain_db: 0,
+    audio_fade_in: 0,
+    audio_fade_out: 0,
+  };
+}
+
+const A = 'clp_000000000000000a';
+const B = 'clp_000000000000000b';
+
+// Grid: 23_520_000 flicks = 1 frame at 30fps (705600000 / 30).
+const GRID = BigInt(23_520_000);
+const FRAME = Number(GRID);
+
+// Clip A: 10 frames long at sequence_start 0.
+const clips = [clip(A, 0, FRAME * 10, false), clip(B, FRAME * 10, FRAME * 5, false)];
+const base = { clips, busy: false, grid: GRID };
+
+// ─── Basic delta mapping ───────────────────────────────────────────────
+
+// [ plain → trim In edge, shrink by 1 frame (positive delta).
+const inPlain = trimAction({ ...base, selectedId: A, edge: 'in', extend: false });
+assert(inPlain.kind === 'ready', 'in plain is ready');
+if (inPlain.kind === 'ready' && inPlain.request.type === 'trim') {
+  assert(inPlain.request.edge === 'in', 'edge is in');
+  assert(inPlain.request.delta === FRAME, `in plain delta is +1 frame, got ${inPlain.request.delta}`);
+  assert(inPlain.request.clip_id === A, 'clip_id preserved');
+} else {
+  throw new Error('FAILED: inPlain should be ready with trim request');
+}
+
+// ] plain → trim Out edge, shrink by 1 frame (negative delta).
+const outPlain = trimAction({ ...base, selectedId: A, edge: 'out', extend: false });
+assert(outPlain.kind === 'ready', 'out plain is ready');
+if (outPlain.kind === 'ready' && outPlain.request.type === 'trim') {
+  assert(outPlain.request.edge === 'out', 'edge is out');
+  assert(outPlain.request.delta === -FRAME, `out plain delta is -1 frame, got ${outPlain.request.delta}`);
+} else {
+  throw new Error('FAILED: outPlain should be ready with trim request');
+}
+
+// Shift+[ → extend In (grow, negative delta).
+const inExtend = trimAction({ ...base, selectedId: A, edge: 'in', extend: true });
+assert(inExtend.kind === 'ready', 'in extend is ready');
+if (inExtend.kind === 'ready' && inExtend.request.type === 'trim') {
+  assert(inExtend.request.delta === -FRAME, `in extend delta is -1 frame (grow), got ${inExtend.request.delta}`);
+} else {
+  throw new Error('FAILED: inExtend should be ready with trim request');
+}
+
+// Shift+] → extend Out (grow, positive delta).
+const outExtend = trimAction({ ...base, selectedId: A, edge: 'out', extend: true });
+assert(outExtend.kind === 'ready', 'out extend is ready');
+if (outExtend.kind === 'ready' && outExtend.request.type === 'trim') {
+  assert(outExtend.request.delta === FRAME, `out extend delta is +1 frame (grow), got ${outExtend.request.delta}`);
+} else {
+  throw new Error('FAILED: outExtend should be ready with trim request');
+}
+
+// ─── Guard: no grid ────────────────────────────────────────────────────
+
+const noGrid = trimAction({ ...base, selectedId: A, edge: 'in', extend: false, grid: null });
+assert(noGrid.kind === 'disabled', 'no grid disables');
+if (noGrid.kind === 'disabled') {
+  assert(/grid/.test(noGrid.reason), `no grid reason mentions grid, got: ${noGrid.reason}`);
+}
+
+// ─── Guard: busy ───────────────────────────────────────────────────────
+
+const busyResult = trimAction({ ...base, selectedId: A, edge: 'in', extend: false, busy: true });
+assert(busyResult.kind === 'disabled', 'busy disables');
+if (busyResult.kind === 'disabled') {
+  assert(/in progress/.test(busyResult.reason), `busy reason, got: ${busyResult.reason}`);
+}
+
+// ─── Guard: no selection ───────────────────────────────────────────────
+
+const noSel = trimAction({ ...base, selectedId: null, edge: 'in', extend: false });
+assert(noSel.kind === 'disabled', 'no selection disables');
+if (noSel.kind === 'disabled') {
+  assert(/Select a clip/.test(noSel.reason), `no selection reason, got: ${noSel.reason}`);
+}
+
+// ─── Guard: stale selection ────────────────────────────────────────────
+
+const stale = trimAction({ ...base, selectedId: 'clp_00000000000000ff', edge: 'in', extend: false });
+assert(stale.kind === 'disabled', 'stale selection disables');
+if (stale.kind === 'disabled') {
+  assert(/not on the timeline/.test(stale.reason), `stale reason, got: ${stale.reason}`);
+}
+
+// ─── Bounds clamp: shrink to minimum ───────────────────────────────────
+
+// Clip with exactly 1 frame duration — cannot shrink further.
+const minClip = [clip(A, 0, FRAME, false)];
+const atMin = trimAction({ clips: minClip, selectedId: A, edge: 'in', extend: false, busy: false, grid: GRID });
+assert(atMin.kind === 'disabled', '1-frame clip cannot shrink in');
+if (atMin.kind === 'disabled') {
+  assert(/minimum duration/.test(atMin.reason), `min reason, got: ${atMin.reason}`);
+}
+
+const atMinOut = trimAction({ clips: minClip, selectedId: A, edge: 'out', extend: false, busy: false, grid: GRID });
+assert(atMinOut.kind === 'disabled', '1-frame clip cannot shrink out');
+if (atMinOut.kind === 'disabled') {
+  assert(/minimum duration/.test(atMinOut.reason), `min out reason, got: ${atMinOut.reason}`);
+}
+
+// ─── Bounds clamp: shrink clamped to available ─────────────────────────
+
+// Clip with exactly 2 frames — can shrink by 1 frame only.
+// The delta is already 1 frame, so it passes through unclamped.
+const twoFrame = [clip(A, 0, FRAME * 2, false)];
+const twoFrameIn = trimAction({ clips: twoFrame, selectedId: A, edge: 'in', extend: false, busy: false, grid: GRID });
+assert(twoFrameIn.kind === 'ready', '2-frame clip can shrink in by 1');
+if (twoFrameIn.kind === 'ready' && twoFrameIn.request.type === 'trim') {
+  assert(twoFrameIn.request.delta === FRAME, `2-frame in delta is 1 frame, got ${twoFrameIn.request.delta}`);
+} else {
+  throw new Error('FAILED: twoFrameIn should be ready with trim request');
+}
+
+// After trimming 2-frame clip to 1 frame, further trim is blocked.
+const oneLeft = [clip(A, 0, FRAME, false)];
+const blocked = trimAction({ clips: oneLeft, selectedId: A, edge: 'in', extend: false, busy: false, grid: GRID });
+assert(blocked.kind === 'disabled', 'further shrink blocked at 1 frame');
+
+// ─── Extend (grow) is always ready when guards pass ────────────────────
+
+// Even a 1-frame clip can grow (extend reverses the shrink direction).
+const growFromMin = trimAction({ clips: minClip, selectedId: A, edge: 'in', extend: true, busy: false, grid: GRID });
+assert(growFromMin.kind === 'ready', 'extend (grow) works even on 1-frame clip');
+if (growFromMin.kind === 'ready' && growFromMin.request.type === 'trim') {
+  assert(growFromMin.request.delta === -FRAME, `grow in delta is negative, got ${growFromMin.request.delta}`);
+} else {
+  throw new Error('FAILED: growFromMin should be ready with trim request');
+}
+
+// ─── Second clip on timeline ───────────────────────────────────────────
+
+const trimB = trimAction({ ...base, selectedId: B, edge: 'out', extend: false });
+assert(trimB.kind === 'ready', 'can trim second clip');
+if (trimB.kind === 'ready' && trimB.request.type === 'trim') {
+  assert(trimB.request.clip_id === B, 'clip_id is B');
+  assert(trimB.request.delta === -FRAME, `B out delta is -1 frame, got ${trimB.request.delta}`);
+} else {
+  throw new Error('FAILED: trimB should be ready with trim request');
+}
+
+// ─── Empty timeline ────────────────────────────────────────────────────
+
+const empty = trimAction({ clips: [], selectedId: A, edge: 'in', extend: false, busy: false, grid: GRID });
+assert(empty.kind === 'disabled', 'empty timeline disables');
+
+console.log('trimModel.test.ts: all checks passed');
