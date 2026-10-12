@@ -8,6 +8,7 @@
 use crate::source::{ExactTime, SourceMap, SourceMapError, SrcRange};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -233,6 +234,22 @@ impl Project {
     }
 }
 
+/// Optional project-level background music track.
+///
+/// A single audio file mixed under the timeline's clip audio during render.
+/// The file path is stored as-is (not resolved or copied); the renderer is
+/// responsible for locating the file at render time. Volume is in dB,
+/// matching the clip gain convention: 0.0 = unity, -6.0 = half amplitude.
+/// Range: -60.0 to +12.0 dB.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackgroundMusic {
+    pub file_path: PathBuf,
+    /// Volume in dB (0.0 = unity, -6.0 = half amplitude, +6.0 = double).
+    /// Default 0.0 (no change). Range: -60.0 to +12.0 dB.
+    pub volume_db: f64,
+}
+
 /// Whole editable project state.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -246,6 +263,10 @@ pub struct Project {
     #[serde(default)]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub source_rules: Vec<SourceRule>,
+    /// Optional background music track mixed under clip audio during render.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_music: Option<BackgroundMusic>,
 }
 
 /// Fixed MVP track IDs: V1, V2, T1, A1, A2, A3.
@@ -272,6 +293,7 @@ impl Project {
             ],
             pinned_ranges: Vec::new(),
             source_rules: Vec::new(),
+            background_music: None,
         }
     }
 
@@ -412,6 +434,10 @@ pub enum ValidationError {
     FadeExceedsHalfDuration { clip: ClipId, duration: SeqTime },
     #[error("{clip} audio fade duration {duration} is not on the 48 kHz sample grid")]
     FadeMisaligned { clip: ClipId, duration: SeqTime },
+    #[error("background music volume {volume_db} dB is out of range [-60.0, +12.0]")]
+    BackgroundMusicVolumeOutOfRange { volume_db: f64 },
+    #[error("background music volume is NaN")]
+    BackgroundMusicVolumeNaN,
 }
 
 /// Check every timeline invariant.
@@ -459,6 +485,21 @@ pub fn validate(project: &Project, media: &MediaRegistry) -> Result<(), Validati
         }
     }
     validate_rules(project, media)?;
+    validate_background_music(project)?;
+    Ok(())
+}
+
+fn validate_background_music(project: &Project) -> Result<(), ValidationError> {
+    if let Some(bgm) = &project.background_music {
+        if bgm.volume_db.is_nan() {
+            return Err(ValidationError::BackgroundMusicVolumeNaN);
+        }
+        if bgm.volume_db.abs() > f64::EPSILON && !(-60.0..=12.0).contains(&bgm.volume_db) {
+            return Err(ValidationError::BackgroundMusicVolumeOutOfRange {
+                volume_db: bgm.volume_db,
+            });
+        }
+    }
     Ok(())
 }
 

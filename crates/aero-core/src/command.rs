@@ -14,7 +14,8 @@ use std::cmp::Ordering;
 
 use crate::ids::{ClipId, TrackId};
 use crate::model::{
-    AUDIO_GRID, Clip, ClipContent, MediaRegistry, Project, ValidationError, validate,
+    AUDIO_GRID, BackgroundMusic, Clip, ClipContent, MediaRegistry, Project, ValidationError,
+    validate,
 };
 use crate::op::{Op, OpGroup};
 use crate::time::{MAX_SEQUENCE_FLICKS, SeqRange, SeqTime};
@@ -90,6 +91,11 @@ pub enum Command {
     SetAudioFadeOut { clip: ClipId, duration: SeqTime },
     /// Set per-clip transition duration in frames (0 = hard cut).
     SetTransition { clip: ClipId, frames: u64 },
+    /// Set or clear the project-level background music track.
+    SetBackgroundMusic {
+        file_path: Option<std::path::PathBuf>,
+        volume_db: f64,
+    },
 }
 
 impl Command {
@@ -110,6 +116,7 @@ impl Command {
             Command::SetAudioFadeIn { .. } => "set_audio_fade_in",
             Command::SetAudioFadeOut { .. } => "set_audio_fade_out",
             Command::SetTransition { .. } => "set_transition",
+            Command::SetBackgroundMusic { .. } => "set_background_music",
         }
     }
 }
@@ -505,6 +512,21 @@ impl Compiler {
                 let mut after = c.clone();
                 after.transition_in_frames = *frames;
                 self.update(track, &c, after);
+                Ok(())
+            }
+            Command::SetBackgroundMusic {
+                file_path,
+                volume_db,
+            } => {
+                let before = self.work.background_music.clone();
+                let after = file_path.as_ref().map(|path| BackgroundMusic {
+                    file_path: path.clone(),
+                    volume_db: *volume_db,
+                });
+                if before == after {
+                    return Err(CommandError::NoChange);
+                }
+                self.emit(Op::UpdateBackgroundMusic { before, after });
                 Ok(())
             }
         }
