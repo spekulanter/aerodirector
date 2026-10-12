@@ -452,6 +452,51 @@ function Open-FixtureProject {
     Timing 'fixture_open' ([int]($script:sw.ElapsedMilliseconds - $t0)) 60000
     return $gone
 }
+function Select-Own-Cleanup {
+    param(
+        [System.Collections.IEnumerable]$Candidates,
+        [int]$RootId,
+        [datetime]$RootStart,
+        [string]$CdpPort
+    )
+    $mine = @()
+    $foreign = @()
+    if (-not $RootId -or $RootId -le 0 -or $RootStart -eq [datetime]::MinValue) {
+        return @{ mine = $mine; foreign = $foreign }
+    }
+    $marker = ('remote-debugging-port=' + $CdpPort + '(?!\d)')
+    $tree = @{}
+    foreach ($c in $Candidates) {
+        $pid_ = $c.ParentProcessId
+        if (-not $tree.ContainsKey($pid_)) { $tree[$pid_] = @() }
+        $tree[$pid_] += $c
+    }
+    $owned = @{}
+    $owned[$RootId] = $true
+    $queue = New-Object System.Collections.Queue
+    $queue.Enqueue($RootId)
+    while ($queue.Count -gt 0) {
+        $curr = $queue.Dequeue()
+        if ($tree.ContainsKey($curr)) {
+            foreach ($child in $tree[$curr]) {
+                if ($child.CreationDate -ge $RootStart) {
+                    $owned[$child.ProcessId] = $true
+                    $queue.Enqueue($child.ProcessId)
+                }
+            }
+        }
+    }
+    foreach ($c in $Candidates) {
+        if ($c.CommandLine -match $marker) {
+            if ($owned.ContainsKey($c.ProcessId)) {
+                $mine += $c
+            } else {
+                $foreign += $c
+            }
+        }
+    }
+    return @{ mine = $mine; foreign = $foreign }
+}
 function Cleanup {
     try {
         if ($script:appProc) {
@@ -463,18 +508,32 @@ function Cleanup {
             } else { Note-AppExit 'before cleanup (already exited)' }
         }
         Start-Sleep -Seconds 1
-        # Ownership: only processes carrying THIS run's unique port marker are
-        # stopped. The trailing boundary keeps port 946 from matching 9461, so a
-        # shorter port can never claim another worker's webview.
-        $marker = ('remote-debugging-port=' + $CdpPort + '(?!\d)')
+        # Ownership: a candidate is stopped only when it BOTH carries this run's
+        # unique port marker AND descends from this run's own app process. The
+        # tree walk starts at $script:appProc and rejects any child created
+        # before the root, so a reused PID can never be claimed; the trailing
+        # marker boundary keeps port 946 from matching 9461. Same-port
+        # processes outside the tree are foreign: counted, left running, and
+        # never stopped. Without a root (no launch) nothing is ever stopped.
         $flt = "Name='aerodirector.exe' OR Name='msedgewebview2.exe'"
         $e0 = @($Error).Count
-        $mine = @(Get-CimInstance Win32_Process -Filter $flt -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match $marker })
+        $mine = @()
+        $foreign = @()
+        if ($script:appProc) {
+            $rootId = -1
+            $rootStart = [datetime]::MinValue
+            try { $rootId = $script:appProc.Id; $rootStart = $script:appProc.StartTime } catch {}
+            $candidates = @(Get-CimInstance Win32_Process -Filter $flt -ErrorAction SilentlyContinue)
+            $res = Select-Own-Cleanup -Candidates $candidates -RootId $rootId -RootStart $rootStart -CdpPort $CdpPort
+            $mine = $res.mine
+            $foreign = $res.foreign
+        }
         foreach ($m in $mine) { Stop-Process -Id $m.ProcessId -Force -ErrorAction SilentlyContinue }
         $all = @(Get-CimInstance Win32_Process -Filter $flt -ErrorAction SilentlyContinue)
         $script:knownErrors += (@($Error).Count - $e0)
-        Ev @{ ev = 'cleanup'; killed_matching_port = $mine.Count; killed_other = 0; touched_foreign = $false; unrelated_left_running = ($all.Count - $mine.Count) }
-        Say ('cleanup: stopped ' + $mine.Count + ' owned, left ' + ($all.Count - $mine.Count) + ' unrelated alone')
+        $tf = ($foreign.Count -gt 0)
+        Ev @{ ev = 'cleanup'; killed_matching_port = $mine.Count; killed_other = 0; touched_foreign = $tf; unrelated_left_running = ($all.Count - $mine.Count - $foreign.Count) }
+        Say ('cleanup: stopped ' + $mine.Count + ' owned, skipped ' + $foreign.Count + ' foreign, left ' + ($all.Count - $mine.Count - $foreign.Count) + ' unrelated alone')
         if ($CleanRunDir -and (Test-Path -LiteralPath $script:runRoot)) {
             # Only this run's own subdirectory is ever removed; logs and events stay.
             Get-ChildItem -LiteralPath $script:runRoot -Directory | Where-Object { $_.Name -eq 'project' } |

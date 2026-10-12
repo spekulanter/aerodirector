@@ -484,3 +484,55 @@ test('formatVerdict surfaces an UNPROVEN oracle as a finding, not a failure', ()
   assert.match(text, /overall: UNPROVEN/);
   assert.doesNotMatch(text, /overall: FAIL/);
 });
+
+// --- B1 false-pass regressions ---
+test('first window probe showing Studio makes P0 prime indeterminate', () => {
+  const ev = goodRun().map((e) =>
+    e.ev === 'probe' && e.phase === 'window' && !e.studio
+      ? { ...e, studio: true, onetap: false }
+      : e
+  );
+  const v = run(ev);
+  assert.equal(v.p0prime.holds, false);
+  assert.match(v.p0prime.reason, /indeterminate/);
+});
+
+test('no witness probe before jump means P0 prime fails', () => {
+  const ev = goodRun().map((e) =>
+    e.ev === 'probe' && e.phase === 'window'
+      ? { ...e, dialog_present: false }
+      : e
+  );
+  const v = run(ev);
+  assert.equal(v.p0prime.holds, false);
+  assert.match(v.p0prime.reason, /no witness probe/);
+});
+
+// --- B6 false-pass regressions ---
+test('dispatching only s proves no refusal', () => {
+  const ev = goodRun().map((e) =>
+    e.kind === 'keydown' && e.target === '.' ? { ...e, target: 's' } : e
+  );
+  const v = run(ev);
+  assert.equal(row(v, 'R-B66-2').status, STATUS.FAIL);
+  assert.match(row(v, 'R-B66-2').reasons.join('\n'), /no "\." edit key was dispatched/);
+});
+
+// --- B7 false-pass regressions ---
+test('run_end failures > 0 blocks the run', () => {
+  const ev = goodRun().map((e) =>
+    e.ev === 'run_end' ? { ...e, failures: 3 } : e
+  );
+  const v = run(ev);
+  assert.equal(v.overall, STATUS.BLOCK);
+  assert.match(v.gates.inputs.reasons.join('\n'), /run_end reported 3 failures/);
+});
+
+test('gate with ok false blocks the run', () => {
+  const ev = goodRun().map((e) =>
+    e.ev === 'gate' && e.name === 'fixture_cache' ? { ...e, ok: false } : e
+  );
+  const v = run(ev);
+  assert.equal(v.overall, STATUS.BLOCK);
+  assert.match(v.gates.inputs.reasons.join('\n'), /gate "fixture_cache" failed/);
+});
