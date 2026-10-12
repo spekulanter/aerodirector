@@ -179,9 +179,9 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           void edit({ type: 'delete', clip_id: selectedClip.clip_id });
           setSelected(null);
         }
-      } else if (trimFromKeyEvent(e.code, e.shiftKey)) {
+      } else if (trimFromKeyEvent(e.code, e.shiftKey, e.key)) {
         e.preventDefault();
-        const trim = trimFromKeyEvent(e.code, e.shiftKey)!;
+        const trim = trimFromKeyEvent(e.code, e.shiftKey, e.key)!;
         const action = trimAction({ clips, selectedId: selected, edge: trim.edge, extend: trim.extend, busy, grid });
         if (action.kind === 'disabled') {
           setMessage(action.reason);

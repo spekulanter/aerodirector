@@ -18,14 +18,36 @@ export interface TrimInput {
   grid: bigint | null;
 }
 
-/// Map a physical keyboard event to a trim edge + extend flag.
-/// Uses `e.code` (physical key) rather than `e.key` (produced character) so
-/// that Shift+[ / Shift+] work on US layouts where they produce `{` / `}`.
+/// Map a keyboard event to a trim edge + extend flag.
+/// Uses both the produced character (e.key) and physical key (e.code) to support
+/// all keyboard layouts:
+/// - US QWERTY: [/] and Shift+{/} via physical BracketLeft/Right
+/// - German/French/UK: [/] produced by different physical keys (e.g., AltGr+8)
+/// - Any layout: if the produced character is a bracket, trigger trim
 /// Returns null for non-trim keys.
-export function trimFromKeyEvent(code: string, shiftKey: boolean): { edge: TrimEdge; extend: boolean } | null {
-  if (code === 'BracketLeft') return { edge: 'in', extend: shiftKey };
-  if (code === 'BracketRight') return { edge: 'out', extend: shiftKey };
-  return null;
+export function trimFromKeyEvent(code: string, shiftKey: boolean, key: string): { edge: TrimEdge; extend: boolean } | null {
+  const isBracketChar = key === '[' || key === ']' || key === '{' || key === '}';
+  const isBracketCode = code === 'BracketLeft' || code === 'BracketRight';
+
+  // Must be a bracket character OR a physical bracket key
+  if (!isBracketChar && !isBracketCode) return null;
+
+  // Determine edge from the produced character if available, otherwise from physical key
+  let edge: TrimEdge;
+  if (key === '[' || key === '{') {
+    edge = 'in';
+  } else if (key === ']' || key === '}') {
+    edge = 'out';
+  } else if (code === 'BracketLeft') {
+    edge = 'in';
+  } else {
+    edge = 'out';
+  }
+
+  // Extend (grow) when Shift is held OR when the produced character is the shifted variant
+  const extend = shiftKey || key === '{' || key === '}';
+
+  return { edge, extend };
 }
 
 /// Compute the trim request for ±1 frame at the selected clip's edge.

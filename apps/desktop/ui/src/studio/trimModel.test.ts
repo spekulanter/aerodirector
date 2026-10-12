@@ -172,55 +172,99 @@ assert(empty.kind === 'disabled', 'empty timeline disables');
 console.log('trimModel.test.ts: all checks passed');
 
 // ─── trimFromKeyEvent: physical-key mapping ────────────────────────────
-// Uses e.code (physical key) so Shift+[ / Shift+] work on US layouts
-// where they produce { / } instead of [ / ].
+// Uses both e.key (produced character) and e.code (physical key) to support
+// all keyboard layouts.
 
-// BracketLeft without shift → trim In, no extend.
-const tlPlain = trimFromKeyEvent('BracketLeft', false);
+// US QWERTY: BracketLeft without shift → trim In, no extend.
+const tlPlain = trimFromKeyEvent('BracketLeft', false, '[');
 assert(tlPlain !== null, 'BracketLeft maps to trim');
 if (tlPlain) {
   assert(tlPlain.edge === 'in', 'BracketLeft → in edge');
   assert(tlPlain.extend === false, 'BracketLeft plain → no extend');
 }
 
-// BracketRight without shift → trim Out, no extend.
-const trPlain = trimFromKeyEvent('BracketRight', false);
+// US QWERTY: BracketRight without shift → trim Out, no extend.
+const trPlain = trimFromKeyEvent('BracketRight', false, ']');
 assert(trPlain !== null, 'BracketRight maps to trim');
 if (trPlain) {
   assert(trPlain.edge === 'out', 'BracketRight → out edge');
   assert(trPlain.extend === false, 'BracketRight plain → no extend');
 }
 
-// BracketLeft WITH shift → trim In, extend (grow).
-// On US layouts this is the { key — must still trigger trim.
-const tlShift = trimFromKeyEvent('BracketLeft', true);
+// US QWERTY: BracketLeft WITH shift → trim In, extend (grow).
+// On US layouts this produces { — must still trigger trim.
+const tlShift = trimFromKeyEvent('BracketLeft', true, '{');
 assert(tlShift !== null, 'BracketLeft+Shift maps to trim');
 if (tlShift) {
   assert(tlShift.edge === 'in', 'BracketLeft+Shift → in edge');
   assert(tlShift.extend === true, 'BracketLeft+Shift → extend');
 }
 
-// BracketRight WITH shift → trim Out, extend (grow).
-// On US layouts this is the } key — must still trigger trim.
-const trShift = trimFromKeyEvent('BracketRight', true);
+// US QWERTY: BracketRight WITH shift → trim Out, extend (grow).
+// On US layouts this produces } — must still trigger trim.
+const trShift = trimFromKeyEvent('BracketRight', true, '}');
 assert(trShift !== null, 'BracketRight+Shift maps to trim');
 if (trShift) {
   assert(trShift.edge === 'out', 'BracketRight+Shift → out edge');
   assert(trShift.extend === true, 'BracketRight+Shift → extend');
 }
 
+// ─── Alternate keyboard layouts ────────────────────────────────────────
+// German/French/UK: [ and ] produced by different physical keys.
+
+// German layout: AltGr+8 produces [ (key='[', code='Digit8')
+const deBracketLeft = trimFromKeyEvent('Digit8', false, '[');
+assert(deBracketLeft !== null, 'German AltGr+8 → [ maps to trim');
+if (deBracketLeft) {
+  assert(deBracketLeft.edge === 'in', 'German [ → in edge');
+  assert(deBracketLeft.extend === false, 'German [ → no extend');
+}
+
+// German layout: AltGr+9 produces ] (key=']', code='Digit9')
+const deBracketRight = trimFromKeyEvent('Digit9', false, ']');
+assert(deBracketRight !== null, 'German AltGr+9 → ] maps to trim');
+if (deBracketRight) {
+  assert(deBracketRight.edge === 'out', 'German ] → out edge');
+  assert(deBracketRight.extend === false, 'German ] → no extend');
+}
+
+// French AZERTY: AltGr+5 produces [ (key='[', code='Digit5')
+const frBracketLeft = trimFromKeyEvent('Digit5', false, '[');
+assert(frBracketLeft !== null, 'French AltGr+5 → [ maps to trim');
+if (frBracketLeft) {
+  assert(frBracketLeft.edge === 'in', 'French [ → in edge');
+  assert(frBracketLeft.extend === false, 'French [ → no extend');
+}
+
+// French AZERTY: AltGr+= produces ] (key=']', code='Equal')
+const frBracketRight = trimFromKeyEvent('Equal', false, ']');
+assert(frBracketRight !== null, 'French AltGr+= → ] maps to trim');
+if (frBracketRight) {
+  assert(frBracketRight.edge === 'out', 'French ] → out edge');
+  assert(frBracketRight.extend === false, 'French ] → no extend');
+}
+
+// UK layout: similar to US but with different physical positions
+// The produced character is still [ or ], so it works via e.key
+const ukBracketLeft = trimFromKeyEvent('KeyA', false, '['); // hypothetical: any code with key='['
+assert(ukBracketLeft !== null, 'UK layout [ maps to trim');
+if (ukBracketLeft) {
+  assert(ukBracketLeft.edge === 'in', 'UK [ → in edge');
+  assert(ukBracketLeft.extend === false, 'UK [ → no extend');
+}
+
 // Unrelated key codes → null (no trim).
-assert(trimFromKeyEvent('KeyA', false) === null, 'KeyA is not a trim key');
-assert(trimFromKeyEvent('KeyS', false) === null, 'KeyS is not a trim key (split)');
-assert(trimFromKeyEvent('Space', false) === null, 'Space is not a trim key');
-assert(trimFromKeyEvent('ArrowLeft', false) === null, 'ArrowLeft is not a trim key');
-assert(trimFromKeyEvent('BracketLeft', false) !== trimFromKeyEvent('KeyA', false), 'trim key differs from non-trim');
+assert(trimFromKeyEvent('KeyA', false, 'a') === null, 'KeyA+a is not a trim key');
+assert(trimFromKeyEvent('KeyS', false, 's') === null, 'KeyS+s is not a trim key (split)');
+assert(trimFromKeyEvent('Space', false, ' ') === null, 'Space is not a trim key');
+assert(trimFromKeyEvent('ArrowLeft', false, 'ArrowLeft') === null, 'ArrowLeft is not a trim key');
+assert(trimFromKeyEvent('BracketLeft', false, '[') !== trimFromKeyEvent('KeyA', false, 'a'), 'trim key differs from non-trim');
 
 // ─── Integration: trimFromKeyEvent → trimAction end-to-end ─────────────
 // Simulate the full path: physical key event → trim decision → EditRequest.
 
 // BracketLeft plain → In-edge shrink (+1 frame delta).
-const e2eIn = trimFromKeyEvent('BracketLeft', false);
+const e2eIn = trimFromKeyEvent('BracketLeft', false, '[');
 if (e2eIn) {
   const result = trimAction({ ...base, selectedId: A, edge: e2eIn.edge, extend: e2eIn.extend });
   assert(result.kind === 'ready', 'e2e BracketLeft → ready');
@@ -233,7 +277,7 @@ if (e2eIn) {
 }
 
 // BracketRight+Shift → Out-edge grow (+1 frame delta).
-const e2eOutGrow = trimFromKeyEvent('BracketRight', true);
+const e2eOutGrow = trimFromKeyEvent('BracketRight', true, '}');
 if (e2eOutGrow) {
   const result = trimAction({ ...base, selectedId: A, edge: e2eOutGrow.edge, extend: e2eOutGrow.extend });
   assert(result.kind === 'ready', 'e2e BracketRight+Shift → ready');
@@ -242,6 +286,19 @@ if (e2eOutGrow) {
     assert(result.request.delta === FRAME, `e2e BracketRight+Shift delta is +1 frame (grow), got ${result.request.delta}`);
   } else {
     throw new Error('FAILED: e2e BracketRight+Shift should produce trim request');
+  }
+}
+
+// German layout: AltGr+8 → [ → In-edge shrink (end-to-end).
+const e2eGerman = trimFromKeyEvent('Digit8', false, '[');
+if (e2eGerman) {
+  const result = trimAction({ ...base, selectedId: A, edge: e2eGerman.edge, extend: e2eGerman.extend });
+  assert(result.kind === 'ready', 'e2e German AltGr+8 → ready');
+  if (result.kind === 'ready' && result.request.type === 'trim') {
+    assert(result.request.edge === 'in', 'e2e German → in edge');
+    assert(result.request.delta === FRAME, `e2e German delta is +1 frame, got ${result.request.delta}`);
+  } else {
+    throw new Error('FAILED: e2e German should produce trim request');
   }
 }
 
