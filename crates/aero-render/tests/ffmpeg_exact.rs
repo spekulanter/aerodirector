@@ -112,7 +112,7 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
             "-i".into(),
             "testsrc2=size=64x64:rate=30".into(),
             "-frames:v".into(),
-            "84".into(),
+            "60".into(),
             "-c:v".into(),
             "ffv1".into(),
             source.to_string_lossy().into_owned(),
@@ -141,10 +141,12 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
             height: 64,
         },
         segments: vec![segment(0, 30, 0), segment(30, 30, 24)],
-        // FFmpeg xfade output = offset + transition_duration = 30 + 24 = 54.
-        // xfade does not pass through remaining frames from the second input
-        // after the transition; it stops at offset + duration.
-        total_frames: 54,
+        // Correct dissolve contract: xfade overlaps the previous clip.
+        // offset = prev_frames - transition = 30 - 24 = 6.
+        // output = offset + transition = 6 + 24 = 30 from first xfade step,
+        // plus remaining second-clip frames: 30 - 24 = 6.
+        // Total = 30 + 6 = 36 = sum(frame_counts) - sum(transitions) = 60 - 24.
+        total_frames: 36,
     };
     let media = vec![descriptor(&source, rate, Rational32::new(1, 30))];
     let script = dir.join("dissolve.filter");
@@ -182,7 +184,7 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
     assert_eq!(frame_md5(&ff, &output).len(), graph.total_frames as usize);
     let filter = std::fs::read_to_string(script).unwrap();
     assert!(filter.contains("xfade=transition=fade"));
-    assert!(filter.contains("offset=30"));
+    assert!(filter.contains("offset=6"));
     let _ = std::fs::remove_dir_all(dir);
 }
 

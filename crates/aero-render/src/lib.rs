@@ -161,6 +161,13 @@ impl RenderGraph {
         if segments.is_empty() {
             return Err(RenderError::NonContiguous);
         }
+        // When transitions are present, FFmpeg's xfade produces
+        // offset + transition_duration per xfade step, which means
+        // total = sum(frame_counts) - sum(transition_in_frames).
+        let transition_overlap: u64 = segments.iter().map(|s| s.transition_in_frames).sum();
+        if transition_overlap > 0 {
+            total_frames = total_frames.saturating_sub(transition_overlap);
+        }
         Ok(Self {
             frame_rate: Rational32::new(num as i32, den as i32),
             resolution,
@@ -334,12 +341,6 @@ fn filter_script_for_decode(
         let _ = resolver
             .resolve(m, quality)
             .ok_or(RenderError::MissingPath)?;
-        // If the next segment has a transition, extend this segment's source
-        // trim so xfade has extra frames to blend without stealing screen time.
-        let extra_for_transition = graph
-            .segments
-            .get(i + 1)
-            .map_or(0, |next| next.transition_in_frames);
         if decode_mode == DecodeMode::Cuda {
             if m.frame_rate != graph.frame_rate {
                 return Err(RenderError::IncompatibleDecodeMode(decode_mode));
@@ -353,10 +354,10 @@ fn filter_script_for_decode(
             };
             script.push_str(&format!(
                 "[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS{resize}[v{i}];\n",
-                s.source_end_frame - s.source_first_frame + extra_for_transition as i64
+                s.source_end_frame - s.source_first_frame
             ));
         } else {
-            script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p[v{i}];\n",s.source_end_frame - s.source_first_frame + extra_for_transition as i64));
+            script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p[v{i}];\n",s.source_end_frame-s.source_first_frame));
         }
         video_labels.push(format!("[v{i}]"));
 
@@ -440,10 +441,12 @@ fn filter_script_for_decode(
     let last = graph.segments.len() - 1;
 
     if has_transitions {
-        // Use xfade for transitions instead of concat.
-        // Each segment contributes its full frame_count to the timeline duration;
-        // the xfade offset equals the cumulative frame count so far, so the
-        // transition starts exactly where the preceding segment ends on screen.
+        // Use xfade for transitions. The xfade offset is set so the transition
+        // OVERLAPS the end of the preceding clip (standard dissolve semantics):
+        //   offset = cumulative_frames - transition_frames
+        // This means the last `transition_frames` of the preceding clip dissolve
+        // into the first `transition_frames` of the current clip.
+        // FFmpeg xfade output = offset + transition_duration per xfade step.
         let mut current_label = video_labels[0].clone();
         let mut cumulative_frames = graph.segments[0].frame_count;
         for (i, s) in graph.segments.iter().enumerate().skip(1) {
@@ -453,20 +456,21 @@ fn filter_script_for_decode(
                 format!("[vfx{}]", i)
             };
             if s.transition_in_frames > 0 {
-                let offset = cumulative_frames;
+                let offset = cumulative_frames - s.transition_in_frames;
                 let duration_secs = s.transition_in_frames as f64
                     / (graph.frame_rate.num as f64 / graph.frame_rate.den as f64);
                 script.push_str(&format!(
                     "{}{}xfade=transition=fade:duration={}:offset={}{};\n",
                     current_label, video_labels[i], duration_secs, offset, out_label
                 ));
+                cumulative_frames += s.frame_count - s.transition_in_frames;
             } else {
                 script.push_str(&format!(
                     "{}{}concat=n=2:v=1:a=0{};\n",
                     current_label, video_labels[i], out_label
                 ));
+                cumulative_frames += s.frame_count;
             }
-            cumulative_frames += s.frame_count;
             current_label = out_label;
         }
         // Handle audio separately with concat (audio doesn't xfade)
