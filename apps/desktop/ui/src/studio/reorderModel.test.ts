@@ -81,7 +81,8 @@ assert(stale.kind === 'disabled' && /not on the timeline/.test(stale.reason), 's
 // The reorder request carries the clip_id; the core command repacks V1 and
 // preserves all metadata (protected, gain, fades, trim, source ranges).
 const protClip = clip(B, 100, 100, true);
-const protResult = reorderAction({ ...base, selectedId: B, direction: 'left' });
+const protectedClips = [clip(A, 0, 100, false), protClip, clip(C, 200, 100, false)];
+const protResult = reorderAction({ ...base, clips: protectedClips, selectedId: B, direction: 'left' });
 assert(protResult.kind === 'ready', 'protected clip can be reordered');
 if (protResult.kind === 'ready' && protResult.request.type === 'reorder') {
   assert(protResult.request.clip_id === B, 'clip_id preserved for protected clip');
