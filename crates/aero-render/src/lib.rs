@@ -162,11 +162,16 @@ impl RenderGraph {
             return Err(RenderError::NonContiguous);
         }
         // total_frames is the timeline extent: the sum of all segment frame
-        // counts.  Transition overlaps (xfade dissolves) are accounted for in
-        // the filter script but do NOT reduce the timeline extent — the same
-        // convention the planner uses when computing achieved_frames.  Callers
-        // that need the FFmpeg output duration can call
-        // compute_effective_transition_overlap separately.
+        // counts (Σ frame_count).  This matches the planner's achieved_frames,
+        // which fills raw timeline gaps exactly (sum of clip durations = target).
+        //
+        // The actual FFmpeg output duration is shorter when transitions are
+        // present: output_frames = total_frames − compute_effective_transition_overlap().
+        // Each xfade dissolve overlaps the tail of the preceding clip with the
+        // head of the current clip, so the encoded output is shorter by the sum
+        // of effective transition frames.  The filter_script() xfade offsets
+        // already account for this; total_frames intentionally does not subtract
+        // it, because the planner's frame accounting uses the timeline extent.
         Ok(Self {
             frame_rate: Rational32::new(num as i32, den as i32),
             resolution,
@@ -519,12 +524,22 @@ fn filter_script_for_decode(
     Ok(script)
 }
 
-/// Compute the total effective transition overlap for frame accounting.
-/// This matches the clamping logic used in filter_script_for_decode to ensure
-/// modeled output length equals rendered frames.
+/// Compute the total effective transition overlap (in frames) across all xfade
+/// dissolves in the segment list.
 ///
-/// Callers that need the actual FFmpeg output duration (which is shorter than
-/// the timeline extent due to xfade overlaps) can use this function.
+/// The returned value is the number of frames by which the FFmpeg encoded
+/// output is *shorter* than the timeline extent (`RenderGraph::total_frames`).
+/// Each xfade overlaps the tail of the preceding clip with the head of the
+/// current clip, so:
+///
+///   `ffmpeg_output_frames = total_frames − compute_effective_transition_overlap()`
+///
+/// The clamping logic mirrors `filter_script_for_decode`: a transition cannot
+/// exceed the cumulative preceding frames or the current segment's frame count.
+///
+/// This function is currently unused in production code (the subtraction was
+/// removed from `from_session` in PR #116) but is retained for callers that
+/// need the actual encoded output duration and for tests.
 #[allow(dead_code)]
 fn compute_effective_transition_overlap(segments: &[RenderSegment]) -> u64 {
     if segments.len() <= 1 {
@@ -1706,5 +1721,104 @@ mod tests {
             "FFmpeg output would be shorter — but total_frames is timeline extent"
         );
         assert_eq!(expected_extent, 600);
+    }
+
+    // -----------------------------------------------------------------------
+    // Behavioral tests: RenderGraph::from_session with and without transitions.
+    // These construct a real ProjectSession, append clips, optionally set
+    // transitions, and verify total_frames equals the timeline extent (Σ
+    // segment frame counts), not the FFmpeg output duration.
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn from_session_no_transition_total_equals_sum() {
+        // Three 30-frame clips at 30 fps, no transitions.
+        // total_frames must equal 90 (3 × 30).
+        let (mut s, _) = session(FrameRate::Fps30, (30, 1), Rational32::new(1, 30));
+        s.apply_batch(
+            Rev(0),
+            vec![
+                append(1, 1, 0, 30, (30, 1), Rational32::new(1, 30)),
+                append(2, 2, 0, 30, (30, 1), Rational32::new(1, 30)),
+                append(3, 3, 0, 30, (30, 1), Rational32::new(1, 30)),
+            ],
+        )
+        .unwrap();
+        let g = RenderGraph::from_session(
+            &s,
+            FrameRate::Fps30,
+            OutputResolution {
+                width: 1920,
+                height: 1080,
+            },
+        )
+        .unwrap();
+        assert_eq!(g.total_frames, 90);
+        assert_eq!(g.segments.len(), 3);
+        // No transitions: every segment has transition_in_frames == 0.
+        assert!(g.segments.iter().all(|seg| seg.transition_in_frames == 0));
+        // Overlap is zero, so FFmpeg output == timeline extent.
+        assert_eq!(compute_effective_transition_overlap(&g.segments), 0);
+    }
+
+    #[test]
+    fn from_session_with_transitions_total_is_timeline_extent() {
+        // Three 30-frame clips at 30 fps with 24-frame dissolves on clips 2
+        // and 3.  Timeline extent = 3 × 30 = 90.  FFmpeg output would be
+        // 90 − 48 = 42 (two 24-frame xfade overlaps).  total_frames must be
+        // the timeline extent (90), not the FFmpeg output (42).
+        let (mut s, _) = session(FrameRate::Fps30, (30, 1), Rational32::new(1, 30));
+        s.apply_batch(
+            Rev(0),
+            vec![
+                append(1, 1, 0, 30, (30, 1), Rational32::new(1, 30)),
+                append(2, 2, 0, 30, (30, 1), Rational32::new(1, 30)),
+                append(3, 3, 0, 30, (30, 1), Rational32::new(1, 30)),
+            ],
+        )
+        .unwrap();
+        // Set 24-frame dissolves on clips 2 and 3 (clip 1 has no transition).
+        let r = s.revision_state().revision;
+        s.apply(
+            r,
+            EditRequest::SetTransition {
+                clip_id: ClipId(2),
+                frames: 24,
+            },
+        )
+        .unwrap();
+        let r = s.revision_state().revision;
+        s.apply(
+            r,
+            EditRequest::SetTransition {
+                clip_id: ClipId(3),
+                frames: 24,
+            },
+        )
+        .unwrap();
+
+        let g = RenderGraph::from_session(
+            &s,
+            FrameRate::Fps30,
+            OutputResolution {
+                width: 1920,
+                height: 1080,
+            },
+        )
+        .unwrap();
+
+        // total_frames is the timeline extent, not the FFmpeg output.
+        assert_eq!(g.total_frames, 90, "timeline extent = Σ frame_count");
+        assert_eq!(g.segments[0].transition_in_frames, 0);
+        assert_eq!(g.segments[1].transition_in_frames, 24);
+        assert_eq!(g.segments[2].transition_in_frames, 24);
+        // FFmpeg output would be shorter by 48 frames (2 × 24).
+        let overlap = compute_effective_transition_overlap(&g.segments);
+        assert_eq!(overlap, 48, "2 × 24-frame dissolves");
+        assert_eq!(
+            g.total_frames - overlap,
+            42,
+            "FFmpeg output = timeline_extent − overlap"
+        );
     }
 }

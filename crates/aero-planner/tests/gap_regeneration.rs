@@ -923,3 +923,50 @@ fn consecutive_anchor_dissolves_do_not_cause_frame_deficit() {
     assert_gap_free(&s);
     assert_eq!(render_frames(&s), 2700);
 }
+
+// ---------------------------------------------------------------------------
+// No-transition counterpart: Highlight style uses hard cuts (0-frame
+// transitions).  Using the initial plan (not gap_regen) guarantees no
+// protected clips retain prior transitions.  The render graph total_frames
+// must equal the planner's target_frames (both are the timeline extent = Σ
+// segment frame counts), and with no transitions this also equals the FFmpeg
+// output duration.
+// ---------------------------------------------------------------------------
+#[test]
+fn no_transition_initial_plan_total_equals_timeline_extent() {
+    let m = vec![media(1, (30, 1), 15_000)];
+    let reports = vec![(MediaId(1), report((30, 1), 15_000, &windows(20, 150)))];
+    let mut s = session(FrameRate::Fps30, &m);
+
+    // Highlight style: hard cuts, no dissolves.
+    let p = plan(
+        &request(Style::Highlight, 30, FrameRate::Fps30, 100),
+        &m,
+        &reports,
+    )
+    .unwrap();
+    apply_initial_plan(&mut s, Rev(0), &p).unwrap();
+
+    assert_gap_free(&s);
+    // With no transitions, render_frames == timeline extent == FFmpeg output.
+    let rendered = render_frames(&s);
+    assert_eq!(rendered, 900, "30s × 30fps = 900 frames, no transitions");
+    // All segments have zero transitions.
+    let graph = RenderGraph::from_session(
+        &s,
+        FrameRate::Fps30,
+        OutputResolution {
+            width: 1920,
+            height: 1080,
+        },
+    )
+    .unwrap();
+    assert!(
+        graph
+            .segments
+            .iter()
+            .all(|seg| seg.transition_in_frames == 0),
+        "Highlight style produces no transitions"
+    );
+    assert_eq!(graph.total_frames, 900);
+}
