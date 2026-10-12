@@ -15,7 +15,7 @@ export type DragTrimEdge = 'in' | 'out';
 export type DragTrimAction =
   | { kind: 'disabled'; edge: DragTrimEdge; reason: string }
   | { kind: 'noop'; edge: DragTrimEdge; reason: string }
-  | { kind: 'ready'; edge: DragTrimEdge; request: EditRequest; delta: number };
+  | { kind: 'ready'; edge: DragTrimEdge; request: EditRequest };
 
 export interface ClipBox {
   clip: TimelineClip;
@@ -146,7 +146,6 @@ export function dragTrimAction(input: DragTrimInput): DragTrimAction {
   return {
     kind: 'ready',
     edge,
-    delta,
     request: { type: 'trim', clip_id: clip.clip_id, edge, delta },
   };
 }
@@ -229,11 +228,13 @@ export function updateTrimDrag(session: TrimDragSession, pointerX: number): Drag
 }
 
 /// Human-readable, signed frame delta (or the reason/absence of a change) for
-/// the live status region during a drag.
+/// the live status region during a drag. The delta lives on the trim request,
+/// so this derives it rather than duplicating it on the action.
 export function describeTrimAction(action: DragTrimAction, grid: bigint): string {
   const edge = action.edge === 'in' ? 'in' : 'out';
   if (action.kind === 'disabled') return action.reason;
   if (action.kind === 'noop') return `Trim ${edge}: no frame change.`;
-  const frames = Math.round(action.delta / Number(grid));
+  const delta = action.request.type === 'trim' ? action.request.delta : 0;
+  const frames = Math.round(delta / Number(grid));
   return `Trim ${edge} ${frames > 0 ? '+' : ''}${frames}f`;
 }
