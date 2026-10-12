@@ -57,6 +57,15 @@ export async function applyEdit(_expectedRevision: Rev, request: EditRequest): P
   } else if (request.type === 'ripple_delete') {
     // Basic mock implementation of ripple delete
     clips = clips.filter(c => !(c.sequence_start >= request.range.start && c.sequence_start < request.range.end));
+  } else if (request.type === 'reorder') {
+    // Positional reorder: move the clip to the target index in the ordered list.
+    const ordered = [...clips].sort((a, b) => a.sequence_start - b.sequence_start);
+    const fromIndex = ordered.findIndex(c => c.clip_id === request.clip_id);
+    if (fromIndex !== -1 && request.to_index < ordered.length) {
+      const [moving] = ordered.splice(fromIndex, 1);
+      ordered.splice(request.to_index, 0, moving);
+      clips = ordered;
+    }
   }
 
   // Recompute sequence_start to keep contiguous

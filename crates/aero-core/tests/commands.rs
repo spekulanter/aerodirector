@@ -495,6 +495,124 @@ fn reorder_repacks_v1() {
 }
 
 #[test]
+fn reorder_boundary_no_op() {
+    // First clip cannot move left (index 0 -> -1 is out of bounds).
+    let (mut b, reg) = setup();
+    assert_eq!(
+        b.execute(
+            Command::Reorder {
+                clip: ClipId(1),
+                to_index: 0
+            },
+            &reg
+        )
+        .unwrap_err(),
+        CommandError::NoChange
+    );
+    // Last clip cannot move right (index 2 -> 3 is out of bounds).
+    assert_eq!(
+        b.execute(
+            Command::Reorder {
+                clip: ClipId(2),
+                to_index: 3
+            },
+            &reg
+        )
+        .unwrap_err(),
+        CommandError::IndexOutOfRange { index: 3, len: 3 }
+    );
+}
+
+#[test]
+fn reorder_preserves_protected_and_metadata() {
+    // Reorder only changes sequence positions; all clip metadata is preserved.
+    let (mut b, reg) = setup();
+    // Clips are created with protected=true in setup().
+    let before = b.project().find_clip(ClipId(2)).unwrap().1.clone();
+    assert!(before.protected, "clip 2 is protected before reorder");
+    // Reorder clip 2 from index 1 to index 0.
+    b.execute(
+        Command::Reorder {
+            clip: ClipId(2),
+            to_index: 0,
+        },
+        &reg,
+    )
+    .unwrap();
+    let after = b.project().find_clip(ClipId(2)).unwrap().1.clone();
+    // Protected flag is preserved.
+    assert!(after.protected, "protected flag preserved after reorder");
+    // Content (media, source map) is preserved.
+    assert_eq!(
+        before.content, after.content,
+        "content preserved after reorder"
+    );
+    // Duration is preserved (only sequence position changes).
+    assert_eq!(
+        before.duration(),
+        after.duration(),
+        "duration preserved after reorder"
+    );
+}
+
+#[test]
+fn reorder_undo_redo_restores_ordering() {
+    // One undo restores original ordering; redo reapplies.
+    let (mut b, reg) = setup();
+    let original_order: Vec<_> = b
+        .project()
+        .track(V1)
+        .unwrap()
+        .ordered()
+        .iter()
+        .map(|c| c.id)
+        .collect();
+    // Reorder clip 3 from index 2 to index 0.
+    b.execute(
+        Command::Reorder {
+            clip: ClipId(3),
+            to_index: 0,
+        },
+        &reg,
+    )
+    .unwrap();
+    let reordered: Vec<_> = b
+        .project()
+        .track(V1)
+        .unwrap()
+        .ordered()
+        .iter()
+        .map(|c| c.id)
+        .collect();
+    assert_ne!(original_order, reordered, "reorder changed the order");
+    // Undo restores original ordering.
+    b.undo(&reg).unwrap();
+    let after_undo: Vec<_> = b
+        .project()
+        .track(V1)
+        .unwrap()
+        .ordered()
+        .iter()
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(
+        original_order, after_undo,
+        "undo restores original ordering"
+    );
+    // Redo reapplies the reorder.
+    b.redo(&reg).unwrap();
+    let after_redo: Vec<_> = b
+        .project()
+        .track(V1)
+        .unwrap()
+        .ordered()
+        .iter()
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(reordered, after_redo, "redo reapplies the reorder");
+}
+
+#[test]
 fn move_between_magnetic_and_free_tracks() {
     let (mut b, reg) = setup();
     b.execute(
