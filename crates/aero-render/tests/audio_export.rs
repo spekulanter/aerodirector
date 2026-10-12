@@ -829,15 +829,95 @@ fn mixed_audio_timeline_synthesizes_silence() {
     );
 
     // Verify audio has energy (first half has tone, second half is silence)
-    // With 1 second of tone and 1 second of silence, LUFS should be around -23 to -26
-    // (integrated loudness averages over the whole duration)
-    let lufs = audio_lufs(&ff, &output).expect("audio loudness measurement");
-    // Note: With half the duration being silence, the integrated loudness will be lower
-    // than the pure tone case, but should still be measurable
+    // Timeline: [tone 0-1s][silence 1-2s]
+    // Test interior windows avoiding boundary transitions:
+    // - Tone window: 0.3-0.7s (should have measurable energy)
+    // - Silence window: 1.3-1.7s (should be near zero)
+
+    // Measure tone portion (interior of first segment)
+    let tone_lufs =
+        audio_lufs_interval(&ff, &output, 0.3, 0.4).expect("tone interval measurement");
     assert!(
-        lufs > -45.0,
-        "Mixed timeline should have measurable energy from tone portion (LUFS={})",
-        lufs
+        tone_lufs > -35.0,
+        "Tone interval (0.3-0.7s) should have measurable energy (LUFS={})",
+        tone_lufs
+    );
+
+    // Measure silence portion (interior of second segment)
+    let silence_lufs =
+        audio_lufs_interval(&ff, &output, 1.3, 0.4).expect("silence interval measurement");
+    // Silence should be near -70 LUFS or lower (effectively silent)
+    // Note: anullsrc produces digital silence (exact zeros), but AAC encoding
+    // may add minor quantization noise, so we allow some tolerance
+    assert!(
+        silence_lufs < -50.0,
+        "Silence interval (1.3-1.7s) should be near-silent (LUFS={}), not {}",
+        silence_lufs,
+        silence_lufs
+    );
+
+    // Verify tone is significantly louder than silence (LUFS)
+    let db_difference = tone_lufs - silence_lufs;
+    assert!(
+        db_difference > 15.0,
+        "Tone ({:.1} LUFS) should be significantly louder than silence ({:.1} LUFS), diff={:.1} dB",
+        tone_lufs,
+        silence_lufs,
+        db_difference
+    );
+
+    // PCM peak/RMS measurements (volumedetect) — independent silence proof
+    // Tone window: 0.3-0.7s (interior of first segment)
+    let tone_pcm = audio_pcm_stats(&ff, &output, 0.3, 0.4).expect("tone PCM stats");
+    // A 440Hz sine tone should have peak well above -30 dB
+    assert!(
+        tone_pcm.max_volume_db > -30.0,
+        "Tone interval peak ({:.1} dB) should be > -30 dB",
+        tone_pcm.max_volume_db
+    );
+    assert!(
+        tone_pcm.mean_volume_db > -40.0,
+        "Tone interval mean ({:.1} dB) should be > -40 dB",
+        tone_pcm.mean_volume_db
+    );
+
+    // Silence window: 1.3-1.7s (interior of second segment)
+    let silence_pcm = audio_pcm_stats(&ff, &output, 1.3, 0.4).expect("silence PCM stats");
+    // AAC-encoded silence should have peak below -50 dB
+    // (anullsrc produces exact zeros; AAC quantization noise is far below)
+    assert!(
+        silence_pcm.max_volume_db < -50.0,
+        "Silence interval peak ({:.1} dB) should be < -50 dB",
+        silence_pcm.max_volume_db
+    );
+    assert!(
+        silence_pcm.mean_volume_db < -60.0,
+        "Silence interval mean ({:.1} dB) should be < -60 dB",
+        silence_pcm.mean_volume_db
+    );
+
+    // Verify PCM peak ordering: tone peak >> silence peak
+    let pcm_peak_diff = tone_pcm.max_volume_db - silence_pcm.max_volume_db;
+    assert!(
+        pcm_peak_diff > 20.0,
+        "Tone peak ({:.1} dB) should be >20 dB above silence peak ({:.1} dB), diff={:.1} dB",
+        tone_pcm.max_volume_db,
+        silence_pcm.max_volume_db,
+        pcm_peak_diff
+    );
+
+    // Record measured values for report
+    eprintln!(
+        "Mixed timeline LUFS: tone={:.1}, silence={:.1}, diff={:.1} dB",
+        tone_lufs, silence_lufs, db_difference
+    );
+    eprintln!(
+        "Mixed timeline PCM:  tone_peak={:.1} dB, tone_mean={:.1} dB | silence_peak={:.1} dB, silence_mean={:.1} dB | peak_diff={:.1} dB",
+        tone_pcm.max_volume_db,
+        tone_pcm.mean_volume_db,
+        silence_pcm.max_volume_db,
+        silence_pcm.mean_volume_db,
+        pcm_peak_diff
     );
 
     let _ = fs::remove_dir_all(&dir);
