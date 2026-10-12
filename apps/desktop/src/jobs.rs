@@ -72,6 +72,9 @@ pub struct Completion {
     /// Present only for tail regeneration; other job completions are unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub regeneration: Option<RegenSummary>,
+    /// User-visible explanation when an export completed with degraded output.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
 pub enum OneTapStyle {
@@ -453,6 +456,7 @@ fn start_import(
                 imported,
                 one_tap: None,
                 regeneration: None,
+                warning: None,
             })
         },
     ))
@@ -610,7 +614,7 @@ fn start_render(
                             volume_db: bgm.volume_db,
                         })
                 };
-                let (_, _, elapsed) = aero_render::export_with_bgm(
+                let (_, _, elapsed, warning) = aero_render::export_with_bgm(
                     &SystemRunner,
                     &graph,
                     &media,
@@ -641,6 +645,7 @@ fn start_render(
                     thumbnails: vec![],
                     one_tap: None,
                     regeneration: None,
+                    warning,
                 };
                 // File publication and terminal status are one session-serialized action.
                 jobs.update(id, |s| {
@@ -681,6 +686,7 @@ fn start_render(
                 thumbnails: vec![],
                 one_tap: None,
                 regeneration: None,
+                warning: None,
             })
         },
     ))
@@ -920,6 +926,7 @@ fn start_one_tap(
                     skipped_candidates: count(skipped_candidates),
                 }),
                 regeneration: None,
+                warning: None,
             };
             publish_applied(&jobs, id, p, done)
         },
@@ -1161,6 +1168,7 @@ pub(crate) fn start_regeneration(
                     analyzed_media: analyzed,
                     skipped_media: skipped,
                 }),
+                warning: None,
             };
             if !changed {
                 // An up-to-date plan made no revision: nothing to save.
