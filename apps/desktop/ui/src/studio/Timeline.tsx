@@ -122,6 +122,15 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     if (selected !== null && !clips.some((c) => c.clip_id === selected)) setSelected(null);
   }, [clips, selected]);
 
+  // Stale drag state cleanup: if the dragged clip is deleted/split or session
+  // changes before drop, clear dragClipId to prevent hotkey suppression.
+  useEffect(() => {
+    if (dragClipId !== null && !clips.some((c) => c.clip_id === dragClipId)) {
+      setDragClipId(null);
+      setDropIndicatorLeft(null);
+    }
+  }, [clips, dragClipId]);
+
   const selectedClip = clips.find((c) => c.clip_id === selected) ?? null;
 
   const toggle = protectionToggle({ clips, selectedId: selected, mode, busy });
@@ -279,8 +288,10 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   };
 
   const onTimelineDragOver = (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
+    // Only preventDefault when an internal clip drag is active, so external
+    // drags (e.g., dragging a file from the OS) can work.
     if (dragClipId === null) return;
+    e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     const container = containerRef.current;
     if (!container || clips.length === 0) return;
@@ -290,11 +301,11 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     const boxes: ClipBox[] = ordered.map((o) => ({ clip: o.clip, left: o.box.left, width: o.box.width }));
     const action = dragReorderAction({ boxes, dragClipId, pointerX: x, busy });
     if (action.kind === 'ready') {
-      // Compute the drop indicator X position from the target index.
-      const targetIndex = action.kind === 'ready' && action.request.type === 'reorder' ? action.request.to_index : -1;
-      if (targetIndex >= 0 && targetIndex < boxes.length) {
-        setDropIndicatorLeft(boxes[targetIndex].left);
-      } else if (targetIndex >= boxes.length && boxes.length > 0) {
+      // Position the drop indicator at the visual gap (insertAt), not the final position.
+      const { insertAt } = action;
+      if (insertAt >= 0 && insertAt < boxes.length) {
+        setDropIndicatorLeft(boxes[insertAt].left);
+      } else if (insertAt >= boxes.length && boxes.length > 0) {
         setDropIndicatorLeft(boxes[boxes.length - 1].left + boxes[boxes.length - 1].width);
       }
     } else {

@@ -9,7 +9,7 @@ import type { EditRequest, TimelineClip } from '../bindings.ts';
 export type DragReorderAction =
   | { kind: 'disabled'; reason: string }
   | { kind: 'noop'; reason: string }
-  | { kind: 'ready'; request: EditRequest };
+  | { kind: 'ready'; request: EditRequest; insertAt: number };
 
 export interface ClipBox {
   clip: TimelineClip;
@@ -54,33 +54,34 @@ export function dragReorderAction({ boxes, dragClipId, pointerX, busy }: DragReo
   }
 
   // Determine the drop target index by finding which gap the pointer is in.
-  // The target index is the position in the ordered list where the clip
-  // would be inserted if dropped at this X position.
-  let targetIndex: number;
+  // The insertAt is the visual gap position (insert-before index).
+  // The core reorder command does remove-then-insert, so we need to compute
+  // the final index after the remove operation.
+  let insertAt: number;
 
   if (pointerX <= boxes[0].left) {
     // Before the first clip.
-    targetIndex = 0;
+    insertAt = 0;
   } else if (pointerX >= boxes[boxes.length - 1].left + boxes[boxes.length - 1].width) {
     // After the last clip.
-    targetIndex = boxes.length - 1;
+    insertAt = boxes.length;
   } else {
     // Find the clip whose horizontal range contains the pointer.
     let found = false;
-    targetIndex = 0;
+    insertAt = 0;
     for (let i = 0; i < boxes.length; i++) {
       const b = boxes[i];
       if (pointerX >= b.left && pointerX <= b.left + b.width) {
         // Inside this clip — left half → insert before (at i),
-        // right half → insert after (at i+1, clamped to length-1).
+        // right half → insert after (at i+1).
         const midpoint = b.left + b.width / 2;
-        targetIndex = pointerX < midpoint ? i : Math.min(i + 1, boxes.length - 1);
+        insertAt = pointerX < midpoint ? i : i + 1;
         found = true;
         break;
       }
       // In the gap between clip i and clip i+1.
       if (i < boxes.length - 1 && pointerX > b.left + b.width && pointerX < boxes[i + 1].left) {
-        targetIndex = i + 1;
+        insertAt = i + 1;
         found = true;
         break;
       }
@@ -88,17 +89,25 @@ export function dragReorderAction({ boxes, dragClipId, pointerX, busy }: DragReo
     if (!found) {
       // Fallback: should not happen if the above logic covers all ranges,
       // but guard against floating-point edge cases.
-      targetIndex = boxes.length - 1;
+      insertAt = boxes.length;
     }
   }
 
+  // The core reorder command does remove-then-insert. If we're moving rightward
+  // (insertAt > currentIndex), the remove operation shifts all clips after
+  // currentIndex left by one, so we need to subtract 1 from insertAt to get
+  // the final position. If moving leftward or staying in place, insertAt is
+  // already the final position.
+  const finalIndex = insertAt > currentIndex ? insertAt - 1 : insertAt;
+
   // No-op: dropping a clip at its own position.
-  if (targetIndex === currentIndex) {
+  if (finalIndex === currentIndex) {
     return { kind: 'noop', reason: 'Clip is already at this position.' };
   }
 
   return {
     kind: 'ready',
-    request: { type: 'reorder', clip_id: dragClipId, to_index: targetIndex },
+    request: { type: 'reorder', clip_id: dragClipId, to_index: finalIndex },
+    insertAt,
   };
 }
