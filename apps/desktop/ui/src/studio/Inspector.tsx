@@ -10,10 +10,11 @@ interface InspectorProps {
   onExport: () => void;
   onQuickAdjust: () => void;
   onImport: () => void;
+  onOneTap: () => void;
   disabled: boolean;
 }
 
-export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }: InspectorProps) {
+export function Inspector({ clip, onExport, onQuickAdjust, onImport, onOneTap, disabled }: InspectorProps) {
   const { edit, state } = useProject();
 
   return (
@@ -42,6 +43,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
       <div style={{ flex: 1 }} />
       <Button primary onClick={onExport} style={{ marginTop: 'var(--space-4)', width: '100%' }}>Export</Button>
       <Button onClick={onQuickAdjust} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Quick Adjust</Button>
+      <Button onClick={onOneTap} style={{ marginTop: 'var(--space-2)', width: '100%' }}>One Tap</Button>
       <Button onClick={onImport} disabled={disabled} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Import Media</Button>
     </div>
   );
