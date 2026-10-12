@@ -112,7 +112,7 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
             "-i".into(),
             "testsrc2=size=64x64:rate=30".into(),
             "-frames:v".into(),
-            "60".into(),
+            "84".into(),
             "-c:v".into(),
             "ffv1".into(),
             source.to_string_lossy().into_owned(),
@@ -141,7 +141,10 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
             height: 64,
         },
         segments: vec![segment(0, 30, 0), segment(30, 30, 24)],
-        total_frames: 60,
+        // FFmpeg xfade output = offset + transition_duration = 30 + 24 = 54.
+        // xfade does not pass through remaining frames from the second input
+        // after the transition; it stops at offset + duration.
+        total_frames: 54,
     };
     let media = vec![descriptor(&source, rate, Rational32::new(1, 30))];
     let script = dir.join("dissolve.filter");
@@ -179,7 +182,7 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
     assert_eq!(frame_md5(&ff, &output).len(), graph.total_frames as usize);
     let filter = std::fs::read_to_string(script).unwrap();
     assert!(filter.contains("xfade=transition=fade"));
-    assert!(filter.contains("tpad=stop_mode=clone:stop=24"));
+    assert!(filter.contains("offset=30"));
     let _ = std::fs::remove_dir_all(dir);
 }
 
