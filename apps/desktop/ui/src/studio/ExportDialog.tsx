@@ -7,6 +7,7 @@ import { exportVideo } from '../api/mock';
 import { useProject } from '../project/store';
 import { nativeApi } from '../api/native';
 import { useJobs } from '../project/jobStore';
+import { applyPickerResult, defaultExportName, resolveStartExport } from './exportModel';
 import type { ExportPreset } from '../bindings';
 
 interface ExportDialogProps {
@@ -28,6 +29,9 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
   const [allowOverwrite, setAllowOverwrite] = useState(false);
   // Opt-in to include source audio in the export. Default is silent (current behavior).
   const [includeAudio, setIncludeAudio] = useState(false);
+  // Destination chosen via Choose Output (or remembered from an inline pick).
+  // null = not chosen yet; Start Export then falls back to the inline picker.
+  const [outputPath, setOutputPath] = useState<string | null>(null);
 
   const activeJob = exportJobId !== null ? jobs[exportJobId] : null;
 
@@ -36,14 +40,31 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
     await exportVideo(setDemoProgress);
   };
 
+  const handleChooseOutput = async () => {
+    setErrorMsg(null);
+    try {
+      const picked = await nativeApi.pickExportPath(defaultExportName(preset));
+      // Cancelling the picker keeps the current destination (including none).
+      setOutputPath(applyPickerResult(outputPath, picked));
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  };
+
   const handleExportNative = async () => {
     setErrorMsg(null);
     try {
-      const defaultName = preset === 'Export4K30' ? 'export-4k.mp4' : 'export-1080p.mp4';
-      const path = await nativeApi.pickExportPath(defaultName);
-      if (!path) return; // user cancelled the destination picker
+      // A destination chosen via Choose Output is used directly; otherwise
+      // fall back to the inline picker so the one-click flow keeps working.
+      const picked = outputPath === null
+        ? await nativeApi.pickExportPath(defaultExportName(preset))
+        : null;
+      const resolved = resolveStartExport(outputPath, picked);
+      if (resolved.kind === 'cancelled') return; // user cancelled the picker
 
-      const id = await nativeApi.exportPreset(preset, path, allowOverwrite, includeAudio);
+      // Keep the visible destination in sync with what the export writes.
+      setOutputPath(resolved.path);
+      const id = await nativeApi.exportPreset(preset, resolved.path, allowOverwrite, includeAudio);
       setExportJobId(id);
       // Events may have preceded the returned id; reconcile against the host.
       await reconcileJob(id);
@@ -129,6 +150,12 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                 />
                 {' '}Include source audio (where available)
               </label>
+              <Button onClick={() => void handleChooseOutput()}>Choose Output...</Button>
+              <div style={{ color: 'var(--color-text-muted)' }}>
+                {outputPath
+                  ? `Destination: ${outputPath}`
+                  : 'No destination chosen — Start Export will ask where to save.'}
+              </div>
             </div>
           )}
         </>
