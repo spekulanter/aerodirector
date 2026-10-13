@@ -40,6 +40,42 @@ function findComponentEnd(src: string, start: number): number {
   return src.length;
 }
 
+// Balanced-brace block end (exclusive), skipping string literals and comments.
+function findBlockEnd(src: string, start: number): number {
+  let depth = 0;
+  let i = start;
+  while (i < src.length) {
+    const c = src[i];
+    if (c === "'" || c === '"' || c === '`') {
+      const quote = c;
+      i += 1;
+      while (i < src.length && src[i] !== quote) {
+        if (src[i] === '\\') i += 1;
+        i += 1;
+      }
+      i += 1;
+      continue;
+    }
+    if (c === '/' && src[i + 1] === '/') {
+      while (i < src.length && src[i] !== '\n') i += 1;
+      continue;
+    }
+    if (c === '/' && src[i + 1] === '*') {
+      i += 2;
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i += 1;
+      i += 2;
+      continue;
+    }
+    if (c === '(' || c === '[' || c === '{') depth += 1;
+    if (c === ')' || c === ']' || c === '}') {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
 // --- 1. MediaBin accepts Import props and renders buttons -----------------
 
 const mediaBin = readSource('./MediaBin.tsx');
@@ -70,36 +106,50 @@ assert(
   'MediaBin imports Button component',
 );
 
-const headerImportIdx = mediaBinBody.indexOf('>Import<');
-assert(headerImportIdx !== -1, 'MediaBin header has Import button');
-const emptyImportIdx = mediaBinBody.indexOf('>Import Media<');
-assert(emptyImportIdx !== -1, 'MediaBin empty state has Import Media button');
-
-const headerButtonStart = mediaBinBody.lastIndexOf('<Button', headerImportIdx);
-const headerButtonTag = mediaBinBody.slice(headerButtonStart, headerImportIdx + 1);
+// Independently extract each {onImport && (...)} guard block and assert each
+// contains its own <Button> with the correct onClick and disabled wiring.
+const onImportGuards: string[] = [];
+let guardSearchFrom = 0;
+while (true) {
+  const guardIdx = mediaBinBody.indexOf('{onImport && (', guardSearchFrom);
+  if (guardIdx === -1) break;
+  const parenIdx = mediaBinBody.indexOf('(', guardIdx + '{onImport && '.length);
+  const guardEnd = findBlockEnd(mediaBinBody, parenIdx);
+  assert(guardEnd > guardIdx, `onImport guard block closes (from offset ${guardIdx})`);
+  onImportGuards.push(mediaBinBody.slice(guardIdx, guardEnd));
+  guardSearchFrom = guardEnd;
+}
 assert(
-  headerButtonTag.includes('onClick={onImport}'),
-  'header Import button invokes onImport',
-);
-assert(
-  headerButtonTag.includes('disabled={importDisabled}'),
-  'header Import button respects importDisabled gate',
-);
-
-const emptyButtonStart = mediaBinBody.lastIndexOf('<Button', emptyImportIdx);
-const emptyButtonTag = mediaBinBody.slice(emptyButtonStart, emptyImportIdx + 1);
-assert(
-  emptyButtonTag.includes('onClick={onImport}'),
-  'empty state Import Media button invokes onImport',
-);
-assert(
-  emptyButtonTag.includes('disabled={importDisabled}'),
-  'empty state Import Media button respects importDisabled gate',
+  onImportGuards.length === 2,
+  `exactly two independent {onImport && (...)} guard blocks (found ${onImportGuards.length})`,
 );
 
+// Each guard block must contain exactly one <Button> with the right wiring.
+for (let i = 0; i < onImportGuards.length; i++) {
+  const block = onImportGuards[i];
+  const buttonCount = block.split('<Button').length - 1;
+  assert(
+    buttonCount === 1,
+    `onImport guard #${i + 1} contains exactly one <Button> (found ${buttonCount})`,
+  );
+  assert(
+    block.includes('onClick={onImport}'),
+    `onImport guard #${i + 1} wires onClick={onImport}`,
+  );
+  assert(
+    block.includes('disabled={importDisabled}'),
+    `onImport guard #${i + 1} wires disabled={importDisabled}`,
+  );
+}
+
+// Distinguish the two blocks by their label so each is independently identified.
+const headerGuard = onImportGuards.find((b) => b.includes('>Import<'));
+const emptyGuard = onImportGuards.find((b) => b.includes('>Import Media<'));
+assert(!!headerGuard, 'header guard block contains the Import button');
+assert(!!emptyGuard, 'empty-state guard block contains the Import Media button');
 assert(
-  mediaBinBody.includes('{onImport && ('),
-  'Import buttons are conditionally rendered only when onImport is provided',
+  headerGuard !== emptyGuard,
+  'header and empty-state Import buttons are in separate guard blocks (independently wired)',
 );
 
 // --- 2. Studio wires Import through to MediaBin with gates ----------------
@@ -114,10 +164,36 @@ assert(
   studioBody.includes('const handleImport = () => {'),
   'Studio defines handleImport function',
 );
+
+// Extract handleImport's own function body and prove the guard + navigation
+// live *inside* it, not merely somewhere in Studio.
+const handleImportDecl = 'const handleImport = () => {';
+const handleImportIdx = studioBody.indexOf(handleImportDecl);
+assert(handleImportIdx !== -1, 'handleImport declaration found in Studio body');
+const handleImportBodyStart = studioBody.indexOf('{', handleImportIdx);
+const handleImportBodyEnd = findBlockEnd(studioBody, handleImportBodyStart);
+assert(handleImportBodyEnd > handleImportBodyStart, 'handleImport body closes');
+const handleImportBody = studioBody.slice(handleImportBodyStart, handleImportBodyEnd);
+
 assert(
-  studioBody.includes('if (!busy && !generationBusy) {') &&
-  studioBody.includes("setScreen('Import')"),
-  'handleImport checks !busy && !generationBusy before navigating',
+  handleImportBody.includes('if (!busy && !generationBusy)'),
+  'handleImport body contains the !busy && !generationBusy guard',
+);
+assert(
+  handleImportBody.includes("setScreen('Import')"),
+  "handleImport body contains setScreen('Import') navigation",
+);
+
+// Prove the guard wraps the navigation (guard opens a block that contains the
+// setScreen call), not just that both strings happen to appear in the function.
+const guardIdxInHandler = handleImportBody.indexOf('if (!busy && !generationBusy)');
+const guardBraceInHandler = handleImportBody.indexOf('{', guardIdxInHandler);
+const guardBlockEndInHandler = findBlockEnd(handleImportBody, guardBraceInHandler);
+assert(guardBlockEndInHandler > guardBraceInHandler, 'guard block closes inside handleImport');
+const guardBlockInHandler = handleImportBody.slice(guardBraceInHandler, guardBlockEndInHandler);
+assert(
+  guardBlockInHandler.includes("setScreen('Import')"),
+  "setScreen('Import') is inside the if (!busy && !generationBusy) block within handleImport",
 );
 
 const mediaBinUsageIdx = studioBody.indexOf('<MediaBin');
