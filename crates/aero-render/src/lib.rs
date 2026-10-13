@@ -1918,4 +1918,101 @@ mod tests {
             "Duration must not be negative. Script: {script}"
         );
     }
+
+    // -----------------------------------------------------------------------
+    // FFmpeg-free contract test: build_spec must emit -frames:v equal to
+    // output_frames() (timeline_extent − transition_overlap).  This is always
+    // exercised, even on hosts without FFmpeg.
+    // -----------------------------------------------------------------------
+    #[test]
+    fn build_spec_frames_v_equals_output_frames() {
+        let rate = Rational32::new(30, 1);
+        let segment = |first: i64, count: i64, transition| RenderSegment {
+            media_id: MediaId(1),
+            source_in: ExactTime::new(i128::from(first), 30).unwrap(),
+            source_out: ExactTime::new(i128::from(first + count), 30).unwrap(),
+            seq_start: SeqTime(first * FrameRate::Fps30.frame_flicks()),
+            duration: SeqTime(count * FrameRate::Fps30.frame_flicks()),
+            source_first_frame: first,
+            source_end_frame: first + count,
+            sequence_first_frame: first,
+            frame_count: count as u64,
+            audio_gain_db: 0.0,
+            audio_fade_in: SeqTime::ZERO,
+            audio_fade_out: SeqTime::ZERO,
+            transition_in_frames: transition,
+        };
+
+        // Two 30-frame segments with 24-frame dissolve.
+        // Timeline extent = 60, overlap = 24, output_frames = 36.
+        let graph = RenderGraph {
+            frame_rate: rate,
+            resolution: OutputResolution {
+                width: 64,
+                height: 64,
+            },
+            segments: vec![segment(0, 30, 0), segment(30, 30, 24)],
+            total_frames: 60,
+        };
+        assert_eq!(graph.output_frames(), 36);
+
+        let media = vec![MediaDescriptor {
+            id: MediaId(1),
+            original_path: "test.mp4".into(),
+            proxy_path: None,
+            frame_rate: rate,
+            time_base: Rational32::new(1, 30),
+            frame_count: 10000,
+            duration: SrcTime::new(10_000_000_000, Rational32::new(1, 30)),
+            resolution: Resolution {
+                width: 64,
+                height: 64,
+            },
+            has_audio: false,
+            dji_summary: None,
+            srt_path: None,
+        }];
+        struct TestResolver;
+        impl MediaResolver for TestResolver {
+            fn resolve(&self, _: &MediaDescriptor, _: MediaQuality) -> Option<std::path::PathBuf> {
+                Some("test.mp4".into())
+            }
+        }
+        let dir = std::env::temp_dir();
+        let script = dir.join("test_frames_v.filter");
+        let output = dir.join("test_frames_v.mp4");
+        let ffmpeg = std::env::temp_dir().join("ffmpeg"); // path need not exist for build_spec
+        let spec = build_spec(
+            &graph,
+            &media,
+            &TestResolver,
+            RenderSettings::Export1080p,
+            &ffmpeg,
+            &script,
+            &output,
+            Encoder::Libx264,
+            AudioMode::Silent,
+        )
+        .unwrap();
+
+        // Find -frames:v in args and verify it equals output_frames().
+        let args: Vec<String> = spec
+            .args
+            .iter()
+            .map(|a| a.to_string_lossy().into())
+            .collect();
+        let mut frames_v_value = None;
+        for i in 0..args.len() {
+            if args[i] == "-frames:v" && i + 1 < args.len() {
+                frames_v_value = Some(args[i + 1].parse::<u64>().unwrap());
+                break;
+            }
+        }
+        assert_eq!(
+            frames_v_value,
+            Some(graph.output_frames()),
+            "-frames:v must equal output_frames() (timeline_extent − overlap)"
+        );
+        let _ = std::fs::remove_file(&script);
+    }
 }

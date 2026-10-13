@@ -141,13 +141,10 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
             height: 64,
         },
         segments: vec![segment(0, 30, 0), segment(30, 30, 24)],
-        // Correct dissolve contract: xfade overlaps the previous clip.
-        // offset_frames = prev_frames - transition = 30 - 24 = 6 frames.
-        // offset_secs = 6 frames / 30 fps = 0.2 seconds.
-        // output = offset + transition = 6 + 24 = 30 from first xfade step,
-        // plus remaining second-clip frames: 30 - 24 = 6.
-        // Total = 30 + 6 = 36 = sum(frame_counts) - sum(transitions) = 60 - 24.
-        total_frames: 36,
+        // total_frames is the timeline extent: Σ segment frame counts = 30 + 30 = 60.
+        // The actual FFmpeg output is shorter due to the xfade overlap:
+        // output_frames = total_frames − transition_overlap = 60 − 24 = 36.
+        total_frames: 60,
     };
     let media = vec![descriptor(&source, rate, Rational32::new(1, 30))];
     let script = dir.join("dissolve.filter");
@@ -182,7 +179,11 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
         "{}",
         String::from_utf8_lossy(&child.stderr)
     );
-    assert_eq!(frame_md5(&ff, &output).len(), graph.total_frames as usize);
+    assert_eq!(
+        frame_md5(&ff, &output).len(),
+        graph.output_frames() as usize,
+        "FFmpeg must produce output_frames() frames (timeline_extent − overlap)"
+    );
     let filter = std::fs::read_to_string(script).unwrap();
     assert!(filter.contains("xfade=transition=fade"));
     // xfade offset is in SECONDS, not frames: 6 frames / 30 fps = 0.2s
