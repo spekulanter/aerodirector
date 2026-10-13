@@ -407,6 +407,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         </div>
       )}
       <div
+        ref={containerRef}
         className="Timeline"
         tabIndex={0}
         onClick={onTimelineClick}
