@@ -467,7 +467,7 @@ function Select-Own-Cleanup {
     $marker = ('remote-debugging-port=' + $CdpPort + '(?!\d)')
     $tree = @{}
     foreach ($c in $Candidates) {
-        $pid_ = $c.ParentProcessId
+        $pid_ = [int]$c.ParentProcessId
         if (-not $tree.ContainsKey($pid_)) { $tree[$pid_] = @() }
         $tree[$pid_] += $c
     }
@@ -480,15 +480,16 @@ function Select-Own-Cleanup {
         if ($tree.ContainsKey($curr)) {
             foreach ($child in $tree[$curr]) {
                 if ($child.CreationDate -ge $RootStart) {
-                    $owned[$child.ProcessId] = $true
-                    $queue.Enqueue($child.ProcessId)
+                    $cid = [int]$child.ProcessId
+                    $owned[$cid] = $true
+                    $queue.Enqueue($cid)
                 }
             }
         }
     }
     foreach ($c in $Candidates) {
         if ($c.CommandLine -match $marker) {
-            if ($owned.ContainsKey($c.ProcessId)) {
+            if ($owned.ContainsKey([int]$c.ProcessId)) {
                 $mine += $c
             } else {
                 $foreign += $c
