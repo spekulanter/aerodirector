@@ -10,7 +10,8 @@ export interface RecentEntry {
   lastOpened: number;
 }
 
-// Parse raw JSON safely; return [] on any corruption.
+// Parse raw JSON safely; return [] on any corruption. Entries must have a
+// string path and a finite epoch-ms lastOpened; anything else is dropped.
 function parse(raw: string | null): RecentEntry[] {
   if (raw === null) return [];
   try {
@@ -21,16 +22,34 @@ function parse(raw: string | null): RecentEntry[] {
         typeof e === 'object' &&
         e !== null &&
         typeof (e as RecentEntry).path === 'string' &&
-        typeof (e as RecentEntry).lastOpened === 'number',
+        typeof (e as RecentEntry).lastOpened === 'number' &&
+        Number.isFinite((e as RecentEntry).lastOpened),
     );
   } catch {
     return [];
   }
 }
 
+// Storage can hold stale shapes (hand-edited or written by an older build):
+// normalise every read to valid, exact-path-deduped, MAX_ENTRIES
+// most-recent-first entries. Duplicates keep the newest lastOpened. The
+// write path (record/remove) reads through this, so writes self-heal.
+function normalize(entries: RecentEntry[]): RecentEntry[] {
+  const sorted = [...entries].sort((a, b) => b.lastOpened - a.lastOpened);
+  const seen = new Set<string>();
+  const out: RecentEntry[] = [];
+  for (const entry of sorted) {
+    if (seen.has(entry.path) || !isValidPath(entry.path)) continue;
+    seen.add(entry.path);
+    out.push(entry);
+    if (out.length === MAX_ENTRIES) break;
+  }
+  return out;
+}
+
 export function getRecentProjects(): RecentEntry[] {
   try {
-    return parse(safeGetItem(STORAGE_KEY));
+    return normalize(parse(safeGetItem(STORAGE_KEY)));
   } catch {
     return [];
   }
@@ -56,7 +75,29 @@ export function removeRecentProject(path: string): void {
 function isValidPath(path: string): boolean {
   if (path === '' || path === 'demo://browser-only') return false;
   // Accept Windows (C:\…) and POSIX (/…) absolute paths.
-  return /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('/');
+  if (/^[A-Za-z]:[\\/]/.test(path)) return true;
+  if (path.startsWith('/')) return true;
+  // UNC (\\server\share\…) and extended-length (\\?\C:\…, \\?\UNC\server\…)
+  // forms. Confirmed against the native contract: project_open passes the
+  // string straight to std::fs::File::open, which accepts both on Windows.
+  return /^\\\\[^\\/]+[\\/]/.test(path);
+}
+
+// Whether a failed project_open result confirms the recent entry is stale
+// (file gone) rather than transient. The native contract maps every
+// std::fs failure — NotFound AND permission / network-share errors — to the
+// single ApiError code "io" (main.rs From<SessionError>), and every other
+// open failure (invalid_project, unknown_format_version, invalid_edit, ipc)
+// implies the file was reachable. No code currently distinguishes
+// "missing file" from "transient I/O", so entries are preserved on all
+// failures and the error is surfaced instead. If the host later exposes a
+// distinct not-found code, match it here to re-enable targeted removal.
+export function shouldRemoveRecentOnOpenFailure(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string'
+      ? (error as { code: string }).code
+      : null;
+  return code === 'not_found';
 }
 
 function safeGetItem(key: string): string | null {
