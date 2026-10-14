@@ -106,6 +106,7 @@ export function OneTap({ setScreen }: OneTapProps) {
   const reset = () => {
     if (jobId !== null) acknowledgeJob(jobId);
     setErrorMsg(null);
+    dispatchStale({ type: 'dismiss' });
   };
 
   const goToStudio = () => {

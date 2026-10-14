@@ -136,6 +136,42 @@ assert(
   assert(oneTapStaleReducer(resubmitted, { type: 'dismiss' }) === resubmitted, 'dismiss is idempotent');
   const afterSubmit = observe(resubmitted, 1, 'pending');
   assert(!afterSubmit.stale && !afterSubmit.hadRunning, 'a pending submission starts a fresh cycle');
+
+  // Regression: reset() dispatches dismiss, so the stale note is cleared when
+  // the user clicks "Back to options." Without that dispatch, acknowledgeJob
+  // makes disposition null while stale stays true, and the stale banner
+  // reappears on the options screen.
+  let resetCycle = observe(initialOneTapStaleState, 1, 'running');
+  resetCycle = observe(resetCycle, 1, null);
+  assert(resetCycle.stale, 'pre-reset: running job lost in same session is stale');
+  resetCycle = oneTapStaleReducer(resetCycle, { type: 'dismiss' });
+  assert(!resetCycle.stale, 'reset (dismiss) clears the stale note');
+  assert(resetCycle.session === 1, 'reset preserves the session tracking');
+
+  // After reset/dismiss, the same session's next running job is still tracked:
+  // losing it must re-arm stale, proving dismiss did not disarm detection.
+  resetCycle = observe(resetCycle, 1, 'running');
+  assert(resetCycle.hadRunning && !resetCycle.stale, 'new running job after reset re-arms detection');
+  resetCycle = observe(resetCycle, 1, null);
+  assert(resetCycle.stale, 'losing the post-reset running job re-fires stale');
+
+  // Non-blocking concern: stale must never be visible alongside a fresh
+  // running job. The rendering guard (staleNote && disposition === null) hides
+  // it, but the reducer must also keep internal state consistent: once a new
+  // running job is submitted (dismiss + observe running), stale stays false
+  // throughout the running phase.
+  let fresh = observe(initialOneTapStaleState, 1, 'running');
+  fresh = observe(fresh, 1, null);
+  assert(fresh.stale, 'setup: stale is armed');
+  fresh = oneTapStaleReducer(fresh, { type: 'dismiss' });
+  fresh = observe(fresh, 1, 'pending');
+  assert(!fresh.stale, 'dismiss + pending: no stale');
+  fresh = observe(fresh, 1, 'running');
+  assert(!fresh.stale && fresh.hadRunning, 'fresh running job: stale stays cleared');
+  fresh = observe(fresh, 1, 'running');
+  assert(!fresh.stale, 'repeated running observations: stale still cleared');
+  fresh = observe(fresh, 1, 'applied');
+  assert(!fresh.stale && !fresh.hadRunning, 'terminal outcome disarms detection without stale');
 }
 
 console.log('oneTapModel: all checks passed');
