@@ -107,28 +107,6 @@ fn render_frames(s: &ProjectSession) -> u64 {
         .total_frames
 }
 
-/// Expected rendered frames = sum(clip frames) - transition overlap.
-/// PR #107 added 24-frame Cinematic transitions; render graph subtracts overlap.
-/// PR #116 will fix this; until then, compute expected value from timeline state.
-fn expected_render_frames(s: &ProjectSession) -> u64 {
-    let view = s.timeline_view().unwrap();
-    let rate = s.sequence_settings().0;
-    let ff = rate.frame_flicks() as u64;
-    let mut cumulative = 0u64;
-    let mut overlap = 0u64;
-    for (i, clip) in view.clips.iter().enumerate() {
-        let frames = clip.duration.0 as u64 / ff;
-        if i > 0 && clip.transition_in_frames > 0 {
-            let effective = clip.transition_in_frames.min(cumulative).min(frames);
-            overlap += effective;
-            cumulative += frames - effective;
-        } else {
-            cumulative += frames;
-        }
-    }
-    cumulative
-}
-
 fn protect(s: &mut ProjectSession, clips: &[u64]) {
     for &id in clips {
         let r = rev(s);
@@ -239,8 +217,9 @@ fn protected_first_anchor_and_exact_90s_total() {
     let after = clips(&s);
     assert_eq!(after[..4], before[..4], "anchors are byte-equal");
     assert!(after.iter().all(|c| c.protected == (c.clip_id.0 < 104)));
-    // Render graph subtracts transition overlap (PR #116 will fix this).
-    assert_eq!(render_frames(&s), expected_render_frames(&s));
+    // Plan-linked: render graph subtracts transition overlap from achieved_frames.
+    let overlap: u64 = after.iter().skip(1).map(|c| c.transition_in_frames).sum();
+    assert_eq!(render_frames(&s), out.achieved_frames - overlap);
     assert_gap_free(&s);
 }
 
@@ -363,8 +342,13 @@ fn pin_inside_gap_splits_gap() {
     assert_eq!(out.achieved_frames, 2700);
     assert_eq!(out.shortfall_frames, 0);
     assert_gap_free(&s);
-    // Render graph subtracts transition overlap (PR #116 will fix this).
-    assert_eq!(render_frames(&s), expected_render_frames(&s));
+    // Plan-linked: render graph subtracts transition overlap from achieved_frames.
+    let overlap: u64 = clips(&s)
+        .iter()
+        .skip(1)
+        .map(|c| c.transition_in_frames)
+        .sum();
+    assert_eq!(render_frames(&s), out.achieved_frames - overlap);
 
     let after = clips(&s);
     let pinned = after.iter().find(|c| c.clip_id == ClipId(102)).unwrap();
@@ -488,6 +472,13 @@ fn mixed_ntsc_rates_exact_flick_grid() {
     assert_eq!(out.achieved_frames, 900);
     assert_eq!(out.shortfall_frames, 0);
     assert_gap_free(&s);
+    // Plan-linked: render graph subtracts transition overlap from achieved_frames.
+    let overlap: u64 = clips(&s)
+        .iter()
+        .skip(1)
+        .map(|c| c.transition_in_frames)
+        .sum();
+    assert_eq!(render_frames(&s), out.achieved_frames - overlap);
 
     let ff = FrameRate::Fps30.frame_flicks();
     for c in clips(&s) {
@@ -504,8 +495,13 @@ fn mixed_ntsc_rates_exact_flick_grid() {
             c.clip_id.0
         );
     }
-    // Render graph subtracts transition overlap (PR #116 will fix this).
-    assert_eq!(render_frames(&s), expected_render_frames(&s));
+    // Plan-linked: render graph subtracts transition overlap from achieved_frames.
+    let overlap: u64 = clips(&s)
+        .iter()
+        .skip(1)
+        .map(|c| c.transition_in_frames)
+        .sum();
+    assert_eq!(render_frames(&s), out.achieved_frames - overlap);
 }
 
 // ---------------------------------------------------------------------------
@@ -569,8 +565,13 @@ fn one_step_undo() {
 
     let r = rev(&s);
     s.redo(r).unwrap();
-    // Render graph subtracts transition overlap (PR #116 will fix this).
-    assert_eq!(render_frames(&s), expected_render_frames(&s));
+    // Plan-linked: render graph subtracts transition overlap from achieved_frames.
+    let overlap: u64 = clips(&s)
+        .iter()
+        .skip(1)
+        .map(|c| c.transition_in_frames)
+        .sum();
+    assert_eq!(render_frames(&s), out.achieved_frames - overlap);
 }
 
 // ---------------------------------------------------------------------------
@@ -600,8 +601,9 @@ fn interior_gap_exact_fill_preserves_anchors() {
     let anchor2_after = after.iter().find(|c| c.clip_id == ClipId(104)).unwrap();
     assert_eq!(anchor2_after, anchor2_before, "second anchor byte-equal");
     assert_gap_free(&s);
-    // Render graph subtracts transition overlap (PR #116 will fix this).
-    assert_eq!(render_frames(&s), expected_render_frames(&s));
+    // Plan-linked: render graph subtracts transition overlap from achieved_frames.
+    let overlap: u64 = after.iter().skip(1).map(|c| c.transition_in_frames).sum();
+    assert_eq!(render_frames(&s), out.achieved_frames - overlap);
 }
 
 // ---------------------------------------------------------------------------
