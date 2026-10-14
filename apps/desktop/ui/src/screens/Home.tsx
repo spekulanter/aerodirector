@@ -1,16 +1,50 @@
+import { useState } from 'react';
 import type { Screen } from './types';
 import { Button } from '../components/Button';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { useProject } from '../project/store';
+import { getRecentProjects } from '../project/recentProjects';
 
 interface HomeProps {
   setScreen: (s: Screen) => void;
   onNewProject: () => void;
 }
 
+function displayName(path: string): string {
+  const base = path.split(/[\\/]/).pop() ?? path;
+  return base.replace(/\.json$/i, '');
+}
+
+function relativeTime(epochMs: number): string {
+  const diff = Date.now() - epochMs;
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
+
 export function Home({ setScreen, onNewProject }: HomeProps) {
-  const { mode, state, busy, failure, openProject } = useProject();
+  const { mode, state, busy, failure, openProject, openProjectByPath } = useProject();
+  const [recentVersion, setRecentVersion] = useState(0);
+  const recent = getRecentProjects();
+
+  const handleRecentClick = async (path: string) => {
+    const ok = await openProjectByPath(path);
+    if (ok) {
+      setScreen('Studio');
+    } else {
+      // openProjectByPath already removed the stale entry; refresh the list.
+      setRecentVersion((v) => v + 1);
+    }
+  };
+
+  // recentVersion is read to force re-render after a stale-entry removal.
+  void recentVersion;
+
   return (
     <div className="Home">
       <h1>{mode === 'native' ? 'Project' : 'Browser Demo'}</h1>
@@ -23,6 +57,26 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
         <Button onClick={() => setScreen('Import')}>Import Footage</Button>
         <Button onClick={() => setScreen('OneTap')}>One Tap</Button>
       </div>
+      {recent.length > 0 && (
+        <div className="RecentProjects">
+          <h2>Recent Projects</h2>
+          <ul className="RecentProjects-list">
+            {recent.map((entry) => (
+              <li key={entry.path} className="RecentProjects-row">
+                <button
+                  type="button"
+                  className="RecentProjects-open"
+                  disabled={busy}
+                  onClick={() => void handleRecentClick(entry.path)}
+                >
+                  <span className="RecentProjects-name">{displayName(entry.path)}</span>
+                  <span className="RecentProjects-time">{relativeTime(entry.lastOpened)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
