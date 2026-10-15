@@ -11,6 +11,8 @@ import { timelineViewIsStale } from '../project/jobSession';
 import { PinControls } from './PinControls';
 import { protectionToggle } from './protectionModel';
 import { reorderAction } from './reorderModel';
+import { dragReorderAction } from './dragReorderModel';
+import type { ClipBox } from './dragReorderModel';
 import { trimAction, trimFromKeyEvent } from './trimModel';
 import { resolveManualGrid } from './timelineGrid';
 
@@ -85,6 +87,8 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const [message, setMessage] = useState<string | null>(null);
   const [markerLeft, setMarkerLeft] = useState<number | null>(null);
   const [viewSession, setViewSession] = useState<number | null>(sessionId);
+  const [dragClipId, setDragClipId] = useState<string | null>(null);
+  const [dropIndicatorLeft, setDropIndicatorLeft] = useState<number | null>(null);
   const toggleInFlight = useRef(false);
   const clipRefs = useRef(new Map<string, HTMLDivElement>());
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -118,6 +122,15 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     if (selected !== null && !clips.some((c) => c.clip_id === selected)) setSelected(null);
   }, [clips, selected]);
 
+  // Stale drag state cleanup: if the dragged clip is deleted/split or session
+  // changes before drop, clear dragClipId to prevent hotkey suppression.
+  useEffect(() => {
+    if (dragClipId !== null && !clips.some((c) => c.clip_id === dragClipId)) {
+      setDragClipId(null);
+      setDropIndicatorLeft(null);
+    }
+  }, [clips, dragClipId]);
+
   const selectedClip = clips.find((c) => c.clip_id === selected) ?? null;
 
   const toggle = protectionToggle({ clips, selectedId: selected, mode, busy });
@@ -143,6 +156,8 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       const target = e.target as HTMLElement | null;
       if (target && /^(input|textarea|select)$/i.test(target.tagName)) return;
       if (busy) return;
+      // Suppress all timeline hotkeys while a drag is in progress.
+      if (dragClipId !== null) return;
       const key = e.key;
       if (key === 's' || key === 'S') {
         e.preventDefault();
@@ -243,7 +258,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [busy, selectedClip, playhead, grid, manual.notice, edit, undo, redo, clips, selected]);
+  }, [busy, selectedClip, playhead, grid, manual.notice, edit, undo, redo, clips, selected, dragClipId]);
 
   const setPlayheadFromClientX = (clientX: number) => {
     const container = containerRef.current;
@@ -257,6 +272,92 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     const flicks = flicksAtX(orderedBoxes(clips, clipRefs.current, container), x);
     if (flicks === null) return;
     setPlayhead(Math.max(0, Number(snapToFlicks(BigInt(flicks), grid))));
+  };
+
+  // Drag-and-drop reorder handlers.
+  const onClipDragStart = (e: React.DragEvent<HTMLDivElement>, clipId: string) => {
+    if (busy || grid === null) {
+      e.preventDefault();
+      return;
+    }
+    e.dataTransfer.setData('text/plain', clipId);
+    e.dataTransfer.effectAllowed = 'move';
+    setDragClipId(clipId);
+    setSelected(clipId);
+    onClipSelect?.(clipId);
+  };
+
+  const onTimelineDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    // Only preventDefault when an internal clip drag is active, so external
+    // drags (e.g., dragging a file from the OS) can work.
+    if (dragClipId === null) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const container = containerRef.current;
+    if (!container || clips.length === 0) return;
+    const rect = container.getBoundingClientRect();
+    const x = e.clientX - rect.left + container.scrollLeft;
+    const ordered = orderedBoxes(clips, clipRefs.current, container);
+    const boxes: ClipBox[] = ordered.map((o) => ({ clip: o.clip, left: o.box.left, width: o.box.width }));
+    const action = dragReorderAction({ boxes, dragClipId, pointerX: x, busy });
+    if (action.kind === 'ready') {
+      // Position the drop indicator at the visual gap (insertAt), not the final position.
+      const { insertAt } = action;
+      if (insertAt >= 0 && insertAt < boxes.length) {
+        setDropIndicatorLeft(boxes[insertAt].left);
+      } else if (insertAt >= boxes.length && boxes.length > 0) {
+        setDropIndicatorLeft(boxes[boxes.length - 1].left + boxes[boxes.length - 1].width);
+      }
+    } else {
+      setDropIndicatorLeft(null);
+    }
+  };
+
+  const onTimelineDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (dragClipId === null) return;
+    const container = containerRef.current;
+    if (!container || clips.length === 0) {
+      setDragClipId(null);
+      setDropIndicatorLeft(null);
+      return;
+    }
+    const rect = container.getBoundingClientRect();
+    const x = e.clientX - rect.left + container.scrollLeft;
+    const y = e.clientY - rect.top;
+    // Cancel if dropped outside the timeline lane vertically.
+    if (y < -20 || y > rect.height + 20) {
+      setDragClipId(null);
+      setDropIndicatorLeft(null);
+      setMessage('Drop cancelled.');
+      return;
+    }
+    const ordered = orderedBoxes(clips, clipRefs.current, container);
+    const boxes: ClipBox[] = ordered.map((o) => ({ clip: o.clip, left: o.box.left, width: o.box.width }));
+    const action = dragReorderAction({ boxes, dragClipId, pointerX: x, busy });
+    setDragClipId(null);
+    setDropIndicatorLeft(null);
+    if (action.kind === 'ready') {
+      setMessage(null);
+      void edit(action.request);
+      // Retain keyboard focus on the timeline after successful drop.
+      container.focus();
+    } else if (action.kind === 'noop') {
+      setMessage(null);
+      container.focus();
+    } else {
+      setMessage(action.reason);
+      container.focus();
+    }
+  };
+
+  const onDragEnd = (e: React.DragEvent<HTMLDivElement>) => {
+    // dropEffect === 'none' means the drag was cancelled (Escape or released outside any drop target).
+    if (e.dataTransfer.dropEffect === 'none') {
+      setMessage('Drop cancelled.');
+    }
+    setDragClipId(null);
+    setDropIndicatorLeft(null);
   };
 
   const onTimelineClick = (e: MouseEvent<HTMLDivElement>) => {
@@ -293,15 +394,26 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
         keys: , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
         S split · [ ] trim ±1f (Shift extends) · M move to playhead · Del delete ·
-        Shift+Del ripple · Alt+Shift+←/→ reorder · Ctrl+Z/Y undo/redo
+        Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · Ctrl+Z/Y undo/redo
       </div>
       {grid === null && (
         <div role="status" style={{ color: 'var(--color-text-muted)', fontSize: '11px', marginBottom: '4px' }}>
           {manual.notice}
         </div>
       )}
-      {message && <div style={{ color: 'var(--color-danger)', fontSize: '12px', marginBottom: '4px' }}>{message}</div>}
-      <div className="Timeline" onClick={onTimelineClick}>
+      {message && (
+        <div role="status" aria-live="polite" style={{ color: 'var(--color-danger)', fontSize: '12px', marginBottom: '4px' }}>
+          {message}
+        </div>
+      )}
+      <div
+        ref={containerRef}
+        className="Timeline"
+        tabIndex={0}
+        onClick={onTimelineClick}
+        onDragOver={onTimelineDragOver}
+        onDrop={onTimelineDrop}
+      >
         {clips.map((c) => (
           <div
             key={c.clip_id}
@@ -309,8 +421,11 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
               if (el) clipRefs.current.set(c.clip_id, el);
               else clipRefs.current.delete(c.clip_id);
             }}
-            className={`TimelineClip ${selected === c.clip_id ? 'selected' : ''}`}
+            className={`TimelineClip ${selected === c.clip_id ? 'selected' : ''} ${dragClipId === c.clip_id ? 'dragging' : ''}`}
             style={{ width: `${Math.max(100, c.duration / 10000000)}px` }}
+            draggable={!busy && grid !== null}
+            onDragStart={(e) => onClipDragStart(e, c.clip_id)}
+            onDragEnd={onDragEnd}
             onClick={(e) => {
               e.stopPropagation();
               setSelected(c.clip_id);
@@ -331,6 +446,9 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           <div style={{ color: 'var(--color-text-muted)', fontSize: '12px', padding: 'var(--space-2)' }}>
             No clips — mark source in/out and press E in the Source Monitor.
           </div>
+        )}
+        {dropIndicatorLeft !== null && (
+          <div className="TimelineDropIndicator" style={{ left: `${dropIndicatorLeft}px` }} />
         )}
         {markerLeft !== null && <div className="TimelinePlayhead" style={{ left: `${markerLeft}px` }} />}
       </div>
