@@ -6,6 +6,7 @@ import {
   defaultExportName,
   applyPickerResult,
   resolveStartExport,
+  canRetryExport,
 } from './exportModel.ts';
 
 function assert(cond: boolean, what: string) {
@@ -41,5 +42,14 @@ assert(cancelled.kind === 'cancelled', 'cancelled inline picker aborts the expor
 // dialog only opens the picker when nothing is chosen).
 const both = resolveStartExport('/videos/chosen.mp4', '/videos/stale.mp4');
 assert(both.kind === 'export' && both.path === '/videos/chosen.mp4', 'chosen destination outranks a picker result');
+
+// Retry after failure: only Failed and Cancelled are retryable.
+assert(canRetryExport('Failed') === true, 'Failed is retryable');
+assert(canRetryExport('Cancelled') === true, 'Cancelled is retryable');
+assert(canRetryExport('Done') === false, 'Done is not retryable (completed export)');
+assert(canRetryExport('Running') === false, 'Running is not retryable');
+assert(canRetryExport('Queued') === false, 'Queued is not retryable');
+assert(canRetryExport(null) === false, 'null state is not retryable');
+assert(canRetryExport(undefined) === false, 'undefined state is not retryable');
 
 console.log('exportModel.test.ts: all checks passed');
