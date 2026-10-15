@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Screen } from './screens/types';
 import { Home } from './screens/Home';
 import { Import } from './screens/Import';
@@ -8,34 +8,139 @@ import { QuickAdjust } from './screens/QuickAdjust';
 import { Button } from './components/Button';
 import { ErrorBanner } from './components/ErrorBanner';
 import { NewProjectModal } from './project/NewProjectModal';
+import { UnsavedChangesDialog } from './components/UnsavedChangesDialog';
+import { decideUnsavedChanges, shouldBlockNativeClose } from './project/unsavedChangesGuard';
+import type { LifecycleAction } from './project/unsavedChangesGuard';
 import { ProjectProvider, useProject } from './project/store';
 import { JobProvider, useJobs } from './project/jobStore';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 
 export type { Screen };
 
 function Shell() {
   const [screen, setScreen] = useState<Screen>('Home');
   const [showNewProject, setShowNewProject] = useState(false);
+  const [pendingAction, setPendingAction] = useState<LifecycleAction | null>(null);
   const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, closeProject, undo, redo } =
     useProject();
   const { generationBusy } = useJobs();
+  const pendingRef = useRef<LifecycleAction | null>(null);
+  pendingRef.current = pendingAction;
+  const nativeCloseRef = useRef(false);
 
-  const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
+  const projectName = state?.project_path ? (state.project_path.split(/[\\/]/).pop() ?? null) : null;
   const status = state
     ? `${projectName ?? 'project'} · ${state.dirty ? 'unsaved changes' : 'saved'} · rev ${state.revision.revision}` +
       ` · undo:${state.revision.can_undo ? 'yes' : 'no'} redo:${state.revision.can_redo ? 'yes' : 'no'}`
     : 'No project open';
+
+  const executePending = useCallback(async (action: LifecycleAction) => {
+    switch (action) {
+      case 'new':
+        setShowNewProject(true);
+        break;
+      case 'open':
+        void openProject();
+        break;
+      case 'close':
+        void closeProject();
+        break;
+    }
+  }, [openProject, closeProject]);
+
+  const guardAction = useCallback(
+    (action: LifecycleAction) => {
+      if (decideUnsavedChanges(state?.dirty ?? false, state !== null) === 'proceed') {
+        void executePending(action);
+        return;
+      }
+      setPendingAction(action);
+    },
+    [state, executePending],
+  );
+
+  const handleSaveAndContinue = useCallback(async () => {
+    const action = pendingRef.current;
+    if (action === null) return;
+    const wasNativeClose = nativeCloseRef.current;
+    const ok = await save();
+    if (!ok) return;
+    if (pendingRef.current !== action) return;
+    setPendingAction(null);
+    nativeCloseRef.current = false;
+    void executePending(action).then(() => {
+      if (wasNativeClose && mode === 'native') {
+        void getCurrentWindow().close();
+      }
+    });
+  }, [save, executePending, mode]);
+
+  const handleDiscard = useCallback(() => {
+    const action = pendingRef.current;
+    if (action === null) return;
+    const wasNativeClose = nativeCloseRef.current;
+    setPendingAction(null);
+    nativeCloseRef.current = false;
+    void executePending(action).then(() => {
+      if (wasNativeClose && mode === 'native') {
+        void getCurrentWindow().close();
+      }
+    });
+  }, [executePending, mode]);
+
+  const handleCancel = useCallback(() => {
+    setPendingAction(null);
+    nativeCloseRef.current = false;
+  }, []);
+
+  useEffect(() => {
+    const handler = (e: BeforeUnloadEvent) => {
+      if (state?.dirty) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [state?.dirty]);
+
+  useEffect(() => {
+    if (mode !== 'native') return;
+    let disposed = false;
+    let registered: (() => void) | undefined;
+    getCurrentWindow()
+      .onCloseRequested((event) => {
+        if (!shouldBlockNativeClose(state?.dirty ?? false, state !== null)) return;
+        event.preventDefault();
+        if (pendingRef.current !== null) return;
+        nativeCloseRef.current = true;
+        setPendingAction('close');
+      })
+      .then((unlisten) => {
+        if (disposed) {
+          unlisten();
+          return;
+        }
+        registered = unlisten;
+      })
+      .catch(() => {
+        // Tauri runtime unavailable — native close guard inactive
+      });
+    return () => {
+      disposed = true;
+      registered?.();
+    };
+  }, [state?.dirty, state !== null, mode]);
 
   return (
     <div className="AppShell">
       <div className="TopBar">
         <div className="TopBar-title">AeroDirector Project</div>
         <div className="TopBar-actions">
-          <Button onClick={() => setShowNewProject(true)} disabled={busy}>New</Button>
-          <Button onClick={() => void openProject()} disabled={busy}>Open</Button>
+          <Button onClick={() => guardAction('new')} disabled={busy}>New</Button>
+          <Button onClick={() => guardAction('open')} disabled={busy}>Open</Button>
           <Button onClick={() => void save()} disabled={busy || state === null}>Save</Button>
           <Button onClick={() => void saveAs()} disabled={busy || state === null}>Save As</Button>
-          <Button onClick={() => void closeProject()} disabled={busy || state === null}>Close</Button>
+          <Button onClick={() => guardAction('close')} disabled={busy || state === null}>Close</Button>
           <Button onClick={() => void undo()} disabled={busy || generationBusy || !(state?.revision.can_undo ?? false)}>Undo</Button>
           <Button onClick={() => void redo()} disabled={busy || generationBusy || !(state?.revision.can_redo ?? false)}>Redo</Button>
         </div>
@@ -47,7 +152,7 @@ function Shell() {
       {failure && <ErrorBanner message={`${failure.code}: ${failure.message}`} onDismiss={dismissFailure} />}
       {notice && <div className="Notice">{notice}</div>}
       <div className="Screen">
-        {screen === 'Home' && <Home setScreen={setScreen} onNewProject={() => setShowNewProject(true)} />}
+        {screen === 'Home' && <Home setScreen={setScreen} onNewProject={() => guardAction('new')} onOpenProject={() => guardAction('open')} />}
         {screen === 'Import' && <Import setScreen={setScreen} />}
         {screen === 'Studio' && <Studio setScreen={setScreen} />}
         {screen === 'OneTap' && <OneTap setScreen={setScreen} />}
@@ -65,6 +170,15 @@ function Shell() {
               }
             });
           }}
+        />
+      )}
+      {pendingAction !== null && (
+        <UnsavedChangesDialog
+          projectName={projectName}
+          busy={busy}
+          onSave={() => void handleSaveAndContinue()}
+          onDiscard={handleDiscard}
+          onCancel={handleCancel}
         />
       )}
     </div>
