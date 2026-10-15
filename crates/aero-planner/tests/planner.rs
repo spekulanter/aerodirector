@@ -456,6 +456,51 @@ fn cinematic_batch_limit_at_25_clips_with_49_commands() {
     assert_eq!(s.timeline_view().unwrap().clips.len(), 25);
 }
 
+#[test]
+fn apply_rejects_plan_exceeding_max_batch_commands() {
+    // Regression: apply_initial_plan must count actual commands (Append +
+    // SetTransition), not just clips. A Cinematic plan with 26 clips produces
+    // 26 + 25 = 51 commands, exceeding MAX_BATCH_COMMANDS (50).
+    use aero_core::history::MAX_BATCH_COMMANDS;
+
+    let media = [media(1, (30, 1), 3000)];
+    let reports = [(MediaId(1), report((30, 1), 3000, &windows(60, 30)))];
+    // Build a valid 25-clip Cinematic plan (49 commands, within limit).
+    let mut p = plan(
+        &request(Style::Cinematic, 90, FrameRate::Fps30),
+        &media,
+        &reports,
+    )
+    .unwrap();
+    assert_eq!(p.clips.len(), 25);
+    // Manually extend to 26 clips by duplicating the last clip with a new id.
+    // This simulates a plan that bypassed the planner's clip cap.
+    let mut extra = p.clips[24].clone();
+    extra.clip_id = ClipId(125);
+    extra.source_in_frame = 2700;
+    extra.source_out_frame = 2730;
+    extra.sequence_frames = 30;
+    extra.transition_in_frames = 24;
+    p.clips.push(extra);
+    // 26 clips with 25 transitions = 51 commands > MAX_BATCH_COMMANDS.
+    let command_count = p.clips.len()
+        + p.clips
+            .iter()
+            .filter(|c| c.transition_in_frames > 0)
+            .count();
+    assert_eq!(command_count, 51);
+    assert!(command_count > MAX_BATCH_COMMANDS);
+
+    let mut s = session(FrameRate::Fps30, &media);
+    let err = apply_initial_plan(&mut s, Rev(0), &p).unwrap_err();
+    assert!(
+        matches!(err, ApplyError::InvalidPlan),
+        "expected InvalidPlan for {command_count} commands > {MAX_BATCH_COMMANDS}, got {err:?}"
+    );
+    // Session must be unchanged after rejection.
+    assert_eq!(s.timeline_view().unwrap().clips.len(), 0);
+}
+
 fn fixture() -> ([MediaDescriptor; 1], Plan) {
     let media = [media(1, (30, 1), 900)];
     let reports = [(MediaId(1), report((30, 1), 900, &windows(3, 90)))];
