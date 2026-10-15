@@ -11,6 +11,7 @@ import { isTauriEnvironment } from '../env';
 import { canRetry, initialRate, rateReducer } from './rateState';
 import type { RateStatus } from './rateState';
 import { decideInit, decideOpenOrCreate, decideResync, initialSession, sessionReducer } from './jobSession';
+import { recordRecentProject, removeRecentProject } from './recentProjects';
 
 type Adapter = typeof nativeApi | typeof demoApi;
 
@@ -37,6 +38,7 @@ interface ProjectContextValue {
   dismissFailure: () => void;
   newProject: (frameRate: FrameRate, width: number, height: number) => Promise<boolean>;
   openProject: () => Promise<boolean>;
+  openProjectByPath: (path: string) => Promise<boolean>;
   save: () => Promise<boolean>;
   saveAs: () => Promise<boolean>;
   closeProject: () => Promise<boolean>;
@@ -191,6 +193,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
           }
           lifecycleEpoch.current += 1;
           opened = await nativeApi.openProject(path);
+          recordRecentProject(path);
         } else {
           lifecycleEpoch.current += 1;
           opened = await api.openProject();
@@ -205,6 +208,32 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         void loadRate();
         dispatchSession({ type: 'begin' });
         setFailure(null);
+      }),
+    [api, run, resetRate, loadRate],
+  );
+
+  // Open a specific path directly (no file dialog). Used by Home recent-projects
+  // rows. On failure, removes the stale entry so the list stays valid.
+  const openProjectByPath = useCallback(
+    (path: string) =>
+      run(async () => {
+        if (api.mode !== 'native') {
+          setFailure({ code: 'demo_unsupported', message: 'Recent projects require the native host.' });
+          return;
+        }
+        lifecycleEpoch.current += 1;
+        try {
+          const opened = await nativeApi.openProject(path);
+          recordRecentProject(path);
+          setState(opened);
+          resetRate(null);
+          void loadRate();
+          dispatchSession({ type: 'begin' });
+          setFailure(null);
+        } catch (error) {
+          removeRecentProject(path);
+          throw error;
+        }
       }),
     [api, run, resetRate, loadRate],
   );
@@ -228,6 +257,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
             return;
           }
           await nativeApi.saveAs(path);
+          recordRecentProject(path);
         } else {
           await api.saveAs(fileName(stateRef.current?.project_path ?? null));
         }
@@ -308,6 +338,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       dismissFailure: () => setFailure(null),
       newProject,
       openProject,
+      openProjectByPath,
       save,
       saveAs,
       closeProject,
@@ -316,7 +347,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       undo,
       redo,
     }),
-    [api.mode, state, session.current, rate, retrySequenceRate, busy, failure, notice, newProject, openProject, save, saveAs, closeProject, refresh, edit, undo, redo],
+    [api.mode, state, session.current, rate, retrySequenceRate, busy, failure, notice, newProject, openProject, openProjectByPath, save, saveAs, closeProject, refresh, edit, undo, redo],
   );
 
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;
