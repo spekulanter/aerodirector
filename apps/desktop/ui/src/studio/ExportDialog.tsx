@@ -7,7 +7,7 @@ import { exportVideo } from '../api/mock';
 import { useProject } from '../project/store';
 import { nativeApi } from '../api/native';
 import { useJobs } from '../project/jobStore';
-import { applyPickerResult, defaultExportName, resolveStartExport } from './exportModel';
+import { applyPickerResult, canRetryExport, defaultExportName, resolveStartExport } from './exportModel';
 import type { ExportPreset } from '../bindings';
 
 interface ExportDialogProps {
@@ -177,7 +177,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
         >
           {activeJob && (activeJob.state === 'Done' || activeJob.state === 'Failed' || activeJob.state === 'Cancelled') ? 'Close' : 'Cancel'}
         </Button>
-        {mode === 'native' && !activeJob && (
+        {mode === 'native' && (!activeJob || canRetryExport(activeJob.state)) && (
           <Button primary onClick={() => void handleExportNative()}>Start Export</Button>
         )}
         {mode === 'demo' && (
