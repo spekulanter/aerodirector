@@ -10,7 +10,7 @@ use aero_core::{
     protection::{ProtectionViolation, check_automatic_result},
     snapshot::{SnapshotHash, snapshot_hash},
     source::{ExactTime, SourceMap},
-    time::{FrameRate, Rational32, SeqRange, SeqTime, SrcTime},
+    time::{FLICKS_PER_SECOND, FrameRate, Rational32, SeqRange, SeqTime, SrcTime},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -185,6 +185,20 @@ pub enum SessionError {
     InvalidSourceRange,
     #[error("source duration cannot be represented in sequence flicks")]
     InexactDuration,
+    /// A mixed-rate source window shorter than one frame-lattice step: it
+    /// cannot be shortened onto the sequence grid without becoming empty.
+    #[error(
+        "source window of {requested_source_frames} source frames cannot be placed on a {sequence_rate} sequence: {media} at {source_rate} fps needs at least {minimum_source_frames} source frames ({minimum_sequence_frames} sequence frames)"
+    )]
+    SourceWindowTooShort {
+        media: MediaId,
+        source_rate: Rational32,
+        sequence_rate: Rational32,
+        /// Requested length in source frames, reduced (`599`, or `1/2`).
+        requested_source_frames: String,
+        minimum_source_frames: i128,
+        minimum_sequence_frames: i128,
+    },
     #[error("media metadata is invalid")]
     InvalidMedia,
     #[error(transparent)]
@@ -524,6 +538,12 @@ impl ProjectSession {
         let duration = i64::try_from(flick_n / delta.den)
             .map(SeqTime)
             .map_err(|_| SessionError::InexactDuration)?;
+        let duration = align_duration(
+            media_id,
+            descriptor.frame_rate,
+            self.branch.project().frame_rate,
+            duration,
+        )?;
         let anchor = SrcTime::new(0, descriptor.time_base);
         let offset = source_in;
         Ok(Command::AddClip {
@@ -677,6 +697,92 @@ impl ProjectSession {
     }
 }
 
+/// Shorten a source window that misses the sequence frame grid to the longest
+/// duration that lands on it, always keeping the source in-point.
+///
+/// A speed-1 window of a mixed-rate source only ends on a sequence frame when
+/// its length is a multiple of the common frame lattice: the shortest duration
+/// that is a whole number of source frames *and* a whole number of sequence
+/// frames (`M = b / gcd(a, b)` source frames and `K = a / gcd(a, b)` sequence
+/// frames for `a = src_den * seq_num`, `b = src_num * seq_den`, the same
+/// lattice the One Tap planner plans in). So a 599-frame mark of 59.94 fps
+/// footage on a 29.97 fps sequence is shortened to 598 source frames (299
+/// sequence frames), while a 600-frame mark is already aligned and survives
+/// untouched.
+///
+/// Windows already on the grid, and windows whose source rate equals the
+/// sequence rate, are returned unchanged. When not even one lattice step fits,
+/// [`SessionError::SourceWindowTooShort`] reports the minimum instead of
+/// letting core reject the clip with an opaque grid error.
+fn align_duration(
+    media: MediaId,
+    source_rate: Rational32,
+    sequence_rate: FrameRate,
+    duration: SeqTime,
+) -> Result<SeqTime, SessionError> {
+    let grid = sequence_rate.frame_flicks();
+    if duration.is_multiple_of(grid) || same_rate(source_rate, sequence_rate) {
+        return Ok(duration);
+    }
+    // Lattice step = lcm(sequence frame, source frame) =
+    // grid * flicks * src_den / gcd(grid * src_num, flicks * src_den).
+    // grid and flicks are below 2^30, the rate components below 2^31, so the
+    // products stay below 2^93 and the division is exact.
+    let flicks = i128::from(FLICKS_PER_SECOND);
+    let (src_num, src_den) = (i128::from(source_rate.num), i128::from(source_rate.den));
+    let grid = i128::from(grid);
+    let step = grid * flicks * src_den / gcd(grid * src_num, flicks * src_den);
+    let units = i128::from(duration.0) / step;
+    if units < 1 {
+        let (seq_num, seq_den) = sequence_rate.fps();
+        return Err(SessionError::SourceWindowTooShort {
+            media,
+            source_rate,
+            sequence_rate: Rational32::new(
+                i32::try_from(seq_num).expect("sequence rate numerator fits i32"),
+                i32::try_from(seq_den).expect("sequence rate denominator fits i32"),
+            ),
+            requested_source_frames: reduced_fraction(
+                i128::from(duration.0) * src_num,
+                flicks * src_den,
+            ),
+            minimum_source_frames: step * src_num / (flicks * src_den),
+            minimum_sequence_frames: step / grid,
+        });
+    }
+    let aligned = units * step;
+    i64::try_from(aligned)
+        .map(SeqTime)
+        .map_err(|_| SessionError::InvalidMedia)
+}
+
+/// Exact rate equality: `source == sequence` as rationals.
+fn same_rate(source: Rational32, sequence: FrameRate) -> bool {
+    let (seq_num, seq_den) = sequence.fps();
+    i64::from(source.num) * seq_den == i64::from(source.den) * seq_num
+}
+
+/// `num/den` in lowest terms with a positive denominator (`den` is positive
+/// here, `num` may be zero or negative); a whole count prints on its own.
+fn reduced_fraction(num: i128, den: i128) -> String {
+    let g = gcd(num, den);
+    let (num, den) = (num / g, den / g);
+    if den == 1 {
+        num.to_string()
+    } else {
+        format!("{num}/{den}")
+    }
+}
+
+fn gcd(mut a: i128, mut b: i128) -> i128 {
+    a = a.abs();
+    b = b.abs();
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
 /// Version-1 files predate protection; any such field is malformed.
 fn has_v2_fields(value: &serde_json::Value) -> bool {
     let Some(core) = value.get("core") else {
@@ -811,6 +917,47 @@ mod tests {
     }
     fn frames(n: i64) -> SeqTime {
         SeqTime(FrameRate::Fps29_97.frame_flicks() * n)
+    }
+    /// Session on a 29.97 sequence holding one media of `frame_rate`, long
+    /// enough for `frame_count` whole source frames.
+    fn mixed_session(frame_rate: Rational32, frame_count: u64) -> ProjectSession {
+        let mut s = ProjectSession::new(
+            ProjectId(1),
+            FrameRate::Fps29_97,
+            Resolution {
+                width: 1920,
+                height: 1080,
+            },
+        );
+        let time_base = Rational32::new(1, 60_000);
+        let ticks = i64::try_from(
+            i128::from(frame_count) * i128::from(frame_rate.den) * i128::from(time_base.den)
+                / (i128::from(frame_rate.num) * i128::from(time_base.num)),
+        )
+        .unwrap();
+        s.register_media(MediaDescriptor {
+            id: MediaId(2),
+            original_path: "mixed.mp4".into(),
+            proxy_path: None,
+            frame_rate,
+            time_base,
+            frame_count,
+            duration: SrcTime::new(ticks, time_base),
+            resolution: Resolution {
+                width: 3840,
+                height: 2160,
+            },
+            has_audio: true,
+            dji_summary: None,
+            srt_path: None,
+        })
+        .unwrap();
+        s
+    }
+    /// Start of source frame `n` of a `frame_rate` media, as the Source
+    /// Monitor sends it.
+    fn src_frame(n: i128, frame_rate: Rational32) -> ExactTime {
+        ExactTime::new(n * i128::from(frame_rate.den), i128::from(frame_rate.num)).unwrap()
     }
 
     #[test]
@@ -1064,5 +1211,161 @@ mod tests {
             Err(SessionError::UnknownFormatVersion(3))
         ));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn mixed_rate_append_shortens_to_the_common_frame_lattice() {
+        let rate = Rational32::new(60_000, 1001);
+        let mut s = mixed_session(rate, 1200);
+        // 599 marked source frames: 59.94 fps only fits every second source
+        // frame on a 29.97 fps sequence, so the window is shortened by one
+        // source frame while keeping its in-point.
+        s.apply(
+            Rev(0),
+            EditRequest::Append {
+                clip_id: ClipId(3),
+                media_id: MediaId(2),
+                source_in: src_frame(0, rate),
+                source_out: src_frame(599, rate),
+            },
+        )
+        .unwrap();
+        let view = s.timeline_view().unwrap();
+        assert_eq!(view.clips.len(), 1);
+        assert_eq!(view.clips[0].sequence_start, SeqTime::ZERO);
+        assert_eq!(view.clips[0].source_in, src_frame(0, rate));
+        assert_eq!(view.clips[0].source_out, src_frame(598, rate));
+        assert_eq!(view.clips[0].duration, frames(299));
+        // An already aligned 600-frame mark is unchanged.
+        s.apply(
+            Rev(1),
+            EditRequest::Append {
+                clip_id: ClipId(4),
+                media_id: MediaId(2),
+                source_in: src_frame(100, rate),
+                source_out: src_frame(700, rate),
+            },
+        )
+        .unwrap();
+        let view = s.timeline_view().unwrap();
+        let clip = view.clips.iter().find(|c| c.clip_id == ClipId(4)).unwrap();
+        assert_eq!(clip.source_in, src_frame(100, rate));
+        assert_eq!(clip.source_out, src_frame(700, rate));
+        assert_eq!(clip.duration, frames(300));
+        assert_eq!(clip.sequence_start, frames(299));
+    }
+
+    #[test]
+    fn mixed_rate_insert_shortens_to_the_common_frame_lattice() {
+        let rate = Rational32::new(60_000, 1001);
+        let mut s = mixed_session(rate, 1200);
+        // An aligned first clip makes its end the insertion boundary.
+        s.apply(
+            Rev(0),
+            EditRequest::Append {
+                clip_id: ClipId(3),
+                media_id: MediaId(2),
+                source_in: src_frame(0, rate),
+                source_out: src_frame(600, rate),
+            },
+        )
+        .unwrap();
+        s.apply(
+            Rev(1),
+            EditRequest::Insert {
+                clip_id: ClipId(4),
+                media_id: MediaId(2),
+                at: frames(300),
+                source_in: src_frame(100, rate),
+                source_out: src_frame(699, rate),
+            },
+        )
+        .unwrap();
+        let view = s.timeline_view().unwrap();
+        assert_eq!(view.clips.len(), 2);
+        let clip = view.clips.iter().find(|c| c.clip_id == ClipId(4)).unwrap();
+        assert_eq!(clip.sequence_start, frames(300));
+        assert_eq!(clip.source_in, src_frame(100, rate));
+        assert_eq!(clip.source_out, src_frame(698, rate));
+        assert_eq!(clip.duration, frames(299));
+    }
+
+    #[test]
+    fn mixed_rate_window_below_one_lattice_step_is_a_typed_error() {
+        // 60 fps source on a 29.97 sequence: one lattice step is 1001 source
+        // frames (= 500 sequence frames), so a 500-frame mark cannot land.
+        let rate = Rational32::new(60, 1);
+        let mut s = mixed_session(rate, 3600);
+        let before = s.snapshot_hash();
+        let window = || EditRequest::Append {
+            clip_id: ClipId(3),
+            media_id: MediaId(2),
+            source_in: src_frame(0, rate),
+            source_out: src_frame(500, rate),
+        };
+        let error = s.apply(Rev(0), window()).unwrap_err();
+        let message = error.to_string();
+        match &error {
+            SessionError::SourceWindowTooShort {
+                media,
+                source_rate,
+                sequence_rate,
+                requested_source_frames,
+                minimum_source_frames,
+                minimum_sequence_frames,
+            } => {
+                assert_eq!(*media, MediaId(2));
+                assert_eq!(*source_rate, Rational32::new(60, 1));
+                assert_eq!(*sequence_rate, Rational32::new(30_000, 1001));
+                assert_eq!(requested_source_frames, "500");
+                assert_eq!(*minimum_source_frames, 1001);
+                assert_eq!(*minimum_sequence_frames, 500);
+            }
+            other => panic!("expected SourceWindowTooShort, got {other:?}"),
+        }
+        assert!(message.contains("1001 source frames"), "{message}");
+        // Timeline and revision are untouched by the rejected append.
+        assert_eq!(s.revision_state().revision, Rev(0));
+        assert_eq!(s.snapshot_hash(), before);
+        assert!(s.timeline_view().unwrap().clips.is_empty());
+        // Insert of the same window fails the same way, also atomically.
+        let insert = EditRequest::Insert {
+            clip_id: ClipId(4),
+            media_id: MediaId(2),
+            at: SeqTime::ZERO,
+            source_in: src_frame(0, rate),
+            source_out: src_frame(500, rate),
+        };
+        assert!(matches!(
+            s.apply(Rev(0), insert),
+            Err(SessionError::SourceWindowTooShort { .. })
+        ));
+        assert_eq!(s.revision_state().revision, Rev(0));
+        assert!(s.timeline_view().unwrap().clips.is_empty());
+    }
+
+    #[test]
+    fn matching_rate_windows_keep_their_existing_behaviour() {
+        let mut s = session();
+        // Whole-frame windows of a matching-rate source are unchanged: exact
+        // duration and exact source out-point.
+        s.apply(Rev(0), append(3, 7)).unwrap();
+        let clip = &s.timeline_view().unwrap().clips[0];
+        assert_eq!(clip.duration, frames(7));
+        assert_eq!(clip.source_out, sec(7 * 1001, 30_000));
+        // A sub-frame window of the same rate is still rejected by the core
+        // grid check instead of being silently shortened.
+        let sub_frame = EditRequest::Append {
+            clip_id: ClipId(4),
+            media_id: MediaId(2),
+            source_in: sec(0, 1),
+            source_out: sec(1001, 60_000),
+        };
+        assert!(matches!(
+            s.apply(Rev(1), sub_frame),
+            Err(SessionError::Batch(BatchError::Command { index: 0, .. }))
+        ));
+        assert_eq!(s.revision_state().revision, Rev(1));
+        assert_eq!(s.timeline_view().unwrap().clips.len(), 1);
     }
 }
