@@ -9,7 +9,7 @@ import { Button } from './components/Button';
 import { ErrorBanner } from './components/ErrorBanner';
 import { NewProjectModal } from './project/NewProjectModal';
 import { UnsavedChangesDialog } from './components/UnsavedChangesDialog';
-import { decideUnsavedChanges } from './project/unsavedChangesGuard';
+import { decideUnsavedChanges, shouldBlockNativeClose } from './project/unsavedChangesGuard';
 import type { LifecycleAction } from './project/unsavedChangesGuard';
 import { ProjectProvider, useProject } from './project/store';
 import { JobProvider, useJobs } from './project/jobStore';
@@ -26,6 +26,7 @@ function Shell() {
   const { generationBusy } = useJobs();
   const pendingRef = useRef<LifecycleAction | null>(null);
   pendingRef.current = pendingAction;
+  const nativeCloseRef = useRef(false);
 
   const projectName = state?.project_path ? (state.project_path.split(/[\\/]/).pop() ?? null) : null;
   const status = state
@@ -61,22 +62,35 @@ function Shell() {
   const handleSaveAndContinue = useCallback(async () => {
     const action = pendingRef.current;
     if (action === null) return;
+    const wasNativeClose = nativeCloseRef.current;
     const ok = await save();
-    if (ok) {
-      setPendingAction(null);
-      void executePending(action);
-    }
-  }, [save, executePending]);
+    if (!ok) return;
+    if (pendingRef.current !== action) return;
+    setPendingAction(null);
+    nativeCloseRef.current = false;
+    void executePending(action).then(() => {
+      if (wasNativeClose && mode === 'native') {
+        void getCurrentWindow().close();
+      }
+    });
+  }, [save, executePending, mode]);
 
   const handleDiscard = useCallback(() => {
     const action = pendingRef.current;
     if (action === null) return;
+    const wasNativeClose = nativeCloseRef.current;
     setPendingAction(null);
-    void executePending(action);
-  }, [executePending]);
+    nativeCloseRef.current = false;
+    void executePending(action).then(() => {
+      if (wasNativeClose && mode === 'native') {
+        void getCurrentWindow().close();
+      }
+    });
+  }, [executePending, mode]);
 
   const handleCancel = useCallback(() => {
     setPendingAction(null);
+    nativeCloseRef.current = false;
   }, []);
 
   useEffect(() => {
@@ -90,20 +104,32 @@ function Shell() {
   }, [state?.dirty]);
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    const register = async () => {
-      unlisten = await getCurrentWindow().onCloseRequested((event) => {
-        if (state?.dirty) {
-          event.preventDefault();
-          setPendingAction('close');
+    if (mode !== 'native') return;
+    let disposed = false;
+    let registered: (() => void) | undefined;
+    getCurrentWindow()
+      .onCloseRequested((event) => {
+        if (!shouldBlockNativeClose(state?.dirty ?? false, state !== null)) return;
+        event.preventDefault();
+        if (pendingRef.current !== null) return;
+        nativeCloseRef.current = true;
+        setPendingAction('close');
+      })
+      .then((unlisten) => {
+        if (disposed) {
+          unlisten();
+          return;
         }
+        registered = unlisten;
+      })
+      .catch(() => {
+        // Tauri runtime unavailable — native close guard inactive
       });
-    };
-    void register();
     return () => {
-      unlisten?.();
+      disposed = true;
+      registered?.();
     };
-  }, [state?.dirty]);
+  }, [state?.dirty, state !== null, mode]);
 
   return (
     <div className="AppShell">

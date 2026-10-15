@@ -1,4 +1,4 @@
-// Test for close-request handler registration and cleanup pattern
+import { shouldBlockNativeClose } from './unsavedChangesGuard.ts';
 
 function assertEqual<T>(actual: T, expected: T, label: string) {
   if (actual !== expected) {
@@ -6,49 +6,14 @@ function assertEqual<T>(actual: T, expected: T, label: string) {
   }
 }
 
-// Test 1: onCloseRequested returns unlisten function
-let unlistenCalled = false;
-const mockOnCloseRequested = (_callback: (event: { preventDefault: () => void }) => void) => {
-  return () => {
-    unlistenCalled = true;
-  };
-};
+// shouldBlockNativeClose: dirty + hasProject → block
+assertEqual(shouldBlockNativeClose(true, true), true, 'dirty project should block native close');
 
-const unlisten = mockOnCloseRequested(() => {});
-assertEqual(typeof unlisten, 'function', 'onCloseRequested should return function');
+// shouldBlockNativeClose: clean + hasProject → allow
+assertEqual(shouldBlockNativeClose(false, true), false, 'clean project should allow native close');
 
-// Test 2: unlisten function can be called
-unlisten();
-assertEqual(unlistenCalled, true, 'unlisten should be callable');
-
-// Test 3: preventDefault is called when dirty
-let preventDefaultCalled = false;
-const mockEvent = {
-  preventDefault: () => {
-    preventDefaultCalled = true;
-  },
-};
-
-const isDirty = true;
-const handler = (event: { preventDefault: () => void }) => {
-  if (isDirty) {
-    event.preventDefault();
-  }
-};
-
-handler(mockEvent);
-assertEqual(preventDefaultCalled, true, 'preventDefault should be called when dirty');
-
-// Test 4: preventDefault is NOT called when clean
-preventDefaultCalled = false;
-const isClean = false;
-const cleanHandler = (event: { preventDefault: () => void }) => {
-  if (isClean) {
-    event.preventDefault();
-  }
-};
-
-cleanHandler(mockEvent);
-assertEqual(preventDefaultCalled, false, 'preventDefault should not be called when clean');
+// shouldBlockNativeClose: no project → allow regardless of dirty flag
+assertEqual(shouldBlockNativeClose(false, false), false, 'no project clean should allow native close');
+assertEqual(shouldBlockNativeClose(true, false), false, 'no project dirty should allow native close');
 
 console.log('closeRequestHandler.test.ts passed');
