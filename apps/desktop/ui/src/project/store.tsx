@@ -11,7 +11,7 @@ import { isTauriEnvironment } from '../env';
 import { canRetry, initialRate, rateReducer } from './rateState';
 import type { RateStatus } from './rateState';
 import { decideInit, decideOpenOrCreate, decideResync, initialSession, sessionReducer } from './jobSession';
-import { recordRecentProject, removeRecentProject } from './recentProjects';
+import { recordRecentProject, removeRecentProject, shouldRemoveRecentOnOpenFailure } from './recentProjects';
 
 type Adapter = typeof nativeApi | typeof demoApi;
 
@@ -213,13 +213,15 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   );
 
   // Open a specific path directly (no file dialog). Used by Home recent-projects
-  // rows. On failure, removes the stale entry so the list stays valid.
+  // rows. Failures propagate to run() so the caller sees false (no navigation);
+  // the recent entry is removed only when the failure confirms it is stale.
   const openProjectByPath = useCallback(
     (path: string) =>
       run(async () => {
         if (api.mode !== 'native') {
-          setFailure({ code: 'demo_unsupported', message: 'Recent projects require the native host.' });
-          return;
+          // Throw (not setFailure+return): a normal return would make run()
+          // report success and Home would navigate to Studio despite failure.
+          throw new CommandError('demo_unsupported', 'Recent projects require the native host.');
         }
         lifecycleEpoch.current += 1;
         try {
@@ -231,7 +233,10 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
           dispatchSession({ type: 'begin' });
           setFailure(null);
         } catch (error) {
-          removeRecentProject(path);
+          // Keep the entry unless the error confirms the project is gone; the
+          // native "io" code conflates NotFound with transient failures, so a
+          // plain reopen error must not drop the row (see recentProjects.ts).
+          if (shouldRemoveRecentOnOpenFailure(error)) removeRecentProject(path);
           throw error;
         }
       }),
