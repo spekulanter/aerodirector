@@ -7,6 +7,7 @@ import { useJobs } from '../project/jobStore';
 import { isFreshCompletion } from '../project/jobReducer';
 import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
+import { formatPreviewError } from './previewModelError';
 
 export function PreviewPane() {
   const { mode, state } = useProject();
@@ -109,7 +110,7 @@ export function PreviewPane() {
         setErrorMsg(null);
       }
     } else if (activeJob.state === 'Failed' && activeJob.error) {
-      setErrorMsg(`${activeJob.error.code}: ${activeJob.error.message}`);
+      setErrorMsg(formatPreviewError(activeJob.error));
     } else if (activeJob.state === 'Cancelled') {
       setVideoSrc(null);
     }
