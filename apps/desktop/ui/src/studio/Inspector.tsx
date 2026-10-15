@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { Button } from '../components/Button';
 import { useProject } from '../project/store';
 import type { EditRequest, TimelineClip } from '../bindings';
 import { prepareGain, prepareFade, dedupCommit, FLICKS_PER_SEC } from './inspectorAudioDedup';
+import { formatSeqTime, parseFrameRate, exactTimeToFrame, formatFrameTimecode, frameFlicks } from '../api/time';
+import { parseId } from '../api/ids';
 
 interface InspectorProps {
   clip: TimelineClip | null;
@@ -13,7 +15,7 @@ interface InspectorProps {
 }
 
 export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }: InspectorProps) {
-  const { edit } = useProject();
+  const { edit, sequenceRate } = useProject();
 
   if (!clip) {
     return (
@@ -34,6 +36,8 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
         Clip {clip.clip_id.slice(-8)}
       </div>
 
+      <ClipInfoSection clip={clip} sequenceRate={sequenceRate} />
+
       <AudioSection
         key={clip.clip_id}
         clip={clip}
@@ -44,6 +48,86 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
       <Button primary onClick={onExport} style={{ marginTop: 'var(--space-4)', width: '100%' }}>Export</Button>
       <Button onClick={onQuickAdjust} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Quick Adjust</Button>
       <Button onClick={onImport} disabled={disabled} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Import Media</Button>
+    </div>
+  );
+}
+
+interface ClipInfoSectionProps {
+  clip: TimelineClip;
+  sequenceRate: string | null;
+}
+
+function ClipInfoSection({ clip, sequenceRate }: ClipInfoSectionProps) {
+  const rate = useMemo(() => (sequenceRate ? parseFrameRate(sequenceRate) : null), [sequenceRate]);
+  const grid = useMemo(() => (rate ? frameFlicks(rate) : null), [rate]);
+
+  const durationLabel = useMemo(() => {
+    if (!grid) return '—';
+    return formatSeqTime(clip.duration, 705600000, Number(grid));
+  }, [clip.duration, grid]);
+
+  const seqStartLabel = useMemo(() => {
+    if (!grid) return '—';
+    return formatSeqTime(clip.sequence_start, 705600000, Number(grid));
+  }, [clip.sequence_start, grid]);
+
+  const seqEndLabel = useMemo(() => {
+    if (!grid) return '—';
+    return formatSeqTime(clip.sequence_start + clip.duration, 705600000, Number(grid));
+  }, [clip.sequence_start, clip.duration, grid]);
+
+  const sourceInLabel = useMemo(() => {
+    if (!rate) return '—';
+    const frame = exactTimeToFrame(clip.source_in, rate);
+    return formatFrameTimecode(frame, rate);
+  }, [clip.source_in, rate]);
+
+  const sourceOutLabel = useMemo(() => {
+    if (!rate) return '—';
+    const frame = exactTimeToFrame(clip.source_out, rate);
+    return formatFrameTimecode(frame, rate);
+  }, [clip.source_out, rate]);
+
+  const mediaIdDisplay = useMemo(() => {
+    const parsed = parseId(clip.media_id);
+    return parsed ? `${parsed.prefix}_${parsed.value.toString(16).padStart(16, '0')}` : clip.media_id;
+  }, [clip.media_id]);
+
+  return (
+    <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 'var(--space-2)', marginBottom: 'var(--space-2)' }}>
+      <h4 style={{ fontSize: '13px', marginBottom: 'var(--space-2)' }}>Clip Info</h4>
+
+      <div style={{ fontSize: '11px', lineHeight: '1.6' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <span style={{ color: 'var(--color-text-muted)' }}>Duration:</span>
+          <span>{durationLabel}</span>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <span style={{ color: 'var(--color-text-muted)' }}>Sequence:</span>
+          <span>{seqStartLabel} → {seqEndLabel}</span>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <span style={{ color: 'var(--color-text-muted)' }}>Source In:</span>
+          <span>{sourceInLabel}</span>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <span style={{ color: 'var(--color-text-muted)' }}>Source Out:</span>
+          <span>{sourceOutLabel}</span>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <span style={{ color: 'var(--color-text-muted)' }}>Media ID:</span>
+          <span style={{ fontFamily: 'monospace', fontSize: '10px' }}>{mediaIdDisplay}</span>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <span style={{ color: 'var(--color-text-muted)' }}>Protected:</span>
+          <span>{clip.protected ? 'Yes' : 'No'}</span>
+        </div>
+      </div>
     </div>
   );
 }
