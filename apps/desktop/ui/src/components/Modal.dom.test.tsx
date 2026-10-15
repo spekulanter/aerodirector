@@ -1,5 +1,4 @@
 /// <reference types="vitest/globals" />
-/// <reference types="@testing-library/jest-dom/vitest" />
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -121,6 +120,45 @@ describe('Modal DOM behavior', () => {
     expect(btn).toHaveFocus();
     btn.setAttribute('data-test', 'mutation');
     await waitFor(() => expect(btn).toHaveFocus());
+  });
+
+  it('MutationObserver is disconnected on unmount (no callback after cleanup)', async () => {
+    const disconnectSpy = vi.spyOn(MutationObserver.prototype, 'disconnect');
+
+    const { unmount } = render(
+      <Modal aria-label="Test">
+        <button>Btn</button>
+      </Modal>,
+    );
+
+    const btn = screen.getByText('Btn');
+    expect(btn).toHaveFocus();
+
+    unmount();
+
+    expect(disconnectSpy).toHaveBeenCalled();
+    disconnectSpy.mockRestore();
+  });
+
+  it('clicking overlay background moves focus to body (known limitation)', async () => {
+    const user = userEvent.setup();
+    render(
+      <Modal aria-label="Test">
+        <button>Inside</button>
+      </Modal>,
+    );
+
+    const btn = screen.getByText('Inside');
+    expect(btn).toHaveFocus();
+
+    const overlay = document.querySelector('.Modal-overlay');
+    expect(overlay).toBeInTheDocument();
+
+    await user.click(overlay!);
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(document.body);
+    });
   });
 });
 
