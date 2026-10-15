@@ -18,7 +18,7 @@ export function UnsavedChangesDialog({
 }: UnsavedChangesDialogProps) {
   const name = projectName ?? 'Untitled';
   return (
-    <Modal aria-label="Unsaved changes">
+    <Modal aria-label="Unsaved changes" onClose={onCancel}>
       <h2>Unsaved Changes</h2>
       <p>
         Project <strong>{name}</strong> has unsaved changes. What would you like to do?

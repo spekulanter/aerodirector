@@ -13,6 +13,7 @@ import { decideUnsavedChanges } from './project/unsavedChangesGuard';
 import type { LifecycleAction } from './project/unsavedChangesGuard';
 import { ProjectProvider, useProject } from './project/store';
 import { JobProvider, useJobs } from './project/jobStore';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 
 export type { Screen };
 
@@ -86,6 +87,22 @@ function Shell() {
     };
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
+  }, [state?.dirty]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    const register = async () => {
+      unlisten = await getCurrentWindow().onCloseRequested((event) => {
+        if (state?.dirty) {
+          event.preventDefault();
+          setPendingAction('close');
+        }
+      });
+    };
+    void register();
+    return () => {
+      unlisten?.();
+    };
   }, [state?.dirty]);
 
   return (
