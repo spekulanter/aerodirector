@@ -1,0 +1,274 @@
+// Focused tests for recentProjects storage safety, dedupe/order, removal,
+// read normalization, and the open-failure removal policy.
+// Run: node --experimental-strip-types src/project/recentProjects.test.ts
+import {
+  getRecentProjects,
+  recordRecentProject,
+  removeRecentProject,
+  shouldRemoveRecentOnOpenFailure,
+} from './recentProjects.ts';
+
+function assert(cond: boolean, what: string) {
+  if (!cond) throw new Error(`FAILED: ${what}`);
+}
+
+// --- Storage harness: swap localStorage with an in-memory map so tests are
+//     hermetic and do not touch the real browser store. ---
+const store = new Map<string, string>();
+const fakeLocalStorage = {
+  getItem: (key: string): string | null => store.get(key) ?? null,
+  setItem: (key: string, value: string): void => { store.set(key, value); },
+  removeItem: (key: string): void => { store.delete(key); },
+  clear: (): void => { store.clear(); },
+  get length() { return store.size; },
+  key: (_i: number): string | null => null,
+};
+Object.defineProperty(globalThis, 'localStorage', { value: fakeLocalStorage, configurable: true });
+
+function reset() {
+  store.clear();
+}
+
+// --- Storage safety ---
+
+// Empty store returns empty list.
+{
+  reset();
+  assert(getRecentProjects().length === 0, 'empty store returns empty list');
+}
+
+// Corrupt JSON is tolerated — returns empty list, does not throw.
+{
+  reset();
+  store.set('aerodirector:recentProjects', '{not valid json');
+  assert(getRecentProjects().length === 0, 'corrupt JSON returns empty list');
+}
+
+// Non-array JSON is tolerated.
+{
+  reset();
+  store.set('aerodirector:recentProjects', '{"foo":"bar"}');
+  assert(getRecentProjects().length === 0, 'non-array JSON returns empty list');
+}
+
+// Entries with wrong field types are filtered out.
+{
+  reset();
+  store.set('aerodirector:recentProjects', JSON.stringify([
+    { path: '/ok.json', lastOpened: 100 },
+    { path: 123, lastOpened: 200 },
+    { path: '/bad.json', lastOpened: 'not-a-number' },
+    null,
+  ]));
+  const list = getRecentProjects();
+  assert(list.length === 1, 'only well-typed entries survive');
+  assert(list[0].path === '/ok.json', 'valid entry preserved');
+}
+
+// --- Demo / non-absolute path filtering ---
+
+{
+  reset();
+  recordRecentProject('demo://browser-only');
+  assert(getRecentProjects().length === 0, 'demo path is rejected');
+}
+
+{
+  reset();
+  recordRecentProject('');
+  assert(getRecentProjects().length === 0, 'empty path is rejected');
+}
+
+{
+  reset();
+  recordRecentProject('relative/path.json');
+  assert(getRecentProjects().length === 0, 'relative path is rejected');
+}
+
+// --- Dedupe and ordering ---
+
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  recordRecentProject('/c/three.json');
+  const list = getRecentProjects();
+  assert(list.length === 3, 'three distinct entries recorded');
+  assert(list[0].path === '/c/three.json', 'most recent is first');
+  assert(list[2].path === '/a/one.json', 'oldest is last');
+}
+
+// Re-recording the same path moves it to the front (dedupe + refresh).
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  recordRecentProject('/a/one.json');
+  const list = getRecentProjects();
+  assert(list.length === 2, 'duplicate path does not create a second entry');
+  assert(list[0].path === '/a/one.json', 're-recorded path moves to front');
+  assert(list[1].path === '/b/two.json', 'other entry shifts down');
+}
+
+// --- Cap at 10 ---
+
+{
+  reset();
+  for (let i = 0; i < 15; i++) {
+    recordRecentProject(`/proj/item${i}.json`);
+  }
+  const list = getRecentProjects();
+  assert(list.length === 10, 'list is capped at 10');
+  assert(list[0].path === '/proj/item14.json', 'newest entry is first');
+  assert(list[9].path === '/proj/item5.json', 'oldest surviving entry is item5');
+}
+
+// --- Removal ---
+
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  recordRecentProject('/c/three.json');
+  removeRecentProject('/b/two.json');
+  const list = getRecentProjects();
+  assert(list.length === 2, 'removal reduces count');
+  assert(list.every((e) => e.path !== '/b/two.json'), 'removed path is gone');
+  assert(list[0].path === '/c/three.json', 'order preserved after removal');
+}
+
+// Removing a non-existent path is a no-op.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  removeRecentProject('/does/not/exist.json');
+  assert(getRecentProjects().length === 1, 'removing non-existent path is a no-op');
+}
+
+// --- Windows paths ---
+
+{
+  reset();
+  recordRecentProject('C:\\Users\\test\\project.json');
+  const list = getRecentProjects();
+  assert(list.length === 1, 'Windows absolute path is accepted');
+  assert(list[0].path === 'C:\\Users\\test\\project.json', 'Windows path stored verbatim');
+}
+
+// --- lastOpened is a plausible epoch ms ---
+
+{
+  reset();
+  const before = Date.now();
+  recordRecentProject('/a/one.json');
+  const after = Date.now();
+  const entry = getRecentProjects()[0];
+  assert(entry.lastOpened >= before && entry.lastOpened <= after, 'lastOpened is within test window');
+}
+
+// --- Read normalization: storage can hold stale shapes; every read is
+//     normalised to valid, exact-path-deduped, max-10 most-recent entries. ---
+
+// More than MAX_ENTRIES entries in storage are capped on read, most-recent
+// first by lastOpened (not storage order).
+{
+  reset();
+  const entries = [];
+  for (let i = 0; i < 12; i++) {
+    entries.push({ path: `/proj/e${i}.json`, lastOpened: 1_000 + i });
+  }
+  store.set('aerodirector:recentProjects', JSON.stringify(entries));
+  const list = getRecentProjects();
+  assert(list.length === 10, 'over-cap storage is capped on read');
+  assert(list[0].path === '/proj/e11.json', 'read cap keeps most-recent entry first');
+  assert(list[9].path === '/proj/e2.json', 'read cap drops the two oldest entries');
+}
+
+// Duplicate paths in storage are deduped on read; the newest lastOpened wins.
+{
+  reset();
+  store.set('aerodirector:recentProjects', JSON.stringify([
+    { path: '/dup.json', lastOpened: 100 },
+    { path: '/other.json', lastOpened: 200 },
+    { path: '/dup.json', lastOpened: 300 },
+  ]));
+  const list = getRecentProjects();
+  assert(list.length === 2, 'stored duplicates are deduped on read');
+  assert(list[0].path === '/dup.json', 'deduped entry keeps its position by newest time');
+  assert(list[0].lastOpened === 300, 'dedupe keeps the newest lastOpened');
+}
+
+// Invalid paths already in storage (demo sentinel, relative) are dropped on read.
+{
+  reset();
+  store.set('aerodirector:recentProjects', JSON.stringify([
+    { path: 'demo://browser-only', lastOpened: 300 },
+    { path: 'relative/path.json', lastOpened: 200 },
+    { path: '/ok.json', lastOpened: 100 },
+  ]));
+  const list = getRecentProjects();
+  assert(list.length === 1, 'invalid stored paths are filtered on read');
+  assert(list[0].path === '/ok.json', 'only the valid stored entry survives');
+}
+
+// Non-finite lastOpened (e.g. 1e999 → Infinity) is dropped on read.
+{
+  reset();
+  store.set(
+    'aerodirector:recentProjects',
+    '[{"path":"/inf.json","lastOpened":1e999},{"path":"/ok.json","lastOpened":100}]',
+  );
+  const list = getRecentProjects();
+  assert(list.length === 1, 'non-finite lastOpened entry is filtered on read');
+  assert(list[0].path === '/ok.json', 'finite entry survives alongside dropped Infinity');
+}
+
+// --- UNC / extended Windows paths (accepted by std::fs in project_open) ---
+
+{
+  reset();
+  recordRecentProject('\\\\server\\share\\proj.json');
+  recordRecentProject('\\\\?\\C:\\Users\\test\\proj.json');
+  recordRecentProject('\\\\?\\UNC\\server\\share\\proj.json');
+  const list = getRecentProjects();
+  assert(list.length === 3, 'UNC and extended-length paths are accepted');
+}
+
+{
+  reset();
+  recordRecentProject('\\\\');
+  assert(getRecentProjects().length === 0, 'bare UNC prefix without server is rejected');
+}
+
+// --- Open-failure removal policy: preserve unless confirmed stale ---
+
+// No code the native host currently produces confirms a missing project:
+// "io" conflates NotFound with transient I/O, and every other open failure
+// implies the file was reachable.
+{
+  reset();
+  assert(!shouldRemoveRecentOnOpenFailure({ code: 'io', message: 'entity not found' }), 'io failure preserves entry');
+  assert(!shouldRemoveRecentOnOpenFailure({ code: 'invalid_project', message: 'bad json' }), 'invalid_project preserves entry');
+  assert(!shouldRemoveRecentOnOpenFailure({ code: 'unknown_format_version', message: 'v3' }), 'unknown version preserves entry');
+  assert(!shouldRemoveRecentOnOpenFailure({ code: 'invalid_edit', message: 'invalid media' }), 'invalid_edit preserves entry');
+  assert(!shouldRemoveRecentOnOpenFailure({ code: 'ipc', message: 'ipc gone' }), 'ipc failure preserves entry');
+  assert(!shouldRemoveRecentOnOpenFailure(new Error('boom')), 'non-command error preserves entry');
+  assert(!shouldRemoveRecentOnOpenFailure(null), 'null error preserves entry');
+  assert(shouldRemoveRecentOnOpenFailure({ code: 'not_found', message: 'gone' }), 'not_found confirms stale');
+}
+
+// Wiring: the store's openProjectByPath catch path removes the entry only
+// when shouldRemoveRecentOnOpenFailure confirms it (store.tsx catch block).
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  const ioError = { code: 'io', message: 'entity not found' };
+  if (shouldRemoveRecentOnOpenFailure(ioError)) removeRecentProject('/a/one.json');
+  assert(getRecentProjects().length === 1, 'failed reopen with io keeps the recent entry');
+
+  const staleError = { code: 'not_found', message: 'gone' };
+  if (shouldRemoveRecentOnOpenFailure(staleError)) removeRecentProject('/a/one.json');
+  assert(getRecentProjects().length === 0, 'confirmed-stale reopen removes the recent entry');
+}
+
+console.log('recentProjects.test.ts: ok');

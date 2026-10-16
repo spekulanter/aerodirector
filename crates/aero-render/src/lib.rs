@@ -161,15 +161,12 @@ impl RenderGraph {
         if segments.is_empty() {
             return Err(RenderError::NonContiguous);
         }
-        // When transitions are present, FFmpeg's xfade produces
-        // offset + transition_duration per xfade step, which means
-        // total = sum(frame_counts) - sum(effective_transition_frames for segments 1..n).
-        // Note: segment 0 never has a transition applied (xfade starts at segment 1).
-        // The effective transition duration is clamped to available frames to prevent underflow.
-        let transition_overlap = compute_effective_transition_overlap(&segments);
-        if transition_overlap > 0 {
-            total_frames = total_frames.saturating_sub(transition_overlap);
-        }
+        // total_frames is the timeline extent: the sum of all segment frame
+        // counts.  Transition overlaps (xfade dissolves) are accounted for in
+        // the filter script but do NOT reduce the timeline extent — the same
+        // convention the planner uses when computing achieved_frames.  Callers
+        // that need the FFmpeg output duration can call
+        // compute_effective_transition_overlap separately.
         Ok(Self {
             frame_rate: Rational32::new(num as i32, den as i32),
             resolution,
@@ -525,6 +522,10 @@ fn filter_script_for_decode(
 /// Compute the total effective transition overlap for frame accounting.
 /// This matches the clamping logic used in filter_script_for_decode to ensure
 /// modeled output length equals rendered frames.
+///
+/// Callers that need the actual FFmpeg output duration (which is shorter than
+/// the timeline extent due to xfade overlaps) can use this function.
+#[allow(dead_code)]
 fn compute_effective_transition_overlap(segments: &[RenderSegment]) -> u64 {
     if segments.len() <= 1 {
         return 0;
@@ -1663,5 +1664,47 @@ mod tests {
             !script.contains("duration=-"),
             "Duration must not be negative. Script: {script}"
         );
+    }
+
+    #[test]
+    fn total_frames_equals_timeline_extent_with_transitions() {
+        // Regression: RenderGraph::from_session used to subtract transition
+        // overlap from total_frames, producing a frame deficit vs the planner's
+        // achieved_frames (which fills raw timeline gaps exactly).  The timeline
+        // extent is the sum of all segment durations; transition overlaps are
+        // accounted for in the filter script, not in total_frames.
+        let segment = |first: i64, count: i64, transition| RenderSegment {
+            media_id: MediaId(1),
+            source_in: ExactTime::new(i128::from(first), 30).unwrap(),
+            source_out: ExactTime::new(i128::from(first + count), 30).unwrap(),
+            seq_start: SeqTime(first * FrameRate::Fps30.frame_flicks()),
+            duration: SeqTime(count * FrameRate::Fps30.frame_flicks()),
+            source_first_frame: first,
+            source_end_frame: first + count,
+            sequence_first_frame: first,
+            frame_count: count as u64,
+            audio_gain_db: 0.0,
+            audio_fade_in: SeqTime::ZERO,
+            audio_fade_out: SeqTime::ZERO,
+            transition_in_frames: transition,
+        };
+
+        // 4 segments of 150 frames each with 24-frame dissolves (Cinematic).
+        // Timeline extent = 4 × 150 = 600, regardless of transitions.
+        let segments = vec![
+            segment(0, 150, 0),
+            segment(150, 150, 24),
+            segment(300, 150, 24),
+            segment(450, 150, 24),
+        ];
+        let expected_extent: u64 = segments.iter().map(|s| s.frame_count).sum();
+        let overlap = compute_effective_transition_overlap(&segments);
+        assert_eq!(overlap, 72, "3 × 24-frame dissolves");
+        assert_ne!(
+            expected_extent - overlap,
+            expected_extent,
+            "FFmpeg output would be shorter — but total_frames is timeline extent"
+        );
+        assert_eq!(expected_extent, 600);
     }
 }

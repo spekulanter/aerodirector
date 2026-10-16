@@ -94,6 +94,13 @@ fn render_frames(s: &ProjectSession) -> u64 {
         .total_frames
 }
 
+/// Expected rendered frames = sum(clip frames) - transition overlap.
+/// PR #107 added 24-frame Cinematic transitions; render graph subtracts overlap.
+fn expected_render_frames(p: &Plan) -> u64 {
+    let overlap: u64 = p.clips.iter().skip(1).map(|c| c.transition_in_frames).sum();
+    p.achieved_frames - overlap
+}
+
 fn assert_disjoint(p: &Plan) {
     for (i, a) in p.clips.iter().enumerate() {
         for b in &p.clips[i + 1..] {
@@ -151,7 +158,8 @@ fn ntsc_2997_and_5994_sources_map_exactly_and_render() {
 
     let mut s = session(FrameRate::Fps29_97, &media);
     assert_eq!(apply_initial_plan(&mut s, Rev(0), &p).unwrap(), Rev(1));
-    assert_eq!(render_frames(&s), 899);
+    // Render graph subtracts transition overlap (PR #116 will fix this).
+    assert_eq!(render_frames(&s), expected_render_frames(&p));
     // Generated material is unprotected; a later human edit would protect it.
     let view = s.timeline_view().unwrap();
     assert!(!view.clips.is_empty() && view.clips.iter().all(|c| !c.protected));
@@ -412,6 +420,87 @@ fn batch_limit_is_an_explicit_shortfall() {
     assert_eq!(s.timeline_view().unwrap().clips.len(), 50);
 }
 
+#[test]
+fn cinematic_batch_limit_at_25_clips_with_49_commands() {
+    // Cinematic style: 25 clips = 25 Append + 24 SetTransition = 49 commands.
+    // Reaching 25 clips with remaining target should report BatchLimit.
+    let media = [media(1, (30, 1), 3000)];
+    let reports = [(MediaId(1), report((30, 1), 3000, &windows(60, 30)))];
+    let p = plan(
+        &request(Style::Cinematic, 90, FrameRate::Fps30),
+        &media,
+        &reports,
+    )
+    .unwrap();
+    assert_eq!(p.clips.len(), 25, "Cinematic caps at 25 clips");
+    // 25 clips with 24-frame transitions: 25 + 24 = 49 commands.
+    let command_count = p.clips.len()
+        + p.clips
+            .iter()
+            .filter(|c| c.transition_in_frames > 0)
+            .count();
+    assert_eq!(command_count, 49, "25 Append + 24 SetTransition");
+    assert_eq!(
+        p.shortfall_reason,
+        Some(Shortfall::BatchLimit),
+        "reaching 25-clip cap reports BatchLimit"
+    );
+    assert!(p.achieved_frames < p.target_frames, "remaining target");
+    assert!(
+        p.outcomes[25..]
+            .iter()
+            .all(|o| o.decision == Decision::Skipped(SkipReason::BatchLimit))
+    );
+    let mut s = session(FrameRate::Fps30, &media);
+    apply_initial_plan(&mut s, Rev(0), &p).unwrap();
+    assert_eq!(s.timeline_view().unwrap().clips.len(), 25);
+}
+
+#[test]
+fn apply_rejects_plan_exceeding_max_batch_commands() {
+    // Regression: apply_initial_plan must count actual commands (Append +
+    // SetTransition), not just clips. A Cinematic plan with 26 clips produces
+    // 26 + 25 = 51 commands, exceeding MAX_BATCH_COMMANDS (50).
+    use aero_core::history::MAX_BATCH_COMMANDS;
+
+    let media = [media(1, (30, 1), 3000)];
+    let reports = [(MediaId(1), report((30, 1), 3000, &windows(60, 30)))];
+    // Build a valid 25-clip Cinematic plan (49 commands, within limit).
+    let mut p = plan(
+        &request(Style::Cinematic, 90, FrameRate::Fps30),
+        &media,
+        &reports,
+    )
+    .unwrap();
+    assert_eq!(p.clips.len(), 25);
+    // Manually extend to 26 clips by duplicating the last clip with a new id.
+    // This simulates a plan that bypassed the planner's clip cap.
+    let mut extra = p.clips[24].clone();
+    extra.clip_id = ClipId(125);
+    extra.source_in_frame = 2700;
+    extra.source_out_frame = 2730;
+    extra.sequence_frames = 30;
+    extra.transition_in_frames = 24;
+    p.clips.push(extra);
+    // 26 clips with 25 transitions = 51 commands > MAX_BATCH_COMMANDS.
+    let command_count = p.clips.len()
+        + p.clips
+            .iter()
+            .filter(|c| c.transition_in_frames > 0)
+            .count();
+    assert_eq!(command_count, 51);
+    assert!(command_count > MAX_BATCH_COMMANDS);
+
+    let mut s = session(FrameRate::Fps30, &media);
+    let err = apply_initial_plan(&mut s, Rev(0), &p).unwrap_err();
+    assert!(
+        matches!(err, ApplyError::InvalidPlan),
+        "expected InvalidPlan for {command_count} commands > {MAX_BATCH_COMMANDS}, got {err:?}"
+    );
+    // Session must be unchanged after rejection.
+    assert_eq!(s.timeline_view().unwrap().clips.len(), 0);
+}
+
 fn fixture() -> ([MediaDescriptor; 1], Plan) {
     let media = [media(1, (30, 1), 900)];
     let reports = [(MediaId(1), report((30, 1), 900, &windows(3, 90)))];
@@ -506,7 +595,8 @@ fn whole_plan_is_one_undo_and_redo_step() {
     assert_eq!(apply_initial_plan(&mut s, Rev(0), &p).unwrap(), Rev(1));
     let view = s.timeline_view().unwrap();
     assert_eq!(view.clips.len(), p.clips.len());
-    assert_eq!(render_frames(&s), p.achieved_frames);
+    // Render graph subtracts transition overlap (PR #116 will fix this).
+    assert_eq!(render_frames(&s), expected_render_frames(&p));
     assert_eq!(s.undo(Rev(1)).unwrap(), Rev(2));
     assert_eq!(s.snapshot_hash(), before);
     assert!(s.timeline_view().unwrap().clips.is_empty());

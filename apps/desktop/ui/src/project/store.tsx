@@ -11,6 +11,7 @@ import { isTauriEnvironment } from '../env';
 import { canRetry, initialRate, rateReducer } from './rateState';
 import type { RateStatus } from './rateState';
 import { decideInit, decideOpenOrCreate, decideResync, initialSession, sessionReducer } from './jobSession';
+import { recordRecentProject, removeRecentProject, shouldRemoveRecentOnOpenFailure } from './recentProjects';
 
 type Adapter = typeof nativeApi | typeof demoApi;
 
@@ -37,6 +38,7 @@ interface ProjectContextValue {
   dismissFailure: () => void;
   newProject: (frameRate: FrameRate, width: number, height: number) => Promise<boolean>;
   openProject: () => Promise<boolean>;
+  openProjectByPath: (path: string) => Promise<boolean>;
   save: () => Promise<boolean>;
   saveAs: () => Promise<boolean>;
   closeProject: () => Promise<boolean>;
@@ -191,6 +193,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
           }
           lifecycleEpoch.current += 1;
           opened = await nativeApi.openProject(path);
+          recordRecentProject(path);
         } else {
           lifecycleEpoch.current += 1;
           opened = await api.openProject();
@@ -205,6 +208,37 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         void loadRate();
         dispatchSession({ type: 'begin' });
         setFailure(null);
+      }),
+    [api, run, resetRate, loadRate],
+  );
+
+  // Open a specific path directly (no file dialog). Used by Home recent-projects
+  // rows. Failures propagate to run() so the caller sees false (no navigation);
+  // the recent entry is removed only when the failure confirms it is stale.
+  const openProjectByPath = useCallback(
+    (path: string) =>
+      run(async () => {
+        if (api.mode !== 'native') {
+          // Throw (not setFailure+return): a normal return would make run()
+          // report success and Home would navigate to Studio despite failure.
+          throw new CommandError('demo_unsupported', 'Recent projects require the native host.');
+        }
+        lifecycleEpoch.current += 1;
+        try {
+          const opened = await nativeApi.openProject(path);
+          recordRecentProject(path);
+          setState(opened);
+          resetRate(null);
+          void loadRate();
+          dispatchSession({ type: 'begin' });
+          setFailure(null);
+        } catch (error) {
+          // Keep the entry unless the error confirms the project is gone; the
+          // native "io" code conflates NotFound with transient failures, so a
+          // plain reopen error must not drop the row (see recentProjects.ts).
+          if (shouldRemoveRecentOnOpenFailure(error)) removeRecentProject(path);
+          throw error;
+        }
       }),
     [api, run, resetRate, loadRate],
   );
@@ -228,6 +262,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
             return;
           }
           await nativeApi.saveAs(path);
+          recordRecentProject(path);
         } else {
           await api.saveAs(fileName(stateRef.current?.project_path ?? null));
         }
@@ -308,6 +343,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       dismissFailure: () => setFailure(null),
       newProject,
       openProject,
+      openProjectByPath,
       save,
       saveAs,
       closeProject,
@@ -316,7 +352,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       undo,
       redo,
     }),
-    [api.mode, state, session.current, rate, retrySequenceRate, busy, failure, notice, newProject, openProject, save, saveAs, closeProject, refresh, edit, undo, redo],
+    [api.mode, state, session.current, rate, retrySequenceRate, busy, failure, notice, newProject, openProject, openProjectByPath, save, saveAs, closeProject, refresh, edit, undo, redo],
   );
 
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;
