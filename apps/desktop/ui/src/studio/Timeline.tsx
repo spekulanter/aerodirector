@@ -18,6 +18,7 @@ import type { DragTrimAction, DragTrimEdge, TrimDragSession } from './dragTrimMo
 import { trimAction, trimFromKeyEvent } from './trimModel';
 import { resolveManualGrid } from './timelineGrid';
 import { ZOOM_DEFAULT, ZOOM_MIN, ZOOM_MAX, MIN_CLIP_PX, zoomIn, zoomOut, clipWidthPx, formatZoomPercent } from './timelineZoomModel';
+import { selectAdjacentClip } from './clipSelectModel';
 
 interface Box {
   left: number;
@@ -345,6 +346,18 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         }
         const delta = key === ',' ? -grid : grid;
         setPlayhead((p) => Math.max(0, Number(snapToFlicks(BigInt(p) + delta, grid))));
+      } else if (!e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+        // Clip selection navigation: only when the Timeline container owns focus.
+        // This lets SourceMonitor frame stepping (←/→) work when Timeline is not focused.
+        if (containerRef.current && document.activeElement === containerRef.current) {
+          e.preventDefault();
+          const direction = key === 'ArrowLeft' ? 'left' : 'right';
+          const nextId = selectAdjacentClip(clips, selected, direction);
+          if (nextId !== null) {
+            setSelected(nextId);
+            onClipSelect?.(nextId);
+          }
+        }
       } else if (e.altKey && e.shiftKey && (key === 'ArrowLeft' || key === 'ArrowRight')) {
         e.preventDefault();
         if (grid === null) {
@@ -589,7 +602,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       </div>
       <PinControls clips={clips} selectedId={selected} />
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
-        keys: , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
+        keys: ←/→ select clip · , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
         S split · [ ] trim ±1f (Shift extends) · M move to playhead · Del delete ·
         Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · drag clip edge to trim · Ctrl+Z/Y undo/redo
       </div>
