@@ -9,9 +9,11 @@ import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { formatPreviewError } from './previewModelError';
 import { PREVIEW_IDLE_INITIAL, PREVIEW_IDLE_MS, reducePreviewIdle, type PreviewIdleState } from './previewIdleSchedule';
+import { parseFrameRate } from '../api/time';
+import { timeToFrame, frameToTime, frameTimecode, clampFrame } from './previewTransport';
 
 export function PreviewPane() {
-  const { mode, state } = useProject();
+  const { mode, state, sequenceRate } = useProject();
   const { jobs } = useJobs();
 
   const [renderingDemo, setRenderingDemo] = useState(false);
@@ -39,6 +41,88 @@ export function PreviewPane() {
       // Already terminal / unknown: nothing left to cancel.
     });
   }, []);
+
+  // Transport controls: sequence rate, video ref, and frame-accurate timecode.
+  const parsedRate = sequenceRate ? parseFrameRate(sequenceRate) : null;
+  const rate = parsedRate ?? { num: 30n, den: 1n };
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const timecodeRef = useRef<HTMLSpanElement>(null);
+  const durationRef = useRef<number>(0);
+  const [playing, setPlaying] = useState(false);
+
+  // Capture video duration when metadata loads; reset timecode display.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const onMeta = () => {
+      durationRef.current = video.duration;
+      if (timecodeRef.current) timecodeRef.current.textContent = '00:00:00:00';
+    };
+    video.addEventListener('loadedmetadata', onMeta);
+    return () => video.removeEventListener('loadedmetadata', onMeta);
+  }, [videoSrc]);
+
+  // Reset playback state when video source changes (new render).
+  useEffect(() => {
+    setPlaying(false);
+    durationRef.current = 0;
+  }, [videoSrc]);
+
+  // Frame stepping: seek to the start of the next/previous frame, clamped.
+  const frameStep = useCallback((direction: -1 | 1) => {
+    const video = videoRef.current;
+    if (!video || !videoSrc) return;
+    const currentFrame = timeToFrame(video.currentTime, rate);
+    const targetFrame = clampFrame(currentFrame + BigInt(direction), durationRef.current, rate);
+    video.currentTime = frameToTime(targetFrame, rate);
+  }, [videoSrc, rate]);
+
+  // Update timecode display from video playback position (direct DOM, no re-render).
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const onTimeUpdate = () => {
+      if (timecodeRef.current) {
+        const frame = timeToFrame(video.currentTime, rate);
+        timecodeRef.current.textContent = frameTimecode(frame, rate);
+      }
+    };
+    const onPlay = () => setPlaying(true);
+    const onPause = () => setPlaying(false);
+    video.addEventListener('timeupdate', onTimeUpdate);
+    video.addEventListener('play', onPlay);
+    video.addEventListener('pause', onPause);
+    return () => {
+      video.removeEventListener('timeupdate', onTimeUpdate);
+      video.removeEventListener('play', onPlay);
+      video.removeEventListener('pause', onPause);
+    };
+  }, [rate, videoSrc]);
+
+  // Keyboard shortcuts scoped to PreviewPane container focus.
+  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (!videoSrc) return;
+    const target = e.target as HTMLElement;
+    if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return;
+    switch (e.code) {
+      case 'Space':
+        e.preventDefault();
+        if (videoRef.current) {
+          if (videoRef.current.paused) videoRef.current.play().catch(() => {});
+          else videoRef.current.pause();
+        }
+        break;
+      case 'ArrowLeft':
+        e.preventDefault();
+        frameStep(-1);
+        break;
+      case 'ArrowRight':
+        e.preventDefault();
+        frameStep(1);
+        break;
+    }
+  }, [videoSrc, frameStep]);
 
   useEffect(() => {
     if (mode !== 'demo' || revision === '0') return;
@@ -143,7 +227,14 @@ export function PreviewPane() {
     const progress = totalFrames > 0 ? (framesDone / totalFrames) * 100 : 0;
 
     return (
-      <div className="Monitor" style={{ flexDirection: 'column', flex: 1, position: 'relative' }}>
+      <div
+        className="Monitor"
+        style={{ flexDirection: 'column', flex: 1, position: 'relative' }}
+        tabIndex={0}
+        onKeyDown={handleKeyDown}
+        role="region"
+        aria-label="Preview"
+      >
         {clipsCount === 0 ? (
           <div style={{ color: 'var(--color-text-muted)' }}>Empty timeline</div>
         ) : errorMsg ? (
@@ -154,11 +245,57 @@ export function PreviewPane() {
             <ProgressBar progress={progress} />
           </div>
         ) : videoSrc ? (
-          <video
-            src={videoSrc}
-            controls
-            style={{ width: '100%', height: '100%', background: '#111', objectFit: 'contain' }}
-          />
+          <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+            <video
+              ref={videoRef}
+              src={videoSrc}
+              controls
+              style={{ width: '100%', flex: 1, minHeight: 0, background: '#111', objectFit: 'contain' }}
+              aria-label="Preview playback"
+            />
+            <div
+              role="toolbar"
+              aria-label="Preview transport"
+              style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 8px', flexShrink: 0 }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  if (videoRef.current) {
+                    if (videoRef.current.paused) videoRef.current.play().catch(() => {});
+                    else videoRef.current.pause();
+                  }
+                }}
+                aria-label={playing ? 'Pause' : 'Play'}
+                style={{ background: 'none', border: '1px solid var(--color-border, #555)', color: 'inherit', borderRadius: 3, padding: '2px 8px', cursor: 'pointer' }}
+              >
+                {playing ? '⏸' : '▶'}
+              </button>
+              <button
+                type="button"
+                onClick={() => frameStep(-1)}
+                aria-label="Step back one frame"
+                style={{ background: 'none', border: '1px solid var(--color-border, #555)', color: 'inherit', borderRadius: 3, padding: '2px 8px', cursor: 'pointer' }}
+              >
+                ◀
+              </button>
+              <button
+                type="button"
+                onClick={() => frameStep(1)}
+                aria-label="Step forward one frame"
+                style={{ background: 'none', border: '1px solid var(--color-border, #555)', color: 'inherit', borderRadius: 3, padding: '2px 8px', cursor: 'pointer' }}
+              >
+                ▶
+              </button>
+              <span
+                ref={timecodeRef}
+                aria-label="Current timecode"
+                style={{ fontFamily: 'monospace', fontSize: '0.9em', color: 'var(--color-text-secondary, #ccc)', marginLeft: 'auto' }}
+              >
+                00:00:00:00
+              </span>
+            </div>
+          </div>
         ) : (
           <div style={{ color: 'var(--color-text-muted)' }}>Preparing...</div>
         )}
