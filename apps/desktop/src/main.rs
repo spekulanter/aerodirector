@@ -375,7 +375,7 @@ mod tests {
     #[test]
     fn generated_bindings_match() {
         let generated = super::commands()
-            .export_str(specta_typescript::Typescript::default())
+            .export_str(specta_typescript::Typescript::default().bigint(specta_typescript::BigIntExportBehavior::Number))
             .expect("export TypeScript bindings");
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/src/bindings.ts");
         if std::env::var_os("AERODIRECTOR_GENERATE_BINDINGS").is_some() {

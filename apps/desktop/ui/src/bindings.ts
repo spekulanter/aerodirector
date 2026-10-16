@@ -177,6 +177,12 @@ async jobStatus(id: number) : Promise<Result<JobStatus, ApiError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Open the containing directory of `path` in the platform file manager,
+ * selecting the file where the OS supports it. The path is passed as a
+ * process argument — never interpolated into a shell string — so special
+ * characters in file names are safe.
+ */
 async showInFolder(path: string) : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("show_in_folder", { path }) };
@@ -232,7 +238,11 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
 /**
  * Set per-clip audio fade-out duration (sequence time, grid-aligned to 48kHz).
  */
-{ type: "set_audio_fade_out"; clip_id: string; duration: number }
+{ type: "set_audio_fade_out"; clip_id: string; duration: number } | 
+/**
+ * Set per-clip transition duration in frames (0 = hard cut).
+ */
+{ type: "set_transition"; clip_id: string; frames: number }
 /**
  * Exact seconds, used for offsets and mapped instants. Public fields permit
  * typed validation of untrusted input. Canonical form is reduced, den > 0;
@@ -320,7 +330,7 @@ export type SourceRuleKind =
  */
 export type SrcTime = { ticks: string; time_base: Rational32 }
 export type Thumbnail = { media_id: string; path: string }
-export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime; protected: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number }
+export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime; protected: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number }
 export type TimelineView = { clips: TimelineClip[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
 
 /** tauri-specta globals **/
