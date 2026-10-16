@@ -17,6 +17,7 @@ import { beginTrimDrag, updateTrimDrag, describeTrimAction, mediaSourceFlicks, t
 import type { DragTrimAction, DragTrimEdge, TrimDragSession } from './dragTrimModel';
 import { trimAction, trimFromKeyEvent } from './trimModel';
 import { resolveManualGrid } from './timelineGrid';
+import { ZOOM_DEFAULT, ZOOM_MIN, ZOOM_MAX, MIN_CLIP_PX, zoomIn, zoomOut, clipWidthPx, formatZoomPercent } from './timelineZoomModel';
 
 interface Box {
   left: number;
@@ -94,6 +95,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const [dropIndicatorLeft, setDropIndicatorLeft] = useState<number | null>(null);
   const [trimSession, setTrimSession] = useState<{ clipId: string; edge: DragTrimEdge; action: DragTrimAction } | null>(null);
   const [hoverEdge, setHoverEdge] = useState<{ clipId: string; edge: DragTrimEdge } | null>(null);
+  const [zoom, setZoom] = useState(ZOOM_DEFAULT);
   const toggleInFlight = useRef(false);
   const clipRefs = useRef(new Map<string, HTMLDivElement>());
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -120,6 +122,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     setViewSession(sessionId);
     setPlayhead(0);
     setSelected(null);
+    setZoom(ZOOM_DEFAULT);
   }
 
   // One authoritative frame for stepping, trimming, mouse snapping and every
@@ -556,12 +559,40 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           {toggle.kind === 'ready' ? toggle.description : toggle.reason}
         </span>
         <span className="StatusMono">sel: {selected === null ? '—' : parseId(selected)?.value.toString(16) ?? selected}</span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1)' }}>
+          <button
+            type="button"
+            className="Button"
+            aria-label="Zoom out"
+            title="Zoom out timeline"
+            disabled={zoom <= ZOOM_MIN}
+            onClick={() => setZoom(zoomOut(zoom))}
+          >−</button>
+          <span className="StatusMono" aria-label={`Timeline zoom ${formatZoomPercent(zoom)}`}>{formatZoomPercent(zoom)}</span>
+          <button
+            type="button"
+            className="Button"
+            aria-label="Zoom in"
+            title="Zoom in timeline"
+            disabled={zoom >= ZOOM_MAX}
+            onClick={() => setZoom(zoomIn(zoom))}
+          >+</button>
+          <button
+            type="button"
+            className="Button"
+            aria-label="Reset zoom"
+            title="Reset zoom to 100%"
+            disabled={zoom === ZOOM_DEFAULT}
+            onClick={() => setZoom(ZOOM_DEFAULT)}
+          >↺</button>
+        </span>
       </div>
       <PinControls clips={clips} selectedId={selected} />
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
         keys: , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
         S split · [ ] trim ±1f (Shift extends) · M move to playhead · Del delete ·
-        Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · drag clip edge to trim · Ctrl+Z/Y undo/redo
+        Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · drag clip edge to trim · Ctrl+Z/Y undo/redo ·
+        +/−/↺ zoom timeline
       </div>
       {grid === null && (
         <div role="status" style={{ color: 'var(--color-text-muted)', fontSize: '11px', marginBottom: '4px' }}>
@@ -594,7 +625,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
               else clipRefs.current.delete(c.clip_id);
             }}
             className={`TimelineClip ${selected === c.clip_id ? 'selected' : ''} ${dragClipId === c.clip_id ? 'dragging' : ''} ${trimSession?.clipId === c.clip_id ? 'trimming' : ''} ${hoverEdge !== null && hoverEdge.clipId === c.clip_id ? (hoverEdge.edge === 'in' ? 'trim-in' : 'trim-out') : ''}`}
-            style={{ width: `${Math.max(100, c.duration / 10000000)}px` }}
+            style={{ width: `${clipWidthPx(c.duration, zoom)}px`, minWidth: `${MIN_CLIP_PX}px` }}
             draggable={!busy && grid !== null}
             onDragStart={(e) => onClipDragStart(e, c.clip_id)}
             onDragEnd={onDragEnd}
