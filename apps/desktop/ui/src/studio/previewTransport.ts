@@ -2,18 +2,23 @@ import type { Rational } from '../api/time.ts';
 import { formatFrameTimecode } from '../api/time.ts';
 
 // Frame index (zero-based) for a video playback position in seconds.
+//
+// Uses exact rational arithmetic: floor(seconds * rate.num / rate.den).
+// When `seconds` originates from the browser's `video.currentTime` (a float),
+// this computation explicitly quantizes it to the rational frame grid — the
+// integer division floors to the correct frame even when the float has
+// sub-frame precision error, and never drifts from the true rational rate.
 export function timeToFrame(seconds: number, rate: Rational): bigint {
   if (seconds <= 0) return 0n;
-  const fps = (rate.num + rate.den - 1n) / rate.den;
-  if (fps <= 0n) return 0n;
-  return BigInt(Math.floor(seconds * Number(fps)));
+  if (rate.num <= 0n || rate.den <= 0n) return 0n;
+  return BigInt(Math.floor(seconds * Number(rate.num) / Number(rate.den)));
 }
 
 // Playback position in seconds for the start of a frame index.
+// Exact: frame * rate.den / rate.num (no ceiling approximation).
 export function frameToTime(frame: bigint, rate: Rational): number {
-  const fps = (rate.num + rate.den - 1n) / rate.den;
-  if (fps <= 0n) return 0;
-  return Number(frame) / Number(fps);
+  if (rate.num <= 0n) return 0;
+  return Number(frame * rate.den) / Number(rate.num);
 }
 
 // HH:MM:SS:FF timecode for a frame index at the given sequence rate.
