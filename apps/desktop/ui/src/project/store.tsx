@@ -12,6 +12,7 @@ import { canRetry, initialRate, rateReducer } from './rateState';
 import type { RateStatus } from './rateState';
 import { decideInit, decideOpenOrCreate, decideResync, initialSession, sessionReducer } from './jobSession';
 import { recordRecentProject, removeRecentProject, shouldRemoveRecentOnOpenFailure } from './recentProjects';
+import { attemptNativeProjectOpen } from './attemptNativeProjectOpen';
 
 type Adapter = typeof nativeApi | typeof demoApi;
 
@@ -192,13 +193,8 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
             return;
           }
           lifecycleEpoch.current += 1;
-          try {
-            opened = await nativeApi.openProject(path);
-            recordRecentProject(path);
-          } catch (error) {
-            if (shouldRemoveRecentOnOpenFailure(error)) removeRecentProject(path);
-            throw error;
-          }
+          await attemptNativeProjectOpen(path, nativeApi.openProject);
+          opened = await api.getState();
         } else {
           lifecycleEpoch.current += 1;
           opened = await api.openProject();

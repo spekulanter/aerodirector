@@ -3,6 +3,10 @@
 // when the native call throws. Matches the success/failure semantics of
 // openProjectByPath (store.tsx).
 //
+// The test imports and exercises `attemptNativeProjectOpen` — the same
+// production function called by store.tsx's openProject. Reverting the
+// fix in attemptNativeProjectOpen.ts makes these tests fail.
+//
 // Run: node --experimental-strip-types --test src/project/store.openProject.test.ts
 import {
   getRecentProjects,
@@ -10,6 +14,7 @@ import {
   removeRecentProject,
   shouldRemoveRecentOnOpenFailure,
 } from './recentProjects.ts';
+import { attemptNativeProjectOpen } from './attemptNativeProjectOpen.ts';
 
 function assert(cond: boolean, what: string) {
   if (!cond) throw new Error(`FAILED: ${what}`);
@@ -31,24 +36,6 @@ function reset() {
   store.clear();
 }
 
-// Simulate the store's native openProject flow (store.tsx). Extracted to
-// exercise the exact try/catch contract: recordRecentProject is called only
-// after nativeApi.openProject resolves; on rejection, the error propagates
-// and the path is removed only when shouldRemoveRecentOnOpenFailure confirms
-// the entry is stale (matching openProjectByPath).
-async function simulateNativeOpenProject(
-  path: string,
-  nativeOpen: (path: string) => Promise<unknown>,
-): Promise<void> {
-  try {
-    await nativeOpen(path);
-    recordRecentProject(path);
-  } catch (error) {
-    if (shouldRemoveRecentOnOpenFailure(error)) removeRecentProject(path);
-    throw error;
-  }
-}
-
 // --- Failed native open does NOT appear in recents ---
 
 // Failed native openProject does not record path in recents.
@@ -57,7 +44,7 @@ async function simulateNativeOpenProject(
   const path = '/projects/test.json';
   const nativeOpen = async () => { throw new Error('io: permission denied'); };
   let threw = false;
-  try { await simulateNativeOpenProject(path, nativeOpen); } catch { threw = true; }
+  try { await attemptNativeProjectOpen(path, nativeOpen); } catch { threw = true; }
   assert(threw, 'error propagates from failed open');
   assert(getRecentProjects().length === 0, 'no recent entry after failed open');
 }
@@ -68,7 +55,7 @@ async function simulateNativeOpenProject(
   const path = '/projects/broken.json';
   const nativeOpen = async () => { throw { code: 'io', message: 'entity not found' }; };
   let threw = false;
-  try { await simulateNativeOpenProject(path, nativeOpen); } catch { threw = true; }
+  try { await attemptNativeProjectOpen(path, nativeOpen); } catch { threw = true; }
   assert(threw, 'io error propagates');
   assert(getRecentProjects().length === 0, 'no recent entry after io error');
 }
@@ -82,7 +69,7 @@ async function simulateNativeOpenProject(
 
   const nativeOpen = async () => { throw { code: 'invalid_project', message: 'bad json' }; };
   let threw = false;
-  try { await simulateNativeOpenProject(path, nativeOpen); } catch { threw = true; }
+  try { await attemptNativeProjectOpen(path, nativeOpen); } catch { threw = true; }
   assert(threw, 'invalid_project error propagates');
 
   const list = getRecentProjects();
@@ -119,7 +106,7 @@ async function simulateNativeOpenProject(
   const fakeState = { project_path: path, revision: { revision: '0' } };
   const nativeOpen = async () => fakeState;
 
-  await simulateNativeOpenProject(path, nativeOpen);
+  await attemptNativeProjectOpen(path, nativeOpen);
 
   const list = getRecentProjects();
   assert(list.length === 1, 'one recent entry after successful open');
@@ -136,7 +123,7 @@ async function simulateNativeOpenProject(
   assert(getRecentProjects().length === 2, 'pre-condition: two entries');
 
   const nativeOpen = async () => ({ project_path: path });
-  await simulateNativeOpenProject(path, nativeOpen);
+  await attemptNativeProjectOpen(path, nativeOpen);
 
   const list = getRecentProjects();
   assert(list.length === 2, 'no duplicate after re-open');
@@ -154,7 +141,7 @@ async function simulateNativeOpenProject(
 
   let caught = false;
   try {
-    await simulateNativeOpenProject(path, nativeOpen);
+    await attemptNativeProjectOpen(path, nativeOpen);
   } catch {
     caught = true;
   }
