@@ -21,6 +21,7 @@ function clip(id: string, start: number, duration: number, prot: boolean): Timel
     audio_gain_db: 0,
     audio_fade_in: 0,
     audio_fade_out: 0,
+    transition_in_frames: 0,
   };
 }
 
