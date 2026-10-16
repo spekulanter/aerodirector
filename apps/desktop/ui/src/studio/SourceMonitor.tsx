@@ -65,12 +65,16 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
         }
         setMessage(null);
         const clipId = formatId('clp', nextId('clp', usedClipIds));
-        void edit({
+        edit({
           type: 'append',
           clip_id: clipId,
           media_id: media.id,
           source_in: frameToExactTime(BigInt(markIn), rate),
           source_out: frameToExactTime(BigInt(markOut) + 1n, rate),
+        }).then((ok) => {
+          if (ok) {
+            window.dispatchEvent(new CustomEvent('aero:clip-appended', { detail: { clipId } }));
+          }
         });
       }
     };

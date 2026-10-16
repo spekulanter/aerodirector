@@ -15,6 +15,7 @@ import { dragReorderAction } from './dragReorderModel';
 import type { ClipBox } from './dragReorderModel';
 import { trimAction, trimFromKeyEvent } from './trimModel';
 import { resolveManualGrid } from './timelineGrid';
+import { computeAppendPlayhead } from './appendPlayhead';
 
 interface Box {
   left: number;
@@ -130,6 +131,23 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       setDropIndicatorLeft(null);
     }
   }, [clips, dragClipId]);
+
+  // After a successful Source Monitor append, move the playhead to the start of
+  // the newly appended clip and scroll it into view. Uses a custom DOM event
+  // ('aero:clip-appended') as an explicit signal — split, trim, move, delete,
+  // and undo/redo do not dispatch this event, so they never trigger a jump.
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const { clipId } = (e as CustomEvent).detail as { clipId: string };
+      const target = computeAppendPlayhead(clips, clipId);
+      if (target === null) return;
+      setPlayhead(target);
+      const el = clipRefs.current.get(clipId);
+      if (el) el.scrollIntoView({ behavior: 'smooth', inline: 'nearest' });
+    };
+    window.addEventListener('aero:clip-appended', handler);
+    return () => window.removeEventListener('aero:clip-appended', handler);
+  }, [clips]);
 
   const selectedClip = clips.find((c) => c.clip_id === selected) ?? null;
 
