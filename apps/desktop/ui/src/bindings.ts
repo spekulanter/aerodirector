@@ -224,7 +224,7 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
 /**
  * Set per-clip audio fade-out duration (sequence time, grid-aligned to 48kHz).
  */
-{ type: "set_audio_fade_out"; clip_id: string; duration: number } |
+{ type: "set_audio_fade_out"; clip_id: string; duration: number } | 
 /**
  * Set per-clip transition duration in frames (0 = hard cut).
  */
