@@ -5,6 +5,7 @@ import type { EditRequest, TimelineClip } from '../bindings';
 import { prepareGain, prepareFade, dedupCommit, FLICKS_PER_SEC } from './inspectorAudioDedup';
 import { formatSeqTime, parseFrameRate, exactTimeToFrame, formatFrameTimecode, frameFlicks } from '../api/time';
 import { parseId } from '../api/ids';
+import { formatSequenceRateDisplay, formatTotalDuration, computeTimelineDurationFlicks } from './timelineSummary.ts';
 
 interface InspectorProps {
   clip: TimelineClip | null;
@@ -15,13 +16,15 @@ interface InspectorProps {
 }
 
 export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }: InspectorProps) {
-  const { edit, sequenceRate } = useProject();
+  const { edit, sequenceRate, state } = useProject();
 
   if (!clip) {
+    const clips = state?.timeline.clips ?? [];
+    const totalDurationFlicks = computeTimelineDurationFlicks(clips);
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto' }}>
         <h3>Inspector</h3>
-        <p style={{ color: 'var(--color-text-muted)' }}>Select a clip</p>
+        <ProjectSummary sequenceRate={sequenceRate} totalDurationFlicks={totalDurationFlicks} />
         <div style={{ flex: 1 }} />
         <Button primary onClick={onExport} style={{ marginTop: 'var(--space-4)', width: '100%' }}>Export</Button>
         <Button onClick={onQuickAdjust} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Quick Adjust</Button>
@@ -48,6 +51,29 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
       <Button primary onClick={onExport} style={{ marginTop: 'var(--space-4)', width: '100%' }}>Export</Button>
       <Button onClick={onQuickAdjust} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Quick Adjust</Button>
       <Button onClick={onImport} disabled={disabled} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Import Media</Button>
+    </div>
+  );
+}
+
+interface ProjectSummaryProps {
+  sequenceRate: string | null;
+  totalDurationFlicks: bigint;
+}
+
+function ProjectSummary({ sequenceRate, totalDurationFlicks }: ProjectSummaryProps) {
+  return (
+    <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 'var(--space-2)', marginBottom: 'var(--space-2)' }}>
+      <h4 style={{ fontSize: '13px', marginBottom: 'var(--space-2)' }}>Project Summary</h4>
+      <div style={{ fontSize: '11px', lineHeight: '1.6' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <span style={{ color: 'var(--color-text-muted)' }}>Sequence Rate:</span>
+          <span>{formatSequenceRateDisplay(sequenceRate)}</span>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <span style={{ color: 'var(--color-text-muted)' }}>Total Duration:</span>
+          <span>{formatTotalDuration(totalDurationFlicks)}</span>
+        </div>
+      </div>
     </div>
   );
 }
