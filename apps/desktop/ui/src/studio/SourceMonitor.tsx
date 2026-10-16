@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MediaDescriptor } from '../bindings';
 import { formatId, nextId } from '../api/ids';
-import { parseFrameRate, type Rational } from '../api/time';
+import { formatFrameTimecode, parseFrameRate, type Rational } from '../api/time';
 import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { isTauriEnvironment } from '../env';
@@ -137,7 +137,7 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
     <div className="Monitor SourceMonitor">
       <div className="SourceMonitor-header">
         Source Monitor — {media.original_path.split(/[\\/]/).pop()}
-        {' · '}frame {position} / {Math.max(0, frameCount - 1)} · in {markIn} · out {markOut}
+        {' · '}frame {position} / {Math.max(0, frameCount - 1)} · in {rate ? formatFrameTimecode(BigInt(markIn), rate) : markIn} · out {rate ? formatFrameTimecode(BigInt(markOut), rate) : markOut}
         {message && <span style={{ color: 'var(--color-danger)' }}> · {message}</span>}
       </div>
       <div className="SourceMonitor-stage">
