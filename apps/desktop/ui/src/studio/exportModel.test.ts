@@ -7,6 +7,7 @@ import {
   applyPickerResult,
   resolveStartExport,
   canRetryExport,
+  canEditExportSettings,
 } from './exportModel.ts';
 
 function assert(cond: boolean, what: string) {
@@ -51,5 +52,39 @@ assert(canRetryExport('Running') === false, 'Running is not retryable');
 assert(canRetryExport('Queued') === false, 'Queued is not retryable');
 assert(canRetryExport(null) === false, 'null state is not retryable');
 assert(canRetryExport(undefined) === false, 'undefined state is not retryable');
+
+// Settings form visibility is locked to the retry button: whenever Start
+// Export is offered, the output settings must be editable so the retry can
+// use freshly chosen options instead of silently reusing the previous ones.
+assert(canEditExportSettings('Failed') === true, 'settings editable after Failed');
+assert(canEditExportSettings('Cancelled') === true, 'settings editable after Cancelled');
+assert(canEditExportSettings('Done') === false, 'settings hidden after Done');
+assert(canEditExportSettings('Running') === false, 'settings hidden while Running');
+assert(canEditExportSettings('Queued') === false, 'settings hidden while Queued');
+assert(canEditExportSettings(null) === true, 'settings shown before any job');
+assert(canEditExportSettings(undefined) === true, 'settings shown with no job');
+for (const state of ['Queued', 'Running', 'Done', 'Failed', 'Cancelled'] as const) {
+  assert(
+    canEditExportSettings(state) === canRetryExport(state),
+    `form visibility matches retry button for ${state}`,
+  );
+}
+
+// Regression (PR #138 follow-up): after a Failed job the user changes a
+// setting (here the destination) and retries — the retry must resolve
+// against the current form state, not the failed job's original options.
+assert(canEditExportSettings('Failed') === true, 'gate open to edit before retry');
+const editedDestination = applyPickerResult(null, '/videos/fixed.mp4');
+const retryAfterEdit = resolveStartExport(editedDestination, null);
+assert(
+  retryAfterEdit.kind === 'export' && retryAfterEdit.path === '/videos/fixed.mp4',
+  'retry after editing uses the newly chosen destination',
+);
+
+// Done stays terminal: no retry button and no settings form.
+assert(
+  canRetryExport('Done') === false && canEditExportSettings('Done') === false,
+  'Done remains non-retryable with settings hidden',
+);
 
 console.log('exportModel.test.ts: all checks passed');
