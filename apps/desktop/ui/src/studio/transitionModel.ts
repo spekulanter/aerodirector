@@ -29,3 +29,12 @@ export function dedupTransitionCommit(
   if (prepared === lastCommitted) return null;
   return prepared;
 }
+
+/**
+ * Compute the display and dedup values to restore after a rejected
+ * `set_transition` edit. Returns the authoritative persisted value so the
+ * Inspector input does not display a value that was not persisted.
+ */
+export function transitionRecoveryValue(persisted: number): number {
+  return persisted;
+}
