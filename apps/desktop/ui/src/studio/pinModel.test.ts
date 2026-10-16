@@ -15,7 +15,7 @@ const G = 23543520n; // 30000/1001 (29.97) frame in flicks
 const GN = Number(G);
 const exact = { num: '0', den: '1' };
 function clip(id: string, startFrame: number, frames: number): TimelineClip {
-  return { clip_id: id, media_id: 'med_0000000000000001', sequence_start: startFrame * GN, duration: frames * GN, source_in: exact, source_out: exact, protected: false, audio_gain_db: 0, audio_fade_in: 0, audio_fade_out: 0 };
+  return { clip_id: id, media_id: 'med_0000000000000001', sequence_start: startFrame * GN, duration: frames * GN, source_in: exact, source_out: exact, protected: false, audio_gain_db: 0, audio_fade_in: 0, audio_fade_out: 0, transition_in_frames: 0 };
 }
 const A = 'clp_000000000000000a';
 const B = 'clp_000000000000000b';
