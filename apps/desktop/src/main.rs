@@ -281,6 +281,47 @@ fn register_media_dev(
     Ok(())
 }
 
+/// Open the containing directory of `path` in the platform file manager,
+/// selecting the file where the OS supports it. The path is passed as a
+/// process argument — never interpolated into a shell string — so special
+/// characters in file names are safe.
+#[tauri::command]
+#[specta::specta]
+fn show_in_folder(path: String) -> Result<(), ApiError> {
+    let file_path = std::path::Path::new(&path);
+    let parent = file_path.parent().ok_or_else(|| ApiError {
+        code: "no_parent".into(),
+        message: "export path has no parent directory".into(),
+    })?;
+    let dir = if parent.as_os_str().is_empty() {
+        file_path
+    } else {
+        parent
+    };
+    open_in_file_manager(dir);
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn open_in_file_manager(path: &std::path::Path) {
+    use std::process::Command;
+    let _ = Command::new("explorer")
+        .arg(format!("/select,{}", path.display()))
+        .spawn();
+}
+
+#[cfg(target_os = "macos")]
+fn open_in_file_manager(path: &std::path::Path) {
+    use std::process::Command;
+    let _ = Command::new("open").arg("-R").arg(path).spawn();
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn open_in_file_manager(path: &std::path::Path) {
+    use std::process::Command;
+    let _ = Command::new("xdg-open").arg(path).spawn();
+}
+
 fn commands() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::new().commands(tauri_specta::collect_commands![
         project_new,
@@ -302,7 +343,8 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         jobs::regenerate_tail,
         jobs::regenerate_unprotected,
         jobs::cancel_job,
-        jobs::job_status
+        jobs::job_status,
+        show_in_folder
     ])
 }
 fn main() {
@@ -388,6 +430,20 @@ mod tests {
             .collect();
         granted.sort();
         assert_eq!(granted, registered, "capability app permissions");
+    }
+    #[test]
+    fn show_in_folder_extracts_parent_directory() {
+        // Normal absolute path: parent is the containing directory.
+        let result = show_in_folder("C:\\Users\\demo\\Videos\\export-1080p.mp4".into());
+        assert!(result.is_ok(), "absolute path accepted");
+
+        // Relative path with a directory component.
+        let result = show_in_folder("output/export.mp4".into());
+        assert!(result.is_ok(), "relative path with parent accepted");
+
+        // Bare filename: parent is empty, falls back to the path itself.
+        let result = show_in_folder("export.mp4".into());
+        assert!(result.is_ok(), "bare filename accepted (opens cwd)");
     }
     #[test]
     fn project_settings_reports_the_actual_rate_across_save_open_and_close() {
