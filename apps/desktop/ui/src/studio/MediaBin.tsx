@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { MediaDescriptor, Thumbnail } from '../bindings';
 import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
+import { actionForKey } from './mediaBinKeys';
 
 export async function copyFilenameToClipboard(filename: string): Promise<{ ok: boolean }> {
   if (typeof navigator === 'undefined' || !navigator.clipboard) {
@@ -23,7 +24,17 @@ interface MediaBinProps {
 }
 
 export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBinProps) {
+  const itemRefs = useRef(new Map<string, HTMLDivElement>());
+  const [focusedId, setFocusedId] = useState<string | null>(selectedId ?? (media.length > 0 ? media[0].id : null));
+  const prevFocusedId = useRef(focusedId);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+
+  useEffect(() => {
+    if (focusedId && focusedId !== prevFocusedId.current) {
+      itemRefs.current.get(focusedId)?.focus();
+    }
+    prevFocusedId.current = focusedId;
+  }, [focusedId]);
 
   const selectedMedia = selectedId ? media.find(m => m.id === selectedId) : null;
   const selectedFilename = selectedMedia ? selectedMedia.original_path.split(/[\\/]/).pop() ?? '' : '';
@@ -40,7 +51,27 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
     if (isTauriEnvironment()) {
       return convertFileSrc(thumb.path);
     }
-    return thumb.path; // mock or relative path
+    return thumb.path;
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const action = actionForKey(e);
+    if (action.kind === 'ignore') return;
+
+    if (action.kind === 'activate') {
+      if (selectedId) onPick(selectedId);
+      return;
+    }
+
+    const currentIndex = selectedId ? media.findIndex(m => m.id === selectedId) : -1;
+    const nextIndex = currentIndex === -1
+      ? (action.direction === 1 ? 0 : media.length - 1)
+      : Math.max(0, Math.min(media.length - 1, currentIndex + action.direction));
+    if (nextIndex >= 0 && nextIndex < media.length) {
+      const nextId = media[nextIndex].id;
+      setFocusedId(nextId);
+      onPick(nextId);
+    }
   };
 
   return (
@@ -68,7 +99,7 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
           </button>
         )}
       </div>
-      <div className="MediaBin">
+      <div className="MediaBin" role="listbox" aria-label="Media Bin" onKeyDown={handleKeyDown}>
         {media.length === 0 && (
           <div style={{ color: 'var(--color-text-muted)', fontSize: '12px', padding: 'var(--space-2)' }}>
             No media registered. Use "Import Media" to add footage.
@@ -77,7 +108,14 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
         {media.map((m) => (
           <div
             key={m.id}
+            ref={(el) => {
+              if (el) itemRefs.current.set(m.id, el);
+              else itemRefs.current.delete(m.id);
+            }}
             className={`MediaItem${selectedId === m.id ? ' selected' : ''}`}
+            role="option"
+            aria-selected={selectedId === m.id}
+            tabIndex={focusedId === m.id ? 0 : -1}
             onClick={() => onPick(m.id)}
             title={m.original_path}
           >
