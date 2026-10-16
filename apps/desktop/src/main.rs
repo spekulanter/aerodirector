@@ -28,6 +28,7 @@ impl From<SessionError> for ApiError {
             SessionError::StaleRevision { .. } => "stale_revision",
             SessionError::UnknownMedia(_) => "unknown_media",
             SessionError::UnknownFormatVersion(_) => "unknown_format_version",
+            SessionError::SourceWindowTooShort { .. } => "source_window_too_short",
             SessionError::Io(_) => "io",
             SessionError::InvalidSourceRange
             | SessionError::InexactDuration

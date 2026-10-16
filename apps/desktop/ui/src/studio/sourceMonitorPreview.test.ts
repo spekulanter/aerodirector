@@ -1,0 +1,119 @@
+// Focused checks for the Source Monitor preview/transport model: proxy-first
+// native preview with original-path fallback, labeled placeholders for demo
+// mode / missing media, clamped integer stepping, presentation-only video
+// time mapping, and the exact-rational append request staying byte-identical.
+// Self-asserting script, same convention as ./pinModel.test.ts.
+// Run: node --experimental-strip-types src/studio/sourceMonitorPreview.test.ts
+import {
+  clampFrame,
+  frameFromVideoTime,
+  frameToVideoTime,
+  resolveSourcePreview,
+  sourceAppendRequest,
+  stepFrame,
+} from './sourceMonitorPreview.ts';
+import { frameToExactTime } from '../api/time.ts';
+import type { Rational } from '../api/time.ts';
+
+function assert(cond: boolean, what: string) {
+  if (!cond) throw new Error(`FAILED: ${what}`);
+}
+
+const RATE_2997: Rational = { num: 30000n, den: 1001n };
+const RATE_24: Rational = { num: 24n, den: 1n };
+const passthrough = (p: string) => `converted:${p}`;
+
+// Native: proxy preferred, both paths converted through the host converter.
+const withProxy = resolveSourcePreview(
+  'native',
+  { original_path: 'C:/footage/a.MOV', proxy_path: 'C:/footage/a_proxy.mp4' },
+  passthrough,
+);
+assert(
+  withProxy.kind === 'video' &&
+    withProxy.via === 'proxy' &&
+    withProxy.src === 'converted:C:/footage/a_proxy.mp4',
+  'native prefers proxy path',
+);
+
+// Native without a proxy falls back to the original path (read-only preview).
+const originalOnly = resolveSourcePreview(
+  'native',
+  { original_path: 'C:/footage/b.MOV', proxy_path: null },
+  passthrough,
+);
+assert(
+  originalOnly.kind === 'video' &&
+    originalOnly.via === 'original' &&
+    originalOnly.src === 'converted:C:/footage/b.MOV',
+  'native falls back to original path',
+);
+
+// Browser demo mode never touches paths: labeled placeholder.
+const demo = resolveSourcePreview(
+  'demo',
+  { original_path: 'C:/footage/a.MOV', proxy_path: 'C:/footage/a_proxy.mp4' },
+  passthrough,
+);
+assert(demo.kind === 'placeholder' && demo.label.length > 0, 'demo mode shows placeholder');
+
+// Missing media, or media with no paths at all, show labeled placeholders.
+const noMedia = resolveSourcePreview('native', null, passthrough);
+assert(noMedia.kind === 'placeholder' && noMedia.label.length > 0, 'no media shows placeholder');
+const noPaths = resolveSourcePreview(
+  'native',
+  { original_path: '', proxy_path: null },
+  passthrough,
+);
+assert(noPaths.kind === 'placeholder' && noPaths.label.length > 0, 'empty path shows placeholder');
+
+// Frame bounds are clamped to [0, frameCount - 1].
+assert(clampFrame(-5, 10) === 0, 'negative clamps to 0');
+assert(clampFrame(99, 10) === 9, 'past-end clamps to last frame');
+assert(clampFrame(4, 10) === 4, 'in-range passes through');
+assert(clampFrame(0, 0) === 0, 'empty media clamps to 0');
+assert(stepFrame(0, -1, 10) === 0, 'step back at head stays at 0');
+assert(stepFrame(9, 1, 10) === 9, 'step forward at tail stays at last frame');
+assert(stepFrame(5, 1, 10) === 6, 'step forward advances one frame');
+assert(stepFrame(5, -1, 10) === 4, 'step back retreats one frame');
+
+// Video currentTime is presentation-only: frame <-> seconds round trip.
+assert(frameToVideoTime(0, RATE_2997) === 0, 'frame 0 is second 0');
+assert(Math.abs(frameToVideoTime(30, RATE_2997) - 30 * 1001 / 30000) < 1e-12, '29.97 frame 30 seek seconds');
+assert(frameFromVideoTime(0, RATE_2997, 100) === 0, 'second 0 maps to frame 0');
+assert(
+  frameFromVideoTime(frameToVideoTime(42, RATE_2997), RATE_2997, 100) === 42,
+  '29.97 frame <-> seconds round trip',
+);
+assert(
+  frameFromVideoTime(frameToVideoTime(17, RATE_24), RATE_24, 100) === 17,
+  '24 fps frame <-> seconds round trip',
+);
+assert(frameFromVideoTime(Number.NaN, RATE_24, 100) === 0, 'NaN time maps to frame 0');
+assert(frameFromVideoTime(-1, RATE_24, 100) === 0, 'negative time maps to frame 0');
+assert(frameFromVideoTime(99999, RATE_24, 10) === 9, 'time past end clamps to last frame');
+
+// Append request: exact rational encoding, identical to the pre-preview wiring.
+const req = sourceAppendRequest(
+  'clp_0000000000000001',
+  'med_0000000000000002',
+  5,
+  29,
+  RATE_2997,
+);
+if (req.type !== 'append') throw new Error('FAILED: append request type');
+assert(req.clip_id === 'clp_0000000000000001', 'append clip id');
+assert(req.media_id === 'med_0000000000000002', 'append media id');
+assert(
+  JSON.stringify(req.source_in) === JSON.stringify(frameToExactTime(5n, RATE_2997)),
+  'source_in is the exact rational of mark-in',
+);
+assert(
+  JSON.stringify(req.source_out) === JSON.stringify(frameToExactTime(30n, RATE_2997)),
+  'source_out is the exact rational of mark-out+1',
+);
+// 5 frames at 30000/1001: in = 5*1001/30000 = 1001/6000, out = 30*1001/30000 = 1001/1000.
+assert(req.source_in.num === '1001' && req.source_in.den === '6000', 'source_in exact values');
+assert(req.source_out.num === '1001' && req.source_out.den === '1000', 'source_out exact values');
+
+console.log('sourceMonitorPreview.test.ts: all checks passed');
