@@ -7,7 +7,7 @@ import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import {
   clipPinAction, describePin, gridForRate, isKnownFrameGrid, frameGridNotice, overlappingPins, PIN_EXPLAINER, PIN_PARTIAL_NOTE,
-  partialPinClips, rangePinAction, unpinAction,
+  partialPinClips, pinEditMessage, rangePinAction, unpinAction,
 } from './pinModel';
 
 export function PinControls({ clips, selectedId }: { clips: TimelineClip[]; selectedId: string | null }) {
@@ -34,7 +34,7 @@ export function PinControls({ clips, selectedId }: { clips: TimelineClip[]; sele
     setMessage(null);
     try {
       const ok = await edit(request);
-      if (!ok) setMessage('Pin change was not applied; the list shows the current state.');
+      setMessage(pinEditMessage(ok));
     } finally {
       inFlight.current = false;
     }

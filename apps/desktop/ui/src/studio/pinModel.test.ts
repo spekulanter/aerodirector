@@ -3,7 +3,7 @@
 // Run: node --experimental-strip-types src/studio/pinModel.test.ts
 import {
   clipPinAction, describePin, frameRangeToFlicks, overlappingPins, partialPinClips,
-  gridForRate, pinBlockedReason, rangePinAction, setPinnedRangeRequest, unpinAction,
+  gridForRate, pinBlockedReason, pinEditMessage, rangePinAction, setPinnedRangeRequest, unpinAction,
 } from './pinModel.ts';
 import type { PinnedRange, TimelineClip } from '../bindings.ts';
 
@@ -101,5 +101,13 @@ assert(overlappingPins(pins).size === 2 && overlappingPins([pin(0, 10), pin(10, 
 assert(partialPinClips([pin(0, 20)], clips).join() === A, 'partial pin names touched clip');
 assert(partialPinClips([pin(0, 30)], clips).length === 0, 'whole-clip pin is not partial');
 assert(describePin(pin(0, 600), G) === 'frames 0–600' && /flicks/.test(describePin(pin(0, 600), null)), 'labels');
+
+// Pin edit message lifecycle: success clears stale error, failure sets it.
+assert(pinEditMessage(true) === null, 'success clears stale error');
+assert(pinEditMessage(false) === 'Pin change was not applied; the list shows the current state.', 'failure sets error');
+// Regression: fail -> success -> error must be cleared.
+const STALE = 'Pin change was not applied; the list shows the current state.';
+assert(pinEditMessage(false) === STALE, 'regression setup: failure produces error');
+assert(pinEditMessage(true) === null, 'regression: success after failure clears stale error immediately');
 
 console.log('pinModel ok');
