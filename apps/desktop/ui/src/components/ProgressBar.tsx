@@ -1,4 +1,5 @@
 import { clampProgress } from './clampProgress';
+import { progressBarAria } from './progressBarAria';
 
 interface ProgressBarProps {
   progress: number;
@@ -7,14 +8,10 @@ interface ProgressBarProps {
 
 export function ProgressBar({ progress, label }: ProgressBarProps) {
   const clamped = clampProgress(progress);
-  const intValue = Math.round(clamped);
+  const aria = progressBarAria(progress, label);
   return (
     <div
-      role="progressbar"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={intValue}
-      aria-label={label}
+      {...aria}
       style={{ width: '100%', background: '#333', height: '10px' }}
     >
       <div style={{ width: `${clamped}%`, background: 'var(--color-primary)', height: '100%' }}></div>
