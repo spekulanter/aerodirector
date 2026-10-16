@@ -1,11 +1,24 @@
 // Source Monitor: real media from ProjectState, integer source frame marks and
-// an append that sends canonical exact-rational source times.
-import { useEffect, useState } from 'react';
+// an append that sends canonical exact-rational source times. Native mode adds
+// a proxy-first video preview (convertFileSrc) with play/pause and one-frame
+// stepping; video currentTime is presentation-only and never feeds the marks
+// or the append request.
+import { useEffect, useRef, useState } from 'react';
 import type { MediaDescriptor } from '../bindings';
 import { formatId, nextId } from '../api/ids';
-import { frameToExactTime, parseFrameRate, type Rational } from '../api/time';
+import { parseFrameRate, type Rational } from '../api/time';
 import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
+import { isTauriEnvironment } from '../env';
+import { convertFileSrc } from '@tauri-apps/api/core';
+import { Button } from '../components/Button';
+import {
+  frameFromVideoTime,
+  frameToVideoTime,
+  resolveSourcePreview,
+  sourceAppendRequest,
+  stepFrame,
+} from './sourceMonitorPreview';
 
 interface SourceMonitorProps {
   media: MediaDescriptor | null;
@@ -17,7 +30,7 @@ function rateOf(media: MediaDescriptor): Rational | null {
 }
 
 export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
-  const { busy: projectBusy, edit } = useProject();
+  const { busy: projectBusy, edit, mode } = useProject();
   const { generationBusy } = useJobs();
   const busy = projectBusy || generationBusy;
   const rate = media ? rateOf(media) : null;
@@ -25,7 +38,14 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
   const [position, setPosition] = useState(0);
   const [markIn, setMarkIn] = useState(0);
   const [markOut, setMarkOut] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const preview = resolveSourcePreview(mode, media, (path) =>
+    isTauriEnvironment() ? convertFileSrc(path) : path,
+  );
 
   useEffect(() => {
     // Reset marks when the picked media changes; default range is the whole clip.
@@ -33,20 +53,65 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
     setMarkIn(0);
     setMarkOut(Math.max(0, frameCount - 1));
     setMessage(null);
+    setPlaying(false);
+    setMuted(false);
+    const video = videoRef.current;
+    if (video) {
+      video.pause();
+      video.currentTime = 0;
+      video.muted = false;
+    }
   }, [media?.id, frameCount]);
+
+  // Pause first, then seek: stepping always leaves the transport paused at the
+  // target integer frame.
+  const stepBy = (delta: number) => {
+    if (busy || !media || !rate) return;
+    const next = stepFrame(position, delta, frameCount);
+    const video = videoRef.current;
+    if (video) {
+      if (!video.paused) video.pause();
+      video.currentTime = frameToVideoTime(next, rate);
+    }
+    setPosition(next);
+  };
+
+  const togglePlay = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) {
+      void video.play().catch(() => {
+        // Autoplay/decode failure: stay paused, counter unchanged.
+      });
+    } else {
+      video.pause();
+    }
+  };
+
+  const toggleMute = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = !video.muted;
+    setMuted(video.muted);
+  };
+
+  const onTimeUpdate = () => {
+    if (!rate) return;
+    const video = videoRef.current;
+    setPosition(frameFromVideoTime(video ? video.currentTime : 0, rate, frameCount));
+  };
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && /^(input|textarea|select)$/i.test(target.tagName)) return;
       if (busy || !media || !rate) return;
-      const lastFrame = Math.max(0, frameCount - 1);
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        setPosition((p) => Math.max(0, p - 1));
+        stepBy(-1);
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        setPosition((p) => Math.min(lastFrame, p + 1));
+        stepBy(1);
       } else if (e.key === 'i' || e.key === 'I') {
         setMarkIn(position);
         setMessage(null);
@@ -73,13 +138,9 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
         }
         setMessage(null);
         const clipId = formatId('clp', nextId('clp', usedClipIds));
-        void edit({
-          type: 'append',
-          clip_id: clipId,
-          media_id: media.id,
-          source_in: frameToExactTime(BigInt(markIn), rate),
-          source_out: frameToExactTime(BigInt(markOut) + 1n, rate),
-        });
+        void edit(
+          sourceAppendRequest(clipId, media.id, markIn, markOut, rate),
+        );
       }
     };
     window.addEventListener('keydown', handler);
@@ -106,10 +167,31 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
   }
 
   return (
-    <div className="Monitor" style={{ flex: 1, flexDirection: 'column' }}>
-      Source Monitor — {media.original_path.split(/[\\/]/).pop()}
-      <br />
-      frame {position} / {frameCount - 1} · in {markIn} · out {markOut}
+    <div className="Monitor SourceMonitor">
+      <div className="SourceMonitor-header">
+        Source Monitor — {media.original_path.split(/[\\/]/).pop()}
+        {' · '}frame {position} / {Math.max(0, frameCount - 1)} · in {markIn} · out {markOut}
+        {message && <span style={{ color: 'var(--color-danger)' }}> · {message}</span>}
+      </div>
+      <div className="SourceMonitor-stage">
+        {preview.kind === 'video' ? (
+          <video
+            ref={videoRef}
+            className="SourceMonitor-video"
+            src={preview.src}
+            preload="metadata"
+            playsInline
+            muted={muted}
+            aria-label={`Source preview of ${media.original_path.split(/[\\/]/).pop()} (${preview.via})`}
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
+            onEnded={() => setPlaying(false)}
+            onTimeUpdate={onTimeUpdate}
+          />
+        ) : (
+          <div className="SourceMonitor-placeholder">{preview.label}</div>
+        )}
+      </div>
       <div
         role="slider"
         aria-label="Source position"
@@ -150,9 +232,21 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
           pointerEvents: 'none',
         }} />
       </div>
-      <br />
-      ←/→ step frame · I mark in · O mark out · J jump to in · K jump to out · E append
-      {message && <span style={{ color: 'var(--color-danger)' }}> · {message}</span>}
+      <div className="SourceMonitor-transport">
+        <Button onClick={() => stepBy(-1)} disabled={busy || !rate} style={{ fontSize: 11 }} aria-label="Step back one frame">
+          ◀ 1f
+        </Button>
+        <Button onClick={togglePlay} disabled={preview.kind !== 'video'} style={{ fontSize: 11 }}>
+          {playing ? 'Pause' : 'Play'}
+        </Button>
+        <Button onClick={() => stepBy(1)} disabled={busy || !rate} style={{ fontSize: 11 }} aria-label="Step forward one frame">
+          1f ▶
+        </Button>
+        <Button onClick={toggleMute} disabled={preview.kind !== 'video'} style={{ fontSize: 11 }} aria-label={muted ? 'Unmute preview audio' : 'Mute preview audio'}>
+          {muted ? '🔇' : '🔊'}
+        </Button>
+        <span className="SourceMonitor-hints">←/→ step frame · I mark in · O mark out · J jump to in · K jump to out · E append</span>
+      </div>
     </div>
   );
 }

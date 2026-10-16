@@ -69,6 +69,14 @@ body {
 
 .Monitor { flex: 1; background: #000; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-md); border: 1px solid var(--color-border); color: var(--color-text-muted); }
 
+.SourceMonitor { flex-direction: column; align-items: stretch; justify-content: flex-start; padding: var(--space-2); gap: var(--space-2); }
+.SourceMonitor-header { font-size: 11px; color: var(--color-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.SourceMonitor-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.SourceMonitor-video { max-width: 100%; max-height: 100%; background: #111; object-fit: contain; }
+.SourceMonitor-placeholder { color: var(--color-text-muted); }
+.SourceMonitor-transport { display: flex; align-items: center; gap: var(--space-2); }
+.SourceMonitor-hints { font-size: 11px; color: var(--color-text-muted); margin-left: auto; }
+
 .Timeline { flex: 1; background: var(--color-bg-panel); border-radius: var(--radius-md); border: 1px solid var(--color-border); position: relative; overflow-x: auto; display: flex; align-items: center; padding: 0 var(--space-2); gap: 2px; }
 .TimelineClip { height: 60px; background: #2a2a2a; border: 1px solid var(--color-primary); border-radius: var(--radius-sm); min-width: 100px; display: flex; align-items: center; justify-content: center; font-size: 11px; cursor: pointer; }
 .TimelineClip { position: relative; }
