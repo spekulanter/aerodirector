@@ -8,6 +8,7 @@ import { isFreshCompletion } from '../project/jobReducer';
 import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { formatPreviewError } from './previewModelError';
+import { PREVIEW_IDLE_INITIAL, PREVIEW_IDLE_MS, reducePreviewIdle, type PreviewIdleState } from './previewIdleSchedule';
 
 export function PreviewPane() {
   const { mode, state } = useProject();
@@ -25,6 +26,10 @@ export function PreviewPane() {
   // shown revision. A ref (not state) so a superseded effect's cleanup can read
   // the id that the in-flight submit eventually produced and cancel it.
   const activeJobIdRef = useRef<number | null>(null);
+
+  // Coalescing schedule for revision-triggered renders: rapid revisions only
+  // re-arm the idle window; the render submits once the window elapses.
+  const idleRef = useRef<PreviewIdleState>(PREVIEW_IDLE_INITIAL);
 
   const cancelActive = useCallback(() => {
     const id = activeJobIdRef.current;
@@ -51,8 +56,10 @@ export function PreviewPane() {
     if (mode !== 'native') return;
 
     // Never render an empty timeline, and drop any prior preview so a stale
-    // clip cannot linger after the timeline is cleared.
+    // clip cannot linger after the timeline is cleared. This path is immediate:
+    // no idle coalescing, nothing is left pending.
     if (revision === '0' || clipsCount === 0) {
+      idleRef.current = reducePreviewIdle(idleRef.current, { type: 'reset' }).state;
       cancelActive();
       setVideoSrc(null);
       setErrorMsg(null);
@@ -86,10 +93,23 @@ export function PreviewPane() {
       }
     };
 
-    void runPreview();
+    // Coalesce rapid revision changes: every revision re-arms the short idle
+    // window, and only the revision still pending when the window elapses is
+    // submitted. Cleanup clears the timer, so at most one submit is in flight
+    // per idle window and no orphan render survives supersession.
+    const armed = reducePreviewIdle(idleRef.current, { type: 'revision', revision });
+    idleRef.current = armed.state;
+
+    const idleTimer = window.setTimeout(() => {
+      const fired = reducePreviewIdle(idleRef.current, { type: 'idle' });
+      idleRef.current = fired.state;
+      if (fired.decision.type !== 'render') return;
+      void runPreview();
+    }, PREVIEW_IDLE_MS);
 
     return () => {
       superseded = true;
+      window.clearTimeout(idleTimer);
       // If the submit had already resolved, cancel it; if it resolved later the
       // in-flight branch above cancels it. Either way no orphan preview survives.
       if (submittedId !== null && activeJobIdRef.current === submittedId) {
