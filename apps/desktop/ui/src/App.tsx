@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Screen } from './screens/types';
 import { Home } from './screens/Home';
 import { Import } from './screens/Import';
@@ -10,6 +10,7 @@ import { ErrorBanner } from './components/ErrorBanner';
 import { NewProjectModal } from './project/NewProjectModal';
 import { ProjectProvider, useProject } from './project/store';
 import { JobProvider, useJobs } from './project/jobStore';
+import { resolveSaveShortcutAction } from './saveShortcut';
 
 export type { Screen };
 
@@ -19,6 +20,22 @@ function Shell() {
   const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, closeProject, undo, redo } =
     useProject();
   const { generationBusy } = useJobs();
+
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (busy || state === null) return;
+      const action = resolveSaveShortcutAction(e);
+      if (action === 'save') {
+        e.preventDefault();
+        void save();
+      } else if (action === 'saveAs') {
+        e.preventDefault();
+        void saveAs();
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [busy, state, save, saveAs]);
 
   const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
   const status = state
