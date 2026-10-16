@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { MediaDescriptor, Thumbnail } from '../bindings';
 import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
@@ -12,6 +12,17 @@ interface MediaBinProps {
 }
 
 export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBinProps) {
+  const itemRefs = useRef(new Map<string, HTMLDivElement>());
+  const [focusedId, setFocusedId] = useState<string | null>(selectedId ?? (media.length > 0 ? media[0].id : null));
+  const prevFocusedId = useRef(focusedId);
+
+  useEffect(() => {
+    if (focusedId && focusedId !== prevFocusedId.current) {
+      itemRefs.current.get(focusedId)?.focus();
+    }
+    prevFocusedId.current = focusedId;
+  }, [focusedId]);
+
   const getThumbnailSrc = (mediaId: string) => {
     const thumb = thumbnails.find(t => t.media_id === mediaId);
     if (!thumb) return undefined;
@@ -35,7 +46,9 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
       ? (action.direction === 1 ? 0 : media.length - 1)
       : Math.max(0, Math.min(media.length - 1, currentIndex + action.direction));
     if (nextIndex >= 0 && nextIndex < media.length) {
-      onPick(media[nextIndex].id);
+      const nextId = media[nextIndex].id;
+      setFocusedId(nextId);
+      onPick(nextId);
     }
   };
 
@@ -51,10 +64,14 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
         {media.map((m) => (
           <div
             key={m.id}
+            ref={(el) => {
+              if (el) itemRefs.current.set(m.id, el);
+              else itemRefs.current.delete(m.id);
+            }}
             className={`MediaItem${selectedId === m.id ? ' selected' : ''}`}
             role="option"
             aria-selected={selectedId === m.id}
-            tabIndex={selectedId === m.id ? 0 : -1}
+            tabIndex={focusedId === m.id ? 0 : -1}
             onClick={() => onPick(m.id)}
             title={m.original_path}
           >
