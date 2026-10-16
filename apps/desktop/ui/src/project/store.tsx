@@ -192,8 +192,13 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
             return;
           }
           lifecycleEpoch.current += 1;
-          opened = await nativeApi.openProject(path);
-          recordRecentProject(path);
+          try {
+            opened = await nativeApi.openProject(path);
+            recordRecentProject(path);
+          } catch (error) {
+            if (shouldRemoveRecentOnOpenFailure(error)) removeRecentProject(path);
+            throw error;
+          }
         } else {
           lifecycleEpoch.current += 1;
           opened = await api.openProject();
