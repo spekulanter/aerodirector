@@ -7,7 +7,10 @@ export const ZOOM_MAX = 4.0;
 export const ZOOM_STEP = 0.25;
 // Base mapping: 1 flick = 1/10_000_000 px at zoom 1.0 (≈70.56 px/s).
 const BASE_PX_PER_FLICK = 1 / 10_000_000;
-export const MIN_CLIP_PX = 4;
+// Minimum rendered clip width. Must exceed 2× the trim handle hit zone (8px each)
+// plus a usable reorder drag area so short clips are never entirely trim-hit-zone.
+// 2×8 + 8 = 24px guarantees at least 8px of non-trim zone for drag-reorder.
+export const MIN_CLIP_PX = 24;
 
 export function clampZoom(z: number): number {
   if (Number.isNaN(z)) return ZOOM_DEFAULT;

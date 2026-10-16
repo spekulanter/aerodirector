@@ -4,6 +4,7 @@ import {
   ZOOM_DEFAULT, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP, MIN_CLIP_PX,
   clampZoom, zoomIn, zoomOut, pixelsPerFlick, clipWidthPx, formatZoomPercent,
 } from './timelineZoomModel.ts';
+import { TRIM_HANDLE_PX, trimEdgeAtX } from './dragTrimModel.ts';
 
 function assert(cond: boolean, what: string) {
   if (!cond) throw new Error(`FAILED: ${what}`);
@@ -78,8 +79,9 @@ assert(clipWidthPx(1, 0.25) === MIN_CLIP_PX, 'tiny clip at min zoom gets min wid
 assert(clipWidthPx(100, 0.25) === MIN_CLIP_PX, '100 flicks at 0.25x below min → min');
 
 // 8. clipWidthPx — proportional: double duration → double width (at same zoom)
-const short = clipWidthPx(100_000_000, 1.5);
-const long_ = clipWidthPx(200_000_000, 1.5);
+// Use durations well above MIN_CLIP_PX at the test zoom so clamping doesn't apply.
+const short = clipWidthPx(200_000_000, 1.5);
+const long_ = clipWidthPx(400_000_000, 1.5);
 assert(approx(long_, short * 2), 'double duration → double width at same zoom');
 
 // 9. formatZoomPercent
@@ -99,4 +101,55 @@ for (const zoom of [0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0]) {
   assert(wA >= wB, `monotonicity at zoom ${zoom}: longer clip is wider`);
 }
 
-console.log('timelineZoomModel.test.ts: all checks passed');
+console.log('timelineZoomModel.test.ts: all checks passed (sections 1-15)');
+
+// 11. Cross-model invariant: MIN_CLIP_PX must leave a usable reorder zone
+// between the two trim handles. trimEdgeAtX returns null in the middle
+// (non-trim) zone; the reorder drag needs at least 8px there.
+const MIN_REORDER_PX = 8;
+assert(TRIM_HANDLE_PX === 8, 'trim handle is 8px (invariant basis)');
+assert(MIN_CLIP_PX >= 2 * TRIM_HANDLE_PX + MIN_REORDER_PX,
+  `MIN_CLIP_PX (${MIN_CLIP_PX}) >= 2*TRIM_HANDLE_PX + ${MIN_REORDER_PX} (${2 * TRIM_HANDLE_PX + MIN_REORDER_PX})`);
+
+// 12. At MIN_CLIP_PX width, trimEdgeAtX returns null in the middle zone
+const minBox = { clip: {} as any, left: 0, width: MIN_CLIP_PX };
+const midPointer = MIN_CLIP_PX / 2;
+assert(trimEdgeAtX(minBox, midPointer) === null,
+  `mid-clip pointer at MIN_CLIP_PX (${midPointer}px) is not a trim handle`);
+assert(trimEdgeAtX(minBox, 1) === 'in', 'left edge of min-clip grabs in');
+assert(trimEdgeAtX(minBox, MIN_CLIP_PX - 1) === 'out', 'right edge of min-clip grabs out');
+
+// 13. Reorder zone width across all zoom levels — clipWidthPx always >= MIN_CLIP_PX
+const REORDER_ZONE = MIN_CLIP_PX - 2 * TRIM_HANDLE_PX;
+assert(REORDER_ZONE >= MIN_REORDER_PX, `reorder zone ${REORDER_ZONE}px >= ${MIN_REORDER_PX}px`);
+for (const zoom of [ZOOM_MIN, 0.5, ZOOM_DEFAULT, 1.5, 2.0, 3.0, ZOOM_MAX]) {
+  const w = clipWidthPx(0, zoom);
+  assert(w >= MIN_CLIP_PX, `zero-duration clip at zoom ${zoom} gets min width ${MIN_CLIP_PX}`);
+  const wTiny = clipWidthPx(1, zoom);
+  assert(wTiny >= MIN_CLIP_PX, `1-flick clip at zoom ${zoom} gets min width`);
+}
+
+// 14. Duration bounds: shortest realistic clip (1 frame at 24fps = 29_400_000 flicks)
+// At minimum zoom (0.25x), this is ~0.735px — below MIN_CLIP_PX, so min applies.
+// At maximum zoom (4.0x), 1 frame = 11.76px — still below MIN_CLIP_PX (24), clamped.
+// 3 frames (88_200_000 flicks) at max zoom = 35.28px — exceeds MIN_CLIP_PX, proportional.
+const oneFrameFlicks = 29_400_000; // 1 frame at 24fps
+const threeFramesFlicks = 88_200_000; // 3 frames at 24fps
+const wMinZoom = clipWidthPx(oneFrameFlicks, ZOOM_MIN);
+const wMaxZoom1f = clipWidthPx(oneFrameFlicks, ZOOM_MAX);
+const wMaxZoom3f = clipWidthPx(threeFramesFlicks, ZOOM_MAX);
+assert(wMinZoom === MIN_CLIP_PX, `1-frame clip at min zoom clamped to MIN_CLIP_PX`);
+assert(wMaxZoom1f === MIN_CLIP_PX, `1-frame clip at max zoom still clamped to MIN_CLIP_PX (${wMaxZoom1f}px)`);
+assert(wMaxZoom3f > MIN_CLIP_PX, `3-frame clip at max zoom exceeds MIN_CLIP_PX (${wMaxZoom3f}px)`);
+assert(approx(wMaxZoom3f, threeFramesFlicks * pixelsPerFlick(ZOOM_MAX)),
+  `3-frame clip at max zoom is proportional (${wMaxZoom3f}px)`);
+
+// 15. Longest realistic clip (2 hours = 7_200s = 5_080_320_000_000 flicks)
+// Must be proportional at all zoom levels, never clamped to min.
+const twoHoursFlicks = 5_080_320_000_000;
+for (const zoom of [ZOOM_MIN, 0.5, ZOOM_DEFAULT, 2.0, ZOOM_MAX]) {
+  const w = clipWidthPx(twoHoursFlicks, zoom);
+  assert(w > MIN_CLIP_PX, `2h clip at zoom ${zoom} exceeds min (${w}px)`);
+  assert(approx(w, twoHoursFlicks * pixelsPerFlick(zoom)),
+    `2h clip at zoom ${zoom} is proportional`);
+}
