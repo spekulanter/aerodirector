@@ -1,5 +1,6 @@
 import { timeToFrame, frameToTime, frameTimecode, clampFrame } from './previewTransport.ts';
 import { parseFrameRate } from '../api/time.ts';
+import type { Rational } from '../api/time.ts';
 
 function assert(condition: boolean, label: string) {
   if (!condition) throw new Error(`FAIL: ${label}`);
@@ -33,8 +34,8 @@ assertEqual(timeToFrame(2.5, r30), 75n, 'timeToFrame(2.5s at 30fps) = frame 75')
 assertEqual(timeToFrame(0.01, r30), 0n, 'timeToFrame(0.01s at 30fps) = frame 0 (within first frame)');
 assertEqual(timeToFrame(0.033, r30), 0n, 'timeToFrame(0.033s at 30fps) = frame 0 (just under 1 frame)');
 
-// timeToFrame: 29.97 fps
-assertEqual(timeToFrame(1.0, r2997), 30n, 'timeToFrame(1.0s at 29.97fps) = frame 30 (nominal)');
+// timeToFrame: 29.97 fps (30000/1001) — rational arithmetic, not ceiling
+assertEqual(timeToFrame(1.0, r2997), 29n, 'timeToFrame(1.0s at 29.97fps) = frame 29 (rational, not 30)');
 
 // timeToFrame: 25 fps
 assertEqual(timeToFrame(1.0, r25), 25n, 'timeToFrame(1.0s at 25fps) = frame 25');
@@ -81,5 +82,52 @@ assertEqual(clampFrame(5n, NaN, r30), 5n, 'clampFrame NaN duration = no clamp');
 // Round-trip: frameToTime(timeToFrame(t)) ≈ t at frame boundaries
 const roundTrip = frameToTime(timeToFrame(1.5, r30), r30);
 assert(Math.abs(roundTrip - 1.5) < 1 / 30, 'round-trip 1.5s at 30fps within one frame');
+
+// ── NTSC rational frame math (30000/1001) ──────────────────────────
+
+// 1s at 30000/1001 → frame 29 (floor(30000/1001) = floor(29.97…) = 29)
+assertEqual(timeToFrame(1.0, r2997), 29n, 'NTSC: 1.0s → frame 29');
+
+// frame 30 at 30000/1001 → 30 * 1001 / 30000 = 30030 / 30000 = 1.001s
+const f30time = frameToTime(30n, r2997);
+assert(Math.abs(f30time - 1.001) < 1e-10, `NTSC: frame 30 → 1.001s (got ${f30time})`);
+
+// Exact one-frame duration: 1001/30000 ≈ 0.0333667s
+const oneFrameDur = frameToTime(1n, r2997);
+const expectedOneFrame = 1001 / 30000;
+assert(Math.abs(oneFrameDur - expectedOneFrame) < 1e-12, `NTSC: one-frame duration = 1001/30000 (got ${oneFrameDur})`);
+
+// Multi-second drift: at 1001s the old ceil(30) math gives 30030 frames,
+// but the true rational answer is 30000 * 1001 / 1001 = 30000 frames
+assertEqual(timeToFrame(1001.0, r2997), 30000n, 'NTSC: 1001s → frame 30000 (no drift)');
+
+// Round-trip at NTSC: frameToTime(timeToFrame(1.0)) should be ≤ 1 frame from 1.0s
+const ntscRoundTrip = frameToTime(timeToFrame(1.0, r2997), r2997);
+const ntscFrameDur = 1001 / 30000;
+assert(Math.abs(ntscRoundTrip - 1.0) < ntscFrameDur, 'NTSC: round-trip 1.0s within one frame');
+
+// Quantization: simulate browser currentTime with float imprecision.
+// currentTime = 1.0005 (slightly past frame 29 boundary at ~0.9676s, before frame 30 at 1.001s)
+// Should quantize to frame 29, not 30.
+assertEqual(timeToFrame(1.0005, r2997), 29n, 'NTSC: currentTime 1.0005 → frame 29 (quantized)');
+
+// currentTime just past frame 30 boundary (1.001s)
+assertEqual(timeToFrame(1.0011, r2997), 30n, 'NTSC: currentTime 1.0011 → frame 30');
+
+// Round-trip identity: frameToTime(timeToFrame(t)) == frameToTime(frame) for the quantized frame
+const ntscFrame = timeToFrame(5.0, r2997);
+const ntscBack = frameToTime(ntscFrame, r2997);
+const ntscExpected = Number(ntscFrame * 1001n) / 30000;
+assert(Math.abs(ntscBack - ntscExpected) < 1e-12, 'NTSC: round-trip identity frame→time→frame');
+
+// 10s NTSC: floor(10 * 30000/1001) = floor(299.700…) = 299
+assertEqual(timeToFrame(10.0, r2997), 299n, 'NTSC: 10s → frame 299');
+
+// 100s NTSC: floor(100 * 30000/1001) = floor(2997.003…) = 2997
+assertEqual(timeToFrame(100.0, r2997), 2997n, 'NTSC: 100s → frame 2997');
+
+// frameToTime(2997) at NTSC = 2997 * 1001 / 30000 = 2999997 / 30000 = 99.9999
+const f2997time = frameToTime(2997n, r2997);
+assert(Math.abs(f2997time - 99.9999) < 1e-6, `NTSC: frame 2997 → ~99.9999s (got ${f2997time})`);
 
 console.log('previewTransport.test.ts passed');
