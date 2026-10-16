@@ -181,7 +181,6 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
             src={preview.src}
             preload="metadata"
             playsInline
-            muted={muted}
             aria-label={`Source preview of ${media.original_path.split(/[\\/]/).pop()} (${preview.via})`}
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}
