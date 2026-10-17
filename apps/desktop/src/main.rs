@@ -29,7 +29,13 @@ impl From<SessionError> for ApiError {
             SessionError::UnknownMedia(_) => "unknown_media",
             SessionError::UnknownFormatVersion(_) => "unknown_format_version",
             SessionError::SourceWindowTooShort { .. } => "source_window_too_short",
-            SessionError::Io(_) => "io",
+            SessionError::Io(io_err) => {
+                if io_err.kind() == std::io::ErrorKind::NotFound {
+                    "not_found"
+                } else {
+                    "io"
+                }
+            }
             SessionError::InvalidSourceRange
             | SessionError::InexactDuration
             | SessionError::InvalidMedia
@@ -492,5 +498,43 @@ mod tests {
             }
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn api_error_maps_not_found_io_to_not_found_code() {
+        let io_err = std::io::Error::new(std::io::ErrorKind::NotFound, "no such file");
+        let api_err = ApiError::from(SessionError::Io(io_err));
+        assert_eq!(api_err.code, "not_found");
+        assert!(api_err.message.contains("no such file"));
+    }
+
+    #[test]
+    fn api_error_maps_permission_denied_io_to_io_code() {
+        let io_err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "access denied");
+        let api_err = ApiError::from(SessionError::Io(io_err));
+        assert_eq!(api_err.code, "io");
+    }
+
+    #[test]
+    fn api_error_maps_other_io_kinds_to_io_code() {
+        for kind in [
+            std::io::ErrorKind::ConnectionRefused,
+            std::io::ErrorKind::TimedOut,
+            std::io::ErrorKind::Interrupted,
+        ] {
+            let io_err = std::io::Error::new(kind, "transient");
+            let api_err = ApiError::from(SessionError::Io(io_err));
+            assert_eq!(api_err.code, "io", "kind {kind:?} should map to io");
+        }
+    }
+
+    #[test]
+    fn project_open_nonexistent_path_returns_not_found() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        let state = app.state::<AppState>();
+        let err = project_open(state, "/nonexistent/path/that/does/not/exist.json".into())
+            .expect_err("open must fail");
+        assert_eq!(err.code, "not_found");
     }
 }
