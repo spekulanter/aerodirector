@@ -3,7 +3,7 @@
 // and Done must still navigate to Studio. Self-asserting script, same
 // convention as oneTapModel.test.ts.
 // Run: node --experimental-strip-types src/screens/importModel.test.ts
-import { importActions } from './importModel.ts';
+import { importActions, chooseFilesDisabled } from './importModel.ts';
 
 function assert(cond: boolean, what: string) {
   if (!cond) throw new Error(`FAILED: ${what}`);
@@ -51,6 +51,37 @@ function assert(cond: boolean, what: string) {
   const actions = importActions();
   assert(actions[0].target === 'Home', 'first action navigates to Home');
   assert(actions[1].target === 'Studio', 'second action navigates to Studio');
+}
+
+// --- chooseFilesDisabled: no import job ---
+
+{
+  assert(chooseFilesDisabled(false, false, null) === false, 'enabled when no job and not busy');
+  assert(chooseFilesDisabled(true, false, null) === true, 'busy disables even with no job');
+  assert(chooseFilesDisabled(false, true, null) === true, 'generationBusy disables even with no job');
+  assert(chooseFilesDisabled(true, true, null) === true, 'both busy flags disable');
+}
+
+// --- chooseFilesDisabled: Queued/Running (non-terminal) ---
+
+{
+  assert(chooseFilesDisabled(false, false, 'Queued') === true, 'Queued import job disables');
+  assert(chooseFilesDisabled(false, false, 'Running') === true, 'Running import job disables');
+}
+
+// --- chooseFilesDisabled: terminal states ---
+
+{
+  assert(chooseFilesDisabled(false, false, 'Done') === false, 'Done does not disable');
+  assert(chooseFilesDisabled(false, false, 'Failed') === false, 'Failed does not disable');
+  assert(chooseFilesDisabled(false, false, 'Cancelled') === false, 'Cancelled does not disable');
+}
+
+// --- chooseFilesDisabled: busy flags override terminal job ---
+
+{
+  assert(chooseFilesDisabled(true, false, 'Done') === true, 'busy overrides terminal job');
+  assert(chooseFilesDisabled(false, true, 'Done') === true, 'generationBusy overrides terminal job');
 }
 
 console.log('importModel.test.ts passed');
