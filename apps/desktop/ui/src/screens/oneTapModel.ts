@@ -38,8 +38,25 @@ export function generationKind(clipCount: number): 'OneTap' | 'Regenerate' {
   return clipCount === 0 ? 'OneTap' : 'Regenerate';
 }
 
+export const ONETAP_EXPLAINER =
+  'One Tap analyses your imported media and builds a complete timeline automatically using the selected style and target duration. You can refine the result afterwards with Regenerate or Quick Adjust.';
+
 export const REGENERATE_EXPLAINER =
   'Regenerate replans only the end of the timeline. Protected clips, clips touched by a pinned range, and everything before them stay exactly as they are. Only the unprotected clips after that point are replaced; gaps inside the kept part are never filled.';
+
+// Which explainer (if any) the One Tap screen should show right now.
+// Pure function of timeline state so it can be tested without React.
+// Returns the explainer text, or null when no explainer should render
+// (a job is active, a block reason exists, or the form is not visible).
+export function timelineExplainer(
+  clipCount: number,
+  disposition: string | null,
+  blockReason: string | null,
+): string | null {
+  if (disposition !== null) return null;
+  if (blockReason !== null) return null;
+  return generationKind(clipCount) === 'OneTap' ? ONETAP_EXPLAINER : REGENERATE_EXPLAINER;
+}
 
 export interface SubmitGateInput {
   eligibility: string | null;

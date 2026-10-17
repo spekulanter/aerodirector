@@ -7,7 +7,7 @@ import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { nativeApi } from '../api/native';
 import type { OneTapStyle } from '../bindings';
-import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, REGENERATE_EXPLAINER, submitBlockReason } from './oneTapModel';
+import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, submitBlockReason, timelineExplainer } from './oneTapModel';
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 import { initialOneTapStaleState, oneTapStaleReducer } from './oneTapSession';
@@ -129,7 +129,9 @@ export function OneTap({ setScreen }: OneTapProps) {
       <h2>{label}</h2>
 
       {disposition === null && blockReason !== null && <ErrorBanner message={blockReason} />}
-      {disposition === null && blockReason === null && formKind === 'Regenerate' && <div role="note">{REGENERATE_EXPLAINER}</div>}
+      {timelineExplainer(clipCount, disposition, blockReason) !== null && (
+        <div role="note">{timelineExplainer(clipCount, disposition, blockReason)}</div>
+      )}
       {errorMsg && <ErrorBanner message={errorMsg} />}
       {disposition === 'failed' && activeJob?.error && (
         <ErrorBanner message={`${activeJob.error.code}: ${activeJob.error.message}`} />
