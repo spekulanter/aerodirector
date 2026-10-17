@@ -533,8 +533,11 @@ mod tests {
         let app = tauri::test::mock_app();
         app.manage(AppState::default());
         let state = app.state::<AppState>();
-        let err = project_open(state, "/nonexistent/path/that/does/not/exist.json".into())
-            .expect_err("open must fail");
+        let result = project_open(state, "/nonexistent/path/that/does/not/exist.json".into());
+        let err = match result {
+            Ok(_) => panic!("open of nonexistent path must fail"),
+            Err(e) => e,
+        };
         assert_eq!(err.code, "not_found");
     }
 }
