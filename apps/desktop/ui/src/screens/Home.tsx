@@ -4,7 +4,7 @@ import { Button } from '../components/Button';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { useProject } from '../project/store';
-import { getRecentProjects } from '../project/recentProjects';
+import { getRecentProjects, removeRecentProject } from '../project/recentProjects';
 
 interface HomeProps {
   setScreen: (s: Screen) => void;
@@ -42,6 +42,11 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
     }
   };
 
+  const handleRemove = (path: string) => {
+    removeRecentProject(path);
+    setRecentVersion((v) => v + 1);
+  };
+
   // recentVersion is read to force re-render after a stale-entry removal.
   void recentVersion;
 
@@ -71,6 +76,15 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
                 >
                   <span className="RecentProjects-name">{displayName(entry.path)}</span>
                   <span className="RecentProjects-time">{relativeTime(entry.lastOpened)}</span>
+                </button>
+                <button
+                  type="button"
+                  className="RecentProjects-remove"
+                  disabled={busy}
+                  onClick={() => handleRemove(entry.path)}
+                  aria-label={`Remove ${displayName(entry.path)} from recent projects`}
+                >
+                  Remove
                 </button>
               </li>
             ))}
