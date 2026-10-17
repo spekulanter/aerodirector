@@ -116,6 +116,7 @@ export function Import({ setScreen }: ImportProps) {
             {importJob && !isTerminal(importJob.state) && (
               <Button onClick={() => void handleCancelNative()}>Cancel Import</Button>
             )}
+            <Button onClick={() => setScreen('Home')}>Back</Button>
             <Button onClick={() => setScreen('Studio')}>Done</Button>
           </div>
         </>
@@ -128,6 +129,7 @@ export function Import({ setScreen }: ImportProps) {
           ))}
           <div className="Home-actions">
             <Button onClick={handleImportMock}>Choose Files (demo)</Button>
+            <Button onClick={() => setScreen('Home')}>Back</Button>
             <Button onClick={() => setScreen('Studio')}>Done</Button>
           </div>
         </>
