@@ -854,7 +854,24 @@ function Timeline-SeekIntoClip([int]$index) {
     # which converts the pixel position to a frame via flicksAtX.  Without
     # this the playhead stays wherever it was left (frame 0 after append)
     # and split rejects the keypress as "outside the selected clip".
-    return (Dom ("(()=>{const clips=document.querySelectorAll('.TimelineClip');if(!clips[" + $index + "])return 'missing';const r=clips[" + $index + "].getBoundingClientRect();clips[" + $index + "].dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width/2,bubbles:true}));return 'seeked'})()"))
+    # Returns JSON: {ok, before, after, markerExists, tcChanged}.
+    # The timecode text change proves the React playhead state actually updated
+    # (a dispatched-but-ineffective event would leave the text unchanged).
+    $js = "(()=>{" + `
+        "const clips=document.querySelectorAll('.TimelineClip');" + `
+        "if(!clips[" + $index + "])return '{""ok"":false,""reason"":""missing""}';" + `
+        "const tc=()=>{const s=document.querySelector('.StatusMono');" + `
+        "return s?s.textContent:''};" + `
+        "const before=tc();" + `
+        "const r=clips[" + $index + "].getBoundingClientRect();" + `
+        "clips[" + $index + "].dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width/2,bubbles:true}));" + `
+        "const after=tc();" + `
+        "const m=document.querySelector('.TimelinePlayhead');" + `
+        "return JSON.stringify({ok:after!==before&&m!==null," + `
+        "before:before,after:after," + `
+        "markerExists:m!==null,tcChanged:after!==before})" + `
+        "})()"
+    return (Dom $js)
 }
 function Redact-Bin([string]$json) {
     if (-not $realMode) { return $json }
@@ -1232,7 +1249,12 @@ function Main-Flow {
     # Without this the playhead stays at frame 0 (left over from append)
     # and the split handler rejects the keypress because the playhead is
     # outside the selected clip's [sequence_start, clipEnd) range.
-    [void](Assert ((Timeline-SeekIntoClip $midIdx) -eq 'seeked') ('seek playhead into clip ' + $midIdx))
+    # The seek returns JSON with timecode before/after — verify the playhead
+    # actually moved (a dispatched-but-ineffective event cannot pass).
+    $seekRaw = Timeline-SeekIntoClip $midIdx
+    $seekObj = $seekRaw | ConvertFrom-Json
+    [void](Assert ($seekObj.ok -eq $true) ('seek playhead into clip ' + $midIdx))
+    Say ('playhead: "' + $seekObj.before + '" -> "' + $seekObj.after + '"')
     Start-Sleep -Milliseconds 300
     [void](Dom-PressSplitKey)
     Start-Sleep -Milliseconds 500
