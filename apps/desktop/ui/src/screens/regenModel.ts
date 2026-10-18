@@ -7,9 +7,9 @@ import type { ExactTime, RegenShortfallReason, RegenSummary } from '../bindings.
 import { cmpExactTime, formatFrameTimecode, parseFrameRate } from '../api/time.ts';
 
 export const SHORTFALL_REASON: Record<RegenShortfallReason, string> = {
-  InsufficientCandidates: 'there was not enough usable footage',
-  BatchLimit: 'the edit reached its per-run clip limit',
-  PinnedTail: 'a pinned range ends the available room in the tail',
+  InsufficientCandidates: 'not enough usable clips were found — try importing more media or adjusting your pin ranges',
+  BatchLimit: 'the maximum number of clips per run was reached — try regenerating with a shorter duration',
+  PinnedTail: 'a pinned clip is blocking further extension — move or unpin a clip near the end to free up space',
 };
 
 // Exact rational seconds, never a rounded decimal.
