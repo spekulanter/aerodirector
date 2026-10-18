@@ -710,6 +710,21 @@ function Dom-PressAppendKey {
     # The Source Monitor append control is a real window keydown handler.
     return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:'e',code:'KeyE',bubbles:true}))")
 }
+function Dom-PressSplitKey {
+    return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:'s',code:'KeyS',bubbles:true}))")
+}
+function Dom-PressTrimOutKey {
+    return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:']',code:'BracketLeft',bubbles:true}))")
+}
+function Dom-PressDeleteKey {
+    return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',code:'Delete',bubbles:true}))")
+}
+function Dom-PressUndoKeys {
+    return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:'z',code:'KeyZ',ctrlKey:true,bubbles:true}))")
+}
+function Select-ClipAt([int]$index) {
+    return (Dom ("(()=>{const c=[...document.querySelectorAll('.TimelineClip')][" + $index + "];if(!c)return 'missing';c.click();return 'clicked'})()"))
+}
 function Dom-ClickModalRadio([int]$index) {
     return (Dom ("(()=>{const r=[...document.querySelectorAll('.Modal input[type=radio]')][" + $index + "];if(!r)return 'missing';r.click();return 'clicked'})()"))
 }
@@ -1191,8 +1206,67 @@ function Main-Flow {
     $script:obs['timeline_expected_from_sources'] = [math]::Round($sum, 2)
     [void](Assert ([math]::Abs($sum - $expectedFrames) -le $clipCount) 'timeline length maps from source durations at the sequence rate')
 
-    # 9. Save, close and reopen through the native dialogs; the edit must survive.
-    Stage '9 save-close-reopen'
+    # 9. Structural manual edit: split, trim, delete and undo.
+    # A0 exit criterion 2 requires a real 1-2 minute manual edit, not just
+    # whole-clip appends. These operations prove the timeline responds to
+    # structural changes; assertions check direction (more/fewer clips,
+    # shorter/longer timeline) rather than exact frame counts, so the test
+    # is robust against playhead-position and rounding variation.
+    Stage '9 structural-edit'
+    $initialClips = $clipCount
+    $initialFrames = Timeline-EndFrames
+    Say ("edit baseline: clips=" + $initialClips + " frames=" + $initialFrames)
+    $script:obs['edit_baseline_clips'] = $initialClips
+    $script:obs['edit_baseline_frames'] = $initialFrames
+    # 9a. Split the middle clip at the playhead: one clip becomes two.
+    $midIdx = [math]::Floor($initialClips / 2)
+    [void](Assert ((Select-ClipAt $midIdx) -eq 'clicked') ('select clip ' + $midIdx + ' for split'))
+    Start-Sleep -Milliseconds 300
+    [void](Dom-PressSplitKey)
+    Start-Sleep -Milliseconds 500
+    $clipsAfterSplit = [int](Dom "document.querySelectorAll('.TimelineClip').length")
+    Say ("clips after split: " + $clipsAfterSplit)
+    $script:obs['edit_clips_after_split'] = $clipsAfterSplit
+    [void](Assert ($clipsAfterSplit -gt $initialClips) 'split increased clip count')
+    if ($clipsAfterSplit -le $initialClips) { Fatal 'split did not increase clip count' }
+    # 9b. Trim the out edge of the last clip: timeline must change length.
+    $lastIdx = $clipsAfterSplit - 1
+    [void](Assert ((Select-ClipAt $lastIdx) -eq 'clicked') 'select last clip for trim')
+    Start-Sleep -Milliseconds 300
+    [void](Dom-PressTrimOutKey)
+    Start-Sleep -Milliseconds 500
+    $framesAfterTrim = Timeline-EndFrames
+    Say ("frames after trim: " + $framesAfterTrim + " (was " + $initialFrames + ")")
+    $script:obs['edit_frames_after_trim'] = $framesAfterTrim
+    [void](Assert ($framesAfterTrim -ne $initialFrames) 'trim changed timeline length')
+    # 9c. Delete the first clip: clip count must decrease.
+    [void](Assert ((Select-ClipAt 0) -eq 'clicked') 'select first clip for delete')
+    Start-Sleep -Milliseconds 300
+    [void](Dom-PressDeleteKey)
+    Start-Sleep -Milliseconds 500
+    $clipsAfterDelete = [int](Dom "document.querySelectorAll('.TimelineClip').length")
+    Say ("clips after delete: " + $clipsAfterDelete)
+    $script:obs['edit_clips_after_delete'] = $clipsAfterDelete
+    [void](Assert ($clipsAfterDelete -lt $clipsAfterSplit) 'delete decreased clip count')
+    # 9d. Undo the delete: clip count must restore.
+    if (-not (Uia-Invoke $script:appEl 'Undo')) { Fatal 'Undo button unreachable' }
+    Start-Sleep -Milliseconds 500
+    $clipsAfterUndo = [int](Dom "document.querySelectorAll('.TimelineClip').length")
+    $framesAfterUndo = Timeline-EndFrames
+    Say ("clips after undo: " + $clipsAfterUndo + " frames: " + $framesAfterUndo)
+    $script:obs['edit_clips_after_undo'] = $clipsAfterUndo
+    $script:obs['edit_frames_after_undo'] = $framesAfterUndo
+    [void](Assert ($clipsAfterUndo -eq $clipsAfterDelete + 1) 'undo restored clip count')
+    [void](Assert ($framesAfterUndo -ne $initialFrames) 'timeline length still differs from baseline after undo (trim persists)')
+    # Record the post-edit state as the new expected values for subsequent stages.
+    $clipCount = $clipsAfterUndo
+    $expectedFrames = $framesAfterUndo
+    $script:obs['timeline_clips_after_edit'] = $clipCount
+    $script:obs['timeline_end_frames_after_edit'] = $expectedFrames
+    Say ("structural edit complete: clips=" + $clipCount + " frames=" + $expectedFrames)
+
+    # 10. Save, close and reopen through the native dialogs; the edit must survive.
+    Stage '10 save-close-reopen'
     if (-not (Uia-Invoke $script:appEl 'Save')) { Fatal 'Save button unreachable (persist)' }
     [void](Wait-Saved)
     [void](Assert ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved') 'edited timeline saved to the project file')
@@ -1213,8 +1287,8 @@ function Main-Flow {
     $script:obs['reopened_preview'] = $reopenPreview
     [void](Assert ($reopenPreview -match '"videos":0') 'revision-0 preview suppression holds after reopen (no stale video)')
 
-    # 10. Continue editing after the reopen: one more append, then the preview.
-    Stage '10 continue-edit-and-preview'
+    # 11. Continue editing after the reopen: one more append, then the preview.
+    Stage '11 continue-edit-and-preview'
     [void](Assert ((Dom-ClickMedia ($imports.Count - 1)) -eq 'clicked') 'select last media item after reopen')
     [void](Assert (DomWait "(()=>{const m=document.querySelectorAll('.Studio-center .Monitor');return !!(m.length&&m[0].innerText.includes('frame 0 /'))})()" 10) 'Source Monitor ready after reopen')
     [void](Dom-PressAppendKey)
@@ -1257,10 +1331,10 @@ function Main-Flow {
         return @{ bytes = [int64]$it.Length; mtime = $it.LastWriteTimeUtc.Ticks }
     }
 
-    # 11. Export dialog: the full preset inventory, the destination default and
+    # 12. Export dialog: the full preset inventory, the destination default and
     # the overwrite consent state. The inventory is what makes any later claim
     # about 60p coverage verifiable instead of assumed.
-    Stage '11 export-modal-and-4k30'
+    Stage '12 export-modal-and-4k30'
     if (-not (Uia-Invoke $script:appEl 'Export')) { Fatal 'Export button unreachable' }
     [void](Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='Export Video')" 10) 'Export modal visible')
     $modal = Dom "(()=>{const m=document.querySelector('.Modal');if(!m)return 'nomodal';return JSON.stringify({radios:[...m.querySelectorAll('input[type=radio]')].map(r=>r.checked),overwrite:m.querySelector('input[type=checkbox]').checked,buttons:[...m.querySelectorAll('button')].map(b=>b.textContent.trim())})})()"
@@ -1355,8 +1429,8 @@ function Main-Flow {
     Close-ExportModal '1080p done'
     Check-Export '1080p' (Probe-Video $export1080 (Join-Path $RunRoot 'ffprobe-1080p.json')) 1920 1080 '30000/1001'
 
-    # 15. Persist the continued edit and reopen once more.
-    Stage '15 final-save-close-reopen'
+    # 16. Persist the continued edit and reopen once more.
+    Stage '16 final-save-close-reopen'
     if (-not (Uia-Invoke $script:appEl 'Save')) { Fatal 'Save button unreachable (final)' }
     [void](Wait-Saved)
     [void](Assert ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved') 'continued edit saved')
@@ -1367,8 +1441,8 @@ function Main-Flow {
     [void](Assert (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30) 'final reopen restores all clips including the post-reopen edit')
     [void](Assert ((Timeline-EndFrames) -eq $expectedFrames) 'final reopened timeline length matches the exported length')
 
-    # 16. Real sources must be untouched (compared in memory, never logged).
-    Stage '16 source-immutability'
+    # 17. Real sources must be untouched (compared in memory, never logged).
+    Stage '17 source-immutability'
     if ($realMode) {
         $same = $true
         $perSource = @()
