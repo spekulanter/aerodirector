@@ -81,3 +81,39 @@ Close, final reopen.
 Owner 60p footage is not covered unless supplied through `-SourcePath`; the run records which
 presets the UI actually offers. This is the A0 surface only: One Tap, clip protection, pins,
 authoritative rate on reopen and tail regeneration are B features and are not asserted here.
+
+## Supplemental Synthetic 60fps Pipeline Test
+
+**STRICTLY SUPPLEMENTAL — does NOT satisfy A0 exit criterion 7.**
+
+A0 criterion 7 requires importing "at least one 2.7K60 clip and one 1080p60 clip" of **real
+owner-provided DJI footage**. The `-Synthetic60fps` flag generates synthetic 1080p60 (60000/1001)
+lavfi test sources instead, which exercise the pipeline but cannot prove correct handling of
+real drone footage characteristics (codec, GOP structure, metadata, color space).
+
+### What it proves
+
+- The app correctly detects a 60fps source rate from media bin metadata
+- Timeline frame mapping computes correctly at 60fps sequence rate
+- If the export UI offers a 60p preset, the full 60p export flow completes with correct
+  resolution (1920×1080), frame rate (60000/1001), and frame count matching the timeline
+- If no 60p preset exists, the skip is recorded truthfully (not as a pass)
+
+### What it does NOT prove
+
+- Correct handling of real 2.7K60 or 1080p60 DJI footage (criterion 7)
+- Real-time playback performance at 60fps
+- Proxy generation or decode behavior for 60fps sources
+- Hardware-accelerated export at 60fps
+
+### Usage
+
+```powershell
+# Synthetic 60fps pipeline test (opt-in; default mode unchanged)
+powershell -File scripts\native-ui-smoke.ps1 -Synthetic60fps -CdpPort 9359 `
+  -TargetDir C:\dev\<worktree>\target-windows `
+  -RunBase C:\dev\aerodirector-reviews\<task>\runs
+```
+
+The flag is ignored when `-SourcePath` is set (real footage mode). Default synthetic mode
+(30000/1001) is completely unchanged when the flag is absent.

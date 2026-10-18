@@ -33,11 +33,30 @@ param(
     # Real mode: append sources until the timeline reaches this length.
     [int]$MinTimelineSeconds = 60,
     [int]$MaxTimelineSeconds = 120,
+    # Supplemental synthetic 60fps pipeline mode: generates 1080p60 (60000/1001)
+    # lavfi sources instead of the default 1080p30 (30000/1001), and asserts
+    # that the app correctly detects the rate, maps frames, and handles the
+    # timeline at 60 fps. If the export UI offers a 60p preset, the 60p export
+    # flow is exercised too. STRICTLY SUPPLEMENTAL: this does NOT satisfy A0
+    # exit criterion 7, which requires real owner-provided 2.7K60 and 1080p60
+    # DJI footage. Ignored when -SourcePath is set (real footage mode).
+    [switch]$Synthetic60fps,
     # Parent for the unique per-run directory (media/project/export live there).
     [string]$RunBase = 'C:\dev\aerodirector-reviews\native-ui-smoke'
 )
 
 $ErrorActionPreference = 'Continue'
+# Sequence rate: 60000/1001 when -Synthetic60fps is set, 30000/1001 otherwise.
+# This drives synthetic media generation, timeline frame calculations, and
+# export assertions. Real footage mode (-SourcePath) ignores this and uses
+# the source's native rate.
+$script:seqRateNum = 30000
+$script:seqRateDen = 1001
+if ($Synthetic60fps -and -not $SourcePath) {
+    $script:seqRateNum = 60000
+    $script:seqRateDen = 1001
+    Say 'SYNTHETIC 60FPS PIPELINE MODE: sequence rate 60000/1001'
+}
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -Namespace Ad -Name Win -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
@@ -844,7 +863,7 @@ function Timeline-EndFrames {
     $t = Dom "(()=>{const m=document.body.innerText.match(/end (\d+):(\d+):(\d+):(\d+)/);return m?m.slice(1).join(','):''})()"
     if (-not $t) { return -1 }
     $n = $t.Split(',') | ForEach-Object { [int]$_ }
-    $rate = [math]::Ceiling(30000.0 / 1001.0)
+    $rate = [math]::Ceiling([double]$script:seqRateNum / [double]$script:seqRateDen)
     return (($n[0] * 3600 + $n[1] * 60 + $n[2]) * $rate + $n[3])
 }
 function Redact-Bin([string]$json) {
@@ -981,13 +1000,15 @@ function Main-Flow {
 
     $mediaA = Join-Path $runMedia 'synthetic-a.mp4'
     $mediaB = Join-Path $runMedia 'synthetic-b.mp4'
-    $gen = '-hide_banner -y -f lavfi -i testsrc=size=1920x1080:rate=30000/1001 -frames:v 30 -c:v mpeg4'
+    $gen = '-hide_banner -y -f lavfi -i testsrc=size=1920x1080:rate=' + $script:seqRateNum + '/' + $script:seqRateDen + ' -frames:v 30 -c:v mpeg4'
     $code = Invoke-Cmd ('ffmpeg ' + $gen + ' ' + $mediaA) (Join-Path $RunRoot 'gen-a.log')
     if ($code -ne 0) { Fatal 'synthetic media generation failed (a)' }
     $code = Invoke-Cmd ('ffmpeg ' + $gen + ' ' + $mediaB) (Join-Path $RunRoot 'gen-b.log')
     if ($code -ne 0) { Fatal 'synthetic media generation failed (b)' }
-    Say 'synthetic source media generated (30 frames, 1920x1080, 30000/1001)'
+    Say ('synthetic source media generated (30 frames, 1920x1080, ' + $script:seqRateNum + '/' + $script:seqRateDen + ')')
     $script:obs['synthetic_media'] = @('synthetic-a.mp4', 'synthetic-b.mp4')
+    $script:obs['synthetic_60fps_mode'] = $Synthetic60fps.IsPresent
+    $script:obs['synthetic_media_rate'] = ($script:seqRateNum.ToString() + '/' + $script:seqRateDen.ToString())
 
     Say 'launching app with runtime-only WebView2 debug port'
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ('--remote-debugging-port=' + $CdpPort)
@@ -1164,8 +1185,8 @@ function Main-Flow {
     }
 
     # 8. Build the timeline through the real Source Monitor append control.
-    $minFrames = [math]::Ceiling($MinTimelineSeconds * 30000.0 / 1001.0)
-    $maxFrames = [math]::Floor($MaxTimelineSeconds * 30000.0 / 1001.0)
+    $minFrames = [math]::Ceiling($MinTimelineSeconds * [double]$script:seqRateNum / [double]$script:seqRateDen)
+    $maxFrames = [math]::Floor($MaxTimelineSeconds * [double]$script:seqRateNum / [double]$script:seqRateDen)
     $clipCount = 0
     $guardIter = 0
     $plan = 0
@@ -1198,10 +1219,84 @@ function Main-Flow {
     $sum = 0.0
     for ($c = 0; $c -lt $clipCount; $c++) {
         $f = $srcFrames[$c % $imports.Count]
-        if ($f) { $r = $f.rate.Split('/'); $sum += ($f.frames * [double]$r[1] / [double]$r[0]) * 30000.0 / 1001.0 }
+        if ($f) { $r = $f.rate.Split('/'); $sum += ($f.frames * [double]$r[1] / [double]$r[0]) * [double]$script:seqRateNum / [double]$script:seqRateDen }
     }
     $script:obs['timeline_expected_from_sources'] = [math]::Round($sum, 2)
     [void](Assert ([math]::Abs($sum - $expectedFrames) -le $clipCount) 'timeline length maps from source durations at the sequence rate')
+
+    # 8b. Supplemental synthetic 60fps pipeline validation (opt-in only).
+    # STRICTLY SUPPLEMENTAL: this does NOT satisfy A0 exit criterion 7, which
+    # requires real owner-provided 2.7K60 and 1080p60 DJI footage. This stage
+    # validates that the app correctly handles synthetic 60fps sources through
+    # the full pipeline: media bin rate detection, timeline frame mapping, and
+    # optional 60p export if the UI offers such a preset.
+    if ($Synthetic60fps -and -not $realMode) {
+        Stage '8b synthetic-60fps-pipeline'
+        Say ('SYNTHETIC 60FPS PIPELINE: validating rate detection and frame mapping at ' + $script:seqRateNum + '/' + $script:seqRateDen)
+        # 8b-i. Media bin metadata: each imported item must show the correct 60fps rate.
+        $meta60 = ConvertFrom-Json (Media-Bin-Meta)
+        $i60 = 0
+        foreach ($imp in $imports) {
+            $ui60 = $meta60[$i60]
+            $rateStr60 = ([string]$ui60.num + '/' + [string]$ui60.den)
+            $rateOk60 = (Rate-Equals $rateStr60 ($script:seqRateNum.ToString() + '/' + $script:seqRateDen.ToString()))
+            Say ('60fps source mapping ' + $imp.key + ': ui_rate=' + $rateStr60 + ' expected=' + $script:seqRateNum + '/' + $script:seqRateDen)
+            $script:obs['synthetic_60fps_media_mapping_' + $imp.key] = @{ ui_rate = $rateStr60; expected_rate = ($script:seqRateNum.ToString() + '/' + $script:seqRateDen.ToString()); match = $rateOk60 }
+            [void](Assert $rateOk60 ('60fps source mapping ' + $imp.key + ': UI rate matches synthetic media rate'))
+            $i60++
+        }
+        # 8b-ii. Timeline frame mapping: timeline length must equal source durations at 60fps sequence rate.
+        $sum60 = 0.0
+        for ($c60 = 0; $c60 -lt $clipCount; $c60++) {
+            $f60 = $srcFrames[$c60 % $imports.Count]
+            if ($f60) { $r60 = $f60.rate.Split('/'); $sum60 += ($f60.frames * [double]$r60[1] / [double]$r60[0]) * [double]$script:seqRateNum / [double]$script:seqRateDen }
+        }
+        $script:obs['synthetic_60fps_timeline_expected'] = [math]::Round($sum60, 2)
+        [void](Assert ([math]::Abs($sum60 - $expectedFrames) -le $clipCount) '60fps timeline length maps from source durations at 60fps sequence rate')
+        Say ('60fps timeline mapping: expected=' + [math]::Round($sum60, 2) + ' actual=' + $expectedFrames)
+        # 8b-iii. Export flow: test 60p export only if the UI offers such a preset.
+        # This is isolated from the main export stages (12, 14) to avoid interference.
+        if (-not (Uia-Invoke $script:appEl 'Export')) { Fatal 'Export button unreachable (60fps pipeline test)' }
+        [void](Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='Export Video')" 10) 'Export modal visible (60fps pipeline test)')
+        $presets60 = Dom "(()=>{const m=document.querySelector('.Modal');if(!m)return 'nomodal';return JSON.stringify([...m.querySelectorAll('input[type=radio]')].map((r,i)=>({i:i,checked:r.checked,label:((r.closest('label')||r.parentElement||{}).textContent||'').trim().replace(/\s+/g,' ')})))})()"
+        $has60pPreset = ($presets60 -match '60\s*(fps|p)')
+        $script:obs['synthetic_60fps_export_presets'] = $presets60
+        if ($has60pPreset) {
+            Say '60fps pipeline: UI offers 60p preset, testing 60p export flow'
+            # Find the 60p preset radio index
+            $presetList = ConvertFrom-Json $presets60
+            $presetIdx60 = -1
+            for ($p = 0; $p -lt $presetList.Count; $p++) {
+                if ($presetList[$p].label -match '60\s*(fps|p)') { $presetIdx60 = $p; break }
+            }
+            if ($presetIdx60 -ge 0) {
+                [void](Assert ((Dom-ClickModalRadio $presetIdx60) -eq 'clicked') 'select 60p preset radio')
+                $export60p = Join-Path $runExport 'export-60p.mp4'
+                if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (60p)' }
+                if (-not (Pick-File $export60p 'save' 'export-60p.mp4')) { Fatal '60p export destination dialog failed' }
+                $term60 = Export-WaitTerminal $exportTimeout
+                Say ("60p export terminal state: " + $term60)
+                $script:obs['synthetic_60fps_export_state'] = $term60
+                [void](Assert ($term60 -eq 'done') '60p export completed from the UI')
+                if ($term60 -ne 'done') { Fatal ('60p export did not reach the done state (state ' + $term60 + ')') }
+                Close-ExportModal '60p done'
+                $facts60 = Probe-Video $export60p (Join-Path $RunRoot 'ffprobe-60p.json')
+                $script:obs['synthetic_60fps_export_facts'] = $facts60
+                [void](Assert ($facts60 -and $facts60.width -eq 1920 -and $facts60.height -eq 1080) '60p export resolution is 1920x1080')
+                [void](Assert ($facts60 -and (Rate-Equals $facts60.rate ($script:seqRateNum.ToString() + '/' + $script:seqRateDen.ToString()))) '60p export frame rate matches sequence rate')
+                [void](Assert ($facts60 -and $facts60.frames -eq $expectedFrames) '60p export frame count equals timeline length')
+                Say '60fps pipeline: 60p export validated successfully'
+            } else {
+                $script:obs['synthetic_60fps_export'] = 'skipped: 60p preset detected but radio index not found'
+                Say 'SKIP 60p export: preset detected but radio index not found'
+            }
+        } else {
+            $script:obs['synthetic_60fps_export'] = 'skipped: UI offers no 60p preset'
+            Say 'SKIP 60p export: UI offers no 60p preset'
+            Close-ExportModal '60p skip'
+        }
+        Say 'SYNTHETIC 60FPS PIPELINE: validation complete'
+    }
 
     # 9. Structural manual edit: split, trim, delete and undo.
     # A0 exit criterion 2 requires a real 1-2 minute manual edit, not just
