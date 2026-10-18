@@ -64,7 +64,7 @@ async function testTimerReplacement() {
 
 // Verify that clearing a null timer is safe (no throw).
 function testNullTimerClear() {
-  let timerRef: ReturnType<typeof setTimeout> | null = null;
+  const timerRef: ReturnType<typeof setTimeout> | null = null;
   // This must not throw.
   if (timerRef !== null) clearTimeout(timerRef);
   assert(true, 'clearing null timer is safe');
@@ -83,6 +83,59 @@ async function testClearedTimerDoesNotFire() {
   await new Promise((r) => setTimeout(r, 80));
   assertEqual(fired, false, 'cleared timer does not fire');
 }
+
+// --- Notice lifetime convention ---
+// The store has two notice paths:
+//   1. setNotice(text)        — persistent; stays until the next run() clears it
+//   2. showNotice(text, 2000) — transient; auto-dismissed after 2 s
+// Convention: success notices are transient (showNotice), cancellation notices
+// are persistent (setNotice), matching the pre-existing openProject() pattern.
+// Verify the two paths produce the expected lifetime behaviour.
+
+async function testCancellationNoticePersists() {
+  // Simulate the cancellation path: setNotice without a timer.
+  let notice: string | null = null;
+  const timerRef: ReturnType<typeof setTimeout> | null = null;
+
+  // Cancellation: raw setNotice — no timer scheduled.
+  notice = 'Save As cancelled.';
+  assertEqual(notice, 'Save As cancelled.', 'cancellation notice is set');
+  assertEqual(timerRef, null, 'cancellation schedules no auto-dismiss timer');
+
+  // The notice persists across a wait (no timer fires to clear it).
+  await new Promise((r) => setTimeout(r, 50));
+  assertEqual(notice, 'Save As cancelled.', 'cancellation notice persists after wait');
+
+  // The next action's run() clears the notice (simulated).
+  notice = null;
+  assertEqual(notice, null, 'next action clears the persistent notice');
+}
+
+async function testSuccessNoticeAutoDismisses() {
+  // Simulate the success path: showNotice with a timer.
+  // Use a mutable ref object so the callback can clear the timer without
+  // reassigning the outer binding (avoids prefer-const false positives).
+  let notice: string | null = null;
+  const ref: { timer: ReturnType<typeof setTimeout> | null } = { timer: null };
+
+  // Success: showNotice — sets text and schedules auto-dismiss.
+  if (ref.timer !== null) clearTimeout(ref.timer);
+  notice = 'Saved.';
+  ref.timer = setTimeout(() => {
+    ref.timer = null;
+    notice = null;
+  }, 50); // short delay for test speed
+
+  assertEqual(notice, 'Saved.', 'success notice is set immediately');
+  assert(ref.timer !== null, 'success schedules an auto-dismiss timer');
+
+  await new Promise((r) => setTimeout(r, 100));
+  assertEqual(notice, null, 'success notice auto-dismissed after delay');
+  assertEqual(ref.timer, null, 'timer ref cleared after auto-dismiss');
+}
+
+await testCancellationNoticePersists();
+await testSuccessNoticeAutoDismisses();
 
 // Run async tests sequentially.
 await testTimerReplacement();

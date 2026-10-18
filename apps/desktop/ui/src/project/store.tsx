@@ -281,7 +281,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         if (api.mode === 'native') {
           const path = await nativeApi.pickSavePath(fileName(stateRef.current?.project_path ?? null));
           if (path === null) {
-            showNotice('Save As cancelled.');
+            setNotice('Save As cancelled.');
             return;
           }
           await nativeApi.saveAs(path);
