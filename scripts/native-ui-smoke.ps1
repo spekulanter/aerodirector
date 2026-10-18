@@ -847,6 +847,15 @@ function Timeline-EndFrames {
     $rate = [math]::Ceiling(30000.0 / 1001.0)
     return (($n[0] * 3600 + $n[1] * 60 + $n[2]) * $rate + $n[3])
 }
+function Timeline-SeekIntoClip([int]$index) {
+    # Dispatch a click on the clip element itself at its horizontal centre.
+    # The TimelineClip onClick handler calls stopPropagation (so the timeline
+    # container click does not also fire) and setPlayheadFromClientX(clientX),
+    # which converts the pixel position to a frame via flicksAtX.  Without
+    # this the playhead stays wherever it was left (frame 0 after append)
+    # and split rejects the keypress as "outside the selected clip".
+    return (Dom ("(()=>{const clips=document.querySelectorAll('.TimelineClip');if(!clips[" + $index + "])return 'missing';const r=clips[" + $index + "].getBoundingClientRect();clips[" + $index + "].dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width/2,bubbles:true}));return 'seeked'})()"))
+}
 function Redact-Bin([string]$json) {
     if (-not $realMode) { return $json }
     return ([regex]::Replace($json, '"t":"[^"]*"', '"t":"source"'))
@@ -1218,6 +1227,12 @@ function Main-Flow {
     # 9a. Split the middle clip at the playhead: one clip becomes two.
     $midIdx = [math]::Floor($initialClips / 2)
     [void](Assert ((Select-ClipAt $midIdx) -eq 'clicked') ('select clip ' + $midIdx + ' for split'))
+    Start-Sleep -Milliseconds 300
+    # Position the playhead inside the target clip before pressing S.
+    # Without this the playhead stays at frame 0 (left over from append)
+    # and the split handler rejects the keypress because the playhead is
+    # outside the selected clip's [sequence_start, clipEnd) range.
+    [void](Assert ((Timeline-SeekIntoClip $midIdx) -eq 'seeked') ('seek playhead into clip ' + $midIdx))
     Start-Sleep -Milliseconds 300
     [void](Dom-PressSplitKey)
     Start-Sleep -Milliseconds 500
