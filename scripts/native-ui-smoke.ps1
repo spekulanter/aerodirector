@@ -714,13 +714,10 @@ function Dom-PressSplitKey {
     return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:'s',code:'KeyS',bubbles:true}))")
 }
 function Dom-PressTrimOutKey {
-    return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:']',code:'BracketLeft',bubbles:true}))")
+    return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:']',code:'BracketRight',bubbles:true}))")
 }
 function Dom-PressDeleteKey {
     return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',code:'Delete',bubbles:true}))")
-}
-function Dom-PressUndoKeys {
-    return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:'z',code:'KeyZ',ctrlKey:true,bubbles:true}))")
 }
 function Select-ClipAt([int]$index) {
     return (Dom ("(()=>{const c=[...document.querySelectorAll('.TimelineClip')][" + $index + "];if(!c)return 'missing';c.click();return 'clicked'})()"))
