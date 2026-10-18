@@ -191,4 +191,62 @@ describe('MediaBin DOM behavior', () => {
     expect(options[1].getAttribute('aria-selected')).toBe('true');
     expect(options[2].getAttribute('aria-selected')).toBe('false');
   });
+
+  it('Enter on focused option invokes onPick with the selected media id', async () => {
+    const onPick = vi.fn();
+    const { container } = render(
+      <MediaBin media={ITEMS} selectedId="m2" onPick={onPick} />,
+    );
+
+    const listbox = container.querySelector('[role="listbox"]') as HTMLElement;
+    const options = container.querySelectorAll('[role="option"]');
+    (options[1] as HTMLElement).focus();
+    expect(document.activeElement).toBe(options[1]);
+
+    await act(async () => {
+      fireKey(listbox, 'Enter');
+      await flushEffects();
+    });
+
+    expect(onPick).toHaveBeenCalledOnce();
+    expect(onPick).toHaveBeenCalledWith('m2');
+  });
+
+  it('Space on focused option invokes onPick with the selected media id', async () => {
+    const onPick = vi.fn();
+    const { container } = render(
+      <MediaBin media={ITEMS} selectedId="m3" onPick={onPick} />,
+    );
+
+    const listbox = container.querySelector('[role="listbox"]') as HTMLElement;
+    const options = container.querySelectorAll('[role="option"]');
+    (options[2] as HTMLElement).focus();
+    expect(document.activeElement).toBe(options[2]);
+
+    await act(async () => {
+      fireKey(listbox, ' ');
+      await flushEffects();
+    });
+
+    expect(onPick).toHaveBeenCalledOnce();
+    expect(onPick).toHaveBeenCalledWith('m3');
+  });
+
+  it('Enter with null selection does not invoke onPick', async () => {
+    const onPick = vi.fn();
+    const { container } = render(
+      <MediaBin media={ITEMS} selectedId={null} onPick={onPick} />,
+    );
+
+    const listbox = container.querySelector('[role="listbox"]') as HTMLElement;
+    const firstItem = container.querySelector('[role="option"]') as HTMLElement;
+    firstItem.focus();
+
+    await act(async () => {
+      fireKey(listbox, 'Enter');
+      await flushEffects();
+    });
+
+    expect(onPick).not.toHaveBeenCalled();
+  });
 });
