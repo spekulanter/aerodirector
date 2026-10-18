@@ -72,7 +72,7 @@ Close, final reopen.
   rather than an untested claim.
 - Real sources are compared by length and mtime before and after the run (never logged).
 - Structural edits change clip count and timeline length in the expected direction: split
-  increases clip count, trim changes timeline length, delete decreases clip count, undo
+  increases clip count, trim decreases timeline length, delete decreases clip count, undo
   restores clip count. After save-close-reopen the edited timeline length is unchanged, and
   the final export frame count equals the edited timeline length.
 

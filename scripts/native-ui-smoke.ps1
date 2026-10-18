@@ -1207,7 +1207,7 @@ function Main-Flow {
     # A0 exit criterion 2 requires a real 1-2 minute manual edit, not just
     # whole-clip appends. These operations prove the timeline responds to
     # structural changes; assertions check direction (more/fewer clips,
-    # shorter/longer timeline) rather than exact frame counts, so the test
+    # shorter timeline) rather than exact frame counts, so the test
     # is robust against playhead-position and rounding variation.
     Stage '9 structural-edit'
     $initialClips = $clipCount
@@ -1226,7 +1226,7 @@ function Main-Flow {
     $script:obs['edit_clips_after_split'] = $clipsAfterSplit
     [void](Assert ($clipsAfterSplit -gt $initialClips) 'split increased clip count')
     if ($clipsAfterSplit -le $initialClips) { Fatal 'split did not increase clip count' }
-    # 9b. Trim the out edge of the last clip: timeline must change length.
+    # 9b. Trim the out edge of the last clip: timeline must get shorter.
     $lastIdx = $clipsAfterSplit - 1
     [void](Assert ((Select-ClipAt $lastIdx) -eq 'clicked') 'select last clip for trim')
     Start-Sleep -Milliseconds 300
@@ -1235,7 +1235,7 @@ function Main-Flow {
     $framesAfterTrim = Timeline-EndFrames
     Say ("frames after trim: " + $framesAfterTrim + " (was " + $initialFrames + ")")
     $script:obs['edit_frames_after_trim'] = $framesAfterTrim
-    [void](Assert ($framesAfterTrim -ne $initialFrames) 'trim changed timeline length')
+    [void](Assert ($framesAfterTrim -lt $initialFrames) 'trim decreased timeline length')
     # 9c. Delete the first clip: clip count must decrease.
     [void](Assert ((Select-ClipAt 0) -eq 'clicked') 'select first clip for delete')
     Start-Sleep -Milliseconds 300
