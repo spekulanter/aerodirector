@@ -1736,10 +1736,11 @@ mod tests {
         // frames of audio (simple concat without accounting for overlap).
         // The filter script must trim concatenated audio to match the effective
         // video duration.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
             "aero-audio-trim-test-{}-{}",
             std::process::id(),
-            std::sync::atomic::AtomicU64::new(0).fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -1869,10 +1870,11 @@ mod tests {
     #[test]
     fn audio_no_trim_without_transitions() {
         // When there are no transitions, audio should NOT be trimmed.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
             "aero-audio-no-trim-test-{}-{}",
             std::process::id(),
-            std::sync::atomic::AtomicU64::new(0).fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -1936,6 +1938,182 @@ mod tests {
         assert!(
             !script.contains("atrim=end="),
             "no audio trim when no transitions. Script: {script}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn audio_trimmed_with_three_clips_two_transitions() {
+        // Regression: overlap accumulation across three clips with two transitions.
+        // Three 30-frame clips with two 24-frame dissolves produce:
+        // - Video: 30 + 30 + 30 - 24 - 24 = 42 frames
+        // - Audio must also be 42 frames, not 90 (simple concat) or 66 (only one overlap).
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "aero-audio-trim-3clips-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let source1 = dir.join("clip1.mp4");
+        let source2 = dir.join("clip2.mp4");
+        let source3 = dir.join("clip3.mp4");
+        std::fs::File::create(&source1).unwrap();
+        std::fs::File::create(&source2).unwrap();
+        std::fs::File::create(&source3).unwrap();
+
+        // Three 30-frame clips at 30fps with two 24-frame dissolves.
+        // Video output = 30 + 30 + 30 - 24 - 24 = 42 frames.
+        // Audio must also be 42 frames, not 90.
+        let segments = vec![
+            RenderSegment {
+                media_id: MediaId(1),
+                source_in: ExactTime::new(0, 30).unwrap(),
+                source_out: ExactTime::new(30, 30).unwrap(),
+                seq_start: SeqTime::ZERO,
+                duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
+                source_first_frame: 0,
+                source_end_frame: 30,
+                sequence_first_frame: 0,
+                frame_count: 30,
+                audio_gain_db: 0.0,
+                audio_fade_in: SeqTime::ZERO,
+                audio_fade_out: SeqTime::ZERO,
+                transition_in_frames: 0,
+            },
+            RenderSegment {
+                media_id: MediaId(2),
+                source_in: ExactTime::new(0, 30).unwrap(),
+                source_out: ExactTime::new(30, 30).unwrap(),
+                seq_start: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
+                duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
+                source_first_frame: 0,
+                source_end_frame: 30,
+                sequence_first_frame: 30,
+                frame_count: 30,
+                audio_gain_db: 0.0,
+                audio_fade_in: SeqTime::ZERO,
+                audio_fade_out: SeqTime::ZERO,
+                transition_in_frames: 24,
+            },
+            RenderSegment {
+                media_id: MediaId(3),
+                source_in: ExactTime::new(0, 30).unwrap(),
+                source_out: ExactTime::new(30, 30).unwrap(),
+                seq_start: SeqTime(60 * FrameRate::Fps30.frame_flicks()),
+                duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
+                source_first_frame: 0,
+                source_end_frame: 30,
+                sequence_first_frame: 60,
+                frame_count: 30,
+                audio_gain_db: 0.0,
+                audio_fade_in: SeqTime::ZERO,
+                audio_fade_out: SeqTime::ZERO,
+                transition_in_frames: 24,
+            },
+        ];
+        let graph = RenderGraph {
+            frame_rate: Rational32::new(30, 1),
+            resolution: OutputResolution {
+                width: 64,
+                height: 64,
+            },
+            segments: segments.clone(),
+            total_frames: 90,
+        };
+        let media = vec![
+            MediaDescriptor {
+                id: MediaId(1),
+                original_path: source1.clone(),
+                proxy_path: None,
+                frame_rate: Rational32::new(30, 1),
+                time_base: Rational32::new(1, 30),
+                frame_count: 30,
+                duration: SrcTime::new(30, Rational32::new(1, 30)),
+                resolution: Resolution {
+                    width: 64,
+                    height: 64,
+                },
+                has_audio: true,
+                dji_summary: None,
+                srt_path: None,
+            },
+            MediaDescriptor {
+                id: MediaId(2),
+                original_path: source2.clone(),
+                proxy_path: None,
+                frame_rate: Rational32::new(30, 1),
+                time_base: Rational32::new(1, 30),
+                frame_count: 30,
+                duration: SrcTime::new(30, Rational32::new(1, 30)),
+                resolution: Resolution {
+                    width: 64,
+                    height: 64,
+                },
+                has_audio: true,
+                dji_summary: None,
+                srt_path: None,
+            },
+            MediaDescriptor {
+                id: MediaId(3),
+                original_path: source3.clone(),
+                proxy_path: None,
+                frame_rate: Rational32::new(30, 1),
+                time_base: Rational32::new(1, 30),
+                frame_count: 30,
+                duration: SrcTime::new(30, Rational32::new(1, 30)),
+                resolution: Resolution {
+                    width: 64,
+                    height: 64,
+                },
+                has_audio: true,
+                dji_summary: None,
+                srt_path: None,
+            },
+        ];
+
+        let script = filter_script(
+            &graph,
+            &media,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+            AudioMode::SourceAudio,
+        )
+        .expect("filter_script should succeed");
+
+        // Verify the script contains audio concat followed by atrim.
+        assert!(
+            script.contains("concat=n=3:v=0:a=1[aconc]"),
+            "should concat 3 audio streams to intermediate label. Script: {script}"
+        );
+        assert!(
+            script.contains("[aconc]atrim=end="),
+            "should trim concatenated audio to effective video duration. Script: {script}"
+        );
+        assert!(
+            script.contains("[outa]"),
+            "should have final audio output label. Script: {script}"
+        );
+
+        // Verify the atrim end value matches 42 frames at 30fps = 1.4 seconds.
+        // 42 frames / 30 fps = 1.4 seconds.
+        assert!(
+            script.contains("atrim=end=1.400000"),
+            "atrim end should be 42 frames / 30fps = 1.4s. Script: {script}"
+        );
+
+        // Verify the overlap computation matches expectations.
+        let overlap = compute_effective_transition_overlap(&segments);
+        assert_eq!(
+            overlap, 48,
+            "two 24-frame dissolves accumulate to 48 frames"
+        );
+        let effective_frames = graph.total_frames.saturating_sub(overlap);
+        assert_eq!(
+            effective_frames, 42,
+            "30+30+30-24-24 = 42 effective video frames"
         );
 
         let _ = std::fs::remove_dir_all(&dir);
