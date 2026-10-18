@@ -64,13 +64,33 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
       </label>
       <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
         Width
-        <input type="number" min={1} step={1} value={width} onChange={(e) => setWidth(e.target.valueAsNumber)} />
+        <input
+          type="number"
+          min={1}
+          step={1}
+          max={4294967295}
+          value={width}
+          onChange={(e) => setWidth(e.target.valueAsNumber)}
+          aria-describedby={invalid ? 'dimension-error' : undefined}
+        />
       </label>
       <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
         Height
-        <input type="number" min={1} step={1} value={height} onChange={(e) => setHeight(e.target.valueAsNumber)} />
+        <input
+          type="number"
+          min={1}
+          step={1}
+          max={4294967295}
+          value={height}
+          onChange={(e) => setHeight(e.target.valueAsNumber)}
+          aria-describedby={invalid ? 'dimension-error' : undefined}
+        />
       </label>
-      {invalid && <div style={{ color: 'var(--color-danger)' }}>Width and height must be positive integers.</div>}
+      {invalid && (
+        <div id="dimension-error" style={{ color: 'var(--color-danger)' }}>
+          Width and height must be positive integers.
+        </div>
+      )}
       <div className="Modal-actions">
         <Button onClick={onCancel} disabled={busy}>Cancel</Button>
         <Button primary disabled={busy || invalid} onClick={() => onCreate(frameRate, width, height)}>
