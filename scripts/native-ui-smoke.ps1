@@ -871,21 +871,41 @@ function Timeline-SeekIntoClip([int]$index) {
     if ($hasClip -ne $true) { return '{"ok":false,"reason":"missing"}' }
     $tcJs = "(()=>{const s=document.querySelector('.StatusMono');return s?s.textContent:''})()"
     $before = (Dom $tcJs)
+    # B1 fix: require before to be a non-null, non-empty string.  A $null
+    # from Dom (CDP failure) or '' (missing .StatusMono) cannot serve as a
+    # valid baseline — comparing $null -ne "some string" yields $true in
+    # PowerShell 5.1, which would falsely report a timecode change.
+    if ($null -eq $before -or $before -eq '') {
+        return '{"ok":false,"reason":"missing-before"}'
+    }
     $dispatchJs = "(()=>{" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
         "const r=clips[" + $index + "].getBoundingClientRect();" + `
         "clips[" + $index + "].dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width/2,bubbles:true}));" + `
         "return true;})()"
     [void](Dom $dispatchJs)
-    $after = $before
+    $after = $null
     $deadline = (Get-Date).AddSeconds(3)
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 100
-        $after = (Dom $tcJs)
-        if ($after -ne $before) { break }
+        $candidate = (Dom $tcJs)
+        # B1 fix: skip null/empty reads — they are CDP or DOM failures, not
+        # valid timecode observations.  Only accept a real string that differs
+        # from the validated before value.
+        if ($null -ne $candidate -and $candidate -ne '' -and $candidate -ne $before) {
+            $after = $candidate
+            break
+        }
     }
     $markerJs = "(function(){return document.querySelector('.TimelinePlayhead')!==null})()"
     $markerExists = ((Dom $markerJs) -eq $true)
+    # B1 fix: $after is only set when a valid differing string was observed.
+    # If the poll exhausted the deadline without a valid read, $after stays
+    # $null and the reason is 'timeout' (or 'read-failed' if every poll
+    # returned null/empty).
+    if ($null -eq $after) {
+        return '{"ok":false,"reason":"timeout","before":"' + $before + '"}'
+    }
     $changed = ($after -ne $before)
     $result = @{
         ok = ($changed -and $markerExists)
