@@ -857,21 +857,44 @@ function Timeline-SeekIntoClip([int]$index) {
     # Returns JSON: {ok, before, after, markerExists, tcChanged}.
     # The timecode text change proves the React playhead state actually updated
     # (a dispatched-but-ineffective event would leave the text unchanged).
-    $js = "(()=>{" + `
+    #
+    # The click dispatch and the timecode observation are split into two
+    # phases: dispatch first, then poll.  React batches state updates from
+    # the click handler and re-renders asynchronously, so a synchronous
+    # read of .StatusMono immediately after dispatchEvent captures the
+    # pre-update text.  Polling with a short deadline accounts for the
+    # render cycle without weakening the assertion.
+    $checkClip = "(()=>{" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
-        "if(!clips[" + $index + "])return '{""ok"":false,""reason"":""missing""}';" + `
-        "const tc=()=>{const s=document.querySelector('.StatusMono');" + `
-        "return s?s.textContent:''};" + `
-        "const before=tc();" + `
+        "return !!clips[" + $index + "];})()"
+    $hasClip = (Dom $checkClip)
+    if ($hasClip -ne $true) { return '{"ok":false,"reason":"missing"}' }
+    $tcJs = "(()=>{const s=document.querySelector('.StatusMono');return s?s.textContent:''})()"
+    $before = (Dom $tcJs)
+    $dispatchJs = "(()=>{" + `
+        "const clips=document.querySelectorAll('.TimelineClip');" + `
         "const r=clips[" + $index + "].getBoundingClientRect();" + `
         "clips[" + $index + "].dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width/2,bubbles:true}));" + `
-        "const after=tc();" + `
-        "const m=document.querySelector('.TimelinePlayhead');" + `
-        "return JSON.stringify({ok:after!==before&&m!==null," + `
-        "before:before,after:after," + `
-        "markerExists:m!==null,tcChanged:after!==before})" + `
-        "})()"
-    return (Dom $js)
+        "return true;})()"
+    [void](Dom $dispatchJs)
+    $after = $before
+    $deadline = (Get-Date).AddSeconds(3)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 100
+        $after = (Dom $tcJs)
+        if ($after -ne $before) { break }
+    }
+    $markerJs = "(function(){return document.querySelector('.TimelinePlayhead')!==null})()"
+    $markerExists = ((Dom $markerJs) -eq $true)
+    $changed = ($after -ne $before)
+    $result = @{
+        ok = ($changed -and $markerExists)
+        before = $before
+        after = $after
+        markerExists = $markerExists
+        tcChanged = $changed
+    }
+    return ($result | ConvertTo-Json -Compress)
 }
 function Redact-Bin([string]$json) {
     if (-not $realMode) { return $json }
