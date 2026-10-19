@@ -1180,6 +1180,16 @@ function Main-Flow {
         if ($facts) { $srcFrames[$i] = $facts }
         $i++
     }
+    # Guard: every imported source must have valid probe data for the timeline
+    # frame mapping to be meaningful. Without this, a null probe yields $sum=0
+    # and the synthetic assertion can pass vacuously (0 -eq 0).
+    # Check each entry individually — robust against container type changes
+    # (hashtable .Count is reliable, but per-entry validation catches malformed
+    # probe results that .Count alone would miss).
+    for ($g = 0; $g -lt $imports.Count; $g++) {
+        $gf = $srcFrames[$g]
+        if (-not $gf -or -not $gf.frames -or -not $gf.rate) { Fatal ('source probe data missing or malformed for import ' + $g + ' (frames=' + $gf.frames + ' rate=' + $gf.rate + ')') }
+    }
 
     # 8. Build the timeline through the real Source Monitor append control.
     $minFrames = [math]::Ceiling($MinTimelineSeconds * 30000.0 / 1001.0)
@@ -1206,20 +1216,25 @@ function Main-Flow {
     Say ("timeline clips=" + $clipCount + " end frames=" + $expectedFrames)
     $script:obs['timeline_clips'] = $clipCount
     $script:obs['timeline_end_frames'] = $expectedFrames
-    if ($realMode) {
-        [void](Assert ($expectedFrames -ge $minFrames -and $expectedFrames -le $maxFrames) ('timeline length is within ' + $MinTimelineSeconds + '-' + $MaxTimelineSeconds + ' s'))
-    } else {
-        $expectedSyntheticFrames = if ($synthetic60) { 120 } else { 60 }
-        [void](Assert ($expectedFrames -eq $expectedSyntheticFrames) ('synthetic timeline is exactly ' + $expectedSyntheticFrames + ' frames'))
-    }
     # Mapping: timeline frames must equal the sum of source durations re-expressed
     # at the sequence rate, within one frame of rounding per clip.
+    # Computed before the synthetic/real branch so the synthetic assertion uses
+    # the dynamic value instead of a hardcoded frame count.
     $sum = 0.0
     for ($c = 0; $c -lt $clipCount; $c++) {
         $f = $srcFrames[$c % $imports.Count]
         if ($f) { $r = $f.rate.Split('/'); $sum += ($f.frames * [double]$r[1] / [double]$r[0]) * [double]$script:seqRateNum / [double]$script:seqRateDen }
     }
     $script:obs['timeline_expected_from_sources'] = [math]::Round($sum, 2)
+    if ($realMode) {
+        [void](Assert ($expectedFrames -ge $minFrames -and $expectedFrames -le $maxFrames) ('timeline length is within ' + $MinTimelineSeconds + '-' + $MaxTimelineSeconds + ' s'))
+    } else {
+        $expectedSyntheticFrames = [math]::Round($sum)
+        # Guard: expected frame count must be positive. With the probe-data guard
+        # above this is defensive — prevents vacuous 0-eq-0 pass if sum rounds to 0.
+        [void](Assert ($expectedSyntheticFrames -gt 0) ('synthetic expected frame count is positive (' + $expectedSyntheticFrames + ')'))
+        [void](Assert ($expectedFrames -eq $expectedSyntheticFrames) ('synthetic timeline matches source-derived frame count (' + $expectedSyntheticFrames + ' frames at ' + $script:seqRateStr + ')'))
+    }
     [void](Assert ([math]::Abs($sum - $expectedFrames) -le $clipCount) 'timeline length maps from source durations at the sequence rate')
 
     # 8b. Supplemental synthetic 60fps pipeline validation (opt-in only).
@@ -1243,8 +1258,8 @@ function Main-Flow {
         } else {
             [void](Assert $false 'media bin metadata readable in 60fps mode')
         }
-        # 8b-ii. Timeline frame mapping at 60fps: already asserted above (120 frames
-        # from two 30-frame 60000/1001 sources). Re-confirm the mapping sum matches.
+        # 8b-ii. Timeline frame mapping at 60fps: already asserted above (dynamic
+        # frame count from source durations at sequence rate). Re-confirm mapping.
         [void](Assert ([math]::Abs($sum - $expectedFrames) -le $clipCount) ('60fps timeline frame mapping consistent (sum=' + [math]::Round($sum, 2) + ' expected=' + $expectedFrames + ')'))
         $script:obs['synthetic60_timeline_mapping_ok'] = $true
         # 8b-iii. 60p export: only attempted if the UI offers a 60p preset.
