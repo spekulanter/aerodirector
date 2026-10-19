@@ -832,6 +832,31 @@ function Probe-VideoDims([string]$path, [string]$factsFile) {
     # replaced by the consented overwrite", not a second full frame count.
     return (Invoke-Probe $path $factsFile $false 'export-dims')
 }
+function Probe-VideoDuration([string]$path, [string]$factsFile) {
+    # Read-only stream-level duration and frame count (no decode).  Used for
+    # playback-speed evidence: frame-rate/duration consistency and preview-vs-
+    # export duration comparison.  Does not call Invoke-Probe because that
+    # function's show_entries are fixed to width/height/rate; adding duration
+    # there would change the shape seen by every existing caller.
+    $a = @('-v', 'error', '-select_streams', 'v:0',
+           '-show_entries', 'stream=duration,nb_frames',
+           '-of', 'json', $path)
+    $errFile = [System.IO.Path]::ChangeExtension($factsFile, 'err.txt')
+    $code = Run-External $script:ffprobe $a $factsFile $errFile $script:probeTimeoutSec ('ffprobe ' + 'duration')
+    if (-not (Test-Path -LiteralPath $factsFile)) {
+        Say ('  duration probe produced no output (exit=' + $code + ')')
+        return $null
+    }
+    $raw = Get-Content -LiteralPath $factsFile -Raw -ErrorAction SilentlyContinue
+    if (-not $raw) { return $null }
+    try {
+        $j = (($raw | ConvertFrom-Json).streams | Where-Object { $_.duration -or $_.nb_frames } | Select-Object -First 1)
+        if (-not $j) { return $null }
+        $dur = $null; if ($null -ne $j.duration -and $j.duration -ne '') { $dur = [double]$j.duration }
+        $nf = $null;  if ($null -ne $j.nb_frames  -and $j.nb_frames  -ne '') { $nf  = [int64]$j.nb_frames }
+        return @{ duration = $dur; nb_frames = $nf }
+    } catch { return $null }
+}
 function Rate-Equals([string]$a, [string]$b) {
     $x = $a.Split('/'); $y = $b.Split('/')
     if ($x.Count -ne 2 -or $y.Count -ne 2) { return $false }
@@ -1380,6 +1405,30 @@ function Main-Flow {
     Say ("preview video: " + $vsnap)
     $script:obs['preview_video'] = $vsnap
     [void](Assert $video 'preview job produced a playable video element')
+    # Playback-speed evidence: preview duration vs expected timeline length.
+    # Only asserted when the DOM reported a finite positive duration; NaN or
+    # Infinity (metadata not yet available) is recorded but never fails.
+    $previewDurObs = $null
+    $previewDurExpected = $null
+    $previewDurDelta = $null
+    try {
+        $pvObj = ConvertFrom-Json $vsnap
+        if ($pvObj -and $pvObj.dur -and $pvObj.dur -gt 0 -and $pvObj.dur -lt [double]::MaxValue) {
+            $previewDurObs = [double]$pvObj.dur
+            $previewDurExpected = [double]$expectedFrames * 1001.0 / 30000.0
+            $previewDurDelta = [math]::Abs($previewDurObs - $previewDurExpected)
+            $previewDurOk = ($previewDurDelta -lt 0.5)
+            Say ("preview duration evidence: observed=" + $previewDurObs.ToString('0.000') + "s expected=" + $previewDurExpected.ToString('0.000') + "s delta=" + $previewDurDelta.ToString('0.000') + "s")
+            [void](Assert $previewDurOk ('preview duration within 0.5s of expected timeline length (' + $previewDurExpected.ToString('0.000') + 's)'))
+        } else {
+            Say ('preview duration evidence: DOM duration not usable (' + $pvObj.dur + ')')
+        }
+    } catch {
+        Say ('preview duration evidence: could not parse preview video snapshot')
+    }
+    $script:obs['preview_duration_observed_s'] = $previewDurObs
+    $script:obs['preview_duration_expected_s'] = $previewDurExpected
+    $script:obs['preview_duration_delta_s'] = $previewDurDelta
 
     $exportTimeout = $(if ($realMode) { 3600 } else { 300 })
     $refusalTimeout = 120
@@ -1445,6 +1494,26 @@ function Main-Flow {
     if ($term -ne 'done') { Fatal ('4K30 export did not reach the done state (state ' + $term + ')') }
     Close-ExportModal '4k30 done'
     Check-Export '4k30' (Probe-Video $export4k (Join-Path $RunRoot 'ffprobe-4k30.json')) 3840 2160 '30000/1001'
+    # Playback-speed evidence: 4K30 export duration consistency.
+    $durFacts4k = Probe-VideoDuration $export4k (Join-Path $RunRoot 'ffprobe-4k30-duration.json')
+    Say ("4k30 duration evidence: " + ($durFacts4k | ConvertTo-Json -Compress))
+    $script:obs['export_4k30_duration_facts'] = $durFacts4k
+    if ($durFacts4k -and $null -ne $durFacts4k.duration -and $null -ne $durFacts4k.nb_frames) {
+        $expDur4k = [double]$durFacts4k.nb_frames * 1001.0 / 30000.0
+        $durDelta4k = [math]::Abs([double]$durFacts4k.duration - $expDur4k)
+        Say ("4k30 duration consistency: stream=" + ([double]$durFacts4k.duration).ToString('0.000') + "s expected_from_frames=" + $expDur4k.ToString('0.000') + "s delta=" + $durDelta4k.ToString('0.000') + "s")
+        [void](Assert ($durDelta4k -lt (1001.0 / 30000.0)) ('4k30 export stream duration within 1 frame of nb_frames/rate (' + $expDur4k.ToString('0.000') + 's)'))
+    } else {
+        Say '4k30 duration evidence: stream duration or nb_frames not reported (cannot assert consistency)'
+    }
+    if ($durFacts4k -and $null -ne $durFacts4k.duration -and $null -ne $previewDurObs) {
+        $peDelta4k = [math]::Abs([double]$durFacts4k.duration - $previewDurObs)
+        Say ("4k30 preview-vs-export duration: delta=" + $peDelta4k.ToString('0.000') + "s")
+        $script:obs['export_4k30_preview_export_delta_s'] = $peDelta4k
+        [void](Assert ($peDelta4k -lt 0.5) '4k30 export stream duration within 0.5s of preview duration')
+    } else {
+        Say '4k30 preview-vs-export duration: one or both durations unavailable'
+    }
 
     # 12. Overwrite refusal: the same destination without consent must be
     # refused by the application AND leave the existing file bit-for-bit dated
@@ -1505,6 +1574,26 @@ function Main-Flow {
     if ($term -ne 'done') { Fatal ('1080p export did not reach the done state (state ' + $term + ')') }
     Close-ExportModal '1080p done'
     Check-Export '1080p' (Probe-Video $export1080 (Join-Path $RunRoot 'ffprobe-1080p.json')) 1920 1080 '30000/1001'
+    # Playback-speed evidence: 1080p export duration consistency.
+    $durFacts1080 = Probe-VideoDuration $export1080 (Join-Path $RunRoot 'ffprobe-1080p-duration.json')
+    Say ("1080p duration evidence: " + ($durFacts1080 | ConvertTo-Json -Compress))
+    $script:obs['export_1080p_duration_facts'] = $durFacts1080
+    if ($durFacts1080 -and $null -ne $durFacts1080.duration -and $null -ne $durFacts1080.nb_frames) {
+        $expDur1080 = [double]$durFacts1080.nb_frames * 1001.0 / 30000.0
+        $durDelta1080 = [math]::Abs([double]$durFacts1080.duration - $expDur1080)
+        Say ("1080p duration consistency: stream=" + ([double]$durFacts1080.duration).ToString('0.000') + "s expected_from_frames=" + $expDur1080.ToString('0.000') + "s delta=" + $durDelta1080.ToString('0.000') + "s")
+        [void](Assert ($durDelta1080 -lt (1001.0 / 30000.0)) ('1080p export stream duration within 1 frame of nb_frames/rate (' + $expDur1080.ToString('0.000') + 's)'))
+    } else {
+        Say '1080p duration evidence: stream duration or nb_frames not reported (cannot assert consistency)'
+    }
+    if ($durFacts1080 -and $null -ne $durFacts1080.duration -and $null -ne $previewDurObs) {
+        $peDelta1080 = [math]::Abs([double]$durFacts1080.duration - $previewDurObs)
+        Say ("1080p preview-vs-export duration: delta=" + $peDelta1080.ToString('0.000') + "s")
+        $script:obs['export_1080p_preview_export_delta_s'] = $peDelta1080
+        [void](Assert ($peDelta1080 -lt 0.5) '1080p export stream duration within 0.5s of preview duration')
+    } else {
+        Say '1080p preview-vs-export duration: one or both durations unavailable'
+    }
 
     # 16. Persist the continued edit and reopen once more.
     Stage '16 final-save-close-reopen'
