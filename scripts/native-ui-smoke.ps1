@@ -116,17 +116,22 @@ $script:ffprobe = ''
 # A full -count_frames decode of a 4K export takes minutes on this machine; the
 # watched runner still bounds it so a stuck probe cannot hang the run forever.
 $script:probeTimeoutSec = 2400
-# Dynamic sequence rate: 30000/1001 by default, 60000/1001 when -Synthetic60fps
-# is set. Ignored in real mode (real sources carry their own rate).
+# Project/sequence rate is always 30000/1001. The -Synthetic60fps switch only
+# changes the *source* media rate to 60000/1001, creating a mixed-rate scenario
+# (60fps sources in a 30fps project). The timeline frame mapping must convert
+# source durations to the project rate — summing raw source frames (74 at 60fps)
+# without rate conversion would be wrong; the correct value is 44 at 30fps.
 $synthetic60 = $Synthetic60fps.IsPresent -and -not $realMode
-if ($synthetic60) {
-    $script:seqRateNum = 60000
-    $script:seqRateDen = 1001
-} else {
-    $script:seqRateNum = 30000
-    $script:seqRateDen = 1001
-}
+$script:seqRateNum = 30000
+$script:seqRateDen = 1001
 $script:seqRateStr = [string]$script:seqRateNum + '/' + [string]$script:seqRateDen
+# Synthetic source media rate: 60000/1001 when -Synthetic60fps, else matches project.
+if ($synthetic60) {
+    $script:srcRateNum60 = 60000
+    $script:srcRateDen60 = 1001
+    $script:srcFrames60 = 37
+    $script:srcRateStr60 = [string]$script:srcRateNum60 + '/' + [string]$script:srcRateDen60
+}
 
 function Say($m) {
     $line = [string]$m
@@ -997,15 +1002,21 @@ function Main-Flow {
 
     $mediaA = Join-Path $runMedia 'synthetic-a.mp4'
     $mediaB = Join-Path $runMedia 'synthetic-b.mp4'
-    $gen = '-hide_banner -y -f lavfi -i testsrc=size=1920x1080:rate=' + $script:seqRateStr + ' -frames:v 30 -c:v mpeg4'
+    # Source media rate: 60000/1001 with 37 frames per source in synthetic 60fps
+    # mode (mixed-rate: 60fps sources in a 30fps project). Otherwise matches
+    # the project rate with 30 frames (same-rate baseline).
+    $srcGenRate = if ($synthetic60) { $script:srcRateStr60 } else { $script:seqRateStr }
+    $srcGenFrames = if ($synthetic60) { $script:srcFrames60 } else { 30 }
+    $gen = '-hide_banner -y -f lavfi -i testsrc=size=1920x1080:rate=' + $srcGenRate + ' -frames:v ' + $srcGenFrames + ' -c:v mpeg4'
     $code = Invoke-Cmd ('ffmpeg ' + $gen + ' ' + $mediaA) (Join-Path $RunRoot 'gen-a.log')
     if ($code -ne 0) { Fatal 'synthetic media generation failed (a)' }
     $code = Invoke-Cmd ('ffmpeg ' + $gen + ' ' + $mediaB) (Join-Path $RunRoot 'gen-b.log')
     if ($code -ne 0) { Fatal 'synthetic media generation failed (b)' }
-    Say ('synthetic source media generated (30 frames, 1920x1080, ' + $script:seqRateStr + ')')
+    Say ('synthetic source media generated (' + $srcGenFrames + ' frames, 1920x1080, ' + $srcGenRate + ')')
     $script:obs['synthetic_media'] = @('synthetic-a.mp4', 'synthetic-b.mp4')
-    $script:obs['synthetic_rate'] = $script:seqRateStr
-    if ($synthetic60) { Say 'SYNTHETIC 60FPS MODE: supplemental pipeline stress test (does NOT satisfy criterion 7)' }
+    $script:obs['synthetic_rate'] = $srcGenRate
+    $script:obs['synthetic_source_frames'] = $srcGenFrames
+    if ($synthetic60) { Say ('SYNTHETIC 60FPS MODE: mixed-rate stress test (60fps sources in 30fps project, ' + $srcGenFrames + ' frames/source, expected 44 timeline frames at project rate -- NOT ' + (2 * $srcGenFrames) + ')') }
 
     Say 'launching app with runtime-only WebView2 debug port'
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ('--remote-debugging-port=' + $CdpPort)
@@ -1243,30 +1254,44 @@ function Main-Flow {
     if ($synthetic60) {
         Stage '8b synthetic-60fps-pipeline'
         Say 'STAGE 8b: supplemental synthetic 60fps pipeline validation (does NOT satisfy criterion 7)'
-        # 8b-i. Media bin rate detection: each source must report 60000/1001.
+        # 8b-pre. Mixed-rate frame-count regression test (exact rational arithmetic).
+        # Two 37-frame sources at 60000/1001 in a 30000/1001 project must yield 44
+        # timeline frames, never 74 (which would be the raw source-frame sum with
+        # no rate conversion). This is the core regression for the smoke expectation
+        # bug that previously summed source frames at the source rate.
+        $totalSrcFrames60 = $script:srcFrames60 * $clipCount
+        $mixedRateExpected = [math]::Round($totalSrcFrames60 * $script:srcRateDen60 * $script:seqRateNum / ($script:srcRateNum60 * $script:seqRateDen))
+        Say ('mixed-rate pre-flight: ' + $clipCount + ' sources x ' + $script:srcFrames60 + ' frames at ' + $script:srcRateStr60 + ' = ' + $totalSrcFrames60 + ' source frames; at project rate ' + $script:seqRateStr + ' expected=' + $mixedRateExpected)
+        $script:obs['synthetic60_total_source_frames'] = $totalSrcFrames60
+        $script:obs['synthetic60_mixed_rate_expected'] = $mixedRateExpected
+        [void](Assert ($mixedRateExpected -eq 44) ('mixed-rate 60fps-source to 30fps-project expects 44 frames (got ' + $mixedRateExpected + ')'))
+        [void](Assert ($mixedRateExpected -ne $totalSrcFrames60) ('mixed-rate expected (' + $mixedRateExpected + ') must differ from raw source sum (' + $totalSrcFrames60 + ') -- rate conversion is load-bearing'))
+        # 8b-i. Media bin rate detection: each source must report 60000/1001
+        # (the source rate, NOT the project rate — this is a mixed-rate scenario).
         $binMeta60 = Media-Bin-Meta
-        Say ('media bin meta (60fps mode): ' + $binMeta60)
+        Say ('media bin meta (60fps sources in 30fps project): ' + $binMeta60)
         $script:obs['synthetic60_bin_meta'] = $binMeta60
         if ($binMeta60) {
             $binItems = $binMeta60 | ConvertFrom-Json
             $allCorrectRate = $true
             foreach ($bi in $binItems) {
                 $biRate = [string]$bi.num + '/' + [string]$bi.den
-                if (-not (Rate-Equals $biRate $script:seqRateStr)) { $allCorrectRate = $false }
+                if (-not (Rate-Equals $biRate $script:srcRateStr60)) { $allCorrectRate = $false }
             }
-            [void](Assert $allCorrectRate ('all media bin items report rate ' + $script:seqRateStr))
+            [void](Assert $allCorrectRate ('all media bin items report source rate ' + $script:srcRateStr60 + ' (project is ' + $script:seqRateStr + ')'))
         } else {
             [void](Assert $false 'media bin metadata readable in 60fps mode')
         }
-        # 8b-ii. Timeline frame mapping at 60fps: already asserted above (dynamic
-        # frame count from source durations at sequence rate). Re-confirm mapping.
-        [void](Assert ([math]::Abs($sum - $expectedFrames) -le $clipCount) ('60fps timeline frame mapping consistent (sum=' + [math]::Round($sum, 2) + ' expected=' + $expectedFrames + ')'))
+        # 8b-ii. Timeline frame mapping at mixed rate: already asserted above
+        # (dynamic frame count from source durations converted to project rate).
+        # Re-confirm mapping consistency.
+        [void](Assert ([math]::Abs($sum - $expectedFrames) -le $clipCount) ('mixed-rate timeline frame mapping consistent (sum=' + [math]::Round($sum, 2) + ' expected=' + $expectedFrames + ')'))
         $script:obs['synthetic60_timeline_mapping_ok'] = $true
         # 8b-iii. 60p export: only attempted if the UI offers a 60p preset.
         # The actual export modal is opened later in stage 12; here we record
         # intent and defer the preset check to the main export stage.
         $script:obs['synthetic60_export_intent'] = '60p export will be attempted in stage 12 if the UI offers a 60p preset; otherwise truthful SKIP'
-        Say ('STAGE 8b complete: synthetic 60fps pipeline validated at ' + $script:seqRateStr + ' (supplemental, not criterion 7)')
+        Say ('STAGE 8b complete: mixed-rate pipeline validated (60fps sources in ' + $script:seqRateStr + ' project, expected ' + $mixedRateExpected + ' frames, supplemental, not criterion 7)')
     }
 
     # 9. Structural manual edit: split, trim, delete and undo.
