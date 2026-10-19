@@ -3,13 +3,14 @@
 **Status:** OPEN 2026-10-19
 **URL:** https://github.com/spekulanter/aerodirector/pull/189
 **Branch:** `qwen/pr188-lattice-followup-20261019`
-**Worktree:** `/mnt/c/dev/aerodirector-wt/pr188-lattice-followup-20261019`
 **Base:** PR #188 `polly/pr187-frame-assertion-fix` head `59ef8b7c5b2e69bf1308fcc83d758961379c6048`
 **Head:** `0be1f8ea2ad773fae2b0bf0c4113a6a629b76b98` (1 commit)
 **Diff:** 1 file (`scripts/native-ui-smoke.ps1`), +27/-19 lines, test-only — zero production changes
 **Ancestry:** `git merge-base --is-ancestor 59ef8b7 0be1f8e` → EXIT:0 (VALID)
 
-## Immutable verification snapshot
+**Note:** This DELIVERY.md correction is shipped via PR #190.
+
+## Reproduce
 
 - **Reproduce:** `git diff 59ef8b7..0be1f8e -- scripts/native-ui-smoke.ps1 | sha256sum`
 
@@ -42,7 +43,7 @@ Aggregate (what the smoke script did):
 
 ### Changes
 
-1. **Replaced aggregate `[math]::Round` formula with per-clip `[int]` truncation**
+1. **Replaced aggregate `[math]::Round` formula with per-clip `[int]` cast/rounding**
    - Old: `$mixedRateExpected = [math]::Round($totalSrcFrames60 * $script:srcRateDen60 * $script:seqRateNum / ($script:srcRateNum60 * $script:seqRateDen))`
    - New: `$perClipExpected = [int]([long]$script:srcFrames60 * $script:srcRateDen60 * $script:seqRateNum / ($script:srcRateNum60 * $script:seqRateDen))`
    - New: `$mixedRateExpected = $perClipExpected * $clipCount`
