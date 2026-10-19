@@ -7,12 +7,10 @@
 **Base:** PR #188 `polly/pr187-frame-assertion-fix` head `59ef8b7c5b2e69bf1308fcc83d758961379c6048`
 **Head:** `0be1f8ea2ad773fae2b0bf0c4113a6a629b76b98` (1 commit)
 **Diff:** 1 file (`scripts/native-ui-smoke.ps1`), +27/-19 lines, test-only — zero production changes
-**Ancestry:** `git merge-base --is-ancestor 59ef8b7..0be1f8e` → EXIT:0 (VALID)
+**Ancestry:** `git merge-base --is-ancestor 59ef8b7 0be1f8e` → EXIT:0 (VALID)
 
 ## Immutable verification snapshot
 
-- **Diff:** `/mnt/c/dev/aerodirector-reviews/pr189-lattice-followup-20261019/diff.patch`
-- **SHA256:** (to be computed after push)
 - **Reproduce:** `git diff 59ef8b7..0be1f8e -- scripts/native-ui-smoke.ps1 | sha256sum`
 
 ## Gates
@@ -48,6 +46,7 @@ Aggregate (what the smoke script did):
    - Old: `$mixedRateExpected = [math]::Round($totalSrcFrames60 * $script:srcRateDen60 * $script:seqRateNum / ($script:srcRateNum60 * $script:seqRateDen))`
    - New: `$perClipExpected = [int]([long]$script:srcFrames60 * $script:srcRateDen60 * $script:seqRateNum / ($script:srcRateNum60 * $script:seqRateDen))`
    - New: `$mixedRateExpected = $perClipExpected * $clipCount`
+   - **Caveat:** PowerShell `[int]` uses banker's rounding (round half to even), not truncation. The app's `align_duration` uses true truncating integer division. The correct PowerShell equivalent for truncation is `[math]::Floor()`. Script fix tracked separately in PR #191.
 
 2. **Added per-clip assertion**
    - `Assert ($perClipExpected -eq 18)` — validates per-clip lattice alignment
