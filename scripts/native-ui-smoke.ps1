@@ -122,8 +122,8 @@ $script:probeTimeoutSec = 2400
 # source durations to the project rate using per-clip lattice truncation (like
 # the app's align_duration), not aggregate rounding. Two 37-frame sources at
 # 60000/1001 in a 30000/1001 project yield 36 timeline frames (18 per clip),
-# not 37 (aggregate Round of 74 source frames at project rate) or 44 (raw
-# source-frame sum with no project-rate conversion applied).
+# not 37 (aggregate Round of 74 source frames at project rate) or 44 (an
+# earlier incorrect hardcoded constant; the raw source sum is 74 = 2x37).
 $synthetic60 = $Synthetic60fps.IsPresent -and -not $realMode
 $script:seqRateNum = 30000
 $script:seqRateDen = 1001
@@ -1247,7 +1247,11 @@ function Main-Flow {
         # not aggregate rounding. Exact integer arithmetic: both rates share denominator 1001,
         # so it cancels — per-clip = srcFrames * seqRateNum / srcRateNum = srcFrames * 30000 / 60000.
         # Two 37-frame sources → 36 frames (18 per clip), not 37 (aggregate Round of 74 source
-        # frames at project rate) or 44 (raw source-frame sum, no project-rate conversion).
+        # frames at project rate) or 44 (an earlier incorrect hardcoded constant; raw source sum is 74 = 2x37).
+        # Guard: the cancellation only holds because both denominators are 1001.
+        if ($script:srcRateDen60 -ne $script:seqRateDen) {
+            throw "synthetic60 denominator mismatch: srcRateDen60=$($script:srcRateDen60) seqRateDen=$($script:seqRateDen); cannot cancel denominators in integer formula"
+        }
         if ($synthetic60) {
             $perClipFrames = [long][math]::Floor([long]$script:srcFrames60 * $script:seqRateNum / $script:srcRateNum60)
             $expectedSyntheticFrames = $perClipFrames * $clipCount
