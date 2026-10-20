@@ -1248,11 +1248,13 @@ function Main-Flow {
         # so it cancels — per-clip = srcFrames * seqRateNum / srcRateNum = srcFrames * 30000 / 60000.
         # Two 37-frame sources → 36 frames (18 per clip), not 37 (aggregate Round of 74 source
         # frames at project rate) or 44 (an earlier incorrect hardcoded constant; raw source sum is 74 = 2x37).
-        # Guard: the cancellation only holds because both denominators are 1001.
-        if ($script:srcRateDen60 -ne $script:seqRateDen) {
-            throw "synthetic60 denominator mismatch: srcRateDen60=$($script:srcRateDen60) seqRateDen=$($script:seqRateDen); cannot cancel denominators in integer formula"
-        }
         if ($synthetic60) {
+            # Guard: the cancellation only holds because both denominators are 1001.
+            # This guard runs ONLY in -Synthetic60fps mode; in default synthetic mode
+            # srcRateDen60 is unset (the source rate matches the project rate).
+            if ($script:srcRateDen60 -ne $script:seqRateDen) {
+                throw "synthetic60 denominator mismatch: srcRateDen60=$($script:srcRateDen60) seqRateDen=$($script:seqRateDen); cannot cancel denominators in integer formula"
+            }
             $perClipFrames = [long][math]::Floor([long]$script:srcFrames60 * $script:seqRateNum / $script:srcRateNum60)
             $expectedSyntheticFrames = $perClipFrames * $clipCount
         } else {
