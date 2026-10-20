@@ -13,6 +13,7 @@ import type { RateStatus } from './rateState';
 import { decideInit, decideOpenOrCreate, decideResync, initialSession, sessionReducer } from './jobSession';
 import { recordRecentProject, removeRecentProject, shouldRemoveRecentOnOpenFailure } from './recentProjects';
 import { saveSuccessNoticeText } from './noticeText';
+import { createNoticeController } from './noticeController';
 
 type Adapter = typeof nativeApi | typeof demoApi;
 
@@ -79,25 +80,15 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   // Bumped when a new/open/close starts, so a slower startup read cannot
   // overwrite the newer lifecycle outcome.
   const lifecycleEpoch = useRef(0);
-  // Tracks the auto-dismiss timeout for transient notices. Cleared before
-  // every new notice so a stale timeout cannot blank a newer one.
-  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const showNotice = useCallback((text: string, delayMs = 2000) => {
-    if (noticeTimerRef.current !== null) clearTimeout(noticeTimerRef.current);
-    setNotice(text);
-    noticeTimerRef.current = setTimeout(() => {
-      noticeTimerRef.current = null;
-      setNotice(null);
-    }, delayMs);
-  }, []);
+  // Owns notice lifetime: transient success notices auto-dismiss, cancellation
+  // notices persist (see noticeController.ts). A newer notice cancels any
+  // pending dismiss so a stale timeout cannot blank it.
+  const notices = useMemo(() => createNoticeController(setNotice), []);
 
   // Clean up any pending notice timer on unmount.
   useEffect(() => {
-    return () => {
-      if (noticeTimerRef.current !== null) clearTimeout(noticeTimerRef.current);
-    };
-  }, []);
+    return () => notices.clear();
+  }, [notices]);
 
   // Forget the rate (or set a created project's real one) for a new lifecycle.
   const resetRate = useCallback((known: FrameRate | null) => {
@@ -174,9 +165,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const run = useCallback(
     async (action: () => Promise<void>): Promise<boolean> => {
       setBusy(true);
-      if (noticeTimerRef.current !== null) clearTimeout(noticeTimerRef.current);
-      noticeTimerRef.current = null;
-      setNotice(null);
+      notices.clear();
       try {
         await action();
         return true;
@@ -187,7 +176,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         setBusy(false);
       }
     },
-    [fail],
+    [fail, notices],
   );
 
   const newProject = useCallback(
@@ -210,7 +199,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         if (api.mode === 'native') {
           const path = await nativeApi.pickOpenPath();
           if (path === null) {
-            setNotice('Open cancelled.');
+            notices.cancelled('open');
             return;
           }
           lifecycleEpoch.current += 1;
@@ -222,7 +211,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         }
         // A cancelled open returns no project: keep the current state and session.
         if (decideOpenOrCreate(opened !== null) === 'none') {
-          setNotice('Open cancelled.');
+          notices.cancelled('open');
           return;
         }
         setState(opened);
@@ -231,7 +220,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         dispatchSession({ type: 'begin' });
         setFailure(null);
       }),
-    [api, run, resetRate, loadRate],
+    [api, run, resetRate, loadRate, notices],
   );
 
   // Open a specific path directly (no file dialog). Used by Home recent-projects
@@ -270,9 +259,9 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       run(async () => {
         await api.save();
         setState(await api.getState());
-        showNotice(saveSuccessNoticeText('save'));
+        notices.show(saveSuccessNoticeText('save'));
       }),
-    [api, run, showNotice],
+    [api, run, notices],
   );
 
   const saveAs = useCallback(
@@ -281,7 +270,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         if (api.mode === 'native') {
           const path = await nativeApi.pickSavePath(fileName(stateRef.current?.project_path ?? null));
           if (path === null) {
-            setNotice('Save As cancelled.');
+            notices.cancelled('saveAs');
             return;
           }
           await nativeApi.saveAs(path);
@@ -290,9 +279,9 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
           await api.saveAs(fileName(stateRef.current?.project_path ?? null));
         }
         setState(await api.getState());
-        showNotice(saveSuccessNoticeText('saveAs'));
+        notices.show(saveSuccessNoticeText('saveAs'));
       }),
-    [api, run, showNotice],
+    [api, run, notices],
   );
 
   const closeProject = useCallback(
