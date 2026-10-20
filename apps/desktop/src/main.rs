@@ -57,6 +57,12 @@ impl From<SessionError> for ApiError {
 /// A NotFound here (e.g. Win32 53/67) can mean the host or share is merely
 /// unreachable, so it is not proof the project file is gone.
 fn is_network_path(path: &str) -> bool {
+    is_network_path_with(path, &is_mapped_network_drive)
+}
+
+/// Testable core: classifies a path using an injectable drive classifier.
+/// Production calls `is_mapped_network_drive`; tests inject a fake.
+fn is_network_path_with(path: &str, drive_check: &dyn Fn(&str) -> bool) -> bool {
     let p = path.replace('/', "\\");
     if let Some(r) = p.strip_prefix("\\\\?\\UNC\\") {
         return !r.is_empty();
@@ -72,7 +78,7 @@ fn is_network_path(path: &str) -> bool {
         return true;
     }
     // Check for mapped network drives (e.g., Z:\ where Z: is a network share)
-    is_mapped_network_drive(path)
+    drive_check(&p)
 }
 
 /// Detects whether a path refers to a mapped network drive (Windows-only).
@@ -656,6 +662,46 @@ mod tests {
                 "non-windows stub should return false: {p}"
             );
         }
+    }
+
+    #[test]
+    fn extended_length_prefix_does_not_bypass_mapped_drive_check() {
+        // Regression: \\?\Z:\project.json must NOT be short-circuited to "not network".
+        // The \\?\ prefix is a Windows extended-length path marker; it does not change
+        // the drive kind.  After stripping, Z:\project.json reaches the drive check.
+        //
+        // Inject a fake drive classifier that returns true for Z: so the test is
+        // platform-independent and actually fails on the pre-fix base (which
+        // short-circuited \\?\ before reaching the drive check).
+        let fake_drive_check = |path: &str| -> bool {
+            let p = path.replace('/', "\\");
+            p.len() >= 2 && p.as_bytes()[1..].starts_with(b":") && p[..1].eq_ignore_ascii_case("Z")
+        };
+
+        // \\?\Z:\... must reach the drive classifier and return true (same as Z:\...)
+        assert!(
+            is_network_path_with(r"\\?\Z:\project.json", &fake_drive_check),
+            "extended-length prefix must not bypass mapped-drive classification"
+        );
+        assert!(
+            is_network_path_with(r"Z:\project.json", &fake_drive_check),
+            "plain Z:\\ path must be classified as network"
+        );
+        // Local drive with extended-length prefix stays non-network
+        assert!(!is_network_path_with(r"\\?\C:\p.json", &fake_drive_check));
+        assert!(!is_network_path_with(
+            r"\\?\D:\project\file.json",
+            &fake_drive_check
+        ));
+        // UNC under extended-length prefix still detected (no drive check needed)
+        assert!(is_network_path(r"\\?\UNC\server\share\p.json"));
+    }
+
+    #[test]
+    fn open_error_extended_length_local_path_stays_not_found() {
+        let nf = || SessionError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, "gone"));
+        // \\?\C:\... is a local path — not_found must NOT be downgraded
+        assert_eq!(open_error(r"\\?\C:\gone\p.json", nf()).code, "not_found");
     }
 
     #[test]
