@@ -131,6 +131,7 @@ pub enum EditRequest {
     /// Set per-clip transition duration in frames (0 = hard cut).
     SetTransition {
         clip_id: ClipId,
+        #[cfg_attr(feature = "specta", specta(type = f64))]
         frames: u64,
     },
 }
@@ -158,6 +159,7 @@ pub struct TimelineClip {
     pub audio_gain_db: f64,
     pub audio_fade_in: SeqTime,
     pub audio_fade_out: SeqTime,
+    #[cfg_attr(feature = "specta", specta(type = f64))]
     pub transition_in_frames: u64,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
