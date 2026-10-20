@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { FrameRate } from '../bindings';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
+import { isValidDimension } from './dimensionValidation.ts';
 
 export const FRAME_RATES: FrameRate[] = [
   '24000/1001',
@@ -47,8 +48,7 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
   const [frameRate, setFrameRate] = useState<FrameRate>('30000/1001');
   const [width, setWidth] = useState(3840);
   const [height, setHeight] = useState(2160);
-  const invalid =
-    !Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 4294967295 || height > 4294967295;
+  const invalid = !isValidDimension(width, height);
   return (
     <Modal>
       <h2>New Project</h2>
