@@ -64,21 +64,29 @@ fn is_network_path(path: &str) -> bool {
 /// Production calls `is_mapped_network_drive`; tests inject a fake.
 fn is_network_path_with(path: &str, drive_check: &dyn Fn(&str) -> bool) -> bool {
     let p = path.replace('/', "\\");
-    if let Some(r) = p.strip_prefix("\\\\?\\UNC\\") {
-        return !r.is_empty();
+    // Case-insensitive check for \\?\UNC\ prefix (Windows accepts any case).
+    // Use get(..8) instead of [..8] to avoid panicking when a non-ASCII
+    // character straddles byte 8 (not a valid char boundary).
+    if p.get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("\\\\?\\UNC\\"))
+    {
+        return p.len() > 8;
     }
-    if p.starts_with("\\\\?\\") {
-        return false;
-    }
+    // Strip the Windows extended-length path prefix (\\?\) before further
+    // classification.  A path like \\?\Z:\project.json is still a mapped-drive
+    // path — the prefix only disables path normalisation, it does not change
+    // the drive kind.
+    let stripped = p.strip_prefix("\\\\?\\").unwrap_or(&p);
     // Check for UNC paths (\\server\share or //server/share)
-    if p.strip_prefix("\\\\")
+    if stripped
+        .strip_prefix("\\\\")
         .and_then(|rest| rest.split('\\').next())
         .is_some_and(|server| !server.is_empty())
     {
         return true;
     }
     // Check for mapped network drives (e.g., Z:\ where Z: is a network share)
-    drive_check(&p)
+    drive_check(stripped)
 }
 
 /// Detects whether a path refers to a mapped network drive (Windows-only).
@@ -675,7 +683,10 @@ mod tests {
         // short-circuited \\?\ before reaching the drive check).
         let fake_drive_check = |path: &str| -> bool {
             let p = path.replace('/', "\\");
-            p.len() >= 2 && p.as_bytes()[1..].starts_with(b":") && p[..1].eq_ignore_ascii_case("Z")
+            p.len() >= 2
+                && p.as_bytes()[1..].starts_with(b":")
+                && p.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
+                && p.bytes().nth(2).is_none_or(|b| b == b'\\')
         };
 
         // \\?\Z:\... must reach the drive classifier and return true (same as Z:\...)
@@ -695,6 +706,32 @@ mod tests {
         ));
         // UNC under extended-length prefix still detected (no drive check needed)
         assert!(is_network_path(r"\\?\UNC\server\share\p.json"));
+        // Case-insensitive UNC prefix (Windows accepts any case)
+        assert!(
+            is_network_path(r"\\?\unc\server\share\p.json"),
+            "lowercase unc must be recognized as UNC"
+        );
+        assert!(
+            is_network_path(r"\\?\Unc\server\share\p.json"),
+            "mixed-case Unc must be recognized as UNC"
+        );
+        // Malformed extended drive prefixes: drive_check must reject gracefully
+        // (non-ASCII byte at position 0, non-letter at position 0, extra letter before colon).
+        assert!(!is_network_path_with(r"\\?中:\p.json", &fake_drive_check));
+        assert!(!is_network_path_with(r"\\??\p.json", &fake_drive_check));
+        assert!(!is_network_path_with(r"\\?\AB:\p.json", &fake_drive_check));
+        assert!(!is_network_path_with("", &fake_drive_check));
+    }
+
+    #[test]
+    fn non_ascii_byte_boundary_does_not_panic() {
+        // Regression: a multibyte UTF-8 character straddling byte 8 must not
+        // panic the UNC prefix check.  In `\\?\UNC中`, the character 中
+        // (U+4E2D, UTF-8: E4 B8 AD) starts at byte 7, so byte 8 falls inside
+        // the character — p[..8] would panic, p.get(..8) returns None.
+        assert!(!is_network_path(r"\\?\UNC中"));
+        // Non-ASCII at other prefix positions must also be safe
+        assert!(!is_network_path(r"\\?中\p.json"));
     }
 
     #[test]
