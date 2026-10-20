@@ -91,13 +91,13 @@ fn is_mapped_network_drive(path: &str) -> bool {
     }
     let drive_letter = &p[..2];
     let root = format!("{}\\", drive_letter);
-    
+
     // Convert to wide string for Windows API
     let wide: Vec<u16> = std::ffi::OsStr::new(&root)
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
-    
+
     // GetDriveTypeW returns DRIVE_REMOTE (6) for mapped network drives
     let drive_type = unsafe { GetDriveTypeW(wide.as_ptr()) };
     drive_type == DRIVE_REMOTE
@@ -639,13 +639,22 @@ mod tests {
 
     #[test]
     fn mapped_drive_detection_local_drive_not_network() {
-        // Local drives (C:, D:, etc.) should not be detected as network drives
-        // On non-Windows, is_mapped_network_drive always returns false
-        // On Windows, GetDriveTypeW returns DRIVE_FIXED (3) for local drives, not DRIVE_REMOTE (6)
-        for p in [r"C:\p.json", r"D:\project\file.json", r"Z:\"] {
-            // This test verifies the function doesn't crash and returns a boolean
-            // Actual Windows behavior requires a real Windows environment
-            let _ = is_mapped_network_drive(p);
+        // Local fixed drives (C:, D:, etc.) must never be classified as network drives.
+        // On non-Windows, is_mapped_network_drive is a stub returning false.
+        // On Windows, GetDriveTypeW returns DRIVE_FIXED (3) for local drives, not DRIVE_REMOTE (6).
+        for p in [r"C:\p.json", r"D:\project\file.json"] {
+            assert!(
+                !is_mapped_network_drive(p),
+                "local drive should not be network: {p}"
+            );
+        }
+        // On non-Windows, any drive letter returns false (stub implementation)
+        #[cfg(not(windows))]
+        for p in [r"Z:\p.json", r"X:\", r"Y:\project.json"] {
+            assert!(
+                !is_mapped_network_drive(p),
+                "non-windows stub should return false: {p}"
+            );
         }
     }
 
