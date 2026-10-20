@@ -848,22 +848,32 @@ function Timeline-EndFrames {
     return (($n[0] * 3600 + $n[1] * 60 + $n[2]) * $rate + $n[3])
 }
 function Timeline-SeekIntoClip([int]$index) {
-    # Dispatch a click on the clip element itself at its horizontal centre.
+    # Dispatch a click on the clip element at its horizontal centre, then
+    # assert the playhead landed strictly inside the selected clip's bounds.
+    #
     # The TimelineClip onClick handler calls stopPropagation (so the timeline
     # container click does not also fire) and setPlayheadFromClientX(clientX),
     # which converts the pixel position to a frame via flicksAtX.  Without
     # this the playhead stays wherever it was left (frame 0 after append)
     # and split rejects the keypress as "outside the selected clip".
-    # Returns JSON: {ok, before, after, markerExists, tcChanged}.
-    # The timecode text change proves the React playhead state actually updated
-    # (a dispatched-but-ineffective event would leave the text unchanged).
+    #
+    # Success criterion: the playhead marker's pixel X (container-relative)
+    # falls strictly inside the clip's [left, left+width) in the same
+    # coordinate system.  This replaces the weaker "any timecode change"
+    # check, which could pass if the playhead moved to a different clip.
+    #
+    # The timecode text change is kept as a diagnostic, not the assertion.
     #
     # The click dispatch and the timecode observation are split into two
     # phases: dispatch first, then poll.  React batches state updates from
     # the click handler and re-renders asynchronously, so a synchronous
     # read of .StatusMono immediately after dispatchEvent captures the
     # pre-update text.  Polling with a short deadline accounts for the
-    # render cycle without weakening the assertion.
+    # render cycle.
+    #
+    # Returns JSON: {ok, before, after, tcChanged, markerExists,
+    #                clipLeft, clipWidth, playheadX, insideClip,
+    #                clipWidthDiag}
     $checkClip = "(()=>{" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
         "return !!clips[" + $index + "];})()"
@@ -871,10 +881,9 @@ function Timeline-SeekIntoClip([int]$index) {
     if ($hasClip -ne $true) { return '{"ok":false,"reason":"missing"}' }
     $tcJs = "(()=>{const s=document.querySelector('.StatusMono');return s?s.textContent:''})()"
     $before = (Dom $tcJs)
-    # B1 fix: require before to be a non-null, non-empty string.  A $null
-    # from Dom (CDP failure) or '' (missing .StatusMono) cannot serve as a
-    # valid baseline — comparing $null -ne "some string" yields $true in
-    # PowerShell 5.1, which would falsely report a timecode change.
+    # Require before to be a non-null, non-empty string.  A $null from Dom
+    # (CDP failure) or '' (missing .StatusMono) cannot serve as a valid
+    # baseline -- comparing $null -ne "some string" yields $true in PS 5.1.
     if ($null -eq $before -or $before -eq '') {
         return '{"ok":false,"reason":"missing-before"}'
     }
@@ -889,30 +898,86 @@ function Timeline-SeekIntoClip([int]$index) {
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 100
         $candidate = (Dom $tcJs)
-        # B1 fix: skip null/empty reads — they are CDP or DOM failures, not
-        # valid timecode observations.  Only accept a real string that differs
+        # Skip null/empty reads -- they are CDP or DOM failures, not valid
+        # timecode observations.  Only accept a real string that differs
         # from the validated before value.
         if ($null -ne $candidate -and $candidate -ne '' -and $candidate -ne $before) {
             $after = $candidate
             break
         }
     }
-    $markerJs = "(function(){return document.querySelector('.TimelinePlayhead')!==null})()"
-    $markerExists = ((Dom $markerJs) -eq $true)
-    # B1 fix: $after is only set when a valid differing string was observed.
-    # If the poll exhausted the deadline without a valid read, $after stays
-    # $null and the reason is 'timeout' (or 'read-failed' if every poll
-    # returned null/empty).
+    # $after is only set when a valid differing string was observed.  If the
+    # poll exhausted the deadline without a valid read, $after stays $null.
     if ($null -eq $after) {
         return '{"ok":false,"reason":"timeout","before":"' + $before + '"}'
     }
-    $changed = ($after -ne $before)
+    $tcChanged = ($after -ne $before)
+    # --- Geometric assertion: playhead strictly inside the clip ----------
+    # Read the clip's bounding rect and the playhead marker's container-
+    # relative X in a single JS evaluation.  Using the same container space
+    # as the app's flicksAtX / containerXForFlicks avoids coordinate-system
+    # mismatch.  The clip's width is also returned as a diagnostic so that
+    # sub-pixel or minimum-width clips can be identified.
+    $geoJs = "(()=>{" + `
+        "const ct=document.querySelector('.Timeline');" + `
+        "if(!ct)return JSON.stringify({error:'no-container'});" + `
+        "const cr=ct.getBoundingClientRect();" + `
+        "const sl=ct.scrollLeft||0;" + `
+        "const clips=document.querySelectorAll('.TimelineClip');" + `
+        "const clip=clips[" + $index + "];" + `
+        "if(!clip)return JSON.stringify({error:'no-clip'});" + `
+        "const clipR=clip.getBoundingClientRect();" + `
+        "const cL=clipR.left-cr.left+sl;" + `
+        "const cW=clipR.width;" + `
+        "const mk=document.querySelector('.TimelinePlayhead');" + `
+        "if(!mk)return JSON.stringify({error:'no-marker',clipLeft:cL,clipWidth:cW});" + `
+        "const mkR=mk.getBoundingClientRect();" + `
+        "const pX=mkR.left-cr.left+sl;" + `
+        "return JSON.stringify({clipLeft:cL,clipWidth:cW,playheadX:pX});})()"
+    $geoRaw = (Dom $geoJs)
+    $geo = $null
+    try { $geo = $geoRaw | ConvertFrom-Json } catch { $geo = $null }
+    $markerExists = ($null -ne $geo -and $null -eq $geo.error -or ($null -ne $geo -and $geo.error -ne 'no-marker'))
+    # Re-check markerExists cleanly: the JS returned error:'no-marker' when
+    # the playhead element is absent, or numeric coords when it is present.
+    if ($null -eq $geo -or $null -ne $geo.error) {
+        # JS-level failure (no container, no clip, or no marker).  The
+        # diagnostic fields are unavailable; fall back to timecode-only.
+        $result = @{
+            ok = $false
+            reason = if ($null -ne $geo -and $geo.error) { $geo.error } else { 'geo-read-failed' }
+            before = $before
+            after = $after
+            tcChanged = $tcChanged
+        }
+        return ($result | ConvertTo-Json -Compress)
+    }
+    $clipLeft = [double]$geo.clipLeft
+    $clipWidth = [double]$geo.clipWidth
+    $playheadX = [double]$geo.playheadX
+    $clipRight = $clipLeft + $clipWidth
+    # Strict containment: playhead must be >= clip left edge and strictly
+    # less than the right edge.  A click at the exact centre maps to the
+    # clip midpoint, so the playhead should land near clipLeft + clipWidth/2.
+    # The >= left / < right convention matches flicksAtX's box.left <= x <
+    # box.left + box.width half-open interval.
+    $insideClip = ($playheadX -ge $clipLeft -and $playheadX -lt $clipRight)
+    # Diagnostic: flag clips at the minimum 100px CSS width, where the
+    # visual box is wider than the temporal duration and a midpoint click
+    # may not correspond to the temporal midpoint.
+    $clipWidthDiag = 'normal'
+    if ($clipWidth -le 100.5) { $clipWidthDiag = 'min-width' }
     $result = @{
-        ok = ($changed -and $markerExists)
+        ok = ($tcChanged -and $insideClip)
         before = $before
         after = $after
-        markerExists = $markerExists
-        tcChanged = $changed
+        tcChanged = $tcChanged
+        markerExists = $true
+        clipLeft = [math]::Round($clipLeft, 1)
+        clipWidth = [math]::Round($clipWidth, 1)
+        playheadX = [math]::Round($playheadX, 1)
+        insideClip = $insideClip
+        clipWidthDiag = $clipWidthDiag
     }
     return ($result | ConvertTo-Json -Compress)
 }
@@ -1292,12 +1357,16 @@ function Main-Flow {
     # Without this the playhead stays at frame 0 (left over from append)
     # and the split handler rejects the keypress because the playhead is
     # outside the selected clip's [sequence_start, clipEnd) range.
-    # The seek returns JSON with timecode before/after — verify the playhead
-    # actually moved (a dispatched-but-ineffective event cannot pass).
+    # The seek returns JSON with geometric verification: the playhead
+    # marker's pixel X must fall strictly inside the clip's [left, right)
+    # in container-relative coordinates (same system as flicksAtX).
     $seekRaw = Timeline-SeekIntoClip $midIdx
     $seekObj = $seekRaw | ConvertFrom-Json
     [void](Assert ($seekObj.ok -eq $true) ('seek playhead into clip ' + $midIdx))
-    Say ('playhead: "' + $seekObj.before + '" -> "' + $seekObj.after + '"')
+    Say ('playhead tc: "' + $seekObj.before + '" -> "' + $seekObj.after + '"')
+    if ($null -ne $seekObj.clipLeft) {
+        Say ('seek geometry: clipLeft=' + $seekObj.clipLeft + ' clipWidth=' + $seekObj.clipWidth + ' playheadX=' + $seekObj.playheadX + ' inside=' + $seekObj.insideClip + ' diag=' + $seekObj.clipWidthDiag)
+    }
     Start-Sleep -Milliseconds 300
     [void](Dom-PressSplitKey)
     Start-Sleep -Milliseconds 500
