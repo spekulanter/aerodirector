@@ -849,39 +849,32 @@ function Timeline-EndFrames {
 }
 function Timeline-SeekIntoClip([int]$index) {
     # Dispatch a click on the clip element at its horizontal centre, then
-    # assert the playhead landed in the strict interior of the selected clip.
+    # assert the playhead landed in the strict temporal interior of the
+    # selected clip: sequence_start < playhead < clipEnd (matching the
+    # split handler's boundary check).
     #
-    # The TimelineClip onClick handler calls stopPropagation (so the timeline
-    # container click does not also fire) and setPlayheadFromClientX(clientX),
-    # which converts the pixel position to a frame via flicksAtX.  Without
-    # this the playhead stays wherever it was left (frame 0 after append)
-    # and split rejects the keypress as "outside the selected clip".
+    # The Timeline container exposes data-playhead (current playhead in
+    # flicks) and each TimelineClip exposes data-clip-start / data-clip-end
+    # (temporal bounds in flicks).  These are stable, rate-independent,
+    # integer attributes set by the production component -- no React fiber
+    # introspection, no pixel-to-temporal approximation.
     #
     # Success criterion (all must hold):
-    #   1. Pre-click playhead position was captured (proves geometry works).
+    #   1. Pre-click playhead flicks captured from data-playhead.
     #   2. Post-click playhead differs from pre-click (click was not a no-op).
-    #   3. Post-click playhead is in the strict interior (clipLeft, clipRight)
-    #      matching the split handler's sequence_start < at < clipEnd.
-    # Pixel coordinates are content-area (offset by ct.clientLeft from the
-    # border-box getBoundingClientRect).  Border-aware pixel values are
-    # retained as diagnostics only.
+    #   3. Post-click playhead is in strict temporal interior:
+    #      clipStart < playhead < clipEnd.
+    #   4. The clip has an interior point (clipEnd - clipStart > 1 flick).
+    #      Clips with no interior are reported as skipped, not failed.
     #
-    # The timecode text change is diagnostic only -- it proves React state
-    # updated but does not identify which clip the playhead landed in.
-    # Missing .StatusMono does not fail the assertion.
+    # Pixel coordinates (content-area, border-corrected) are retained as
+    # diagnostics only.  Timecode is diagnostic only; missing .StatusMono
+    # does not fail the assertion.
     #
-    # For min-width clips (CSS 100px floor), the visual box extends beyond
-    # the temporal extent.  Pixel strict-interior is necessary but not
-    # sufficient for temporal interior.  The JS reads React fiber clip props
-    # (sequence_start, duration) when available and asserts temporal strict
-    # interior.  If fiber data is unavailable, the result includes
-    # temporalVerified:false so the caller can decide.
-    #
-    # Returns JSON: {ok, reason?, before, after, tcChanged,
-    #                clipLeft, clipWidth, playheadX, playheadXBefore,
-    #                moved, insideClip, clipWidthDiag,
-    #                seqStartFlicks?, clipEndFlicks?, playheadFlicks?,
-    #                temporalVerified?}
+    # Returns JSON: {ok, reason?, skipped?, before, after, tcChanged,
+    #                clipStart, clipEnd, playhead, playheadBefore,
+    #                moved, temporalInterior,
+    #                clipLeft?, clipWidth?, playheadX?, clipWidthDiag?}
     $checkClip = "(()=>{" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
         "return !!clips[" + $index + "];})()"
@@ -889,58 +882,39 @@ function Timeline-SeekIntoClip([int]$index) {
     if ($hasClip -ne $true) { return '{"ok":false,"reason":"missing"}' }
     $tcJs = "(()=>{const s=document.querySelector('.StatusMono');return s?s.textContent:''})()"
     $before = (Dom $tcJs)
-    # before is diagnostic; a missing/empty StatusMono does not fail the
-    # assertion (timecode is not the success criterion).
     if ($null -eq $before) { $before = '' }
-    # --- Geometry JS (defined once, used for pre-click and post-click) ---
-    # All coordinates offset by ct.clientLeft to convert from border-box
-    # (getBoundingClientRect) to content area, matching the app's
-    # flicksAtX / containerXForFlicks which operate in content space.
-    # Also attempts React fiber introspection to read the clip's
-    # sequence_start and duration for temporal containment verification.
-    $geoJs = "(()=>{" + `
+    # --- Temporal+pixel read JS (defined once, used pre- and post-click) -
+    # Reads stable data attributes (flicks) and pixel geometry in one call.
+    $readJs = "(()=>{" + `
         "const ct=document.querySelector('.Timeline');" + `
         "if(!ct)return JSON.stringify({error:'no-container'});" + `
-        "const cr=ct.getBoundingClientRect();" + `
-        "const bl=ct.clientLeft||0;" + `
-        "const sl=ct.scrollLeft||0;" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
         "const clip=clips[" + $index + "];" + `
         "if(!clip)return JSON.stringify({error:'no-clip'});" + `
+        "const ph=ct.getAttribute('data-playhead');" + `
+        "const cs=clip.getAttribute('data-clip-start');" + `
+        "const ce=clip.getAttribute('data-clip-end');" + `
+        "if(ph===null||cs===null||ce===null)" + `
+        "  return JSON.stringify({error:'missing-data-attrs',ph:ph,cs:cs,ce:ce});" + `
+        "const cr=ct.getBoundingClientRect();" + `
+        "const bl=ct.clientLeft||0;" + `
+        "const sl=ct.scrollLeft||0;" + `
         "const clipR=clip.getBoundingClientRect();" + `
         "const cL=clipR.left-cr.left-bl+sl;" + `
         "const cW=clipR.width;" + `
         "const mk=document.querySelector('.TimelinePlayhead');" + `
-        "if(!mk)return JSON.stringify({error:'no-marker',clipLeft:cL,clipWidth:cW});" + `
-        "const mkR=mk.getBoundingClientRect();" + `
-        "const pX=mkR.left-cr.left-bl+sl;" + `
-        "let ss=null,dur=null;" + `
-        "try{" + `
-          "const ks=Object.keys(clip);" + `
-          "for(let i=0;i<ks.length;i++){" + `
-            "if(ks[i].indexOf('__reactFiber')===0||ks[i].indexOf('__reactInternalInstance')===0){" + `
-              "let f=clip[ks[i]];let depth=0;" + `
-              "while(f&&depth<30){" + `
-                "var p=f.pendingProps;" + `
-                "if(p&&p.clip&&p.clip.sequence_start!==undefined&&p.clip.clip_id){" + `
-                  "ss=p.clip.sequence_start;dur=p.clip.duration;break;" + `
-                "}" + `
-                "f=f.return;depth++;" + `
-              "}" + `
-              "if(ss!==null)break;" + `
-            "}" + `
-          "}" + `
-        "}catch(e){}" + `
-        "return JSON.stringify({clipLeft:cL,clipWidth:cW,playheadX:pX,seqStart:ss,duration:dur});})()"
-    # --- Pre-click playhead position (proves geometry read works) -------
-    $preGeoRaw = (Dom $geoJs)
-    $preGeo = $null
-    try { $preGeo = $preGeoRaw | ConvertFrom-Json } catch { $preGeo = $null }
-    $playheadXBefore = $null
-    if ($null -ne $preGeo) {
-        $preProps = $preGeo.PSObject.Properties | ForEach-Object { $_.Name }
-        if ('playheadX' -in $preProps -and $null -ne $preGeo.playheadX) {
-            $playheadXBefore = [math]::Round([double]$preGeo.playheadX, 1)
+        "var pX=null;" + `
+        "if(mk){const mkR=mk.getBoundingClientRect();pX=mkR.left-cr.left-bl+sl;}" + `
+        "return JSON.stringify({playhead:Number(ph),clipStart:Number(cs),clipEnd:Number(ce),clipLeft:cL,clipWidth:cW,playheadX:pX});})()"
+    # --- Pre-click capture (proves data attributes are present) -----------
+    $preRaw = (Dom $readJs)
+    $pre = $null
+    try { $pre = $preRaw | ConvertFrom-Json } catch { $pre = $null }
+    $playheadBefore = $null
+    if ($null -ne $pre) {
+        $preProps = @($pre.PSObject.Properties | ForEach-Object { $_.Name })
+        if ('playhead' -in $preProps -and $null -ne $pre.playhead) {
+            $playheadBefore = [long]$pre.playhead
         }
     }
     $dispatchJs = "(()=>{" + `
@@ -954,122 +928,108 @@ function Timeline-SeekIntoClip([int]$index) {
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 100
         $candidate = (Dom $tcJs)
-        # Skip null/empty reads -- they are CDP or DOM failures, not valid
-        # timecode observations.  Only accept a real string that differs
-        # from the validated before value.
         if ($null -ne $candidate -and $candidate -ne '' -and $candidate -ne $before) {
             $after = $candidate
             break
         }
     }
-    # Timecode is diagnostic only; geometry check runs regardless.
     $tcChanged = ($null -ne $after -and $after -ne '' -and $after -ne $before)
-    # --- Post-click geometric assertion ----------------------------------
-    $geoRaw = (Dom $geoJs)
-    $geo = $null
-    try { $geo = $geoRaw | ConvertFrom-Json } catch { $geo = $null }
-    # Guard all optional property access via PSObject.Properties for
-    # Set-StrictMode -Version 2.0+ compatibility.
-    $geoPropNames = @()
-    if ($null -ne $geo) {
-        $geoPropNames = @($geo.PSObject.Properties | ForEach-Object { $_.Name })
+    # --- Post-click temporal assertion ------------------------------------
+    $postRaw = (Dom $readJs)
+    $post = $null
+    try { $post = $postRaw | ConvertFrom-Json } catch { $post = $null }
+    $postProps = @()
+    if ($null -ne $post) {
+        $postProps = @($post.PSObject.Properties | ForEach-Object { $_.Name })
     }
-    $hasError = ('error' -in $geoPropNames)
-    if ($null -eq $geo -or ($hasError -and $null -ne $geo.error)) {
+    $hasError = ('error' -in $postProps)
+    if ($null -eq $post -or ($hasError -and $null -ne $post.error)) {
         $errReason = 'geo-read-failed'
-        if ($hasError -and $null -ne $geo.error) { $errReason = $geo.error }
+        if ($hasError -and $null -ne $post.error) { $errReason = $post.error }
         $result = [ordered]@{
             ok = $false
             reason = $errReason
             before = $before
             after = $after
             tcChanged = $tcChanged
-            playheadXBefore = $playheadXBefore
+            playheadBefore = $playheadBefore
         }
         return ($result | ConvertTo-Json -Compress)
     }
-    $requiredFields = @('clipLeft', 'clipWidth', 'playheadX')
-    $missingFields = $requiredFields | Where-Object { $_ -notin $geoPropNames }
+    $requiredFields = @('playhead', 'clipStart', 'clipEnd')
+    $missingFields = $requiredFields | Where-Object { $_ -notin $postProps }
     if ($missingFields.Count -gt 0) {
         $result = [ordered]@{
             ok = $false
-            reason = 'geo-missing-fields'
+            reason = 'missing-data-attrs'
             before = $before
             after = $after
             tcChanged = $tcChanged
-            playheadXBefore = $playheadXBefore
+            playheadBefore = $playheadBefore
         }
         return ($result | ConvertTo-Json -Compress)
     }
-    $clipLeft = [double]$geo.clipLeft
-    $clipWidth = [double]$geo.clipWidth
-    $playheadX = [double]$geo.playheadX
-    $clipRight = $clipLeft + $clipWidth
-    # Strict interior: (clipLeft, clipRight) -- both sides exclusive.
-    # The split handler requires sequence_start < at < clipEnd (strict both
-    # sides).  At clipLeft the playhead is at sequence_start (rejected);
-    # at clipRight the playhead is at clipEnd = next clip's sequence_start
-    # (also rejected).  Pixel strict-interior mirrors this.
-    $insideClip = ($playheadX -gt $clipLeft -and $playheadX -lt $clipRight)
+    $clipStart = [long]$post.clipStart
+    $clipEnd = [long]$post.clipEnd
+    $playhead = [long]$post.playhead
+    $clipDuration = $clipEnd - $clipStart
+    # Clips with no interior point (duration <= 1 flick) cannot satisfy
+    # strict interior.  Report as skipped, not failed.
+    if ($clipDuration -le 1) {
+        $result = [ordered]@{
+            ok = $false
+            skipped = $true
+            reason = 'no-interior-point'
+            clipStart = $clipStart
+            clipEnd = $clipEnd
+            playhead = $playhead
+            playheadBefore = $playheadBefore
+            before = $before
+            after = $after
+            tcChanged = $tcChanged
+        }
+        return ($result | ConvertTo-Json -Compress)
+    }
+    # Strict temporal interior: clipStart < playhead < clipEnd.
+    # Matches the split handler's (sequence_start < at && at < clipEnd).
+    $temporalInterior = ($playhead -gt $clipStart -and $playhead -lt $clipEnd)
     # Movement: click must have moved the playhead (no-op guard).
     $moved = $true
-    if ($null -ne $playheadXBefore) {
-        $moved = ([math]::Abs($playheadX - $playheadXBefore) -gt 0.5)
+    if ($null -ne $playheadBefore) {
+        $moved = ($playhead -ne $playheadBefore)
     }
-    # Diagnostic: flag clips at the minimum 100px CSS width.
+    # ok requires: valid pre-click capture, movement, and strict temporal interior.
+    $ok = ($null -ne $playheadBefore -and $moved -and $temporalInterior)
+    # Diagnostic pixel fields (optional -- playheadX may be null if marker absent).
     $clipWidthDiag = 'normal'
-    if ($clipWidth -le 100.5) { $clipWidthDiag = 'min-width' }
-    # Temporal containment via React fiber data (if available).
-    $hasFiber = ('seqStart' -in $geoPropNames -and $null -ne $geo.seqStart -and `
-                 'duration' -in $geoPropNames -and $null -ne $geo.duration)
-    $temporalVerified = $null
-    $seqStartFlicks = $null
-    $clipEndFlicks = $null
-    if ($hasFiber) {
-        $seqStartFlicks = [long]$geo.seqStart
-        $clipEndFlicks = $seqStartFlicks + [long]$geo.duration
-        # For temporal strict interior we need the playhead flicks.  The
-        # pixel-to-flicks mapping requires the timeline's flicks-per-px
-        # ratio.  For non-min-width clips, pixel interior implies temporal
-        # interior (the visual box matches the temporal extent).  For
-        # min-width clips, we verify the playhead is between seqStart and
-        # clipEnd by checking the pixel position is between the clip's
-        # temporal start and end in pixel space.
-        if ($clipWidthDiag -ne 'min-width') {
-            # Non-min-width: pixel strict interior is sufficient.
-            $temporalVerified = $insideClip
-        } else {
-            # Min-width: pixel interior is necessary but not sufficient.
-            # The fiber data gives us the real temporal extent.  We flag
-            # temporalVerified:false so the caller knows pixel containment
-            # alone did not prove temporal containment.
-            $temporalVerified = $false
-        }
-    }
-    # ok requires: valid pre-click capture, movement, and strict interior.
-    $ok = ($null -ne $playheadXBefore -and $moved -and $insideClip)
+    $hasPixel = ('clipWidth' -in $postProps -and $null -ne $post.clipWidth)
+    if ($hasPixel -and [double]$post.clipWidth -le 100.5) { $clipWidthDiag = 'min-width' }
     $result = [ordered]@{
         ok = $ok
         before = $before
         after = $after
         tcChanged = $tcChanged
-        clipLeft = [math]::Round($clipLeft, 1)
-        clipWidth = [math]::Round($clipWidth, 1)
-        playheadX = [math]::Round($playheadX, 1)
-        playheadXBefore = $playheadXBefore
+        clipStart = $clipStart
+        clipEnd = $clipEnd
+        playhead = $playhead
+        playheadBefore = $playheadBefore
         moved = $moved
-        insideClip = $insideClip
+        temporalInterior = $temporalInterior
         clipWidthDiag = $clipWidthDiag
     }
-    if ($null -ne $seqStartFlicks) {
-        $result.seqStartFlicks = $seqStartFlicks
-        $result.clipEndFlicks = $clipEndFlicks
-        $result.temporalVerified = $temporalVerified
+    if ('clipLeft' -in $postProps -and $null -ne $post.clipLeft) {
+        $result.clipLeft = [math]::Round([double]$post.clipLeft, 1)
+    }
+    if ($hasPixel) {
+        $result.clipWidth = [math]::Round([double]$post.clipWidth, 1)
+    }
+    if ('playheadX' -in $postProps -and $null -ne $post.playheadX) {
+        $result.playheadX = [math]::Round([double]$post.playheadX, 1)
     }
     if (-not $ok) {
-        $result.reason = if ($null -eq $playheadXBefore) { 'no-pre-click' } `
+        $result.reason = if ($null -eq $playheadBefore) { 'no-pre-click' } `
                          elseif (-not $moved) { 'no-movement' } `
-                         else { 'outside-clip' }
+                         else { 'outside-temporal-interior' }
     }
     return ($result | ConvertTo-Json -Compress)
 }
@@ -1449,16 +1409,14 @@ function Main-Flow {
     # Without this the playhead stays at frame 0 (left over from append)
     # and the split handler rejects the keypress because the playhead is
     # outside the selected clip's [sequence_start, clipEnd) range.
-    # The seek returns JSON with geometric verification: the playhead
-    # marker's pixel X must fall strictly inside the clip's [left, right)
-    # in container-relative coordinates (same system as flicksAtX).
+    # The seek returns JSON with temporal verification: the playhead flicks
+    # must fall strictly inside the clip's (clipStart, clipEnd) range,
+    # matching the split handler's sequence_start < at < clipEnd.
     $seekRaw = Timeline-SeekIntoClip $midIdx
     $seekObj = $seekRaw | ConvertFrom-Json
     [void](Assert ($seekObj.ok -eq $true) ('seek playhead into clip ' + $midIdx))
     Say ('playhead tc: "' + $seekObj.before + '" -> "' + $seekObj.after + '"')
-    if ($null -ne $seekObj.clipLeft) {
-        Say ('seek geometry: clipLeft=' + $seekObj.clipLeft + ' clipWidth=' + $seekObj.clipWidth + ' playheadX=' + $seekObj.playheadX + ' inside=' + $seekObj.insideClip + ' diag=' + $seekObj.clipWidthDiag)
-    }
+    Say ('seek temporal: clipStart=' + $seekObj.clipStart + ' clipEnd=' + $seekObj.clipEnd + ' playhead=' + $seekObj.playhead + ' interior=' + $seekObj.temporalInterior + ' diag=' + $seekObj.clipWidthDiag)
     Start-Sleep -Milliseconds 300
     [void](Dom-PressSplitKey)
     Start-Sleep -Milliseconds 500
