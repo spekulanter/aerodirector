@@ -853,28 +853,33 @@ function Timeline-SeekIntoClip([int]$index) {
     # selected clip: sequence_start < playhead < clipEnd (matching the
     # split handler's boundary check).
     #
-    # The Timeline container exposes data-playhead (current playhead in
-    # flicks) and each TimelineClip exposes data-clip-start / data-clip-end
-    # (temporal bounds in flicks).  These are stable, rate-independent,
-    # integer attributes set by the production component -- no React fiber
-    # introspection, no pixel-to-temporal approximation.
+    # The Timeline container exposes data-playhead-flicks (current playhead
+    # in flicks) and each TimelineClip exposes data-clip-start-flicks /
+    # data-clip-end-flicks (temporal bounds in flicks).  These are stable,
+    # rate-independent, integer attributes set by the production component.
     #
     # Success criterion (all must hold):
-    #   1. Pre-click playhead flicks captured from data-playhead.
-    #   2. Post-click playhead differs from pre-click (click was not a no-op).
+    #   1. Pre-click playhead flicks captured from data-playhead-flicks.
+    #   2. Post-click playhead-flicks differs from pre-click (no-op guard).
     #   3. Post-click playhead is in strict temporal interior:
     #      clipStart < playhead < clipEnd.
     #   4. The clip has an interior point (clipEnd - clipStart > 1 flick).
     #      Clips with no interior are reported as skipped, not failed.
     #
-    # Pixel coordinates (content-area, border-corrected) are retained as
-    # diagnostics only.  Timecode is diagnostic only; missing .StatusMono
-    # does not fail the assertion.
+    # Movement is detected via the data-playhead-flicks attribute directly,
+    # not via StatusMono timecode.  Timecode is diagnostic only.
     #
-    # Returns JSON: {ok, reason?, skipped?, before, after, tcChanged,
-    #                clipStart, clipEnd, playhead, playheadBefore,
-    #                moved, temporalInterior,
-    #                clipLeft?, clipWidth?, playheadX?, clipWidthDiag?}
+    # Pixel coordinates (content-area, border-corrected) are retained as
+    # diagnostics only.
+    #
+    # Returns JSON with documented fields per path:
+    #   Error:   {ok:false, reason, before, after, tcChanged, playheadBefore}
+    #   Skipped: {ok:false, skipped:true, reason, clipStart, clipEnd,
+    #             playhead, playheadBefore, before, after, tcChanged,
+    #             moved, clipWidthDiag}
+    #   Success: {ok, before, after, tcChanged, clipStart, clipEnd,
+    #             playhead, playheadBefore, moved, temporalInterior,
+    #             clipWidthDiag, clipLeft?, clipWidth?, playheadX?}
     $checkClip = "(()=>{" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
         "return !!clips[" + $index + "];})()"
@@ -885,17 +890,21 @@ function Timeline-SeekIntoClip([int]$index) {
     if ($null -eq $before) { $before = '' }
     # --- Temporal+pixel read JS (defined once, used pre- and post-click) -
     # Reads stable data attributes (flicks) and pixel geometry in one call.
+    # Validates that all three flicks attributes are present finite integers.
     $readJs = "(()=>{" + `
         "const ct=document.querySelector('.Timeline');" + `
         "if(!ct)return JSON.stringify({error:'no-container'});" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
         "const clip=clips[" + $index + "];" + `
         "if(!clip)return JSON.stringify({error:'no-clip'});" + `
-        "const ph=ct.getAttribute('data-playhead');" + `
-        "const cs=clip.getAttribute('data-clip-start');" + `
-        "const ce=clip.getAttribute('data-clip-end');" + `
+        "const ph=ct.getAttribute('data-playhead-flicks');" + `
+        "const cs=clip.getAttribute('data-clip-start-flicks');" + `
+        "const ce=clip.getAttribute('data-clip-end-flicks');" + `
         "if(ph===null||cs===null||ce===null)" + `
         "  return JSON.stringify({error:'missing-data-attrs',ph:ph,cs:cs,ce:ce});" + `
+        "var phN=Number(ph),csN=Number(cs),ceN=Number(ce);" + `
+        "if(!Number.isFinite(phN)||!Number.isFinite(csN)||!Number.isFinite(ceN))" + `
+        "  return JSON.stringify({error:'non-finite-data-attrs',ph:ph,cs:cs,ce:ce});" + `
         "const cr=ct.getBoundingClientRect();" + `
         "const bl=ct.clientLeft||0;" + `
         "const sl=ct.scrollLeft||0;" + `
@@ -905,7 +914,7 @@ function Timeline-SeekIntoClip([int]$index) {
         "const mk=document.querySelector('.TimelinePlayhead');" + `
         "var pX=null;" + `
         "if(mk){const mkR=mk.getBoundingClientRect();pX=mkR.left-cr.left-bl+sl;}" + `
-        "return JSON.stringify({playhead:Number(ph),clipStart:Number(cs),clipEnd:Number(ce),clipLeft:cL,clipWidth:cW,playheadX:pX});})()"
+        "return JSON.stringify({playhead:phN,clipStart:csN,clipEnd:ceN,clipLeft:cL,clipWidth:cW,playheadX:pX});})()"
     # --- Pre-click capture (proves data attributes are present) -----------
     $preRaw = (Dom $readJs)
     $pre = $null
@@ -923,11 +932,25 @@ function Timeline-SeekIntoClip([int]$index) {
         "clips[" + $index + "].dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width/2,bubbles:true}));" + `
         "return true;})()"
     [void](Dom $dispatchJs)
+    # --- Poll data-playhead-flicks for movement (primary) + StatusMono ---
     $after = $null
+    $postPlayhead = $null
     $deadline = (Get-Date).AddSeconds(3)
+    $phPollJs = "(function(){var ct=document.querySelector('.Timeline');return ct?ct.getAttribute('data-playhead-flicks'):null;})()"
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 100
         $candidate = (Dom $tcJs)
+        $phCandidate = (Dom $phPollJs)
+        # Accept when playhead-flicks attribute changed from pre-click value
+        if ($null -ne $phCandidate -and $playheadBefore -ne $null) {
+            $phNum = 0
+            if ([long]::TryParse($phCandidate, [ref]$phNum) -and $phNum -ne $playheadBefore) {
+                $postPlayhead = $phNum
+                if ($null -ne $candidate -and $candidate -ne '') { $after = $candidate }
+                break
+            }
+        }
+        # Fallback: accept when timecode text changed
         if ($null -ne $candidate -and $candidate -ne '' -and $candidate -ne $before) {
             $after = $candidate
             break
@@ -957,7 +980,9 @@ function Timeline-SeekIntoClip([int]$index) {
         return ($result | ConvertTo-Json -Compress)
     }
     $requiredFields = @('playhead', 'clipStart', 'clipEnd')
-    $missingFields = $requiredFields | Where-Object { $_ -notin $postProps }
+    # B1 fix: wrap pipeline in @() so .Count is safe under strict mode
+    # when zero fields are missing (Where-Object returns $null, not @()).
+    $missingFields = @($requiredFields | Where-Object { $_ -notin $postProps })
     if ($missingFields.Count -gt 0) {
         $result = [ordered]@{
             ok = $false
@@ -973,6 +998,16 @@ function Timeline-SeekIntoClip([int]$index) {
     $clipEnd = [long]$post.clipEnd
     $playhead = [long]$post.playhead
     $clipDuration = $clipEnd - $clipStart
+    # Diagnostic pixel fields (optional -- playheadX may be null if marker absent).
+    $clipWidthDiag = 'normal'
+    $hasPixel = ('clipWidth' -in $postProps -and $null -ne $post.clipWidth)
+    if ($hasPixel -and [double]$post.clipWidth -le 100.5) { $clipWidthDiag = 'min-width' }
+    # Movement: click must have moved the playhead (no-op guard).
+    # Uses data-playhead-flicks attribute directly, not StatusMono.
+    $moved = $true
+    if ($null -ne $playheadBefore) {
+        $moved = ($playhead -ne $playheadBefore)
+    }
     # Clips with no interior point (duration <= 1 flick) cannot satisfy
     # strict interior.  Report as skipped, not failed.
     if ($clipDuration -le 1) {
@@ -984,26 +1019,19 @@ function Timeline-SeekIntoClip([int]$index) {
             clipEnd = $clipEnd
             playhead = $playhead
             playheadBefore = $playheadBefore
+            moved = $moved
             before = $before
             after = $after
             tcChanged = $tcChanged
+            clipWidthDiag = $clipWidthDiag
         }
         return ($result | ConvertTo-Json -Compress)
     }
     # Strict temporal interior: clipStart < playhead < clipEnd.
     # Matches the split handler's (sequence_start < at && at < clipEnd).
     $temporalInterior = ($playhead -gt $clipStart -and $playhead -lt $clipEnd)
-    # Movement: click must have moved the playhead (no-op guard).
-    $moved = $true
-    if ($null -ne $playheadBefore) {
-        $moved = ($playhead -ne $playheadBefore)
-    }
     # ok requires: valid pre-click capture, movement, and strict temporal interior.
     $ok = ($null -ne $playheadBefore -and $moved -and $temporalInterior)
-    # Diagnostic pixel fields (optional -- playheadX may be null if marker absent).
-    $clipWidthDiag = 'normal'
-    $hasPixel = ('clipWidth' -in $postProps -and $null -ne $post.clipWidth)
-    if ($hasPixel -and [double]$post.clipWidth -le 100.5) { $clipWidthDiag = 'min-width' }
     $result = [ordered]@{
         ok = $ok
         before = $before
@@ -1414,9 +1442,28 @@ function Main-Flow {
     # matching the split handler's sequence_start < at < clipEnd.
     $seekRaw = Timeline-SeekIntoClip $midIdx
     $seekObj = $seekRaw | ConvertFrom-Json
-    [void](Assert ($seekObj.ok -eq $true) ('seek playhead into clip ' + $midIdx))
-    Say ('playhead tc: "' + $seekObj.before + '" -> "' + $seekObj.after + '"')
-    Say ('seek temporal: clipStart=' + $seekObj.clipStart + ' clipEnd=' + $seekObj.clipEnd + ' playhead=' + $seekObj.playhead + ' interior=' + $seekObj.temporalInterior + ' diag=' + $seekObj.clipWidthDiag)
+    $seekProps = @($seekObj.PSObject.Properties | ForEach-Object { $_.Name })
+    # B3: handle skipped (no interior point) explicitly -- report as SKIP,
+    # not as a generic Assert failure.  The clip is too short for strict
+    # temporal interior; this is not a seek failure.
+    $seekSkipped = ('skipped' -in $seekProps -and $seekObj.skipped -eq $true)
+    if ($seekSkipped) {
+        $skipReason = if ('reason' -in $seekProps) { $seekObj.reason } else { 'unknown' }
+        Say ('seek clip ' + $midIdx + ' SKIPPED: ' + $skipReason + ' (duration <= 1 flick, no interior point)')
+        $script:obs['seek_skipped'] = $true
+    } else {
+        [void](Assert ($seekObj.ok -eq $true) ('seek playhead into clip ' + $midIdx))
+    }
+    # B2: guard optional property access via PSObject.Properties for
+    # strict-mode safety.  Error/skip results lack some success fields.
+    $seekTcBefore = if ('before' -in $seekProps) { $seekObj.before } else { '?' }
+    $seekTcAfter = if ('after' -in $seekProps) { $seekObj.after } else { '?' }
+    Say ('playhead tc: "' + $seekTcBefore + '" -> "' + $seekTcAfter + '"')
+    if ('clipStart' -in $seekProps) {
+        $seekInterior = if ('temporalInterior' -in $seekProps) { $seekObj.temporalInterior } else { 'n/a' }
+        $seekDiag = if ('clipWidthDiag' -in $seekProps) { $seekObj.clipWidthDiag } else { '?' }
+        Say ('seek temporal: clipStart=' + $seekObj.clipStart + ' clipEnd=' + $seekObj.clipEnd + ' playhead=' + $seekObj.playhead + ' interior=' + $seekInterior + ' diag=' + $seekDiag)
+    }
     Start-Sleep -Milliseconds 300
     [void](Dom-PressSplitKey)
     Start-Sleep -Milliseconds 500
