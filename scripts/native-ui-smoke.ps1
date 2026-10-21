@@ -931,30 +931,58 @@ function Timeline-SeekIntoClip([int]$index) {
             $playheadBefore = [long]$pre.playhead
         }
     }
-    # Dispatch click at the temporal midpoint (clipStart + duration/2), not
-    # the visual box center.  For normal clips these are the same, but for
-    # min-width clips (CSS 100px floor) the visual box extends beyond the
-    # temporal extent, so the visual center maps to a time > clipEnd which
-    # the split handler rejects.  The temporal midpoint is always strictly
-    # inside (clipStart, clipEnd) when duration > 1.
+    # Dispatch click at the temporal midpoint, computed from the clip's
+    # temporal scale (pixelsPerFlick = cssWidth / duration), not the raw
+    # CSS width.  The app's flicksAtX maps pixel x to frame via:
+    #   frac = (x - box.left) / box.width
+    #   frame = round(sequence_start + frac * duration)
+    # So to land on a target frame f, we need:
+    #   x = box.left + ((f - sequence_start) / duration) * box.width
+    # which is box.left + (f - cs) * pixelsPerFlick.
+    #
+    # For min-width clips (CSS 100px floor, duration < 100 flicks), the
+    # CSS box is wider than the temporal extent, but the formula still
+    # maps correctly because flicksAtX uses the same box.width.
+    #
+    # Frame snapping: flicksAtX rounds to the nearest integer frame.
+    # We validate that the rounded result is strictly interior
+    # (cs < snapped < ce) before dispatching.  If no interior frame
+    # exists (duration <= 1), we return an explicit error.
     $dispatchJs = "(()=>{" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
         "const clip=clips[" + $index + "];" + `
-        "if(!clip)return false;" + `
+        "if(!clip)return JSON.stringify({error:'no-clip'});" + `
         "const cs=clip.getAttribute('data-clip-start-flicks');" + `
         "const ce=clip.getAttribute('data-clip-end-flicks');" + `
+        "if(cs===null||ce===null)return JSON.stringify({error:'missing-temporal-attrs'});" + `
+        "const csN=Number(cs),ceN=Number(ce),dur=ceN-csN;" + `
+        "if(dur<=1)return JSON.stringify({error:'no-interior-frame',cs:csN,ce:ceN,dur:dur});" + `
+        "var mid=csN+Math.floor(dur/2);" + `
+        "var snapped=Math.round(csN+Math.floor(dur/2)/dur*dur);" + `
+        "if(!(snapped>csN&&snapped<ceN))" + `
+        "  return JSON.stringify({error:'midpoint-not-interior',mid:mid,snapped:snapped,cs:csN,ce:ceN});" + `
         "const r=clip.getBoundingClientRect();" + `
-        "var clientX=r.left+r.width/2;" + `
-        "if(cs!==null&&ce!==null){" + `
-          "var csN=Number(cs),ceN=Number(ce),dur=ceN-csN;" + `
-          "if(dur>0){" + `
-            "var mid=csN+Math.floor(dur/2);" + `
-            "clientX=r.left+((mid-csN)/dur)*r.width;" + `
-          "}" + `
-        "}" + `
+        "const pixelsPerFlick=r.width/dur;" + `
+        "const clientX=r.left+(mid-csN)*pixelsPerFlick;" + `
         "clip.dispatchEvent(new MouseEvent('click',{clientX:clientX,bubbles:true}));" + `
-        "return true;})()"
-    [void](Dom $dispatchJs)
+        "return JSON.stringify({ok:true,mid:mid,snapped:snapped,clientX:clientX,pixelsPerFlick:pixelsPerFlick});})()"
+    $dispatchRaw = (Dom $dispatchJs)
+    $dispatchResult = $null
+    try { $dispatchResult = $dispatchRaw | ConvertFrom-Json } catch { $dispatchResult = $null }
+    $dispatchProps = @()
+    if ($null -ne $dispatchResult) {
+        $dispatchProps = @($dispatchResult.PSObject.Properties | ForEach-Object { $_.Name })
+    }
+    if ($null -eq $dispatchResult -or ('error' -in $dispatchProps -and $null -ne $dispatchResult.error)) {
+        $dispatchError = if ($null -ne $dispatchResult -and 'error' -in $dispatchProps) { $dispatchResult.error } else { 'dispatch-failed' }
+        $result = [ordered]@{
+            ok = $false
+            reason = $dispatchError
+            before = $before
+            playheadBefore = $playheadBefore
+        }
+        return ($result | ConvertTo-Json -Compress)
+    }
     # --- Poll data-playhead-flicks for movement (primary) + StatusMono ---
     $after = $null
     $postPlayhead = $null
@@ -1466,19 +1494,16 @@ function Main-Flow {
     $seekRaw = Timeline-SeekIntoClip $midIdx
     $seekObj = $seekRaw | ConvertFrom-Json
     $seekProps = @($seekObj.PSObject.Properties | ForEach-Object { $_.Name })
-    # B3: handle skipped (no interior point) explicitly -- report as SKIP,
-    # not as a generic Assert failure.  The clip is too short for strict
-    # temporal interior; this is not a seek failure.
-    $seekSkipped = ('skipped' -in $seekProps -and $seekObj.skipped -eq $true)
-    if ($seekSkipped) {
-        $skipReason = if ('reason' -in $seekProps) { $seekObj.reason } else { 'unknown' }
-        Say ('seek clip ' + $midIdx + ' SKIPPED: ' + $skipReason + ' (duration <= 1 flick, no interior point)')
-        $script:obs['seek_skipped'] = $true
-    } else {
-        [void](Assert ($seekObj.ok -eq $true) ('seek playhead into clip ' + $midIdx))
+    # B2: gate split strictly on seek success.  Any non-ok result
+    # (no-interior-frame, no-movement, bad attrs, geometry errors,
+    # skipped) fails the assertion and prevents split.
+    [void](Assert ($seekObj.ok -eq $true) ('seek playhead into clip ' + $midIdx))
+    if ($seekObj.ok -ne $true) {
+        $failReason = if ('reason' -in $seekProps) { $seekObj.reason } else { 'unknown' }
+        Fatal ('seek clip ' + $midIdx + ' FAILED: ' + $failReason + ' -- split skipped')
     }
-    # B2: guard optional property access via PSObject.Properties for
-    # strict-mode safety.  Error/skip results lack some success fields.
+    # Guard optional property access via PSObject.Properties for
+    # strict-mode safety.  Error results lack some success fields.
     $seekTcBefore = if ('before' -in $seekProps) { $seekObj.before } else { '?' }
     $seekTcAfter = if ('after' -in $seekProps) { $seekObj.after } else { '?' }
     Say ('playhead tc: "' + $seekTcBefore + '" -> "' + $seekTcAfter + '"')
@@ -1488,22 +1513,14 @@ function Main-Flow {
         Say ('seek temporal: clipStart=' + $seekObj.clipStart + ' clipEnd=' + $seekObj.clipEnd + ' playhead=' + $seekObj.playhead + ' interior=' + $seekInterior + ' diag=' + $seekDiag)
     }
     Start-Sleep -Milliseconds 300
-    # B2 fix: if seek was skipped (no interior point), the playhead is not
-    # in a valid position for split.  Skip the split path entirely and
-    # report it as skipped rather than pressing split into an invalid state.
-    if ($seekSkipped) {
-        Say ('split SKIPPED: seek was skipped (no interior point in clip ' + $midIdx + ')')
-        $script:obs['split_skipped'] = $true
-        $clipsAfterSplit = $initialClips
-    } else {
-        [void](Dom-PressSplitKey)
-        Start-Sleep -Milliseconds 500
-        $clipsAfterSplit = [int](Dom "document.querySelectorAll('.TimelineClip').length")
-        Say ("clips after split: " + $clipsAfterSplit)
-        $script:obs['edit_clips_after_split'] = $clipsAfterSplit
-        [void](Assert ($clipsAfterSplit -gt $initialClips) 'split increased clip count')
-        if ($clipsAfterSplit -le $initialClips) { Fatal 'split did not increase clip count' }
-    }
+    # Only press split if seek succeeded (gated above).
+    [void](Dom-PressSplitKey)
+    Start-Sleep -Milliseconds 500
+    $clipsAfterSplit = [int](Dom "document.querySelectorAll('.TimelineClip').length")
+    Say ("clips after split: " + $clipsAfterSplit)
+    $script:obs['edit_clips_after_split'] = $clipsAfterSplit
+    [void](Assert ($clipsAfterSplit -gt $initialClips) 'split increased clip count')
+    if ($clipsAfterSplit -le $initialClips) { Fatal 'split did not increase clip count' }
     # 9b. Trim the out edge of the last clip: timeline must get shorter.
     $lastIdx = $clipsAfterSplit - 1
     [void](Assert ((Select-ClipAt $lastIdx) -eq 'clicked') 'select last clip for trim')
