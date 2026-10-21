@@ -64,9 +64,48 @@ fn is_network_path(path: &str) -> bool {
     if p.starts_with("\\\\?\\") {
         return false;
     }
-    p.strip_prefix("\\\\")
+    // Check for UNC paths (\\server\share or //server/share)
+    if p.strip_prefix("\\\\")
         .and_then(|rest| rest.split('\\').next())
         .is_some_and(|server| !server.is_empty())
+    {
+        return true;
+    }
+    // Check for mapped network drives (e.g., Z:\ where Z: is a network share)
+    is_mapped_network_drive(path)
+}
+
+/// Detects whether a path refers to a mapped network drive (Windows-only).
+/// On Windows, uses GetDriveTypeW to check if a drive letter maps to a network share.
+/// On non-Windows platforms, always returns false.
+#[cfg(windows)]
+fn is_mapped_network_drive(path: &str) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
+
+    // Extract drive letter from path (e.g., "Z:\project.json" → "Z:\")
+    let p = path.replace('/', "\\");
+    if p.len() < 2 || !p.as_bytes()[1..].starts_with(b":") {
+        return false;
+    }
+    let drive_letter = &p[..2];
+    let root = format!("{}\\", drive_letter);
+
+    // Convert to wide string for Windows API
+    let wide: Vec<u16> = std::ffi::OsStr::new(&root)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    // GetDriveTypeW returns DRIVE_REMOTE (6) for mapped network drives
+    let drive_type = unsafe { GetDriveTypeW(wide.as_ptr()) };
+    drive_type == DRIVE_REMOTE
+}
+
+#[cfg(not(windows))]
+fn is_mapped_network_drive(_path: &str) -> bool {
+    false
 }
 
 /// project_open failure mapping: a NotFound on a network path is reported as
@@ -581,6 +620,41 @@ mod tests {
             "",
         ] {
             assert!(!is_network_path(p), "{p}");
+        }
+    }
+
+    #[test]
+    fn mapped_drive_detection_non_drive_paths() {
+        // Non-drive paths (no colon at position 1) should never be detected as mapped drives
+        for p in [
+            "/unix/path.json",
+            r"\\server\share\p.json",
+            r"\\?\UNC\server\share\p.json",
+            "",
+            r"\\",
+        ] {
+            assert!(!is_mapped_network_drive(p), "non-drive path: {p}");
+        }
+    }
+
+    #[test]
+    fn mapped_drive_detection_local_drive_not_network() {
+        // Local fixed drives (C:, D:, etc.) must never be classified as network drives.
+        // On non-Windows, is_mapped_network_drive is a stub returning false.
+        // On Windows, GetDriveTypeW returns DRIVE_FIXED (3) for local drives, not DRIVE_REMOTE (6).
+        for p in [r"C:\p.json", r"D:\project\file.json"] {
+            assert!(
+                !is_mapped_network_drive(p),
+                "local drive should not be network: {p}"
+            );
+        }
+        // On non-Windows, any drive letter returns false (stub implementation)
+        #[cfg(not(windows))]
+        for p in [r"Z:\p.json", r"X:\", r"Y:\project.json"] {
+            assert!(
+                !is_mapped_network_drive(p),
+                "non-windows stub should return false: {p}"
+            );
         }
     }
 
