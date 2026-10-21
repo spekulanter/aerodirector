@@ -888,6 +888,14 @@ function Timeline-SeekIntoClip([int]$index) {
     if ($null -eq $before -or $before -eq '') {
         return '{"ok":false,"reason":"missing-before"}'
     }
+    # Pre-click playhead position (diagnostic -- proves the click moved it).
+    $preGeoRaw = (Dom $geoJs)
+    $preGeo = $null
+    try { $preGeo = $preGeoRaw | ConvertFrom-Json } catch { $preGeo = $null }
+    $playheadXBefore = $null
+    if ($null -ne $preGeo -and $null -eq $preGeo.error -and $null -ne $preGeo.playheadX) {
+        $playheadXBefore = [math]::Round([double]$preGeo.playheadX, 1)
+    }
     $dispatchJs = "(()=>{" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
         "const r=clips[" + $index + "].getBoundingClientRect();" + `
@@ -950,17 +958,29 @@ function Timeline-SeekIntoClip([int]$index) {
         }
         return ($result | ConvertTo-Json -Compress)
     }
+    # Safe property access via PSObject.Properties -- guards against
+    # Set-StrictMode -Version 2.0+ which throws on missing properties.
+    $geoProps = $geo | Get-Member -MemberType NoteProperty | ForEach-Object { $_.Name }
+    if ('clipLeft' -notin $geoProps -or 'clipWidth' -notin $geoProps -or 'playheadX' -notin $geoProps) {
+        $result = @{
+            ok = $false
+            reason = 'geo-missing-fields'
+            before = $before
+            after = $after
+            tcChanged = $tcChanged
+        }
+        return ($result | ConvertTo-Json -Compress)
+    }
     $clipLeft = [double]$geo.clipLeft
     $clipWidth = [double]$geo.clipWidth
     $playheadX = [double]$geo.playheadX
     $clipRight = $clipLeft + $clipWidth
-    # Containment: playhead must be >= clip left edge.  For the right edge,
-    # flicksAtX uses a half-open interval [box.left, box.left+box.width],
-    # and containerXForFlicks places the marker at box.left+box.width when
-    # flicks >= clipEnd.  Very short clips (~one frame) always snap to
-    # clipEnd, landing the playhead exactly at the right edge, so the right
-    # check is <= (closed interval).
-    $insideClip = ($playheadX -ge $clipLeft -and $playheadX -le $clipRight)
+    # Strict half-open containment: [clipLeft, clipRight).  The right edge
+    # is the half-open boundary -- at clipRight the playhead sits at clipEnd
+    # which equals the next clip's sequence_start.  The split handler
+    # requires sequence_start < playhead < clipEnd (strict both sides), so
+    # a playhead at clipRight would be rejected as outside the selected clip.
+    $insideClip = ($playheadX -ge $clipLeft -and $playheadX -lt $clipRight)
     # Diagnostic: flag clips at the minimum 100px CSS width.  The linear
     # flicksAtX interpolation maps pixel midpoint to temporal midpoint
     # regardless of min-width, but the visual box extends beyond the true
@@ -975,6 +995,7 @@ function Timeline-SeekIntoClip([int]$index) {
         clipLeft = [math]::Round($clipLeft, 1)
         clipWidth = [math]::Round($clipWidth, 1)
         playheadX = [math]::Round($playheadX, 1)
+        playheadXBefore = $playheadXBefore
         insideClip = $insideClip
         clipWidthDiag = $clipWidthDiag
     }
