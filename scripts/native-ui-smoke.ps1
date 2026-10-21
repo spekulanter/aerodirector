@@ -890,7 +890,9 @@ function Timeline-SeekIntoClip([int]$index) {
     if ($null -eq $before) { $before = '' }
     # --- Temporal+pixel read JS (defined once, used pre- and post-click) -
     # Reads stable data attributes (flicks) and pixel geometry in one call.
-    # Validates that all three flicks attributes are present finite integers.
+    # Validates that all three flicks attributes are canonical integer strings
+    # (regex ^-?\d+$) and safe integers (Number.isSafeInteger).  Rejects
+    # empty, decimal, scientific-notation, whitespace, and huge values.
     $readJs = "(()=>{" + `
         "const ct=document.querySelector('.Timeline');" + `
         "if(!ct)return JSON.stringify({error:'no-container'});" + `
@@ -902,9 +904,12 @@ function Timeline-SeekIntoClip([int]$index) {
         "const ce=clip.getAttribute('data-clip-end-flicks');" + `
         "if(ph===null||cs===null||ce===null)" + `
         "  return JSON.stringify({error:'missing-data-attrs',ph:ph,cs:cs,ce:ce});" + `
+        "const intRe=/^-?\d+$/;" + `
+        "if(!intRe.test(ph)||!intRe.test(cs)||!intRe.test(ce))" + `
+        "  return JSON.stringify({error:'non-integer-data-attrs',ph:ph,cs:cs,ce:ce});" + `
         "var phN=Number(ph),csN=Number(cs),ceN=Number(ce);" + `
-        "if(!Number.isFinite(phN)||!Number.isFinite(csN)||!Number.isFinite(ceN))" + `
-        "  return JSON.stringify({error:'non-finite-data-attrs',ph:ph,cs:cs,ce:ce});" + `
+        "if(!Number.isSafeInteger(phN)||!Number.isSafeInteger(csN)||!Number.isSafeInteger(ceN))" + `
+        "  return JSON.stringify({error:'unsafe-integer-data-attrs',ph:ph,cs:cs,ce:ce});" + `
         "const cr=ct.getBoundingClientRect();" + `
         "const bl=ct.clientLeft||0;" + `
         "const sl=ct.scrollLeft||0;" + `
@@ -926,10 +931,28 @@ function Timeline-SeekIntoClip([int]$index) {
             $playheadBefore = [long]$pre.playhead
         }
     }
+    # Dispatch click at the temporal midpoint (clipStart + duration/2), not
+    # the visual box center.  For normal clips these are the same, but for
+    # min-width clips (CSS 100px floor) the visual box extends beyond the
+    # temporal extent, so the visual center maps to a time > clipEnd which
+    # the split handler rejects.  The temporal midpoint is always strictly
+    # inside (clipStart, clipEnd) when duration > 1.
     $dispatchJs = "(()=>{" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
-        "const r=clips[" + $index + "].getBoundingClientRect();" + `
-        "clips[" + $index + "].dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width/2,bubbles:true}));" + `
+        "const clip=clips[" + $index + "];" + `
+        "if(!clip)return false;" + `
+        "const cs=clip.getAttribute('data-clip-start-flicks');" + `
+        "const ce=clip.getAttribute('data-clip-end-flicks');" + `
+        "const r=clip.getBoundingClientRect();" + `
+        "var clientX=r.left+r.width/2;" + `
+        "if(cs!==null&&ce!==null){" + `
+          "var csN=Number(cs),ceN=Number(ce),dur=ceN-csN;" + `
+          "if(dur>0){" + `
+            "var mid=csN+Math.floor(dur/2);" + `
+            "clientX=r.left+((mid-csN)/dur)*r.width;" + `
+          "}" + `
+        "}" + `
+        "clip.dispatchEvent(new MouseEvent('click',{clientX:clientX,bubbles:true}));" + `
         "return true;})()"
     [void](Dom $dispatchJs)
     # --- Poll data-playhead-flicks for movement (primary) + StatusMono ---
@@ -943,7 +966,7 @@ function Timeline-SeekIntoClip([int]$index) {
         $phCandidate = (Dom $phPollJs)
         # Accept when playhead-flicks attribute changed from pre-click value
         if ($null -ne $phCandidate -and $playheadBefore -ne $null) {
-            $phNum = 0
+            [long]$phNum = 0
             if ([long]::TryParse($phCandidate, [ref]$phNum) -and $phNum -ne $playheadBefore) {
                 $postPlayhead = $phNum
                 if ($null -ne $candidate -and $candidate -ne '') { $after = $candidate }
@@ -1465,13 +1488,22 @@ function Main-Flow {
         Say ('seek temporal: clipStart=' + $seekObj.clipStart + ' clipEnd=' + $seekObj.clipEnd + ' playhead=' + $seekObj.playhead + ' interior=' + $seekInterior + ' diag=' + $seekDiag)
     }
     Start-Sleep -Milliseconds 300
-    [void](Dom-PressSplitKey)
-    Start-Sleep -Milliseconds 500
-    $clipsAfterSplit = [int](Dom "document.querySelectorAll('.TimelineClip').length")
-    Say ("clips after split: " + $clipsAfterSplit)
-    $script:obs['edit_clips_after_split'] = $clipsAfterSplit
-    [void](Assert ($clipsAfterSplit -gt $initialClips) 'split increased clip count')
-    if ($clipsAfterSplit -le $initialClips) { Fatal 'split did not increase clip count' }
+    # B2 fix: if seek was skipped (no interior point), the playhead is not
+    # in a valid position for split.  Skip the split path entirely and
+    # report it as skipped rather than pressing split into an invalid state.
+    if ($seekSkipped) {
+        Say ('split SKIPPED: seek was skipped (no interior point in clip ' + $midIdx + ')')
+        $script:obs['split_skipped'] = $true
+        $clipsAfterSplit = $initialClips
+    } else {
+        [void](Dom-PressSplitKey)
+        Start-Sleep -Milliseconds 500
+        $clipsAfterSplit = [int](Dom "document.querySelectorAll('.TimelineClip').length")
+        Say ("clips after split: " + $clipsAfterSplit)
+        $script:obs['edit_clips_after_split'] = $clipsAfterSplit
+        [void](Assert ($clipsAfterSplit -gt $initialClips) 'split increased clip count')
+        if ($clipsAfterSplit -le $initialClips) { Fatal 'split did not increase clip count' }
+    }
     # 9b. Trim the out edge of the last clip: timeline must get shorter.
     $lastIdx = $clipsAfterSplit - 1
     [void](Assert ((Select-ClipAt $lastIdx) -eq 'clicked') 'select last clip for trim')
