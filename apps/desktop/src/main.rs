@@ -75,16 +75,55 @@ fn is_network_path(path: &str) -> bool {
     is_mapped_network_drive(path)
 }
 
+/// Pure classifier for Windows drive-query results.
+///
+/// `drive_type` is the value returned by `GetDriveTypeW`.
+/// `wnet_result` is the `WIN32_ERROR` returned by `WNetGetConnectionW`, or
+/// `None` when the fallback was not invoked (i.e. `GetDriveTypeW` already
+/// returned `DRIVE_REMOTE`).
+///
+/// Classification rules:
+/// - `DRIVE_REMOTE` (4) → connected remote drive → `true`.
+/// - Any other `drive_type` + `WNetGetConnectionW` success (0) →
+///   connected persistent mapping → `true`.
+/// - Any other `drive_type` + `ERROR_CONNECTION_UNAVAIL` (1201) →
+///   persistent mapping whose connection is currently unavailable → `true`.
+/// - `ERROR_NOT_CONNECTED` (2250) → not a mapped drive → `false`.
+/// - Any other error → ambiguous → `false` (conservative).
+///
+/// Uses inline constant values so the function compiles on all platforms
+/// for deterministic unit testing without the `windows-sys` crate.
+fn classify_drive_result(drive_type: u32, wnet_result: Option<u32>) -> bool {
+    const DRIVE_REMOTE: u32 = 4;
+    const ERROR_CONNECTION_UNAVAIL: u32 = 1201;
+    if drive_type == DRIVE_REMOTE {
+        return true;
+    }
+    match wnet_result {
+        Some(0) => true,
+        Some(ERROR_CONNECTION_UNAVAIL) => true,
+        _ => false,
+    }
+}
+
 /// Detects whether a path refers to a mapped network drive (Windows-only).
-/// On Windows, uses GetDriveTypeW to check if a drive letter maps to a network share.
+///
+/// Uses `GetDriveTypeW` as the primary check. For drives that are not
+/// currently connected (e.g. persistent mapped drives whose server is
+/// unreachable), `GetDriveTypeW` may not return `DRIVE_REMOTE`. In that
+/// case, `WNetGetConnectionW` is consulted as a narrowly scoped fallback:
+/// `ERROR_CONNECTION_UNAVAIL` (1201) indicates a persistent disconnected
+/// mapping, which is still a network drive. `ERROR_NOT_CONNECTED` (2250)
+/// means the drive letter is not a mapped network drive at all.
+///
 /// On non-Windows platforms, always returns false.
 #[cfg(windows)]
 fn is_mapped_network_drive(path: &str) -> bool {
     use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::NetworkManagement::NetManagement::WNetGetConnectionW;
     use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
     use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
 
-    // Extract drive letter from path (e.g., "Z:\project.json" → "Z:\")
     let p = path.replace('/', "\\");
     if p.len() < 2 || !p.as_bytes()[1..].starts_with(b":") {
         return false;
@@ -92,15 +131,25 @@ fn is_mapped_network_drive(path: &str) -> bool {
     let drive_letter = &p[..2];
     let root = format!("{}\\", drive_letter);
 
-    // Convert to wide string for Windows API
     let wide: Vec<u16> = std::ffi::OsStr::new(&root)
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
 
-    // GetDriveTypeW returns DRIVE_REMOTE (6) for mapped network drives
     let drive_type = unsafe { GetDriveTypeW(wide.as_ptr()) };
-    drive_type == DRIVE_REMOTE
+    if drive_type == DRIVE_REMOTE {
+        return true;
+    }
+
+    // Fallback: GetDriveTypeW did not recognise this as remote.
+    // WNetGetConnectionW distinguishes persistent disconnected mappings
+    // (ERROR_CONNECTION_UNAVAIL) from ordinary non-network drives
+    // (ERROR_NOT_CONNECTED).
+    let mut buffer = [0u16; 1024];
+    let mut len = buffer.len() as u32;
+    let err = unsafe { WNetGetConnectionW(wide.as_ptr(), buffer.as_mut_ptr(), &mut len) };
+
+    classify_drive_result(drive_type, Some(err))
 }
 
 #[cfg(not(windows))]
@@ -641,7 +690,7 @@ mod tests {
     fn mapped_drive_detection_local_drive_not_network() {
         // Local fixed drives (C:, D:, etc.) must never be classified as network drives.
         // On non-Windows, is_mapped_network_drive is a stub returning false.
-        // On Windows, GetDriveTypeW returns DRIVE_FIXED (3) for local drives, not DRIVE_REMOTE (6).
+        // On Windows, GetDriveTypeW returns DRIVE_FIXED (3) for local drives, not DRIVE_REMOTE (4).
         for p in [r"C:\p.json", r"D:\project\file.json"] {
             assert!(
                 !is_mapped_network_drive(p),
@@ -656,6 +705,52 @@ mod tests {
                 "non-windows stub should return false: {p}"
             );
         }
+    }
+
+    #[test]
+    fn classify_drive_result_connected_remote() {
+        // GetDriveTypeW returns DRIVE_REMOTE (4) → network, regardless of wnet_result.
+        assert!(classify_drive_result(4, None));
+        assert!(classify_drive_result(4, Some(0)));
+        assert!(classify_drive_result(4, Some(2250)));
+    }
+
+    #[test]
+    fn classify_drive_result_persistent_disconnected() {
+        // GetDriveTypeW returned non-remote (e.g. DRIVE_UNKNOWN=0 or DRIVE_NO_ROOT_DIR=1),
+        // but WNetGetConnectionW returned ERROR_CONNECTION_UNAVAIL (1201) → persistent
+        // disconnected mapping → still a network drive.
+        assert!(classify_drive_result(0, Some(1201)));
+        assert!(classify_drive_result(1, Some(1201)));
+        assert!(classify_drive_result(2, Some(1201)));
+        assert!(classify_drive_result(3, Some(1201)));
+    }
+
+    #[test]
+    fn classify_drive_result_unmapped_local() {
+        // ERROR_NOT_CONNECTED (2250) → drive letter is not a mapped network drive.
+        assert!(!classify_drive_result(3, Some(2250)));
+        assert!(!classify_drive_result(0, Some(2250)));
+        assert!(!classify_drive_result(1, Some(2250)));
+    }
+
+    #[test]
+    fn classify_drive_result_ambiguous_errors_are_conservative() {
+        // Any unrecognised error code → conservative false (not network).
+        assert!(!classify_drive_result(3, Some(9999)));
+        assert!(!classify_drive_result(0, Some(53)));
+        assert!(!classify_drive_result(2, Some(67)));
+        // No fallback invoked and not DRIVE_REMOTE → false.
+        assert!(!classify_drive_result(3, None));
+        assert!(!classify_drive_result(0, None));
+    }
+
+    #[test]
+    fn classify_drive_result_connected_via_wnet_success() {
+        // GetDriveTypeW did not return DRIVE_REMOTE, but WNetGetConnectionW
+        // returned ERROR_SUCCESS (0) → connected mapped drive → network.
+        assert!(classify_drive_result(0, Some(0)));
+        assert!(classify_drive_result(3, Some(0)));
     }
 
     #[test]
