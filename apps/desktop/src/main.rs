@@ -72,6 +72,14 @@ fn is_network_path_with(path: &str, drive_check: &dyn Fn(&str) -> bool) -> bool 
     {
         return p.len() > 8;
     }
+    // Malformed extended-prefix guard: if the path starts with \\? but the
+    // fourth character is NOT \, the path is neither a valid extended-length
+    // path (\\?\...) nor a valid UNC path (\\server\...).  Reject it before
+    // it can fall through to the UNC check below.
+    // Examples: \\??\p.json, \\?中:\p.json, \\?中\p.json.
+    if p.starts_with("\\\\?") && p.as_bytes().get(3).is_some_and(|&b| b != b'\\') {
+        return false;
+    }
     // Strip the Windows extended-length path prefix (\\?\) before further
     // classification.  A path like \\?\Z:\project.json is still a mapped-drive
     // path — the prefix only disables path normalisation, it does not change
@@ -678,15 +686,16 @@ mod tests {
         // The \\?\ prefix is a Windows extended-length path marker; it does not change
         // the drive kind.  After stripping, Z:\project.json reaches the drive check.
         //
-        // Inject a fake drive classifier that returns true for Z: so the test is
-        // platform-independent and actually fails on the pre-fix base (which
-        // short-circuited \\?\ before reaching the drive check).
+        // Inject a fake drive classifier that returns true ONLY for Z: so the
+        // test is platform-independent and actually fails on the pre-fix base
+        // (which short-circuited \\?\ before reaching the drive check).
+        // Restricting to Z: ensures negative assertions for C:/D: are meaningful
+        // (a classifier that accepts every drive letter would make them trivially false).
         let fake_drive_check = |path: &str| -> bool {
             let p = path.replace('/', "\\");
             p.len() >= 2
                 && p.as_bytes()[1..].starts_with(b":")
-                && p.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
-                && p.bytes().nth(2).is_none_or(|b| b == b'\\')
+                && p.bytes().next().is_some_and(|b| b == b'Z' || b == b'z')
         };
 
         // \\?\Z:\... must reach the drive classifier and return true (same as Z:\...)
@@ -721,6 +730,54 @@ mod tests {
         assert!(!is_network_path_with(r"\\??\p.json", &fake_drive_check));
         assert!(!is_network_path_with(r"\\?\AB:\p.json", &fake_drive_check));
         assert!(!is_network_path_with("", &fake_drive_check));
+    }
+
+    #[test]
+    fn malformed_extended_prefixes_are_not_network() {
+        // Regression: malformed \\?\-like prefixes must not fall through to
+        // generic UNC classification.  Production is_network_path (which uses
+        // the real is_mapped_network_drive stub on non-Windows) must reject
+        // all of these as non-network.
+        //
+        // \\??\p.json — double-question-mark, not a valid extended prefix.
+        // After stripping \\?\, remainder is ?\p.json — not UNC, not a drive.
+        assert!(!is_network_path(r"\\??\p.json"));
+        // \\?e<TAB>a — fourth byte is 'e' not '\', so \\?\ strip does not match.
+        // Full path does not start with \\ either (byte[2] is '?'), so UNC check fails.
+        assert!(!is_network_path("\\?e\ta"));
+        // \\?eile — same: fourth byte is 'e', no \\?\ match, no UNC match.
+        assert!(!is_network_path(r"\\?eile"));
+        // \\?中:\p.json — non-ASCII at position 3, no prefix match.
+        assert!(!is_network_path(r"\\?中:\p.json"));
+        // \\?\AB:\p.json — two letters before colon, not a valid drive.
+        assert!(!is_network_path(r"\\?\AB:\p.json"));
+        // Empty string
+        assert!(!is_network_path(""));
+    }
+
+    #[test]
+    fn valid_extended_and_ordinary_paths_still_classified_correctly() {
+        // Ensure the malformed-prefix fix does not break legitimate paths.
+        //
+        // Ordinary UNC
+        assert!(is_network_path(r"\\server\share\file.txt"));
+        assert!(is_network_path(r"//server/share/file.txt"));
+        // Valid extended mapped drive (Z: is a mapped drive on Windows)
+        // On non-Windows, is_mapped_network_drive is a stub returning false,
+        // so \\?\Z:\... reaches the stub and returns false — that is expected.
+        // The injectable-classifier test above covers the Windows behaviour.
+        //
+        // Valid extended UNC
+        assert!(is_network_path(r"\\?\UNC\server\share\file.txt"));
+        // Case-insensitive extended UNC (Windows accepts any case)
+        assert!(is_network_path(r"\\?\unc\server\share\file.txt"));
+        assert!(is_network_path(r"\\?\Unc\server\share\file.txt"));
+        // Extended local path — not network
+        assert!(!is_network_path(r"\\?\C:\file.txt"));
+        assert!(!is_network_path(r"\\?\D:\project\file.txt"));
+        // Forward-slash variants
+        assert!(is_network_path("//server/share"));
+        assert!(!is_network_path("C:/file.txt"));
     }
 
     #[test]
