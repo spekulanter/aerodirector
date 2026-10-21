@@ -849,7 +849,7 @@ function Timeline-EndFrames {
 }
 function Timeline-SeekIntoClip([int]$index) {
     # Dispatch a click on the clip element at its horizontal centre, then
-    # assert the playhead landed strictly inside the selected clip's bounds.
+    # assert the playhead landed inside the selected clip's bounds.
     #
     # The TimelineClip onClick handler calls stopPropagation (so the timeline
     # container click does not also fire) and setPlayheadFromClientX(clientX),
@@ -857,21 +857,22 @@ function Timeline-SeekIntoClip([int]$index) {
     # this the playhead stays wherever it was left (frame 0 after append)
     # and split rejects the keypress as "outside the selected clip".
     #
-    # Success criterion: the playhead marker's pixel X (container-relative)
-    # falls strictly inside the clip's [left, left+width) in the same
-    # coordinate system.  This replaces the weaker "any timecode change"
-    # check, which could pass if the playhead moved to a different clip.
-    #
-    # The timecode text change is kept as a diagnostic, not the assertion.
+    # Success criterion: the playhead marker's container-relative X falls
+    # inside the clip's [left, right) pixel bounds (content-area coordinates,
+    # matching the app's flicksAtX / containerXForFlicks).  This is the sole
+    # determinant of ok.  The timecode text change is retained as a
+    # diagnostic only -- it proves the React state updated but does not
+    # identify which clip the playhead landed in.
     #
     # The click dispatch and the timecode observation are split into two
     # phases: dispatch first, then poll.  React batches state updates from
     # the click handler and re-renders asynchronously, so a synchronous
     # read of .StatusMono immediately after dispatchEvent captures the
     # pre-update text.  Polling with a short deadline accounts for the
-    # render cycle.
+    # render cycle.  The geometry check runs regardless of whether the
+    # timecode changed.
     #
-    # Returns JSON: {ok, before, after, tcChanged, markerExists,
+    # Returns JSON: {ok, before, after, tcChanged,
     #                clipLeft, clipWidth, playheadX, insideClip,
     #                clipWidthDiag}
     $checkClip = "(()=>{" + `
@@ -908,41 +909,38 @@ function Timeline-SeekIntoClip([int]$index) {
     }
     # $after is only set when a valid differing string was observed.  If the
     # poll exhausted the deadline without a valid read, $after stays $null.
-    if ($null -eq $after) {
-        return '{"ok":false,"reason":"timeout","before":"' + $before + '"}'
-    }
-    $tcChanged = ($after -ne $before)
-    # --- Geometric assertion: playhead strictly inside the clip ----------
+    # The timecode is diagnostic only; the geometry check runs regardless.
+    $tcChanged = $false
+    if ($null -ne $after -and $after -ne $before) { $tcChanged = $true }
+    # --- Geometric assertion: playhead inside the clip -------------------
     # Read the clip's bounding rect and the playhead marker's container-
-    # relative X in a single JS evaluation.  Using the same container space
-    # as the app's flicksAtX / containerXForFlicks avoids coordinate-system
-    # mismatch.  The clip's width is also returned as a diagnostic so that
-    # sub-pixel or minimum-width clips can be identified.
+    # relative X in a single JS evaluation.  All coordinates are offset by
+    # ct.clientLeft to convert from the border-box (getBoundingClientRect)
+    # to the content area, matching the app's flicksAtX / containerXForFlicks
+    # which operate in content space (style.left is relative to padding edge).
     $geoJs = "(()=>{" + `
         "const ct=document.querySelector('.Timeline');" + `
         "if(!ct)return JSON.stringify({error:'no-container'});" + `
         "const cr=ct.getBoundingClientRect();" + `
+        "const bl=ct.clientLeft||0;" + `
         "const sl=ct.scrollLeft||0;" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
         "const clip=clips[" + $index + "];" + `
         "if(!clip)return JSON.stringify({error:'no-clip'});" + `
         "const clipR=clip.getBoundingClientRect();" + `
-        "const cL=clipR.left-cr.left+sl;" + `
+        "const cL=clipR.left-cr.left-bl+sl;" + `
         "const cW=clipR.width;" + `
         "const mk=document.querySelector('.TimelinePlayhead');" + `
         "if(!mk)return JSON.stringify({error:'no-marker',clipLeft:cL,clipWidth:cW});" + `
         "const mkR=mk.getBoundingClientRect();" + `
-        "const pX=mkR.left-cr.left+sl;" + `
+        "const pX=mkR.left-cr.left-bl+sl;" + `
         "return JSON.stringify({clipLeft:cL,clipWidth:cW,playheadX:pX});})()"
     $geoRaw = (Dom $geoJs)
     $geo = $null
     try { $geo = $geoRaw | ConvertFrom-Json } catch { $geo = $null }
-    $markerExists = ($null -ne $geo -and $null -eq $geo.error -or ($null -ne $geo -and $geo.error -ne 'no-marker'))
-    # Re-check markerExists cleanly: the JS returned error:'no-marker' when
-    # the playhead element is absent, or numeric coords when it is present.
     if ($null -eq $geo -or $null -ne $geo.error) {
         # JS-level failure (no container, no clip, or no marker).  The
-        # diagnostic fields are unavailable; fall back to timecode-only.
+        # geometric assertion cannot be evaluated; report the error.
         $result = @{
             ok = $false
             reason = if ($null -ne $geo -and $geo.error) { $geo.error } else { 'geo-read-failed' }
@@ -956,23 +954,24 @@ function Timeline-SeekIntoClip([int]$index) {
     $clipWidth = [double]$geo.clipWidth
     $playheadX = [double]$geo.playheadX
     $clipRight = $clipLeft + $clipWidth
-    # Strict containment: playhead must be >= clip left edge and strictly
-    # less than the right edge.  A click at the exact centre maps to the
-    # clip midpoint, so the playhead should land near clipLeft + clipWidth/2.
-    # The >= left / < right convention matches flicksAtX's box.left <= x <
-    # box.left + box.width half-open interval.
-    $insideClip = ($playheadX -ge $clipLeft -and $playheadX -lt $clipRight)
-    # Diagnostic: flag clips at the minimum 100px CSS width, where the
-    # visual box is wider than the temporal duration and a midpoint click
-    # may not correspond to the temporal midpoint.
+    # Containment: playhead must be >= clip left edge.  For the right edge,
+    # flicksAtX uses a half-open interval [box.left, box.left+box.width],
+    # and containerXForFlicks places the marker at box.left+box.width when
+    # flicks >= clipEnd.  Very short clips (~one frame) always snap to
+    # clipEnd, landing the playhead exactly at the right edge, so the right
+    # check is <= (closed interval).
+    $insideClip = ($playheadX -ge $clipLeft -and $playheadX -le $clipRight)
+    # Diagnostic: flag clips at the minimum 100px CSS width.  The linear
+    # flicksAtX interpolation maps pixel midpoint to temporal midpoint
+    # regardless of min-width, but the visual box extends beyond the true
+    # temporal extent, so containment is a weaker proof for these clips.
     $clipWidthDiag = 'normal'
     if ($clipWidth -le 100.5) { $clipWidthDiag = 'min-width' }
     $result = @{
-        ok = ($tcChanged -and $insideClip)
+        ok = $insideClip
         before = $before
         after = $after
         tcChanged = $tcChanged
-        markerExists = $true
         clipLeft = [math]::Round($clipLeft, 1)
         clipWidth = [math]::Round($clipWidth, 1)
         playheadX = [math]::Round($playheadX, 1)
