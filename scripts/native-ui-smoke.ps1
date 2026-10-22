@@ -993,13 +993,13 @@ function Timeline-SeekIntoClip([int]$index) {
     # We validate that the rounded result is strictly interior
     # (cs < snapped < ce) before dispatching.  If no interior frame
     # exists (duration <= 1), we return an explicit error.
-    # Canonical frame-grid constant: FLICKS_PER_SECOND=705600000, project rate=30000/1001.
-    # frameFlicks = 705600000 * 1001 / 30000 = 23543520 flicks/frame (exact integer).
-    # This matches Rust FrameRate::frame_flicks() and the app's snap-to-grid logic.
-    $FLICKS_PER_SECOND = [long]705600000
-    $fpsNum = [long]30000
-    $fpsDen = [long]1001
-    $frameFlicks = [long]($FLICKS_PER_SECOND * $fpsDen / $fpsNum)
+    # Frame grid derived from project.json core.frame_rate (read before Stage 9).
+    # The script-level $script:projectGridFlicks is set by reading and validating
+    # the saved project's exact rational rate string with overflow/integrality guards.
+    if (-not (Get-Variable -Name 'projectGridFlicks' -Scope Script -ErrorAction SilentlyContinue) -or $script:projectGridFlicks -le 0) {
+        Fatal 'projectGridFlicks not set — core.frame_rate must be read from project.json before Stage 9'
+    }
+    $grid = $script:projectGridFlicks
     $dispatchJs = "(()=>{" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
         "const clip=clips[" + $index + "];" + `
@@ -1008,26 +1008,29 @@ function Timeline-SeekIntoClip([int]$index) {
         "const ce=clip.getAttribute('data-clip-end-flicks');" + `
         "if(cs===null||ce===null)return JSON.stringify({error:'missing-temporal-attrs'});" + `
         "const csN=Number(cs),ceN=Number(ce),dur=ceN-csN;" + `
-        "const grid=" + $frameFlicks + ";" + `
-        "const numFrames=Math.floor(dur/grid);" + `
-        "if(numFrames<2)return JSON.stringify({error:'no-interior-frame',cs:csN,ce:ceN,dur:dur,grid:grid,numFrames:numFrames});" + `
-        "var mid=csN+Math.floor(dur/2);" + `
+        "const grid=" + $grid + ";" + `
+        "var first=Math.floor(csN/grid)+1;" + `
+        "var last=Math.ceil(ceN/grid)-1;" + `
+        "if(first>last)return JSON.stringify({error:'no-interior-frame',cs:csN,ce:ceN,dur:dur,grid:grid,first:first,last:last});" + `
+        "var midFlick=csN+Math.floor(dur/2);" + `
+        "var midIdx=Math.round(midFlick/grid);" + `
+        "var candidate=Math.max(first,Math.min(last,midIdx));" + `
         "const ct=document.querySelector('.Timeline');" + `
         "const phStr=ct?ct.getAttribute('data-playhead-flicks'):null;" + `
         "var phN=null;" + `
         "if(phStr!==null&&/^-?\d+$/.test(phStr)){phN=Number(phStr);}" + `
-        "var target=mid;" + `
+        "var target=candidate*grid;" + `
         "var altUsed=false;" + `
-        "if(phN!==null&&phN===mid){" + `
-        "  if(mid+grid<ceN){target=mid+grid;altUsed=true;}" + `
-        "  else if(mid-grid>csN){target=mid-grid;altUsed=true;}" + `
-        "  else return JSON.stringify({error:'no-alternative-frame',cs:csN,ce:ceN,dur:dur,grid:grid,numFrames:numFrames,playhead:phN,mid:mid});" + `
+        "if(phN!==null&&target===phN){" + `
+        "  if(candidate+1<=last){target=(candidate+1)*grid;altUsed=true;}" + `
+        "  else if(candidate-1>=first){target=(candidate-1)*grid;altUsed=true;}" + `
+        "  else return JSON.stringify({error:'no-alternative-frame',cs:csN,ce:ceN,dur:dur,grid:grid,first:first,last:last,playhead:phN,candidate:candidate});" + `
         "}" + `
         "const r=clip.getBoundingClientRect();" + `
         "const pixelsPerFlick=r.width/dur;" + `
         "const clientX=r.left+(target-csN)*pixelsPerFlick;" + `
         "clip.dispatchEvent(new MouseEvent('click',{clientX:clientX,bubbles:true}));" + `
-        "return JSON.stringify({ok:true,targetFrame:target,midpoint:mid,alternativeUsed:altUsed,clientX:clientX,pixelsPerFlick:pixelsPerFlick,playheadBefore:phN,grid:grid,numFrames:numFrames});})()"
+        "return JSON.stringify({ok:true,targetFrame:target,firstGrid:first,lastGrid:last,candidateIndex:candidate,alternativeUsed:altUsed,clientX:clientX,pixelsPerFlick:pixelsPerFlick,playheadBefore:phN,grid:grid});})()"
     $dispatchRaw = (Dom $dispatchJs)
     $dispatchResult = $null
     try { $dispatchResult = $dispatchRaw | ConvertFrom-Json } catch { $dispatchResult = $null }
@@ -1581,6 +1584,44 @@ function Main-Flow {
     $script:obs['timeline_expected_from_sources'] = [math]::Round($sum, 2)
     [void](Assert ([math]::Abs($sum - $expectedFrames) -le $clipCount) 'timeline length maps from source durations at the sequence rate')
 
+    # Read core.frame_rate from the saved project.json to derive the exact
+    # frame grid in flicks.  This avoids hardcoding 30000/1001 and supports
+    # any project rate the app serialises as an exact rational string.
+    # Schema: crates/aero-api/src/lib.rs:226 ProjectFile { core: Project { frame_rate } }
+    # Serialised via serde rename as "30000/1001" (time.rs:274-300).
+    $script:FLICKS_PER_SECOND = [long]705600000
+    $projectDoc = $null
+    try {
+        $projectDoc = Get-Content -LiteralPath $projectJson -Raw | ConvertFrom-Json
+    } catch {
+        Fatal 'project.json unreadable after Save As'
+    }
+    if (-not $projectDoc -or -not $projectDoc.core.frame_rate) {
+        Fatal 'core.frame_rate absent from project.json'
+    }
+    $rateStr = [string]$projectDoc.core.frame_rate
+    Say ('project rate: ' + $rateStr)
+    if ($rateStr -notmatch '^(\d+)/(\d+)$') {
+        Fatal ('invalid core.frame_rate format: ' + $rateStr)
+    }
+    $pfpsNum = [long]$Matches[1]
+    $pfpsDen = [long]$Matches[2]
+    if ($pfpsNum -le 0 -or $pfpsDen -le 0) {
+        Fatal ('invalid rate components: num=' + $pfpsNum + ' den=' + $pfpsDen)
+    }
+    $pProduct = [long]($script:FLICKS_PER_SECOND * $pfpsDen)
+    if ($pProduct -lt 0) {
+        Fatal 'overflow in grid computation: FLICKS_PER_SECOND * fpsDen'
+    }
+    $pRemainder = $pProduct % $pfpsNum
+    if ($pRemainder -ne 0) {
+        Fatal ('non-integral grid: ' + $pProduct + ' % ' + $pfpsNum + ' = ' + $pRemainder)
+    }
+    $script:projectGridFlicks = [long]($pProduct / $pfpsNum)
+    $script:obs['project_frame_rate'] = $rateStr
+    $script:obs['project_grid_flicks'] = $script:projectGridFlicks
+    Say ('frame grid: ' + $script:projectGridFlicks + ' flicks/frame')
+
     # 9. Structural manual edit: split, trim, delete and undo.
     # A0 exit criterion 2 requires a real 1-2 minute manual edit, not just
     # whole-clip appends. These operations prove the timeline responds to
@@ -1655,6 +1696,15 @@ function Main-Flow {
         }
         if ('grid' -in $seekProps -and $null -ne $seekObj.grid) {
             $sfDiag.grid = [long]$seekObj.grid
+        }
+        if ('firstGrid' -in $seekProps -and $null -ne $seekObj.firstGrid) {
+            $sfDiag.firstGrid = [int]$seekObj.firstGrid
+        }
+        if ('lastGrid' -in $seekProps -and $null -ne $seekObj.lastGrid) {
+            $sfDiag.lastGrid = [int]$seekObj.lastGrid
+        }
+        if ('candidateIndex' -in $seekProps -and $null -ne $seekObj.candidateIndex) {
+            $sfDiag.candidateIndex = [int]$seekObj.candidateIndex
         }
         if ('numFrames' -in $seekProps -and $null -ne $seekObj.numFrames) {
             $sfDiag.numFrames = [int]$seekObj.numFrames
