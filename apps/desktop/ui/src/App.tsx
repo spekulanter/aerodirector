@@ -22,9 +22,12 @@ function Shell() {
 
   // When the project closes, return to Home so the user sees the
   // project-less landing screen (New Project, Open, Import Footage).
+  // When a project opens successfully while on Home, advance to Studio
+  // so the timeline and media bins render (they only exist there).
   useEffect(() => {
     if (state === null) setScreen('Home');
-  }, [state]);
+    else if (screen === 'Home') setScreen('Studio');
+  }, [state, screen]);
 
   const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
   const status = state

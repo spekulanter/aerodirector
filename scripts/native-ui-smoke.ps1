@@ -1575,6 +1575,7 @@ function Main-Flow {
     [void](Assert (DomWait "document.body.innerText.includes('No project open')" 10) 'project closed after edit')
     if (-not (Dom-ClickButton 'Open')) { Fatal 'Open button unreachable (reopen)' }
     if (-not (Pick-File $projectJson 'open' '')) { Fatal 'reopen dialog failed' }
+    [void](Assert (DomWait "!!document.querySelector('.Studio')" 10) 'reopen navigates Home to Studio')
     [void](Assert (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30) 'reopened project restores every timeline clip')
     $st = Status-Text
     Say ("reopened status: " + $st)
