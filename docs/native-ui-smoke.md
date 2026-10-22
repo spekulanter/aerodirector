@@ -28,6 +28,17 @@ Output goes to a unique `run-<stamp>-<pid>` directory under `-RunBase`, with `ru
 (matched with a digit boundary, so port 935 can never claim 9359's webview), and runs never land in
 another task's evidence tree. `-CdpPort` defaults to `9359`; still pass it explicitly.
 
+## Exe provenance
+
+Every run records the executable's SHA-256 digest and byte length in `run-summary.json` before
+launch, so the summary binds to the exact binary that was exercised. The `exe_provenance` field is
+`supplied` when `-ExePath` was passed and `built-by-this-run` when the harness built the binary.
+The `source_revision` field records the source commit the exe came from: for a built exe it is the
+repo head; for a supplied exe it is whatever the caller passed via `-SourceRevision`. When omitted,
+the key is absent from the JSON output entirely (PowerShell 5.1 `ConvertTo-Json` drops hashtable
+entries whose value is `$null` rather than emitting a JSON `null`) — the harness never infers a
+commit from the local worktree.
+
 ## Application liveness
 
 A dead application and a missing button look identical through UIA and CDP: both stop answering. So

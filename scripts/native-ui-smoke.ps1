@@ -11,6 +11,11 @@
 param(
     # Optional prebuilt aerodirector.exe; skips the build phase (validated).
     [string]$ExePath = '',
+    # Optional source revision for a supplied -ExePath (e.g. a git commit).
+    # When omitted the run records source_revision as null; it never infers a
+    # commit from the local worktree. Ignored when -ExePath is not set (the
+    # built-by-this-run path records the repo head instead).
+    [string]$SourceRevision = '',
     # WebView2 CDP port for this run; must be free and unique per worker,
     # because the launched app carries it in its webview command line. This is
     # the port this task's runs use; pass it explicitly anyway so ownership is
@@ -966,6 +971,27 @@ function Main-Flow {
         $script:obs['target_dir'] = $TargetDir
     }
     $script:obs['exe_path'] = $exe
+    # Provenance: always record the exe digest and size before launch so the
+    # run-summary binds to the exact binary that was exercised. The source
+    # revision is explicit: for a built exe it is the repo head; for a supplied
+    # exe it is whatever the caller passed via -SourceRevision (null when the
+    # caller did not supply one — never inferred from the local worktree).
+    $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    $exeSize = (Get-Item -LiteralPath $exe).Length
+    $script:obs['exe_sha256'] = $exeHash
+    $script:obs['exe_size_bytes'] = $exeSize
+    if ($ExePath) {
+        $script:obs['exe_provenance'] = 'supplied'
+        if ($SourceRevision) {
+            $script:obs['source_revision'] = $SourceRevision
+        } else {
+            $script:obs['source_revision'] = $null
+        }
+    } else {
+        $script:obs['exe_provenance'] = 'built-by-this-run'
+        $script:obs['source_revision'] = $head
+    }
+    Say ("exe sha256: " + $exeHash + " size: " + $exeSize + " provenance: " + $script:obs['exe_provenance'] + " source_revision: " + (if ($script:obs['source_revision']) { $script:obs['source_revision'] } else { 'null' }))
 
     $mediaA = Join-Path $runMedia 'synthetic-a.mp4'
     $mediaB = Join-Path $runMedia 'synthetic-b.mp4'
