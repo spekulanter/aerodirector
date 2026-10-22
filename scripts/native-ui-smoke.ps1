@@ -1051,8 +1051,14 @@ function Timeline-SeekIntoClip([int]$index) {
         "if(!Number.isSafeInteger(delta))" + `
         "  return JSON.stringify({error:'unsafe-delta',target:target,cs:csN,delta:delta});" + `
         "const r=clip.getBoundingClientRect();" + `
+        "if(!Number.isFinite(r.left)||!Number.isFinite(r.width)||r.width<=0)" + `
+        "  return JSON.stringify({error:'invalid-rect',left:r.left,width:r.width});" + `
         "const pixelsPerFlick=r.width/dur;" + `
+        "if(!Number.isFinite(pixelsPerFlick)||pixelsPerFlick<=0)" + `
+        "  return JSON.stringify({error:'invalid-pixelsPerFlick',width:r.width,dur:dur,pixelsPerFlick:pixelsPerFlick});" + `
         "const clientX=r.left+delta*pixelsPerFlick;" + `
+        "if(!Number.isFinite(clientX))" + `
+        "  return JSON.stringify({error:'invalid-clientX',left:r.left,delta:delta,pixelsPerFlick:pixelsPerFlick,clientX:clientX});" + `
         "clip.dispatchEvent(new MouseEvent('click',{clientX:clientX,bubbles:true}));" + `
         "return JSON.stringify({ok:true,targetFrame:target,firstGrid:first,lastGrid:last,candidateIndex:candidate,alternativeUsed:altUsed,clientX:clientX,pixelsPerFlick:pixelsPerFlick,playheadBefore:phN,grid:grid});})()"
     $dispatchRaw = (Dom $dispatchJs)
