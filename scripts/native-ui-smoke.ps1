@@ -671,12 +671,14 @@ function Pick-File([string]$path, [string]$kind, [string]$expectDefault) {
                         Fatal ("nested confirm: MB_OKCANCEL topology but " + $clsEnabled.Count + "/2 class Button enabled with numeric id - cannot safely identify Cancel")
                     }
                     # Cancel is IDCANCEL=2, locale-independent.
-                    foreach ($b in $clsEnabled) {
-                        if ($b.Current.AutomationId -eq '2') { $dismissBtn = $b; break }
-                    }
-                    $dismissLabel = 'Cancel (Button id=2)'
-                    if (-not $dismissBtn) {
-                        Fatal 'nested confirm: Cancel (id=2 class=Button) not found among 2 enabled class Button elements'
+                    # Require exactly one enabled class Button with id=2;
+                    # zero or >1 is ambiguous and must fail closed.
+                    $cancelCandidates = @($clsEnabled | Where-Object { $_.Current.AutomationId -eq '2' })
+                    if ($cancelCandidates.Count -eq 1) {
+                        $dismissBtn = $cancelCandidates[0]
+                        $dismissLabel = 'Cancel (Button id=2)'
+                    } else {
+                        Fatal ("nested confirm: Cancel (id=2 class=Button) " + $cancelCandidates.Count + " candidates among 2 enabled class Button elements - expected exactly 1")
                     }
                 } else {
                     Fatal ("nested confirm: unexpected button topology (CCPushButton=" + $cpAll.Count + " classButton=" + $clsAll.Count + ") - cannot safely dismiss")
