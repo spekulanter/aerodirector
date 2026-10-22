@@ -1371,6 +1371,12 @@ function Main-Flow {
     if (-not (Pick-File $projectJson 'open' $null)) { Fatal 'Open native dialog flow failed' }
     Start-Sleep -Seconds 2
     [void](Assert ((Status-Text) -match 'project\.json') 'saved project reopened through native Open dialog')
+    # PR #211: after successful reopen, app navigates to Studio (via useEffect).
+    # We were on Import screen, but now we're on Studio. Navigate back to Import
+    # using the Studio "Import Media" action to continue the import workflow.
+    [void](Assert (DomWait $studioJs 10) 'PR #211: app navigated to Studio after successful reopen')
+    if (-not (Dom-ClickButton 'Import Media')) { Fatal 'Import Media button unreachable on Studio' }
+    [void](Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='Import Media')" 10) 'Import screen visible after Studio Import Media action')
 
     # 6. Native dialog cancellation: the dialog must close and the app must
     # stay responsive (the next step proves responsiveness by really using it).
