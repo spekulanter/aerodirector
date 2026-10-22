@@ -61,6 +61,24 @@ try {
     Check 'T3 exe_provenance is built-by-this-run' ($r3['exe_provenance'] -eq 'built-by-this-run')
     Check 'T3 source_revision is repo head' ($r3['source_revision'] -eq $repoHead)
 
+    # Test 4: built exe with empty RepoHead must throw (fail-safe)
+    $threw4 = $false
+    try {
+        $r4 = Get-ExeProvenance -ExePath $dummyExe -IsBuilt:$true -RepoHead ''
+    } catch {
+        $threw4 = $true
+    }
+    Check 'T4 built exe with empty RepoHead throws' $threw4
+
+    # Test 5: built exe with whitespace-only RepoHead must throw (fail-safe)
+    $threw5 = $false
+    try {
+        $r5 = Get-ExeProvenance -ExePath $dummyExe -IsBuilt:$true -RepoHead '   '
+    } catch {
+        $threw5 = $true
+    }
+    Check 'T5 built exe with whitespace RepoHead throws' $threw5
+
     Write-Host ('')
     Write-Host ('SUMMARY: pass=' + $pass + ' fail=' + $fail)
     if ($fail -gt 0) { exit 1 }

@@ -977,9 +977,10 @@ function Main-Flow {
     # revision is explicit: for a built exe it is the repo head; for a supplied
     # exe it is whatever the caller passed via -SourceRevision (null when the
     # caller did not supply one — never inferred from the local worktree).
-    # For a built exe the repo head must be a real commit, never 'unknown':
-    # an unresolvable HEAD would record a meaningless source revision.
-    if (-not $ExePath -and $head -eq 'unknown') {
+    # For a built exe the repo head must be a real commit, never 'unknown',
+    # empty, or $null: an unresolvable HEAD would record a meaningless source
+    # revision. Reject all unavailable cases before provenance is recorded.
+    if (-not $ExePath -and (-not $head -or $head.Trim().Length -eq 0 -or $head -eq 'unknown')) {
         Fatal 'built exe provenance requires a resolvable repo head'
     }
     $prov = Get-ExeProvenance -ExePath $exe -IsBuilt (-not [bool]$ExePath) -SourceRevision $SourceRevision -RepoHead $head

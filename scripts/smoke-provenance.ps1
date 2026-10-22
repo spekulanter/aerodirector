@@ -30,6 +30,9 @@ function Get-ExeProvenance {
     $hash = (Get-FileHash -LiteralPath $ExePath -Algorithm SHA256).Hash.ToLowerInvariant()
     $size = (Get-Item -LiteralPath $ExePath).Length
     if ($IsBuilt) {
+        if (-not $RepoHead -or $RepoHead.Trim().Length -eq 0) {
+            throw 'Get-ExeProvenance: built exe requires a non-empty RepoHead'
+        }
         $provenance = 'built-by-this-run'
         $revision = $RepoHead
     } else {
