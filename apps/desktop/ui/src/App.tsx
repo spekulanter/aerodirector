@@ -20,13 +20,15 @@ function Shell() {
     useProject();
   const { generationBusy } = useJobs();
 
-  // When the project closes, return to Home so the user sees the
-  // project-less landing screen (New Project, Open, Import Footage).
-  // When a project opens successfully while on Home, advance to Studio
-  // so the timeline and media bins render (they only exist there).
+  // Synchronize project lifecycle with screen navigation:
+  // - Close from Studio (the project-dependent screen) → Home landing.
+  //   Other screens (Import, OneTap, QuickAdjust) are preserved so that
+  //   intentional navigation without an open project is never overridden.
+  // - Open (state becomes non-null) → Studio from any screen, matching
+  //   the newProject callback which also sets Studio on success.
   useEffect(() => {
-    if (state === null) setScreen('Home');
-    else if (screen === 'Home') setScreen('Studio');
+    if (state === null && screen === 'Studio') setScreen('Home');
+    else if (state !== null && screen !== 'Studio') setScreen('Studio');
   }, [state, screen]);
 
   const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
