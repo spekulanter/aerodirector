@@ -1816,13 +1816,14 @@ function Main-Flow {
     # Fresh bounded process-tree traversal immediately before close.
     # Do NOT rely on Register-OwnedTree from launch time — a WebView2 spawned
     # after that registration would be missed. Walk from app PID now.
+    # Query ALL processes (not filtered by name) so intermediate descendants
+    # with unexpected names don't break the traversal chain.
     # Fail closed: any query/scan error aborts before CloseMainWindow.
     $preCloseWv2Pids = @()
     $preCloseTreeScanOk = $false
     $preCloseScanError = $null
     try {
-        $allProcs = @(Get-CimInstance Win32_Process -ErrorAction Stop |
-            Where-Object { $_.Name -match '^(aerodirector|msedgewebview2)\.exe$' })
+        $allProcs = @(Get-CimInstance Win32_Process -ErrorAction Stop)
         $bfsQueue = New-Object System.Collections.Generic.Queue[int]
         $bfsQueue.Enqueue([int]$script:appProc.Id)
         $visited = @{}
