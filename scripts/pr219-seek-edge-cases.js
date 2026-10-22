@@ -68,6 +68,22 @@ function validatePlayhead(phStr) {
   return { ok: true, phN };
 }
 
+// Production guard: geometry validation (added 2026-10-22)
+function validateGeometry(rect, dur, delta) {
+  if (!Number.isFinite(rect.left) || !Number.isFinite(rect.width) || rect.width <= 0) {
+    return { error: 'invalid-rect', left: rect.left, width: rect.width };
+  }
+  const pixelsPerFlick = rect.width / dur;
+  if (!Number.isFinite(pixelsPerFlick) || pixelsPerFlick <= 0) {
+    return { error: 'invalid-pixelsPerFlick', width: rect.width, dur, pixelsPerFlick };
+  }
+  const clientX = rect.left + delta * pixelsPerFlick;
+  if (!Number.isFinite(clientX)) {
+    return { error: 'invalid-clientX', left: rect.left, delta, pixelsPerFlick, clientX };
+  }
+  return { ok: true, pixelsPerFlick, clientX };
+}
+
 let passed = 0, failed = 0;
 
 function test(name, fn) {
@@ -275,6 +291,70 @@ test('Case 14: Malformed playhead — non-null non-integer text fails closed', (
 
   const result6 = validatePlayhead('-999');
   assert(result6.ok === true && result6.phN === -999, `negative integer should pass`);
+});
+
+// Case 15: Production guard — invalid rect (r.width <= 0 or NaN)
+test('Case 15: Invalid rect — r.width <= 0 or NaN fails closed', () => {
+  const dur = 10 * grid;
+  const delta = 5 * grid;
+
+  // r.width = 0
+  const result1 = validateGeometry({ left: 100, width: 0 }, dur, delta);
+  assert(result1.error === 'invalid-rect', `expected invalid-rect for width=0, got ${JSON.stringify(result1)}`);
+
+  // r.width = -100
+  const result2 = validateGeometry({ left: 100, width: -100 }, dur, delta);
+  assert(result2.error === 'invalid-rect', `expected invalid-rect for negative width, got ${JSON.stringify(result2)}`);
+
+  // r.width = NaN
+  const result3 = validateGeometry({ left: 100, width: NaN }, dur, delta);
+  assert(result3.error === 'invalid-rect', `expected invalid-rect for NaN width, got ${JSON.stringify(result3)}`);
+
+  // r.left = NaN
+  const result4 = validateGeometry({ left: NaN, width: 100 }, dur, delta);
+  assert(result4.error === 'invalid-rect', `expected invalid-rect for NaN left, got ${JSON.stringify(result4)}`);
+
+  // r.left = Infinity
+  const result5 = validateGeometry({ left: Infinity, width: 100 }, dur, delta);
+  assert(result5.error === 'invalid-rect', `expected invalid-rect for Infinity left, got ${JSON.stringify(result5)}`);
+
+  // Valid rect
+  const result6 = validateGeometry({ left: 100, width: 200 }, dur, delta);
+  assert(result6.ok === true, `valid rect should pass`);
+  assert(result6.pixelsPerFlick === 200 / dur, `pixelsPerFlick should be 200/dur`);
+  assert(Number.isFinite(result6.clientX), `clientX should be finite`);
+});
+
+// Case 16: Production guard — invalid pixelsPerFlick (NaN or <= 0)
+test('Case 16: Invalid pixelsPerFlick — NaN or <= 0 fails closed', () => {
+  // dur = 0 would cause division by zero → pixelsPerFlick = Infinity
+  const result1 = validateGeometry({ left: 100, width: 200 }, 0, 100);
+  assert(result1.error === 'invalid-pixelsPerFlick', `expected invalid-pixelsPerFlick for dur=0, got ${JSON.stringify(result1)}`);
+
+  // dur = Infinity → pixelsPerFlick = 0
+  const result2 = validateGeometry({ left: 100, width: 200 }, Infinity, 100);
+  assert(result2.error === 'invalid-pixelsPerFlick', `expected invalid-pixelsPerFlick for dur=Infinity, got ${JSON.stringify(result2)}`);
+
+  // Valid case
+  const result3 = validateGeometry({ left: 100, width: 200 }, 1000, 500);
+  assert(result3.ok === true, `valid pixelsPerFlick should pass`);
+  assert(result3.pixelsPerFlick === 0.2, `pixelsPerFlick should be 0.2`);
+});
+
+// Case 17: Production guard — invalid clientX (NaN or Infinity)
+test('Case 17: Invalid clientX — NaN or Infinity fails closed', () => {
+  // delta = Infinity → clientX = Infinity
+  const result1 = validateGeometry({ left: 100, width: 200 }, 1000, Infinity);
+  assert(result1.error === 'invalid-clientX', `expected invalid-clientX for delta=Infinity, got ${JSON.stringify(result1)}`);
+
+  // delta = -Infinity → clientX = -Infinity
+  const result2 = validateGeometry({ left: 100, width: 200 }, 1000, -Infinity);
+  assert(result2.error === 'invalid-clientX', `expected invalid-clientX for delta=-Infinity, got ${JSON.stringify(result2)}`);
+
+  // Valid case
+  const result3 = validateGeometry({ left: 100, width: 200 }, 1000, 500);
+  assert(result3.ok === true, `valid clientX should pass`);
+  assert(Number.isFinite(result3.clientX), `clientX should be finite`);
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
