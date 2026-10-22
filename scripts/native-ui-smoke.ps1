@@ -1822,11 +1822,20 @@ function Main-Flow {
     $exitWaitSec = 15
     $exitDeadline = (Get-Date).AddSeconds($exitWaitSec)
     $exited = $false
+    $gracefulQueryErrors = @()
     while ((Get-Date) -lt $exitDeadline) {
-        $script:appProc.Refresh()
-        if ($script:appProc.HasExited) { $exited = $true; break }
+        try {
+            $script:appProc.Refresh()
+            if ($script:appProc.HasExited) { $exited = $true; break }
+        } catch {
+            # Refresh can throw on access/handle errors — these do NOT prove exit.
+            # Record the error and continue polling; only HasExited=true confirms.
+            $gracefulQueryErrors += [string]$_.Exception.Message
+            Say ('criterion 3: graceful-exit query error: ' + $_.Exception.Message)
+        }
         Start-Sleep -Milliseconds 500
     }
+    $script:obs['criterion3_graceful_query_errors'] = $gracefulQueryErrors
     $criterion3ExitCode = Get-AppExitCode
     $script:obs['criterion3_exit_code'] = $criterion3ExitCode
     $script:obs['criterion3_exited_gracefully'] = $exited
@@ -1908,16 +1917,33 @@ function Main-Flow {
     $script:appEl = $null
     $script:appHandle = [IntPtr]::Zero
     # Verify app-owned child processes (msedgewebview2.exe) are gone after close (bounded wait).
+    # Fail closed: distinguish successful empty result from query error.
+    # Query error must record failure and abort before Criterion 4/relaunch.
     $childGoneDeadline = (Get-Date).AddSeconds(5)
     $childProcessesGone = $false
+    $childQueryErrors = @()
+    $childQueryAttempted = $false
     while ((Get-Date) -lt $childGoneDeadline) {
-        $remainingChildren = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $preCloseOwnedPids -contains [int]$_.ProcessId })
-        if ($remainingChildren.Count -eq 0) { $childProcessesGone = $true; break }
+        $childQueryAttempted = $true
+        try {
+            $remainingChildren = @(Get-CimInstance Win32_Process -ErrorAction Stop |
+                Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $preCloseOwnedPids -contains [int]$_.ProcessId })
+            if ($remainingChildren.Count -eq 0) { $childProcessesGone = $true; break }
+        } catch {
+            # Query error — do NOT treat as "children gone". Record and abort.
+            $childQueryErrors += [string]$_.Exception.Message
+            Say ('criterion 3: child-process query error: ' + $_.Exception.Message)
+            break
+        }
         Start-Sleep -Milliseconds 300
     }
+    $script:obs['criterion3_child_query_errors'] = $childQueryErrors
     $script:obs['criterion3_child_processes_gone'] = $childProcessesGone
     Say ('criterion 3: app-owned child processes gone=' + $childProcessesGone)
+    # Fail closed: if query errored, abort before Criterion 4.
+    if ($childQueryErrors.Count -gt 0) {
+        Fatal ('criterion 3: child-process query failed (' + $childQueryErrors.Count + ' errors) — cannot verify children exited, aborting before Criterion 4')
+    }
     if (-not $childProcessesGone) { Fatal 'criterion 3: app-owned child processes (msedgewebview2.exe) did not exit' }
     # Wait for the CDP port to be free (bounded).
     $portFreeDeadline = (Get-Date).AddSeconds(10)
