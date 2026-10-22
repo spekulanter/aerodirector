@@ -1749,6 +1749,12 @@ function Main-Flow {
     Stage '16b process-exit-and-relaunch'
     # Pre-close guard: assert the project is saved before we close the app.
     [void](Assert ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved') 'criterion 3: project is saved before app close')
+    # Compute expected WebView2 user-data directory from Tauri config.
+    # Tauri v2 uses %LOCALAPPDATA%\<identifier> as the default profile directory.
+    # identifier: "studio.aerodirector.desktop" (tauri.conf.json line 4)
+    $expectedWv2UserData = [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'studio.aerodirector.desktop')).ToLower()
+    $script:obs['criterion3_expected_webview2_user_data'] = $expectedWv2UserData
+    Say ('criterion 3: expected WebView2 user-data=' + $expectedWv2UserData)
     # Capture the effective WebView2 user-data directory BEFORE close by querying
     # the msedgewebview2.exe child process command line. This proves the actual
     # profile directory, not just the env var config.
@@ -1792,7 +1798,13 @@ function Main-Flow {
     Say ('criterion 3: pre-close WebView2 user-data=' + $preCloseWv2UserData)
     # FATAL if pre-close user-data dir cannot be captured (mandatory proof)
     if ($null -eq $preCloseWv2UserData) { Fatal 'criterion 3: pre-close WebView2 user-data directory not captured (mandatory)' }
-    Say ('PASS: criterion 3: pre-close WebView2 user-data directory captured')
+    # Verify captured path matches expected Tauri WebView2 profile directory
+    $normalizedPreClose = [System.IO.Path]::GetFullPath($preCloseWv2UserData).ToLower()
+    $script:obs['criterion3_pre_close_webview2_user_data_normalized'] = $normalizedPreClose
+    if ($normalizedPreClose -ne $expectedWv2UserData) {
+        Fatal ('criterion 3: pre-close WebView2 user-data directory does not match expected Tauri profile (captured=' + $normalizedPreClose + ' expected=' + $expectedWv2UserData + ')')
+    }
+    Say ('PASS: criterion 3: pre-close WebView2 user-data directory matches expected Tauri profile')
     # Verify app-owned child processes are gone after close (bounded wait).
     $preCloseOwnedPids = @($script:ownedPids)
     $preClosePid = $script:appProc.Id
@@ -1946,7 +1958,13 @@ function Main-Flow {
     Say ('criterion 4: post-relaunch WebView2 user-data=' + $postRelaunchWv2UserData)
     # FATAL if post-relaunch user-data dir cannot be captured (mandatory proof)
     if ($null -eq $postRelaunchWv2UserData) { Fatal 'criterion 4: post-relaunch WebView2 user-data directory not captured (mandatory)' }
-    Say ('PASS: criterion 4: post-relaunch WebView2 user-data directory captured')
+    # Verify captured path matches expected Tauri WebView2 profile directory
+    $normalizedPostRelaunch = [System.IO.Path]::GetFullPath($postRelaunchWv2UserData).ToLower()
+    $script:obs['criterion4_post_relaunch_webview2_user_data_normalized'] = $normalizedPostRelaunch
+    if ($normalizedPostRelaunch -ne $expectedWv2UserData) {
+        Fatal ('criterion 4: post-relaunch WebView2 user-data directory does not match expected Tauri profile (captured=' + $normalizedPostRelaunch + ' expected=' + $expectedWv2UserData + ')')
+    }
+    Say ('PASS: criterion 4: post-relaunch WebView2 user-data directory matches expected Tauri profile')
     # Assert they match (fatal if they differ)
     $userDataMatch = ($preCloseWv2UserData -eq $postRelaunchWv2UserData)
     $script:obs['criterion4_webview2_user_data_match'] = $userDataMatch
