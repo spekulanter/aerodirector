@@ -1846,18 +1846,24 @@ function Main-Flow {
         try { $script:appProc.Kill() } catch { Say ('criterion 3: Kill error: ' + $_) }
         Say 'criterion 3: force-killed app process to unblock relaunch'
         # Wait for process to be confirmed gone after force-kill (bounded).
+        # Only explicit HasExited=true confirms termination; query errors are recorded
+        # but do NOT count as confirmation (access/handle errors are not proof of exit).
         $killConfirmDeadline = (Get-Date).AddSeconds(5)
         $killConfirmed = $false
+        $killQueryErrors = @()
         while ((Get-Date) -lt $killConfirmDeadline) {
             try {
                 $script:appProc.Refresh()
                 if ($script:appProc.HasExited) { $killConfirmed = $true; break }
             } catch {
-                # Refresh can throw if the process handle is invalid (process gone).
-                $killConfirmed = $true; break
+                # Refresh can throw on access/handle errors — these do NOT prove exit.
+                # Record the error and continue polling; only HasExited=true confirms.
+                $killQueryErrors += [string]$_.Exception.Message
+                Say ('criterion 3: kill-confirm query error: ' + $_.Exception.Message)
             }
             Start-Sleep -Milliseconds 300
         }
+        $script:obs['criterion3_kill_query_errors'] = $killQueryErrors
         $script:obs['criterion3_kill_confirmed'] = $killConfirmed
         if (-not $killConfirmed) {
             # Process still alive after force-kill — cannot safely proceed to relaunch.
