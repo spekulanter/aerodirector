@@ -816,8 +816,8 @@ function Probe-Video([string]$path, [string]$factsFile) {
     return (Invoke-Probe $path $factsFile $true 'export')
 }
 function Probe-VideoDims([string]$path, [string]$factsFile) {
-    # Container-metadata only (no decode): used where the proof is "this file was
-    # replaced by the consented overwrite", not a second full frame count.
+    # Container-metadata only (no decode). Reserved for future lightweight
+    # probes where a full frame count is not needed.
     return (Invoke-Probe $path $factsFile $false 'export-dims')
 }
 function Rate-Equals([string]$a, [string]$b) {
@@ -1334,11 +1334,12 @@ function Main-Flow {
     Say ("consented overwrite replaced the destination: " + $replaced)
     $script:obs['export_consent_replaced_destination'] = $replaced
     [void](Assert $replaced 'consented overwrite actually rewrote the existing destination file')
-    $dimsConsent = Probe-VideoDims $export4k (Join-Path $RunRoot 'ffprobe-4k30-overwrite.json')
-    Say ("consented overwrite file facts: " + ($dimsConsent | ConvertTo-Json -Compress))
-    $script:obs['export_consent_facts'] = $dimsConsent
-    [void](Assert ($dimsConsent -and $dimsConsent.width -eq 3840 -and $dimsConsent.height -eq 2160) 'consented overwrite output is 3840x2160')
-    [void](Assert ($dimsConsent -and (Rate-Equals $dimsConsent.rate '30000/1001')) 'consented overwrite output rate is 30000/1001')
+    $probeConsent = Probe-Video $export4k (Join-Path $RunRoot 'ffprobe-4k30-overwrite.json')
+    Say ("consented overwrite file facts: " + ($probeConsent | ConvertTo-Json -Compress))
+    $script:obs['export_consent_facts'] = $probeConsent
+    [void](Assert ($probeConsent -and $probeConsent.width -eq 3840 -and $probeConsent.height -eq 2160) 'consented overwrite output is 3840x2160')
+    [void](Assert ($probeConsent -and (Rate-Equals $probeConsent.rate '30000/1001')) 'consented overwrite output rate is 30000/1001')
+    [void](Assert ($probeConsent -and $probeConsent.frames -eq $expectedFrames) ('consented overwrite frame count equals the timeline length (' + $expectedFrames + ')'))
 
     # 14. 1080p preset: fresh destination, dialog default follows the preset.
     if (-not (Uia-Invoke $script:appEl 'Export')) { Fatal 'Export button unreachable (1080p round)' }
