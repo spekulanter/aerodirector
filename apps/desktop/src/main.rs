@@ -109,9 +109,10 @@ fn is_network_path_with(path: &str, drive_check: &dyn Fn(&str) -> bool) -> bool 
 ///
 /// On non-Windows platforms, always returns false.
 #[cfg(windows)]
+#[allow(unsafe_code)]
 fn is_mapped_network_drive(path: &str) -> bool {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::NetworkManagement::NetManagement::WNetGetConnectionW;
+    use windows_sys::Win32::NetworkManagement::WNet::WNetGetConnectionW;
     use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
     use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
 
