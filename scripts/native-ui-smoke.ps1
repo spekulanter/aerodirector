@@ -610,30 +610,22 @@ function Pick-File([string]$path, [string]$kind, [string]$expectDefault) {
                 Say '  nested OS confirm dialog detected'
                 $yes = $null
                 $via = ''
-                # Tier 1: exact-ID fast path (most common observed value).
-                $exact = $m.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
-                    (Uia-Cond ([System.Windows.Automation.AutomationElement]::AutomationIdProperty) 'CommandButton_6'))
-                if ($exact -and $exact.Current.ClassName -eq 'CCPushButton' -and $exact.Current.IsEnabled) {
-                    $yes = $exact; $via = 'exact-id'
-                }
-                # Tier 2: unique validated CCPushButton among descendants.
-                if (-not $yes) {
-                    $cpCls = Uia-Cond ([System.Windows.Automation.AutomationElement]::ClassNameProperty) 'CCPushButton'
-                    $all = @($m.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cpCls) |
-                        Where-Object { $_.Current.IsEnabled })
-                    if ($all.Count -eq 1) {
-                        $cand = $all[0]
-                        $candId = $cand.Current.AutomationId
-                        if ($candId -match '^CommandButton_\d+$') {
-                            $yes = $cand; $via = ("unique-ccpush-" + $candId)
-                        } else {
-                            Fail ("nested confirm: single CCPushButton has unexpected id '" + $candId + "'"); Dlg-Dump $m; break
-                        }
-                    } elseif ($all.Count -gt 1) {
-                        Fail ("nested confirm: " + $all.Count + " CCPushButton candidates - ambiguous, refusing to guess"); Dlg-Dump $m; break
+                # Enumerate full CCPushButton candidate set before either path.
+                $cpCls = Uia-Cond ([System.Windows.Automation.AutomationElement]::ClassNameProperty) 'CCPushButton'
+                $all = @($m.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cpCls) |
+                    Where-Object { $_.Current.IsEnabled })
+                if ($all.Count -eq 1) {
+                    $cand = $all[0]
+                    $candId = $cand.Current.AutomationId
+                    if ($candId -match '^CommandButton_\d+$') {
+                        $yes = $cand; $via = ("unique-ccpush-" + $candId)
                     } else {
-                        Fail 'nested confirm: zero CCPushButton descendants found'; Dlg-Dump $m; break
+                        Fail ("nested confirm: single CCPushButton has unexpected id '" + $candId + "'"); Dlg-Dump $m; break
                     }
+                } elseif ($all.Count -gt 1) {
+                    Fail ("nested confirm: " + $all.Count + " CCPushButton candidates - ambiguous, refusing to guess"); Dlg-Dump $m; break
+                } else {
+                    Fail 'nested confirm: zero CCPushButton descendants found'; Dlg-Dump $m; break
                 }
                 $ok = $false
                 try { $ok = Dlg-Press $yes } catch {}
