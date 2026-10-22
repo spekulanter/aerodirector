@@ -599,25 +599,38 @@ function Pick-File([string]$path, [string]$kind, [string]$expectDefault) {
         if ($kind -eq 'save') { $primary = '^Ulo|^Save$' }
         if (-not (Dlg-InvokeButton $dlg $primary)) { return $false }
         # Windows raises its own replace-confirmation for existing files; accept
-        # it (IDYES=6, DirectUI button id CommandButton_6) so the app's own
-        # overwrite policy is what gets tested.
+        # it so the app's own overwrite policy is what gets tested.
+        # The Yes button is a CCPushButton (DirectUI); its AutomationId suffix
+        # is non-deterministic across runs (observed CommandButton_6 and
+        # CommandButton_1). OK/Cancel use class Button -- never those.
         $deadline = (Get-Date).AddSeconds(8)
         while ((Get-Date) -lt $deadline) {
             $m = Dlg-Nested
             if ($m) {
                 Say '  nested OS confirm dialog detected'
-                $yes = $m.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
-                    (Uia-Cond ([System.Windows.Automation.AutomationElement]::AutomationIdProperty) 'CommandButton_6'))
-                if (-not $yes) { Fail 'nested confirm button (CommandButton_6) not found'; Dlg-Dump $m; break }
+                $yes = $null
+                $via = ''
+                # Enumerate full CCPushButton candidate set before either path.
+                $cpCls = Uia-Cond ([System.Windows.Automation.AutomationElement]::ClassNameProperty) 'CCPushButton'
+                $all = @($m.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cpCls) |
+                    Where-Object { $_.Current.IsEnabled })
+                if ($all.Count -eq 1) {
+                    $cand = $all[0]
+                    $candId = $cand.Current.AutomationId
+                    if ($candId -match '^CommandButton_\d+$') {
+                        $yes = $cand; $via = ("unique-ccpush-" + $candId)
+                    } else {
+                        Fail ("nested confirm: single CCPushButton has unexpected id '" + $candId + "'"); Dlg-Dump $m; break
+                    }
+                } elseif ($all.Count -gt 1) {
+                    Fail ("nested confirm: " + $all.Count + " CCPushButton candidates - ambiguous, refusing to guess"); Dlg-Dump $m; break
+                } else {
+                    Fail 'nested confirm: zero CCPushButton descendants found'; Dlg-Dump $m; break
+                }
                 $ok = $false
                 try { $ok = Dlg-Press $yes } catch {}
-                if (-not $ok) {
-                    # No HWND/Invoke: real keyboard accelerator on the focused message box.
-                    Add-Type -AssemblyName System.Windows.Forms
-                    try { $m.SetFocus() } catch {}
-                    [System.Windows.Forms.SendKeys]::SendWait('y')
-                }
-                Say ("  confirm pressed via " + $(if ($ok) { 'native press' } else { 'keyboard' }))
+                if (-not $ok) { Fail 'nested confirm button found but press failed (no InvokePattern, no HWND)'; Dlg-Dump $m; break }
+                Say ("  confirm pressed via " + $via)
                 break
             }
             if (-not (Dlg-Window)) { break }
@@ -1371,6 +1384,12 @@ function Main-Flow {
     if (-not (Pick-File $projectJson 'open' $null)) { Fatal 'Open native dialog flow failed' }
     Start-Sleep -Seconds 2
     [void](Assert ((Status-Text) -match 'project\.json') 'saved project reopened through native Open dialog')
+    # PR #211: after successful reopen, app navigates to Studio (via useEffect).
+    # We were on Import screen, but now we're on Studio. Navigate back to Import
+    # using the Studio "Import Media" action to continue the import workflow.
+    [void](Assert (DomWait $studioJs 10) 'PR #211: app navigated to Studio after successful reopen')
+    if (-not (Dom-ClickButton 'Import Media')) { Fatal 'Import Media button unreachable on Studio' }
+    [void](Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='Import Media')" 10) 'Import screen visible after Studio Import Media action')
 
     # 6. Native dialog cancellation: the dialog must close and the app must
     # stay responsive (the next step proves responsiveness by really using it).
@@ -1742,6 +1761,479 @@ function Main-Flow {
     if (-not (Pick-File $projectJson 'open' '')) { Fatal 'final reopen dialog failed' }
     [void](Assert (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30) 'final reopen restores all clips including the post-reopen edit')
     [void](Assert ((Timeline-EndFrames) -eq $expectedFrames) 'final reopened timeline length matches the exported length')
+
+    # 16b. Process exit and relaunch (A0 criteria 3 and 4).
+    # Criterion 3: close the full app process gracefully and assert it exited.
+    # Criterion 4: relaunch the same binary, reopen the saved project, continue editing.
+    Stage '16b process-exit-and-relaunch'
+    # Pre-close guard: assert the project is saved before we close the app.
+    if (-not ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved')) { Fatal 'criterion 3: project is saved before app close' }
+    # Compute expected WebView2 user-data directory from Tauri config.
+    # Tauri v2 uses %LOCALAPPDATA%\<identifier> as the default profile directory.
+    # identifier: "studio.aerodirector.desktop" (tauri.conf.json line 4)
+    # WebView2 appends \EBWebView to the user-data folder for its profile data
+    # (confirmed by smoke observation: --user-data-dir=...\studio.aerodirector.desktop\EBWebView).
+    $expectedWv2UserData = [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'studio.aerodirector.desktop\EBWebView')).ToLower()
+    $script:obs['criterion3_expected_webview2_user_data'] = $expectedWv2UserData
+    Say ('criterion 3: expected WebView2 user-data=' + $expectedWv2UserData)
+    # Capture the effective WebView2 user-data directory BEFORE close by querying
+    # the msedgewebview2.exe child process command line. This proves the actual
+    # profile directory, not just the env var config.
+    $preCloseWv2UserData = $null
+    try {
+        $wv2Procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $_.ParentProcessId -eq $script:appProc.Id })
+        if ($wv2Procs.Count -gt 0) {
+            $cmdLine = $wv2Procs[0].CommandLine
+            # Robust Windows command-line parsing for --user-data-dir
+            # Handles: --user-data-dir="path with spaces", --user-data-dir=path (no spaces)
+            # Rejects unquoted paths with spaces (ambiguous/truncated)
+            $argIdx = $cmdLine.IndexOf('--user-data-dir=')
+            if ($argIdx -ge 0) {
+                $valStart = $argIdx + '--user-data-dir='.Length
+                if ($valStart -lt $cmdLine.Length) {
+                    if ($cmdLine[$valStart] -eq '"') {
+                        # Quoted value — read until closing quote
+                        $quoteEnd = $cmdLine.IndexOf('"', $valStart + 1)
+                        if ($quoteEnd -gt $valStart) {
+                            $preCloseWv2UserData = $cmdLine.Substring($valStart + 1, $quoteEnd - $valStart - 1)
+                        }
+                    } else {
+                        # Unquoted value — read until next ' --' or end of string
+                        $rest = $cmdLine.Substring($valStart)
+                        if ($rest -match '^(.*?)(?:\s--|\s*$)') {
+                            $candidate = $Matches[1].Trim()
+                            # If unquoted value contains spaces, it's ambiguous — reject
+                            if ($candidate -notmatch '\s') {
+                                $preCloseWv2UserData = $candidate
+                            } else {
+                                Say ('criterion 3: --user-data-dir unquoted value contains spaces (ambiguous, rejecting): ' + $candidate)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } catch { Say ('WebView2 user-data query failed: ' + $_) }
+    $script:obs['criterion3_pre_close_webview2_user_data'] = $preCloseWv2UserData
+    Say ('criterion 3: pre-close WebView2 user-data=' + $preCloseWv2UserData)
+    # FATAL if pre-close user-data dir cannot be captured (mandatory proof)
+    if ($null -eq $preCloseWv2UserData) { Fatal 'criterion 3: pre-close WebView2 user-data directory not captured (mandatory)' }
+    # Verify captured path matches expected Tauri WebView2 profile directory
+    $normalizedPreClose = [System.IO.Path]::GetFullPath($preCloseWv2UserData).ToLower()
+    $script:obs['criterion3_pre_close_webview2_user_data_normalized'] = $normalizedPreClose
+    if ($normalizedPreClose -ne $expectedWv2UserData) {
+        Fatal ('criterion 3: pre-close WebView2 user-data directory does not match expected Tauri profile (captured=' + $normalizedPreClose + ' expected=' + $expectedWv2UserData + ')')
+    }
+    Say ('PASS: criterion 3: pre-close WebView2 user-data directory matches expected Tauri profile')
+    # Fresh bounded process-tree traversal immediately before close.
+    # Do NOT rely on Register-OwnedTree from launch time — a WebView2 spawned
+    # after that registration would be missed. Walk from app PID now.
+    # Query ALL processes (not filtered by name) so intermediate descendants
+    # with unexpected names don't break the traversal chain.
+    # Fail closed: any query/scan error aborts before CloseMainWindow.
+    $preCloseWv2Pids = @()
+    $preCloseTreeScanOk = $false
+    $preCloseScanError = $null
+    try {
+        $allProcs = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+        $bfsQueue = New-Object System.Collections.Generic.Queue[int]
+        $bfsQueue.Enqueue([int]$script:appProc.Id)
+        $visited = @{}
+        while ($bfsQueue.Count -gt 0) {
+            $pid_ = $bfsQueue.Dequeue()
+            if ($visited.ContainsKey($pid_)) { continue }
+            $visited[$pid_] = $true
+            foreach ($p in $allProcs) {
+                if ([int]$p.ParentProcessId -eq $pid_) {
+                    $cpid = [int]$p.ProcessId
+                    if ($p.Name -eq 'msedgewebview2.exe') {
+                        $preCloseWv2Pids += $cpid
+                    }
+                    $bfsQueue.Enqueue($cpid)
+                }
+            }
+        }
+        $preCloseTreeScanOk = $true
+    } catch {
+        $preCloseScanError = [string]$_.Exception.Message
+        Say ('criterion 3: pre-close process-tree BFS FAILED: ' + $_.Exception.Message)
+    }
+    $preCloseOwnedPids = @($script:ownedPids)
+    $script:obs['criterion3_pre_close_webview2_pids'] = $preCloseWv2Pids
+    $script:obs['criterion3_pre_close_tree_scan_ok'] = $preCloseTreeScanOk
+    $script:obs['criterion3_pre_close_scan_error'] = $preCloseScanError
+    Say ('criterion 3: pre-close WebView2 child Pids=' + ($preCloseWv2Pids -join ',') + ' treeScanOk=' + $preCloseTreeScanOk)
+    # Fail closed: abort before CloseMainWindow if scan errored or found zero.
+    if ($preCloseScanError) {
+        Fatal ('criterion 3: pre-close process-tree BFS failed — cannot verify child termination (' + $preCloseScanError + ')')
+    }
+    if (-not $preCloseTreeScanOk) {
+        Fatal 'criterion 3: pre-close process-tree BFS incomplete — cannot verify child termination'
+    }
+    if ($preCloseWv2Pids.Count -eq 0) {
+        Fatal 'criterion 3: fresh pre-close BFS found zero app-owned msedgewebview2.exe — cannot verify child termination (fail closed)'
+    }
+    $preClosePid = $script:appProc.Id
+    Say ('criterion 3: closing app process pid=' + $preClosePid)
+    $script:obs['criterion3_pre_close_pid'] = $preClosePid
+    # Graceful close: CloseMainWindow sends WM_CLOSE. The app must exit on its
+    # own; we do NOT force-kill before recording the exit status.
+    try { [void]$script:appProc.CloseMainWindow() } catch { Say ('CloseMainWindow error: ' + $_) }
+    $exitWaitSec = 15
+    $exitDeadline = (Get-Date).AddSeconds($exitWaitSec)
+    $exited = $false
+    $gracefulQueryErrors = @()
+    while ((Get-Date) -lt $exitDeadline) {
+        try {
+            $script:appProc.Refresh()
+            if ($script:appProc.HasExited) { $exited = $true; break }
+        } catch {
+            # Refresh can throw on access/handle errors — these do NOT prove exit.
+            # Record the error and continue polling; only HasExited=true confirms.
+            $gracefulQueryErrors += [string]$_.Exception.Message
+            Say ('criterion 3: graceful-exit query error: ' + $_.Exception.Message)
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    $script:obs['criterion3_graceful_query_errors'] = $gracefulQueryErrors
+    $criterion3ExitCode = Get-AppExitCode
+    $script:obs['criterion3_exit_code'] = $criterion3ExitCode
+    $script:obs['criterion3_exited_gracefully'] = $exited
+    $gracefulSuccess = ($exited -and $criterion3ExitCode -eq 0)
+    $script:obs['criterion3_graceful_success'] = $gracefulSuccess
+    Say ('criterion 3: exited=' + $exited + ' exit_code=' + $criterion3ExitCode + ' graceful_success=' + $gracefulSuccess)
+    # Record Criterion 3 failures without Fatal so that Criterion 4 can still
+    # report independently. The overall run result is preserved as failed via
+    # Fail() incrementing $script:failures.
+    $criterion3Failed = $false
+    if (-not $exited) {
+        # Process did not exit within the graceful wait window.
+        Fail ('criterion 3: app process did not exit within ' + $exitWaitSec + 's')
+        $criterion3Failed = $true
+        # Force-kill to unblock relaunch; record and then confirm the kill landed.
+        $script:obs['criterion3_force_killed'] = $true
+        try { $script:appProc.Kill() } catch { Say ('criterion 3: Kill error: ' + $_) }
+        Say 'criterion 3: force-killed app process to unblock relaunch'
+        # Wait for process to be confirmed gone after force-kill (bounded).
+        # Only explicit HasExited=true confirms termination; query errors are recorded
+        # but do NOT count as confirmation (access/handle errors are not proof of exit).
+        $killConfirmDeadline = (Get-Date).AddSeconds(5)
+        $killConfirmed = $false
+        $killQueryErrors = @()
+        while ((Get-Date) -lt $killConfirmDeadline) {
+            try {
+                $script:appProc.Refresh()
+                if ($script:appProc.HasExited) { $killConfirmed = $true; break }
+            } catch {
+                # Refresh can throw on access/handle errors — these do NOT prove exit.
+                # Record the error and continue polling; only HasExited=true confirms.
+                $killQueryErrors += [string]$_.Exception.Message
+                Say ('criterion 3: kill-confirm query error: ' + $_.Exception.Message)
+            }
+            Start-Sleep -Milliseconds 300
+        }
+        $script:obs['criterion3_kill_query_errors'] = $killQueryErrors
+        $script:obs['criterion3_kill_confirmed'] = $killConfirmed
+        if (-not $killConfirmed) {
+            # Process still alive after force-kill — cannot safely proceed to relaunch.
+            # Preserve the failed result and abort Criterion 4.
+            Say 'criterion 3: force-kill did not terminate process within 5s — aborting Criterion 4'
+            if ($script:appQueryHandle -ne [IntPtr]::Zero) {
+                [void][Ad.Win]::CloseHandle($script:appQueryHandle)
+                $script:appQueryHandle = [IntPtr]::Zero
+            }
+            if ($script:ws) { try { $script:ws.Dispose() } catch {}; $script:ws = $null }
+            try { $script:appProc.Dispose() } catch {}
+            $script:appProc = $null; $script:appEl = $null; $script:appHandle = [IntPtr]::Zero
+            Fatal 'criterion 3: process still alive after force-kill — cannot safely proceed to Criterion 4'
+        }
+        # Refresh exit code after force-kill for observation recording.
+        $criterion3ExitCode = Get-AppExitCode
+        $script:obs['criterion3_exit_code'] = $criterion3ExitCode
+    } else {
+        $script:obs['criterion3_force_killed'] = $false
+        if ($criterion3ExitCode -ne 0) {
+            # Process exited but with nonzero code. Record Criterion 3 failure but
+            # continue to Criterion 4 — process is confirmed gone and relaunch
+            # prerequisites are safe. Overall failed result is preserved via Fail().
+            Fail ('criterion 3: graceful exit code is not 0 (got ' + $criterion3ExitCode + ')')
+            $criterion3Failed = $true
+        }
+    }
+    $script:obs['criterion3_failed'] = $criterion3Failed
+    # Verify all pre-close WebView2 child processes are gone after close (bounded wait).
+    # This check MUST occur BEFORE cleanup (close handle, dispose websocket/Process) so that
+    # any child disappearance or query failure is recorded while the old objects are still alive.
+    # We check against $preCloseWv2Pids — the specific PIDs identified before close.
+    # Fail closed: distinguish successful empty result from query error.
+    # Query error must record failure and abort before Criterion 4/relaunch.
+    $childGoneDeadline = (Get-Date).AddSeconds(5)
+    $childProcessesGone = $false
+    $childQueryErrors = @()
+    $childQueryAttempted = $false
+    while ((Get-Date) -lt $childGoneDeadline) {
+        $childQueryAttempted = $true
+        try {
+            $remainingChildren = @(Get-CimInstance Win32_Process -ErrorAction Stop |
+                Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $preCloseWv2Pids -contains [int]$_.ProcessId })
+            if ($remainingChildren.Count -eq 0) { $childProcessesGone = $true; break }
+        } catch {
+            # Query error — do NOT treat as "children gone". Record and abort.
+            $childQueryErrors += [string]$_.Exception.Message
+            Say ('criterion 3: child-process query error: ' + $_.Exception.Message)
+            break
+        }
+        Start-Sleep -Milliseconds 300
+    }
+    $script:obs['criterion3_child_query_errors'] = $childQueryErrors
+    $script:obs['criterion3_child_processes_gone'] = $childProcessesGone
+    Say ('criterion 3: pre-close WebView2 children gone=' + $childProcessesGone + ' (tracked Pids=' + ($preCloseWv2Pids -join ',') + ')')
+    # Fail closed: if query errored, abort before Criterion 4.
+    if ($childQueryErrors.Count -gt 0) {
+        Fatal ('criterion 3: child-process query failed (' + $childQueryErrors.Count + ' errors) — cannot verify children exited, aborting before Criterion 4')
+    }
+    if (-not $childProcessesGone) { Fatal 'criterion 3: pre-close app-owned child processes (msedgewebview2.exe) did not exit' }
+    # Child-process verification passed (or no children to verify). Now clean up
+    # old objects: close query handle, dispose websocket, dispose Process.
+    if ($script:appQueryHandle -ne [IntPtr]::Zero) {
+        [void][Ad.Win]::CloseHandle($script:appQueryHandle)
+        $script:appQueryHandle = [IntPtr]::Zero
+    }
+    # Dispose the old websocket so the port is free for the relaunch.
+    if ($script:ws) {
+        try { $script:ws.Dispose() } catch {}
+        $script:ws = $null
+    }
+    # Dispose the old Process object to release its handles.
+    try { $script:appProc.Dispose() } catch {}
+    $script:appProc = $null
+    $script:appEl = $null
+    $script:appHandle = [IntPtr]::Zero
+    # Wait for the CDP port to be free (bounded).
+    $portFreeDeadline = (Get-Date).AddSeconds(10)
+    $portFreed = $false
+    while ((Get-Date) -lt $portFreeDeadline) {
+        if (Test-PortFree $CdpPort) { $portFreed = $true; break }
+        Start-Sleep -Milliseconds 500
+    }
+    $script:obs['criterion4_cdp_port_freed'] = $portFreed
+    if (-not $portFreed) { Fatal 'criterion 4: CDP port not free after app exit' }
+
+    # Criterion 4: relaunch the same binary with the same CDP port and user-data.
+    # The WebView2 user-data profile is managed by the Tauri runtime (typically
+    # %LOCALAPPDATA%\<app-name>). The env var WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+    # was set once at line ~1261 and persists in this PowerShell process environment,
+    # so the relaunch inherits it automatically. We verify and record it here.
+    $wv2Args = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+    $script:obs['criterion4_webview2_args'] = $wv2Args
+    Say ('criterion 4: WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=' + $wv2Args)
+    if (-not ($wv2Args -match ('remote-debugging-port=' + $CdpPort))) { Fatal 'criterion 4: WebView2 debug port env var not preserved for relaunch' }
+    Say ('criterion 4: relaunching app exe=' + $exe + ' cdp_port=' + $CdpPort)
+    $relaunchOutFile = Join-Path $RunRoot 'app-relaunch-stdout.log'
+    $relaunchErrFile = Join-Path $RunRoot 'app-relaunch-stderr.log'
+    $script:appLaunchTime = Get-Date
+    $script:appProc = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden `
+        -RedirectStandardOutput $relaunchOutFile -RedirectStandardError $relaunchErrFile
+    $relaunchPid = $script:appProc.Id
+    $script:obs['criterion4_relaunch_pid'] = $relaunchPid
+    if ($relaunchPid -eq $preClosePid) { Fatal 'criterion 4: relaunch PID is same as pre-close PID (not a new process)' }
+    $script:appQueryHandle = [Ad.Win]::OpenProcess(0x1000, $false, [uint32]$relaunchPid)
+    $script:obs['criterion4_relaunch_query_handle'] = ($script:appQueryHandle -ne [IntPtr]::Zero)
+    Pulse-App 'criterion4 relaunch'
+    # Wait for the main window (bounded).
+    $h = [IntPtr]::Zero
+    for ($i = 0; $i -lt 40 -and $h -eq [IntPtr]::Zero; $i++) {
+        Start-Sleep -Milliseconds 500
+        $script:appProc.Refresh()
+        if ($script:appProc.HasExited) { break }
+        $h = $script:appProc.MainWindowHandle
+    }
+    if ($h -eq [IntPtr]::Zero) {
+        Note-AppExit 'criterion4 waiting for main window'
+        Fatal 'criterion 4: relaunch app main window never appeared'
+    }
+    $script:appHandle = $h
+    Say ('criterion 4: relaunch pid=' + $relaunchPid + ' window=' + $h)
+    if (-not [Ad.Win]::IsWindowVisible($h)) { Fatal 'criterion 4: relaunch app window is not visible' }
+    Register-OwnedTree
+    Start-Sleep -Seconds 3
+    $script:appEl = [System.Windows.Automation.AutomationElement]::FromHandle($script:appHandle)
+    if ($script:appEl.Current.ClassName -ne 'Tauri Window') { Fatal ('criterion 4: relaunch window class is not Tauri Window (got ' + $script:appEl.Current.ClassName + ')') }
+    # Capture the effective WebView2 user-data directory AFTER relaunch by querying
+    # the msedgewebview2.exe child process command line. Assert it matches the
+    # pre-close value, proving the same profile is used across both launches.
+    $postRelaunchWv2UserData = $null
+    try {
+        $wv2Procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $_.ParentProcessId -eq $relaunchPid })
+        if ($wv2Procs.Count -gt 0) {
+            $cmdLine = $wv2Procs[0].CommandLine
+            # Robust Windows command-line parsing for --user-data-dir
+            # Handles: --user-data-dir="path with spaces", --user-data-dir=path (no spaces)
+            # Rejects unquoted paths with spaces (ambiguous/truncated)
+            $argIdx = $cmdLine.IndexOf('--user-data-dir=')
+            if ($argIdx -ge 0) {
+                $valStart = $argIdx + '--user-data-dir='.Length
+                if ($valStart -lt $cmdLine.Length) {
+                    if ($cmdLine[$valStart] -eq '"') {
+                        # Quoted value — read until closing quote
+                        $quoteEnd = $cmdLine.IndexOf('"', $valStart + 1)
+                        if ($quoteEnd -gt $valStart) {
+                            $postRelaunchWv2UserData = $cmdLine.Substring($valStart + 1, $quoteEnd - $valStart - 1)
+                        }
+                    } else {
+                        # Unquoted value — read until next ' --' or end of string
+                        $rest = $cmdLine.Substring($valStart)
+                        if ($rest -match '^(.*?)(?:\s--|\s*$)') {
+                            $candidate = $Matches[1].Trim()
+                            # If unquoted value contains spaces, it's ambiguous — reject
+                            if ($candidate -notmatch '\s') {
+                                $postRelaunchWv2UserData = $candidate
+                            } else {
+                                Say ('criterion 4: --user-data-dir unquoted value contains spaces (ambiguous, rejecting): ' + $candidate)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } catch { Say ('WebView2 user-data query failed: ' + $_) }
+    $script:obs['criterion4_post_relaunch_webview2_user_data'] = $postRelaunchWv2UserData
+    Say ('criterion 4: post-relaunch WebView2 user-data=' + $postRelaunchWv2UserData)
+    # FATAL if post-relaunch user-data dir cannot be captured (mandatory proof)
+    if ($null -eq $postRelaunchWv2UserData) { Fatal 'criterion 4: post-relaunch WebView2 user-data directory not captured (mandatory)' }
+    # Verify captured path matches expected Tauri WebView2 profile directory
+    $normalizedPostRelaunch = [System.IO.Path]::GetFullPath($postRelaunchWv2UserData).ToLower()
+    $script:obs['criterion4_post_relaunch_webview2_user_data_normalized'] = $normalizedPostRelaunch
+    if ($normalizedPostRelaunch -ne $expectedWv2UserData) {
+        Fatal ('criterion 4: post-relaunch WebView2 user-data directory does not match expected Tauri profile (captured=' + $normalizedPostRelaunch + ' expected=' + $expectedWv2UserData + ')')
+    }
+    Say ('PASS: criterion 4: post-relaunch WebView2 user-data directory matches expected Tauri profile')
+    # Assert they match (fatal if they differ)
+    $userDataMatch = ($preCloseWv2UserData -eq $postRelaunchWv2UserData)
+    $script:obs['criterion4_webview2_user_data_match'] = $userDataMatch
+    if (-not $userDataMatch) { Fatal 'criterion 4: WebView2 user-data directory differs between pre-close and post-relaunch (different profiles)' }
+    Say ('PASS: criterion 4: WebView2 user-data directory matches pre-close (same profile)')
+    # CDP reconnect: poll /json and connect websocket. Identify the intended
+    # target by URL (should be tauri://localhost/ or http://tauri.localhost/).
+    $targets = $null
+    for ($i = 0; $i -lt 20 -and -not $targets; $i++) {
+        Start-Sleep -Milliseconds 500
+        try {
+            $targets = @((Invoke-WebRequest ('http://127.0.0.1:' + $CdpPort + '/json') -UseBasicParsing -TimeoutSec 5).Content | ConvertFrom-Json)
+            $targets = @($targets | Where-Object { $_.type -eq 'page' })
+        } catch { $targets = $null }
+    }
+    if (-not $targets) { Fatal 'criterion 4: relaunch CDP page target not reachable' }
+    $script:obs['criterion4_cdp_page_target_count'] = $targets.Count
+    Say ('criterion 4: CDP page targets on port ' + $CdpPort + ' count=' + $targets.Count)
+    # Identify the intended target by URL (tauri://localhost/ or http://tauri.localhost/).
+    $intendedTarget = $null
+    foreach ($t in $targets) {
+        if ($t.url -match '^(tauri|http)://(tauri\.)?localhost') {
+            $intendedTarget = $t
+            break
+        }
+    }
+    if (-not $intendedTarget -and $targets.Count -gt 0) {
+        $intendedTarget = $targets[0]
+        Say ('criterion 4: no tauri://localhost target found, using first target: ' + $targets[0].url)
+    }
+    $script:obs['criterion4_cdp_intended_target_url'] = $intendedTarget.url
+    Say ('criterion 4: intended CDP target URL=' + $intendedTarget.url)
+    if (-not ($intendedTarget.url -match '^(tauri|http)://(tauri\.)?localhost')) { Fatal ('criterion 4: CDP target is not the Tauri app page (got ' + $intendedTarget.url + ')') }
+    $script:ws = New-Object System.Net.WebSockets.ClientWebSocket
+    $script:ws.ConnectAsync([Uri]$intendedTarget.webSocketDebuggerUrl, $script:tok).Wait() | Out-Null
+    if ($script:ws.State -ne [System.Net.WebSockets.WebSocketState]::Open) { Fatal ('criterion 4: relaunch CDP websocket not open (state=' + $script:ws.State + ')') }
+    [void](Eval 'true')
+    # Verify Home screen with Recent Projects list.
+    if (-not (DomWait "!!document.querySelector('.ModeChip--native')" 15)) { Fatal 'criterion 4: relaunch NATIVE mode chip not present' }
+    if ((Dom "document.body.innerText.includes('No project open.')") -ne $true) { Fatal 'criterion 4: relaunch Home does not show no project open' }
+    $recentVisible = DomWait "!!document.querySelector('.RecentProjects')" 10
+    if (-not $recentVisible) { Fatal 'criterion 4: Recent Projects list not visible after relaunch' }
+    # Prove same WebView2 localStorage/profile by reading the actual persisted
+    # recent-projects data from localStorage and asserting the exact saved project
+    # path is present. This proves the relaunch uses the same user-data directory.
+    $recentProjectsRaw = Dom "localStorage.getItem('aerodirector:recentProjects')"
+    $script:obs['criterion4_recent_projects_raw'] = $recentProjectsRaw
+    Say ('criterion 4: recentProjects localStorage=' + $recentProjectsRaw)
+    # Parse the JSON and find the entry with exact path match to $projectJson.
+    $recentProjectsList = @()
+    $matchingEntryIndex = -1
+    $matchingEntryPath = $null
+    if ($recentProjectsRaw) {
+        try {
+            $recentProjectsList = @(ConvertFrom-Json $recentProjectsRaw)
+            # Normalize the project path for comparison (case-insensitive on Windows).
+            $normalizedProjectPath = [System.IO.Path]::GetFullPath($projectJson).ToLower()
+            for ($i = 0; $i -lt $recentProjectsList.Count; $i++) {
+                $entryPath = $recentProjectsList[$i].path
+                if ($entryPath) {
+                    $normalizedEntryPath = [System.IO.Path]::GetFullPath($entryPath).ToLower()
+                    if ($normalizedEntryPath -eq $normalizedProjectPath) {
+                        $matchingEntryIndex = $i
+                        $matchingEntryPath = $entryPath
+                        break
+                    }
+                }
+            }
+        } catch { Say ('recentProjects JSON parse failed: ' + $_) }
+    }
+    $script:obs['criterion4_recent_projects_entry_count'] = $recentProjectsList.Count
+    $script:obs['criterion4_recent_projects_match_index'] = $matchingEntryIndex
+    $script:obs['criterion4_recent_projects_match_path'] = $matchingEntryPath
+    if ($matchingEntryIndex -lt 0) { Fatal 'criterion 4: Recent Projects localStorage does not contain exact saved project path (different profile)' }
+    # Reopen via Recent Projects: find the DOM row whose React fiber key matches
+    # the exact saved project path, then click it. This proves we click the exact
+    # path, not just a display-name or index match. The React component uses
+    # key={entry.path} on the <li> (Home.tsx line 60), so the fiber's key property
+    # is the full path. We verify at runtime that the fiber key exists and matches.
+    # Use ConvertTo-Json for proper JS string encoding (handles backslashes, quotes,
+    # apostrophes, and all special characters correctly).
+    $jsonPath = ConvertTo-Json $matchingEntryPath -Compress
+    $reopenJs = "(()=>{var rows=document.querySelectorAll('.RecentProjects-row');for(var i=0;i<rows.length;i++){var row=rows[i];var fiberKey=Object.keys(row).find(function(k){return k.startsWith('__reactFiber$')||k.startsWith('__reactInternalInstance$')});if(fiberKey){var fiber=row[fiberKey];if(fiber){if(!fiber.key){return 'no-fiber-key';}if(fiber.key!==" + $jsonPath + "){continue;}var btn=row.querySelector('.RecentProjects-open');if(btn){btn.click();return 'clicked';}}}}return 'not-found'})()"
+    $reopenResult = Dom $reopenJs
+    Say ('criterion 4: recent projects reopen result=' + $reopenResult + ' path=' + $matchingEntryPath)
+    $script:obs['criterion4_recent_projects_dom_verify'] = $reopenResult
+    # Fail closed: if fiber key is missing or doesn't match, the identity proof fails
+    if ($reopenResult -eq 'no-fiber-key') { Fatal 'criterion 4: React fiber key not available on RecentProjects-row (cannot prove DOM row identity)' }
+    if ($reopenResult -ne 'clicked') { Fatal ('criterion 4: RecentProjects-open click failed (got ' + $reopenResult + ')') }
+    # Wait for Studio screen (PR #211 useEffect navigates Home->Studio on state non-null).
+    if (-not (DomWait $studioJs 15)) { Fatal 'criterion 4: Studio screen not visible after RecentProjects reopen' }
+    # Assert media/timeline restoration.
+    if (-not (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30)) { Fatal 'criterion 4: relaunch reopen did not restore every timeline clip' }
+    if ((Timeline-EndFrames) -ne $expectedFrames) { Fatal ('criterion 4: relaunch reopened timeline length differs (expected ' + $expectedFrames + ' got ' + (Timeline-EndFrames) + ')') }
+    if (-not (DomWait ("document.querySelectorAll('.MediaItem').length===" + $imports.Count) 15)) { Fatal 'criterion 4: relaunch reopen did not restore media items' }
+    # Continue editing: append one clip, verify timeline length increased.
+    $preAppendFrames = Timeline-EndFrames
+    if ((Dom-ClickMedia ($imports.Count - 1)) -ne 'clicked') { Fatal 'criterion 4: select last media item after relaunch reopen failed' }
+    if (-not (DomWait "(()=>{const m=document.querySelectorAll('.Studio-center .Monitor');return !!(m.length&&m[0].innerText.includes('frame 0 /'))})()" 10)) { Fatal 'criterion 4: Source Monitor not ready after relaunch reopen' }
+    [void](Dom-PressAppendKey)
+    $clipCount++
+    if (-not (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30)) { Fatal 'criterion 4: append after relaunch reopen did not add a clip' }
+    $postAppendFrames = Timeline-EndFrames
+    $script:obs['criterion4_post_append_frames'] = $postAppendFrames
+    if ($postAppendFrames -le $preAppendFrames) { Fatal ('criterion 4: timeline length did not increase after append (pre=' + $preAppendFrames + ' post=' + $postAppendFrames + ')') }
+    $expectedFrames = $postAppendFrames
+    # Save the continued edit.
+    if (-not (Dom-ClickButton 'Save')) { Fatal 'criterion 4: Save button unreachable after relaunch' }
+    [void](Wait-Saved)
+    if (-not ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved')) { Fatal 'criterion 4: continued edit after relaunch not saved' }
+    Say 'criterion 4: process exit and relaunch complete'
+    # Deterministic invariant checks for Criterion 3/4 control paths.
+    # These assertions verify the failure accounting is explicit and correct.
+    if ($criterion3Failed) {
+        # Criterion 3 failed — verify the failure was recorded in $script:failures.
+        if ($script:failures -eq 0) { Fatal 'criterion 3 invariant: criterion3Failed=true but failures counter is 0' }
+        Say ('PASS: criterion 3 invariant: failure recorded (failures=' + $script:failures + ')')
+    }
+    if ($script:obs['criterion3_force_killed'] -eq $true) {
+        # Force-kill was attempted — verify kill confirmation was recorded.
+        if (-not $script:obs.Contains('criterion3_kill_confirmed')) { Fatal 'criterion 3 invariant: force-kill attempted but kill_confirmed not recorded' }
+        Say ('PASS: criterion 3 invariant: force-kill confirmation recorded (kill_confirmed=' + $script:obs['criterion3_kill_confirmed'] + ')')
+    }
+    $script:obs['criterion3_invariant_checks_passed'] = $true
 
     # 17. Real sources must be untouched (compared in memory, never logged).
     Stage '17 source-immutability'
