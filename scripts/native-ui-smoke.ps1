@@ -1018,6 +1018,10 @@ function Timeline-SeekIntoClip([int]$index) {
     if ($null -ne $dispatchResult) {
         $dispatchProps = @($dispatchResult.PSObject.Properties | ForEach-Object { $_.Name })
     }
+    # Poll tracking: initialise before dispatch-error early return so that
+    # all return paths carry pollCount/pollElapsedMs (zero for dispatch errors).
+    $pollCount = 0
+    $pollElapsedMs = 0
     if ($null -eq $dispatchResult -or ('error' -in $dispatchProps -and $null -ne $dispatchResult.error)) {
         $dispatchError = if ($null -ne $dispatchResult -and 'error' -in $dispatchProps) { $dispatchResult.error } else { 'dispatch-failed' }
         $result = [ordered]@{
@@ -1025,6 +1029,8 @@ function Timeline-SeekIntoClip([int]$index) {
             reason = $dispatchError
             before = $before
             playheadBefore = $playheadBefore
+            pollCount = $pollCount
+            pollElapsedMs = $pollElapsedMs
         }
         return ($result | ConvertTo-Json -Compress)
     }
@@ -1032,9 +1038,12 @@ function Timeline-SeekIntoClip([int]$index) {
     $after = $null
     $postPlayhead = $null
     $deadline = (Get-Date).AddSeconds(3)
+    $pollStart = (Get-Date)
+    $pollCount = 0
     $phPollJs = "(function(){var ct=document.querySelector('.Timeline');return ct?ct.getAttribute('data-playhead-flicks'):null;})()"
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 100
+        $pollCount++
         $candidate = (Dom $tcJs)
         $phCandidate = (Dom $phPollJs)
         # Accept when playhead-flicks attribute changed from pre-click value
@@ -1052,6 +1061,7 @@ function Timeline-SeekIntoClip([int]$index) {
             break
         }
     }
+    $pollElapsedMs = [int](((Get-Date) - $pollStart).TotalMilliseconds)
     $tcChanged = ($null -ne $after -and $after -ne '' -and $after -ne $before)
     # --- Post-click temporal assertion ------------------------------------
     $postRaw = (Dom $readJs)
@@ -1072,6 +1082,8 @@ function Timeline-SeekIntoClip([int]$index) {
             after = $after
             tcChanged = $tcChanged
             playheadBefore = $playheadBefore
+            pollCount = $pollCount
+            pollElapsedMs = $pollElapsedMs
         }
         return ($result | ConvertTo-Json -Compress)
     }
@@ -1087,6 +1099,8 @@ function Timeline-SeekIntoClip([int]$index) {
             after = $after
             tcChanged = $tcChanged
             playheadBefore = $playheadBefore
+            pollCount = $pollCount
+            pollElapsedMs = $pollElapsedMs
         }
         return ($result | ConvertTo-Json -Compress)
     }
@@ -1120,6 +1134,8 @@ function Timeline-SeekIntoClip([int]$index) {
             after = $after
             tcChanged = $tcChanged
             clipWidthDiag = $clipWidthDiag
+            pollCount = $pollCount
+            pollElapsedMs = $pollElapsedMs
         }
         return ($result | ConvertTo-Json -Compress)
     }
@@ -1140,6 +1156,8 @@ function Timeline-SeekIntoClip([int]$index) {
         moved = $moved
         temporalInterior = $temporalInterior
         clipWidthDiag = $clipWidthDiag
+        pollCount = $pollCount
+        pollElapsedMs = $pollElapsedMs
     }
     if ('clipLeft' -in $postProps -and $null -ne $post.clipLeft) {
         $result.clipLeft = [math]::Round([double]$post.clipLeft, 1)
@@ -1149,6 +1167,15 @@ function Timeline-SeekIntoClip([int]$index) {
     }
     if ('playheadX' -in $postProps -and $null -ne $post.playheadX) {
         $result.playheadX = [math]::Round([double]$post.playheadX, 1)
+    }
+    if ('mid' -in $dispatchProps -and $null -ne $dispatchResult.mid) {
+        $result.targetFrame = [long]$dispatchResult.mid
+    }
+    if ('snapped' -in $dispatchProps -and $null -ne $dispatchResult.snapped) {
+        $result.snappedFrame = [long]$dispatchResult.snapped
+    }
+    if ('clientX' -in $dispatchProps -and $null -ne $dispatchResult.clientX) {
+        $result.clientX = [math]::Round([double]$dispatchResult.clientX, 1)
     }
     if (-not $ok) {
         $result.reason = if ($null -eq $playheadBefore) { 'no-pre-click' } `
@@ -1557,6 +1584,68 @@ function Main-Flow {
     [void](Assert ($seekObj.ok -eq $true) ('seek playhead into clip ' + $midIdx))
     if ($seekObj.ok -ne $true) {
         $failReason = if ('reason' -in $seekProps) { $seekObj.reason } else { 'unknown' }
+        # Capture curated seek-failure diagnostic for run-summary.json and
+        # run.log.  Only safe scalar values (no filesystem paths, no full
+        # $script:obs dump).  Each field is guarded by property existence
+        # for strict-mode safety.
+        $sfDiag = [ordered]@{ clipIndex = $midIdx }
+        $sfDiag.reason = $failReason
+        if ('playheadBefore' -in $seekProps -and $null -ne $seekObj.playheadBefore) {
+            $sfDiag.playheadBefore = [long]$seekObj.playheadBefore
+        }
+        if ('playhead' -in $seekProps -and $null -ne $seekObj.playhead) {
+            $sfDiag.playhead = [long]$seekObj.playhead
+        }
+        if ('before' -in $seekProps -and $null -ne $seekObj.before) {
+            $sfDiag.tcBefore = [string]$seekObj.before
+        }
+        if ('after' -in $seekProps -and $null -ne $seekObj.after) {
+            $sfDiag.tcAfter = [string]$seekObj.after
+        }
+        if ('tcChanged' -in $seekProps) { $sfDiag.tcChanged = [bool]$seekObj.tcChanged }
+        if ('clipStart' -in $seekProps -and $null -ne $seekObj.clipStart) {
+            $sfDiag.clipStart = [long]$seekObj.clipStart
+        }
+        if ('clipEnd' -in $seekProps -and $null -ne $seekObj.clipEnd) {
+            $sfDiag.clipEnd = [long]$seekObj.clipEnd
+        }
+        if ('targetFrame' -in $seekProps -and $null -ne $seekObj.targetFrame) {
+            $sfDiag.targetFrame = [long]$seekObj.targetFrame
+        }
+        if ('snappedFrame' -in $seekProps -and $null -ne $seekObj.snappedFrame) {
+            $sfDiag.snappedFrame = [long]$seekObj.snappedFrame
+        }
+        if ('clientX' -in $seekProps -and $null -ne $seekObj.clientX) {
+            $sfDiag.clientX = [double]$seekObj.clientX
+        }
+        if ('clientY' -in $seekProps -and $null -ne $seekObj.clientY) {
+            $sfDiag.clientY = [double]$seekObj.clientY
+        }
+        if ('clipLeft' -in $seekProps -and $null -ne $seekObj.clipLeft) {
+            $sfDiag.clipLeft = [double]$seekObj.clipLeft
+        }
+        if ('clipWidth' -in $seekProps -and $null -ne $seekObj.clipWidth) {
+            $sfDiag.clipWidth = [double]$seekObj.clipWidth
+        }
+        if ('playheadX' -in $seekProps -and $null -ne $seekObj.playheadX) {
+            $sfDiag.playheadX = [double]$seekObj.playheadX
+        }
+        if ('clipWidthDiag' -in $seekProps -and $null -ne $seekObj.clipWidthDiag) {
+            $sfDiag.clipWidthDiag = [string]$seekObj.clipWidthDiag
+        }
+        if ('moved' -in $seekProps) { $sfDiag.moved = [bool]$seekObj.moved }
+        if ('temporalInterior' -in $seekProps) {
+            $sfDiag.temporalInterior = [bool]$seekObj.temporalInterior
+        }
+        if ('pollCount' -in $seekProps -and $null -ne $seekObj.pollCount) {
+            $sfDiag.pollCount = [int]$seekObj.pollCount
+        }
+        if ('pollElapsedMs' -in $seekProps -and $null -ne $seekObj.pollElapsedMs) {
+            $sfDiag.pollElapsedMs = [int]$seekObj.pollElapsedMs
+        }
+        $script:obs['seek_failure'] = $sfDiag
+        $sfJson = ($sfDiag | ConvertTo-Json -Compress)
+        Say ('seek_failure_diagnostic: ' + $sfJson)
         Fatal ('seek clip ' + $midIdx + ' FAILED: ' + $failReason + ' -- split skipped')
     }
     # Guard optional property access via PSObject.Properties for
