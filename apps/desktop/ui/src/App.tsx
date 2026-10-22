@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Screen } from './screens/types';
 import { Home } from './screens/Home';
 import { Import } from './screens/Import';
@@ -19,6 +19,12 @@ function Shell() {
   const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, closeProject, undo, redo } =
     useProject();
   const { generationBusy } = useJobs();
+
+  // When the project closes, return to Home so the user sees the
+  // project-less landing screen (New Project, Open, Import Footage).
+  useEffect(() => {
+    if (state === null) setScreen('Home');
+  }, [state]);
 
   const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
   const status = state
