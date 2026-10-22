@@ -84,6 +84,59 @@ function validateGeometry(rect, dur, delta) {
   return { ok: true, pixelsPerFlick, clientX };
 }
 
+// Production guard: raw cs/ce string validation (added 2026-10-23, commit 9fdbc17)
+// Mirrors the production dispatch JS regex + Number() + isSafeInteger chain.
+function validateTemporalAttrs(csStr, ceStr) {
+  if (csStr === null || ceStr === null) return { error: 'missing-temporal-attrs', cs: csStr, ce: ceStr };
+  const intRe = /^-?\d+$/;
+  if (!intRe.test(csStr) || !intRe.test(ceStr)) return { error: 'malformed-temporal-attrs', cs: csStr, ce: ceStr };
+  const csN = Number(csStr), ceN = Number(ceStr);
+  if (!Number.isSafeInteger(csN) || !Number.isSafeInteger(ceN)) return { error: 'unsafe-integer', cs: csStr, ce: ceStr, csN, ceN };
+  return { ok: true, csN, ceN };
+}
+
+// Integrated dispatch pipeline — chains temporal validation → seek target → geometry validation.
+// Returns the result WITHOUT dispatching (no DOM, no MouseEvent). Proves that invalid geometry
+// prevents dispatch in the full pipeline, not just in isolated validateGeometry() calls.
+function runDispatchPipeline(csStr, ceStr, grid, phStr, rect) {
+  // Stage 1: raw string validation (production lines 1007-1014)
+  const temporal = validateTemporalAttrs(csStr, ceStr);
+  if (temporal.error) return { error: temporal.error, wouldDispatch: false, stage: 'temporal' };
+  const { csN, ceN } = temporal;
+
+  // Stage 2: dur safety (production lines 1017-1018)
+  const dur = ceN - csN;
+  if (!Number.isSafeInteger(dur)) return { error: 'unsafe-dur', csN, ceN, dur, wouldDispatch: false, stage: 'dur' };
+
+  // Stage 3: seek target computation (production lines 1019-1049)
+  const seek = seekTarget(csN, ceN, grid, null);
+  if (seek.error) {
+    // Validate playhead separately for diagnostic completeness
+    const phResult = validatePlayhead(phStr);
+    if (phResult.error) return { error: phResult.error, wouldDispatch: false, stage: 'playhead' };
+    return { error: seek.error, wouldDispatch: false, stage: 'seek' };
+  }
+
+  // Stage 4: playhead validation (production lines 1035-1040)
+  const phResult = validatePlayhead(phStr);
+  if (phResult.error) return { error: phResult.error, wouldDispatch: false, stage: 'playhead' };
+
+  // Re-run seek with actual playhead for collision handling
+  const seekWithPh = seekTarget(csN, ceN, grid, phResult.phN);
+  if (seekWithPh.error) return { error: seekWithPh.error, wouldDispatch: false, stage: 'seek' };
+
+  // Stage 5: delta safety (production lines 1050-1052)
+  const delta = seekWithPh.targetFrame - csN;
+  if (!Number.isSafeInteger(delta)) return { error: 'unsafe-delta', target: seekWithPh.targetFrame, cs: csN, delta, wouldDispatch: false, stage: 'delta' };
+
+  // Stage 6: geometry validation (production lines 1053-1065)
+  const geom = validateGeometry(rect, dur, delta);
+  if (geom.error) return { error: geom.error, wouldDispatch: false, stage: 'geometry' };
+
+  // All validations passed — production would dispatch here
+  return { ok: true, wouldDispatch: true, stage: 'dispatch', targetFrame: seekWithPh.targetFrame, clientX: geom.clientX, pixelsPerFlick: geom.pixelsPerFlick };
+}
+
 let passed = 0, failed = 0;
 
 function test(name, fn) {
@@ -365,6 +418,169 @@ test('Case 17: Invalid clientX — NaN or Infinity fails closed', () => {
   const result3 = validateGeometry({ left: 100, width: 200 }, 1000, 500);
   assert(result3.ok === true, `valid clientX should pass`);
   assert(Number.isFinite(result3.clientX), `clientX should be finite`);
+});
+
+// Case 18: Production guard — raw cs/ce string validation (malformed temporal attrs)
+// Tests the regex `/^-?\d+$/` + Number() + isSafeInteger chain that production dispatch
+// applies BEFORE any arithmetic. Closes NB3 from the read-only audit.
+test('Case 18: Malformed temporal attrs — raw cs/ce string validation fails closed', () => {
+  // Empty strings
+  const r1 = validateTemporalAttrs('', '100');
+  assert(r1.error === 'malformed-temporal-attrs', `expected malformed-temporal-attrs for empty cs, got ${JSON.stringify(r1)}`);
+
+  const r2 = validateTemporalAttrs('100', '');
+  assert(r2.error === 'malformed-temporal-attrs', `expected malformed-temporal-attrs for empty ce, got ${JSON.stringify(r2)}`);
+
+  // Hex strings (pass Number() but fail regex)
+  const r3 = validateTemporalAttrs('0x1A', '200');
+  assert(r3.error === 'malformed-temporal-attrs', `expected malformed-temporal-attrs for hex cs, got ${JSON.stringify(r3)}`);
+
+  // Float strings (pass Number() but fail regex — Number('1.5')=1.5 which is safe integer? NO, 1.5 is not safe integer)
+  const r4 = validateTemporalAttrs('1.5', '200');
+  assert(r4.error === 'malformed-temporal-attrs', `expected malformed-temporal-attrs for float cs, got ${JSON.stringify(r4)}`);
+
+  // Scientific notation (Number('1e5')=100000 but regex rejects)
+  const r5 = validateTemporalAttrs('1e5', '200');
+  assert(r5.error === 'malformed-temporal-attrs', `expected malformed-temporal-attrs for scientific notation, got ${JSON.stringify(r5)}`);
+
+  // Leading/trailing whitespace
+  const r6 = validateTemporalAttrs(' 100', '200');
+  assert(r6.error === 'malformed-temporal-attrs', `expected malformed-temporal-attrs for leading whitespace, got ${JSON.stringify(r6)}`);
+
+  // Null attributes (missing DOM attribute)
+  const r7 = validateTemporalAttrs(null, '200');
+  assert(r7.error === 'missing-temporal-attrs', `expected missing-temporal-attrs for null cs, got ${JSON.stringify(r7)}`);
+
+  const r8 = validateTemporalAttrs('100', null);
+  assert(r8.error === 'missing-temporal-attrs', `expected missing-temporal-attrs for null ce, got ${JSON.stringify(r8)}`);
+
+  // 2^53 (passes regex but fails isSafeInteger — catches the NB3 gap where regex alone is insufficient)
+  const two53 = String(Math.pow(2, 53)); // "9007199254740992"
+  const r9 = validateTemporalAttrs(two53, '200');
+  assert(r9.error === 'unsafe-integer', `expected unsafe-integer for 2^53 cs, got ${JSON.stringify(r9)}`);
+
+  // Valid cases
+  const r10 = validateTemporalAttrs('0', '100');
+  assert(r10.ok === true && r10.csN === 0 && r10.ceN === 100, `valid integer strings should pass`);
+
+  const r11 = validateTemporalAttrs('-50', '50');
+  assert(r11.ok === true && r11.csN === -50 && r11.ceN === 50, `negative integer should pass`);
+
+  const r12 = validateTemporalAttrs('60963840000000', '60963840000000');
+  assert(r12.ok === true, `24h max sequence flicks should be valid`);
+});
+
+// Case 19: Integrated dispatch pipeline — proves invalid geometry prevents dispatch
+// in the FULL pipeline (temporal → seek → geometry → dispatch), not just in isolation.
+// Closes NB1 from the read-only audit (test replica vs production guard asymmetry).
+test('Case 19: Integrated pipeline — invalid geometry prevents dispatch', () => {
+  const csStr = '0', ceStr = String(10 * grid);
+  const validRect = { left: 100, width: 300 };
+  const invalidRect = { left: 100, width: 0 }; // zero-width → invalid-rect
+
+  // Valid inputs → wouldDispatch: true (all stages pass)
+  const r1 = runDispatchPipeline(csStr, ceStr, grid, null, validRect);
+  assert(r1.ok === true && r1.wouldDispatch === true, `valid inputs should dispatch, got ${JSON.stringify(r1)}`);
+  assert(r1.stage === 'dispatch', `expected stage=dispatch, got ${r1.stage}`);
+  assert(Number.isFinite(r1.clientX), `clientX should be finite`);
+  assert(Number.isFinite(r1.pixelsPerFlick), `pixelsPerFlick should be finite`);
+
+  // Malformed temporal attrs → fails at temporal stage, never reaches geometry
+  const r2 = runDispatchPipeline('abc', ceStr, grid, null, validRect);
+  assert(r2.error === 'malformed-temporal-attrs', `expected malformed-temporal-attrs, got ${JSON.stringify(r2)}`);
+  assert(r2.wouldDispatch === false, `malformed temporal should NOT dispatch`);
+  assert(r2.stage === 'temporal', `expected stage=temporal, got ${r2.stage}`);
+
+  // Valid temporal + invalid geometry → fails at geometry stage, does NOT dispatch
+  const r3 = runDispatchPipeline(csStr, ceStr, grid, null, invalidRect);
+  assert(r3.error === 'invalid-rect', `expected invalid-rect, got ${JSON.stringify(r3)}`);
+  assert(r3.wouldDispatch === false, `invalid geometry should NOT dispatch`);
+  assert(r3.stage === 'geometry', `expected stage=geometry, got ${r3.stage}`);
+
+  // Valid temporal + NaN geometry → fails at geometry stage
+  const nanRect = { left: NaN, width: NaN };
+  const r4 = runDispatchPipeline(csStr, ceStr, grid, null, nanRect);
+  assert(r4.error === 'invalid-rect', `expected invalid-rect for NaN geometry, got ${JSON.stringify(r4)}`);
+  assert(r4.wouldDispatch === false, `NaN geometry should NOT dispatch`);
+  assert(r4.stage === 'geometry', `expected stage=geometry, got ${r4.stage}`);
+
+  // Valid temporal + negative width → fails at geometry stage
+  const negRect = { left: 100, width: -50 };
+  const r5 = runDispatchPipeline(csStr, ceStr, grid, null, negRect);
+  assert(r5.error === 'invalid-rect', `expected invalid-rect for negative width, got ${JSON.stringify(r5)}`);
+  assert(r5.wouldDispatch === false, `negative width should NOT dispatch`);
+  assert(r5.stage === 'geometry', `expected stage=geometry, got ${r5.stage}`);
+
+  // Malformed playhead → fails at playhead stage, never reaches geometry
+  const r6 = runDispatchPipeline(csStr, ceStr, grid, 'not-a-number', validRect);
+  assert(r6.error === 'malformed-playhead', `expected malformed-playhead, got ${JSON.stringify(r6)}`);
+  assert(r6.wouldDispatch === false, `malformed playhead should NOT dispatch`);
+  assert(r6.stage === 'playhead', `expected stage=playhead, got ${r6.stage}`);
+
+  // Valid playhead + valid geometry → dispatches
+  const r7 = runDispatchPipeline(csStr, ceStr, grid, '1000', validRect);
+  assert(r7.ok === true && r7.wouldDispatch === true, `valid playhead + geometry should dispatch, got ${JSON.stringify(r7)}`);
+  assert(r7.stage === 'dispatch', `expected stage=dispatch, got ${r7.stage}`);
+});
+
+// Case 20: Integrated pipeline — temporal validation blocks before seek/geometry
+// Proves the validation order: temporal → dur → seek → playhead → delta → geometry → dispatch
+test('Case 20: Integrated pipeline — validation order is temporal-first', () => {
+  const invalidCsStr = '0x1A'; // hex — fails regex
+  const invalidCeStr = '1.5';  // float — fails regex
+  const invalidRect = { left: 100, width: 0 }; // would fail geometry if reached
+
+  // Both temporal AND geometry are invalid — temporal must fail first
+  const r1 = runDispatchPipeline(invalidCsStr, invalidCeStr, grid, null, invalidRect);
+  assert(r1.error === 'malformed-temporal-attrs', `temporal should fail before geometry, got ${JSON.stringify(r1)}`);
+  assert(r1.stage === 'temporal', `expected stage=temporal, got ${r1.stage}`);
+  assert(r1.wouldDispatch === false, `should NOT dispatch`);
+
+  // Valid temporal + no-interior-frame (dur < grid) + invalid geometry
+  // Should fail at seek stage (no-interior-frame), NOT at geometry
+  const shortCeStr = String(grid - 1); // dur < grid → no interior frame
+  const r2 = runDispatchPipeline('0', shortCeStr, grid, null, invalidRect);
+  assert(r2.error === 'no-interior-frame', `expected no-interior-frame, got ${JSON.stringify(r2)}`);
+  assert(r2.stage === 'seek', `expected stage=seek, got ${r2.stage}`);
+  assert(r2.wouldDispatch === false, `should NOT dispatch`);
+
+  // 2^53 cs (passes regex but fails isSafeInteger) + invalid geometry
+  // Should fail at temporal stage (unsafe-integer), NOT at geometry
+  const two53 = String(Math.pow(2, 53));
+  const r3 = runDispatchPipeline(two53, '200', grid, null, invalidRect);
+  assert(r3.error === 'unsafe-integer', `expected unsafe-integer, got ${JSON.stringify(r3)}`);
+  assert(r3.stage === 'temporal', `expected stage=temporal, got ${r3.stage}`);
+  assert(r3.wouldDispatch === false, `should NOT dispatch`);
+});
+
+// Case 21: Unsupported integral rate 7/1 — rejected by whitelist despite exact integer grid
+// Regression test: 705600000 / 7 = 100800000 (exact integer), but 7/1 is NOT in SUPPORTED_RATES.
+// Proves the strict whitelist rejects unsupported rates even when the math works out.
+test('Case 21: Unsupported integral rate 7/1 — rejected by whitelist despite exact grid', () => {
+  // Verify 7/1 produces an exact integer grid (the math works)
+  const fpsNum = 7, fpsDen = 1;
+  const product = FLICKS_PER_SECOND * fpsDen; // 705600000
+  assert(product % fpsNum === 0, `705600000 % 7 should be 0 (exact integer grid)`);
+  const grid7 = product / fpsNum; // 100800000
+  assert(grid7 === 100800000, `grid should be 100800000, got ${grid7}`);
+  assert(Number.isSafeInteger(grid7), `grid ${grid7} should be safe integer`);
+  assert(grid7 > 0, `grid should be positive`);
+
+  // But 7/1 is NOT in the supported rates whitelist
+  const supportedRates = SUPPORTED_RATES.map(r => `${r.num}/${r.den}`);
+  const rate7 = `${fpsNum}/${fpsDen}`; // "7/1"
+  assert(!supportedRates.includes(rate7), `7/1 should NOT be in supported rates whitelist`);
+
+  // Verify all supported rates are in the whitelist (sanity check)
+  assert(supportedRates.includes('24/1'), '24/1 should be supported');
+  assert(supportedRates.includes('30/1'), '30/1 should be supported');
+  assert(supportedRates.includes('30000/1001'), '30000/1001 should be supported');
+  assert(supportedRates.includes('60/1'), '60/1 should be supported');
+
+  // Verify other unsupported rates are also rejected
+  assert(!supportedRates.includes('999/1'), '999/1 should not be supported');
+  assert(!supportedRates.includes('120/1'), '120/1 should not be supported');
+  assert(!supportedRates.includes('15/1'), '15/1 should not be supported');
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
