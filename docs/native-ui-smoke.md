@@ -34,8 +34,10 @@ Every run records the executable's SHA-256 digest and byte length in `run-summar
 launch, so the summary binds to the exact binary that was exercised. The `exe_provenance` field is
 `supplied` when `-ExePath` was passed and `built-by-this-run` when the harness built the binary.
 The `source_revision` field records the source commit the exe came from: for a built exe it is the
-repo head; for a supplied exe it is whatever the caller passed via `-SourceRevision` (recorded as
-`null` when omitted — the harness never infers a commit from the local worktree).
+repo head; for a supplied exe it is whatever the caller passed via `-SourceRevision`. When omitted,
+the key is absent from the JSON output entirely (PowerShell 5.1 `ConvertTo-Json` drops hashtable
+entries whose value is `$null` rather than emitting a JSON `null`) — the harness never infers a
+commit from the local worktree.
 
 ## Application liveness
 
