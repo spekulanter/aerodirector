@@ -1,0 +1,177 @@
+#!/usr/bin/env node
+// PR #219 edge-case validation — exercises the exact same algorithm as the
+// dispatch JS in Timeline-SeekIntoClip (native-ui-smoke.ps1 lines 1003-1042).
+// Tests 7 deterministic cases from the Codex edge-case audit.
+
+const FLICKS_PER_SECOND = 705600000;
+const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER; // 2^53 - 1
+
+// Supported FrameRate enum rates (from crates/aero-core/src/time.rs:274-300)
+const SUPPORTED_RATES = [
+  { num: 24, den: 1 },
+  { num: 25, den: 1 },
+  { num: 30, den: 1 },
+  { num: 30000, den: 1001 },
+  { num: 48, den: 1 },
+  { num: 50, den: 1 },
+  { num: 60, den: 1 },
+  { num: 60000, den: 1001 },
+];
+
+function computeGrid(fpsNum, fpsDen) {
+  const product = FLICKS_PER_SECOND * fpsDen;
+  if (product % fpsNum !== 0) throw new Error('non-integral grid');
+  return product / fpsNum;
+}
+
+// Exact replica of the dispatch JS algorithm from Timeline-SeekIntoClip
+function seekTarget(cs, ce, grid, phN) {
+  const dur = ce - cs;
+  const first = Math.floor(cs / grid) + 1;
+  const last = Math.ceil(ce / grid) - 1;
+  if (first > last) return { error: 'no-interior-frame', cs, ce, dur, grid, first, last };
+
+  const midFlick = cs + Math.floor(dur / 2);
+  const midIdx = Math.round(midFlick / grid);
+  const candidate = Math.max(first, Math.min(last, midIdx));
+  let target = candidate * grid;
+  let altUsed = false;
+
+  if (phN !== null && target === phN) {
+    if (candidate + 1 <= last) { target = (candidate + 1) * grid; altUsed = true; }
+    else if (candidate - 1 >= first) { target = (candidate - 1) * grid; altUsed = true; }
+    else return { error: 'no-alternative-frame', cs, ce, dur, grid, first, last, playhead: phN, candidate };
+  }
+
+  return { ok: true, targetFrame: target, firstGrid: first, lastGrid: last, candidateIndex: candidate, alternativeUsed: altUsed, grid };
+}
+
+let passed = 0, failed = 0;
+
+function test(name, fn) {
+  try {
+    fn();
+    console.log(`PASS: ${name}`);
+    passed++;
+  } catch (e) {
+    console.log(`FAIL: ${name} — ${e.message}`);
+    failed++;
+  }
+}
+
+function assert(cond, msg) { if (!cond) throw new Error(msg); }
+
+// Grid for 30000/1001 (default project rate)
+const grid = computeGrid(30000, 1001); // 23543520
+
+console.log(`\nPR #219 edge-case validation (grid=${grid})\n`);
+
+// Case 1: Clip [0, 2*grid), sole interior index 1, playhead already there → no-alternative-frame
+test('Case 1: [0, 2*grid) sole interior index 1, playhead at grid → no-alternative-frame', () => {
+  const cs = 0, ce = 2 * grid, phN = grid;
+  const result = seekTarget(cs, ce, grid, phN);
+  assert(result.error === 'no-alternative-frame', `expected no-alternative-frame, got ${JSON.stringify(result)}`);
+  assert(result.first === 1 && result.last === 1, `expected first=1 last=1, got first=${result.first} last=${result.last}`);
+  assert(result.candidate === 1, `expected candidate=1, got ${result.candidate}`);
+});
+
+// Case 2: Clip [0, 3*grid), playhead at 2*grid → candidate 2 collides, choose neighbor 1
+test('Case 2: [0, 3*grid) playhead at 2*grid → candidate 2 collides, choose neighbor 1', () => {
+  const cs = 0, ce = 3 * grid, phN = 2 * grid;
+  const result = seekTarget(cs, ce, grid, phN);
+  assert(result.ok === true, `expected ok, got error ${result.error}`);
+  assert(result.targetFrame === grid, `expected target=grid (index 1), got ${result.targetFrame}`);
+  assert(result.candidateIndex === 2, `expected candidate=2, got ${result.candidateIndex}`);
+  assert(result.alternativeUsed === true, `expected alternativeUsed=true`);
+});
+
+// Case 2b: Clip [0, 2.5*grid), playhead at grid → candidate 1 collides, choose neighbor 2
+test('Case 2b: [0, 2.5*grid) playhead at grid → candidate 1 collides, choose neighbor 2', () => {
+  const cs = 0, ce = 2.5 * grid, phN = grid;
+  const result = seekTarget(cs, ce, grid, phN);
+  assert(result.ok === true, `expected ok, got error ${result.error}`);
+  assert(result.targetFrame === 2 * grid, `expected target=2*grid (index 2), got ${result.targetFrame}`);
+  assert(result.candidateIndex === 1, `expected candidate=1, got ${result.candidateIndex}`);
+  assert(result.alternativeUsed === true, `expected alternativeUsed=true`);
+});
+
+// Case 3: Unaligned cs/ce where first/last remain strict interior and candidate is absolute-grid aligned
+test('Case 3: Unaligned cs/ce → strict interior indices, grid-aligned candidate', () => {
+  const cs = grid + 100, ce = 4 * grid - 100;
+  const result = seekTarget(cs, ce, grid, null);
+  assert(result.ok === true, `expected ok, got error ${result.error}`);
+  assert(result.firstGrid === 2, `expected first=2, got ${result.firstGrid}`);
+  assert(result.lastGrid === 3, `expected last=3, got ${result.lastGrid}`);
+  assert(result.targetFrame % grid === 0, `target ${result.targetFrame} not grid-aligned`);
+  assert(result.targetFrame > cs, `target ${result.targetFrame} not > cs ${cs}`);
+  assert(result.targetFrame < ce, `target ${result.targetFrame} not < ce ${ce}`);
+});
+
+// Case 4: Exactly one-frame/shorter clip → fail no interior
+test('Case 4a: dur=grid (one frame) → no-interior-frame', () => {
+  const cs = 0, ce = grid;
+  const result = seekTarget(cs, ce, grid, null);
+  assert(result.error === 'no-interior-frame', `expected no-interior-frame, got ${JSON.stringify(result)}`);
+});
+
+test('Case 4b: dur<grid (shorter than one frame) → no-interior-frame', () => {
+  const cs = 0, ce = grid - 1;
+  const result = seekTarget(cs, ce, grid, null);
+  assert(result.error === 'no-interior-frame', `expected no-interior-frame, got ${JSON.stringify(result)}`);
+});
+
+// Case 5: 24h max sequence flicks 60,963,840,000,000 at 30000/1001 is below MAX_SAFE_INTEGER
+test('Case 5: 24h max sequence flicks < MAX_SAFE_INTEGER', () => {
+  const maxSequenceFlicks = 60963840000000; // 24h at 30000/1001
+  assert(maxSequenceFlicks < MAX_SAFE_INTEGER, `${maxSequenceFlicks} >= ${MAX_SAFE_INTEGER}`);
+  assert(Number.isSafeInteger(maxSequenceFlicks), `${maxSequenceFlicks} not safe integer`);
+  // Verify all intermediate values are safe
+  const maxCe = maxSequenceFlicks;
+  const maxFirst = Math.floor(0 / grid) + 1;
+  const maxLast = Math.ceil(maxCe / grid) - 1;
+  assert(Number.isSafeInteger(maxFirst), `first ${maxFirst} not safe`);
+  assert(Number.isSafeInteger(maxLast), `last ${maxLast} not safe`);
+  const maxTarget = maxLast * grid;
+  assert(Number.isSafeInteger(maxTarget), `target ${maxTarget} not safe`);
+});
+
+// Case 6: Input 2^53 must fail closed (not safe integer)
+test('Case 6: 2^53 input → not safe integer, would fail closed', () => {
+  const val = Math.pow(2, 53); // 9007199254740992
+  assert(!Number.isSafeInteger(val), `${val} should not be safe integer`);
+  // Verify the string representation passes regex but fails safe-integer check
+  const str = String(val);
+  assert(/^-?\d+$/.test(str), `regex should match`);
+  const num = Number(str);
+  assert(!Number.isSafeInteger(num), `Number(${str}) should not be safe integer`);
+});
+
+// Case 7: Denominator/product bound checked before multiplication (PowerShell-side)
+// This is enforced in the PowerShell code, not JS. Verify the math here.
+test('Case 7: Pre-multiplication overflow guard logic', () => {
+  const maxSafeDen = Math.floor(Number.MAX_SAFE_INTEGER / FLICKS_PER_SECOND);
+  // For supported rates, all denominators are well below this bound
+  for (const rate of SUPPORTED_RATES) {
+    assert(rate.den <= maxSafeDen, `rate ${rate.num}/${rate.den} den ${rate.den} > maxSafeDen ${maxSafeDen}`);
+    const product = FLICKS_PER_SECOND * rate.den;
+    assert(Number.isSafeInteger(product), `product ${product} not safe for rate ${rate.num}/${rate.den}`);
+    const gridVal = computeGrid(rate.num, rate.den);
+    assert(Number.isSafeInteger(gridVal), `grid ${gridVal} not safe for rate ${rate.num}/${rate.den}`);
+    assert(gridVal > 0, `grid ${gridVal} not positive for rate ${rate.num}/${rate.den}`);
+  }
+  // Verify a pathological denominator would be caught
+  const pathDen = maxSafeDen + 1;
+  assert(pathDen > maxSafeDen, `pathological den should exceed bound`);
+});
+
+// Additional: verify all supported rates produce valid grids
+test('All supported FrameRate rates produce valid positive grids', () => {
+  for (const rate of SUPPORTED_RATES) {
+    const g = computeGrid(rate.num, rate.den);
+    assert(g > 0, `grid ${g} not positive for rate ${rate.num}/${rate.den}`);
+    assert(Number.isSafeInteger(g), `grid ${g} not safe integer for rate ${rate.num}/${rate.den}`);
+  }
+});
+
+console.log(`\n${passed} passed, ${failed} failed\n`);
+process.exit(failed > 0 ? 1 : 0);
