@@ -1758,7 +1758,9 @@ function Main-Flow {
     # Compute expected WebView2 user-data directory from Tauri config.
     # Tauri v2 uses %LOCALAPPDATA%\<identifier> as the default profile directory.
     # identifier: "studio.aerodirector.desktop" (tauri.conf.json line 4)
-    $expectedWv2UserData = [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'studio.aerodirector.desktop')).ToLower()
+    # WebView2 appends \EBWebView to the user-data folder for its profile data
+    # (confirmed by smoke observation: --user-data-dir=...\studio.aerodirector.desktop\EBWebView).
+    $expectedWv2UserData = [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'studio.aerodirector.desktop\EBWebView')).ToLower()
     $script:obs['criterion3_expected_webview2_user_data'] = $expectedWv2UserData
     Say ('criterion 3: expected WebView2 user-data=' + $expectedWv2UserData)
     # Capture the effective WebView2 user-data directory BEFORE close by querying
@@ -1901,22 +1903,9 @@ function Main-Flow {
         }
     }
     $script:obs['criterion3_failed'] = $criterion3Failed
-    # Close the query handle before discarding the process object.
-    if ($script:appQueryHandle -ne [IntPtr]::Zero) {
-        [void][Ad.Win]::CloseHandle($script:appQueryHandle)
-        $script:appQueryHandle = [IntPtr]::Zero
-    }
-    # Dispose the old websocket so the port is free for the relaunch.
-    if ($script:ws) {
-        try { $script:ws.Dispose() } catch {}
-        $script:ws = $null
-    }
-    # Dispose the old Process object to release its handles.
-    try { $script:appProc.Dispose() } catch {}
-    $script:appProc = $null
-    $script:appEl = $null
-    $script:appHandle = [IntPtr]::Zero
     # Verify app-owned child processes (msedgewebview2.exe) are gone after close (bounded wait).
+    # This check MUST occur BEFORE cleanup (close handle, dispose websocket/Process) so that
+    # any child disappearance or query failure is recorded while the old objects are still alive.
     # Fail closed: distinguish successful empty result from query error.
     # Query error must record failure and abort before Criterion 4/relaunch.
     $childGoneDeadline = (Get-Date).AddSeconds(5)
@@ -1945,6 +1934,22 @@ function Main-Flow {
         Fatal ('criterion 3: child-process query failed (' + $childQueryErrors.Count + ' errors) — cannot verify children exited, aborting before Criterion 4')
     }
     if (-not $childProcessesGone) { Fatal 'criterion 3: app-owned child processes (msedgewebview2.exe) did not exit' }
+    # Child-process verification passed (or no children to verify). Now clean up
+    # old objects: close query handle, dispose websocket, dispose Process.
+    if ($script:appQueryHandle -ne [IntPtr]::Zero) {
+        [void][Ad.Win]::CloseHandle($script:appQueryHandle)
+        $script:appQueryHandle = [IntPtr]::Zero
+    }
+    # Dispose the old websocket so the port is free for the relaunch.
+    if ($script:ws) {
+        try { $script:ws.Dispose() } catch {}
+        $script:ws = $null
+    }
+    # Dispose the old Process object to release its handles.
+    try { $script:appProc.Dispose() } catch {}
+    $script:appProc = $null
+    $script:appEl = $null
+    $script:appHandle = [IntPtr]::Zero
     # Wait for the CDP port to be free (bounded).
     $portFreeDeadline = (Get-Date).AddSeconds(10)
     $portFreed = $false
