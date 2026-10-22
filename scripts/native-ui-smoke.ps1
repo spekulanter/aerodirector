@@ -599,25 +599,46 @@ function Pick-File([string]$path, [string]$kind, [string]$expectDefault) {
         if ($kind -eq 'save') { $primary = '^Ulo|^Save$' }
         if (-not (Dlg-InvokeButton $dlg $primary)) { return $false }
         # Windows raises its own replace-confirmation for existing files; accept
-        # it (IDYES=6, DirectUI button id CommandButton_6) so the app's own
-        # overwrite policy is what gets tested.
+        # it so the app's own overwrite policy is what gets tested.
+        # The Yes button is a CCPushButton (DirectUI); its AutomationId suffix
+        # is non-deterministic across runs (observed CommandButton_6 and
+        # CommandButton_1). OK/Cancel use class Button -- never those.
         $deadline = (Get-Date).AddSeconds(8)
         while ((Get-Date) -lt $deadline) {
             $m = Dlg-Nested
             if ($m) {
                 Say '  nested OS confirm dialog detected'
-                $yes = $m.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+                $yes = $null
+                $via = ''
+                # Tier 1: exact-ID fast path (most common observed value).
+                $exact = $m.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
                     (Uia-Cond ([System.Windows.Automation.AutomationElement]::AutomationIdProperty) 'CommandButton_6'))
-                if (-not $yes) { Fail 'nested confirm button (CommandButton_6) not found'; Dlg-Dump $m; break }
+                if ($exact -and $exact.Current.ClassName -eq 'CCPushButton' -and $exact.Current.IsEnabled) {
+                    $yes = $exact; $via = 'exact-id'
+                }
+                # Tier 2: unique validated CCPushButton among descendants.
+                if (-not $yes) {
+                    $cpCls = Uia-Cond ([System.Windows.Automation.AutomationElement]::ClassNameProperty) 'CCPushButton'
+                    $all = @($m.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cpCls) |
+                        Where-Object { $_.Current.IsEnabled })
+                    if ($all.Count -eq 1) {
+                        $cand = $all[0]
+                        $candId = $cand.Current.AutomationId
+                        if ($candId -match '^CommandButton_\d+$') {
+                            $yes = $cand; $via = ("unique-ccpush-" + $candId)
+                        } else {
+                            Fail ("nested confirm: single CCPushButton has unexpected id '" + $candId + "'"); Dlg-Dump $m; break
+                        }
+                    } elseif ($all.Count -gt 1) {
+                        Fail ("nested confirm: " + $all.Count + " CCPushButton candidates - ambiguous, refusing to guess"); Dlg-Dump $m; break
+                    } else {
+                        Fail 'nested confirm: zero CCPushButton descendants found'; Dlg-Dump $m; break
+                    }
+                }
                 $ok = $false
                 try { $ok = Dlg-Press $yes } catch {}
-                if (-not $ok) {
-                    # No HWND/Invoke: real keyboard accelerator on the focused message box.
-                    Add-Type -AssemblyName System.Windows.Forms
-                    try { $m.SetFocus() } catch {}
-                    [System.Windows.Forms.SendKeys]::SendWait('y')
-                }
-                Say ("  confirm pressed via " + $(if ($ok) { 'native press' } else { 'keyboard' }))
+                if (-not $ok) { Fail 'nested confirm button found but press failed (no InvokePattern, no HWND)'; Dlg-Dump $m; break }
+                Say ("  confirm pressed via " + $via)
                 break
             }
             if (-not (Dlg-Window)) { break }
