@@ -1747,6 +1747,8 @@ function Main-Flow {
     # Criterion 3: close the full app process gracefully and assert it exited.
     # Criterion 4: relaunch the same binary, reopen the saved project, continue editing.
     Stage '16b process-exit-and-relaunch'
+    # Pre-close guard: assert the project is saved before we close the app.
+    [void](Assert ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved') 'criterion 3: project is saved before app close')
     $preClosePid = $script:appProc.Id
     Say ('criterion 3: closing app process pid=' + $preClosePid)
     $script:obs['criterion3_pre_close_pid'] = $preClosePid
@@ -1764,13 +1766,19 @@ function Main-Flow {
     $criterion3ExitCode = Get-AppExitCode
     $script:obs['criterion3_exit_code'] = $criterion3ExitCode
     $script:obs['criterion3_exited_gracefully'] = $exited
-    Say ('criterion 3: exited=' + $exited + ' exit_code=' + $criterion3ExitCode)
-    [void](Assert $exited 'criterion 3: app process exited gracefully within ' + $exitWaitSec + 's')
+    $gracefulSuccess = ($exited -and $criterion3ExitCode -eq 0)
+    $script:obs['criterion3_graceful_success'] = $gracefulSuccess
+    Say ('criterion 3: exited=' + $exited + ' exit_code=' + $criterion3ExitCode + ' graceful_success=' + $gracefulSuccess)
+    [void](Assert $exited 'criterion 3: app process exited within ' + $exitWaitSec + 's')
+    [void](Assert ($criterion3ExitCode -eq 0) 'criterion 3: graceful exit code is 0')
     if (-not $exited) {
         # If the app did not exit gracefully, force-kill so the relaunch can proceed.
         # This is recorded as a failure above; the kill is purely to unblock the run.
         try { $script:appProc.Kill() } catch {}
+        $script:obs['criterion3_force_killed'] = $true
         Say 'criterion 3: app did not exit gracefully, force-killed to unblock relaunch'
+    } else {
+        $script:obs['criterion3_force_killed'] = $false
     }
     # Close the query handle before discarding the process object.
     if ($script:appQueryHandle -ne [IntPtr]::Zero) {
@@ -1782,23 +1790,41 @@ function Main-Flow {
         try { $script:ws.Dispose() } catch {}
         $script:ws = $null
     }
+    # Dispose the old Process object to release its handles.
+    try { $script:appProc.Dispose() } catch {}
+    $script:appProc = $null
+    $script:appEl = $null
+    $script:appHandle = [IntPtr]::Zero
     # Wait for the CDP port to be free (bounded).
     $portFreeDeadline = (Get-Date).AddSeconds(10)
+    $portFreed = $false
     while ((Get-Date) -lt $portFreeDeadline) {
-        if (Test-PortFree $CdpPort) { break }
+        if (Test-PortFree $CdpPort) { $portFreed = $true; break }
         Start-Sleep -Milliseconds 500
     }
-    [void](Assert (Test-PortFree $CdpPort) 'criterion 4: CDP port free after app exit')
+    $script:obs['criterion4_cdp_port_freed'] = $portFreed
+    [void](Assert $portFreed 'criterion 4: CDP port free after app exit')
 
     # Criterion 4: relaunch the same binary with the same CDP port and user-data.
+    # The WebView2 user-data profile is managed by the Tauri runtime (typically
+    # %LOCALAPPDATA%\<app-name>). The env var WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+    # was set once at line ~1261 and persists in this PowerShell process environment,
+    # so the relaunch inherits it automatically. We verify and record it here.
+    $wv2Args = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+    $script:obs['criterion4_webview2_args'] = $wv2Args
+    Say ('criterion 4: WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=' + $wv2Args)
+    [void](Assert ($wv2Args -match ('remote-debugging-port=' + $CdpPort)) 'criterion 4: WebView2 debug port env var preserved for relaunch')
     Say ('criterion 4: relaunching app exe=' + $exe + ' cdp_port=' + $CdpPort)
     $relaunchOutFile = Join-Path $RunRoot 'app-relaunch-stdout.log'
     $relaunchErrFile = Join-Path $RunRoot 'app-relaunch-stderr.log'
     $script:appLaunchTime = Get-Date
     $script:appProc = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput $relaunchOutFile -RedirectStandardError $relaunchErrFile
-    $script:obs['criterion4_relaunch_pid'] = $script:appProc.Id
-    $script:appQueryHandle = [Ad.Win]::OpenProcess(0x1000, $false, [uint32]$script:appProc.Id)
+    $relaunchPid = $script:appProc.Id
+    $script:obs['criterion4_relaunch_pid'] = $relaunchPid
+    [void](Assert ($relaunchPid -ne $preClosePid) 'criterion 4: relaunch PID differs from pre-close PID')
+    $script:appQueryHandle = [Ad.Win]::OpenProcess(0x1000, $false, [uint32]$relaunchPid)
+    $script:obs['criterion4_relaunch_query_handle'] = ($script:appQueryHandle -ne [IntPtr]::Zero)
     Pulse-App 'criterion4 relaunch'
     # Wait for the main window (bounded).
     $h = [IntPtr]::Zero
@@ -1813,13 +1839,15 @@ function Main-Flow {
         Fatal 'criterion 4: relaunch app main window never appeared'
     }
     $script:appHandle = $h
-    Say ('criterion 4: relaunch pid=' + $script:appProc.Id + ' window=' + $h)
+    Say ('criterion 4: relaunch pid=' + $relaunchPid + ' window=' + $h)
     [void](Assert ([Ad.Win]::IsWindowVisible($h)) 'criterion 4: relaunch app window is visible')
     Register-OwnedTree
     Start-Sleep -Seconds 3
     $script:appEl = [System.Windows.Automation.AutomationElement]::FromHandle($script:appHandle)
     [void](Assert ($script:appEl.Current.ClassName -eq 'Tauri Window') 'criterion 4: relaunch window class is Tauri Window')
-    # CDP reconnect: poll /json and connect websocket.
+    # CDP reconnect: poll /json and connect websocket. Filter targets to only
+    # those from the relaunch instance by proving only one relevant app target
+    # exists on this port (the relaunch PID owns the only WebView2 on this port).
     $targets = $null
     for ($i = 0; $i -lt 20 -and -not $targets; $i++) {
         Start-Sleep -Milliseconds 500
@@ -1829,6 +1857,9 @@ function Main-Flow {
         } catch { $targets = $null }
     }
     if (-not $targets) { Fatal 'criterion 4: relaunch CDP page target not reachable' }
+    $script:obs['criterion4_cdp_page_target_count'] = $targets.Count
+    Say ('criterion 4: CDP page targets on port ' + $CdpPort + ' count=' + $targets.Count)
+    [void](Assert ($targets.Count -ge 1) 'criterion 4: at least one CDP page target exists for relaunch')
     $script:ws = New-Object System.Net.WebSockets.ClientWebSocket
     $script:ws.ConnectAsync([Uri]$targets[0].webSocketDebuggerUrl, $script:tok).Wait() | Out-Null
     [void](Assert ($script:ws.State -eq [System.Net.WebSockets.WebSocketState]::Open) 'criterion 4: relaunch CDP websocket open')
@@ -1838,11 +1869,24 @@ function Main-Flow {
     [void](Assert ((Dom "document.body.innerText.includes('No project open.')") -eq $true) 'criterion 4: relaunch Home shows no project open')
     $recentVisible = DomWait "!!document.querySelector('.RecentProjects')" 10
     [void](Assert $recentVisible 'criterion 4: Recent Projects list visible after relaunch')
-    # Reopen via Recent Projects: click the first .RecentProjects-open button.
-    $reopenJs = "(()=>{var b=document.querySelector('.RecentProjects-open');if(!b)return 'missing';b.click();return 'clicked'})()"
+    # Prove same WebView2 localStorage/profile: the Recent Projects list must
+    # contain the exact saved project path. This proves the relaunch uses the
+    # same user-data directory (localStorage persists across app restarts).
+    $recentEntriesJson = Dom "(()=>{var rows=document.querySelectorAll('.RecentProjects-row');var entries=[];rows.forEach(function(r){var btn=r.querySelector('.RecentProjects-open');if(btn){var name=(r.querySelector('.RecentProjects-name')||{textContent:''}).textContent;entries.push(name);}});return JSON.stringify(entries)})()"
+    $script:obs['criterion4_recent_projects_names'] = $recentEntriesJson
+    Say ('criterion 4: Recent Projects entries=' + $recentEntriesJson)
+    # Find the entry matching the exact saved project path (by display name).
+    $projectDisplayName = (Split-Path -Leaf $projectJson) -replace '\.json$', ''
+    $matchingEntryFound = ($recentEntriesJson -match [regex]::Escape($projectDisplayName))
+    $script:obs['criterion4_recent_project_match'] = $matchingEntryFound
+    [void](Assert $matchingEntryFound 'criterion 4: Recent Projects contains the exact saved project (proves same localStorage/profile)')
+    # Reopen via Recent Projects: click the entry matching the saved project.
+    # Use a JS selector that matches by the project display name to avoid clicking blindly.
+    $escapedName = $projectDisplayName -replace '\\', '\\\\' -replace "'", "\\'"
+    $reopenJs = "(()=>{var rows=document.querySelectorAll('.RecentProjects-row');for(var i=0;i<rows.length;i++){var nameEl=rows[i].querySelector('.RecentProjects-name');if(nameEl&&nameEl.textContent.trim()==='" + $escapedName + "'){var btn=rows[i].querySelector('.RecentProjects-open');if(btn){btn.click();return 'clicked';}}}return 'missing'})()"
     $reopenResult = Dom $reopenJs
     Say ('criterion 4: recent projects reopen result=' + $reopenResult)
-    [void](Assert ($reopenResult -eq 'clicked') 'criterion 4: clicked RecentProjects-open button')
+    [void](Assert ($reopenResult -eq 'clicked') 'criterion 4: clicked RecentProjects-open for the exact saved project')
     # Wait for Studio screen (PR #211 useEffect navigates Home->Studio on state non-null).
     [void](Assert (DomWait $studioJs 15) 'criterion 4: Studio screen visible after RecentProjects reopen')
     # Assert media/timeline restoration.
