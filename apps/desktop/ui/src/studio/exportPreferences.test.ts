@@ -44,6 +44,15 @@ assert(directoryFromPath('/a/b/c/file.mp4') === '/a/b/c', 'POSIX: deep directory
 assert(directoryFromPath('C:\\Users\\test\\export.mp4') === 'C:\\Users\\test', 'Windows: extracts directory');
 assert(directoryFromPath('D:\\videos\\out.mp4') === 'D:\\videos', 'Windows: D: drive');
 
+// UNC paths
+assert(directoryFromPath('\\\\nas\\exports\\file.mp4') === '\\\\nas\\exports', 'UNC: server+share extracts correctly');
+assert(directoryFromPath('\\\\nas\\exports\\sub\\file.mp4') === '\\\\nas\\exports\\sub', 'UNC: deep path extracts correctly');
+assert(directoryFromPath('\\\\server\\share\\export-1080p.mp4') === '\\\\server\\share', 'UNC: basic server+share+file');
+assert(directoryFromPath('\\\\server\\file.mp4') === null, 'UNC: bare server without share returns null');
+assert(directoryFromPath('\\\\') === null, 'UNC: bare \\\\ returns null');
+assert(directoryFromPath('\\\\server') === null, 'UNC: bare \\\\server returns null');
+assert(directoryFromPath('\\\\server\\') === null, 'UNC: \\\\server\\ with trailing slash returns null');
+
 // Edge cases
 assert(directoryFromPath('') === null, 'empty string returns null');
 assert(directoryFromPath('file.mp4') === null, 'bare filename returns null');
@@ -101,6 +110,12 @@ assert(buildOutputPath('C:\\Users\\test\\', 'export-1080p.mp4') === 'C:\\Users\\
   reset();
   saveOutputDir('C:\\Users\\test\\Exports');
   assert(getSavedOutputDir() === 'C:\\Users\\test\\Exports', 'Windows output dir round-trips');
+}
+
+{
+  reset();
+  saveOutputDir('\\\\nas\\exports');
+  assert(getSavedOutputDir() === '\\\\nas\\exports', 'UNC output dir round-trips');
 }
 
 // --- Validation: invalid dirs are rejected ---
@@ -195,6 +210,20 @@ assert(buildOutputPath('C:\\Users\\test\\', 'export-1080p.mp4') === 'C:\\Users\\
   const dir = directoryFromPath(fullPath);
   assert(dir === 'C:\\Users\\test\\Exports', 'round-trip: Windows directory extracted');
   assert(buildOutputPath(dir, 'export-4k.mp4') === fullPath, 'round-trip: Windows path rebuilt identically');
+}
+
+{
+  const fullPath = '\\\\nas\\exports\\export-1080p.mp4';
+  const dir = directoryFromPath(fullPath);
+  assert(dir === '\\\\nas\\exports', 'round-trip: UNC directory extracted');
+  assert(buildOutputPath(dir, 'export-1080p.mp4') === fullPath, 'round-trip: UNC path rebuilt identically');
+}
+
+{
+  const fullPath = '\\\\nas\\exports\\sub\\export-4k.mp4';
+  const dir = directoryFromPath(fullPath);
+  assert(dir === '\\\\nas\\exports\\sub', 'round-trip: deep UNC directory extracted');
+  assert(buildOutputPath(dir, 'export-4k.mp4') === fullPath, 'round-trip: deep UNC path rebuilt identically');
 }
 
 console.log('exportPreferences.test.ts: all checks passed');

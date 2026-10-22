@@ -17,11 +17,24 @@ const DEFAULT_PRESET: ExportPreset = 'Export1080p';
 
 // Extract the directory portion of a full file path. Returns null when the
 // path has no separable directory (bare filename, empty, or root-only).
-// Handles POSIX (/home/user/file.mp4 → /home/user) and Windows
-// (C:\Users\file.mp4 → C:\Users). Root paths (/, C:\) return null because
-// they are not useful as a persisted export location.
+// Handles POSIX (/home/user/file.mp4 → /home/user), Windows
+// (C:\Users\file.mp4 → C:\Users), and UNC (\\server\share\file.mp4 →
+// \\server\share). Root paths (/, C:\, \\server without share) return null
+// because they are not useful as a persisted export location.
 export function directoryFromPath(fullPath: string): string | null {
   if (!fullPath) return null;
+
+  // UNC absolute: \\server\share[\…]\file — must have server + share + file
+  if (fullPath.startsWith('\\\\')) {
+    const uncMatch = fullPath.match(/^(\\\\[^\\/]+[\\/][^\\/]+.*)[\\/][^\\/]+$/);
+    if (uncMatch) {
+      const dir = uncMatch[1];
+      // Reject bare \\server (no share segment)
+      if (/^\\\\[^\\/]+$/.test(dir)) return null;
+      return dir;
+    }
+    return null;
+  }
 
   // Windows absolute: drive letter + colon + backslash segments
   const winMatch = fullPath.match(/^([A-Za-z]:[\\/].*)[\\/][^\\/]+$/);
