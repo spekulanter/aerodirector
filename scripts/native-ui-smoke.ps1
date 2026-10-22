@@ -1758,13 +1758,16 @@ function Main-Flow {
             Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $_.ParentProcessId -eq $script:appProc.Id })
         if ($wv2Procs.Count -gt 0) {
             $cmdLine = $wv2Procs[0].CommandLine
-            if ($cmdLine -match '--user-data-dir=([^\s"]+)') {
-                $preCloseWv2UserData = $Matches[1]
+            # Handle both quoted and unquoted paths: --user-data-dir="path" or --user-data-dir=path
+            if ($cmdLine -match '--user-data-dir=(?:"([^"]+)"|([^\s]+))') {
+                $preCloseWv2UserData = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
             }
         }
     } catch { Say ('WebView2 user-data query failed: ' + $_) }
     $script:obs['criterion3_pre_close_webview2_user_data'] = $preCloseWv2UserData
     Say ('criterion 3: pre-close WebView2 user-data=' + $preCloseWv2UserData)
+    # FAIL if pre-close user-data dir cannot be captured
+    [void](Assert ($preCloseWv2UserData -ne $null) 'criterion 3: pre-close WebView2 user-data directory captured')
     # Verify app-owned child processes are gone after close (bounded wait).
     $preCloseOwnedPids = @($script:ownedPids)
     $preClosePid = $script:appProc.Id
@@ -1884,21 +1887,20 @@ function Main-Flow {
             Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $_.ParentProcessId -eq $relaunchPid })
         if ($wv2Procs.Count -gt 0) {
             $cmdLine = $wv2Procs[0].CommandLine
-            if ($cmdLine -match '--user-data-dir=([^\s"]+)') {
-                $postRelaunchWv2UserData = $Matches[1]
+            # Handle both quoted and unquoted paths: --user-data-dir="path" or --user-data-dir=path
+            if ($cmdLine -match '--user-data-dir=(?:"([^"]+)"|([^\s]+))') {
+                $postRelaunchWv2UserData = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
             }
         }
     } catch { Say ('WebView2 user-data query failed: ' + $_) }
     $script:obs['criterion4_post_relaunch_webview2_user_data'] = $postRelaunchWv2UserData
     Say ('criterion 4: post-relaunch WebView2 user-data=' + $postRelaunchWv2UserData)
-    if ($preCloseWv2UserData -and $postRelaunchWv2UserData) {
-        $userDataMatch = ($preCloseWv2UserData -eq $postRelaunchWv2UserData)
-        $script:obs['criterion4_webview2_user_data_match'] = $userDataMatch
-        [void](Assert $userDataMatch 'criterion 4: WebView2 user-data directory matches pre-close (same profile)')
-    } else {
-        Say 'criterion 4: WebView2 user-data directory could not be queried (non-fatal)'
-        $script:obs['criterion4_webview2_user_data_match'] = 'unqueryable'
-    }
+    # FAIL if post-relaunch user-data dir cannot be captured
+    [void](Assert ($postRelaunchWv2UserData -ne $null) 'criterion 4: post-relaunch WebView2 user-data directory captured')
+    # Assert they match (fatal if they differ)
+    $userDataMatch = ($preCloseWv2UserData -eq $postRelaunchWv2UserData)
+    $script:obs['criterion4_webview2_user_data_match'] = $userDataMatch
+    [void](Assert $userDataMatch 'criterion 4: WebView2 user-data directory matches pre-close (same profile)')
     # CDP reconnect: poll /json and connect websocket. Identify the intended
     # target by URL (should be tauri://localhost/ or http://tauri.localhost/).
     $targets = $null
@@ -1968,12 +1970,16 @@ function Main-Flow {
     $script:obs['criterion4_recent_projects_match_index'] = $matchingEntryIndex
     $script:obs['criterion4_recent_projects_match_path'] = $matchingEntryPath
     [void](Assert ($matchingEntryIndex -ge 0) 'criterion 4: Recent Projects localStorage contains exact saved project path (proves same profile)')
-    # Reopen via Recent Projects: click the entry at the exact matching index.
-    # This proves we click the exact path, not just a display-name match.
-    $reopenJs = "(()=>{var rows=document.querySelectorAll('.RecentProjects-row');if(" + $matchingEntryIndex + "<rows.length){var btn=rows[" + $matchingEntryIndex + "].querySelector('.RecentProjects-open');if(btn){btn.click();return 'clicked';}}return 'missing'})()"
+    # Reopen via Recent Projects: find the DOM row whose React fiber key matches
+    # the exact saved project path, then click it. This proves we click the exact
+    # path, not just a display-name or index match. The React component uses
+    # key={entry.path} on the <li>, so the fiber's key property is the full path.
+    $escapedPath = $matchingEntryPath -replace '\\', '\\\\' -replace "'", "\\'"
+    $reopenJs = "(()=>{var rows=document.querySelectorAll('.RecentProjects-row');for(var i=0;i<rows.length;i++){var row=rows[i];var fiberKey=Object.keys(row).find(function(k){return k.startsWith('__reactFiber$')||k.startsWith('__reactInternalInstance$')});if(fiberKey){var fiber=row[fiberKey];if(fiber&&fiber.key==='" + $escapedPath + "'){var btn=row.querySelector('.RecentProjects-open');if(btn){btn.click();return 'clicked';}}}}return 'not-found'})()"
     $reopenResult = Dom $reopenJs
-    Say ('criterion 4: recent projects reopen result=' + $reopenResult + ' index=' + $matchingEntryIndex)
-    [void](Assert ($reopenResult -eq 'clicked') 'criterion 4: clicked RecentProjects-open for the exact saved project path')
+    Say ('criterion 4: recent projects reopen result=' + $reopenResult + ' path=' + $matchingEntryPath)
+    $script:obs['criterion4_recent_projects_dom_verify'] = $reopenResult
+    [void](Assert ($reopenResult -eq 'clicked') 'criterion 4: clicked RecentProjects-open for the exact saved project path (DOM row identity verified via React fiber key)')
     # Wait for Studio screen (PR #211 useEffect navigates Home->Studio on state non-null).
     [void](Assert (DomWait $studioJs 15) 'criterion 4: Studio screen visible after RecentProjects reopen')
     # Assert media/timeline restoration.
