@@ -43,6 +43,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
+. (Join-Path $PSScriptRoot 'smoke-provenance.ps1')
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -Namespace Ad -Name Win -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
@@ -976,22 +977,12 @@ function Main-Flow {
     # revision is explicit: for a built exe it is the repo head; for a supplied
     # exe it is whatever the caller passed via -SourceRevision (null when the
     # caller did not supply one — never inferred from the local worktree).
-    $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-    $exeSize = (Get-Item -LiteralPath $exe).Length
-    $script:obs['exe_sha256'] = $exeHash
-    $script:obs['exe_size_bytes'] = $exeSize
-    if ($ExePath) {
-        $script:obs['exe_provenance'] = 'supplied'
-        if ($SourceRevision) {
-            $script:obs['source_revision'] = $SourceRevision
-        } else {
-            $script:obs['source_revision'] = $null
-        }
-    } else {
-        $script:obs['exe_provenance'] = 'built-by-this-run'
-        $script:obs['source_revision'] = $head
-    }
-    Say ("exe sha256: " + $exeHash + " size: " + $exeSize + " provenance: " + $script:obs['exe_provenance'] + " source_revision: " + (if ($script:obs['source_revision']) { $script:obs['source_revision'] } else { 'null' }))
+    $prov = Get-ExeProvenance -ExePath $exe -IsBuilt (-not [bool]$ExePath) -SourceRevision $SourceRevision -RepoHead $head
+    $script:obs['exe_sha256'] = $prov['exe_sha256']
+    $script:obs['exe_size_bytes'] = $prov['exe_size_bytes']
+    $script:obs['exe_provenance'] = $prov['exe_provenance']
+    $script:obs['source_revision'] = $prov['source_revision']
+    Say ("exe sha256: " + $prov['exe_sha256'] + " size: " + $prov['exe_size_bytes'] + " provenance: " + $prov['exe_provenance'] + " source_revision: " + (if ($prov['source_revision']) { $prov['source_revision'] } else { 'null' }))
 
     $mediaA = Join-Path $runMedia 'synthetic-a.mp4'
     $mediaB = Join-Path $runMedia 'synthetic-b.mp4'
