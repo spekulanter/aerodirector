@@ -1754,7 +1754,7 @@ function Main-Flow {
     # Criterion 4: relaunch the same binary, reopen the saved project, continue editing.
     Stage '16b process-exit-and-relaunch'
     # Pre-close guard: assert the project is saved before we close the app.
-    [void](Assert ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved') 'criterion 3: project is saved before app close')
+    if (-not ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved')) { Fatal 'criterion 3: project is saved before app close' }
     # Compute expected WebView2 user-data directory from Tauri config.
     # Tauri v2 uses %LOCALAPPDATA%\<identifier> as the default profile directory.
     # identifier: "studio.aerodirector.desktop" (tauri.conf.json line 4)
@@ -1833,8 +1833,8 @@ function Main-Flow {
     $gracefulSuccess = ($exited -and $criterion3ExitCode -eq 0)
     $script:obs['criterion3_graceful_success'] = $gracefulSuccess
     Say ('criterion 3: exited=' + $exited + ' exit_code=' + $criterion3ExitCode + ' graceful_success=' + $gracefulSuccess)
-    [void](Assert $exited 'criterion 3: app process exited within ' + $exitWaitSec + 's')
-    [void](Assert ($criterion3ExitCode -eq 0) 'criterion 3: graceful exit code is 0')
+    if (-not $exited) { Fatal ('criterion 3: app process did not exit within ' + $exitWaitSec + 's') }
+    if ($criterion3ExitCode -ne 0) { Fatal ('criterion 3: graceful exit code is not 0 (got ' + $criterion3ExitCode + ')') }
     if (-not $exited) {
         # If the app did not exit gracefully, force-kill so the relaunch can proceed.
         # This is recorded as a failure above; the kill is purely to unblock the run.
@@ -1870,7 +1870,7 @@ function Main-Flow {
     }
     $script:obs['criterion3_child_processes_gone'] = $childProcessesGone
     Say ('criterion 3: app-owned child processes gone=' + $childProcessesGone)
-    [void](Assert $childProcessesGone 'criterion 3: app-owned child processes (msedgewebview2.exe) exited')
+    if (-not $childProcessesGone) { Fatal 'criterion 3: app-owned child processes (msedgewebview2.exe) did not exit' }
     # Wait for the CDP port to be free (bounded).
     $portFreeDeadline = (Get-Date).AddSeconds(10)
     $portFreed = $false
@@ -1879,7 +1879,7 @@ function Main-Flow {
         Start-Sleep -Milliseconds 500
     }
     $script:obs['criterion4_cdp_port_freed'] = $portFreed
-    [void](Assert $portFreed 'criterion 4: CDP port free after app exit')
+    if (-not $portFreed) { Fatal 'criterion 4: CDP port not free after app exit' }
 
     # Criterion 4: relaunch the same binary with the same CDP port and user-data.
     # The WebView2 user-data profile is managed by the Tauri runtime (typically
@@ -1889,7 +1889,7 @@ function Main-Flow {
     $wv2Args = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
     $script:obs['criterion4_webview2_args'] = $wv2Args
     Say ('criterion 4: WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=' + $wv2Args)
-    [void](Assert ($wv2Args -match ('remote-debugging-port=' + $CdpPort)) 'criterion 4: WebView2 debug port env var preserved for relaunch')
+    if (-not ($wv2Args -match ('remote-debugging-port=' + $CdpPort))) { Fatal 'criterion 4: WebView2 debug port env var not preserved for relaunch' }
     Say ('criterion 4: relaunching app exe=' + $exe + ' cdp_port=' + $CdpPort)
     $relaunchOutFile = Join-Path $RunRoot 'app-relaunch-stdout.log'
     $relaunchErrFile = Join-Path $RunRoot 'app-relaunch-stderr.log'
@@ -1898,7 +1898,7 @@ function Main-Flow {
         -RedirectStandardOutput $relaunchOutFile -RedirectStandardError $relaunchErrFile
     $relaunchPid = $script:appProc.Id
     $script:obs['criterion4_relaunch_pid'] = $relaunchPid
-    [void](Assert ($relaunchPid -ne $preClosePid) 'criterion 4: relaunch PID differs from pre-close PID')
+    if ($relaunchPid -eq $preClosePid) { Fatal 'criterion 4: relaunch PID is same as pre-close PID (not a new process)' }
     $script:appQueryHandle = [Ad.Win]::OpenProcess(0x1000, $false, [uint32]$relaunchPid)
     $script:obs['criterion4_relaunch_query_handle'] = ($script:appQueryHandle -ne [IntPtr]::Zero)
     Pulse-App 'criterion4 relaunch'
@@ -1916,11 +1916,11 @@ function Main-Flow {
     }
     $script:appHandle = $h
     Say ('criterion 4: relaunch pid=' + $relaunchPid + ' window=' + $h)
-    [void](Assert ([Ad.Win]::IsWindowVisible($h)) 'criterion 4: relaunch app window is visible')
+    if (-not [Ad.Win]::IsWindowVisible($h)) { Fatal 'criterion 4: relaunch app window is not visible' }
     Register-OwnedTree
     Start-Sleep -Seconds 3
     $script:appEl = [System.Windows.Automation.AutomationElement]::FromHandle($script:appHandle)
-    [void](Assert ($script:appEl.Current.ClassName -eq 'Tauri Window') 'criterion 4: relaunch window class is Tauri Window')
+    if ($script:appEl.Current.ClassName -ne 'Tauri Window') { Fatal ('criterion 4: relaunch window class is not Tauri Window (got ' + $script:appEl.Current.ClassName + ')') }
     # Capture the effective WebView2 user-data directory AFTER relaunch by querying
     # the msedgewebview2.exe child process command line. Assert it matches the
     # pre-close value, proving the same profile is used across both launches.
@@ -2003,16 +2003,16 @@ function Main-Flow {
     }
     $script:obs['criterion4_cdp_intended_target_url'] = $intendedTarget.url
     Say ('criterion 4: intended CDP target URL=' + $intendedTarget.url)
-    [void](Assert ($intendedTarget.url -match '^(tauri|http)://(tauri\.)?localhost') 'criterion 4: CDP target is the Tauri app page')
+    if (-not ($intendedTarget.url -match '^(tauri|http)://(tauri\.)?localhost')) { Fatal ('criterion 4: CDP target is not the Tauri app page (got ' + $intendedTarget.url + ')') }
     $script:ws = New-Object System.Net.WebSockets.ClientWebSocket
     $script:ws.ConnectAsync([Uri]$intendedTarget.webSocketDebuggerUrl, $script:tok).Wait() | Out-Null
-    [void](Assert ($script:ws.State -eq [System.Net.WebSockets.WebSocketState]::Open) 'criterion 4: relaunch CDP websocket open')
+    if ($script:ws.State -ne [System.Net.WebSockets.WebSocketState]::Open) { Fatal ('criterion 4: relaunch CDP websocket not open (state=' + $script:ws.State + ')') }
     [void](Eval 'true')
     # Verify Home screen with Recent Projects list.
-    [void](Assert (DomWait "!!document.querySelector('.ModeChip--native')" 15) 'criterion 4: relaunch NATIVE mode chip present')
-    [void](Assert ((Dom "document.body.innerText.includes('No project open.')") -eq $true) 'criterion 4: relaunch Home shows no project open')
+    if (-not (DomWait "!!document.querySelector('.ModeChip--native')" 15)) { Fatal 'criterion 4: relaunch NATIVE mode chip not present' }
+    if ((Dom "document.body.innerText.includes('No project open.')") -ne $true) { Fatal 'criterion 4: relaunch Home does not show no project open' }
     $recentVisible = DomWait "!!document.querySelector('.RecentProjects')" 10
-    [void](Assert $recentVisible 'criterion 4: Recent Projects list visible after relaunch')
+    if (-not $recentVisible) { Fatal 'criterion 4: Recent Projects list not visible after relaunch' }
     # Prove same WebView2 localStorage/profile by reading the actual persisted
     # recent-projects data from localStorage and asserting the exact saved project
     # path is present. This proves the relaunch uses the same user-data directory.
@@ -2044,7 +2044,7 @@ function Main-Flow {
     $script:obs['criterion4_recent_projects_entry_count'] = $recentProjectsList.Count
     $script:obs['criterion4_recent_projects_match_index'] = $matchingEntryIndex
     $script:obs['criterion4_recent_projects_match_path'] = $matchingEntryPath
-    [void](Assert ($matchingEntryIndex -ge 0) 'criterion 4: Recent Projects localStorage contains exact saved project path (proves same profile)')
+    if ($matchingEntryIndex -lt 0) { Fatal 'criterion 4: Recent Projects localStorage does not contain exact saved project path (different profile)' }
     # Reopen via Recent Projects: find the DOM row whose React fiber key matches
     # the exact saved project path, then click it. This proves we click the exact
     # path, not just a display-name or index match. The React component uses
@@ -2059,28 +2059,28 @@ function Main-Flow {
     $script:obs['criterion4_recent_projects_dom_verify'] = $reopenResult
     # Fail closed: if fiber key is missing or doesn't match, the identity proof fails
     if ($reopenResult -eq 'no-fiber-key') { Fatal 'criterion 4: React fiber key not available on RecentProjects-row (cannot prove DOM row identity)' }
-    [void](Assert ($reopenResult -eq 'clicked') 'criterion 4: clicked RecentProjects-open for the exact saved project path (DOM row identity verified via React fiber key)')
+    if ($reopenResult -ne 'clicked') { Fatal ('criterion 4: RecentProjects-open click failed (got ' + $reopenResult + ')') }
     # Wait for Studio screen (PR #211 useEffect navigates Home->Studio on state non-null).
-    [void](Assert (DomWait $studioJs 15) 'criterion 4: Studio screen visible after RecentProjects reopen')
+    if (-not (DomWait $studioJs 15)) { Fatal 'criterion 4: Studio screen not visible after RecentProjects reopen' }
     # Assert media/timeline restoration.
-    [void](Assert (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30) 'criterion 4: relaunch reopen restores every timeline clip')
-    [void](Assert ((Timeline-EndFrames) -eq $expectedFrames) 'criterion 4: relaunch reopened timeline length unchanged')
-    [void](Assert (DomWait ("document.querySelectorAll('.MediaItem').length===" + $imports.Count) 15) 'criterion 4: relaunch reopen restores media items')
+    if (-not (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30)) { Fatal 'criterion 4: relaunch reopen did not restore every timeline clip' }
+    if ((Timeline-EndFrames) -ne $expectedFrames) { Fatal ('criterion 4: relaunch reopened timeline length differs (expected ' + $expectedFrames + ' got ' + (Timeline-EndFrames) + ')') }
+    if (-not (DomWait ("document.querySelectorAll('.MediaItem').length===" + $imports.Count) 15)) { Fatal 'criterion 4: relaunch reopen did not restore media items' }
     # Continue editing: append one clip, verify timeline length increased.
     $preAppendFrames = Timeline-EndFrames
-    [void](Assert ((Dom-ClickMedia ($imports.Count - 1)) -eq 'clicked') 'criterion 4: select last media item after relaunch reopen')
-    [void](Assert (DomWait "(()=>{const m=document.querySelectorAll('.Studio-center .Monitor');return !!(m.length&&m[0].innerText.includes('frame 0 /'))})()" 10) 'criterion 4: Source Monitor ready after relaunch reopen')
+    if ((Dom-ClickMedia ($imports.Count - 1)) -ne 'clicked') { Fatal 'criterion 4: select last media item after relaunch reopen failed' }
+    if (-not (DomWait "(()=>{const m=document.querySelectorAll('.Studio-center .Monitor');return !!(m.length&&m[0].innerText.includes('frame 0 /'))})()" 10)) { Fatal 'criterion 4: Source Monitor not ready after relaunch reopen' }
     [void](Dom-PressAppendKey)
     $clipCount++
-    [void](Assert (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30) 'criterion 4: append after relaunch reopen adds a clip')
+    if (-not (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30)) { Fatal 'criterion 4: append after relaunch reopen did not add a clip' }
     $postAppendFrames = Timeline-EndFrames
     $script:obs['criterion4_post_append_frames'] = $postAppendFrames
-    [void](Assert ($postAppendFrames -gt $preAppendFrames) 'criterion 4: timeline length increased after append')
+    if ($postAppendFrames -le $preAppendFrames) { Fatal ('criterion 4: timeline length did not increase after append (pre=' + $preAppendFrames + ' post=' + $postAppendFrames + ')') }
     $expectedFrames = $postAppendFrames
     # Save the continued edit.
     if (-not (Dom-ClickButton 'Save')) { Fatal 'criterion 4: Save button unreachable after relaunch' }
     [void](Wait-Saved)
-    [void](Assert ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved') 'criterion 4: continued edit after relaunch saved')
+    if (-not ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved')) { Fatal 'criterion 4: continued edit after relaunch not saved' }
     Say 'criterion 4: process exit and relaunch complete'
 
     # 17. Real sources must be untouched (compared in memory, never logged).
