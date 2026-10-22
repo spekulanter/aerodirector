@@ -993,6 +993,13 @@ function Timeline-SeekIntoClip([int]$index) {
     # We validate that the rounded result is strictly interior
     # (cs < snapped < ce) before dispatching.  If no interior frame
     # exists (duration <= 1), we return an explicit error.
+    # Canonical frame-grid constant: FLICKS_PER_SECOND=705600000, project rate=30000/1001.
+    # frameFlicks = 705600000 * 1001 / 30000 = 23543520 flicks/frame (exact integer).
+    # This matches Rust FrameRate::frame_flicks() and the app's snap-to-grid logic.
+    $FLICKS_PER_SECOND = [long]705600000
+    $fpsNum = [long]30000
+    $fpsDen = [long]1001
+    $frameFlicks = [long]($FLICKS_PER_SECOND * $fpsDen / $fpsNum)
     $dispatchJs = "(()=>{" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
         "const clip=clips[" + $index + "];" + `
@@ -1001,16 +1008,26 @@ function Timeline-SeekIntoClip([int]$index) {
         "const ce=clip.getAttribute('data-clip-end-flicks');" + `
         "if(cs===null||ce===null)return JSON.stringify({error:'missing-temporal-attrs'});" + `
         "const csN=Number(cs),ceN=Number(ce),dur=ceN-csN;" + `
-        "if(dur<=1)return JSON.stringify({error:'no-interior-frame',cs:csN,ce:ceN,dur:dur});" + `
+        "const grid=" + $frameFlicks + ";" + `
+        "const numFrames=Math.floor(dur/grid);" + `
+        "if(numFrames<2)return JSON.stringify({error:'no-interior-frame',cs:csN,ce:ceN,dur:dur,grid:grid,numFrames:numFrames});" + `
         "var mid=csN+Math.floor(dur/2);" + `
-        "var snapped=Math.round(csN+Math.floor(dur/2)/dur*dur);" + `
-        "if(!(snapped>csN&&snapped<ceN))" + `
-        "  return JSON.stringify({error:'midpoint-not-interior',mid:mid,snapped:snapped,cs:csN,ce:ceN});" + `
+        "const ct=document.querySelector('.Timeline');" + `
+        "const phStr=ct?ct.getAttribute('data-playhead-flicks'):null;" + `
+        "var phN=null;" + `
+        "if(phStr!==null&&/^-?\d+$/.test(phStr)){phN=Number(phStr);}" + `
+        "var target=mid;" + `
+        "var altUsed=false;" + `
+        "if(phN!==null&&phN===mid){" + `
+        "  if(mid+grid<ceN){target=mid+grid;altUsed=true;}" + `
+        "  else if(mid-grid>csN){target=mid-grid;altUsed=true;}" + `
+        "  else return JSON.stringify({error:'no-alternative-frame',cs:csN,ce:ceN,dur:dur,grid:grid,numFrames:numFrames,playhead:phN,mid:mid});" + `
+        "}" + `
         "const r=clip.getBoundingClientRect();" + `
         "const pixelsPerFlick=r.width/dur;" + `
-        "const clientX=r.left+(mid-csN)*pixelsPerFlick;" + `
+        "const clientX=r.left+(target-csN)*pixelsPerFlick;" + `
         "clip.dispatchEvent(new MouseEvent('click',{clientX:clientX,bubbles:true}));" + `
-        "return JSON.stringify({ok:true,mid:mid,snapped:snapped,clientX:clientX,pixelsPerFlick:pixelsPerFlick});})()"
+        "return JSON.stringify({ok:true,targetFrame:target,midpoint:mid,alternativeUsed:altUsed,clientX:clientX,pixelsPerFlick:pixelsPerFlick,playheadBefore:phN,grid:grid,numFrames:numFrames});})()"
     $dispatchRaw = (Dom $dispatchJs)
     $dispatchResult = $null
     try { $dispatchResult = $dispatchRaw | ConvertFrom-Json } catch { $dispatchResult = $null }
@@ -1168,14 +1185,26 @@ function Timeline-SeekIntoClip([int]$index) {
     if ('playheadX' -in $postProps -and $null -ne $post.playheadX) {
         $result.playheadX = [math]::Round([double]$post.playheadX, 1)
     }
-    if ('mid' -in $dispatchProps -and $null -ne $dispatchResult.mid) {
-        $result.targetFrame = [long]$dispatchResult.mid
+    if ('targetFrame' -in $dispatchProps -and $null -ne $dispatchResult.targetFrame) {
+        $result.targetFrame = [long]$dispatchResult.targetFrame
     }
-    if ('snapped' -in $dispatchProps -and $null -ne $dispatchResult.snapped) {
-        $result.snappedFrame = [long]$dispatchResult.snapped
+    if ('midpoint' -in $dispatchProps -and $null -ne $dispatchResult.midpoint) {
+        $result.midpoint = [long]$dispatchResult.midpoint
+    }
+    if ('alternativeUsed' -in $dispatchProps) {
+        $result.alternativeUsed = [bool]$dispatchResult.alternativeUsed
     }
     if ('clientX' -in $dispatchProps -and $null -ne $dispatchResult.clientX) {
         $result.clientX = [math]::Round([double]$dispatchResult.clientX, 1)
+    }
+    if ('pixelsPerFlick' -in $dispatchProps -and $null -ne $dispatchResult.pixelsPerFlick) {
+        $result.pixelsPerFlick = [double]$dispatchResult.pixelsPerFlick
+    }
+    if ('grid' -in $dispatchProps -and $null -ne $dispatchResult.grid) {
+        $result.grid = [long]$dispatchResult.grid
+    }
+    if ('numFrames' -in $dispatchProps -and $null -ne $dispatchResult.numFrames) {
+        $result.numFrames = [int]$dispatchResult.numFrames
     }
     if (-not $ok) {
         $result.reason = if ($null -eq $playheadBefore) { 'no-pre-click' } `
@@ -1612,14 +1641,23 @@ function Main-Flow {
         if ('targetFrame' -in $seekProps -and $null -ne $seekObj.targetFrame) {
             $sfDiag.targetFrame = [long]$seekObj.targetFrame
         }
-        if ('snappedFrame' -in $seekProps -and $null -ne $seekObj.snappedFrame) {
-            $sfDiag.snappedFrame = [long]$seekObj.snappedFrame
+        if ('midpoint' -in $seekProps -and $null -ne $seekObj.midpoint) {
+            $sfDiag.midpoint = [long]$seekObj.midpoint
+        }
+        if ('alternativeUsed' -in $seekProps) {
+            $sfDiag.alternativeUsed = [bool]$seekObj.alternativeUsed
         }
         if ('clientX' -in $seekProps -and $null -ne $seekObj.clientX) {
             $sfDiag.clientX = [double]$seekObj.clientX
         }
-        if ('clientY' -in $seekProps -and $null -ne $seekObj.clientY) {
-            $sfDiag.clientY = [double]$seekObj.clientY
+        if ('pixelsPerFlick' -in $seekProps -and $null -ne $seekObj.pixelsPerFlick) {
+            $sfDiag.pixelsPerFlick = [double]$seekObj.pixelsPerFlick
+        }
+        if ('grid' -in $seekProps -and $null -ne $seekObj.grid) {
+            $sfDiag.grid = [long]$seekObj.grid
+        }
+        if ('numFrames' -in $seekProps -and $null -ne $seekObj.numFrames) {
+            $sfDiag.numFrames = [int]$seekObj.numFrames
         }
         if ('clipLeft' -in $seekProps -and $null -ne $seekObj.clipLeft) {
             $sfDiag.clipLeft = [double]$seekObj.clipLeft
