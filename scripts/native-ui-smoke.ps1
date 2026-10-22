@@ -677,6 +677,16 @@ function Pick-File([string]$path, [string]$kind, [string]$expectDefault) {
                         }
                         Say ("  nested confirm probe: id='" + $cp.Current.AutomationId + "' nameLen=" + ($pName.Length) + " accKey='" + $pAccKey + "' def=" + $pDef + " hwnd=" + $pHwnd + " ctrlId=" + $pCtrlId)
                     }
+                    # BOUNDED CLEANUP: attempt best-effort outer dialog cancel
+                    # before Fatal. The outer dialog's Cancel (class Button,
+                    # id=2) is a known safe target — distinct from the nested
+                    # CCPushButton Yes/No. If the nested modal blocks the outer
+                    # cancel, the try/catch absorbs the failure silently.
+                    if (Dlg-Window) {
+                        Say '  nested confirm: MB_YESNO blocked — attempting bounded outer cancel cleanup'
+                        try { [void](Dlg-InvokeButton $dlg '^(Zru|Cancel|Storno)') } catch {}
+                        try { [void](Dlg-WaitGone 5) } catch {}
+                    }
                     # FAIL-CLOSED: no verified selector exists.
                     # Do NOT guess No from suffix, order, position, or IsDefault.
                     Fatal 'nested confirm: MB_YESNO detected but no verified locale-independent signal identifies No — see probe output above; manual investigation required'
