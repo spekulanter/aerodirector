@@ -10,6 +10,7 @@ import { ErrorBanner } from './components/ErrorBanner';
 import { NewProjectModal } from './project/NewProjectModal';
 import { ProjectProvider, useProject } from './project/store';
 import { JobProvider, useJobs } from './project/jobStore';
+import { resolveProjectScreenTransition } from './screens/resolveProjectScreenTransition.ts';
 
 export type { Screen };
 
@@ -20,15 +21,10 @@ function Shell() {
     useProject();
   const { generationBusy } = useJobs();
 
-  // Synchronize project lifecycle with screen navigation:
-  // - Close from Studio (the project-dependent screen) → Home landing.
-  //   Other screens (Import, OneTap, QuickAdjust) are preserved so that
-  //   intentional navigation without an open project is never overridden.
-  // - Open (state becomes non-null) → Studio from any screen, matching
-  //   the newProject callback which also sets Studio on success.
+  // Synchronize project lifecycle with screen navigation via pure helper.
   useEffect(() => {
-    if (state === null && screen === 'Studio') setScreen('Home');
-    else if (state !== null && screen !== 'Studio') setScreen('Studio');
+    const next = resolveProjectScreenTransition(state !== null, screen);
+    if (next !== null) setScreen(next);
   }, [state, screen]);
 
   const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
