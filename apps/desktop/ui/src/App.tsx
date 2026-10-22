@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Screen } from './screens/types';
 import { Home } from './screens/Home';
 import { Import } from './screens/Import';
@@ -19,6 +19,17 @@ function Shell() {
   const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, closeProject, undo, redo } =
     useProject();
   const { generationBusy } = useJobs();
+
+  // Synchronize project lifecycle with screen navigation:
+  // - Close from Studio (the project-dependent screen) → Home landing.
+  //   Other screens (Import, OneTap, QuickAdjust) are preserved so that
+  //   intentional navigation without an open project is never overridden.
+  // - Open (state becomes non-null) → Studio from any screen, matching
+  //   the newProject callback which also sets Studio on success.
+  useEffect(() => {
+    if (state === null && screen === 'Studio') setScreen('Home');
+    else if (state !== null && screen !== 'Studio') setScreen('Studio');
+  }, [state, screen]);
 
   const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
   const status = state

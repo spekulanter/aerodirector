@@ -382,39 +382,42 @@ function Run-External([string]$filePath, [string[]]$toolArgs, [string]$outFile, 
 function Uia-Cond($prop, $val) {
     return New-Object System.Windows.Automation.PropertyCondition($prop, $val)
 }
-function Uia-WebRoot {
-    # Scope button lookups to the WebView2 document so same-named title-bar
-    # caption buttons (e.g. Close) are never pressed by mistake.
-    $doc = $script:appEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
-        (Uia-Cond ([System.Windows.Automation.AutomationElement]::ControlTypeProperty) ([System.Windows.Automation.ControlType]::Document)))
-    if ($doc) { return $doc }
-    return $script:appEl
-}
-function Uia-ByName($root, $name) {
-    $and = New-Object System.Windows.Automation.AndCondition(
-        (Uia-Cond ([System.Windows.Automation.AutomationElement]::NameProperty) $name),
-        (Uia-Cond ([System.Windows.Automation.AutomationElement]::ControlTypeProperty) ([System.Windows.Automation.ControlType]::Button)))
-    return $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $and)
-}
-function Uia-Invoke($root, $name, [int]$timeoutSec = 20) {
+function Dom-ClickButton([string]$text, [int]$timeoutSec = 20) {
+    # Click a visible, enabled <button> by its exact trimmed textContent via CDP
+    # DOM evaluation. Retries with polling so a button that is about to appear
+    # (React render pending) is not reported as missing. Failure messages name
+    # CDP/DOM explicitly so they are never confused with native UIA dialog
+    # failures (Pick-File / Dlg-*). No silent fallback: a found-but-disabled
+    # button is reported as 'disabled', not retried into a different element.
+    $escaped = $text -replace '\\', '\\\\' -replace "'", "\\'"
+    $js = "(()=>{var bs=document.querySelectorAll('button');for(var i=0;i<bs.length;i++){if(bs[i].textContent.trim()==='" + $escaped + "'){if(bs[i].disabled)return 'disabled';bs[i].click();return 'clicked';}}return 'missing';})()"
     $deadline = (Get-Date).AddSeconds($timeoutSec)
-    $last = 'not found'
+    $last = 'missing'
     while ((Get-Date) -lt $deadline) {
-        $e = Uia-ByName (Uia-WebRoot) $name
-        if ($e) {
-            if ($e.Current.IsEnabled) {
-                try {
-                    $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-                    Say ("uia invoke: " + $name)
-                    return $true
-                } catch { $last = [string]$_ }
-            } else { $last = 'disabled' }
+        $r = $null
+        try { $r = Dom $js } catch { $r = $null }
+        if ($r -eq 'clicked') {
+            Say ("cdp dom click: " + $text)
+            return $true
+        }
+        if ($r -eq 'disabled') { $last = 'disabled' }
+        if (-not $r) {
+            if ($script:appProc -and -not (App-Alive)) { Note-AppExit ("cdp dom click '" + $text + "'") }
         }
         Start-Sleep -Milliseconds 400
     }
-    if ($script:appProc -and -not (App-Alive)) { Note-AppExit ("uia invoke '" + $name + "'") }
-    Fail ("UIA invoke failed: '" + $name + "' (" + $last + ")")
+    Fail ("CDP DOM button not found: '" + $text + "' (" + $last + ")")
     return $false
+}
+function Dom-ButtonVisible([string]$text) {
+    # Read-only CDP DOM check: is a <button> with this exact trimmed text
+    # present in the live DOM? Replaces the UIA button-tree enumeration that
+    # WebView2 does not expose.
+    $escaped = $text -replace '\\', '\\\\' -replace "'", "\\'"
+    $js = "(()=>{var bs=document.querySelectorAll('button');for(var i=0;i<bs.length;i++){if(bs[i].textContent.trim()==='" + $escaped + "')return true;}return false;})()"
+    $r = $null
+    try { $r = Dom $js } catch { $r = $null }
+    return ($r -eq $true)
 }
 
 function Dlg-All {
@@ -1296,11 +1299,6 @@ function Main-Flow {
     [void](Assert ($script:appEl.Current.ClassName -eq 'Tauri Window') 'app window class is Tauri Window')
     [void](Assert ($script:appEl.Current.Name -match '^AeroDirector') 'app window title is AeroDirector')
 
-    # One NameProperty query wakes the Chromium accessibility bridge.
-    [void](Uia-ByName $script:appEl 'New Project')
-    Start-Sleep -Seconds 2
-    [void](Assert ((Uia-ByName $script:appEl 'New Project') -ne $null) 'UIA sees the webview button tree')
-
     $targets = $null
     for ($i = 0; $i -lt 20 -and -not $targets; $i++) {
         Start-Sleep -Milliseconds 500
@@ -1316,14 +1314,22 @@ function Main-Flow {
     [void](Assert ($script:ws.State -eq [System.Net.WebSockets.WebSocketState]::Open) 'CDP websocket open')
     [void](Eval 'true')
 
+    # CDP/DOM button-tree check: replaces the UIA WebView2 enumeration that
+    # this host cannot perform. Probes three buttons that span the TopBar and
+    # the Home screen so a missing render is not confused with a single-button
+    # timing issue. Failure messages are prefixed CDP DOM, never UIA.
+    Start-Sleep -Seconds 2
+    $cdpButtonsOk = (Dom-ButtonVisible 'New Project') -and (Dom-ButtonVisible 'Import Footage') -and (Dom-ButtonVisible 'Save As')
+    [void](Assert $cdpButtonsOk 'CDP DOM sees the webview button tree')
+
     # 1. Home screen.
     [void](Assert (DomWait "!!document.querySelector('.ModeChip--native')" 15) 'NATIVE mode chip present')
     [void](Assert ((Dom "document.body.innerText.includes('No project open.')") -eq $true) 'home shows no project open')
 
     # 2. New Project modal -> Create -> Studio.
-    if (-not (Uia-Invoke $script:appEl 'New Project')) { Fatal 'cannot open New Project modal' }
+    if (-not (Dom-ClickButton 'New Project')) { Fatal 'cannot open New Project modal' }
     [void](Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='New Project')" 10) 'New Project modal visible')
-    if (-not (Uia-Invoke $script:appEl 'Create')) { Fatal 'cannot create project' }
+    if (-not (Dom-ClickButton 'Create')) { Fatal 'cannot create project' }
     $studioOk = DomWait $studioJs 15
     [void](Assert $studioOk 'Studio screen after Create')
     if (-not $studioOk) { Say ("DOM after create (structure only): " + (Dom "JSON.stringify([...document.querySelectorAll('.Screen > *')].map(e=>e.className))")) }
@@ -1338,14 +1344,14 @@ function Main-Flow {
     [void](Assert ($guard -match 'Empty timeline' -and $guard -match '"videos":0') 'empty-preview guard: Empty timeline shown, no video element')
 
     # 4. Save As through the native save dialog, then plain Save.
-    if (-not (Uia-Invoke $script:appEl 'Save As')) { Fatal 'Save As button unreachable' }
+    if (-not (Dom-ClickButton 'Save As')) { Fatal 'Save As button unreachable' }
     $projectJson = Join-Path $runProject 'project.json'
     if (-not (Pick-File $projectJson 'save' 'untitled.json')) { Fatal 'Save As native dialog flow failed' }
     [void](Wait-Saved)
     $st = Status-Text
     Say ("status after Save As: " + $st)
     [void](Assert ($st -match 'project\.json' -and $st -match 'saved' -and $st -notmatch 'unsaved changes') 'project saved to temp path via native Save dialog')
-    if (-not (Uia-Invoke $script:appEl 'Save')) { Fatal 'Save button unreachable' }
+    if (-not (Dom-ClickButton 'Save')) { Fatal 'Save button unreachable' }
     [void](Wait-Saved)
     Say ("status after plain Save: " + (Status-Text) + " | banner: " + (Dom "(()=>{const b=document.querySelector('.ErrorBanner,[role=alert]');return b?b.textContent:''})()"))
     [void](Assert ((Dlg-Window) -eq $null -and (Status-Text) -match 'saved') 'Save with existing path needs no dialog')
@@ -1353,19 +1359,22 @@ function Main-Flow {
     # 5. Close, Home, Import screen, reopen the saved project from there: the
     # Import screen is only reachable from Home, and importing needs an open
     # project, so a real user must reopen the saved project on that screen.
-    if (-not (Uia-Invoke $script:appEl 'Close')) { Fatal 'Close button unreachable' }
+    # After Close the app navigates to the Home screen automatically; there is
+    # no "Home" button on the Home screen itself (it only exists on the Studio
+    # empty-state), so the DomWait assertion below replaces the old UIA click.
+    if (-not (Dom-ClickButton 'Close')) { Fatal 'Close button unreachable' }
     [void](Assert (DomWait "document.body.innerText.includes('No project open')" 10) 'project closed')
-    if (-not (Uia-Invoke $script:appEl 'Home')) { Fatal 'Home button unreachable' }
-    if (-not (Uia-Invoke $script:appEl 'Import Footage')) { Fatal 'Import Footage button unreachable' }
+    [void](Assert (Dom-ButtonVisible 'Import Footage') 'CDP DOM: Home screen visible after Close')
+    if (-not (Dom-ClickButton 'Import Footage')) { Fatal 'Import Footage button unreachable' }
     [void](Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='Import Media')" 10) 'Import screen visible')
-    if (-not (Uia-Invoke $script:appEl 'Open')) { Fatal 'Open button unreachable' }
+    if (-not (Dom-ClickButton 'Open')) { Fatal 'Open button unreachable' }
     if (-not (Pick-File $projectJson 'open' $null)) { Fatal 'Open native dialog flow failed' }
     Start-Sleep -Seconds 2
     [void](Assert ((Status-Text) -match 'project\.json') 'saved project reopened through native Open dialog')
 
     # 6. Native dialog cancellation: the dialog must close and the app must
     # stay responsive (the next step proves responsiveness by really using it).
-    if (-not (Uia-Invoke $script:appEl 'Choose Files')) { Fatal 'Choose Files button unreachable' }
+    if (-not (Dom-ClickButton 'Choose Files')) { Fatal 'Choose Files button unreachable' }
     [void](Assert (Pick-File '' 'cancel' '') 'import file dialog opens and native Cancel closes it')
     [void](Assert ((Dom "document.body.innerText.includes('No files currently importing.')") -eq $true) 'app responsive after dialog cancel')
 
@@ -1391,7 +1400,7 @@ function Main-Flow {
     $importTimeout = $(if ($realMode) { 900 } else { 240 })
     foreach ($imp in $imports) {
         $beforeId = Import-JobId
-        if (-not (Uia-Invoke $script:appEl 'Choose Files')) { Fatal ('Choose Files unreachable for ' + $imp.key) }
+        if (-not (Dom-ClickButton 'Choose Files')) { Fatal ('Choose Files unreachable for ' + $imp.key) }
         if (-not (Pick-File $imp.path 'open' '')) { Fatal ('import dialog failed for ' + $imp.key) }
         $ok = Import-WaitDone $beforeId $importTimeout
         $snap = Import-Snapshot
@@ -1399,7 +1408,7 @@ function Main-Flow {
         $script:obs['import_' + $imp.key] = $snap
         [void](Assert $ok ('import job for ' + $imp.key + ' reached Done'))
     }
-    if (-not (Uia-Invoke $script:appEl 'Done')) { Fatal 'Import Done button unreachable' }
+    if (-not (Dom-ClickButton 'Done')) { Fatal 'Import Done button unreachable' }
     [void](Assert (DomWait $studioJs 10) 'back on Studio after import')
     [void](Assert (DomWait ("document.querySelectorAll('.MediaItem').length===" + $imports.Count) 30) ('media bin lists ' + $imports.Count + ' imported files'))
     $bin = Media-Bin-Snapshot
@@ -1541,7 +1550,7 @@ function Main-Flow {
     $script:obs['edit_clips_after_delete'] = $clipsAfterDelete
     [void](Assert ($clipsAfterDelete -lt $clipsAfterSplit) 'delete decreased clip count')
     # 9d. Undo the delete: clip count must restore.
-    if (-not (Uia-Invoke $script:appEl 'Undo')) { Fatal 'Undo button unreachable' }
+    if (-not (Dom-ClickButton 'Undo')) { Fatal 'Undo button unreachable' }
     Start-Sleep -Milliseconds 500
     $clipsAfterUndo = [int](Dom "document.querySelectorAll('.TimelineClip').length")
     $framesAfterUndo = Timeline-EndFrames
@@ -1559,13 +1568,14 @@ function Main-Flow {
 
     # 10. Save, close and reopen through the native dialogs; the edit must survive.
     Stage '10 save-close-reopen'
-    if (-not (Uia-Invoke $script:appEl 'Save')) { Fatal 'Save button unreachable (persist)' }
+    if (-not (Dom-ClickButton 'Save')) { Fatal 'Save button unreachable (persist)' }
     [void](Wait-Saved)
     [void](Assert ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved') 'edited timeline saved to the project file')
-    if (-not (Uia-Invoke $script:appEl 'Close')) { Fatal 'Close button unreachable (persist)' }
+    if (-not (Dom-ClickButton 'Close')) { Fatal 'Close button unreachable (persist)' }
     [void](Assert (DomWait "document.body.innerText.includes('No project open')" 10) 'project closed after edit')
-    if (-not (Uia-Invoke $script:appEl 'Open')) { Fatal 'Open button unreachable (reopen)' }
+    if (-not (Dom-ClickButton 'Open')) { Fatal 'Open button unreachable (reopen)' }
     if (-not (Pick-File $projectJson 'open' '')) { Fatal 'reopen dialog failed' }
+    [void](Assert (DomWait "!!document.querySelector('.Studio')" 10) 'reopen navigates Home to Studio')
     [void](Assert (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30) 'reopened project restores every timeline clip')
     $st = Status-Text
     Say ("reopened status: " + $st)
@@ -1627,7 +1637,7 @@ function Main-Flow {
     # the overwrite consent state. The inventory is what makes any later claim
     # about 60p coverage verifiable instead of assumed.
     Stage '12 export-modal-and-4k30'
-    if (-not (Uia-Invoke $script:appEl 'Export')) { Fatal 'Export button unreachable' }
+    if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable' }
     [void](Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='Export Video')" 10) 'Export modal visible')
     $modal = Dom "(()=>{const m=document.querySelector('.Modal');if(!m)return 'nomodal';return JSON.stringify({radios:[...m.querySelectorAll('input[type=radio]')].map(r=>r.checked),overwrite:m.querySelector('input[type=checkbox]').checked,buttons:[...m.querySelectorAll('button')].map(b=>b.textContent.trim())})})()"
     Say ("export modal: " + $modal)
@@ -1666,7 +1676,7 @@ function Main-Flow {
     # the same, which proves the refusal was not a silent truncate.
     $beforeRefuse = File-State $export4k
     [void](Assert ($beforeRefuse) '4K30 destination still present for the refusal round')
-    if (-not (Uia-Invoke $script:appEl 'Export')) { Fatal 'Export button unreachable (refusal round)' }
+    if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable (refusal round)' }
     [void](Assert ((Dom-ClickModalRadio 1) -eq 'clicked') 'select 4K30 preset radio (refusal round)')
     if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (refusal round)' }
     if (-not (Pick-File $export4k 'save' 'export-4k.mp4')) { Fatal 'refusal round destination dialog failed' }
@@ -1683,7 +1693,7 @@ function Main-Flow {
 
     # 13. Consent given through the real checkbox: the overwrite must actually
     # replace the file, so the write time advancing is asserted, not assumed.
-    if (-not (Uia-Invoke $script:appEl 'Export')) { Fatal 'Export button unreachable (consent round)' }
+    if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable (consent round)' }
     [void](Assert ((Dom-ClickModalRadio 1) -eq 'clicked') 'select 4K30 preset radio (consent round)')
     [void](Assert ((Dom-ClickModalCheckbox) -eq 'clicked') 'check the explicit overwrite-consent checkbox')
     [void](Assert ((Dom "document.querySelector('.Modal input[type=checkbox]').checked") -eq $true) 'overwrite consent checkbox is checked')
@@ -1707,7 +1717,7 @@ function Main-Flow {
     [void](Assert ($dimsConsent -and (Rate-Equals $dimsConsent.rate '30000/1001')) 'consented overwrite output rate is 30000/1001')
 
     # 14. 1080p preset: fresh destination, dialog default follows the preset.
-    if (-not (Uia-Invoke $script:appEl 'Export')) { Fatal 'Export button unreachable (1080p round)' }
+    if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable (1080p round)' }
     $r = Dom "JSON.stringify([...document.querySelectorAll('.Modal input[type=radio]')].map(x=>x.checked))"
     [void](Assert ($r -match 'true,false') 'fresh export modal defaults to 1080p')
     $export1080 = Join-Path $runExport 'export-1080p.mp4'
@@ -1723,12 +1733,12 @@ function Main-Flow {
 
     # 16. Persist the continued edit and reopen once more.
     Stage '16 final-save-close-reopen'
-    if (-not (Uia-Invoke $script:appEl 'Save')) { Fatal 'Save button unreachable (final)' }
+    if (-not (Dom-ClickButton 'Save')) { Fatal 'Save button unreachable (final)' }
     [void](Wait-Saved)
     [void](Assert ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved') 'continued edit saved')
-    if (-not (Uia-Invoke $script:appEl 'Close')) { Fatal 'Close button unreachable (final)' }
+    if (-not (Dom-ClickButton 'Close')) { Fatal 'Close button unreachable (final)' }
     [void](Assert (DomWait "document.body.innerText.includes('No project open')" 10) 'project closed before final reopen')
-    if (-not (Uia-Invoke $script:appEl 'Open')) { Fatal 'Open button unreachable (final reopen)' }
+    if (-not (Dom-ClickButton 'Open')) { Fatal 'Open button unreachable (final reopen)' }
     if (-not (Pick-File $projectJson 'open' '')) { Fatal 'final reopen dialog failed' }
     [void](Assert (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30) 'final reopen restores all clips including the post-reopen edit')
     [void](Assert ((Timeline-EndFrames) -eq $expectedFrames) 'final reopened timeline length matches the exported length')
