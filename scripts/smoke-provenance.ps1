@@ -14,7 +14,7 @@ function Get-ExeProvenance {
     #                    'supplied')
     #   SourceRevision - caller-supplied revision string for a supplied exe;
     #                    when empty the source_revision is $null (PS 5.1
-    #                    ConvertTo-Json drops the key from run-summary.json)
+    #                    ConvertTo-Json preserves the key with JSON null)
     #   RepoHead       - repo HEAD commit for a built exe; ignored when IsBuilt
     #                    is $false
     #

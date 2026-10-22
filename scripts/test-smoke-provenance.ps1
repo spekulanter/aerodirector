@@ -2,7 +2,7 @@
 # Exercises the actual helper with three scenarios using a self-contained
 # temporary dummy file (never SKIPs, never depends on external binaries):
 #   1. Supplied exe with explicit SourceRevision
-#   2. Supplied exe without SourceRevision (PS 5.1 drops $null from JSON)
+#   2. Supplied exe without SourceRevision (PS 5.1 preserves $null as JSON null)
 #   3. Built exe using repo head
 # No UIA/CDP, no build, no GUI. Windows PowerShell 5.1.
 
@@ -44,14 +44,14 @@ try {
     Check 'T1 exe_provenance is supplied' ($r1['exe_provenance'] -eq 'supplied')
     Check 'T1 source_revision is explicit' ($r1['source_revision'] -eq 'abc123def456')
 
-    # Test 2: supplied exe without SourceRevision (PS 5.1 drops $null from JSON)
+    # Test 2: supplied exe without SourceRevision (PS 5.1 preserves $null as JSON null)
     $r2 = Get-ExeProvenance -ExePath $dummyExe -IsBuilt:$false
     Check 'T2 exe_sha256 matches' ($r2['exe_sha256'] -eq $expectedHash)
     Check 'T2 exe_size_bytes matches' ($r2['exe_size_bytes'] -eq $expectedSize)
     Check 'T2 exe_provenance is supplied' ($r2['exe_provenance'] -eq 'supplied')
     Check 'T2 source_revision is null' ($null -eq $r2['source_revision'])
     $j2 = $r2 | ConvertTo-Json -Compress
-    Check 'T2 JSON omits source_revision key' ($j2 -notmatch 'source_revision')
+    Check 'T2 JSON contains source_revision as null' ($j2 -match '"source_revision":null')
 
     # Test 3: built exe using repo head
     $repoHead = 'deadbeef0123456789abcdef0123456789abcdef'
