@@ -1007,10 +1007,17 @@ function Timeline-SeekIntoClip([int]$index) {
         "const cs=clip.getAttribute('data-clip-start-flicks');" + `
         "const ce=clip.getAttribute('data-clip-end-flicks');" + `
         "if(cs===null||ce===null)return JSON.stringify({error:'missing-temporal-attrs'});" + `
-        "const csN=Number(cs),ceN=Number(ce),dur=ceN-csN;" + `
+        "const csN=Number(cs),ceN=Number(ce);" + `
+        "if(!Number.isSafeInteger(csN)||!Number.isSafeInteger(ceN))" + `
+        "  return JSON.stringify({error:'unsafe-integer',cs:cs,ce:ce,csN:csN,ceN:ceN});" + `
+        "const dur=ceN-csN;" + `
         "const grid=" + $grid + ";" + `
+        "if(!Number.isSafeInteger(grid)||grid<=0)" + `
+        "  return JSON.stringify({error:'unsafe-grid',grid:grid});" + `
         "var first=Math.floor(csN/grid)+1;" + `
         "var last=Math.ceil(ceN/grid)-1;" + `
+        "if(!Number.isSafeInteger(first)||!Number.isSafeInteger(last))" + `
+        "  return JSON.stringify({error:'unsafe-indices',first:first,last:last});" + `
         "if(first>last)return JSON.stringify({error:'no-interior-frame',cs:csN,ce:ceN,dur:dur,grid:grid,first:first,last:last});" + `
         "var midFlick=csN+Math.floor(dur/2);" + `
         "var midIdx=Math.round(midFlick/grid);" + `
@@ -1018,13 +1025,17 @@ function Timeline-SeekIntoClip([int]$index) {
         "const ct=document.querySelector('.Timeline');" + `
         "const phStr=ct?ct.getAttribute('data-playhead-flicks'):null;" + `
         "var phN=null;" + `
-        "if(phStr!==null&&/^-?\d+$/.test(phStr)){phN=Number(phStr);}" + `
+        "if(phStr!==null&&/^-?\d+$/.test(phStr)){phN=Number(phStr);if(!Number.isSafeInteger(phN))return JSON.stringify({error:'unsafe-playhead',ph:phStr,phN:phN});}" + `
         "var target=candidate*grid;" + `
+        "if(!Number.isSafeInteger(target))" + `
+        "  return JSON.stringify({error:'unsafe-target',candidate:candidate,grid:grid,target:target});" + `
         "var altUsed=false;" + `
         "if(phN!==null&&target===phN){" + `
         "  if(candidate+1<=last){target=(candidate+1)*grid;altUsed=true;}" + `
         "  else if(candidate-1>=first){target=(candidate-1)*grid;altUsed=true;}" + `
         "  else return JSON.stringify({error:'no-alternative-frame',cs:csN,ce:ceN,dur:dur,grid:grid,first:first,last:last,playhead:phN,candidate:candidate});" + `
+        "  if(!Number.isSafeInteger(target))" + `
+        "    return JSON.stringify({error:'unsafe-target-alt',candidate:candidate,grid:grid,target:target});" + `
         "}" + `
         "const r=clip.getBoundingClientRect();" + `
         "const pixelsPerFlick=r.width/dur;" + `
@@ -1609,15 +1620,20 @@ function Main-Flow {
     if ($pfpsNum -le 0 -or $pfpsDen -le 0) {
         Fatal ('invalid rate components: num=' + $pfpsNum + ' den=' + $pfpsDen)
     }
-    $pProduct = [long]($script:FLICKS_PER_SECOND * $pfpsDen)
-    if ($pProduct -lt 0) {
-        Fatal 'overflow in grid computation: FLICKS_PER_SECOND * fpsDen'
+    # Overflow guard: check BEFORE multiplying to catch values that would wrap
+    $maxSafeDen = [long]::MaxValue / $script:FLICKS_PER_SECOND
+    if ($pfpsDen -gt $maxSafeDen) {
+        Fatal ('fpsDen exceeds safe range: ' + $pfpsDen + ' > ' + $maxSafeDen)
     }
+    $pProduct = [long]($script:FLICKS_PER_SECOND * $pfpsDen)
     $pRemainder = $pProduct % $pfpsNum
     if ($pRemainder -ne 0) {
         Fatal ('non-integral grid: ' + $pProduct + ' % ' + $pfpsNum + ' = ' + $pRemainder)
     }
     $script:projectGridFlicks = [long]($pProduct / $pfpsNum)
+    if ($script:projectGridFlicks -le 0) {
+        Fatal 'grid computation produced non-positive result'
+    }
     $script:obs['project_frame_rate'] = $rateStr
     $script:obs['project_grid_flicks'] = $script:projectGridFlicks
     Say ('frame grid: ' + $script:projectGridFlicks + ' flicks/frame')
