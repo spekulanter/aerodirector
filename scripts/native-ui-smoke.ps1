@@ -1833,17 +1833,59 @@ function Main-Flow {
     $gracefulSuccess = ($exited -and $criterion3ExitCode -eq 0)
     $script:obs['criterion3_graceful_success'] = $gracefulSuccess
     Say ('criterion 3: exited=' + $exited + ' exit_code=' + $criterion3ExitCode + ' graceful_success=' + $gracefulSuccess)
-    if (-not $exited) { Fatal ('criterion 3: app process did not exit within ' + $exitWaitSec + 's') }
-    if ($criterion3ExitCode -ne 0) { Fatal ('criterion 3: graceful exit code is not 0 (got ' + $criterion3ExitCode + ')') }
+    # Record Criterion 3 failures without Fatal so that Criterion 4 can still
+    # report independently. The overall run result is preserved as failed via
+    # Fail() incrementing $script:failures.
+    $criterion3Failed = $false
     if (-not $exited) {
-        # If the app did not exit gracefully, force-kill so the relaunch can proceed.
-        # This is recorded as a failure above; the kill is purely to unblock the run.
-        try { $script:appProc.Kill() } catch {}
+        # Process did not exit within the graceful wait window.
+        Fail ('criterion 3: app process did not exit within ' + $exitWaitSec + 's')
+        $criterion3Failed = $true
+        # Force-kill to unblock relaunch; record and then confirm the kill landed.
         $script:obs['criterion3_force_killed'] = $true
-        Say 'criterion 3: app did not exit gracefully, force-killed to unblock relaunch'
+        try { $script:appProc.Kill() } catch { Say ('criterion 3: Kill error: ' + $_) }
+        Say 'criterion 3: force-killed app process to unblock relaunch'
+        # Wait for process to be confirmed gone after force-kill (bounded).
+        $killConfirmDeadline = (Get-Date).AddSeconds(5)
+        $killConfirmed = $false
+        while ((Get-Date) -lt $killConfirmDeadline) {
+            try {
+                $script:appProc.Refresh()
+                if ($script:appProc.HasExited) { $killConfirmed = $true; break }
+            } catch {
+                # Refresh can throw if the process handle is invalid (process gone).
+                $killConfirmed = $true; break
+            }
+            Start-Sleep -Milliseconds 300
+        }
+        $script:obs['criterion3_kill_confirmed'] = $killConfirmed
+        if (-not $killConfirmed) {
+            # Process still alive after force-kill — cannot safely proceed to relaunch.
+            # Preserve the failed result and abort Criterion 4.
+            Say 'criterion 3: force-kill did not terminate process within 5s — aborting Criterion 4'
+            if ($script:appQueryHandle -ne [IntPtr]::Zero) {
+                [void][Ad.Win]::CloseHandle($script:appQueryHandle)
+                $script:appQueryHandle = [IntPtr]::Zero
+            }
+            if ($script:ws) { try { $script:ws.Dispose() } catch {}; $script:ws = $null }
+            try { $script:appProc.Dispose() } catch {}
+            $script:appProc = $null; $script:appEl = $null; $script:appHandle = [IntPtr]::Zero
+            Fatal 'criterion 3: process still alive after force-kill — cannot safely proceed to Criterion 4'
+        }
+        # Refresh exit code after force-kill for observation recording.
+        $criterion3ExitCode = Get-AppExitCode
+        $script:obs['criterion3_exit_code'] = $criterion3ExitCode
     } else {
         $script:obs['criterion3_force_killed'] = $false
+        if ($criterion3ExitCode -ne 0) {
+            # Process exited but with nonzero code. Record Criterion 3 failure but
+            # continue to Criterion 4 — process is confirmed gone and relaunch
+            # prerequisites are safe. Overall failed result is preserved via Fail().
+            Fail ('criterion 3: graceful exit code is not 0 (got ' + $criterion3ExitCode + ')')
+            $criterion3Failed = $true
+        }
     }
+    $script:obs['criterion3_failed'] = $criterion3Failed
     # Close the query handle before discarding the process object.
     if ($script:appQueryHandle -ne [IntPtr]::Zero) {
         [void][Ad.Win]::CloseHandle($script:appQueryHandle)
@@ -2082,6 +2124,19 @@ function Main-Flow {
     [void](Wait-Saved)
     if (-not ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved')) { Fatal 'criterion 4: continued edit after relaunch not saved' }
     Say 'criterion 4: process exit and relaunch complete'
+    # Deterministic invariant checks for Criterion 3/4 control paths.
+    # These assertions verify the failure accounting is explicit and correct.
+    if ($criterion3Failed) {
+        # Criterion 3 failed — verify the failure was recorded in $script:failures.
+        if ($script:failures -eq 0) { Fatal 'criterion 3 invariant: criterion3Failed=true but failures counter is 0' }
+        Say ('PASS: criterion 3 invariant: failure recorded (failures=' + $script:failures + ')')
+    }
+    if ($script:obs['criterion3_force_killed'] -eq $true) {
+        # Force-kill was attempted — verify kill confirmation was recorded.
+        if (-not $script:obs.Contains('criterion3_kill_confirmed')) { Fatal 'criterion 3 invariant: force-kill attempted but kill_confirmed not recorded' }
+        Say ('PASS: criterion 3 invariant: force-kill confirmation recorded (kill_confirmed=' + $script:obs['criterion3_kill_confirmed'] + ')')
+    }
+    $script:obs['criterion3_invariant_checks_passed'] = $true
 
     # 17. Real sources must be untouched (compared in memory, never logged).
     Stage '17 source-immutability'
