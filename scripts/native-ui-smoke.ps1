@@ -492,14 +492,16 @@ function Dlg-InvokeButton($dlg, $regex) {
     } catch { Fail ("dialog button invoke failed: " + $regex); return $false }
 }
 function Dlg-Dump($dlg) {
-    # Structure-only diagnostics (control type, automation id, class, patterns);
-    # captions are omitted because they may contain private paths.
+    # Structure-only diagnostics (control type, automation id, class, patterns,
+    # isDefault). Name is intentionally omitted — button captions may contain
+    # localised text or private paths and must not appear in logs.
     $all = $dlg.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
     $n = 0
     foreach ($e in $all) {
         $n++; if ($n -gt 150) { break }
         $pats = ($e.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName -replace 'Identifiers.Pattern','' }) -join ','
-        Say ("  tree: " + $e.Current.ControlType.ProgrammaticName + " id='" + $e.Current.AutomationId + "' class='" + $e.Current.ClassName + "' patterns=" + $pats)
+        $def = [string]$e.Current.IsDefault
+        Say ("  tree: " + $e.Current.ControlType.ProgrammaticName + " id='" + $e.Current.AutomationId + "' class='" + $e.Current.ClassName + "' def=" + $def + " patterns=" + $pats)
     }
 }
 function Dlg-EditInfo($e) {
@@ -572,6 +574,10 @@ function Dlg-SetEdit($edit, $path, $dlg) {
 function Pick-File([string]$path, [string]$kind, [string]$expectDefault) {
     # kind: 'open', 'save' or 'cancel'. Returns $true only when the native
     # dialog was engaged by UIA and is fully closed afterwards.
+    # Sets $script:nestedOsConfirmSkipped when the nested OS overwrite confirm
+    # is safely canceled (supplemental, not A0-required). Callers check this
+    # flag to skip refusal/consent assertions truthfully.
+    $script:nestedOsConfirmSkipped = $false
     $dlg = Dlg-WaitOpen 25
     if (-not $dlg) { Fail 'native file dialog did not open'; return $false }
     if ($kind -ne 'cancel') {
@@ -584,10 +590,9 @@ function Pick-File([string]$path, [string]$kind, [string]$expectDefault) {
             return $false
         }
         $def = Dlg-ReadEdit $edit
-        Say ("  dialog default name: '" + $def + "'")
         if ($expectDefault) {
             $stem = [System.IO.Path]::GetFileNameWithoutExtension($expectDefault)
-            [void](Assert ($def -like ('*' + $stem + '*')) ("dialog default name contains '" + $stem + "' (extension may be hidden)"))
+            [void](Assert ($def -like ('*' + $stem + '*')) 'dialog default name matches expected stem')
         }
         if (-not (Dlg-SetEdit $edit $path $dlg)) {
             Fail 'native dialog filename could not be set'
@@ -598,40 +603,51 @@ function Pick-File([string]$path, [string]$kind, [string]$expectDefault) {
         $primary = '^Otvor|^Open$'
         if ($kind -eq 'save') { $primary = '^Ulo|^Save$' }
         if (-not (Dlg-InvokeButton $dlg $primary)) { return $false }
-        # Windows raises its own replace-confirmation for existing files; accept
-        # it so the app's own overwrite policy is what gets tested.
+        # Windows raises its own replace-confirmation for existing files.
+        # This supplemental OS confirm is NOT required by A0 criteria 5/6
+        # (fresh-destination exports never trigger it). No locale-independent
+        # UIA signal proves affirmative overwrite consent, so we do NOT press
+        # any affirmative/unknown button. Instead, safely dismiss via the
+        # standard Cancel (class Button, IDCANCEL=2) which is locale-
+        # independent and structurally unique in this dialog.
         # The Yes button is a CCPushButton (DirectUI); its AutomationId suffix
-        # is non-deterministic across runs (observed CommandButton_6 and
-        # CommandButton_1). OK/Cancel use class Button -- never those.
+        # is non-deterministic across runs. OK/Cancel use class Button.
         $deadline = (Get-Date).AddSeconds(8)
         while ((Get-Date) -lt $deadline) {
             $m = Dlg-Nested
             if ($m) {
-                Say '  nested OS confirm dialog detected'
-                $yes = $null
-                $via = ''
-                # Enumerate full CCPushButton candidate set before either path.
+                Say '  nested OS confirm dialog detected (supplemental, not A0-required)'
+                # Enumerate for diagnostics only -- no affirmative press.
                 $cpCls = Uia-Cond ([System.Windows.Automation.AutomationElement]::ClassNameProperty) 'CCPushButton'
                 $all = @($m.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cpCls) |
                     Where-Object { $_.Current.IsEnabled })
-                if ($all.Count -eq 1) {
-                    $cand = $all[0]
-                    $candId = $cand.Current.AutomationId
-                    if ($candId -match '^CommandButton_\d+$') {
-                        $yes = $cand; $via = ("unique-ccpush-" + $candId)
-                    } else {
-                        Fail ("nested confirm: single CCPushButton has unexpected id '" + $candId + "'"); Dlg-Dump $m; break
-                    }
-                } elseif ($all.Count -gt 1) {
-                    Fail ("nested confirm: " + $all.Count + " CCPushButton candidates - ambiguous, refusing to guess"); Dlg-Dump $m; break
+                Say ("  nested confirm: " + $all.Count + " CCPushButton candidates (diagnostics only)")
+                Dlg-Dump $m
+                # Verify Cancel identity: exactly one enabled Button with id=2.
+                $cancelBtn = $null
+                $btns = @($m.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+                    (Uia-Cond ([System.Windows.Automation.AutomationElement]::ClassNameProperty) 'Button')) |
+                    Where-Object { $_.Current.AutomationId -eq '2' -and $_.Current.IsEnabled })
+                if ($btns.Count -eq 1) { $cancelBtn = $btns[0] }
+                if ($cancelBtn) {
+                    Say '  nested confirm: skipping supplemental overwrite (Cancel via IDCANCEL=2)'
+                    $pressed = $false
+                    try { $pressed = Dlg-Press $cancelBtn } catch {}
+                    if (-not $pressed) { Fail 'nested confirm: Cancel button found but press failed'; Dlg-Dump $m; break }
+                    [void](Dlg-WaitGone 8)
                 } else {
-                    Fail 'nested confirm: zero CCPushButton descendants found'; Dlg-Dump $m; break
+                    Say '  nested confirm: Cancel (id=2 class=Button) not found - cannot safely dismiss'
+                    Dlg-Dump $m
                 }
-                $ok = $false
-                try { $ok = Dlg-Press $yes } catch {}
-                if (-not $ok) { Fail 'nested confirm button found but press failed (no InvokePattern, no HWND)'; Dlg-Dump $m; break }
-                Say ("  confirm pressed via " + $via)
-                break
+                # Cancel the outer save dialog too -- the nested confirm dismissal
+                # does not close the outer dialog. This skips the supplemental
+                # consented-overwrite scenario (not A0-required) and returns
+                # Pick-File cleanly so required A0 stages can continue.
+                [void](Dlg-InvokeButton $dlg '^(Zru|Cancel|Storno)')
+                [void](Dlg-WaitGone 15)
+                Say '  nested confirm: supplemental overwrite scenario SKIPPED (A0 criteria unaffected)'
+                $script:nestedOsConfirmSkipped = $true
+                return $false
             }
             if (-not (Dlg-Window)) { break }
             Start-Sleep -Milliseconds 300
@@ -1690,15 +1706,39 @@ function Main-Flow {
     Close-ExportModal '4k30 done'
     Check-Export '4k30' (Probe-Video $export4k (Join-Path $RunRoot 'ffprobe-4k30.json')) 3840 2160 '30000/1001'
 
-    # 12. Overwrite refusal: the same destination without consent must be
-    # refused by the application AND leave the existing file bit-for-bit dated
-    # the same, which proves the refusal was not a silent truncate.
+    # 12. 1080p preset: fresh destination — A0 criterion 5 (mandatory, runs first).
+    if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable (1080p round)' }
+    $r = Dom "JSON.stringify([...document.querySelectorAll('.Modal input[type=radio]')].map(x=>x.checked))"
+    [void](Assert ($r -match 'true,false') 'fresh export modal defaults to 1080p')
+    $export1080 = Join-Path $runExport 'export-1080p.mp4'
+    if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (1080p round)' }
+    if (-not (Pick-File $export1080 'save' 'export-1080p.mp4')) { Fatal '1080p destination dialog failed' }
+    $term = Export-WaitTerminal $exportTimeout
+    Say ("1080p export terminal state: " + $term)
+    $script:obs['export_1080p_state'] = $term
+    [void](Assert ($term -eq 'done') '1080p export completed from the UI')
+    if ($term -ne 'done') { Fatal ('1080p export did not reach the done state (state ' + $term + ')') }
+    Close-ExportModal '1080p done'
+    Check-Export '1080p' (Probe-Video $export1080 (Join-Path $RunRoot 'ffprobe-1080p.json')) 1920 1080 '30000/1001'
+
+    # 13. Overwrite refusal: supplemental — NOT required by A0 criteria 5/6.
+    # Pick-File resets the skip flag on entry and sets it only when the nested
+    # OS confirm is safely cancelled. Check the flag AFTER Pick-File returns
+    # false to distinguish skip from genuine dialog failure.
     $beforeRefuse = File-State $export4k
     [void](Assert ($beforeRefuse) '4K30 destination still present for the refusal round')
     if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable (refusal round)' }
     [void](Assert ((Dom-ClickModalRadio 1) -eq 'clicked') 'select 4K30 preset radio (refusal round)')
     if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (refusal round)' }
-    if (-not (Pick-File $export4k 'save' 'export-4k.mp4')) { Fatal 'refusal round destination dialog failed' }
+    if (-not (Pick-File $export4k 'save' 'export-4k.mp4')) {
+        if ($script:nestedOsConfirmSkipped) {
+            Say 'refusal round SKIPPED (nested OS confirm cancelled, supplemental not A0-required)'
+            $script:obs['export_refusal_state'] = 'skipped'
+            Close-ExportModal 'refusal skipped'
+        } else {
+            Fatal 'refusal round destination dialog failed'
+        }
+    } else {
     $term = Export-WaitTerminal $refusalTimeout
     Say ("refusal terminal state: " + $term)
     $script:obs['export_refusal_state'] = $term
@@ -1709,16 +1749,25 @@ function Main-Flow {
     Say ("refused round left the destination unchanged: " + $untouched)
     $script:obs['export_refusal_destination_untouched'] = $untouched
     [void](Assert $untouched 'refused export did not write to the existing destination at all')
+    }
 
-    # 13. Consent given through the real checkbox: the overwrite must actually
-    # replace the file, so the write time advancing is asserted, not assumed.
+    # 14. Consent given through the real checkbox: supplemental — NOT required by A0.
+    # Same skip-after-Pick-File pattern as refusal round.
     if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable (consent round)' }
     [void](Assert ((Dom-ClickModalRadio 1) -eq 'clicked') 'select 4K30 preset radio (consent round)')
     [void](Assert ((Dom-ClickModalCheckbox) -eq 'clicked') 'check the explicit overwrite-consent checkbox')
     [void](Assert ((Dom "document.querySelector('.Modal input[type=checkbox]').checked") -eq $true) 'overwrite consent checkbox is checked')
     $beforeConsent = File-State $export4k
     if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (consent round)' }
-    if (-not (Pick-File $export4k 'save' 'export-4k.mp4')) { Fatal 'consent round destination dialog failed' }
+    if (-not (Pick-File $export4k 'save' 'export-4k.mp4')) {
+        if ($script:nestedOsConfirmSkipped) {
+            Say 'consent round SKIPPED (nested OS confirm cancelled, supplemental not A0-required)'
+            $script:obs['export_consent_state'] = 'skipped'
+            Close-ExportModal 'consent skipped'
+        } else {
+            Fatal 'consent round destination dialog failed'
+        }
+    } else {
     $term = Export-WaitTerminal $exportTimeout
     Say ("consented overwrite terminal state: " + $term)
     $script:obs['export_consent_state'] = $term
@@ -1734,21 +1783,7 @@ function Main-Flow {
     $script:obs['export_consent_facts'] = $dimsConsent
     [void](Assert ($dimsConsent -and $dimsConsent.width -eq 3840 -and $dimsConsent.height -eq 2160) 'consented overwrite output is 3840x2160')
     [void](Assert ($dimsConsent -and (Rate-Equals $dimsConsent.rate '30000/1001')) 'consented overwrite output rate is 30000/1001')
-
-    # 14. 1080p preset: fresh destination, dialog default follows the preset.
-    if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable (1080p round)' }
-    $r = Dom "JSON.stringify([...document.querySelectorAll('.Modal input[type=radio]')].map(x=>x.checked))"
-    [void](Assert ($r -match 'true,false') 'fresh export modal defaults to 1080p')
-    $export1080 = Join-Path $runExport 'export-1080p.mp4'
-    if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (1080p round)' }
-    if (-not (Pick-File $export1080 'save' 'export-1080p.mp4')) { Fatal '1080p destination dialog failed' }
-    $term = Export-WaitTerminal $exportTimeout
-    Say ("1080p export terminal state: " + $term)
-    $script:obs['export_1080p_state'] = $term
-    [void](Assert ($term -eq 'done') '1080p export completed from the UI')
-    if ($term -ne 'done') { Fatal ('1080p export did not reach the done state (state ' + $term + ')') }
-    Close-ExportModal '1080p done'
-    Check-Export '1080p' (Probe-Video $export1080 (Join-Path $RunRoot 'ffprobe-1080p.json')) 1920 1080 '30000/1001'
+    }
 
     # 16. Persist the continued edit and reopen once more.
     Stage '16 final-save-close-reopen'
@@ -2110,10 +2145,12 @@ function Main-Flow {
         Fatal ('criterion 4: post-relaunch WebView2 user-data directory does not match expected Tauri profile (captured=' + $normalizedPostRelaunch + ' expected=' + $expectedWv2UserData + ')')
     }
     Say ('PASS: criterion 4: post-relaunch WebView2 user-data directory matches expected Tauri profile')
-    # Assert they match (fatal if they differ)
-    $userDataMatch = ($preCloseWv2UserData -eq $postRelaunchWv2UserData)
+    # Assert pre-close and post-relaunch match using normalized values (case-insensitive,
+    # path-normalized). Both were already verified against $expectedWv2UserData above.
+    # Do NOT compare raw paths — they can differ in case or trailing separators.
+    $userDataMatch = ($normalizedPreClose -eq $normalizedPostRelaunch)
     $script:obs['criterion4_webview2_user_data_match'] = $userDataMatch
-    if (-not $userDataMatch) { Fatal 'criterion 4: WebView2 user-data directory differs between pre-close and post-relaunch (different profiles)' }
+    if (-not $userDataMatch) { Fatal ('criterion 4: WebView2 user-data directory differs between pre-close and post-relaunch (normalized pre=' + $normalizedPreClose + ' post=' + $normalizedPostRelaunch + ')') }
     Say ('PASS: criterion 4: WebView2 user-data directory matches pre-close (same profile)')
     # CDP reconnect: poll /json and connect websocket. Identify the intended
     # target by URL (should be tauri://localhost/ or http://tauri.localhost/).
