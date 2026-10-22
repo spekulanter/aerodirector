@@ -1749,6 +1749,24 @@ function Main-Flow {
     Stage '16b process-exit-and-relaunch'
     # Pre-close guard: assert the project is saved before we close the app.
     [void](Assert ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved') 'criterion 3: project is saved before app close')
+    # Capture the effective WebView2 user-data directory BEFORE close by querying
+    # the msedgewebview2.exe child process command line. This proves the actual
+    # profile directory, not just the env var config.
+    $preCloseWv2UserData = $null
+    try {
+        $wv2Procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $_.ParentProcessId -eq $script:appProc.Id })
+        if ($wv2Procs.Count -gt 0) {
+            $cmdLine = $wv2Procs[0].CommandLine
+            if ($cmdLine -match '--user-data-dir=([^\s"]+)') {
+                $preCloseWv2UserData = $Matches[1]
+            }
+        }
+    } catch { Say ('WebView2 user-data query failed: ' + $_) }
+    $script:obs['criterion3_pre_close_webview2_user_data'] = $preCloseWv2UserData
+    Say ('criterion 3: pre-close WebView2 user-data=' + $preCloseWv2UserData)
+    # Verify app-owned child processes are gone after close (bounded wait).
+    $preCloseOwnedPids = @($script:ownedPids)
     $preClosePid = $script:appProc.Id
     Say ('criterion 3: closing app process pid=' + $preClosePid)
     $script:obs['criterion3_pre_close_pid'] = $preClosePid
@@ -1795,6 +1813,18 @@ function Main-Flow {
     $script:appProc = $null
     $script:appEl = $null
     $script:appHandle = [IntPtr]::Zero
+    # Verify app-owned child processes (msedgewebview2.exe) are gone after close (bounded wait).
+    $childGoneDeadline = (Get-Date).AddSeconds(5)
+    $childProcessesGone = $false
+    while ((Get-Date) -lt $childGoneDeadline) {
+        $remainingChildren = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $preCloseOwnedPids -contains [int]$_.ProcessId })
+        if ($remainingChildren.Count -eq 0) { $childProcessesGone = $true; break }
+        Start-Sleep -Milliseconds 300
+    }
+    $script:obs['criterion3_child_processes_gone'] = $childProcessesGone
+    Say ('criterion 3: app-owned child processes gone=' + $childProcessesGone)
+    [void](Assert $childProcessesGone 'criterion 3: app-owned child processes (msedgewebview2.exe) exited')
     # Wait for the CDP port to be free (bounded).
     $portFreeDeadline = (Get-Date).AddSeconds(10)
     $portFreed = $false
@@ -1845,9 +1875,32 @@ function Main-Flow {
     Start-Sleep -Seconds 3
     $script:appEl = [System.Windows.Automation.AutomationElement]::FromHandle($script:appHandle)
     [void](Assert ($script:appEl.Current.ClassName -eq 'Tauri Window') 'criterion 4: relaunch window class is Tauri Window')
-    # CDP reconnect: poll /json and connect websocket. Filter targets to only
-    # those from the relaunch instance by proving only one relevant app target
-    # exists on this port (the relaunch PID owns the only WebView2 on this port).
+    # Capture the effective WebView2 user-data directory AFTER relaunch by querying
+    # the msedgewebview2.exe child process command line. Assert it matches the
+    # pre-close value, proving the same profile is used across both launches.
+    $postRelaunchWv2UserData = $null
+    try {
+        $wv2Procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $_.ParentProcessId -eq $relaunchPid })
+        if ($wv2Procs.Count -gt 0) {
+            $cmdLine = $wv2Procs[0].CommandLine
+            if ($cmdLine -match '--user-data-dir=([^\s"]+)') {
+                $postRelaunchWv2UserData = $Matches[1]
+            }
+        }
+    } catch { Say ('WebView2 user-data query failed: ' + $_) }
+    $script:obs['criterion4_post_relaunch_webview2_user_data'] = $postRelaunchWv2UserData
+    Say ('criterion 4: post-relaunch WebView2 user-data=' + $postRelaunchWv2UserData)
+    if ($preCloseWv2UserData -and $postRelaunchWv2UserData) {
+        $userDataMatch = ($preCloseWv2UserData -eq $postRelaunchWv2UserData)
+        $script:obs['criterion4_webview2_user_data_match'] = $userDataMatch
+        [void](Assert $userDataMatch 'criterion 4: WebView2 user-data directory matches pre-close (same profile)')
+    } else {
+        Say 'criterion 4: WebView2 user-data directory could not be queried (non-fatal)'
+        $script:obs['criterion4_webview2_user_data_match'] = 'unqueryable'
+    }
+    # CDP reconnect: poll /json and connect websocket. Identify the intended
+    # target by URL (should be tauri://localhost/ or http://tauri.localhost/).
     $targets = $null
     for ($i = 0; $i -lt 20 -and -not $targets; $i++) {
         Start-Sleep -Milliseconds 500
@@ -1859,9 +1912,23 @@ function Main-Flow {
     if (-not $targets) { Fatal 'criterion 4: relaunch CDP page target not reachable' }
     $script:obs['criterion4_cdp_page_target_count'] = $targets.Count
     Say ('criterion 4: CDP page targets on port ' + $CdpPort + ' count=' + $targets.Count)
-    [void](Assert ($targets.Count -ge 1) 'criterion 4: at least one CDP page target exists for relaunch')
+    # Identify the intended target by URL (tauri://localhost/ or http://tauri.localhost/).
+    $intendedTarget = $null
+    foreach ($t in $targets) {
+        if ($t.url -match '^(tauri|http)://(tauri\.)?localhost') {
+            $intendedTarget = $t
+            break
+        }
+    }
+    if (-not $intendedTarget -and $targets.Count -gt 0) {
+        $intendedTarget = $targets[0]
+        Say ('criterion 4: no tauri://localhost target found, using first target: ' + $targets[0].url)
+    }
+    $script:obs['criterion4_cdp_intended_target_url'] = $intendedTarget.url
+    Say ('criterion 4: intended CDP target URL=' + $intendedTarget.url)
+    [void](Assert ($intendedTarget.url -match '^(tauri|http)://(tauri\.)?localhost') 'criterion 4: CDP target is the Tauri app page')
     $script:ws = New-Object System.Net.WebSockets.ClientWebSocket
-    $script:ws.ConnectAsync([Uri]$targets[0].webSocketDebuggerUrl, $script:tok).Wait() | Out-Null
+    $script:ws.ConnectAsync([Uri]$intendedTarget.webSocketDebuggerUrl, $script:tok).Wait() | Out-Null
     [void](Assert ($script:ws.State -eq [System.Net.WebSockets.WebSocketState]::Open) 'criterion 4: relaunch CDP websocket open')
     [void](Eval 'true')
     # Verify Home screen with Recent Projects list.
@@ -1869,24 +1936,44 @@ function Main-Flow {
     [void](Assert ((Dom "document.body.innerText.includes('No project open.')") -eq $true) 'criterion 4: relaunch Home shows no project open')
     $recentVisible = DomWait "!!document.querySelector('.RecentProjects')" 10
     [void](Assert $recentVisible 'criterion 4: Recent Projects list visible after relaunch')
-    # Prove same WebView2 localStorage/profile: the Recent Projects list must
-    # contain the exact saved project path. This proves the relaunch uses the
-    # same user-data directory (localStorage persists across app restarts).
-    $recentEntriesJson = Dom "(()=>{var rows=document.querySelectorAll('.RecentProjects-row');var entries=[];rows.forEach(function(r){var btn=r.querySelector('.RecentProjects-open');if(btn){var name=(r.querySelector('.RecentProjects-name')||{textContent:''}).textContent;entries.push(name);}});return JSON.stringify(entries)})()"
-    $script:obs['criterion4_recent_projects_names'] = $recentEntriesJson
-    Say ('criterion 4: Recent Projects entries=' + $recentEntriesJson)
-    # Find the entry matching the exact saved project path (by display name).
-    $projectDisplayName = (Split-Path -Leaf $projectJson) -replace '\.json$', ''
-    $matchingEntryFound = ($recentEntriesJson -match [regex]::Escape($projectDisplayName))
-    $script:obs['criterion4_recent_project_match'] = $matchingEntryFound
-    [void](Assert $matchingEntryFound 'criterion 4: Recent Projects contains the exact saved project (proves same localStorage/profile)')
-    # Reopen via Recent Projects: click the entry matching the saved project.
-    # Use a JS selector that matches by the project display name to avoid clicking blindly.
-    $escapedName = $projectDisplayName -replace '\\', '\\\\' -replace "'", "\\'"
-    $reopenJs = "(()=>{var rows=document.querySelectorAll('.RecentProjects-row');for(var i=0;i<rows.length;i++){var nameEl=rows[i].querySelector('.RecentProjects-name');if(nameEl&&nameEl.textContent.trim()==='" + $escapedName + "'){var btn=rows[i].querySelector('.RecentProjects-open');if(btn){btn.click();return 'clicked';}}}return 'missing'})()"
+    # Prove same WebView2 localStorage/profile by reading the actual persisted
+    # recent-projects data from localStorage and asserting the exact saved project
+    # path is present. This proves the relaunch uses the same user-data directory.
+    $recentProjectsRaw = Dom "localStorage.getItem('aerodirector:recentProjects')"
+    $script:obs['criterion4_recent_projects_raw'] = $recentProjectsRaw
+    Say ('criterion 4: recentProjects localStorage=' + $recentProjectsRaw)
+    # Parse the JSON and find the entry with exact path match to $projectJson.
+    $recentProjectsList = @()
+    $matchingEntryIndex = -1
+    $matchingEntryPath = $null
+    if ($recentProjectsRaw) {
+        try {
+            $recentProjectsList = @(ConvertFrom-Json $recentProjectsRaw)
+            # Normalize the project path for comparison (case-insensitive on Windows).
+            $normalizedProjectPath = [System.IO.Path]::GetFullPath($projectJson).ToLower()
+            for ($i = 0; $i -lt $recentProjectsList.Count; $i++) {
+                $entryPath = $recentProjectsList[$i].path
+                if ($entryPath) {
+                    $normalizedEntryPath = [System.IO.Path]::GetFullPath($entryPath).ToLower()
+                    if ($normalizedEntryPath -eq $normalizedProjectPath) {
+                        $matchingEntryIndex = $i
+                        $matchingEntryPath = $entryPath
+                        break
+                    }
+                }
+            }
+        } catch { Say ('recentProjects JSON parse failed: ' + $_) }
+    }
+    $script:obs['criterion4_recent_projects_entry_count'] = $recentProjectsList.Count
+    $script:obs['criterion4_recent_projects_match_index'] = $matchingEntryIndex
+    $script:obs['criterion4_recent_projects_match_path'] = $matchingEntryPath
+    [void](Assert ($matchingEntryIndex -ge 0) 'criterion 4: Recent Projects localStorage contains exact saved project path (proves same profile)')
+    # Reopen via Recent Projects: click the entry at the exact matching index.
+    # This proves we click the exact path, not just a display-name match.
+    $reopenJs = "(()=>{var rows=document.querySelectorAll('.RecentProjects-row');if(" + $matchingEntryIndex + "<rows.length){var btn=rows[" + $matchingEntryIndex + "].querySelector('.RecentProjects-open');if(btn){btn.click();return 'clicked';}}return 'missing'})()"
     $reopenResult = Dom $reopenJs
-    Say ('criterion 4: recent projects reopen result=' + $reopenResult)
-    [void](Assert ($reopenResult -eq 'clicked') 'criterion 4: clicked RecentProjects-open for the exact saved project')
+    Say ('criterion 4: recent projects reopen result=' + $reopenResult + ' index=' + $matchingEntryIndex)
+    [void](Assert ($reopenResult -eq 'clicked') 'criterion 4: clicked RecentProjects-open for the exact saved project path')
     # Wait for Studio screen (PR #211 useEffect navigates Home->Studio on state non-null).
     [void](Assert (DomWait $studioJs 15) 'criterion 4: Studio screen visible after RecentProjects reopen')
     # Assert media/timeline restoration.
