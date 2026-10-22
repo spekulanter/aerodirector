@@ -1743,6 +1743,129 @@ function Main-Flow {
     [void](Assert (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30) 'final reopen restores all clips including the post-reopen edit')
     [void](Assert ((Timeline-EndFrames) -eq $expectedFrames) 'final reopened timeline length matches the exported length')
 
+    # 16b. Process exit and relaunch (A0 criteria 3 and 4).
+    # Criterion 3: close the full app process gracefully and assert it exited.
+    # Criterion 4: relaunch the same binary, reopen the saved project, continue editing.
+    Stage '16b process-exit-and-relaunch'
+    $preClosePid = $script:appProc.Id
+    Say ('criterion 3: closing app process pid=' + $preClosePid)
+    $script:obs['criterion3_pre_close_pid'] = $preClosePid
+    # Graceful close: CloseMainWindow sends WM_CLOSE. The app must exit on its
+    # own; we do NOT force-kill before recording the exit status.
+    try { [void]$script:appProc.CloseMainWindow() } catch { Say ('CloseMainWindow error: ' + $_) }
+    $exitWaitSec = 15
+    $exitDeadline = (Get-Date).AddSeconds($exitWaitSec)
+    $exited = $false
+    while ((Get-Date) -lt $exitDeadline) {
+        $script:appProc.Refresh()
+        if ($script:appProc.HasExited) { $exited = $true; break }
+        Start-Sleep -Milliseconds 500
+    }
+    $criterion3ExitCode = Get-AppExitCode
+    $script:obs['criterion3_exit_code'] = $criterion3ExitCode
+    $script:obs['criterion3_exited_gracefully'] = $exited
+    Say ('criterion 3: exited=' + $exited + ' exit_code=' + $criterion3ExitCode)
+    [void](Assert $exited 'criterion 3: app process exited gracefully within ' + $exitWaitSec + 's')
+    if (-not $exited) {
+        # If the app did not exit gracefully, force-kill so the relaunch can proceed.
+        # This is recorded as a failure above; the kill is purely to unblock the run.
+        try { $script:appProc.Kill() } catch {}
+        Say 'criterion 3: app did not exit gracefully, force-killed to unblock relaunch'
+    }
+    # Close the query handle before discarding the process object.
+    if ($script:appQueryHandle -ne [IntPtr]::Zero) {
+        [void][Ad.Win]::CloseHandle($script:appQueryHandle)
+        $script:appQueryHandle = [IntPtr]::Zero
+    }
+    # Dispose the old websocket so the port is free for the relaunch.
+    if ($script:ws) {
+        try { $script:ws.Dispose() } catch {}
+        $script:ws = $null
+    }
+    # Wait for the CDP port to be free (bounded).
+    $portFreeDeadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $portFreeDeadline) {
+        if (Test-PortFree $CdpPort) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    [void](Assert (Test-PortFree $CdpPort) 'criterion 4: CDP port free after app exit')
+
+    # Criterion 4: relaunch the same binary with the same CDP port and user-data.
+    Say ('criterion 4: relaunching app exe=' + $exe + ' cdp_port=' + $CdpPort)
+    $relaunchOutFile = Join-Path $RunRoot 'app-relaunch-stdout.log'
+    $relaunchErrFile = Join-Path $RunRoot 'app-relaunch-stderr.log'
+    $script:appLaunchTime = Get-Date
+    $script:appProc = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden `
+        -RedirectStandardOutput $relaunchOutFile -RedirectStandardError $relaunchErrFile
+    $script:obs['criterion4_relaunch_pid'] = $script:appProc.Id
+    $script:appQueryHandle = [Ad.Win]::OpenProcess(0x1000, $false, [uint32]$script:appProc.Id)
+    Pulse-App 'criterion4 relaunch'
+    # Wait for the main window (bounded).
+    $h = [IntPtr]::Zero
+    for ($i = 0; $i -lt 40 -and $h -eq [IntPtr]::Zero; $i++) {
+        Start-Sleep -Milliseconds 500
+        $script:appProc.Refresh()
+        if ($script:appProc.HasExited) { break }
+        $h = $script:appProc.MainWindowHandle
+    }
+    if ($h -eq [IntPtr]::Zero) {
+        Note-AppExit 'criterion4 waiting for main window'
+        Fatal 'criterion 4: relaunch app main window never appeared'
+    }
+    $script:appHandle = $h
+    Say ('criterion 4: relaunch pid=' + $script:appProc.Id + ' window=' + $h)
+    [void](Assert ([Ad.Win]::IsWindowVisible($h)) 'criterion 4: relaunch app window is visible')
+    Register-OwnedTree
+    Start-Sleep -Seconds 3
+    $script:appEl = [System.Windows.Automation.AutomationElement]::FromHandle($script:appHandle)
+    [void](Assert ($script:appEl.Current.ClassName -eq 'Tauri Window') 'criterion 4: relaunch window class is Tauri Window')
+    # CDP reconnect: poll /json and connect websocket.
+    $targets = $null
+    for ($i = 0; $i -lt 20 -and -not $targets; $i++) {
+        Start-Sleep -Milliseconds 500
+        try {
+            $targets = @((Invoke-WebRequest ('http://127.0.0.1:' + $CdpPort + '/json') -UseBasicParsing -TimeoutSec 5).Content | ConvertFrom-Json)
+            $targets = @($targets | Where-Object { $_.type -eq 'page' })
+        } catch { $targets = $null }
+    }
+    if (-not $targets) { Fatal 'criterion 4: relaunch CDP page target not reachable' }
+    $script:ws = New-Object System.Net.WebSockets.ClientWebSocket
+    $script:ws.ConnectAsync([Uri]$targets[0].webSocketDebuggerUrl, $script:tok).Wait() | Out-Null
+    [void](Assert ($script:ws.State -eq [System.Net.WebSockets.WebSocketState]::Open) 'criterion 4: relaunch CDP websocket open')
+    [void](Eval 'true')
+    # Verify Home screen with Recent Projects list.
+    [void](Assert (DomWait "!!document.querySelector('.ModeChip--native')" 15) 'criterion 4: relaunch NATIVE mode chip present')
+    [void](Assert ((Dom "document.body.innerText.includes('No project open.')") -eq $true) 'criterion 4: relaunch Home shows no project open')
+    $recentVisible = DomWait "!!document.querySelector('.RecentProjects')" 10
+    [void](Assert $recentVisible 'criterion 4: Recent Projects list visible after relaunch')
+    # Reopen via Recent Projects: click the first .RecentProjects-open button.
+    $reopenJs = "(()=>{var b=document.querySelector('.RecentProjects-open');if(!b)return 'missing';b.click();return 'clicked'})()"
+    $reopenResult = Dom $reopenJs
+    Say ('criterion 4: recent projects reopen result=' + $reopenResult)
+    [void](Assert ($reopenResult -eq 'clicked') 'criterion 4: clicked RecentProjects-open button')
+    # Wait for Studio screen (PR #211 useEffect navigates Home->Studio on state non-null).
+    [void](Assert (DomWait $studioJs 15) 'criterion 4: Studio screen visible after RecentProjects reopen')
+    # Assert media/timeline restoration.
+    [void](Assert (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30) 'criterion 4: relaunch reopen restores every timeline clip')
+    [void](Assert ((Timeline-EndFrames) -eq $expectedFrames) 'criterion 4: relaunch reopened timeline length unchanged')
+    [void](Assert (DomWait ("document.querySelectorAll('.MediaItem').length===" + $imports.Count) 15) 'criterion 4: relaunch reopen restores media items')
+    # Continue editing: append one clip, verify timeline length increased.
+    $preAppendFrames = Timeline-EndFrames
+    [void](Assert ((Dom-ClickMedia ($imports.Count - 1)) -eq 'clicked') 'criterion 4: select last media item after relaunch reopen')
+    [void](Assert (DomWait "(()=>{const m=document.querySelectorAll('.Studio-center .Monitor');return !!(m.length&&m[0].innerText.includes('frame 0 /'))})()" 10) 'criterion 4: Source Monitor ready after relaunch reopen')
+    [void](Dom-PressAppendKey)
+    $clipCount++
+    [void](Assert (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30) 'criterion 4: append after relaunch reopen adds a clip')
+    $postAppendFrames = Timeline-EndFrames
+    $script:obs['criterion4_post_append_frames'] = $postAppendFrames
+    [void](Assert ($postAppendFrames -gt $preAppendFrames) 'criterion 4: timeline length increased after append')
+    $expectedFrames = $postAppendFrames
+    # Save the continued edit.
+    if (-not (Dom-ClickButton 'Save')) { Fatal 'criterion 4: Save button unreachable after relaunch' }
+    [void](Wait-Saved)
+    [void](Assert ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved') 'criterion 4: continued edit after relaunch saved')
+    Say 'criterion 4: process exit and relaunch complete'
+
     # 17. Real sources must be untouched (compared in memory, never logged).
     Stage '17 source-immutability'
     if ($realMode) {
