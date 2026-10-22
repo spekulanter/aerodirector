@@ -1007,6 +1007,9 @@ function Timeline-SeekIntoClip([int]$index) {
         "const cs=clip.getAttribute('data-clip-start-flicks');" + `
         "const ce=clip.getAttribute('data-clip-end-flicks');" + `
         "if(cs===null||ce===null)return JSON.stringify({error:'missing-temporal-attrs'});" + `
+        "const intRe=/^-?\d+$/;" + `
+        "if(!intRe.test(cs)||!intRe.test(ce))" + `
+        "  return JSON.stringify({error:'malformed-temporal-attrs',cs:cs,ce:ce});" + `
         "const csN=Number(cs),ceN=Number(ce);" + `
         "if(!Number.isSafeInteger(csN)||!Number.isSafeInteger(ceN))" + `
         "  return JSON.stringify({error:'unsafe-integer',cs:cs,ce:ce,csN:csN,ceN:ceN});" + `
