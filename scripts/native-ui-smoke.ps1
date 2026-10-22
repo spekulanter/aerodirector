@@ -46,6 +46,8 @@ static extern System.IntPtr SendMessageTimeout(System.IntPtr h, uint m, System.I
 static extern System.IntPtr SendMessageTimeout(System.IntPtr h, uint m, System.IntPtr w, System.Text.StringBuilder l, uint flags, uint ms, out System.IntPtr res);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern bool IsWindowVisible(System.IntPtr h);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern int GetDlgCtrlID(System.IntPtr h);
 // Start-Process -PassThru gives PowerShell 5.1 a Process object whose ExitCode
 // is unavailable after the target is gone, so the run holds its own query handle
 // from launch: without it an application that vanished would have no exit status
@@ -652,17 +654,32 @@ function Pick-File([string]$path, [string]$kind, [string]$expectDefault) {
                     if ($cpEnabled.Count -ne 2) {
                         Fatal ("nested confirm: MB_YESNO topology but " + $cpEnabled.Count + "/2 CCPushButton enabled - cannot safely identify No")
                     }
-                    # Identify No as the non-default (IsDefault=false) CCPushButton.
-                    # Win32 MB_YESNO sets IDYES as BS_DEFPUSHBUTTON; UIA maps this
-                    # to IsDefault=true. No is the other button.
-                    $defaults = @($cpEnabled | Where-Object { $_.Current.IsDefault })
-                    $nonDefaults = @($cpEnabled | Where-Object { -not $_.Current.IsDefault })
-                    if ($defaults.Count -eq 1 -and $nonDefaults.Count -eq 1) {
-                        $dismissBtn = $nonDefaults[0]
-                        $dismissLabel = 'No (CCPushButton, non-default)'
-                    } else {
-                        Fatal ("nested confirm: ambiguous IsDefault among 2 enabled CCPushButton (def=" + $defaults.Count + " nonDef=" + $nonDefaults.Count + ") - cannot identify No")
+                    # PROBE: capture AcceleratorKey, IsDefault, Name (length only),
+                    # and native control ID for each CCPushButton to stdout.
+                    # Output goes to run.log via Say (transient, not a separate
+                    # persistent artifact). Values are button captions/handles —
+                    # no path leak. Empirical evidence (run-20261022 PR #219
+                    # smoke) proves: IsDefault is EMPTY for both CCPushButton on
+                    # this host, AutomationId suffix (CommandButton_N) varies
+                    # across runs, patterns field is empty (no InvokePattern).
+                    # No verified locale-independent signal distinguishes Yes
+                    # from No. This probe collects the data needed to identify
+                    # one. Name is read in-memory but only its length is logged
+                    # (localised caption text omitted for privacy).
+                    foreach ($cp in $cpEnabled) {
+                        $pName = $cp.Current.Name
+                        $pAccKey = $cp.Current.AcceleratorKey
+                        $pDef = [string]$cp.Current.IsDefault
+                        $pHwnd = [int64]$cp.Current.NativeWindowHandle
+                        $pCtrlId = 'n/a'
+                        if ($pHwnd -ne 0) {
+                            try { $pCtrlId = [string]([Ad.Win]::GetDlgCtrlID([IntPtr]$pHwnd)) } catch {}
+                        }
+                        Say ("  nested confirm probe: id='" + $cp.Current.AutomationId + "' nameLen=" + ($pName.Length) + " accKey='" + $pAccKey + "' def=" + $pDef + " hwnd=" + $pHwnd + " ctrlId=" + $pCtrlId)
                     }
+                    # FAIL-CLOSED: no verified selector exists.
+                    # Do NOT guess No from suffix, order, position, or IsDefault.
+                    Fatal 'nested confirm: MB_YESNO detected but no verified locale-independent signal identifies No — see probe output above; manual investigation required'
                 } elseif ($clsAll.Count -eq 2 -and $cpAll.Count -eq 0) {
                     # MB_OKCANCEL exact topology: two class Button, zero CCPushButton.
                     # Action selection: enabled class Button with numeric AutomationId.
