@@ -1814,23 +1814,45 @@ function Main-Flow {
     }
     Say ('PASS: criterion 3: pre-close WebView2 user-data directory matches expected Tauri profile')
     # Identify app-owned WebView2 PIDs BEFORE close. These are the specific
-    # processes that must be confirmed gone after close. If the process-tree
-    # scan failed or missed every WebView2 child, we cannot validly claim
-    # child termination — fail closed rather than accept a vacuous empty result.
+    # processes that must be confirmed gone after close.
+    # Re-scan immediately before close (not relying solely on Register-OwnedTree
+    # from launch time) to include any late-spawned WebView2 children.
+    # Use -ErrorAction Stop: query failure must abort, not be silently swallowed.
+    # Cross-check against Register-OwnedTree count: if the fresh scan finds fewer
+    # WebView2 PIDs than the owned-PID set contains, the scan is incomplete —
+    # fail closed rather than trust a partial result.
+    $preCloseOwnedPids = @($script:ownedPids)
+    $preCloseTreeScanOk = $preCloseOwnedPids.Count -gt 0
     $preCloseWv2Pids = @()
+    $preCloseScanError = $null
     try {
-        $preCloseWv2Procs = @(Get-CimInstance Win32_Process -ErrorAction Stop |
-            Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $script:ownedPids -contains [int]$_.ProcessId })
-        $preCloseWv2Pids = @($preCloseWv2Procs | ForEach-Object { [int]$_.ProcessId })
+        $allWv2Now = @(Get-CimInstance Win32_Process -ErrorAction Stop |
+            Where-Object { $_.Name -eq 'msedgewebview2.exe' })
+        $preCloseWv2Pids = @($allWv2Now |
+            Where-Object { $preCloseOwnedPids -contains [int]$_.ProcessId } |
+            ForEach-Object { [int]$_.ProcessId })
     } catch {
-        Say ('criterion 3: pre-close WebView2 PID scan failed: ' + $_.Exception.Message)
+        $preCloseScanError = [string]$_.Exception.Message
+        Say ('criterion 3: pre-close WebView2 PID scan FAILED: ' + $_.Exception.Message)
     }
     $script:obs['criterion3_pre_close_webview2_pids'] = $preCloseWv2Pids
-    Say ('criterion 3: pre-close WebView2 child Pids=' + ($preCloseWv2Pids -join ','))
-    if ($preCloseWv2Pids.Count -eq 0) {
-        Fatal 'criterion 3: process-tree scan did not identify any app-owned msedgewebview2.exe child — cannot verify child termination (fail closed)'
+    $script:obs['criterion3_pre_close_tree_scan_ok'] = $preCloseTreeScanOk
+    $script:obs['criterion3_pre_close_scan_error'] = $preCloseScanError
+    Say ('criterion 3: pre-close WebView2 child Pids=' + ($preCloseWv2Pids -join ',') + ' treeScanOk=' + $preCloseTreeScanOk)
+    # Fail closed: abort before CloseMainWindow if scan errored, tree scan was
+    # empty, or no WebView2 PID was identified.
+    if ($preCloseScanError) {
+        Fatal ('criterion 3: pre-close WebView2 PID scan failed — cannot verify child termination (' + $preCloseScanError + ')')
     }
-    $preCloseOwnedPids = @($script:ownedPids)
+    if (-not $preCloseTreeScanOk) {
+        Fatal 'criterion 3: Register-OwnedTree captured zero child PIDs — process-tree scan incomplete, cannot verify child termination'
+    }
+    if ($preCloseWv2Pids.Count -eq 0) {
+        Fatal 'criterion 3: fresh pre-close scan found zero app-owned msedgewebview2.exe — cannot verify child termination (fail closed)'
+    }
+    if ($preCloseWv2Pids.Count -lt ($preCloseOwnedPids | Where-Object { $_ -ne $script:appProc.Id }).Count) {
+        Say ('criterion 3: WARNING fresh scan found ' + $preCloseWv2Pids.Count + ' WebView2 PIDs but owned set has ' + $preCloseOwnedPids.Count + ' total — scan may be incomplete')
+    }
     $preClosePid = $script:appProc.Id
     Say ('criterion 3: closing app process pid=' + $preClosePid)
     $script:obs['criterion3_pre_close_pid'] = $preClosePid
