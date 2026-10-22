@@ -1020,7 +1020,11 @@ function Timeline-SeekIntoClip([int]$index) {
         "  return JSON.stringify({error:'unsafe-indices',first:first,last:last});" + `
         "if(first>last)return JSON.stringify({error:'no-interior-frame',cs:csN,ce:ceN,dur:dur,grid:grid,first:first,last:last});" + `
         "var midFlick=csN+Math.floor(dur/2);" + `
+        "if(!Number.isSafeInteger(midFlick))" + `
+        "  return JSON.stringify({error:'unsafe-midFlick',cs:csN,dur:dur,midFlick:midFlick});" + `
         "var midIdx=Math.round(midFlick/grid);" + `
+        "if(!Number.isSafeInteger(midIdx))" + `
+        "  return JSON.stringify({error:'unsafe-midIdx',midFlick:midFlick,grid:grid,midIdx:midIdx});" + `
         "var candidate=Math.max(first,Math.min(last,midIdx));" + `
         "const ct=document.querySelector('.Timeline');" + `
         "const phStr=ct?ct.getAttribute('data-playhead-flicks'):null;" + `
@@ -1037,9 +1041,12 @@ function Timeline-SeekIntoClip([int]$index) {
         "  if(!Number.isSafeInteger(target))" + `
         "    return JSON.stringify({error:'unsafe-target-alt',candidate:candidate,grid:grid,target:target});" + `
         "}" + `
+        "const delta=target-csN;" + `
+        "if(!Number.isSafeInteger(delta))" + `
+        "  return JSON.stringify({error:'unsafe-delta',target:target,cs:csN,delta:delta});" + `
         "const r=clip.getBoundingClientRect();" + `
         "const pixelsPerFlick=r.width/dur;" + `
-        "const clientX=r.left+(target-csN)*pixelsPerFlick;" + `
+        "const clientX=r.left+delta*pixelsPerFlick;" + `
         "clip.dispatchEvent(new MouseEvent('click',{clientX:clientX,bubbles:true}));" + `
         "return JSON.stringify({ok:true,targetFrame:target,firstGrid:first,lastGrid:last,candidateIndex:candidate,alternativeUsed:altUsed,clientX:clientX,pixelsPerFlick:pixelsPerFlick,playheadBefore:phN,grid:grid});})()"
     $dispatchRaw = (Dom $dispatchJs)
@@ -1620,7 +1627,31 @@ function Main-Flow {
     if ($pfpsNum -le 0 -or $pfpsDen -le 0) {
         Fatal ('invalid rate components: num=' + $pfpsNum + ' den=' + $pfpsDen)
     }
-    # Overflow guard: check BEFORE multiplying to catch values that would wrap
+    # Whitelist validation: only accept supported FrameRate enum values
+    # (from crates/aero-core/src/time.rs:274-300). This is more robust than
+    # just checking denominator bounds, as it prevents unsupported rational
+    # combinations that could cause overflow or precision issues.
+    $supportedRates = @(
+        @{ num = 24; den = 1 },
+        @{ num = 25; den = 1 },
+        @{ num = 30; den = 1 },
+        @{ num = 30000; den = 1001 },
+        @{ num = 48; den = 1 },
+        @{ num = 50; den = 1 },
+        @{ num = 60; den = 1 },
+        @{ num = 60000; den = 1001 }
+    )
+    $rateMatch = $false
+    foreach ($rate in $supportedRates) {
+        if ($pfpsNum -eq $rate.num -and $pfpsDen -eq $rate.den) {
+            $rateMatch = $true
+            break
+        }
+    }
+    if (-not $rateMatch) {
+        Fatal ('unsupported frame rate: ' + $rateStr + ' — must be one of the supported FrameRate enum values')
+    }
+    # Defense-in-depth: pre-multiplication overflow guard
     $maxSafeDen = [long]::MaxValue / $script:FLICKS_PER_SECOND
     if ($pfpsDen -gt $maxSafeDen) {
         Fatal ('fpsDen exceeds safe range: ' + $pfpsDen + ' > ' + $maxSafeDen)

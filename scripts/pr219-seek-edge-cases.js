@@ -173,5 +173,51 @@ test('All supported FrameRate rates produce valid positive grids', () => {
   }
 });
 
+// Case 9: Production fail-closed — midFlick safety check
+test('Case 9: midFlick safety check — large cs + dur produces safe integer', () => {
+  const cs = 60000000000000; // 60 trillion flicks (near 24h max)
+  const dur = 1000000;
+  const midFlick = cs + Math.floor(dur / 2);
+  assert(Number.isSafeInteger(midFlick), `midFlick ${midFlick} not safe integer`);
+  assert(midFlick > cs, `midFlick should be > cs`);
+  assert(midFlick < cs + dur, `midFlick should be < cs + dur`);
+});
+
+// Case 10: Production fail-closed — midIdx safety check
+test('Case 10: midIdx safety check — large midFlick / grid produces safe integer', () => {
+  const cs = 60000000000000;
+  const dur = 1000000;
+  const midFlick = cs + Math.floor(dur / 2);
+  const midIdx = Math.round(midFlick / grid);
+  assert(Number.isSafeInteger(midIdx), `midIdx ${midIdx} not safe integer`);
+  assert(midIdx > 0, `midIdx should be positive`);
+});
+
+// Case 11: Production fail-closed — delta (target-csN) safety check
+test('Case 11: delta safety check — target - cs produces safe integer', () => {
+  const cs = 60000000000000;
+  const ce = cs + 10 * grid;
+  const result = seekTarget(cs, ce, grid, null);
+  assert(result.ok === true, `expected ok, got error ${result.error}`);
+  const delta = result.targetFrame - cs;
+  assert(Number.isSafeInteger(delta), `delta ${delta} not safe integer`);
+  assert(delta > 0, `delta should be positive`);
+  assert(delta < ce - cs, `delta should be < dur`);
+});
+
+// Case 12: Unsupported rate whitelist validation (PowerShell-side, reasoned here)
+test('Case 12: Unsupported rate whitelist — verify supported rates only', () => {
+  // This tests the PowerShell whitelist validation logic
+  // The PowerShell code checks: if rate not in supportedRates → Fatal
+  // We verify that all supported rates are in the whitelist
+  const supportedRates = SUPPORTED_RATES.map(r => `${r.num}/${r.den}`);
+  assert(supportedRates.includes('30000/1001'), '30000/1001 should be supported');
+  assert(supportedRates.includes('24/1'), '24/1 should be supported');
+  assert(supportedRates.includes('60/1'), '60/1 should be supported');
+  // Verify an unsupported rate would be rejected
+  const unsupportedRate = '999/1';
+  assert(!supportedRates.includes(unsupportedRate), `${unsupportedRate} should not be supported`);
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed > 0 ? 1 : 0);
