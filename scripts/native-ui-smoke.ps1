@@ -635,41 +635,51 @@ function Pick-File([string]$path, [string]$kind, [string]$expectDefault) {
             if ($m) {
                 Say '  nested OS confirm dialog detected (supplemental, not A0-required)'
                 Dlg-Dump $m
-                # Enumerate enabled CCPushButton descendants (DirectUI buttons).
+                # Topology enumeration: ALL descendants by class, regardless of
+                # enabled state or AutomationId format. Disabled or non-standard
+                # controls must be counted so unexpected topology fails closed.
                 $cpCls = Uia-Cond ([System.Windows.Automation.AutomationElement]::ClassNameProperty) 'CCPushButton'
-                $cpBtns = @($m.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cpCls) |
-                    Where-Object { $_.Current.IsEnabled })
-                # Enumerate enabled class Button descendants (classic buttons).
+                $cpAll = @($m.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cpCls))
                 $btnCls = Uia-Cond ([System.Windows.Automation.AutomationElement]::ClassNameProperty) 'Button'
-                $clsBtns = @($m.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCls) |
-                    Where-Object { $_.Current.AutomationId -match '^\d+$' -and $_.Current.IsEnabled })
-                Say ("  nested confirm: " + $cpBtns.Count + " CCPushButton, " + $clsBtns.Count + " class Button candidates")
+                $clsAll = @($m.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCls))
+                Say ("  nested confirm: topology " + $cpAll.Count + " CCPushButton, " + $clsAll.Count + " class Button (all descendants)")
                 $dismissBtn = $null
                 $dismissLabel = ''
-                if ($cpBtns.Count -eq 2 -and $clsBtns.Count -eq 0) {
-                    # MB_YESNO: two CCPushButton, no class Button.
+                if ($cpAll.Count -eq 2 -and $clsAll.Count -eq 0) {
+                    # MB_YESNO exact topology: two CCPushButton, zero class Button.
+                    # Action selection: enabled CCPushButton only.
+                    $cpEnabled = @($cpAll | Where-Object { $_.Current.IsEnabled })
+                    if ($cpEnabled.Count -ne 2) {
+                        Fatal ("nested confirm: MB_YESNO topology but " + $cpEnabled.Count + "/2 CCPushButton enabled - cannot safely identify No")
+                    }
                     # Identify No as the non-default (IsDefault=false) CCPushButton.
                     # Win32 MB_YESNO sets IDYES as BS_DEFPUSHBUTTON; UIA maps this
                     # to IsDefault=true. No is the other button.
-                    $defaults = @($cpBtns | Where-Object { $_.Current.IsDefault })
-                    $nonDefaults = @($cpBtns | Where-Object { -not $_.Current.IsDefault })
+                    $defaults = @($cpEnabled | Where-Object { $_.Current.IsDefault })
+                    $nonDefaults = @($cpEnabled | Where-Object { -not $_.Current.IsDefault })
                     if ($defaults.Count -eq 1 -and $nonDefaults.Count -eq 1) {
                         $dismissBtn = $nonDefaults[0]
                         $dismissLabel = 'No (CCPushButton, non-default)'
                     } else {
-                        Fatal ("nested confirm: ambiguous IsDefault among 2 CCPushButton (def=" + $defaults.Count + " nonDef=" + $nonDefaults.Count + ") - cannot identify No")
+                        Fatal ("nested confirm: ambiguous IsDefault among 2 enabled CCPushButton (def=" + $defaults.Count + " nonDef=" + $nonDefaults.Count + ") - cannot identify No")
                     }
-                } elseif ($clsBtns.Count -eq 2 -and $cpBtns.Count -eq 0) {
-                    # MB_OKCANCEL: two class Button (OK id=1, Cancel id=2).
-                    foreach ($b in $clsBtns) {
+                } elseif ($clsAll.Count -eq 2 -and $cpAll.Count -eq 0) {
+                    # MB_OKCANCEL exact topology: two class Button, zero CCPushButton.
+                    # Action selection: enabled class Button with numeric AutomationId.
+                    $clsEnabled = @($clsAll | Where-Object { $_.Current.IsEnabled -and $_.Current.AutomationId -match '^\d+$' })
+                    if ($clsEnabled.Count -ne 2) {
+                        Fatal ("nested confirm: MB_OKCANCEL topology but " + $clsEnabled.Count + "/2 class Button enabled with numeric id - cannot safely identify Cancel")
+                    }
+                    # Cancel is IDCANCEL=2, locale-independent.
+                    foreach ($b in $clsEnabled) {
                         if ($b.Current.AutomationId -eq '2') { $dismissBtn = $b; break }
                     }
                     $dismissLabel = 'Cancel (Button id=2)'
                     if (-not $dismissBtn) {
-                        Fatal 'nested confirm: Cancel (id=2 class=Button) not found among 2 class Button elements'
+                        Fatal 'nested confirm: Cancel (id=2 class=Button) not found among 2 enabled class Button elements'
                     }
                 } else {
-                    Fatal ("nested confirm: unexpected button topology (CCPushButton=" + $cpBtns.Count + " classButton=" + $clsBtns.Count + ") - cannot safely dismiss")
+                    Fatal ("nested confirm: unexpected button topology (CCPushButton=" + $cpAll.Count + " classButton=" + $clsAll.Count + ") - cannot safely dismiss")
                 }
                 if ($dismissBtn) {
                     Say ("  nested confirm: declining overwrite via " + $dismissLabel)
