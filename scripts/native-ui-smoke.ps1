@@ -1758,16 +1758,41 @@ function Main-Flow {
             Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $_.ParentProcessId -eq $script:appProc.Id })
         if ($wv2Procs.Count -gt 0) {
             $cmdLine = $wv2Procs[0].CommandLine
-            # Handle both quoted and unquoted paths: --user-data-dir="path" or --user-data-dir=path
-            if ($cmdLine -match '--user-data-dir=(?:"([^"]+)"|([^\s]+))') {
-                $preCloseWv2UserData = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+            # Robust Windows command-line parsing for --user-data-dir
+            # Handles: --user-data-dir="path with spaces", --user-data-dir=path (no spaces)
+            # Rejects unquoted paths with spaces (ambiguous/truncated)
+            $argIdx = $cmdLine.IndexOf('--user-data-dir=')
+            if ($argIdx -ge 0) {
+                $valStart = $argIdx + '--user-data-dir='.Length
+                if ($valStart -lt $cmdLine.Length) {
+                    if ($cmdLine[$valStart] -eq '"') {
+                        # Quoted value — read until closing quote
+                        $quoteEnd = $cmdLine.IndexOf('"', $valStart + 1)
+                        if ($quoteEnd -gt $valStart) {
+                            $preCloseWv2UserData = $cmdLine.Substring($valStart + 1, $quoteEnd - $valStart - 1)
+                        }
+                    } else {
+                        # Unquoted value — read until next ' --' or end of string
+                        $rest = $cmdLine.Substring($valStart)
+                        if ($rest -match '^(.*?)(?:\s--|\s*$)') {
+                            $candidate = $Matches[1].Trim()
+                            # If unquoted value contains spaces, it's ambiguous — reject
+                            if ($candidate -notmatch '\s') {
+                                $preCloseWv2UserData = $candidate
+                            } else {
+                                Say ('criterion 3: --user-data-dir unquoted value contains spaces (ambiguous, rejecting): ' + $candidate)
+                            }
+                        }
+                    }
+                }
             }
         }
     } catch { Say ('WebView2 user-data query failed: ' + $_) }
     $script:obs['criterion3_pre_close_webview2_user_data'] = $preCloseWv2UserData
     Say ('criterion 3: pre-close WebView2 user-data=' + $preCloseWv2UserData)
-    # FAIL if pre-close user-data dir cannot be captured
-    [void](Assert ($preCloseWv2UserData -ne $null) 'criterion 3: pre-close WebView2 user-data directory captured')
+    # FATAL if pre-close user-data dir cannot be captured (mandatory proof)
+    if ($null -eq $preCloseWv2UserData) { Fatal 'criterion 3: pre-close WebView2 user-data directory not captured (mandatory)' }
+    Say ('PASS: criterion 3: pre-close WebView2 user-data directory captured')
     # Verify app-owned child processes are gone after close (bounded wait).
     $preCloseOwnedPids = @($script:ownedPids)
     $preClosePid = $script:appProc.Id
@@ -1887,20 +1912,46 @@ function Main-Flow {
             Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $_.ParentProcessId -eq $relaunchPid })
         if ($wv2Procs.Count -gt 0) {
             $cmdLine = $wv2Procs[0].CommandLine
-            # Handle both quoted and unquoted paths: --user-data-dir="path" or --user-data-dir=path
-            if ($cmdLine -match '--user-data-dir=(?:"([^"]+)"|([^\s]+))') {
-                $postRelaunchWv2UserData = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+            # Robust Windows command-line parsing for --user-data-dir
+            # Handles: --user-data-dir="path with spaces", --user-data-dir=path (no spaces)
+            # Rejects unquoted paths with spaces (ambiguous/truncated)
+            $argIdx = $cmdLine.IndexOf('--user-data-dir=')
+            if ($argIdx -ge 0) {
+                $valStart = $argIdx + '--user-data-dir='.Length
+                if ($valStart -lt $cmdLine.Length) {
+                    if ($cmdLine[$valStart] -eq '"') {
+                        # Quoted value — read until closing quote
+                        $quoteEnd = $cmdLine.IndexOf('"', $valStart + 1)
+                        if ($quoteEnd -gt $valStart) {
+                            $postRelaunchWv2UserData = $cmdLine.Substring($valStart + 1, $quoteEnd - $valStart - 1)
+                        }
+                    } else {
+                        # Unquoted value — read until next ' --' or end of string
+                        $rest = $cmdLine.Substring($valStart)
+                        if ($rest -match '^(.*?)(?:\s--|\s*$)') {
+                            $candidate = $Matches[1].Trim()
+                            # If unquoted value contains spaces, it's ambiguous — reject
+                            if ($candidate -notmatch '\s') {
+                                $postRelaunchWv2UserData = $candidate
+                            } else {
+                                Say ('criterion 4: --user-data-dir unquoted value contains spaces (ambiguous, rejecting): ' + $candidate)
+                            }
+                        }
+                    }
+                }
             }
         }
     } catch { Say ('WebView2 user-data query failed: ' + $_) }
     $script:obs['criterion4_post_relaunch_webview2_user_data'] = $postRelaunchWv2UserData
     Say ('criterion 4: post-relaunch WebView2 user-data=' + $postRelaunchWv2UserData)
-    # FAIL if post-relaunch user-data dir cannot be captured
-    [void](Assert ($postRelaunchWv2UserData -ne $null) 'criterion 4: post-relaunch WebView2 user-data directory captured')
+    # FATAL if post-relaunch user-data dir cannot be captured (mandatory proof)
+    if ($null -eq $postRelaunchWv2UserData) { Fatal 'criterion 4: post-relaunch WebView2 user-data directory not captured (mandatory)' }
+    Say ('PASS: criterion 4: post-relaunch WebView2 user-data directory captured')
     # Assert they match (fatal if they differ)
     $userDataMatch = ($preCloseWv2UserData -eq $postRelaunchWv2UserData)
     $script:obs['criterion4_webview2_user_data_match'] = $userDataMatch
-    [void](Assert $userDataMatch 'criterion 4: WebView2 user-data directory matches pre-close (same profile)')
+    if (-not $userDataMatch) { Fatal 'criterion 4: WebView2 user-data directory differs between pre-close and post-relaunch (different profiles)' }
+    Say ('PASS: criterion 4: WebView2 user-data directory matches pre-close (same profile)')
     # CDP reconnect: poll /json and connect websocket. Identify the intended
     # target by URL (should be tauri://localhost/ or http://tauri.localhost/).
     $targets = $null
@@ -1973,12 +2024,17 @@ function Main-Flow {
     # Reopen via Recent Projects: find the DOM row whose React fiber key matches
     # the exact saved project path, then click it. This proves we click the exact
     # path, not just a display-name or index match. The React component uses
-    # key={entry.path} on the <li>, so the fiber's key property is the full path.
-    $escapedPath = $matchingEntryPath -replace '\\', '\\\\' -replace "'", "\\'"
-    $reopenJs = "(()=>{var rows=document.querySelectorAll('.RecentProjects-row');for(var i=0;i<rows.length;i++){var row=rows[i];var fiberKey=Object.keys(row).find(function(k){return k.startsWith('__reactFiber$')||k.startsWith('__reactInternalInstance$')});if(fiberKey){var fiber=row[fiberKey];if(fiber&&fiber.key==='" + $escapedPath + "'){var btn=row.querySelector('.RecentProjects-open');if(btn){btn.click();return 'clicked';}}}}return 'not-found'})()"
+    # key={entry.path} on the <li> (Home.tsx line 60), so the fiber's key property
+    # is the full path. We verify at runtime that the fiber key exists and matches.
+    # Use ConvertTo-Json for proper JS string encoding (handles backslashes, quotes,
+    # apostrophes, and all special characters correctly).
+    $jsonPath = ConvertTo-Json $matchingEntryPath -Compress
+    $reopenJs = "(()=>{var rows=document.querySelectorAll('.RecentProjects-row');for(var i=0;i<rows.length;i++){var row=rows[i];var fiberKey=Object.keys(row).find(function(k){return k.startsWith('__reactFiber$')||k.startsWith('__reactInternalInstance$')});if(fiberKey){var fiber=row[fiberKey];if(fiber){if(!fiber.key){return 'no-fiber-key';}if(fiber.key!==" + $jsonPath + "){continue;}var btn=row.querySelector('.RecentProjects-open');if(btn){btn.click();return 'clicked';}}}}return 'not-found'})()"
     $reopenResult = Dom $reopenJs
     Say ('criterion 4: recent projects reopen result=' + $reopenResult + ' path=' + $matchingEntryPath)
     $script:obs['criterion4_recent_projects_dom_verify'] = $reopenResult
+    # Fail closed: if fiber key is missing or doesn't match, the identity proof fails
+    if ($reopenResult -eq 'no-fiber-key') { Fatal 'criterion 4: React fiber key not available on RecentProjects-row (cannot prove DOM row identity)' }
     [void](Assert ($reopenResult -eq 'clicked') 'criterion 4: clicked RecentProjects-open for the exact saved project path (DOM row identity verified via React fiber key)')
     # Wait for Studio screen (PR #211 useEffect navigates Home->Studio on state non-null).
     [void](Assert (DomWait $studioJs 15) 'criterion 4: Studio screen visible after RecentProjects reopen')
