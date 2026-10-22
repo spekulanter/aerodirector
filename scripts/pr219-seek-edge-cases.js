@@ -318,11 +318,21 @@ test('Case 15: Invalid rect — r.width <= 0 or NaN fails closed', () => {
   const result5 = validateGeometry({ left: Infinity, width: 100 }, dur, delta);
   assert(result5.error === 'invalid-rect', `expected invalid-rect for Infinity left, got ${JSON.stringify(result5)}`);
 
-  // Valid rect
-  const result6 = validateGeometry({ left: 100, width: 200 }, dur, delta);
-  assert(result6.ok === true, `valid rect should pass`);
-  assert(result6.pixelsPerFlick === 200 / dur, `pixelsPerFlick should be 200/dur`);
-  assert(Number.isFinite(result6.clientX), `clientX should be finite`);
+  // Detached all-zero rect (r.left=0, r.width=0)
+  const result6 = validateGeometry({ left: 0, width: 0 }, dur, delta);
+  assert(result6.error === 'invalid-rect', `expected invalid-rect for detached all-zero rect, got ${JSON.stringify(result6)}`);
+
+  // Valid rect with viewport-left=0
+  const result7 = validateGeometry({ left: 0, width: 200 }, dur, delta);
+  assert(result7.ok === true, `valid rect with viewport-left=0 should pass`);
+  assert(result7.pixelsPerFlick === 200 / dur, `pixelsPerFlick should be 200/dur`);
+  assert(Number.isFinite(result7.clientX), `clientX should be finite`);
+
+  // Valid rect with viewport-left=100
+  const result8 = validateGeometry({ left: 100, width: 200 }, dur, delta);
+  assert(result8.ok === true, `valid rect should pass`);
+  assert(result8.pixelsPerFlick === 200 / dur, `pixelsPerFlick should be 200/dur`);
+  assert(Number.isFinite(result8.clientX), `clientX should be finite`);
 });
 
 // Case 16: Production guard — invalid pixelsPerFlick (NaN or <= 0)
