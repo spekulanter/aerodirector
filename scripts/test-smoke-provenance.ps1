@@ -79,6 +79,15 @@ try {
     }
     Check 'T5 built exe with whitespace RepoHead throws' $threw5
 
+    # Test 6: built exe with 'unknown' RepoHead must throw (fail-safe)
+    $threw6 = $false
+    try {
+        $r6 = Get-ExeProvenance -ExePath $dummyExe -IsBuilt:$true -RepoHead 'unknown'
+    } catch {
+        $threw6 = $true
+    }
+    Check 'T6 built exe with unknown RepoHead throws' $threw6
+
     Write-Host ('')
     Write-Host ('SUMMARY: pass=' + $pass + ' fail=' + $fail)
     if ($fail -gt 0) { exit 1 }
