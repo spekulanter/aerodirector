@@ -456,6 +456,17 @@ function Dlg-WaitGone([int]$timeoutSec) {
     }
     return $false
 }
+function Dlg-NestedWaitGone([int]$timeoutSec) {
+    # Poll Dlg-Nested (the #32770 message box) until it disappears.
+    # Dlg-WaitGone only checks Dlg-Window (outer file dialog); this checks the
+    # nested overwrite-confirm message box specifically.
+    $deadline = (Get-Date).AddSeconds($timeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        if (-not (Dlg-Nested)) { return $true }
+        Start-Sleep -Milliseconds 400
+    }
+    return $false
+}
 function Dlg-Buttons($dlg) {
     # The common dialog exposes OK/Cancel as Pane controls of class Button
     # (ids 1/2) without InvokePattern in some builds, so match by class.
@@ -633,18 +644,20 @@ function Pick-File([string]$path, [string]$kind, [string]$expectDefault) {
                     Say '  nested confirm: skipping supplemental overwrite (Cancel via IDCANCEL=2)'
                     $pressed = $false
                     try { $pressed = Dlg-Press $cancelBtn } catch {}
-                    if (-not $pressed) { Fail 'nested confirm: Cancel button found but press failed'; Dlg-Dump $m; break }
-                    [void](Dlg-WaitGone 8)
+                    if (-not $pressed) { Fatal 'nested confirm: Cancel press dispatch failed'; break }
+                    $nestedGone = Dlg-NestedWaitGone 8
+                    if (-not $nestedGone) { Fatal 'nested confirm: nested dialog did not disappear after Cancel'; break }
                 } else {
-                    Say '  nested confirm: Cancel (id=2 class=Button) not found - cannot safely dismiss'
-                    Dlg-Dump $m
+                    Fatal 'nested confirm: Cancel (id=2 class=Button) not found - cannot safely dismiss'
                 }
                 # Cancel the outer save dialog too -- the nested confirm dismissal
                 # does not close the outer dialog. This skips the supplemental
                 # consented-overwrite scenario (not A0-required) and returns
                 # Pick-File cleanly so required A0 stages can continue.
-                [void](Dlg-InvokeButton $dlg '^(Zru|Cancel|Storno)')
-                [void](Dlg-WaitGone 15)
+                $outerCancelled = Dlg-InvokeButton $dlg '^(Zru|Cancel|Storno)'
+                if (-not $outerCancelled) { Fatal 'nested confirm: outer cancel dispatch failed'; break }
+                $outerGone = Dlg-WaitGone 15
+                if (-not $outerGone) { Fatal 'nested confirm: outer dialog did not close after cancel'; break }
                 Say '  nested confirm: supplemental overwrite scenario SKIPPED (A0 criteria unaffected)'
                 $script:nestedOsConfirmSkipped = $true
                 return $false
@@ -1858,7 +1871,7 @@ function Main-Flow {
     $normalizedPreClose = [System.IO.Path]::GetFullPath($preCloseWv2UserData).ToLower()
     $script:obs['criterion3_pre_close_webview2_user_data_normalized'] = $normalizedPreClose
     if ($normalizedPreClose -ne $expectedWv2UserData) {
-        Fatal ('criterion 3: pre-close WebView2 user-data directory does not match expected Tauri profile (captured=' + $normalizedPreClose + ' expected=' + $expectedWv2UserData + ')')
+        Fatal 'criterion 3: pre-close WebView2 user-data directory does not match expected Tauri profile (path details redacted)'
     }
     Say ('PASS: criterion 3: pre-close WebView2 user-data directory matches expected Tauri profile')
     # Fresh bounded process-tree traversal immediately before close.
@@ -2142,7 +2155,7 @@ function Main-Flow {
     $normalizedPostRelaunch = [System.IO.Path]::GetFullPath($postRelaunchWv2UserData).ToLower()
     $script:obs['criterion4_post_relaunch_webview2_user_data_normalized'] = $normalizedPostRelaunch
     if ($normalizedPostRelaunch -ne $expectedWv2UserData) {
-        Fatal ('criterion 4: post-relaunch WebView2 user-data directory does not match expected Tauri profile (captured=' + $normalizedPostRelaunch + ' expected=' + $expectedWv2UserData + ')')
+        Fatal 'criterion 4: post-relaunch WebView2 user-data directory does not match expected Tauri profile (path details redacted)'
     }
     Say ('PASS: criterion 4: post-relaunch WebView2 user-data directory matches expected Tauri profile')
     # Assert pre-close and post-relaunch match using normalized values (case-insensitive,
@@ -2150,7 +2163,7 @@ function Main-Flow {
     # Do NOT compare raw paths — they can differ in case or trailing separators.
     $userDataMatch = ($normalizedPreClose -eq $normalizedPostRelaunch)
     $script:obs['criterion4_webview2_user_data_match'] = $userDataMatch
-    if (-not $userDataMatch) { Fatal ('criterion 4: WebView2 user-data directory differs between pre-close and post-relaunch (normalized pre=' + $normalizedPreClose + ' post=' + $normalizedPostRelaunch + ')') }
+    if (-not $userDataMatch) { Fatal 'criterion 4: WebView2 user-data directory differs between pre-close and post-relaunch (path details redacted)' }
     Say ('PASS: criterion 4: WebView2 user-data directory matches pre-close (same profile)')
     # CDP reconnect: poll /json and connect websocket. Identify the intended
     # target by URL (should be tauri://localhost/ or http://tauri.localhost/).
