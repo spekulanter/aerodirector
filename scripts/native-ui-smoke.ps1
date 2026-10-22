@@ -1813,7 +1813,23 @@ function Main-Flow {
         Fatal ('criterion 3: pre-close WebView2 user-data directory does not match expected Tauri profile (captured=' + $normalizedPreClose + ' expected=' + $expectedWv2UserData + ')')
     }
     Say ('PASS: criterion 3: pre-close WebView2 user-data directory matches expected Tauri profile')
-    # Verify app-owned child processes are gone after close (bounded wait).
+    # Identify app-owned WebView2 PIDs BEFORE close. These are the specific
+    # processes that must be confirmed gone after close. If the process-tree
+    # scan failed or missed every WebView2 child, we cannot validly claim
+    # child termination — fail closed rather than accept a vacuous empty result.
+    $preCloseWv2Pids = @()
+    try {
+        $preCloseWv2Procs = @(Get-CimInstance Win32_Process -ErrorAction Stop |
+            Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $script:ownedPids -contains [int]$_.ProcessId })
+        $preCloseWv2Pids = @($preCloseWv2Procs | ForEach-Object { [int]$_.ProcessId })
+    } catch {
+        Say ('criterion 3: pre-close WebView2 PID scan failed: ' + $_.Exception.Message)
+    }
+    $script:obs['criterion3_pre_close_webview2_pids'] = $preCloseWv2Pids
+    Say ('criterion 3: pre-close WebView2 child Pids=' + ($preCloseWv2Pids -join ','))
+    if ($preCloseWv2Pids.Count -eq 0) {
+        Fatal 'criterion 3: process-tree scan did not identify any app-owned msedgewebview2.exe child — cannot verify child termination (fail closed)'
+    }
     $preCloseOwnedPids = @($script:ownedPids)
     $preClosePid = $script:appProc.Id
     Say ('criterion 3: closing app process pid=' + $preClosePid)
@@ -1903,9 +1919,10 @@ function Main-Flow {
         }
     }
     $script:obs['criterion3_failed'] = $criterion3Failed
-    # Verify app-owned child processes (msedgewebview2.exe) are gone after close (bounded wait).
+    # Verify all pre-close WebView2 child processes are gone after close (bounded wait).
     # This check MUST occur BEFORE cleanup (close handle, dispose websocket/Process) so that
     # any child disappearance or query failure is recorded while the old objects are still alive.
+    # We check against $preCloseWv2Pids — the specific PIDs identified before close.
     # Fail closed: distinguish successful empty result from query error.
     # Query error must record failure and abort before Criterion 4/relaunch.
     $childGoneDeadline = (Get-Date).AddSeconds(5)
@@ -1916,7 +1933,7 @@ function Main-Flow {
         $childQueryAttempted = $true
         try {
             $remainingChildren = @(Get-CimInstance Win32_Process -ErrorAction Stop |
-                Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $preCloseOwnedPids -contains [int]$_.ProcessId })
+                Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $preCloseWv2Pids -contains [int]$_.ProcessId })
             if ($remainingChildren.Count -eq 0) { $childProcessesGone = $true; break }
         } catch {
             # Query error — do NOT treat as "children gone". Record and abort.
@@ -1928,12 +1945,12 @@ function Main-Flow {
     }
     $script:obs['criterion3_child_query_errors'] = $childQueryErrors
     $script:obs['criterion3_child_processes_gone'] = $childProcessesGone
-    Say ('criterion 3: app-owned child processes gone=' + $childProcessesGone)
+    Say ('criterion 3: pre-close WebView2 children gone=' + $childProcessesGone + ' (tracked Pids=' + ($preCloseWv2Pids -join ',') + ')')
     # Fail closed: if query errored, abort before Criterion 4.
     if ($childQueryErrors.Count -gt 0) {
         Fatal ('criterion 3: child-process query failed (' + $childQueryErrors.Count + ' errors) — cannot verify children exited, aborting before Criterion 4')
     }
-    if (-not $childProcessesGone) { Fatal 'criterion 3: app-owned child processes (msedgewebview2.exe) did not exit' }
+    if (-not $childProcessesGone) { Fatal 'criterion 3: pre-close app-owned child processes (msedgewebview2.exe) did not exit' }
     # Child-process verification passed (or no children to verify). Now clean up
     # old objects: close query handle, dispose websocket, dispose Process.
     if ($script:appQueryHandle -ne [IntPtr]::Zero) {
