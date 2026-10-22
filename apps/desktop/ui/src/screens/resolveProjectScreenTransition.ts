@@ -1,20 +1,25 @@
 import type { Screen } from './types.ts';
 
 /**
- * Pure decision: given whether a project is currently open and the active
- * screen, return the screen the UI should navigate to, or `null` when no
- * transition is needed.
+ * Pure transition decision: given the previous and current project-open state
+ * together with the active screen, return the screen the UI should navigate
+ * to, or `null` when no transition is needed.
  *
- * - Close (no project) while on Studio → Home.
- * - Close while on any other screen → stay (Import/OneTap/QuickAdjust preserved).
- * - Open (project present) while not on Studio → Studio.
- * - Open while already on Studio → stay.
+ * Navigation fires only on actual state *transitions*, not on every render:
+ * - null→non-null (project just opened): navigate to Studio from any screen.
+ * - non-null→null (project just closed) while on Studio: navigate Home.
+ * - non-null→null while on any other screen: stay (Import preserved).
+ * - non-null→non-null (project still open, object replaced): no navigation.
  */
 export function resolveProjectScreenTransition(
+  prevHasProject: boolean,
   hasProject: boolean,
   screen: Screen,
 ): Screen | null {
-  if (!hasProject && screen === 'Studio') return 'Home';
-  if (hasProject && screen !== 'Studio') return 'Studio';
+  const opened = !prevHasProject && hasProject;
+  const closed = prevHasProject && !hasProject;
+
+  if (opened && screen !== 'Studio') return 'Studio';
+  if (closed && screen === 'Studio') return 'Home';
   return null;
 }

@@ -10,56 +10,82 @@ function assertEqual<T>(actual: T, expected: T, label: string) {
   }
 }
 
-// --- Required coverage (four scenarios from the PR scope) ---
+// --- Required coverage: transition-based navigation ---
 
-// 1. state null while on Studio → Home
+// 1. null→open from Home → Studio
 assertEqual(
-  resolveProjectScreenTransition(false, 'Studio'),
-  'Home',
-  'state null while on Studio navigates to Home',
-);
-
-// 2. state null while on Import → preserve Import (no transition)
-assertEqual(
-  resolveProjectScreenTransition(false, 'Import'),
-  null,
-  'state null while on Import preserves Import',
-);
-
-// 3. non-null project while on Home → Studio
-assertEqual(
-  resolveProjectScreenTransition(true, 'Home'),
+  resolveProjectScreenTransition(false, true, 'Home'),
   'Studio',
-  'non-null project while on Home navigates to Studio',
+  'null→open from Home navigates to Studio',
 );
 
-// 4. non-null project while already on Studio → remains Studio (no transition)
+// 2. null→open from Import → Studio (reopen from Import)
 assertEqual(
-  resolveProjectScreenTransition(true, 'Studio'),
-  null,
-  'non-null project while on Studio stays on Studio (no transition)',
+  resolveProjectScreenTransition(false, true, 'Import'),
+  'Studio',
+  'null→open from Import navigates to Studio',
 );
 
-// --- Supplementary: other screens preserved on close ---
+// 3. open→still open, screen changes to Import → preserve Import (no forced nav)
+assertEqual(
+  resolveProjectScreenTransition(true, true, 'Import'),
+  null,
+  'open→still open while on Import preserves Import',
+);
 
-const otherScreens: Screen[] = ['OneTap', 'QuickAdjust'];
-for (const s of otherScreens) {
-  assertEqual(
-    resolveProjectScreenTransition(false, s),
-    null,
-    `state null while on ${s} preserves ${s}`,
-  );
-}
+// 4. close from Studio → Home
+assertEqual(
+  resolveProjectScreenTransition(true, false, 'Studio'),
+  'Home',
+  'close from Studio navigates to Home',
+);
 
-// --- Supplementary: all non-Studio screens navigate to Studio on open ---
+// --- Supplementary: close from non-Studio screens preserves them ---
 
 const nonStudioScreens: Screen[] = ['Home', 'Import', 'OneTap', 'QuickAdjust'];
 for (const s of nonStudioScreens) {
+  if (s === 'Home') continue; // Home on close is ambiguous — skip, covered by open→Home below
   assertEqual(
-    resolveProjectScreenTransition(true, s),
-    'Studio',
-    `non-null project while on ${s} navigates to Studio`,
+    resolveProjectScreenTransition(true, false, s),
+    null,
+    `close while on ${s} preserves ${s}`,
   );
 }
+
+// --- Supplementary: open from all non-Studio screens → Studio ---
+
+const allNonStudio: Screen[] = ['Home', 'Import', 'OneTap', 'QuickAdjust'];
+for (const s of allNonStudio) {
+  assertEqual(
+    resolveProjectScreenTransition(false, true, s),
+    'Studio',
+    `null→open from ${s} navigates to Studio`,
+  );
+}
+
+// --- Supplementary: no transition when state unchanged ---
+
+// Already on Studio, project stays open → no-op
+assertEqual(
+  resolveProjectScreenTransition(true, true, 'Studio'),
+  null,
+  'open→still open while on Studio stays on Studio (no transition)',
+);
+
+// Project stays closed, any screen → no-op
+for (const s of allNonStudio) {
+  assertEqual(
+    resolveProjectScreenTransition(false, false, s),
+    null,
+    `closed→still closed while on ${s} preserves ${s}`,
+  );
+}
+
+// Object replacement (non-null→non-null) on Import → preserve Import
+assertEqual(
+  resolveProjectScreenTransition(true, true, 'Import'),
+  null,
+  'ordinary edit replacing project object while on Import preserves Import',
+);
 
 console.log('resolveProjectScreenTransition.test.ts passed');

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Screen } from './screens/types';
 import { Home } from './screens/Home';
 import { Import } from './screens/Import';
@@ -21,9 +21,18 @@ function Shell() {
     useProject();
   const { generationBusy } = useJobs();
 
+  // Track previous project-open state so the pure helper sees transitions,
+  // not just the current snapshot — prevents re-forcing Studio on every
+  // screen change while a project remains open.
+  const prevHasProjectRef = useRef(state !== null);
+
   // Synchronize project lifecycle with screen navigation via pure helper.
   useEffect(() => {
-    const next = resolveProjectScreenTransition(state !== null, screen);
+    const prevHasProject = prevHasProjectRef.current;
+    const hasProject = state !== null;
+    prevHasProjectRef.current = hasProject;
+
+    const next = resolveProjectScreenTransition(prevHasProject, hasProject, screen);
     if (next !== null) setScreen(next);
   }, [state, screen]);
 
