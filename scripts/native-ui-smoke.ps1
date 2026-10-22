@@ -1009,9 +1009,8 @@ function Timeline-SeekIntoClip([int]$index) {
         "const r=clip.getBoundingClientRect();" + `
         "const pixelsPerFlick=r.width/dur;" + `
         "const clientX=r.left+(mid-csN)*pixelsPerFlick;" + `
-        "const clientY=r.top+r.height/2;" + `
-        "clip.dispatchEvent(new MouseEvent('click',{clientX:clientX,clientY:clientY,bubbles:true,cancelable:true}));" + `
-        "return JSON.stringify({ok:true,mid:mid,snapped:snapped,clientX:clientX,clientY:clientY,pixelsPerFlick:pixelsPerFlick});})()"
+        "clip.dispatchEvent(new MouseEvent('click',{clientX:clientX,bubbles:true}));" + `
+        "return JSON.stringify({ok:true,mid:mid,snapped:snapped,clientX:clientX,pixelsPerFlick:pixelsPerFlick});})()"
     $dispatchRaw = (Dom $dispatchJs)
     $dispatchResult = $null
     try { $dispatchResult = $dispatchRaw | ConvertFrom-Json } catch { $dispatchResult = $null }
