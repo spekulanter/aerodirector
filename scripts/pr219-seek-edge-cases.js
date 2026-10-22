@@ -27,12 +27,21 @@ function computeGrid(fpsNum, fpsDen) {
 // Exact replica of the dispatch JS algorithm from Timeline-SeekIntoClip
 function seekTarget(cs, ce, grid, phN) {
   const dur = ce - cs;
+  // Production guard: dur safety check (added 2026-10-22)
+  if (!Number.isSafeInteger(dur)) return { error: 'unsafe-dur', csN: cs, ceN: ce, dur };
+
   const first = Math.floor(cs / grid) + 1;
   const last = Math.ceil(ce / grid) - 1;
   if (first > last) return { error: 'no-interior-frame', cs, ce, dur, grid, first, last };
 
   const midFlick = cs + Math.floor(dur / 2);
+  // Production guard: midFlick safety check
+  if (!Number.isSafeInteger(midFlick)) return { error: 'unsafe-midFlick', cs, dur, midFlick };
+
   const midIdx = Math.round(midFlick / grid);
+  // Production guard: midIdx safety check
+  if (!Number.isSafeInteger(midIdx)) return { error: 'unsafe-midIdx', midFlick, grid, midIdx };
+
   const candidate = Math.max(first, Math.min(last, midIdx));
   let target = candidate * grid;
   let altUsed = false;
@@ -43,7 +52,20 @@ function seekTarget(cs, ce, grid, phN) {
     else return { error: 'no-alternative-frame', cs, ce, dur, grid, first, last, playhead: phN, candidate };
   }
 
+  // Production guard: delta safety check
+  const delta = target - cs;
+  if (!Number.isSafeInteger(delta)) return { error: 'unsafe-delta', target, cs, delta };
+
   return { ok: true, targetFrame: target, firstGrid: first, lastGrid: last, candidateIndex: candidate, alternativeUsed: altUsed, grid };
+}
+
+// Production guard: malformed playhead rejection (added 2026-10-22)
+function validatePlayhead(phStr) {
+  if (phStr === null) return { ok: true, phN: null };
+  if (!/^-?\d+$/.test(phStr)) return { error: 'malformed-playhead', ph: phStr };
+  const phN = Number(phStr);
+  if (!Number.isSafeInteger(phN)) return { error: 'unsafe-playhead', ph: phStr, phN };
+  return { ok: true, phN };
 }
 
 let passed = 0, failed = 0;
@@ -217,6 +239,42 @@ test('Case 12: Unsupported rate whitelist — verify supported rates only', () =
   // Verify an unsupported rate would be rejected
   const unsupportedRate = '999/1';
   assert(!supportedRates.includes(unsupportedRate), `${unsupportedRate} should not be supported`);
+});
+
+// Case 13: Production guard — dur safety check (opposite-sign safe endpoints)
+test('Case 13: dur safety — opposite-sign safe endpoints produce safe dur', () => {
+  // In practice, clip start/end are always positive, but verify the guard works
+  const cs = -30000000000000; // -30 trillion (theoretical negative)
+  const ce = 30000000000000;  // 30 trillion (theoretical positive)
+  const dur = ce - cs;
+  assert(Number.isSafeInteger(dur), `dur ${dur} not safe integer`);
+  assert(dur === 60000000000000, `dur should be 60 trillion, got ${dur}`);
+  // Verify the seekTarget function handles this correctly
+  const result = seekTarget(cs, ce, grid, null);
+  assert(result.ok === true || result.error === 'no-interior-frame', `unexpected error: ${result.error}`);
+});
+
+// Case 14: Production guard — malformed playhead rejection
+test('Case 14: Malformed playhead — non-null non-integer text fails closed', () => {
+  // Test the validatePlayhead function
+  const result1 = validatePlayhead('abc');
+  assert(result1.error === 'malformed-playhead', `expected malformed-playhead, got ${JSON.stringify(result1)}`);
+
+  const result2 = validatePlayhead('12.34');
+  assert(result2.error === 'malformed-playhead', `expected malformed-playhead for decimal, got ${JSON.stringify(result2)}`);
+
+  const result3 = validatePlayhead('');
+  assert(result3.error === 'malformed-playhead', `expected malformed-playhead for empty string, got ${JSON.stringify(result3)}`);
+
+  // Valid cases
+  const result4 = validatePlayhead(null);
+  assert(result4.ok === true && result4.phN === null, `null should be valid`);
+
+  const result5 = validatePlayhead('12345');
+  assert(result5.ok === true && result5.phN === 12345, `valid integer should pass`);
+
+  const result6 = validatePlayhead('-999');
+  assert(result6.ok === true && result6.phN === -999, `negative integer should pass`);
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

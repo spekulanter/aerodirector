@@ -1011,6 +1011,8 @@ function Timeline-SeekIntoClip([int]$index) {
         "if(!Number.isSafeInteger(csN)||!Number.isSafeInteger(ceN))" + `
         "  return JSON.stringify({error:'unsafe-integer',cs:cs,ce:ce,csN:csN,ceN:ceN});" + `
         "const dur=ceN-csN;" + `
+        "if(!Number.isSafeInteger(dur))" + `
+        "  return JSON.stringify({error:'unsafe-dur',csN:csN,ceN:ceN,dur:dur});" + `
         "const grid=" + $grid + ";" + `
         "if(!Number.isSafeInteger(grid)||grid<=0)" + `
         "  return JSON.stringify({error:'unsafe-grid',grid:grid});" + `
@@ -1029,7 +1031,11 @@ function Timeline-SeekIntoClip([int]$index) {
         "const ct=document.querySelector('.Timeline');" + `
         "const phStr=ct?ct.getAttribute('data-playhead-flicks'):null;" + `
         "var phN=null;" + `
-        "if(phStr!==null&&/^-?\d+$/.test(phStr)){phN=Number(phStr);if(!Number.isSafeInteger(phN))return JSON.stringify({error:'unsafe-playhead',ph:phStr,phN:phN});}" + `
+        "if(phStr!==null){" + `
+        "  if(!/^-?\d+$/.test(phStr))return JSON.stringify({error:'malformed-playhead',ph:phStr});" + `
+        "  phN=Number(phStr);" + `
+        "  if(!Number.isSafeInteger(phN))return JSON.stringify({error:'unsafe-playhead',ph:phStr,phN:phN});" + `
+        "}" + `
         "var target=candidate*grid;" + `
         "if(!Number.isSafeInteger(target))" + `
         "  return JSON.stringify({error:'unsafe-target',candidate:candidate,grid:grid,target:target});" + `
