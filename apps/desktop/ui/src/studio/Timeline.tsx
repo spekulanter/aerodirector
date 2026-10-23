@@ -367,11 +367,20 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
 
   const end = clips.length > 0 ? Math.max(...clips.map(clipEnd)) : 0;
 
+  // Clip the playhead is inside (if any) and local time within that clip.
+  const playheadClip = clips.find((c) => c.sequence_start <= playhead && playhead < clipEnd(c)) ?? null;
+  const playheadLocal = playheadClip ? playhead - playheadClip.sequence_start : 0;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
       <div style={{ marginBottom: 'var(--space-2)', display: 'flex', gap: 'var(--space-3)', alignItems: 'center' }}>
         <span>Timeline — click to set playhead, click clip to select</span>
         <span className="StatusMono">playhead {timecode(playhead)}</span>
+        {playheadClip && (
+          <span className="StatusMono" title={`clip start ${timecode(playheadClip.sequence_start)}`}>
+            in {parseId(playheadClip.clip_id)?.value.toString(16) ?? playheadClip.clip_id} · {timecode(playheadLocal)} / {timecode(playheadClip.duration)}
+          </span>
+        )}
         <span className="StatusMono">end {timecode(end)}</span>
         <button
           type="button"
