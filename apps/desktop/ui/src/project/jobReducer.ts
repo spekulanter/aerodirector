@@ -44,3 +44,41 @@ export function mergeJobStatus(prev: JobStatus | undefined, next: JobStatus): Jo
 export function isFreshCompletion(completionRevision: string | null | undefined, activeRevision: string): boolean {
   return completionRevision !== null && completionRevision !== undefined && completionRevision === activeRevision;
 }
+
+// Aggregate counts of jobs grouped by state. Enables a user-visible progress
+// summary (e.g. "2 running, 3 completed, 1 failed") when multiple jobs are in
+// flight. Queued and running are separated because queued jobs have not yet
+// started consuming resources.
+export interface JobSummary {
+  queued: number;
+  running: number;
+  done: number;
+  failed: number;
+  cancelled: number;
+  total: number;
+}
+
+export function summarizeJobs(jobs: Record<number, JobStatus>): JobSummary {
+  const summary: JobSummary = { queued: 0, running: 0, done: 0, failed: 0, cancelled: 0, total: 0 };
+  for (const job of Object.values(jobs)) {
+    summary.total++;
+    switch (job.state) {
+      case 'Queued':
+        summary.queued++;
+        break;
+      case 'Running':
+        summary.running++;
+        break;
+      case 'Done':
+        summary.done++;
+        break;
+      case 'Failed':
+        summary.failed++;
+        break;
+      case 'Cancelled':
+        summary.cancelled++;
+        break;
+    }
+  }
+  return summary;
+}
