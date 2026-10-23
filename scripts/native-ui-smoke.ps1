@@ -1000,70 +1000,36 @@ function Timeline-SeekIntoClip([int]$index) {
         Fatal 'projectGridFlicks not set — core.frame_rate must be read from project.json before Stage 9'
     }
     $grid = $script:projectGridFlicks
-    $dispatchJs = "(()=>{" + `
+    # Load shared seek/geometry logic module (single source of truth for production dispatch and Node tests)
+    $seekLogicPath = Join-Path $PSScriptRoot 'pr219-seek-logic.js'
+    if (-not (Test-Path $seekLogicPath)) {
+        Fatal "Shared seek logic module not found: $seekLogicPath"
+    }
+    $seekLogicJs = Get-Content -LiteralPath $seekLogicPath -Raw
+    # Build dispatch JS: prepend shared logic, then call runDispatchPipeline (the shared pipeline).
+    # Production passes clip.dispatchEvent as the onDispatch adapter — the real DOM dispatch call.
+    # Tests pass an observable spy to assert click sent (called once) or suppressed (never called).
+    # Both production and tests go through the SAME runDispatchPipeline function — no copied logic.
+    # Explicit validateRate call before runDispatchPipeline closes Codex blocker: production path
+    # calls the shared rate validator, rejecting unsupported rates (e.g. 7/1) before grid check.
+    $dispatchJs = "(()=>{" + $seekLogicJs + `
+        "const fpsNum=" + $pfpsNum + ",fpsDen=" + $pfpsDen + ";" + `
+        "const rateCheck=validateRate(fpsNum,fpsDen);" + `
+        "if(rateCheck.error)return JSON.stringify(rateCheck);" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
         "const clip=clips[" + $index + "];" + `
         "if(!clip)return JSON.stringify({error:'no-clip'});" + `
         "const cs=clip.getAttribute('data-clip-start-flicks');" + `
         "const ce=clip.getAttribute('data-clip-end-flicks');" + `
-        "if(cs===null||ce===null)return JSON.stringify({error:'missing-temporal-attrs'});" + `
-        "const intRe=/^-?\d+$/;" + `
-        "if(!intRe.test(cs)||!intRe.test(ce))" + `
-        "  return JSON.stringify({error:'malformed-temporal-attrs',cs:cs,ce:ce});" + `
-        "const csN=Number(cs),ceN=Number(ce);" + `
-        "if(!Number.isSafeInteger(csN)||!Number.isSafeInteger(ceN))" + `
-        "  return JSON.stringify({error:'unsafe-integer',cs:cs,ce:ce,csN:csN,ceN:ceN});" + `
-        "const dur=ceN-csN;" + `
-        "if(!Number.isSafeInteger(dur))" + `
-        "  return JSON.stringify({error:'unsafe-dur',csN:csN,ceN:ceN,dur:dur});" + `
-        "const grid=" + $grid + ";" + `
-        "if(!Number.isSafeInteger(grid)||grid<=0)" + `
-        "  return JSON.stringify({error:'unsafe-grid',grid:grid});" + `
-        "var first=Math.floor(csN/grid)+1;" + `
-        "var last=Math.ceil(ceN/grid)-1;" + `
-        "if(!Number.isSafeInteger(first)||!Number.isSafeInteger(last))" + `
-        "  return JSON.stringify({error:'unsafe-indices',first:first,last:last});" + `
-        "if(first>last)return JSON.stringify({error:'no-interior-frame',cs:csN,ce:ceN,dur:dur,grid:grid,first:first,last:last});" + `
-        "var midFlick=csN+Math.floor(dur/2);" + `
-        "if(!Number.isSafeInteger(midFlick))" + `
-        "  return JSON.stringify({error:'unsafe-midFlick',cs:csN,dur:dur,midFlick:midFlick});" + `
-        "var midIdx=Math.round(midFlick/grid);" + `
-        "if(!Number.isSafeInteger(midIdx))" + `
-        "  return JSON.stringify({error:'unsafe-midIdx',midFlick:midFlick,grid:grid,midIdx:midIdx});" + `
-        "var candidate=Math.max(first,Math.min(last,midIdx));" + `
         "const ct=document.querySelector('.Timeline');" + `
         "const phStr=ct?ct.getAttribute('data-playhead-flicks'):null;" + `
-        "var phN=null;" + `
-        "if(phStr!==null){" + `
-        "  if(!/^-?\d+$/.test(phStr))return JSON.stringify({error:'malformed-playhead',ph:phStr});" + `
-        "  phN=Number(phStr);" + `
-        "  if(!Number.isSafeInteger(phN))return JSON.stringify({error:'unsafe-playhead',ph:phStr,phN:phN});" + `
-        "}" + `
-        "var target=candidate*grid;" + `
-        "if(!Number.isSafeInteger(target))" + `
-        "  return JSON.stringify({error:'unsafe-target',candidate:candidate,grid:grid,target:target});" + `
-        "var altUsed=false;" + `
-        "if(phN!==null&&target===phN){" + `
-        "  if(candidate+1<=last){target=(candidate+1)*grid;altUsed=true;}" + `
-        "  else if(candidate-1>=first){target=(candidate-1)*grid;altUsed=true;}" + `
-        "  else return JSON.stringify({error:'no-alternative-frame',cs:csN,ce:ceN,dur:dur,grid:grid,first:first,last:last,playhead:phN,candidate:candidate});" + `
-        "  if(!Number.isSafeInteger(target))" + `
-        "    return JSON.stringify({error:'unsafe-target-alt',candidate:candidate,grid:grid,target:target});" + `
-        "}" + `
-        "const delta=target-csN;" + `
-        "if(!Number.isSafeInteger(delta))" + `
-        "  return JSON.stringify({error:'unsafe-delta',target:target,cs:csN,delta:delta});" + `
         "const r=clip.getBoundingClientRect();" + `
-        "if(!Number.isFinite(r.left)||!Number.isFinite(r.width)||r.width<=0)" + `
-        "  return JSON.stringify({error:'invalid-rect',left:r.left,width:r.width});" + `
-        "const pixelsPerFlick=r.width/dur;" + `
-        "if(!Number.isFinite(pixelsPerFlick)||pixelsPerFlick<=0)" + `
-        "  return JSON.stringify({error:'invalid-pixelsPerFlick',width:r.width,dur:dur,pixelsPerFlick:pixelsPerFlick});" + `
-        "const clientX=r.left+delta*pixelsPerFlick;" + `
-        "if(!Number.isFinite(clientX))" + `
-        "  return JSON.stringify({error:'invalid-clientX',left:r.left,delta:delta,pixelsPerFlick:pixelsPerFlick,clientX:clientX});" + `
+        "const grid=" + $grid + ";" + `
+        "const result=runDispatchPipeline(cs,ce,grid,phStr,r,function(clientX){" + `
         "clip.dispatchEvent(new MouseEvent('click',{clientX:clientX,bubbles:true}));" + `
-        "return JSON.stringify({ok:true,targetFrame:target,firstGrid:first,lastGrid:last,candidateIndex:candidate,alternativeUsed:altUsed,clientX:clientX,pixelsPerFlick:pixelsPerFlick,playheadBefore:phN,grid:grid});})()"
+        "});" + `
+        "if(result.error)return JSON.stringify(result);" + `
+        "return JSON.stringify(result);})()"
     $dispatchRaw = (Dom $dispatchJs)
     $dispatchResult = $null
     try { $dispatchResult = $dispatchRaw | ConvertFrom-Json } catch { $dispatchResult = $null }

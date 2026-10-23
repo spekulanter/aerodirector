@@ -1,88 +1,25 @@
 #!/usr/bin/env node
-// PR #219 edge-case validation — exercises the exact same algorithm as the
-// dispatch JS in Timeline-SeekIntoClip (native-ui-smoke.ps1 lines 1003-1042).
-// Tests 7 deterministic cases from the Codex edge-case audit.
+// PR #219 edge-case validation — exercises the SHARED production logic from
+// pr219-seek-logic.js (single source of truth for both production dispatch JS
+// and Node.js tests). Tests 21 deterministic cases from the Codex edge-case audit.
+// Refactored 2026-10-23 to close Codex review blockers: tests now execute the
+// same implementation used by dispatch, not test-local replicas.
 
-const FLICKS_PER_SECOND = 705600000;
-const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER; // 2^53 - 1
-
-// Supported FrameRate enum rates (from crates/aero-core/src/time.rs:274-300)
-const SUPPORTED_RATES = [
-  { num: 24, den: 1 },
-  { num: 25, den: 1 },
-  { num: 30, den: 1 },
-  { num: 30000, den: 1001 },
-  { num: 48, den: 1 },
-  { num: 50, den: 1 },
-  { num: 60, den: 1 },
-  { num: 60000, den: 1001 },
-];
-
-function computeGrid(fpsNum, fpsDen) {
-  const product = FLICKS_PER_SECOND * fpsDen;
-  if (product % fpsNum !== 0) throw new Error('non-integral grid');
-  return product / fpsNum;
-}
-
-// Exact replica of the dispatch JS algorithm from Timeline-SeekIntoClip
-function seekTarget(cs, ce, grid, phN) {
-  const dur = ce - cs;
-  // Production guard: dur safety check (added 2026-10-22)
-  if (!Number.isSafeInteger(dur)) return { error: 'unsafe-dur', csN: cs, ceN: ce, dur };
-
-  const first = Math.floor(cs / grid) + 1;
-  const last = Math.ceil(ce / grid) - 1;
-  if (first > last) return { error: 'no-interior-frame', cs, ce, dur, grid, first, last };
-
-  const midFlick = cs + Math.floor(dur / 2);
-  // Production guard: midFlick safety check
-  if (!Number.isSafeInteger(midFlick)) return { error: 'unsafe-midFlick', cs, dur, midFlick };
-
-  const midIdx = Math.round(midFlick / grid);
-  // Production guard: midIdx safety check
-  if (!Number.isSafeInteger(midIdx)) return { error: 'unsafe-midIdx', midFlick, grid, midIdx };
-
-  const candidate = Math.max(first, Math.min(last, midIdx));
-  let target = candidate * grid;
-  let altUsed = false;
-
-  if (phN !== null && target === phN) {
-    if (candidate + 1 <= last) { target = (candidate + 1) * grid; altUsed = true; }
-    else if (candidate - 1 >= first) { target = (candidate - 1) * grid; altUsed = true; }
-    else return { error: 'no-alternative-frame', cs, ce, dur, grid, first, last, playhead: phN, candidate };
-  }
-
-  // Production guard: delta safety check
-  const delta = target - cs;
-  if (!Number.isSafeInteger(delta)) return { error: 'unsafe-delta', target, cs, delta };
-
-  return { ok: true, targetFrame: target, firstGrid: first, lastGrid: last, candidateIndex: candidate, alternativeUsed: altUsed, grid };
-}
-
-// Production guard: malformed playhead rejection (added 2026-10-22)
-function validatePlayhead(phStr) {
-  if (phStr === null) return { ok: true, phN: null };
-  if (!/^-?\d+$/.test(phStr)) return { error: 'malformed-playhead', ph: phStr };
-  const phN = Number(phStr);
-  if (!Number.isSafeInteger(phN)) return { error: 'unsafe-playhead', ph: phStr, phN };
-  return { ok: true, phN };
-}
-
-// Production guard: geometry validation (added 2026-10-22)
-function validateGeometry(rect, dur, delta) {
-  if (!Number.isFinite(rect.left) || !Number.isFinite(rect.width) || rect.width <= 0) {
-    return { error: 'invalid-rect', left: rect.left, width: rect.width };
-  }
-  const pixelsPerFlick = rect.width / dur;
-  if (!Number.isFinite(pixelsPerFlick) || pixelsPerFlick <= 0) {
-    return { error: 'invalid-pixelsPerFlick', width: rect.width, dur, pixelsPerFlick };
-  }
-  const clientX = rect.left + delta * pixelsPerFlick;
-  if (!Number.isFinite(clientX)) {
-    return { error: 'invalid-clientX', left: rect.left, delta, pixelsPerFlick, clientX };
-  }
-  return { ok: true, pixelsPerFlick, clientX };
-}
+// Import shared production logic — single source of truth
+const {
+  FLICKS_PER_SECOND,
+  MAX_SAFE_INTEGER,
+  SUPPORTED_RATES,
+  validateRate,
+  validateGrid,
+  computeGrid,
+  seekTarget,
+  validatePlayhead,
+  validateGeometry,
+  validateTemporalAttrs,
+  computeDispatchCore,
+  runDispatchPipeline,
+} = require('./pr219-seek-logic.js');
 
 let passed = 0, failed = 0;
 
@@ -365,6 +302,210 @@ test('Case 17: Invalid clientX — NaN or Infinity fails closed', () => {
   const result3 = validateGeometry({ left: 100, width: 200 }, 1000, 500);
   assert(result3.ok === true, `valid clientX should pass`);
   assert(Number.isFinite(result3.clientX), `clientX should be finite`);
+});
+
+// Case 18: Production guard — raw cs/ce string validation (malformed temporal attrs)
+// Tests the regex `/^-?\d+$/` + Number() + isSafeInteger chain that production dispatch
+// applies BEFORE any arithmetic. Closes NB3 from the read-only audit.
+test('Case 18: Malformed temporal attrs — raw cs/ce string validation fails closed', () => {
+  // Empty strings
+  const r1 = validateTemporalAttrs('', '100');
+  assert(r1.error === 'malformed-temporal-attrs', `expected malformed-temporal-attrs for empty cs, got ${JSON.stringify(r1)}`);
+
+  const r2 = validateTemporalAttrs('100', '');
+  assert(r2.error === 'malformed-temporal-attrs', `expected malformed-temporal-attrs for empty ce, got ${JSON.stringify(r2)}`);
+
+  // Hex strings (pass Number() but fail regex)
+  const r3 = validateTemporalAttrs('0x1A', '200');
+  assert(r3.error === 'malformed-temporal-attrs', `expected malformed-temporal-attrs for hex cs, got ${JSON.stringify(r3)}`);
+
+  // Float strings (pass Number() but fail regex — Number('1.5')=1.5 which is safe integer? NO, 1.5 is not safe integer)
+  const r4 = validateTemporalAttrs('1.5', '200');
+  assert(r4.error === 'malformed-temporal-attrs', `expected malformed-temporal-attrs for float cs, got ${JSON.stringify(r4)}`);
+
+  // Scientific notation (Number('1e5')=100000 but regex rejects)
+  const r5 = validateTemporalAttrs('1e5', '200');
+  assert(r5.error === 'malformed-temporal-attrs', `expected malformed-temporal-attrs for scientific notation, got ${JSON.stringify(r5)}`);
+
+  // Leading/trailing whitespace
+  const r6 = validateTemporalAttrs(' 100', '200');
+  assert(r6.error === 'malformed-temporal-attrs', `expected malformed-temporal-attrs for leading whitespace, got ${JSON.stringify(r6)}`);
+
+  // Null attributes (missing DOM attribute)
+  const r7 = validateTemporalAttrs(null, '200');
+  assert(r7.error === 'missing-temporal-attrs', `expected missing-temporal-attrs for null cs, got ${JSON.stringify(r7)}`);
+
+  const r8 = validateTemporalAttrs('100', null);
+  assert(r8.error === 'missing-temporal-attrs', `expected missing-temporal-attrs for null ce, got ${JSON.stringify(r8)}`);
+
+  // 2^53 (passes regex but fails isSafeInteger — catches the NB3 gap where regex alone is insufficient)
+  const two53 = String(Math.pow(2, 53)); // "9007199254740992"
+  const r9 = validateTemporalAttrs(two53, '200');
+  assert(r9.error === 'unsafe-integer', `expected unsafe-integer for 2^53 cs, got ${JSON.stringify(r9)}`);
+
+  // Valid cases
+  const r10 = validateTemporalAttrs('0', '100');
+  assert(r10.ok === true && r10.csN === 0 && r10.ceN === 100, `valid integer strings should pass`);
+
+  const r11 = validateTemporalAttrs('-50', '50');
+  assert(r11.ok === true && r11.csN === -50 && r11.ceN === 50, `negative integer should pass`);
+
+  const r12 = validateTemporalAttrs('60963840000000', '60963840000000');
+  assert(r12.ok === true, `24h max sequence flicks should be valid`);
+});
+
+// Case 19: Integrated dispatch pipeline — proves invalid geometry prevents dispatch
+// in the FULL pipeline (temporal → grid → seek → geometry → dispatch), not just in isolation.
+// Tests inject a spy onDispatch callback — the SAME dispatch seam used by production IIFE
+// (which passes clip.dispatchEvent). Tests assert spy callCount === 1 (click sent exactly once)
+// or callCount === 0 (click suppressed), not a helper flag or synthetic closure.
+test('Case 19: Integrated pipeline — spy onDispatch callCount observes click sent/suppressed', () => {
+  const csStr = '0', ceStr = String(10 * grid);
+  const validRect = { left: 100, width: 300 };
+  const invalidRect = { left: 100, width: 0 }; // zero-width → invalid-rect
+
+  function makeSpy() { return { callCount: 0, lastClientX: null, fn: function(clientX) { this.callCount++; this.lastClientX = clientX; } }; }
+
+  // Valid inputs → spy called exactly once (click sent through production seam)
+  const spy1 = makeSpy();
+  const r1 = runDispatchPipeline(csStr, ceStr, grid, null, validRect, spy1.fn.bind(spy1));
+  assert(r1.ok === true, `valid inputs should succeed, got ${JSON.stringify(r1)}`);
+  assert(r1.stage === 'dispatch', `expected stage=dispatch, got ${r1.stage}`);
+  assert(spy1.callCount === 1, `onDispatch spy should be called exactly once, got ${spy1.callCount}`);
+  assert(spy1.lastClientX === r1.clientX, `spy clientX=${spy1.lastClientX} should match pipeline clientX=${r1.clientX}`);
+  assert(Number.isFinite(r1.clientX), `clientX should be finite`);
+  assert(Number.isFinite(r1.pixelsPerFlick), `pixelsPerFlick should be finite`);
+
+  // Malformed temporal attrs → spy NOT called (callCount === 0, click suppressed)
+  const spy2 = makeSpy();
+  const r2 = runDispatchPipeline('abc', ceStr, grid, null, validRect, spy2.fn.bind(spy2));
+  assert(r2.error === 'malformed-temporal-attrs', `expected malformed-temporal-attrs, got ${JSON.stringify(r2)}`);
+  assert(spy2.callCount === 0, `malformed temporal: spy callCount should be 0, got ${spy2.callCount}`);
+  assert(r2.stage === 'temporal', `expected stage=temporal, got ${r2.stage}`);
+
+  // Valid temporal + invalid geometry → spy NOT called (callCount === 0)
+  const spy3 = makeSpy();
+  const r3 = runDispatchPipeline(csStr, ceStr, grid, null, invalidRect, spy3.fn.bind(spy3));
+  assert(r3.error === 'invalid-rect', `expected invalid-rect, got ${JSON.stringify(r3)}`);
+  assert(spy3.callCount === 0, `invalid geometry: spy callCount should be 0, got ${spy3.callCount}`);
+  assert(r3.stage === 'geometry', `expected stage=geometry, got ${r3.stage}`);
+
+  // Valid temporal + NaN geometry → spy NOT called
+  const spy4 = makeSpy();
+  const nanRect = { left: NaN, width: NaN };
+  const r4 = runDispatchPipeline(csStr, ceStr, grid, null, nanRect, spy4.fn.bind(spy4));
+  assert(r4.error === 'invalid-rect', `expected invalid-rect for NaN geometry, got ${JSON.stringify(r4)}`);
+  assert(spy4.callCount === 0, `NaN geometry: spy callCount should be 0, got ${spy4.callCount}`);
+  assert(r4.stage === 'geometry', `expected stage=geometry, got ${r4.stage}`);
+
+  // Valid temporal + negative width → spy NOT called
+  const spy5 = makeSpy();
+  const negRect = { left: 100, width: -50 };
+  const r5 = runDispatchPipeline(csStr, ceStr, grid, null, negRect, spy5.fn.bind(spy5));
+  assert(r5.error === 'invalid-rect', `expected invalid-rect for negative width, got ${JSON.stringify(r5)}`);
+  assert(spy5.callCount === 0, `negative width: spy callCount should be 0, got ${spy5.callCount}`);
+  assert(r5.stage === 'geometry', `expected stage=geometry, got ${r5.stage}`);
+
+  // Malformed playhead → spy NOT called (callCount === 0)
+  const spy6 = makeSpy();
+  const r6 = runDispatchPipeline(csStr, ceStr, grid, 'not-a-number', validRect, spy6.fn.bind(spy6));
+  assert(r6.error === 'malformed-playhead', `expected malformed-playhead, got ${JSON.stringify(r6)}`);
+  assert(spy6.callCount === 0, `malformed playhead: spy callCount should be 0, got ${spy6.callCount}`);
+  assert(r6.stage === 'playhead', `expected stage=playhead, got ${r6.stage}`);
+
+  // Valid playhead + valid geometry → spy called exactly once (callCount === 1)
+  const spy7 = makeSpy();
+  const r7 = runDispatchPipeline(csStr, ceStr, grid, '1000', validRect, spy7.fn.bind(spy7));
+  assert(r7.ok === true, `valid playhead + geometry should succeed, got ${JSON.stringify(r7)}`);
+  assert(r7.stage === 'dispatch', `expected stage=dispatch, got ${r7.stage}`);
+  assert(spy7.callCount === 1, `valid dispatch: spy callCount should be 1, got ${spy7.callCount}`);
+  assert(spy7.lastClientX === r7.clientX, `spy clientX should match pipeline clientX`);
+});
+
+// Case 20: Integrated pipeline — temporal validation blocks before seek/geometry
+// Proves the validation order: temporal → dur → grid → seek → playhead → delta → geometry → dispatch
+// All error paths suppress the onDispatch spy (callCount === 0); only success calls it (callCount === 1).
+test('Case 20: Integrated pipeline — validation order is temporal-first', () => {
+  const invalidCsStr = '0x1A'; // hex — fails regex
+  const invalidCeStr = '1.5';  // float — fails regex
+  const invalidRect = { left: 100, width: 0 }; // would fail geometry if reached
+
+  function makeSpy() { return { callCount: 0, fn: function() { this.callCount++; } }; }
+
+  // Both temporal AND geometry are invalid — temporal must fail first, spy callCount === 0
+  const s1 = makeSpy();
+  const r1 = runDispatchPipeline(invalidCsStr, invalidCeStr, grid, null, invalidRect, s1.fn.bind(s1));
+  assert(r1.error === 'malformed-temporal-attrs', `temporal should fail before geometry, got ${JSON.stringify(r1)}`);
+  assert(r1.stage === 'temporal', `expected stage=temporal, got ${r1.stage}`);
+  assert(s1.callCount === 0, `temporal fail: spy callCount should be 0, got ${s1.callCount}`);
+
+  // Valid temporal + no-interior-frame (dur < grid) + invalid geometry
+  // Should fail at seek stage (no-interior-frame), NOT at geometry — spy callCount === 0
+  const s2 = makeSpy();
+  const shortCeStr = String(grid - 1); // dur < grid → no interior frame
+  const r2 = runDispatchPipeline('0', shortCeStr, grid, null, invalidRect, s2.fn.bind(s2));
+  assert(r2.error === 'no-interior-frame', `expected no-interior-frame, got ${JSON.stringify(r2)}`);
+  assert(r2.stage === 'seek', `expected stage=seek, got ${r2.stage}`);
+  assert(s2.callCount === 0, `seek fail: spy callCount should be 0, got ${s2.callCount}`);
+
+  // 2^53 cs (passes regex but fails isSafeInteger) + invalid geometry
+  // Should fail at temporal stage (unsafe-integer), NOT at geometry — spy callCount === 0
+  const s3 = makeSpy();
+  const two53 = String(Math.pow(2, 53));
+  const r3 = runDispatchPipeline(two53, '200', grid, null, invalidRect, s3.fn.bind(s3));
+  assert(r3.error === 'unsafe-integer', `expected unsafe-integer, got ${JSON.stringify(r3)}`);
+  assert(r3.stage === 'temporal', `expected stage=temporal, got ${r3.stage}`);
+  assert(s3.callCount === 0, `unsafe-integer: spy callCount should be 0, got ${s3.callCount}`);
+
+  // Unsupported grid (not matching any supported rate) → fails at grid stage, spy callCount === 0
+  const s4 = makeSpy();
+  const badGrid = 100800000; // grid for unsupported rate 7/1
+  const r4 = runDispatchPipeline('0', String(10 * badGrid), badGrid, null, { left: 100, width: 300 }, s4.fn.bind(s4));
+  assert(r4.error === 'unsupported-grid', `expected unsupported-grid, got ${JSON.stringify(r4)}`);
+  assert(r4.stage === 'grid', `expected stage=grid, got ${r4.stage}`);
+  assert(s4.callCount === 0, `unsupported grid: spy callCount should be 0, got ${s4.callCount}`);
+});
+
+// Case 21: Unsupported integral rate 7/1 — rejected by PRODUCTION validateRate() despite exact integer grid
+// Regression test: 705600000 / 7 = 100800000 (exact integer), but validateRate(7, 1) returns error.
+// This exercises the ACTUAL production rate validator from pr219-seek-logic.js, not a duplicate list.
+// Closes Codex review blocker: tests now execute the same implementation used by dispatch.
+test('Case 21: Unsupported integral rate 7/1 — rejected by production validateRate() despite exact grid', () => {
+  // Verify 7/1 produces an exact integer grid (the math works)
+  const fpsNum = 7, fpsDen = 1;
+  const product = FLICKS_PER_SECOND * fpsDen; // 705600000
+  assert(product % fpsNum === 0, `705600000 % 7 should be 0 (exact integer grid)`);
+  const grid7 = product / fpsNum; // 100800000
+  assert(grid7 === 100800000, `grid should be 100800000, got ${grid7}`);
+  assert(Number.isSafeInteger(grid7), `grid ${grid7} should be safe integer`);
+  assert(grid7 > 0, `grid should be positive`);
+
+  // Call the ACTUAL production rate validator — this is the key change from the old test
+  // The old test only checked SUPPORTED_RATES.includes(), which is a duplicate list.
+  // Now we call validateRate() which is the same function used by production dispatch.
+  const rateResult = validateRate(fpsNum, fpsDen);
+  assert(rateResult.error === 'unsupported-rate', `validateRate(7, 1) should return unsupported-rate, got ${JSON.stringify(rateResult)}`);
+  assert(rateResult.fpsNum === 7 && rateResult.fpsDen === 1, `error should include fpsNum=7, fpsDen=1`);
+  assert(!rateResult.ok, `validateRate(7, 1) should NOT return ok`);
+
+  // Verify supported rates pass validateRate()
+  const supportedResult = validateRate(30000, 1001);
+  assert(supportedResult.ok === true, `validateRate(30000, 1001) should return ok`);
+  assert(supportedResult.grid === 23543520, `grid should be 23543520, got ${supportedResult.grid}`);
+
+  const supportedResult2 = validateRate(24, 1);
+  assert(supportedResult2.ok === true, `validateRate(24, 1) should return ok`);
+  assert(supportedResult2.grid === 29400000, `grid should be 29400000, got ${supportedResult2.grid}`);
+
+  // Verify other unsupported rates are also rejected by validateRate()
+  const unsupported1 = validateRate(999, 1);
+  assert(unsupported1.error === 'unsupported-rate', `validateRate(999, 1) should return unsupported-rate`);
+
+  const unsupported2 = validateRate(120, 1);
+  assert(unsupported2.error === 'unsupported-rate', `validateRate(120, 1) should return unsupported-rate`);
+
+  const unsupported3 = validateRate(15, 1);
+  assert(unsupported3.error === 'unsupported-rate', `validateRate(15, 1) should return unsupported-rate`);
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
