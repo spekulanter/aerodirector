@@ -1,141 +1,23 @@
 #!/usr/bin/env node
-// PR #219 edge-case validation — exercises the exact same algorithm as the
-// dispatch JS in Timeline-SeekIntoClip (native-ui-smoke.ps1 lines 1003-1042).
-// Tests 7 deterministic cases from the Codex edge-case audit.
+// PR #219 edge-case validation — exercises the SHARED production logic from
+// pr219-seek-logic.js (single source of truth for both production dispatch JS
+// and Node.js tests). Tests 21 deterministic cases from the Codex edge-case audit.
+// Refactored 2026-10-23 to close Codex review blockers: tests now execute the
+// same implementation used by dispatch, not test-local replicas.
 
-const FLICKS_PER_SECOND = 705600000;
-const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER; // 2^53 - 1
-
-// Supported FrameRate enum rates (from crates/aero-core/src/time.rs:274-300)
-const SUPPORTED_RATES = [
-  { num: 24, den: 1 },
-  { num: 25, den: 1 },
-  { num: 30, den: 1 },
-  { num: 30000, den: 1001 },
-  { num: 48, den: 1 },
-  { num: 50, den: 1 },
-  { num: 60, den: 1 },
-  { num: 60000, den: 1001 },
-];
-
-function computeGrid(fpsNum, fpsDen) {
-  const product = FLICKS_PER_SECOND * fpsDen;
-  if (product % fpsNum !== 0) throw new Error('non-integral grid');
-  return product / fpsNum;
-}
-
-// Exact replica of the dispatch JS algorithm from Timeline-SeekIntoClip
-function seekTarget(cs, ce, grid, phN) {
-  const dur = ce - cs;
-  // Production guard: dur safety check (added 2026-10-22)
-  if (!Number.isSafeInteger(dur)) return { error: 'unsafe-dur', csN: cs, ceN: ce, dur };
-
-  const first = Math.floor(cs / grid) + 1;
-  const last = Math.ceil(ce / grid) - 1;
-  if (first > last) return { error: 'no-interior-frame', cs, ce, dur, grid, first, last };
-
-  const midFlick = cs + Math.floor(dur / 2);
-  // Production guard: midFlick safety check
-  if (!Number.isSafeInteger(midFlick)) return { error: 'unsafe-midFlick', cs, dur, midFlick };
-
-  const midIdx = Math.round(midFlick / grid);
-  // Production guard: midIdx safety check
-  if (!Number.isSafeInteger(midIdx)) return { error: 'unsafe-midIdx', midFlick, grid, midIdx };
-
-  const candidate = Math.max(first, Math.min(last, midIdx));
-  let target = candidate * grid;
-  let altUsed = false;
-
-  if (phN !== null && target === phN) {
-    if (candidate + 1 <= last) { target = (candidate + 1) * grid; altUsed = true; }
-    else if (candidate - 1 >= first) { target = (candidate - 1) * grid; altUsed = true; }
-    else return { error: 'no-alternative-frame', cs, ce, dur, grid, first, last, playhead: phN, candidate };
-  }
-
-  // Production guard: delta safety check
-  const delta = target - cs;
-  if (!Number.isSafeInteger(delta)) return { error: 'unsafe-delta', target, cs, delta };
-
-  return { ok: true, targetFrame: target, firstGrid: first, lastGrid: last, candidateIndex: candidate, alternativeUsed: altUsed, grid };
-}
-
-// Production guard: malformed playhead rejection (added 2026-10-22)
-function validatePlayhead(phStr) {
-  if (phStr === null) return { ok: true, phN: null };
-  if (!/^-?\d+$/.test(phStr)) return { error: 'malformed-playhead', ph: phStr };
-  const phN = Number(phStr);
-  if (!Number.isSafeInteger(phN)) return { error: 'unsafe-playhead', ph: phStr, phN };
-  return { ok: true, phN };
-}
-
-// Production guard: geometry validation (added 2026-10-22)
-function validateGeometry(rect, dur, delta) {
-  if (!Number.isFinite(rect.left) || !Number.isFinite(rect.width) || rect.width <= 0) {
-    return { error: 'invalid-rect', left: rect.left, width: rect.width };
-  }
-  const pixelsPerFlick = rect.width / dur;
-  if (!Number.isFinite(pixelsPerFlick) || pixelsPerFlick <= 0) {
-    return { error: 'invalid-pixelsPerFlick', width: rect.width, dur, pixelsPerFlick };
-  }
-  const clientX = rect.left + delta * pixelsPerFlick;
-  if (!Number.isFinite(clientX)) {
-    return { error: 'invalid-clientX', left: rect.left, delta, pixelsPerFlick, clientX };
-  }
-  return { ok: true, pixelsPerFlick, clientX };
-}
-
-// Production guard: raw cs/ce string validation (added 2026-10-23, commit 9fdbc17)
-// Mirrors the production dispatch JS regex + Number() + isSafeInteger chain.
-function validateTemporalAttrs(csStr, ceStr) {
-  if (csStr === null || ceStr === null) return { error: 'missing-temporal-attrs', cs: csStr, ce: ceStr };
-  const intRe = /^-?\d+$/;
-  if (!intRe.test(csStr) || !intRe.test(ceStr)) return { error: 'malformed-temporal-attrs', cs: csStr, ce: ceStr };
-  const csN = Number(csStr), ceN = Number(ceStr);
-  if (!Number.isSafeInteger(csN) || !Number.isSafeInteger(ceN)) return { error: 'unsafe-integer', cs: csStr, ce: ceStr, csN, ceN };
-  return { ok: true, csN, ceN };
-}
-
-// Integrated dispatch pipeline — chains temporal validation → seek target → geometry validation.
-// Returns the result WITHOUT dispatching (no DOM, no MouseEvent). Proves that invalid geometry
-// prevents dispatch in the full pipeline, not just in isolated validateGeometry() calls.
-function runDispatchPipeline(csStr, ceStr, grid, phStr, rect) {
-  // Stage 1: raw string validation (production lines 1007-1014)
-  const temporal = validateTemporalAttrs(csStr, ceStr);
-  if (temporal.error) return { error: temporal.error, wouldDispatch: false, stage: 'temporal' };
-  const { csN, ceN } = temporal;
-
-  // Stage 2: dur safety (production lines 1017-1018)
-  const dur = ceN - csN;
-  if (!Number.isSafeInteger(dur)) return { error: 'unsafe-dur', csN, ceN, dur, wouldDispatch: false, stage: 'dur' };
-
-  // Stage 3: seek target computation (production lines 1019-1049)
-  const seek = seekTarget(csN, ceN, grid, null);
-  if (seek.error) {
-    // Validate playhead separately for diagnostic completeness
-    const phResult = validatePlayhead(phStr);
-    if (phResult.error) return { error: phResult.error, wouldDispatch: false, stage: 'playhead' };
-    return { error: seek.error, wouldDispatch: false, stage: 'seek' };
-  }
-
-  // Stage 4: playhead validation (production lines 1035-1040)
-  const phResult = validatePlayhead(phStr);
-  if (phResult.error) return { error: phResult.error, wouldDispatch: false, stage: 'playhead' };
-
-  // Re-run seek with actual playhead for collision handling
-  const seekWithPh = seekTarget(csN, ceN, grid, phResult.phN);
-  if (seekWithPh.error) return { error: seekWithPh.error, wouldDispatch: false, stage: 'seek' };
-
-  // Stage 5: delta safety (production lines 1050-1052)
-  const delta = seekWithPh.targetFrame - csN;
-  if (!Number.isSafeInteger(delta)) return { error: 'unsafe-delta', target: seekWithPh.targetFrame, cs: csN, delta, wouldDispatch: false, stage: 'delta' };
-
-  // Stage 6: geometry validation (production lines 1053-1065)
-  const geom = validateGeometry(rect, dur, delta);
-  if (geom.error) return { error: geom.error, wouldDispatch: false, stage: 'geometry' };
-
-  // All validations passed — production would dispatch here
-  return { ok: true, wouldDispatch: true, stage: 'dispatch', targetFrame: seekWithPh.targetFrame, clientX: geom.clientX, pixelsPerFlick: geom.pixelsPerFlick };
-}
+// Import shared production logic — single source of truth
+const {
+  FLICKS_PER_SECOND,
+  MAX_SAFE_INTEGER,
+  SUPPORTED_RATES,
+  validateRate,
+  computeGrid,
+  seekTarget,
+  validatePlayhead,
+  validateGeometry,
+  validateTemporalAttrs,
+  runDispatchPipeline,
+} = require('./pr219-seek-logic.js');
 
 let passed = 0, failed = 0;
 
@@ -553,10 +435,11 @@ test('Case 20: Integrated pipeline — validation order is temporal-first', () =
   assert(r3.wouldDispatch === false, `should NOT dispatch`);
 });
 
-// Case 21: Unsupported integral rate 7/1 — rejected by whitelist despite exact integer grid
-// Regression test: 705600000 / 7 = 100800000 (exact integer), but 7/1 is NOT in SUPPORTED_RATES.
-// Proves the strict whitelist rejects unsupported rates even when the math works out.
-test('Case 21: Unsupported integral rate 7/1 — rejected by whitelist despite exact grid', () => {
+// Case 21: Unsupported integral rate 7/1 — rejected by PRODUCTION validateRate() despite exact integer grid
+// Regression test: 705600000 / 7 = 100800000 (exact integer), but validateRate(7, 1) returns error.
+// This exercises the ACTUAL production rate validator from pr219-seek-logic.js, not a duplicate list.
+// Closes Codex review blocker: tests now execute the same implementation used by dispatch.
+test('Case 21: Unsupported integral rate 7/1 — rejected by production validateRate() despite exact grid', () => {
   // Verify 7/1 produces an exact integer grid (the math works)
   const fpsNum = 7, fpsDen = 1;
   const product = FLICKS_PER_SECOND * fpsDen; // 705600000
@@ -566,21 +449,32 @@ test('Case 21: Unsupported integral rate 7/1 — rejected by whitelist despite e
   assert(Number.isSafeInteger(grid7), `grid ${grid7} should be safe integer`);
   assert(grid7 > 0, `grid should be positive`);
 
-  // But 7/1 is NOT in the supported rates whitelist
-  const supportedRates = SUPPORTED_RATES.map(r => `${r.num}/${r.den}`);
-  const rate7 = `${fpsNum}/${fpsDen}`; // "7/1"
-  assert(!supportedRates.includes(rate7), `7/1 should NOT be in supported rates whitelist`);
+  // Call the ACTUAL production rate validator — this is the key change from the old test
+  // The old test only checked SUPPORTED_RATES.includes(), which is a duplicate list.
+  // Now we call validateRate() which is the same function used by production dispatch.
+  const rateResult = validateRate(fpsNum, fpsDen);
+  assert(rateResult.error === 'unsupported-rate', `validateRate(7, 1) should return unsupported-rate, got ${JSON.stringify(rateResult)}`);
+  assert(rateResult.fpsNum === 7 && rateResult.fpsDen === 1, `error should include fpsNum=7, fpsDen=1`);
+  assert(!rateResult.ok, `validateRate(7, 1) should NOT return ok`);
 
-  // Verify all supported rates are in the whitelist (sanity check)
-  assert(supportedRates.includes('24/1'), '24/1 should be supported');
-  assert(supportedRates.includes('30/1'), '30/1 should be supported');
-  assert(supportedRates.includes('30000/1001'), '30000/1001 should be supported');
-  assert(supportedRates.includes('60/1'), '60/1 should be supported');
+  // Verify supported rates pass validateRate()
+  const supportedResult = validateRate(30000, 1001);
+  assert(supportedResult.ok === true, `validateRate(30000, 1001) should return ok`);
+  assert(supportedResult.grid === 23543520, `grid should be 23543520, got ${supportedResult.grid}`);
 
-  // Verify other unsupported rates are also rejected
-  assert(!supportedRates.includes('999/1'), '999/1 should not be supported');
-  assert(!supportedRates.includes('120/1'), '120/1 should not be supported');
-  assert(!supportedRates.includes('15/1'), '15/1 should not be supported');
+  const supportedResult2 = validateRate(24, 1);
+  assert(supportedResult2.ok === true, `validateRate(24, 1) should return ok`);
+  assert(supportedResult2.grid === 29400000, `grid should be 29400000, got ${supportedResult2.grid}`);
+
+  // Verify other unsupported rates are also rejected by validateRate()
+  const unsupported1 = validateRate(999, 1);
+  assert(unsupported1.error === 'unsupported-rate', `validateRate(999, 1) should return unsupported-rate`);
+
+  const unsupported2 = validateRate(120, 1);
+  assert(unsupported2.error === 'unsupported-rate', `validateRate(120, 1) should return unsupported-rate`);
+
+  const unsupported3 = validateRate(15, 1);
+  assert(unsupported3.error === 'unsupported-rate', `validateRate(15, 1) should return unsupported-rate`);
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
