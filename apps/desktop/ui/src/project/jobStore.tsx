@@ -9,6 +9,10 @@ import { generationInFlight, hasActiveJob, needsRefresh, recordOwner } from './j
 import type { Ownership } from './jobSession';
 import { useProject } from './store';
 
+export function isClearableExport(job: { kind: string; state: string }): boolean {
+  return job.kind === 'Export' && (job.state === 'Done' || job.state === 'Failed');
+}
+
 interface JobContextValue {
   jobs: Record<number, JobStatus>;
   // Pull the authoritative status for a job after submitting it. Events can
@@ -42,7 +46,7 @@ interface JobContextValue {
     seconds: number,
     scope?: RegenScope,
   ) => Promise<string | null>;
-  // Remove completed/failed/cancelled export jobs from history.
+  // Remove completed/failed export jobs from history (Done + Failed only; Cancelled preserved).
   clearCompletedExports: () => void;
 }
 
@@ -170,8 +174,7 @@ export function JobProvider({ children }: { children: ReactNode }) {
     setJobs((prev) => {
       const next: Record<number, JobStatus> = {};
       for (const job of Object.values(prev)) {
-        const isTerminalExport = job.kind === 'Export' && (job.state === 'Done' || job.state === 'Failed' || job.state === 'Cancelled');
-        if (!isTerminalExport) next[job.id] = job;
+        if (!isClearableExport(job)) next[job.id] = job;
       }
       return next;
     });

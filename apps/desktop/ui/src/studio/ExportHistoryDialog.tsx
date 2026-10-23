@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
-import { useJobs } from '../project/jobStore';
+import { useJobs, isClearableExport } from '../project/jobStore';
 import { nativeApi } from '../api/native';
 import type { JobStatus } from '../bindings';
 
@@ -194,7 +194,10 @@ export function ExportHistoryDialog({ onClose }: ExportHistoryDialogProps) {
     return counts;
   }, [exportJobs]);
 
-  const clearableCount = filterCounts.Completed + filterCounts.Failed;
+  const clearableCount = useMemo(
+    () => exportJobs.filter(isClearableExport).length,
+    [exportJobs],
+  );
 
   useEffect(() => {
     if (clearableCount === 0) setConfirmingClear(false);
