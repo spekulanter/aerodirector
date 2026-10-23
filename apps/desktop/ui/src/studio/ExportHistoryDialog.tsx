@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
-import { useJobs } from '../project/jobStore';
+import { useJobs, isClearableExport } from '../project/jobStore';
 import type { JobStatus } from '../bindings';
 
 type StatusFilter = 'All' | 'Active' | 'Completed' | 'Failed';
@@ -113,7 +113,7 @@ function ExportJobRow({ job }: { job: JobStatus }) {
 }
 
 export function ExportHistoryDialog({ onClose }: ExportHistoryDialogProps) {
-  const { jobs } = useJobs();
+  const { jobs, clearCompletedExports } = useJobs();
   const [filter, setFilter] = useState<StatusFilter>('All');
 
   const exportJobs = useMemo(
@@ -138,31 +138,62 @@ export function ExportHistoryDialog({ onClose }: ExportHistoryDialogProps) {
     return counts;
   }, [exportJobs]);
 
+  const clearableCount = useMemo(
+    () => exportJobs.filter(isClearableExport).length,
+    [exportJobs],
+  );
+
+  const handleClear = () => {
+    clearCompletedExports();
+    setFilter('All');
+  };
+
   return (
     <Modal onClose={onClose} aria-label="Export History">
       <h2>Export History</h2>
 
       {exportJobs.length > 0 && (
-        <div style={{ display: 'flex', gap: '4px', marginBottom: '8px' }}>
-          {STATUS_FILTERS.map((f) => (
+        <div style={{ display: 'flex', gap: '4px', marginBottom: '8px', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: '4px', flex: 1 }}>
+            {STATUS_FILTERS.map((f) => (
+              <button
+                key={f.value}
+                onClick={() => setFilter(f.value)}
+                aria-pressed={filter === f.value}
+                style={{
+                  padding: '4px 10px',
+                  fontSize: '11px',
+                  fontWeight: filter === f.value ? 600 : 400,
+                  borderRadius: '4px',
+                  border: '1px solid var(--color-border, #ccc)',
+                  background: filter === f.value ? 'var(--color-bg-active, #e0e7ff)' : 'transparent',
+                  color: filter === f.value ? 'var(--color-text, #111)' : 'var(--color-text-muted, #666)',
+                  cursor: 'pointer',
+                }}
+              >
+                {f.label} ({filterCounts[f.value]})
+              </button>
+            ))}
+          </div>
+          {clearableCount > 0 && (
             <button
-              key={f.value}
-              onClick={() => setFilter(f.value)}
-              aria-pressed={filter === f.value}
+              onClick={handleClear}
+              aria-label={`Clear ${clearableCount} completed export${clearableCount !== 1 ? 's' : ''}`}
               style={{
                 padding: '4px 10px',
                 fontSize: '11px',
-                fontWeight: filter === f.value ? 600 : 400,
+                fontWeight: 500,
                 borderRadius: '4px',
                 border: '1px solid var(--color-border, #ccc)',
-                background: filter === f.value ? 'var(--color-bg-active, #e0e7ff)' : 'transparent',
-                color: filter === f.value ? 'var(--color-text, #111)' : 'var(--color-text-muted, #666)',
+                background: 'transparent',
+                color: 'var(--color-text-muted, #666)',
                 cursor: 'pointer',
+                whiteSpace: 'nowrap',
               }}
             >
-              {f.label} ({filterCounts[f.value]})
+              Clear ({clearableCount})
             </button>
-          ))}
+          )}
         </div>
       )}
 
