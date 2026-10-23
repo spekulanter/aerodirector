@@ -65,6 +65,24 @@ export type JobDisposition =
   | 'failed'
   | 'cancelled';
 
+// Human-readable summary of what a submission will do, shown in the form
+// before the user clicks Generate/Regenerate. Gives the user confidence about
+// the plan without requiring a backend round-trip.
+export function planContextSummary(
+  kind: 'OneTap' | 'Regenerate',
+  style: 'Highlight' | 'Cinematic',
+  durationSeconds: number,
+  mediaCount: number,
+  clipCount: number,
+): string {
+  if (kind === 'OneTap') {
+    const noun = mediaCount === 1 ? 'media item' : 'media items';
+    return `Create a ${durationSeconds}s ${style} from ${mediaCount} ${noun}`;
+  }
+  const clipNoun = clipCount === 1 ? 'clip' : 'clips';
+  return `Regenerate tail (${clipCount} ${clipNoun} on timeline) — ${durationSeconds}s ${style}`;
+}
+
 export function classifyJob(job: JobStatus | undefined): JobDisposition {
   if (job === undefined) return 'pending';
   switch (job.state) {

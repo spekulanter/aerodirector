@@ -110,6 +110,35 @@ export function deriveGridFlicks(clips: readonly TimelineClip[]): bigint | null 
   return g > 0n ? g : null;
 }
 
+// Pixels per flick needed to fit all clips within a container width.
+// Returns null when the inputs cannot produce a meaningful zoom (no clips,
+// zero-length sequence, non-positive container, or padding eats all space).
+export interface FitZoomClip {
+  sequence_start: number;
+  duration: number;
+}
+
+export function computeFitZoom(
+  clips: readonly FitZoomClip[],
+  containerWidth: number,
+  padding = 0,
+): number | null {
+  if (clips.length === 0 || containerWidth <= 0) return null;
+  let minStart = clips[0].sequence_start;
+  let maxEnd = clips[0].sequence_start + clips[0].duration;
+  for (let i = 1; i < clips.length; i++) {
+    const c = clips[i];
+    if (c.sequence_start < minStart) minStart = c.sequence_start;
+    const end = c.sequence_start + c.duration;
+    if (end > maxEnd) maxEnd = end;
+  }
+  const span = maxEnd - minStart;
+  if (span <= 0) return null;
+  const available = containerWidth - 2 * padding;
+  if (available <= 0) return null;
+  return available / span;
+}
+
 // Nominal timecode for a frame index, matching formatSeqTime's base = ceil(fps).
 export function formatFrameTimecode(frames: bigint, rate: Rational): string {
   const fps = (rate.num + rate.den - 1n) / rate.den;

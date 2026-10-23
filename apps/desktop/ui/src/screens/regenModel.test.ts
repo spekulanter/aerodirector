@@ -37,7 +37,7 @@ const text = (s: RegenSummary) => {
   };
   const v = describeRegeneration(short);
   assert(v.tone === 'short' && !reachedTarget(short), 'shortage is not success');
-  assert(v.headline.includes('100 frames') && v.headline.includes('not enough usable footage'), 'exact shortfall and reason shown');
+  assert(v.headline.includes('100 frames') && v.headline.includes('not enough usable clips'), 'exact shortfall and reason shown');
   for (const reason of ['BatchLimit', 'PinnedTail'] as const) {
     assert(describeRegeneration({ ...short, shortfall_reason: reason }).tone === 'short', `${reason} is a shortage`);
   }
@@ -124,7 +124,7 @@ const text = (s: RegenSummary) => {
   assert(vShort.tone === 'short', 'short tone');
   assert(
     vShort.headline ===
-      'All unprotected parts were regenerated but are shorter than requested: 100 frames (00:00:03:10) short because there was not enough usable footage.',
+      'All unprotected parts were regenerated but are shorter than requested: 100 frames (00:00:03:10) short because not enough usable clips were found — try importing more media or adjusting your pin ranges.',
     'exact short headline'
   );
 }

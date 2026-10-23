@@ -1,8 +1,41 @@
-import type { RegenScope } from '../bindings.ts';
+import type { RegenScope, OneTapStyle } from '../bindings.ts';
 
 // Pure Quick Adjust UI decisions, kept framework-free so they can be unit tested
 // with `node --test`. Quick Adjust always submits 'Regenerate' and blocks on
 // an empty timeline (unlike OneTap, which uses 'OneTap' for 0 clips).
+
+// Human-readable duration label: "30s", "1m", "1m 30s".
+export function formatDurationLabel(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return s === 0 ? `${m}m` : `${m}m ${s}s`;
+}
+
+// Suggest the duration preset closest to the current timeline duration.
+// If the timeline exceeds all presets, returns 'custom' with the current value.
+export function suggestDurationPreset(
+  currentSec: number,
+  presets: readonly number[],
+): { preset: number | 'custom'; customValue: string } {
+  if (currentSec <= 0 || presets.length === 0) {
+    return { preset: presets[0] ?? 30, customValue: String(presets[0] ?? 30) };
+  }
+  const maxPreset = Math.max(...presets);
+  if (currentSec > maxPreset) {
+    return { preset: 'custom', customValue: String(Math.round(currentSec)) };
+  }
+  let closest = presets[0];
+  let closestDist = Math.abs(currentSec - closest);
+  for (let i = 1; i < presets.length; i++) {
+    const dist = Math.abs(currentSec - presets[i]);
+    if (dist < closestDist) {
+      closest = presets[i];
+      closestDist = dist;
+    }
+  }
+  return { preset: closest, customValue: String(closest) };
+}
 
 // Quick Adjust is a regeneration: the timeline must have at least one clip.
 // An empty timeline should use One Tap for the initial plan instead.
@@ -20,6 +53,9 @@ export function quickAdjustEligibilityMessage({
 }
 
 export const DEFAULT_QUICK_ADJUST_SCOPE: RegenScope = 'EndOfTimeline';
+export const DEFAULT_QUICK_ADJUST_STYLE: OneTapStyle = 'Highlight';
+export const DEFAULT_QUICK_ADJUST_DURATION_PRESET: number | 'custom' = 30;
+export const DEFAULT_QUICK_ADJUST_CUSTOM_DURATION = '30';
 
 export interface QuickAdjustScopeOption {
   scope: RegenScope;

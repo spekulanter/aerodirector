@@ -89,6 +89,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const [viewSession, setViewSession] = useState<number | null>(sessionId);
   const [dragClipId, setDragClipId] = useState<string | null>(null);
   const [dropIndicatorLeft, setDropIndicatorLeft] = useState<number | null>(null);
+  const [zoom, setZoom] = useState(1.0);
   const toggleInFlight = useRef(false);
   const clipRefs = useRef(new Map<string, HTMLDivElement>());
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -103,6 +104,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     setViewSession(sessionId);
     setPlayhead(0);
     setSelected(null);
+    setZoom(1.0);
   }
 
   // One authoritative frame for stepping, trimming, mouse snapping and every
@@ -240,6 +242,13 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         }
         const delta = key === ',' ? -grid : grid;
         setPlayhead((p) => Math.max(0, Number(snapToFlicks(BigInt(p) + delta, grid))));
+      } else if (key === 'Home') {
+        e.preventDefault();
+        setPlayhead(0);
+      } else if (key === 'End') {
+        e.preventDefault();
+        const timelineEnd = clips.length > 0 ? Math.max(...clips.map(clipEnd)) : 0;
+        setPlayhead(timelineEnd);
       } else if (e.altKey && e.shiftKey && (key === 'ArrowLeft' || key === 'ArrowRight')) {
         e.preventDefault();
         if (grid === null) {
@@ -362,16 +371,41 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
 
   const onTimelineClick = (e: MouseEvent<HTMLDivElement>) => {
     if (clips.length === 0) return;
+    setSelected(null);
+    onClipSelect?.(null);
     setPlayheadFromClientX(e.clientX);
   };
 
+  const onFit = () => {
+    const container = containerRef.current;
+    if (!container || clips.length === 0) return;
+    const containerWidth = container.clientWidth;
+    const totalDuration = clips.reduce((sum, c) => sum + c.duration, 0);
+    if (totalDuration <= 0) return;
+    const naturalWidth = totalDuration / 10000000;
+    const padding = 16;
+    const available = containerWidth - 2 * padding;
+    if (available <= 0) return;
+    setZoom(available / naturalWidth);
+    container.scrollLeft = 0;
+  };
+
   const end = clips.length > 0 ? Math.max(...clips.map(clipEnd)) : 0;
+
+  // Clip the playhead is inside (if any) and local time within that clip.
+  const playheadClip = clips.find((c) => c.sequence_start <= playhead && playhead < clipEnd(c)) ?? null;
+  const playheadLocal = playheadClip ? playhead - playheadClip.sequence_start : 0;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
       <div style={{ marginBottom: 'var(--space-2)', display: 'flex', gap: 'var(--space-3)', alignItems: 'center' }}>
         <span>Timeline — click to set playhead, click clip to select</span>
         <span className="StatusMono">playhead {timecode(playhead)}</span>
+        {playheadClip && (
+          <span className="StatusMono" title={`clip start ${timecode(playheadClip.sequence_start)}`}>
+            in {parseId(playheadClip.clip_id)?.value.toString(16) ?? playheadClip.clip_id} · {timecode(playheadLocal)} / {timecode(playheadClip.duration)}
+          </span>
+        )}
         <span className="StatusMono">end {timecode(end)}</span>
         <button
           type="button"
@@ -389,10 +423,21 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           {toggle.kind === 'ready' ? toggle.description : toggle.reason}
         </span>
         <span className="StatusMono">sel: {selected === null ? '—' : parseId(selected)?.value.toString(16) ?? selected}</span>
+        <button
+          type="button"
+          className="Button"
+          disabled={clips.length === 0}
+          aria-label="Fit all clips in timeline view"
+          title="Fit all clips in view"
+          onClick={onFit}
+        >
+          Fit
+        </button>
       </div>
       <PinControls clips={clips} selectedId={selected} />
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
         keys: , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
+        Home/End timeline start/end ·
         S split · [ ] trim ±1f (Shift extends) · M move to playhead · Del delete ·
         Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · Ctrl+Z/Y undo/redo
       </div>
@@ -422,7 +467,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
               else clipRefs.current.delete(c.clip_id);
             }}
             className={`TimelineClip ${selected === c.clip_id ? 'selected' : ''} ${dragClipId === c.clip_id ? 'dragging' : ''}`}
-            style={{ width: `${Math.max(100, c.duration / 10000000)}px` }}
+            style={{ width: `${Math.max(100, (c.duration / 10000000) * zoom)}px` }}
             draggable={!busy && grid !== null}
             onDragStart={(e) => onClipDragStart(e, c.clip_id)}
             onDragEnd={onDragEnd}

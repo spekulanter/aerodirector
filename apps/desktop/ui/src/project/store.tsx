@@ -12,6 +12,7 @@ import { canRetry, initialRate, rateReducer } from './rateState';
 import type { RateStatus } from './rateState';
 import { decideInit, decideOpenOrCreate, decideResync, initialSession, sessionReducer } from './jobSession';
 import { recordRecentProject, removeRecentProject, shouldRemoveRecentOnOpenFailure } from './recentProjects';
+import { attemptNativeProjectOpen } from './attemptNativeProjectOpen';
 
 type Adapter = typeof nativeApi | typeof demoApi;
 
@@ -192,8 +193,8 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
             return;
           }
           lifecycleEpoch.current += 1;
-          opened = await nativeApi.openProject(path);
-          recordRecentProject(path);
+          await attemptNativeProjectOpen(path, nativeApi.openProject);
+          opened = await api.getState();
         } else {
           lifecycleEpoch.current += 1;
           opened = await api.openProject();
@@ -236,20 +237,11 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
           // Keep the entry unless the error confirms the project is gone; the
           // native "io" code conflates NotFound with transient failures, so a
           // plain reopen error must not drop the row (see recentProjects.ts).
-          if (shouldRemoveRecentOnOpenFailure(error)) removeRecentProject(path);
+          if (shouldRemoveRecentOnOpenFailure(error, path)) removeRecentProject(path);
           throw error;
         }
       }),
     [api, run, resetRate, loadRate],
-  );
-
-  const save = useCallback(
-    () =>
-      run(async () => {
-        await api.save();
-        setState(await api.getState());
-      }),
-    [api, run],
   );
 
   const saveAs = useCallback(
@@ -269,6 +261,23 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         setState(await api.getState());
       }),
     [api, run],
+  );
+
+  const save = useCallback(
+    () =>
+      run(async () => {
+        try {
+          await api.save();
+        } catch (error) {
+          if (error instanceof CommandError && error.code === 'path_required') {
+            await saveAs();
+            return;
+          }
+          throw error;
+        }
+        setState(await api.getState());
+      }),
+    [api, run, saveAs],
   );
 
   const closeProject = useCallback(

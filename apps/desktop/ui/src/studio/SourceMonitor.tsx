@@ -53,6 +53,14 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
       } else if (e.key === 'o' || e.key === 'O') {
         setMarkOut(position);
         setMessage(null);
+      } else if (e.key === 'j' || e.key === 'J') {
+        e.preventDefault();
+        setPosition(markIn);
+        setMessage(null);
+      } else if (e.key === 'k' || e.key === 'K') {
+        e.preventDefault();
+        setPosition(markOut);
+        setMessage(null);
       } else if (e.key === 'e' || e.key === 'E') {
         e.preventDefault();
         if (markIn > markOut) {
@@ -78,6 +86,21 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
     return () => window.removeEventListener('keydown', handler);
   }, [busy, media, rate, frameCount, position, markIn, markOut, usedClipIds, edit]);
 
+  const handleBarClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!media || frameCount <= 1) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = (e.clientX - rect.left) / rect.width;
+    setPosition(Math.round(ratio * (frameCount - 1)));
+    setMessage(null);
+  };
+
+  const lastFrame = Math.max(0, frameCount - 1);
+  const posPercent = lastFrame > 0 ? (position / lastFrame) * 100 : 0;
+  const inPercent = lastFrame > 0 ? (Math.min(markIn, lastFrame) / lastFrame) * 100 : 0;
+  const outPercent = lastFrame > 0 ? (Math.min(markOut, lastFrame) / lastFrame) * 100 : 0;
+  const rangeLeft = Math.min(inPercent, outPercent);
+  const rangeWidth = Math.abs(outPercent - inPercent);
+
   if (!media) {
     return <div className="Monitor" style={{ flex: 1, flexDirection: 'column' }}>Source Monitor — select media in the Media Bin</div>;
   }
@@ -87,8 +110,48 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
       Source Monitor — {media.original_path.split(/[\\/]/).pop()}
       <br />
       frame {position} / {frameCount - 1} · in {markIn} · out {markOut}
+      <div
+        role="slider"
+        aria-label="Source position"
+        aria-valuenow={position}
+        aria-valuemin={0}
+        aria-valuemax={lastFrame}
+        tabIndex={-1}
+        onClick={handleBarClick}
+        style={{
+          position: 'relative',
+          height: '16px',
+          marginTop: '6px',
+          marginBottom: '4px',
+          background: 'var(--color-surface-secondary, #2a2a2a)',
+          borderRadius: '3px',
+          cursor: 'pointer',
+          overflow: 'hidden',
+        }}
+      >
+        <div style={{
+          position: 'absolute',
+          top: 0,
+          left: `${rangeLeft}%`,
+          width: `${Math.max(rangeWidth, 0.5)}%`,
+          height: '100%',
+          background: 'var(--color-primary-dim, rgba(100, 160, 255, 0.25))',
+          borderLeft: '1px solid var(--color-primary, #6af)',
+          borderRight: '1px solid var(--color-primary, #6af)',
+        }} />
+        <div style={{
+          position: 'absolute',
+          top: 0,
+          left: `${posPercent}%`,
+          width: '2px',
+          height: '100%',
+          background: 'var(--color-text, #fff)',
+          transform: 'translateX(-1px)',
+          pointerEvents: 'none',
+        }} />
+      </div>
       <br />
-      ←/→ step frame · I mark in · O mark out · E append
+      ←/→ step frame · I mark in · O mark out · J jump to in · K jump to out · E append
       {message && <span style={{ color: 'var(--color-danger)' }}> · {message}</span>}
     </div>
   );

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Screen } from './screens/types';
 import { Home } from './screens/Home';
 import { Import } from './screens/Import';
@@ -7,7 +7,9 @@ import { OneTap } from './screens/OneTap';
 import { QuickAdjust } from './screens/QuickAdjust';
 import { Button } from './components/Button';
 import { ErrorBanner } from './components/ErrorBanner';
+import { AboutDialog } from './components/AboutDialog';
 import { NewProjectModal } from './project/NewProjectModal';
+import { ProjectStatusDot } from './components/ProjectStatusDot';
 import { ProjectProvider, useProject } from './project/store';
 import { JobProvider, useJobs } from './project/jobStore';
 
@@ -16,9 +18,22 @@ export type { Screen };
 function Shell() {
   const [screen, setScreen] = useState<Screen>('Home');
   const [showNewProject, setShowNewProject] = useState(false);
+  const [showAbout, setShowAbout] = useState(false);
   const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, closeProject, undo, redo } =
     useProject();
   const { generationBusy } = useJobs();
+
+  // Prompt the user before closing the browser tab or native window while the
+  // open project has unsaved changes. The Tauri WebView2 forwards the native
+  // close as a beforeunload event, so this single listener covers both.
+  useEffect(() => {
+    if (!state?.dirty) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [state?.dirty]);
 
   const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
   const status = state
@@ -31,6 +46,7 @@ function Shell() {
       <div className="TopBar">
         <div className="TopBar-title">AeroDirector Project</div>
         <div className="TopBar-actions">
+          {screen !== 'Home' && <Button onClick={() => setScreen('Home')}>Projects</Button>}
           <Button onClick={() => setShowNewProject(true)} disabled={busy}>New</Button>
           <Button onClick={() => void openProject()} disabled={busy}>Open</Button>
           <Button onClick={() => void save()} disabled={busy || state === null}>Save</Button>
@@ -38,10 +54,11 @@ function Shell() {
           <Button onClick={() => void closeProject()} disabled={busy || state === null}>Close</Button>
           <Button onClick={() => void undo()} disabled={busy || generationBusy || !(state?.revision.can_undo ?? false)}>Undo</Button>
           <Button onClick={() => void redo()} disabled={busy || generationBusy || !(state?.revision.can_redo ?? false)}>Redo</Button>
+          <Button onClick={() => setShowAbout(true)}>About</Button>
         </div>
         <div className="TopBar-status">
           <span className={`ModeChip ModeChip--${mode}`}>{mode === 'native' ? 'NATIVE' : 'BROWSER DEMO'}</span>
-          {busy ? 'Working…' : status}
+          {busy ? 'Working…' : <><ProjectStatusDot />{status}</>}
         </div>
       </div>
       {failure && <ErrorBanner message={`${failure.code}: ${failure.message}`} onDismiss={dismissFailure} />}
@@ -67,6 +84,7 @@ function Shell() {
           }}
         />
       )}
+      {showAbout && <AboutDialog onClose={() => setShowAbout(false)} />}
     </div>
   );
 }

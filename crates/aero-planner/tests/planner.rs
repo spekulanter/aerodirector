@@ -407,23 +407,24 @@ fn batch_limit_is_an_explicit_shortfall() {
         &reports,
     )
     .unwrap();
-    assert_eq!(p.clips.len(), 50);
-    assert_eq!((p.achieved_frames, p.shortfall_frames), (1500, 1200));
+    // Highlight: 48 clips + 2 audio fades = 50 commands (MAX_BATCH_COMMANDS).
+    assert_eq!(p.clips.len(), 48);
+    assert_eq!((p.achieved_frames, p.shortfall_frames), (1440, 1260));
     assert_eq!(p.shortfall_reason, Some(Shortfall::BatchLimit));
     assert!(
-        p.outcomes[50..]
+        p.outcomes[48..]
             .iter()
             .all(|o| o.decision == Decision::Skipped(SkipReason::BatchLimit))
     );
     let mut s = session(FrameRate::Fps30, &media);
     apply_initial_plan(&mut s, Rev(0), &p).unwrap();
-    assert_eq!(s.timeline_view().unwrap().clips.len(), 50);
+    assert_eq!(s.timeline_view().unwrap().clips.len(), 48);
 }
 
 #[test]
-fn cinematic_batch_limit_at_25_clips_with_49_commands() {
-    // Cinematic style: 25 clips = 25 Append + 24 SetTransition = 49 commands.
-    // Reaching 25 clips with remaining target should report BatchLimit.
+fn cinematic_batch_limit_at_24_clips_with_49_commands() {
+    // Cinematic style: 24 clips = 24 Append + 23 SetTransition + 2 SetAudioFade = 49 commands.
+    // Reaching 24 clips with remaining target should report BatchLimit.
     let media = [media(1, (30, 1), 3000)];
     let reports = [(MediaId(1), report((30, 1), 3000, &windows(60, 30)))];
     let p = plan(
@@ -432,62 +433,67 @@ fn cinematic_batch_limit_at_25_clips_with_49_commands() {
         &reports,
     )
     .unwrap();
-    assert_eq!(p.clips.len(), 25, "Cinematic caps at 25 clips");
-    // 25 clips with 24-frame transitions: 25 + 24 = 49 commands.
+    assert_eq!(p.clips.len(), 24, "Cinematic caps at 24 clips");
+    // 24 clips with 24-frame transitions and 2 audio fades: 24 + 23 + 2 = 49 commands.
     let command_count = p.clips.len()
         + p.clips
             .iter()
             .filter(|c| c.transition_in_frames > 0)
-            .count();
-    assert_eq!(command_count, 49, "25 Append + 24 SetTransition");
+            .count()
+        + 2; // 2 audio fade commands
+    assert_eq!(
+        command_count, 49,
+        "24 Append + 23 SetTransition + 2 SetAudioFade"
+    );
     assert_eq!(
         p.shortfall_reason,
         Some(Shortfall::BatchLimit),
-        "reaching 25-clip cap reports BatchLimit"
+        "reaching 24-clip cap reports BatchLimit"
     );
     assert!(p.achieved_frames < p.target_frames, "remaining target");
     assert!(
-        p.outcomes[25..]
+        p.outcomes[24..]
             .iter()
             .all(|o| o.decision == Decision::Skipped(SkipReason::BatchLimit))
     );
     let mut s = session(FrameRate::Fps30, &media);
     apply_initial_plan(&mut s, Rev(0), &p).unwrap();
-    assert_eq!(s.timeline_view().unwrap().clips.len(), 25);
+    assert_eq!(s.timeline_view().unwrap().clips.len(), 24);
 }
 
 #[test]
 fn apply_rejects_plan_exceeding_max_batch_commands() {
     // Regression: apply_initial_plan must count actual commands (Append +
-    // SetTransition), not just clips. A Cinematic plan with 26 clips produces
-    // 26 + 25 = 51 commands, exceeding MAX_BATCH_COMMANDS (50).
+    // SetTransition + SetAudioFade), not just clips. A Cinematic plan with 25 clips produces
+    // 25 + 24 + 2 = 51 commands, exceeding MAX_BATCH_COMMANDS (50).
     use aero_core::history::MAX_BATCH_COMMANDS;
 
     let media = [media(1, (30, 1), 3000)];
     let reports = [(MediaId(1), report((30, 1), 3000, &windows(60, 30)))];
-    // Build a valid 25-clip Cinematic plan (49 commands, within limit).
+    // Build a valid 24-clip Cinematic plan (49 commands, within limit).
     let mut p = plan(
         &request(Style::Cinematic, 90, FrameRate::Fps30),
         &media,
         &reports,
     )
     .unwrap();
-    assert_eq!(p.clips.len(), 25);
-    // Manually extend to 26 clips by duplicating the last clip with a new id.
+    assert_eq!(p.clips.len(), 24);
+    // Manually extend to 25 clips by duplicating the last clip with a new id.
     // This simulates a plan that bypassed the planner's clip cap.
-    let mut extra = p.clips[24].clone();
-    extra.clip_id = ClipId(125);
+    let mut extra = p.clips[23].clone();
+    extra.clip_id = ClipId(124);
     extra.source_in_frame = 2700;
     extra.source_out_frame = 2730;
     extra.sequence_frames = 30;
     extra.transition_in_frames = 24;
     p.clips.push(extra);
-    // 26 clips with 25 transitions = 51 commands > MAX_BATCH_COMMANDS.
+    // 25 clips with 24 transitions and 2 audio fades = 51 commands > MAX_BATCH_COMMANDS.
     let command_count = p.clips.len()
         + p.clips
             .iter()
             .filter(|c| c.transition_in_frames > 0)
-            .count();
+            .count()
+        + 2; // 2 audio fade commands
     assert_eq!(command_count, 51);
     assert!(command_count > MAX_BATCH_COMMANDS);
 
@@ -602,4 +608,93 @@ fn whole_plan_is_one_undo_and_redo_step() {
     assert!(s.timeline_view().unwrap().clips.is_empty());
     assert_eq!(s.redo(Rev(2)).unwrap(), Rev(3));
     assert_eq!(s.timeline_view().unwrap(), view);
+}
+
+#[test]
+fn initial_plan_sets_audio_bookend_fades() {
+    // One Tap plans add a 1-second fade-in on the first clip and a 1-second
+    // fade-out on the last clip so generated timelines have smooth audio edges.
+    let media = [media(1, (30, 1), 900)];
+    let reports = [(MediaId(1), report((30, 1), 900, &windows(3, 90)))];
+    let p = plan(
+        &request(Style::Cinematic, 30, FrameRate::Fps30),
+        &media,
+        &reports,
+    )
+    .unwrap();
+    assert!(p.clips.len() >= 2, "need at least 2 clips to test bookends");
+    let requests = p.requests().unwrap();
+    // Find the fade commands
+    let fade_in = requests
+        .iter()
+        .find(|r| matches!(r, EditRequest::SetAudioFadeIn { .. }));
+    let fade_out = requests
+        .iter()
+        .find(|r| matches!(r, EditRequest::SetAudioFadeOut { .. }));
+    assert!(fade_in.is_some(), "plan should include SetAudioFadeIn");
+    assert!(fade_out.is_some(), "plan should include SetAudioFadeOut");
+    // Verify they target the first and last clips
+    if let Some(EditRequest::SetAudioFadeIn { clip_id, duration }) = fade_in {
+        assert_eq!(*clip_id, p.clips[0].clip_id);
+        assert_eq!(duration.0, 705_600_000); // 1 second in flicks
+    }
+    if let Some(EditRequest::SetAudioFadeOut { clip_id, duration }) = fade_out {
+        assert_eq!(*clip_id, p.clips.last().unwrap().clip_id);
+        assert_eq!(duration.0, 705_600_000); // 1 second in flicks
+    }
+}
+
+#[test]
+fn single_clip_plan_gets_both_bookend_fades() {
+    // When a plan has only one clip, it is both first and last, so it gets both fades.
+    let media = [media(1, (30, 1), 900)];
+    let reports = [(MediaId(1), report((30, 1), 900, &[(0, 90, 800)]))];
+    let p = plan(
+        &request(Style::Highlight, 3, FrameRate::Fps30),
+        &media,
+        &reports,
+    )
+    .unwrap();
+    assert_eq!(p.clips.len(), 1);
+    let requests = p.requests().unwrap();
+    let fade_in_count = requests
+        .iter()
+        .filter(|r| matches!(r, EditRequest::SetAudioFadeIn { .. }))
+        .count();
+    let fade_out_count = requests
+        .iter()
+        .filter(|r| matches!(r, EditRequest::SetAudioFadeOut { .. }))
+        .count();
+    assert_eq!(fade_in_count, 1, "single clip gets fade-in");
+    assert_eq!(fade_out_count, 1, "single clip gets fade-out");
+}
+
+#[test]
+fn applied_plan_sets_clip_audio_fades() {
+    // After applying a plan, the first clip has audio_fade_in and the last has audio_fade_out.
+    use aero_core::time::SeqTime;
+    let media = [media(1, (30, 1), 900)];
+    let reports = [(MediaId(1), report((30, 1), 900, &windows(3, 90)))];
+    let p = plan(
+        &request(Style::Cinematic, 30, FrameRate::Fps30),
+        &media,
+        &reports,
+    )
+    .unwrap();
+    let mut s = session(FrameRate::Fps30, &media);
+    apply_initial_plan(&mut s, Rev(0), &p).unwrap();
+    let view = s.timeline_view().unwrap();
+    let first = &view.clips[0];
+    let last = view.clips.last().unwrap();
+    // First clip should have fade-in (1 second = 705,600,000 flicks)
+    assert_eq!(first.audio_fade_in, SeqTime(705_600_000));
+    // Last clip should have fade-out (1 second = 705,600,000 flicks)
+    assert_eq!(last.audio_fade_out, SeqTime(705_600_000));
+    // Middle clips should have no fades (unless they are also first/last)
+    if view.clips.len() > 2 {
+        for clip in &view.clips[1..view.clips.len() - 1] {
+            assert_eq!(clip.audio_fade_in, SeqTime::ZERO);
+            assert_eq!(clip.audio_fade_out, SeqTime::ZERO);
+        }
+    }
 }
