@@ -2,6 +2,7 @@
 // read normalization, and the open-failure removal policy.
 // Run: node --experimental-strip-types src/project/recentProjects.test.ts
 import {
+  clearAllRecentProjects,
   getRecentProjects,
   recordRecentProject,
   removeRecentProject,
@@ -352,6 +353,65 @@ function reset() {
   const list = getRecentProjects();
   assert(list[0].favorite === true, 'favorite field survives read normalization');
   assert(list[1].favorite === undefined, 'non-favorite has no favorite field');
+}
+
+// --- Clear all non-favorited ---
+
+// Clear removes all non-favorited entries.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  recordRecentProject('/c/three.json');
+  const removed = clearAllRecentProjects();
+  assert(removed === 3, 'clear returns count of removed entries');
+  assert(getRecentProjects().length === 0, 'all entries removed');
+}
+
+// Clear preserves favorited entries.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  recordRecentProject('/c/three.json');
+  toggleFavoriteProject('/b/two.json');
+  const removed = clearAllRecentProjects();
+  assert(removed === 2, 'clear returns count of non-favorite entries removed');
+  const list = getRecentProjects();
+  assert(list.length === 1, 'only favorite survives');
+  assert(list[0].path === '/b/two.json', 'favorite entry preserved');
+  assert(list[0].favorite === true, 'favorite flag intact');
+}
+
+// Clear on empty list is a no-op returning 0.
+{
+  reset();
+  const removed = clearAllRecentProjects();
+  assert(removed === 0, 'clear on empty returns 0');
+  assert(getRecentProjects().length === 0, 'still empty after clear');
+}
+
+// Clear when all entries are favorites is a no-op returning 0.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  toggleFavoriteProject('/a/one.json');
+  toggleFavoriteProject('/b/two.json');
+  const removed = clearAllRecentProjects();
+  assert(removed === 0, 'clear with all favorites returns 0');
+  assert(getRecentProjects().length === 2, 'all favorites preserved');
+}
+
+// New entries can be added after clear.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  clearAllRecentProjects();
+  recordRecentProject('/b/two.json');
+  const list = getRecentProjects();
+  assert(list.length === 1, 'new entry after clear');
+  assert(list[0].path === '/b/two.json', 'new entry stored correctly');
 }
 
 console.log('recentProjects.test.ts: ok');

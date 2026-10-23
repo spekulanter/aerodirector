@@ -4,7 +4,7 @@ import { Button } from '../components/Button';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { useProject } from '../project/store';
-import { getRecentProjects, toggleFavoriteProject } from '../project/recentProjects';
+import { clearAllRecentProjects, getRecentProjects, toggleFavoriteProject } from '../project/recentProjects';
 
 interface HomeProps {
   setScreen: (s: Screen) => void;
@@ -52,6 +52,11 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
 
   const handleToggleFavorite = (path: string) => {
     toggleFavoriteProject(path);
+    setRecentVersion((v) => v + 1);
+  };
+
+  const handleClearRecent = () => {
+    clearAllRecentProjects();
     setRecentVersion((v) => v + 1);
   };
 
@@ -109,7 +114,14 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
           )}
           {recents.length > 0 && (
             <div className="RecentProjects">
-              <h2>Recent Projects</h2>
+              <div className="RecentProjects-header">
+                <h2>Recent Projects</h2>
+                <button
+                  type="button"
+                  className="RecentProjects-clear"
+                  onClick={handleClearRecent}
+                >Clear All</button>
+              </div>
               <ul className="RecentProjects-list">
                 {recents.map((entry) => (
                   <li key={entry.path} className="RecentProjects-row">

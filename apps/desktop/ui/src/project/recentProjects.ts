@@ -85,6 +85,16 @@ export function toggleFavoriteProject(path: string): void {
   safeSetItem(STORAGE_KEY, JSON.stringify(list));
 }
 
+// Remove all non-favorited entries. Favorites are preserved intact. Returns
+// the number of entries removed so callers can show feedback or skip no-ops.
+export function clearAllRecentProjects(): number {
+  const before = getRecentProjects();
+  const kept = before.filter((e) => e.favorite);
+  if (kept.length === before.length) return 0;
+  safeSetItem(STORAGE_KEY, JSON.stringify(kept));
+  return before.length - kept.length;
+}
+
 // Paths must be absolute-looking and not the demo sentinel. The native host
 // always produces absolute paths; this guard keeps demo / bogus entries out.
 function isValidPath(path: string): boolean {
