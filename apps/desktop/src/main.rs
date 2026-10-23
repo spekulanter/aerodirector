@@ -266,16 +266,20 @@ fn redo(state: State<'_, AppState>, expected_revision: Rev) -> Result<Rev, ApiEr
     Ok(revision)
 }
 /// Open the containing folder of a source media file in Explorer, selecting it.
-/// No-op if the path is empty or the spawn fails.
+/// Returns an error if the process cannot be spawned.
 #[tauri::command]
 #[specta::specta]
 fn reveal_source_file(path: String) -> Result<(), ApiError> {
     if path.is_empty() {
         return Ok(());
     }
-    let _ = std::process::Command::new("explorer.exe")
-        .arg(format!("/select,{}", path))
-        .spawn();
+    std::process::Command::new("explorer.exe")
+        .arg(format!("/select,\"{}\"", path))
+        .spawn()
+        .map_err(|e| ApiError {
+            code: "reveal_failed".into(),
+            message: e.to_string(),
+        })?;
     Ok(())
 }
 #[tauri::command]

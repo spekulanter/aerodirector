@@ -25,10 +25,21 @@ interface MediaBinProps {
 export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBinProps) {
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [revealStatus, setRevealStatus] = useState<'idle' | 'revealed' | 'failed'>('idle');
+  const [revealError, setRevealError] = useState('');
 
   const selectedMedia = selectedId ? media.find(m => m.id === selectedId) : null;
   const selectedFilename = selectedMedia ? selectedMedia.original_path.split(/[\\/]/).pop() ?? '' : '';
   const selectedFullPath = selectedMedia ? selectedMedia.original_path : '';
+
+  // Clear reveal error when selection changes
+  const prevSelectedId = useState<string | null>(null);
+  if (selectedId !== prevSelectedId[0]) {
+    prevSelectedId[1](selectedId);
+    if (revealStatus !== 'idle') {
+      setRevealStatus('idle');
+      setRevealError('');
+    }
+  }
 
   const handleCopyFilename = async () => {
     if (!selectedFilename) return;
@@ -42,10 +53,14 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
     try {
       await invoke('reveal_source_file', { path: selectedFullPath });
       setRevealStatus('revealed');
-    } catch {
+      setTimeout(() => setRevealStatus('idle'), 2000);
+    } catch (e: unknown) {
+      const msg = e && typeof e === 'object' && 'message' in e
+        ? String((e as { message: unknown }).message)
+        : '';
       setRevealStatus('failed');
+      setRevealError(msg || 'Could not reveal file');
     }
-    setTimeout(() => setRevealStatus('idle'), 2000);
   };
   const getThumbnailSrc = (mediaId: string) => {
     const thumb = thumbnails.find(t => t.media_id === mediaId);
@@ -84,7 +99,7 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
               <button
                 onClick={handleRevealSource}
                 aria-label="Reveal selected clip source file in file manager"
-                aria-live="polite"
+                role="status"
                 style={{
                   padding: '2px 6px',
                   fontSize: '11px',
@@ -99,6 +114,21 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
               >
                 {revealStatus === 'revealed' ? '✓ Revealed' : revealStatus === 'failed' ? '✗ Failed' : 'Reveal'}
               </button>
+            )}
+            {revealStatus === 'failed' && revealError && (
+              <span role="alert" style={{
+                position: 'absolute',
+                width: '1px',
+                height: '1px',
+                padding: 0,
+                margin: '-1px',
+                overflow: 'hidden',
+                clip: 'rect(0,0,0,0)',
+                whiteSpace: 'nowrap',
+                border: 0,
+              }}>
+                {revealError}
+              </span>
             )}
           </div>
         )}
