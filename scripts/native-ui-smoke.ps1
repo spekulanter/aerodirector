@@ -2539,13 +2539,23 @@ function Main-Flow {
     $matchingEntryPath = $null
     if ($recentProjectsRaw) {
         try {
-            $recentProjectsList = @(ConvertFrom-Json $recentProjectsRaw)
+            # PS 5.1 does not unroll a JSON array returned by ConvertFrom-Json; the parenthesized pipeline does.
+            $recentProjectsList = @((ConvertFrom-Json $recentProjectsRaw) | ForEach-Object { $_ })
             # Normalize the project path for comparison (case-insensitive on Windows).
             $normalizedProjectPath = [System.IO.Path]::GetFullPath($projectJson).ToLower()
+            $malformedEntryCount = 0
             for ($i = 0; $i -lt $recentProjectsList.Count; $i++) {
                 $entryPath = $recentProjectsList[$i].path
                 if ($entryPath) {
-                    $normalizedEntryPath = [System.IO.Path]::GetFullPath($entryPath).ToLower()
+                    try {
+                        $normalizedEntryPath = [System.IO.Path]::GetFullPath($entryPath).ToLower()
+                    } catch {
+                        # Stale or unparseable entry — skip individually, continue loop.
+                        # Log only safe generic info (index + fixed reason); never exception message or path.
+                        $malformedEntryCount++
+                        Say ('criterion 4: skipping malformed recentProjects entry index=' + $i + ' reason=normalization-failed')
+                        continue
+                    }
                     if ($normalizedEntryPath -eq $normalizedProjectPath) {
                         $matchingEntryIndex = $i
                         $matchingEntryPath = $entryPath
@@ -2553,6 +2563,7 @@ function Main-Flow {
                     }
                 }
             }
+            $script:obs['criterion4_recent_projects_malformed_count'] = $malformedEntryCount
         } catch { Say ('recentProjects JSON parse failed: ' + $_) }
     }
     $script:obs['criterion4_recent_projects_entry_count'] = $recentProjectsList.Count
