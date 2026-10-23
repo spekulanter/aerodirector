@@ -15,39 +15,60 @@ interface InspectorProps {
 }
 
 export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }: InspectorProps) {
-  const { edit, sequenceRate } = useProject();
+  const { edit, sequenceRate, state } = useProject();
+  const clips = state?.timeline.clips ?? [];
 
-  if (!clip) {
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-        <h3>Inspector</h3>
-        <p style={{ color: 'var(--color-text-muted)' }}>Select a clip</p>
-        <div style={{ flex: 1 }} />
-        <Button primary onClick={onExport} style={{ marginTop: 'var(--space-4)', width: '100%' }}>Export</Button>
-        <Button onClick={onQuickAdjust} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Quick Adjust</Button>
-        <Button onClick={onImport} disabled={disabled} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Import Media</Button>
-      </div>
-    );
-  }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto' }}>
       <h3>Inspector</h3>
-      <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
-        Clip {clip.clip_id.slice(-8)}
-      </div>
-
-      <ClipInfoSection clip={clip} sequenceRate={sequenceRate} />
-
-      <AudioSection
-        key={clip.clip_id}
-        clip={clip}
-        edit={edit}
-      />
-
+      <TimelineSummary clips={clips} sequenceRate={sequenceRate} />
+      {clip ? (
+        <>
+          <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
+            Clip {clip.clip_id.slice(-8)}
+          </div>
+          <ClipInfoSection clip={clip} sequenceRate={sequenceRate} />
+          <AudioSection key={clip.clip_id} clip={clip} edit={edit} />
+        </>
+      ) : (
+        <p style={{ color: 'var(--color-text-muted)' }}>Select a clip</p>
+      )}
       <div style={{ flex: 1 }} />
       <Button primary onClick={onExport} style={{ marginTop: 'var(--space-4)', width: '100%' }}>Export</Button>
       <Button onClick={onQuickAdjust} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Quick Adjust</Button>
       <Button onClick={onImport} disabled={disabled} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Import Media</Button>
+    </div>
+  );
+}
+
+interface TimelineSummaryProps {
+  clips: readonly TimelineClip[];
+  sequenceRate: string | null;
+}
+
+function TimelineSummary({ clips, sequenceRate }: TimelineSummaryProps) {
+  const summary = useMemo(() => {
+    if (clips.length === 0) return null;
+    const totalDuration = clips.reduce((sum, c) => sum + c.duration, 0);
+    const protectedCount = clips.filter((c) => c.protected).length;
+    const rate = sequenceRate ? parseFrameRate(sequenceRate) : null;
+    const grid = rate ? frameFlicks(rate) : null;
+    return { totalDuration, protectedCount, grid };
+  }, [clips, sequenceRate]);
+
+  if (!summary || !summary.grid) return null;
+
+  return (
+    <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)', lineHeight: '1.6' }}>
+      <div style={{ fontWeight: 600, color: 'var(--color-text)', marginBottom: '2px' }}>Timeline</div>
+      <div>
+        {clips.length} clip{clips.length !== 1 ? 's' : ''}
+        {summary.protectedCount > 0 && <> · {summary.protectedCount} protected</>}
+      </div>
+      <div style={{ fontFamily: 'monospace' }}>
+        {formatSeqTime(summary.totalDuration, 705600000, Number(summary.grid))}
+      </div>
+      {sequenceRate && <div>{sequenceRate.replace('/', '∶')} fps</div>}
     </div>
   );
 }
