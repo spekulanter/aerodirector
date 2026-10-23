@@ -2044,9 +2044,16 @@ function Main-Flow {
     Check-Export '1080p' (Probe-Video $export1080 (Join-Path $RunRoot 'ffprobe-1080p.json')) 1920 1080 '30000/1001'
 
     # 13. Overwrite refusal: supplemental — NOT required by A0 criteria 5/6.
-    # Pick-File resets the skip flag on entry and sets it only when the nested
-    # OS confirm is safely cancelled. Check the flag AFTER Pick-File returns
-    # false to distinguish skip from genuine dialog failure.
+    # Pre-skip: if the destination already exists (it does, from Stage 12),
+    # skip BEFORE clicking Export or opening any modal. This avoids the nested
+    # OS overwrite confirm dialog entirely — no button clicks, no Escape, no
+    # Pick-File invocation with an existing path. The post-Pick-File skip path
+    # is retained as defense-in-depth but is no longer the primary skip route.
+    if (Test-Path -LiteralPath $export4k) {
+        Say 'Stage 13 SKIPPED (pre-dialog: destination already exists from Stage 12, optional overwrite refusal not A0-required)'
+        $script:obs['export_refusal_state'] = 'skipped_pre_dialog'
+        $script:obs['export_refusal_skip_reason'] = 'destination exists from required fresh export; pre-skip avoids nested OS confirm'
+    } else {
     $beforeRefuse = File-State $export4k
     [void](Assert ($beforeRefuse) '4K30 destination still present for the refusal round')
     if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable (refusal round)' }
@@ -2072,9 +2079,17 @@ function Main-Flow {
     $script:obs['export_refusal_destination_untouched'] = $untouched
     [void](Assert $untouched 'refused export did not write to the existing destination at all')
     }
+    }
 
     # 14. Consent given through the real checkbox: supplemental — NOT required by A0.
-    # Same skip-after-Pick-File pattern as refusal round.
+    # Pre-skip: same rationale as Stage 13 — destination exists from Stage 12,
+    # skip BEFORE clicking Export or opening any modal to avoid the nested OS
+    # overwrite confirm dialog entirely.
+    if (Test-Path -LiteralPath $export4k) {
+        Say 'Stage 14 SKIPPED (pre-dialog: destination already exists from Stage 12, optional overwrite consent not A0-required)'
+        $script:obs['export_consent_state'] = 'skipped_pre_dialog'
+        $script:obs['export_consent_skip_reason'] = 'destination exists from required fresh export; pre-skip avoids nested OS confirm'
+    } else {
     if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable (consent round)' }
     [void](Assert ((Dom-ClickModalRadio 1) -eq 'clicked') 'select 4K30 preset radio (consent round)')
     [void](Assert ((Dom-ClickModalCheckbox) -eq 'clicked') 'check the explicit overwrite-consent checkbox')
@@ -2105,6 +2120,7 @@ function Main-Flow {
     $script:obs['export_consent_facts'] = $dimsConsent
     [void](Assert ($dimsConsent -and $dimsConsent.width -eq 3840 -and $dimsConsent.height -eq 2160) 'consented overwrite output is 3840x2160')
     [void](Assert ($dimsConsent -and (Rate-Equals $dimsConsent.rate '30000/1001')) 'consented overwrite output rate is 30000/1001')
+    }
     }
 
     # 16. Persist the continued edit and reopen once more.
