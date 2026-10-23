@@ -164,6 +164,21 @@ if (trimB.kind === 'ready' && trimB.request.type === 'trim') {
   throw new Error('FAILED: trimB should be ready with trim request');
 }
 
+// ─── Guard: protected clip ─────────────────────────────────────────────
+
+const protClips = [clip(A, 0, FRAME * 10, true)];
+const protIn = trimAction({ clips: protClips, selectedId: A, edge: 'in', extend: false, busy: false, grid: GRID });
+assert(protIn.kind === 'disabled', 'protected clip cannot trim in');
+if (protIn.kind === 'disabled') {
+  assert(/protected/i.test(protIn.reason), `protected reason, got: ${protIn.reason}`);
+}
+
+const protOut = trimAction({ clips: protClips, selectedId: A, edge: 'out', extend: false, busy: false, grid: GRID });
+assert(protOut.kind === 'disabled', 'protected clip cannot trim out');
+
+const protExtend = trimAction({ clips: protClips, selectedId: A, edge: 'in', extend: true, busy: false, grid: GRID });
+assert(protExtend.kind === 'disabled', 'protected clip cannot extend (grow)');
+
 // ─── Empty timeline ────────────────────────────────────────────────────
 
 const empty = trimAction({ clips: [], selectedId: A, edge: 'in', extend: false, busy: false, grid: GRID });
