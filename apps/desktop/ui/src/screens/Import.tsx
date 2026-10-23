@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { Screen } from './types';
 import { Button } from '../components/Button';
 import { ErrorBanner } from '../components/ErrorBanner';
@@ -21,11 +21,20 @@ interface ImportProps {
   setScreen: (s: Screen) => void;
 }
 
+const VIDEO_EXTENSIONS = ['mp4', 'mov', 'mkv', 'avi', 'mxf'];
+
+function isVideoFile(path: string): boolean {
+  const ext = path.split('.').pop()?.toLowerCase() ?? '';
+  return VIDEO_EXTENSIONS.includes(ext);
+}
+
 export function Import({ setScreen }: ImportProps) {
   const { mode, busy, failure, refresh } = useProject();
   const { jobs, reconcileJob, generationBusy } = useJobs();
   const [files, setFiles] = useState<ImportFile[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const dropZoneRef = useRef<HTMLDivElement>(null);
 
   const [importJobId, setImportJobId] = useState<number | null>(null);
   const importJob = importJobId !== null ? jobs[importJobId] : null;
@@ -65,6 +74,50 @@ export function Import({ setScreen }: ImportProps) {
     }
   };
 
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!isDragOver) setIsDragOver(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (isDragOver) setIsDragOver(false);
+  };
+
+  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragOver(false);
+
+    if (busy || generationBusy || importJob) return;
+
+    const droppedPaths: string[] = [];
+    if (e.dataTransfer.files.length > 0) {
+      for (const file of Array.from(e.dataTransfer.files)) {
+        const path = (file as File & { path?: string }).path ?? file.name;
+        if (isVideoFile(path)) {
+          droppedPaths.push(path);
+        }
+      }
+    }
+
+    if (droppedPaths.length === 0) {
+      setError('No supported video files dropped. Supported formats: MP4, MOV, MKV, AVI, MXF.');
+      return;
+    }
+
+    setError(null);
+    try {
+      const id = await nativeApi.importMedia(droppedPaths);
+      setImportJobId(id);
+      await reconcileJob(id);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
   const handleImportMock = () => {
     const mockFiles: ImportFile[] = [
       { name: 'DJI_001.MP4', stage: 'probing', progress: 0 },
@@ -96,7 +149,35 @@ export function Import({ setScreen }: ImportProps) {
       {error && <ErrorBanner message={error} />}
       {mode === 'native' ? (
         <>
-          {!importJob && <EmptyState message="No files currently importing." />}
+          {!importJob && (
+            <div
+              ref={dropZoneRef}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              style={{
+                border: `2px dashed ${isDragOver ? 'var(--color-primary, #007acc)' : 'var(--color-border, #ccc)'}`,
+                borderRadius: '8px',
+                padding: '32px',
+                textAlign: 'center',
+                backgroundColor: isDragOver ? 'var(--color-bg-hover, rgba(0, 122, 204, 0.1))' : 'transparent',
+                transition: 'all 0.2s ease',
+                marginBottom: '16px',
+                cursor: 'pointer',
+              }}
+            >
+              <div style={{ fontSize: '48px', marginBottom: '12px' }}>📁</div>
+              <div style={{ fontSize: '16px', fontWeight: 500, marginBottom: '8px' }}>
+                {isDragOver ? 'Drop video files here' : 'Drag and drop video files here'}
+              </div>
+              <div style={{ fontSize: '14px', color: 'var(--color-text-muted, #666)' }}>
+                or click "Choose Files" below
+              </div>
+              <div style={{ fontSize: '12px', color: 'var(--color-text-muted, #666)', marginTop: '8px' }}>
+                Supported: MP4, MOV, MKV, AVI, MXF
+              </div>
+            </div>
+          )}
 
           {importJob && (
             <div>
