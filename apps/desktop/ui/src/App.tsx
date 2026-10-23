@@ -45,6 +45,7 @@ function Shell() {
       <div className="TopBar">
         <div className="TopBar-title">AeroDirector Project</div>
         <div className="TopBar-actions">
+          {screen !== 'Home' && <Button onClick={() => setScreen('Home')}>Projects</Button>}
           <Button onClick={() => setShowNewProject(true)} disabled={busy}>New</Button>
           <Button onClick={() => void openProject()} disabled={busy}>Open</Button>
           <Button onClick={() => void save()} disabled={busy || state === null}>Save</Button>
