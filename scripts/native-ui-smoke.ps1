@@ -1136,23 +1136,29 @@ function Timeline-SeekIntoClip([int]$index) {
     if ($null -eq $postRaw -or -not ($postRaw -is [string]) -or $postRaw.Length -eq 0) {
         $postNullDom = $true
     } else {
-        try { $post = $postRaw | ConvertFrom-Json } catch { $postJsonParseFailed = $true }
+        try { $post = ConvertFrom-Json -InputObject $postRaw } catch { $postJsonParseFailed = $true }
     }
+    # Shape guard: only a JSON object (PSCustomObject) is usable.  Arrays, scalars,
+    # $null (e.g. literal "null") and empty objects are rejected before property access.
+    $postShapeValid = ($post -is [System.Management.Automation.PSCustomObject])
     $postProps = @()
-    if ($null -ne $post) {
+    if ($postShapeValid) {
         $postProps = @($post.PSObject.Properties | ForEach-Object { $_.Name })
+        if ($postProps.Count -eq 0) { $postShapeValid = $false }
     }
-    $hasError = ('error' -in $postProps)
-    if ($null -eq $post -or ($hasError -and $null -ne $post.error)) {
-        # Differentiate: null Dom result vs non-JSON parse vs explicit JS error vs valid JSON no object
+    $hasError = ($postShapeValid -and ('error' -in $postProps))
+    if ($postNullDom -or $postJsonParseFailed -or -not $postShapeValid -or ($hasError -and $null -ne $post.error)) {
+        # Differentiate: null Dom result vs non-JSON parse vs explicit JS error vs wrong JSON shape.
         if ($postNullDom) {
             $errReason = 'post-click-dom-null'
         } elseif ($postJsonParseFailed) {
             $errReason = 'post-click-json-parse-failed'
-        } elseif ($hasError -and $null -ne $post.error) {
+        } elseif (-not $postShapeValid) {
+            $errReason = 'post-click-json-shape-invalid'
+        } elseif (($post.error -is [string]) -and ($post.error -match '^[A-Za-z0-9_-]{1,64}$')) {
             $errReason = $post.error
         } else {
-            $errReason = 'geo-read-failed'
+            $errReason = 'post-click-error-invalid'
         }
         $result = [ordered]@{
             ok = $false
@@ -1174,6 +1180,20 @@ function Timeline-SeekIntoClip([int]$index) {
         $result = [ordered]@{
             ok = $false
             reason = 'missing-data-attrs'
+            before = $before
+            after = $after
+            tcChanged = $tcChanged
+            playheadBefore = $playheadBefore
+            pollCount = $pollCount
+            pollElapsedMs = $pollElapsedMs
+        }
+        return ($result | ConvertTo-Json -Compress)
+    }
+    $badTypeFields = @($requiredFields | Where-Object { $v = $post.$_; -not ($v -is [int] -or $v -is [long] -or $v -is [double] -or $v -is [decimal]) })
+    if ($badTypeFields.Count -gt 0) {
+        $result = [ordered]@{
+            ok = $false
+            reason = 'post-click-json-shape-invalid'
             before = $before
             after = $after
             tcChanged = $tcChanged
