@@ -15,6 +15,7 @@ import { dragReorderAction } from './dragReorderModel';
 import type { ClipBox } from './dragReorderModel';
 import { trimAction, trimFromKeyEvent } from './trimModel';
 import { resolveManualGrid } from './timelineGrid';
+import { navigateClip } from './clipNavigation';
 
 interface Box {
   left: number;
@@ -254,6 +255,15 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         }
         setMessage(null);
         void edit(action.request);
+      } else if (key === 'ArrowUp' || key === 'ArrowDown') {
+        e.preventDefault();
+        if (clips.length === 0) return;
+        const nav = navigateClip(clips, playhead, key === 'ArrowUp' ? 'up' : 'down');
+        if (nav) {
+          setSelected(nav.clipId);
+          onClipSelect?.(nav.clipId);
+          setPlayhead(nav.playhead);
+        }
       }
     };
     window.addEventListener('keydown', handler);
@@ -393,7 +403,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       <PinControls clips={clips} selectedId={selected} />
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
         keys: , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
-        S split · [ ] trim ±1f (Shift extends) · M move to playhead · Del delete ·
+        ↑/↓ prev/next clip · S split · [ ] trim ±1f (Shift extends) · M move to playhead · Del delete ·
         Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · Ctrl+Z/Y undo/redo
       </div>
       {grid === null && (
