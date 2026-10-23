@@ -60,6 +60,14 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   }, [disposition]);
 
   const clipCount = state?.timeline.clips.length ?? 0;
+  const currentTimelineSec = clipCount > 0
+    ? Math.max(...state!.timeline.clips.map((c) => c.sequence_start + c.duration))
+    : 0;
+  const currentDurationLabel = currentTimelineSec > 0
+    ? currentTimelineSec >= 60
+      ? `${Math.floor(currentTimelineSec / 60)}m ${currentTimelineSec % 60}s`
+      : `${currentTimelineSec}s`
+    : null;
   const eligibility = quickAdjustEligibilityMessage({
     mode,
     project: state === null ? null : { mediaCount: state.media.length, clipCount },
@@ -221,6 +229,11 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Target Duration</strong></label>
+            {currentDurationLabel && (
+              <div style={{ fontSize: '0.9em', opacity: 0.7 }}>
+                Current timeline: {currentDurationLabel}
+              </div>
+            )}
             {[30, 60, 90].map((secs) => (
               <label key={secs}>
                 <input type="radio" checked={durationPreset === secs} onChange={() => setDurationPreset(secs)} />
