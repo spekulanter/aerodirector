@@ -4,7 +4,7 @@ import { Button } from '../components/Button';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { useProject } from '../project/store';
-import { clearAllRecentProjects, getRecentProjects, toggleFavoriteProject } from '../project/recentProjects';
+import { clearAllRecentProjects, getRecentProjects, removeRecentProject, toggleFavoriteProject } from '../project/recentProjects';
 
 interface HomeProps {
   setScreen: (s: Screen) => void;
@@ -72,6 +72,12 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
 
   const handleClearRecent = () => {
     clearAllRecentProjects();
+    setRecentVersion((v) => v + 1);
+  };
+
+  const handleRemove = (path: string) => {
+    if (recent.some((e) => e.path === path && e.favorite)) return;
+    removeRecentProject(path);
     setRecentVersion((v) => v + 1);
   };
 
@@ -180,6 +186,13 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
                       )}
                       <span className="RecentProjects-time">{relativeTime(entry.lastOpened)}</span>
                     </button>
+                    <button
+                      type="button"
+                      className="RecentProjects-remove"
+                      onClick={() => handleRemove(entry.path)}
+                      aria-label={`Remove ${displayName(entry.path)} from recent projects`}
+                      title="Remove from recent projects"
+                    >✕</button>
                   </li>
                 ))}
               </ul>
