@@ -29,6 +29,7 @@
     "allow-regenerate-unprotected",
     "allow-cancel-job",
     "allow-job-status",
+    "allow-reveal-in-folder",
     "dialog:allow-open",
     "dialog:allow-save"
   ]
