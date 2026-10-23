@@ -1,7 +1,7 @@
 // Focused checks for the job reconciliation rules that guard the media job UI
 // against event/poll races. Self-asserting script, same convention as
 // adapter.test.ts. Run: node --experimental-strip-types src/project/jobReducer.test.ts
-import { isFreshCompletion, isTerminal, mergeJobStatus } from './jobReducer.ts';
+import { isFreshCompletion, isTerminal, mergeJobStatus, summarizeJobs } from './jobReducer.ts';
 import type { JobStatus } from '../bindings.ts';
 
 function assert(cond: boolean, what: string) {
@@ -96,6 +96,51 @@ assert(!isFreshCompletion(undefined, 'rev-9'), 'undefined revision suppressed');
   const first = mergeJobStatus(undefined, done);
   const second = mergeJobStatus(first, laggingQueued);
   assert(second === done, 'event-then-stale-poll keeps Done');
+}
+
+// summarizeJobs: empty record yields all zeroes.
+{
+  const empty = summarizeJobs({});
+  assert(empty.total === 0, 'empty total');
+  assert(empty.queued === 0, 'empty queued');
+  assert(empty.running === 0, 'empty running');
+  assert(empty.done === 0, 'empty done');
+  assert(empty.failed === 0, 'empty failed');
+  assert(empty.cancelled === 0, 'empty cancelled');
+}
+
+// summarizeJobs: counts each state correctly across a mixed bag of jobs.
+{
+  const jobs: Record<number, JobStatus> = {
+    1: status({ id: 1, state: 'Queued' }),
+    2: status({ id: 2, state: 'Running', frames_done: 50, total_frames: 100 }),
+    3: status({ id: 3, state: 'Running', frames_done: 10, total_frames: 200 }),
+    4: status({ id: 4, state: 'Done', frames_done: 100, total_frames: 100 }),
+    5: status({ id: 5, state: 'Done', frames_done: 200, total_frames: 200 }),
+    6: status({ id: 6, state: 'Done', frames_done: 50, total_frames: 50 }),
+    7: status({ id: 7, state: 'Failed' }),
+    8: status({ id: 8, state: 'Cancelled' }),
+  };
+  const s = summarizeJobs(jobs);
+  assert(s.total === 8, 'mixed total');
+  assert(s.queued === 1, 'mixed queued');
+  assert(s.running === 2, 'mixed running');
+  assert(s.done === 3, 'mixed done');
+  assert(s.failed === 1, 'mixed failed');
+  assert(s.cancelled === 1, 'mixed cancelled');
+}
+
+// summarizeJobs: all terminal states, none active.
+{
+  const jobs: Record<number, JobStatus> = {
+    10: status({ id: 10, state: 'Done' }),
+    11: status({ id: 11, state: 'Failed' }),
+    12: status({ id: 12, state: 'Cancelled' }),
+  };
+  const s = summarizeJobs(jobs);
+  assert(s.total === 3, 'terminal total');
+  assert(s.queued === 0 && s.running === 0, 'no active jobs');
+  assert(s.done === 1 && s.failed === 1 && s.cancelled === 1, 'terminal breakdown');
 }
 
 console.log('jobReducer.test.ts passed');
