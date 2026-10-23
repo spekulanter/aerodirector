@@ -266,21 +266,75 @@ fn redo(state: State<'_, AppState>, expected_revision: Rev) -> Result<Rev, ApiEr
     Ok(revision)
 }
 /// Open the containing folder of a source media file in Explorer, selecting it.
-/// Returns an error if the process cannot be spawned.
+/// Uses SHOpenFolderAndSelectItems to avoid explorer.exe command-line quoting
+/// issues with paths containing spaces. Returns an error on failure.
 #[tauri::command]
 #[specta::specta]
 fn reveal_source_file(path: String) -> Result<(), ApiError> {
     if path.is_empty() {
         return Ok(());
     }
-    std::process::Command::new("explorer.exe")
-        .arg(format!("/select,\"{}\"", path))
-        .spawn()
-        .map_err(|e| ApiError {
-            code: "reveal_failed".into(),
-            message: e.to_string(),
-        })?;
-    Ok(())
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHParseDisplayName(
+            pszName: *const u16,
+            pbc: *mut std::ffi::c_void,
+            ppidl: *mut *mut std::ffi::c_void,
+            sfgaoIn: u32,
+            psfgaoOut: *mut u32,
+        ) -> i32;
+        fn SHOpenFolderAndSelectItems(
+            pidlFolder: *const std::ffi::c_void,
+            cidl: u32,
+            apidl: *const *const std::ffi::c_void,
+            dwFlags: u32,
+        ) -> i32;
+        fn ILFindLastID(pidl: *const std::ffi::c_void) -> *const std::ffi::c_void;
+        fn CoTaskMemFree(pv: *mut std::ffi::c_void);
+    }
+    let wide: Vec<u16> = OsStr::new(&path)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let mut file_pidl: *mut std::ffi::c_void = ptr::null_mut();
+        let hr = SHParseDisplayName(
+            wide.as_ptr(),
+            ptr::null_mut(),
+            &mut file_pidl,
+            0,
+            ptr::null_mut(),
+        );
+        if hr < 0 || file_pidl.is_null() {
+            return Err(ApiError {
+                code: "reveal_failed".into(),
+                message: format!("SHParseDisplayName failed: 0x{:08x}", hr as u32),
+            });
+        }
+        let parent_pidl = ILFindLastID(file_pidl);
+        let result = if parent_pidl.is_null() {
+            Err(ApiError {
+                code: "reveal_failed".into(),
+                message: "ILFindLastID returned null".into(),
+            })
+        } else {
+            let apidl = [parent_pidl];
+            let hr = SHOpenFolderAndSelectItems(file_pidl, 1, apidl.as_ptr(), 0);
+            if hr < 0 {
+                Err(ApiError {
+                    code: "reveal_failed".into(),
+                    message: format!("SHOpenFolderAndSelectItems failed: 0x{:08x}", hr as u32),
+                })
+            } else {
+                Ok(())
+            }
+        };
+        CoTaskMemFree(file_pidl);
+        result
+    }
 }
 #[tauri::command]
 #[specta::specta]
