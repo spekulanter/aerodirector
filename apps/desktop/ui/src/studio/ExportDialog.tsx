@@ -10,6 +10,13 @@ import { useJobs } from '../project/jobStore';
 import { applyPickerResult, defaultExportName, resolveStartExport } from './exportModel';
 import type { ExportPreset } from '../bindings';
 
+function formatWallTime(ms: number): string {
+  const totalSec = Math.floor(ms / 1000);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return m > 0 ? `${m}m ${s}s` : `${s}s`;
+}
+
 interface ExportDialogProps {
   onClose: () => void;
 }
@@ -109,7 +116,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
               )}
               {activeJob.completion && (
                 <div style={{ marginTop: '8px', color: 'var(--color-text-success)' }}>
-                  Export completed! Saved to: {activeJob.completion.path}<br/>
+                  Export completed in {formatWallTime(activeJob.completion.wall_time_ms)}! Saved to: {activeJob.completion.path}<br/>
                   Revision snapshot: {activeJob.completion.revision}
                 </div>
               )}
