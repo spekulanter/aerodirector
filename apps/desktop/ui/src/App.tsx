@@ -8,6 +8,7 @@ import { QuickAdjust } from './screens/QuickAdjust';
 import { Button } from './components/Button';
 import { ErrorBanner } from './components/ErrorBanner';
 import { AboutDialog } from './components/AboutDialog';
+import { KeyboardShortcutsDialog } from './components/KeyboardShortcutsDialog';
 import { NewProjectModal } from './project/NewProjectModal';
 import { ProjectStatusDot } from './components/ProjectStatusDot';
 import { ProjectProvider, useProject } from './project/store';
@@ -19,6 +20,7 @@ function Shell() {
   const [screen, setScreen] = useState<Screen>('Home');
   const [showNewProject, setShowNewProject] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, closeProject, undo, redo } =
     useProject();
   const { generationBusy } = useJobs();
@@ -34,6 +36,19 @@ function Shell() {
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
   }, [state?.dirty]);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && /^(input|textarea|select)$/i.test(target.tagName)) return;
+      if (e.key === '?') {
+        e.preventDefault();
+        setShowShortcuts(true);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, []);
 
   const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
   const status = state
@@ -55,6 +70,7 @@ function Shell() {
           <Button onClick={() => void undo()} disabled={busy || generationBusy || !(state?.revision.can_undo ?? false)}>Undo</Button>
           <Button onClick={() => void redo()} disabled={busy || generationBusy || !(state?.revision.can_redo ?? false)}>Redo</Button>
           <Button onClick={() => setShowAbout(true)}>About</Button>
+          <Button onClick={() => setShowShortcuts(true)}>?</Button>
         </div>
         <div className="TopBar-status">
           <span className={`ModeChip ModeChip--${mode}`}>{mode === 'native' ? 'NATIVE' : 'BROWSER DEMO'}</span>
@@ -85,6 +101,7 @@ function Shell() {
         />
       )}
       {showAbout && <AboutDialog onClose={() => setShowAbout(false)} />}
+      {showShortcuts && <KeyboardShortcutsDialog onClose={() => setShowShortcuts(false)} />}
     </div>
   );
 }
