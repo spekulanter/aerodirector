@@ -1006,10 +1006,11 @@ function Timeline-SeekIntoClip([int]$index) {
         Fatal "Shared seek logic module not found: $seekLogicPath"
     }
     $seekLogicJs = Get-Content -LiteralPath $seekLogicPath -Raw
-    # Build dispatch JS: prepend shared logic, then call computeDispatchCore (the shared dispatch seam).
+    # Build dispatch JS: prepend shared logic, then call runDispatchPipeline (the shared pipeline).
     # Production passes clip.dispatchEvent as the onDispatch adapter — the real DOM dispatch call.
-    # Tests pass an observable adapter to assert click sent/suppressed through the SAME function.
-    # Explicit validateRate call before computeDispatchCore closes Codex blocker: production path
+    # Tests pass an observable spy to assert click sent (called once) or suppressed (never called).
+    # Both production and tests go through the SAME runDispatchPipeline function — no copied logic.
+    # Explicit validateRate call before runDispatchPipeline closes Codex blocker: production path
     # calls the shared rate validator, rejecting unsupported rates (e.g. 7/1) before grid check.
     $dispatchJs = "(()=>{" + $seekLogicJs + `
         "const fpsNum=" + $pfpsNum + ",fpsDen=" + $pfpsDen + ";" + `
@@ -1020,13 +1021,11 @@ function Timeline-SeekIntoClip([int]$index) {
         "if(!clip)return JSON.stringify({error:'no-clip'});" + `
         "const cs=clip.getAttribute('data-clip-start-flicks');" + `
         "const ce=clip.getAttribute('data-clip-end-flicks');" + `
-        "const temporal=validateTemporalAttrs(cs,ce);" + `
-        "if(temporal.error)return JSON.stringify(temporal);" + `
         "const ct=document.querySelector('.Timeline');" + `
         "const phStr=ct?ct.getAttribute('data-playhead-flicks'):null;" + `
         "const r=clip.getBoundingClientRect();" + `
         "const grid=" + $grid + ";" + `
-        "const result=computeDispatchCore(temporal.csN,temporal.ceN,grid,phStr,r,function(clientX){" + `
+        "const result=runDispatchPipeline(cs,ce,grid,phStr,r,function(clientX){" + `
         "clip.dispatchEvent(new MouseEvent('click',{clientX:clientX,bubbles:true}));" + `
         "});" + `
         "if(result.error)return JSON.stringify(result);" + `

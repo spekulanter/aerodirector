@@ -356,110 +356,114 @@ test('Case 18: Malformed temporal attrs — raw cs/ce string validation fails cl
 
 // Case 19: Integrated dispatch pipeline — proves invalid geometry prevents dispatch
 // in the FULL pipeline (temporal → grid → seek → geometry → dispatch), not just in isolation.
-// Tests inject an observable onDispatch adapter — the SAME dispatch seam used by production
-// IIFE (which passes clip.dispatchEvent). Tests assert the adapter is called (click sent)
-// or not called (click suppressed), not a helper flag or synthetic closure.
-test('Case 19: Integrated pipeline — onDispatch adapter observes click sent or suppressed', () => {
+// Tests inject a spy onDispatch callback — the SAME dispatch seam used by production IIFE
+// (which passes clip.dispatchEvent). Tests assert spy callCount === 1 (click sent exactly once)
+// or callCount === 0 (click suppressed), not a helper flag or synthetic closure.
+test('Case 19: Integrated pipeline — spy onDispatch callCount observes click sent/suppressed', () => {
   const csStr = '0', ceStr = String(10 * grid);
   const validRect = { left: 100, width: 300 };
   const invalidRect = { left: 100, width: 0 }; // zero-width → invalid-rect
 
-  // Valid inputs → onDispatch adapter IS called (click sent through production seam)
-  let dispatched1 = null;
-  const r1 = runDispatchPipeline(csStr, ceStr, grid, null, validRect, function(clientX) { dispatched1 = clientX; });
+  function makeSpy() { return { callCount: 0, lastClientX: null, fn: function(clientX) { this.callCount++; this.lastClientX = clientX; } }; }
+
+  // Valid inputs → spy called exactly once (click sent through production seam)
+  const spy1 = makeSpy();
+  const r1 = runDispatchPipeline(csStr, ceStr, grid, null, validRect, spy1.fn.bind(spy1));
   assert(r1.ok === true, `valid inputs should succeed, got ${JSON.stringify(r1)}`);
   assert(r1.stage === 'dispatch', `expected stage=dispatch, got ${r1.stage}`);
-  assert(dispatched1 !== null, `onDispatch adapter should have been called (click sent)`);
-  assert(dispatched1 === r1.clientX, `onDispatch should receive clientX=${r1.clientX}, got ${dispatched1}`);
+  assert(spy1.callCount === 1, `onDispatch spy should be called exactly once, got ${spy1.callCount}`);
+  assert(spy1.lastClientX === r1.clientX, `spy clientX=${spy1.lastClientX} should match pipeline clientX=${r1.clientX}`);
   assert(Number.isFinite(r1.clientX), `clientX should be finite`);
   assert(Number.isFinite(r1.pixelsPerFlick), `pixelsPerFlick should be finite`);
 
-  // Malformed temporal attrs → onDispatch adapter NOT called (click suppressed)
-  let dispatched2 = null;
-  const r2 = runDispatchPipeline('abc', ceStr, grid, null, validRect, function(clientX) { dispatched2 = clientX; });
+  // Malformed temporal attrs → spy NOT called (callCount === 0, click suppressed)
+  const spy2 = makeSpy();
+  const r2 = runDispatchPipeline('abc', ceStr, grid, null, validRect, spy2.fn.bind(spy2));
   assert(r2.error === 'malformed-temporal-attrs', `expected malformed-temporal-attrs, got ${JSON.stringify(r2)}`);
-  assert(dispatched2 === null, `malformed temporal should suppress dispatch (adapter not called)`);
+  assert(spy2.callCount === 0, `malformed temporal: spy callCount should be 0, got ${spy2.callCount}`);
   assert(r2.stage === 'temporal', `expected stage=temporal, got ${r2.stage}`);
 
-  // Valid temporal + invalid geometry → onDispatch adapter NOT called (click suppressed)
-  let dispatched3 = null;
-  const r3 = runDispatchPipeline(csStr, ceStr, grid, null, invalidRect, function(clientX) { dispatched3 = clientX; });
+  // Valid temporal + invalid geometry → spy NOT called (callCount === 0)
+  const spy3 = makeSpy();
+  const r3 = runDispatchPipeline(csStr, ceStr, grid, null, invalidRect, spy3.fn.bind(spy3));
   assert(r3.error === 'invalid-rect', `expected invalid-rect, got ${JSON.stringify(r3)}`);
-  assert(dispatched3 === null, `invalid geometry should suppress dispatch (adapter not called)`);
+  assert(spy3.callCount === 0, `invalid geometry: spy callCount should be 0, got ${spy3.callCount}`);
   assert(r3.stage === 'geometry', `expected stage=geometry, got ${r3.stage}`);
 
-  // Valid temporal + NaN geometry → onDispatch adapter NOT called
-  let dispatched4 = null;
+  // Valid temporal + NaN geometry → spy NOT called
+  const spy4 = makeSpy();
   const nanRect = { left: NaN, width: NaN };
-  const r4 = runDispatchPipeline(csStr, ceStr, grid, null, nanRect, function(clientX) { dispatched4 = clientX; });
+  const r4 = runDispatchPipeline(csStr, ceStr, grid, null, nanRect, spy4.fn.bind(spy4));
   assert(r4.error === 'invalid-rect', `expected invalid-rect for NaN geometry, got ${JSON.stringify(r4)}`);
-  assert(dispatched4 === null, `NaN geometry should suppress dispatch (adapter not called)`);
+  assert(spy4.callCount === 0, `NaN geometry: spy callCount should be 0, got ${spy4.callCount}`);
   assert(r4.stage === 'geometry', `expected stage=geometry, got ${r4.stage}`);
 
-  // Valid temporal + negative width → onDispatch adapter NOT called
-  let dispatched5 = null;
+  // Valid temporal + negative width → spy NOT called
+  const spy5 = makeSpy();
   const negRect = { left: 100, width: -50 };
-  const r5 = runDispatchPipeline(csStr, ceStr, grid, null, negRect, function(clientX) { dispatched5 = clientX; });
+  const r5 = runDispatchPipeline(csStr, ceStr, grid, null, negRect, spy5.fn.bind(spy5));
   assert(r5.error === 'invalid-rect', `expected invalid-rect for negative width, got ${JSON.stringify(r5)}`);
-  assert(dispatched5 === null, `negative width should suppress dispatch (adapter not called)`);
+  assert(spy5.callCount === 0, `negative width: spy callCount should be 0, got ${spy5.callCount}`);
   assert(r5.stage === 'geometry', `expected stage=geometry, got ${r5.stage}`);
 
-  // Malformed playhead → onDispatch adapter NOT called (click suppressed)
-  let dispatched6 = null;
-  const r6 = runDispatchPipeline(csStr, ceStr, grid, 'not-a-number', validRect, function(clientX) { dispatched6 = clientX; });
+  // Malformed playhead → spy NOT called (callCount === 0)
+  const spy6 = makeSpy();
+  const r6 = runDispatchPipeline(csStr, ceStr, grid, 'not-a-number', validRect, spy6.fn.bind(spy6));
   assert(r6.error === 'malformed-playhead', `expected malformed-playhead, got ${JSON.stringify(r6)}`);
-  assert(dispatched6 === null, `malformed playhead should suppress dispatch (adapter not called)`);
+  assert(spy6.callCount === 0, `malformed playhead: spy callCount should be 0, got ${spy6.callCount}`);
   assert(r6.stage === 'playhead', `expected stage=playhead, got ${r6.stage}`);
 
-  // Valid playhead + valid geometry → onDispatch adapter IS called (click sent)
-  let dispatched7 = null;
-  const r7 = runDispatchPipeline(csStr, ceStr, grid, '1000', validRect, function(clientX) { dispatched7 = clientX; });
+  // Valid playhead + valid geometry → spy called exactly once (callCount === 1)
+  const spy7 = makeSpy();
+  const r7 = runDispatchPipeline(csStr, ceStr, grid, '1000', validRect, spy7.fn.bind(spy7));
   assert(r7.ok === true, `valid playhead + geometry should succeed, got ${JSON.stringify(r7)}`);
   assert(r7.stage === 'dispatch', `expected stage=dispatch, got ${r7.stage}`);
-  assert(dispatched7 !== null, `onDispatch adapter should have been called (click sent)`);
-  assert(dispatched7 === r7.clientX, `onDispatch should receive clientX=${r7.clientX}, got ${dispatched7}`);
+  assert(spy7.callCount === 1, `valid dispatch: spy callCount should be 1, got ${spy7.callCount}`);
+  assert(spy7.lastClientX === r7.clientX, `spy clientX should match pipeline clientX`);
 });
 
 // Case 20: Integrated pipeline — temporal validation blocks before seek/geometry
 // Proves the validation order: temporal → dur → grid → seek → playhead → delta → geometry → dispatch
-// All error paths suppress the onDispatch adapter (click not sent); only success calls it.
+// All error paths suppress the onDispatch spy (callCount === 0); only success calls it (callCount === 1).
 test('Case 20: Integrated pipeline — validation order is temporal-first', () => {
   const invalidCsStr = '0x1A'; // hex — fails regex
   const invalidCeStr = '1.5';  // float — fails regex
   const invalidRect = { left: 100, width: 0 }; // would fail geometry if reached
 
-  // Both temporal AND geometry are invalid — temporal must fail first, onDispatch not called
-  let d1 = null;
-  const r1 = runDispatchPipeline(invalidCsStr, invalidCeStr, grid, null, invalidRect, function(c) { d1 = c; });
+  function makeSpy() { return { callCount: 0, fn: function() { this.callCount++; } }; }
+
+  // Both temporal AND geometry are invalid — temporal must fail first, spy callCount === 0
+  const s1 = makeSpy();
+  const r1 = runDispatchPipeline(invalidCsStr, invalidCeStr, grid, null, invalidRect, s1.fn.bind(s1));
   assert(r1.error === 'malformed-temporal-attrs', `temporal should fail before geometry, got ${JSON.stringify(r1)}`);
   assert(r1.stage === 'temporal', `expected stage=temporal, got ${r1.stage}`);
-  assert(d1 === null, `onDispatch should NOT be called (click suppressed)`);
+  assert(s1.callCount === 0, `temporal fail: spy callCount should be 0, got ${s1.callCount}`);
 
   // Valid temporal + no-interior-frame (dur < grid) + invalid geometry
-  // Should fail at seek stage (no-interior-frame), NOT at geometry — onDispatch not called
-  let d2 = null;
+  // Should fail at seek stage (no-interior-frame), NOT at geometry — spy callCount === 0
+  const s2 = makeSpy();
   const shortCeStr = String(grid - 1); // dur < grid → no interior frame
-  const r2 = runDispatchPipeline('0', shortCeStr, grid, null, invalidRect, function(c) { d2 = c; });
+  const r2 = runDispatchPipeline('0', shortCeStr, grid, null, invalidRect, s2.fn.bind(s2));
   assert(r2.error === 'no-interior-frame', `expected no-interior-frame, got ${JSON.stringify(r2)}`);
   assert(r2.stage === 'seek', `expected stage=seek, got ${r2.stage}`);
-  assert(d2 === null, `onDispatch should NOT be called (click suppressed)`);
+  assert(s2.callCount === 0, `seek fail: spy callCount should be 0, got ${s2.callCount}`);
 
   // 2^53 cs (passes regex but fails isSafeInteger) + invalid geometry
-  // Should fail at temporal stage (unsafe-integer), NOT at geometry — onDispatch not called
-  let d3 = null;
+  // Should fail at temporal stage (unsafe-integer), NOT at geometry — spy callCount === 0
+  const s3 = makeSpy();
   const two53 = String(Math.pow(2, 53));
-  const r3 = runDispatchPipeline(two53, '200', grid, null, invalidRect, function(c) { d3 = c; });
+  const r3 = runDispatchPipeline(two53, '200', grid, null, invalidRect, s3.fn.bind(s3));
   assert(r3.error === 'unsafe-integer', `expected unsafe-integer, got ${JSON.stringify(r3)}`);
   assert(r3.stage === 'temporal', `expected stage=temporal, got ${r3.stage}`);
-  assert(d3 === null, `onDispatch should NOT be called (click suppressed)`);
+  assert(s3.callCount === 0, `unsafe-integer: spy callCount should be 0, got ${s3.callCount}`);
 
-  // Unsupported grid (not matching any supported rate) → fails at grid stage, onDispatch not called
-  let d4 = null;
+  // Unsupported grid (not matching any supported rate) → fails at grid stage, spy callCount === 0
+  const s4 = makeSpy();
   const badGrid = 100800000; // grid for unsupported rate 7/1
-  const r4 = runDispatchPipeline('0', String(10 * badGrid), badGrid, null, { left: 100, width: 300 }, function(c) { d4 = c; });
+  const r4 = runDispatchPipeline('0', String(10 * badGrid), badGrid, null, { left: 100, width: 300 }, s4.fn.bind(s4));
   assert(r4.error === 'unsupported-grid', `expected unsupported-grid, got ${JSON.stringify(r4)}`);
   assert(r4.stage === 'grid', `expected stage=grid, got ${r4.stage}`);
-  assert(d4 === null, `onDispatch should NOT be called (unsupported grid suppresses click)`);
+  assert(s4.callCount === 0, `unsupported grid: spy callCount should be 0, got ${s4.callCount}`);
 });
 
 // Case 21: Unsupported integral rate 7/1 — rejected by PRODUCTION validateRate() despite exact integer grid
