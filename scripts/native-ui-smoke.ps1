@@ -1020,8 +1020,8 @@ function Timeline-SeekIntoClip([int]$index) {
         "if(!Number.isSafeInteger(dur))" + `
         "  return JSON.stringify({error:'unsafe-dur',csN:csN,ceN:ceN,dur:dur});" + `
         "const grid=" + $grid + ";" + `
-        "if(!Number.isSafeInteger(grid)||grid<=0)" + `
-        "  return JSON.stringify({error:'unsafe-grid',grid:grid});" + `
+        "const gridCheck=validateGrid(grid);" + `
+        "if(gridCheck.error)return JSON.stringify(gridCheck);" + `
         "const seek=seekTarget(csN,ceN,grid,null);" + `
         "if(seek.error)return JSON.stringify(seek);" + `
         "const ct=document.querySelector('.Timeline');" + `

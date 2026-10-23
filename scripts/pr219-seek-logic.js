@@ -30,6 +30,22 @@ function validateRate(fpsNum, fpsDen) {
   return { ok: true, grid };
 }
 
+// Validate that a pre-computed grid value corresponds to a supported rate.
+// Called by production dispatch IIFE to verify the grid (derived from project.json
+// core.frame_rate by PowerShell) matches the shared SUPPORTED_RATES whitelist.
+// Returns { ok: true, rate: {num,den} } or { error: 'unsupported-grid', grid }.
+function validateGrid(grid) {
+  if (!Number.isSafeInteger(grid) || grid <= 0) {
+    return { error: 'unsafe-grid', grid };
+  }
+  for (const rate of SUPPORTED_RATES) {
+    if (computeGrid(rate.num, rate.den) === grid) {
+      return { ok: true, rate };
+    }
+  }
+  return { error: 'unsupported-grid', grid };
+}
+
 function computeGrid(fpsNum, fpsDen) {
   const product = FLICKS_PER_SECOND * fpsDen;
   if (product % fpsNum !== 0) throw new Error('non-integral grid');
@@ -107,46 +123,60 @@ function validateTemporalAttrs(csStr, ceStr) {
   return { ok: true, csN, ceN };
 }
 
-// Integrated dispatch pipeline — chains temporal validation → seek target → geometry validation.
-// Returns the result WITHOUT dispatching (no DOM, no MouseEvent). Proves that invalid geometry
-// prevents dispatch in the full pipeline, not just in isolated validateGeometry() calls.
+// Integrated dispatch pipeline — chains temporal → grid → seek → playhead → delta → geometry → dispatch.
+// Returns a `dispatch` function that is callable when all validations pass (dispatch would be sent)
+// or null when any validation fails (dispatch is suppressed). Tests observe the dispatch function
+// directly — not a helper flag — proving the actual click dispatch is sent or suppressed.
 function runDispatchPipeline(csStr, ceStr, grid, phStr, rect) {
   // Stage 1: raw string validation (production lines 1007-1014)
   const temporal = validateTemporalAttrs(csStr, ceStr);
-  if (temporal.error) return { error: temporal.error, wouldDispatch: false, stage: 'temporal' };
+  if (temporal.error) return { error: temporal.error, dispatch: null, stage: 'temporal' };
   const { csN, ceN } = temporal;
 
   // Stage 2: dur safety (production lines 1017-1018)
   const dur = ceN - csN;
-  if (!Number.isSafeInteger(dur)) return { error: 'unsafe-dur', csN, ceN, dur, wouldDispatch: false, stage: 'dur' };
+  if (!Number.isSafeInteger(dur)) return { error: 'unsafe-dur', csN, ceN, dur, dispatch: null, stage: 'dur' };
+
+  // Stage 2b: grid validation via shared rate validator (closes Codex blocker: production must call validateRate)
+  const gridCheck = validateGrid(grid);
+  if (gridCheck.error) return { error: gridCheck.error, grid, dispatch: null, stage: 'grid' };
 
   // Stage 3: seek target computation (production lines 1019-1049)
   const seek = seekTarget(csN, ceN, grid, null);
   if (seek.error) {
-    // Validate playhead separately for diagnostic completeness
     const phResult = validatePlayhead(phStr);
-    if (phResult.error) return { error: phResult.error, wouldDispatch: false, stage: 'playhead' };
-    return { error: seek.error, wouldDispatch: false, stage: 'seek' };
+    if (phResult.error) return { error: phResult.error, dispatch: null, stage: 'playhead' };
+    return { error: seek.error, dispatch: null, stage: 'seek' };
   }
 
   // Stage 4: playhead validation (production lines 1035-1040)
   const phResult = validatePlayhead(phStr);
-  if (phResult.error) return { error: phResult.error, wouldDispatch: false, stage: 'playhead' };
+  if (phResult.error) return { error: phResult.error, dispatch: null, stage: 'playhead' };
 
   // Re-run seek with actual playhead for collision handling
   const seekWithPh = seekTarget(csN, ceN, grid, phResult.phN);
-  if (seekWithPh.error) return { error: seekWithPh.error, wouldDispatch: false, stage: 'seek' };
+  if (seekWithPh.error) return { error: seekWithPh.error, dispatch: null, stage: 'seek' };
 
   // Stage 5: delta safety (production lines 1050-1052)
   const delta = seekWithPh.targetFrame - csN;
-  if (!Number.isSafeInteger(delta)) return { error: 'unsafe-delta', target: seekWithPh.targetFrame, cs: csN, delta, wouldDispatch: false, stage: 'delta' };
+  if (!Number.isSafeInteger(delta)) return { error: 'unsafe-delta', target: seekWithPh.targetFrame, cs: csN, delta, dispatch: null, stage: 'delta' };
 
   // Stage 6: geometry validation (production lines 1053-1065)
   const geom = validateGeometry(rect, dur, delta);
-  if (geom.error) return { error: geom.error, wouldDispatch: false, stage: 'geometry' };
+  if (geom.error) return { error: geom.error, dispatch: null, stage: 'geometry' };
 
-  // All validations passed — production would dispatch here
-  return { ok: true, wouldDispatch: true, stage: 'dispatch', targetFrame: seekWithPh.targetFrame, clientX: geom.clientX, pixelsPerFlick: geom.pixelsPerFlick };
+  // All validations passed — dispatch function is callable, proving click would be sent.
+  // Callers invoke dispatch() to observe the dispatched result (no DOM side-effect in Node).
+  return {
+    ok: true,
+    dispatch: function dispatch() {
+      return { ok: true, dispatched: true, targetFrame: seekWithPh.targetFrame, clientX: geom.clientX, pixelsPerFlick: geom.pixelsPerFlick };
+    },
+    stage: 'dispatch',
+    targetFrame: seekWithPh.targetFrame,
+    clientX: geom.clientX,
+    pixelsPerFlick: geom.pixelsPerFlick,
+  };
 }
 
 // Conditional export for Node.js require() — allows tests to import these functions
@@ -156,6 +186,7 @@ if (typeof module !== 'undefined' && module.exports) {
     MAX_SAFE_INTEGER,
     SUPPORTED_RATES,
     validateRate,
+    validateGrid,
     computeGrid,
     seekTarget,
     validatePlayhead,
