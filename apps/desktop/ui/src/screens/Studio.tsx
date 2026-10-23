@@ -55,7 +55,7 @@ export function Studio({ setScreen }: StudioProps) {
         <h2>Studio</h2>
         <EmptyState message={mode === 'native' ? 'No project open. New or Open a project first.' : 'Browser demo: create a demo project first (New).'} />
         <div className="Home-actions">
-          <Button onClick={() => void openProject()}>Open Project</Button>
+          <Button onClick={async () => { const ok = await openProject(); if (ok) setScreen('Studio'); }}>Open Project</Button>
           <Button onClick={() => setScreen('Home')}>Home</Button>
         </div>
       </div>
