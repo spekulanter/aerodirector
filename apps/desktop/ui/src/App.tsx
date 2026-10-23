@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { Screen } from './screens/types';
 import { Home } from './screens/Home';
 import { Import } from './screens/Import';
@@ -8,6 +8,8 @@ import { QuickAdjust } from './screens/QuickAdjust';
 import { Button } from './components/Button';
 import { ErrorBanner } from './components/ErrorBanner';
 import { NewProjectModal } from './project/NewProjectModal';
+import { UnsavedChangesDialog } from './components/UnsavedChangesDialog';
+import { decideUnsavedChanges } from './project/unsavedChangesGuard';
 import { ProjectProvider, useProject } from './project/store';
 import { JobProvider, useJobs } from './project/jobStore';
 
@@ -16,6 +18,7 @@ export type { Screen };
 function Shell() {
   const [screen, setScreen] = useState<Screen>('Home');
   const [showNewProject, setShowNewProject] = useState(false);
+  const [showCloseGuard, setShowCloseGuard] = useState(false);
   const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, closeProject, undo, redo } =
     useProject();
   const { generationBusy } = useJobs();
@@ -32,7 +35,31 @@ function Shell() {
     return () => window.removeEventListener('beforeunload', handler);
   }, [state?.dirty]);
 
-  const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
+  const handleCloseClick = useCallback(() => {
+    if (decideUnsavedChanges(state?.dirty ?? false, state !== null) === 'proceed') {
+      void closeProject();
+      return;
+    }
+    setShowCloseGuard(true);
+  }, [state, closeProject]);
+
+  const handleGuardSave = useCallback(async () => {
+    const ok = await save();
+    if (!ok) return;
+    setShowCloseGuard(false);
+    void closeProject();
+  }, [save, closeProject]);
+
+  const handleGuardDiscard = useCallback(() => {
+    setShowCloseGuard(false);
+    void closeProject();
+  }, [closeProject]);
+
+  const handleGuardCancel = useCallback(() => {
+    setShowCloseGuard(false);
+  }, []);
+
+  const projectName = state?.project_path ? (state.project_path.split(/[\\/]/).pop() ?? null) : null;
   const status = state
     ? `${projectName ?? 'project'} · ${state.dirty ? 'unsaved changes' : 'saved'} · rev ${state.revision.revision}` +
       ` · undo:${state.revision.can_undo ? 'yes' : 'no'} redo:${state.revision.can_redo ? 'yes' : 'no'}`
@@ -47,7 +74,7 @@ function Shell() {
           <Button onClick={() => void openProject()} disabled={busy}>Open</Button>
           <Button onClick={() => void save()} disabled={busy || state === null}>Save</Button>
           <Button onClick={() => void saveAs()} disabled={busy || state === null}>Save As</Button>
-          <Button onClick={() => void closeProject()} disabled={busy || state === null}>Close</Button>
+          <Button onClick={handleCloseClick} disabled={busy || state === null}>Close</Button>
           <Button onClick={() => void undo()} disabled={busy || generationBusy || !(state?.revision.can_undo ?? false)}>Undo</Button>
           <Button onClick={() => void redo()} disabled={busy || generationBusy || !(state?.revision.can_redo ?? false)}>Redo</Button>
         </div>
@@ -77,6 +104,15 @@ function Shell() {
               }
             });
           }}
+        />
+      )}
+      {showCloseGuard && (
+        <UnsavedChangesDialog
+          projectName={projectName}
+          busy={busy}
+          onSave={() => void handleGuardSave()}
+          onDiscard={handleGuardDiscard}
+          onCancel={handleGuardCancel}
         />
       )}
     </div>
