@@ -362,6 +362,8 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
 
   const onTimelineClick = (e: MouseEvent<HTMLDivElement>) => {
     if (clips.length === 0) return;
+    setSelected(null);
+    onClipSelect?.(null);
     setPlayheadFromClientX(e.clientX);
   };
 
