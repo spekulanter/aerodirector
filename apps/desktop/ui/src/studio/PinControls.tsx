@@ -7,7 +7,7 @@ import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import {
   clipPinAction, describePin, gridForRate, isKnownFrameGrid, frameGridNotice, overlappingPins, PIN_EXPLAINER, PIN_PARTIAL_NOTE,
-  partialPinClips, rangePinAction, unpinAction,
+  partialPinClips, pinAllClipsAction, buildPinAllRequests, rangePinAction, unpinAction,
 } from './pinModel';
 
 export function PinControls({ clips, selectedId }: { clips: TimelineClip[]; selectedId: string | null }) {
@@ -19,12 +19,14 @@ export function PinControls({ clips, selectedId }: { clips: TimelineClip[]; sele
   const [endText, setEndText] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const [batchInFlight, setBatchInFlight] = useState(false);
 
   const gate = { mode, busy, hasProject: state !== null };
   const grid = gridForRate(sequenceRate);
   const sequenceEnd = clips.reduce((m, c) => Math.max(m, c.sequence_start + c.duration), 0);
   const clipAction = clipPinAction(gate, clips, pins, selectedId);
   const rangeAction = rangePinAction(gate, startText, endText, grid, sequenceEnd);
+  const pinAllAction = pinAllClipsAction(gate, clips, pins);
   const overlaps = overlappingPins(pins);
   const partial = partialPinClips(pins, clips);
 
@@ -40,6 +42,24 @@ export function PinControls({ clips, selectedId }: { clips: TimelineClip[]; sele
     }
   };
 
+  const handlePinAll = async () => {
+    if (pinAllAction.kind !== 'ready' || batchInFlight) return;
+    const requests = buildPinAllRequests(clips, pins);
+    if (requests.length === 0) return;
+    setBatchInFlight(true);
+    setMessage(null);
+    try {
+      let failed = 0;
+      for (const req of requests) {
+        const ok = await edit(req);
+        if (!ok) failed++;
+      }
+      if (failed > 0) setMessage(`${failed} of ${requests.length} pin changes were not applied; the list shows the current state.`);
+    } finally {
+      setBatchInFlight(false);
+    }
+  };
+
   return (
     <section aria-label="Pinned ranges" style={{ fontSize: '12px', marginBottom: 'var(--space-2)' }}>
       <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -52,6 +72,16 @@ export function PinControls({ clips, selectedId }: { clips: TimelineClip[]; sele
           onClick={() => clipAction.kind === 'ready' && void run(clipAction.request)}
         >
           📌 {clipAction.label}
+        </button>
+        <button
+          type="button"
+          className="Button"
+          disabled={pinAllAction.kind === 'disabled' || batchInFlight}
+          aria-disabled={pinAllAction.kind === 'disabled' || batchInFlight}
+          title={pinAllAction.kind === 'ready' ? pinAllAction.description : pinAllAction.reason}
+          onClick={() => void handlePinAll()}
+        >
+          📌 {batchInFlight ? 'Pinning…' : pinAllAction.label}
         </button>
         <label>
           Pin frames from{' '}

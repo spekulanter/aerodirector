@@ -207,6 +207,51 @@ export function rangePinAction(
   };
 }
 
+// Batch pin: identify clips that are not yet pinned and offer to pin them all.
+// Each unpinned clip gets its own whole-range pin request; already-pinned clips
+// are skipped so the operation is idempotent.
+export type PinAllAction =
+  | { kind: 'disabled'; label: string; reason: string }
+  | { kind: 'ready'; label: string; description: string; count: number };
+
+export function pinAllClipsAction(
+  gate: PinGate,
+  clips: readonly TimelineClip[],
+  pins: readonly PinnedRange[],
+): PinAllAction {
+  const label = 'Pin All Clips';
+  const blocked = pinBlockedReason(gate);
+  if (blocked !== null) return { kind: 'disabled', label, reason: blocked };
+  if (clips.length === 0) return { kind: 'disabled', label, reason: 'No clips to pin.' };
+  const unpinned = clips.filter((c) => {
+    const r = clipRange(c);
+    if (!r) return false;
+    return !pins.some((p) => p.track === TRACK_V1 && rangesEqual(p.seq, r));
+  });
+  if (unpinned.length === 0) return { kind: 'disabled', label, reason: 'All clips are already pinned.' };
+  return {
+    kind: 'ready',
+    label,
+    description: `Pin all ${unpinned.length} unpinned clip${unpinned.length === 1 ? '' : 's'}. ${PIN_EXPLAINER}`,
+    count: unpinned.length,
+  };
+}
+
+// Build one set_pinned_range request per unpinned clip. Pure — no side effects.
+export function buildPinAllRequests(
+  clips: readonly TimelineClip[],
+  pins: readonly PinnedRange[],
+): EditRequest[] {
+  const requests: EditRequest[] = [];
+  for (const c of clips) {
+    const r = clipRange(c);
+    if (!r) continue;
+    if (pins.some((p) => p.track === TRACK_V1 && rangesEqual(p.seq, r))) continue;
+    requests.push(setPinnedRangeRequest(r, true));
+  }
+  return requests;
+}
+
 // Remove exactly the listed pin (never a toggle, never a neighbour).
 export function unpinAction(gate: PinGate, pins: readonly PinnedRange[], pin: PinnedRange): ClipPinAction {
   const label = 'Unpin';
