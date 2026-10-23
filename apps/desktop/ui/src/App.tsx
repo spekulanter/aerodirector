@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Screen } from './screens/types';
 import { Home } from './screens/Home';
 import { Import } from './screens/Import';
@@ -19,6 +19,18 @@ function Shell() {
   const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, closeProject, undo, redo } =
     useProject();
   const { generationBusy } = useJobs();
+
+  // Prompt the user before closing the browser tab or native window while the
+  // open project has unsaved changes. The Tauri WebView2 forwards the native
+  // close as a beforeunload event, so this single listener covers both.
+  useEffect(() => {
+    if (!state?.dirty) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [state?.dirty]);
 
   const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
   const status = state
