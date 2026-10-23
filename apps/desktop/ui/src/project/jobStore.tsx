@@ -170,8 +170,8 @@ export function JobProvider({ children }: { children: ReactNode }) {
     setJobs((prev) => {
       const next: Record<number, JobStatus> = {};
       for (const job of Object.values(prev)) {
-        const isTerminalExport = job.kind === 'Export' && (job.state === 'Done' || job.state === 'Failed' || job.state === 'Cancelled');
-        if (!isTerminalExport) next[job.id] = job;
+        const isClearableExport = job.kind === 'Export' && (job.state === 'Done' || job.state === 'Failed');
+        if (!isClearableExport) next[job.id] = job;
       }
       return next;
     });
