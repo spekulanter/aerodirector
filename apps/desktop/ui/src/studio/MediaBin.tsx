@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { MediaDescriptor, Thumbnail } from '../bindings';
 import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
@@ -28,6 +28,16 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
   const [focusedId, setFocusedId] = useState<string | null>(selectedId ?? (media.length > 0 ? media[0].id : null));
   const prevFocusedId = useRef(focusedId);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [sortAsc, setSortAsc] = useState(true);
+
+  const sortedMedia = useMemo(() => {
+    return [...media].sort((a, b) => {
+      const aName = a.original_path.split(/[\\/]/).pop() || '';
+      const bName = b.original_path.split(/[\\/]/).pop() || '';
+      const cmp = aName.localeCompare(bName);
+      return sortAsc ? cmp : -cmp;
+    });
+  }, [media, sortAsc]);
 
   useEffect(() => {
     if (focusedId && focusedId !== prevFocusedId.current) {
@@ -63,12 +73,12 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
       return;
     }
 
-    const currentIndex = selectedId ? media.findIndex(m => m.id === selectedId) : -1;
+    const currentIndex = selectedId ? sortedMedia.findIndex(m => m.id === selectedId) : -1;
     const nextIndex = currentIndex === -1
-      ? (action.direction === 1 ? 0 : media.length - 1)
-      : Math.max(0, Math.min(media.length - 1, currentIndex + action.direction));
-    if (nextIndex >= 0 && nextIndex < media.length) {
-      const nextId = media[nextIndex].id;
+      ? (action.direction === 1 ? 0 : sortedMedia.length - 1)
+      : Math.max(0, Math.min(sortedMedia.length - 1, currentIndex + action.direction));
+    if (nextIndex >= 0 && nextIndex < sortedMedia.length) {
+      const nextId = sortedMedia[nextIndex].id;
       setFocusedId(nextId);
       onPick(nextId);
     }
@@ -78,34 +88,53 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
       <div style={{ padding: 'var(--space-2)', borderBottom: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <span>Media Bin</span>
-        {selectedFilename && (
-          <button
-            onClick={handleCopyFilename}
-            aria-label="Copy selected clip filename"
-            aria-live="polite"
-            style={{
-              padding: '2px 6px',
-              fontSize: '11px',
-              borderRadius: '3px',
-              border: '1px solid var(--color-border, #ccc)',
-              background: 'transparent',
-              cursor: 'pointer',
-              color: copyStatus === 'copied' ? 'var(--color-text-success, #4caf50)'
-                : copyStatus === 'failed' ? 'var(--color-text-error, #f44336)'
-                : 'var(--color-text-muted, #666)',
-            }}
-          >
-            {copyStatus === 'copied' ? '✓ Copied' : copyStatus === 'failed' ? '✗ Failed' : 'Copy name'}
-          </button>
-        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2, 8px)' }}>
+          {sortedMedia.length > 0 && (
+            <button
+              onClick={() => setSortAsc(!sortAsc)}
+              style={{
+                fontSize: '10px',
+                padding: '2px 6px',
+                background: 'var(--color-bg-secondary, #f0f0f0)',
+                border: '1px solid var(--color-border)',
+                borderRadius: '3px',
+                cursor: 'pointer',
+                color: 'var(--color-text)'
+              }}
+              title={sortAsc ? 'Zoradené vzostupne (A→Z)' : 'Zoradené zostupne (Z→A)'}
+            >
+              {sortAsc ? '↑ A-Z' : '↓ Z-A'}
+            </button>
+          )}
+          {selectedFilename && (
+            <button
+              onClick={handleCopyFilename}
+              aria-label="Copy selected clip filename"
+              aria-live="polite"
+              style={{
+                padding: '2px 6px',
+                fontSize: '11px',
+                borderRadius: '3px',
+                border: '1px solid var(--color-border, #ccc)',
+                background: 'transparent',
+                cursor: 'pointer',
+                color: copyStatus === 'copied' ? 'var(--color-text-success, #4caf50)'
+                  : copyStatus === 'failed' ? 'var(--color-text-error, #f44336)'
+                  : 'var(--color-text-muted, #666)',
+              }}
+            >
+              {copyStatus === 'copied' ? '✓ Copied' : copyStatus === 'failed' ? '✗ Failed' : 'Copy name'}
+            </button>
+          )}
+        </div>
       </div>
       <div className="MediaBin" role="listbox" aria-label="Media Bin" onKeyDown={handleKeyDown}>
-        {media.length === 0 && (
+        {sortedMedia.length === 0 && (
           <div style={{ color: 'var(--color-text-muted)', fontSize: '12px', padding: 'var(--space-2)' }}>
             No media registered. Use "Import Media" to add footage.
           </div>
         )}
-        {media.map((m) => (
+        {sortedMedia.map((m) => (
           <div
             key={m.id}
             ref={(el) => {
