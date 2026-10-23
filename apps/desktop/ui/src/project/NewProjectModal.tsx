@@ -86,6 +86,7 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
             <button
               key={preset.value}
               type="button"
+              aria-pressed={frameRate === preset.value}
               onClick={() => setFrameRate(preset.value)}
               style={{
                 padding: '6px 12px',
