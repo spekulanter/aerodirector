@@ -57,9 +57,11 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
         <Button onClick={() => setScreen('Import')}>Import Footage</Button>
         <Button onClick={() => setScreen('OneTap')}>One Tap</Button>
       </div>
-      {recent.length > 0 && (
-        <div className="RecentProjects">
-          <h2>Recent Projects</h2>
+      <div className="RecentProjects">
+        <h2>Recent Projects</h2>
+        {recent.length === 0 ? (
+          <EmptyState message="No recent projects yet. Open or create a project to see it here." />
+        ) : (
           <ul className="RecentProjects-list">
             {recent.map((entry) => (
               <li key={entry.path} className="RecentProjects-row">
@@ -75,8 +77,8 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
               </li>
             ))}
           </ul>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
