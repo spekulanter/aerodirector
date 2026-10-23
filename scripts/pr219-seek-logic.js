@@ -23,33 +23,46 @@ const SUPPORTED_RATES = [
 // Validate frame rate against the supported whitelist.
 // Returns { ok: true, grid } for supported rates, { error: 'unsupported-rate' } for unsupported.
 // This is the production rate validator — tests exercise this directly, not a duplicate list.
+// Never throws — computeGrid returns structured errors, and this function propagates them.
 function validateRate(fpsNum, fpsDen) {
   const isSupported = SUPPORTED_RATES.some(r => r.num === fpsNum && r.den === fpsDen);
   if (!isSupported) return { error: 'unsupported-rate', fpsNum, fpsDen };
-  const grid = computeGrid(fpsNum, fpsDen);
-  return { ok: true, grid };
+  const gridResult = computeGrid(fpsNum, fpsDen);
+  if (gridResult.error) return { error: gridResult.error, fpsNum: fpsNum, fpsDen: fpsDen };
+  return { ok: true, grid: gridResult.grid };
 }
 
 // Validate that a pre-computed grid value corresponds to a supported rate.
 // Called by production dispatch IIFE to verify the grid (derived from project.json
 // core.frame_rate by PowerShell) matches the shared SUPPORTED_RATES whitelist.
 // Returns { ok: true, rate: {num,den} } or { error: 'unsupported-grid', grid }.
+// Never throws — computeGrid returns structured errors, and this function handles them.
 function validateGrid(grid) {
   if (!Number.isSafeInteger(grid) || grid <= 0) {
     return { error: 'unsafe-grid', grid };
   }
   for (const rate of SUPPORTED_RATES) {
-    if (computeGrid(rate.num, rate.den) === grid) {
+    const gridResult = computeGrid(rate.num, rate.den);
+    if (gridResult.ok && gridResult.grid === grid) {
       return { ok: true, rate };
     }
   }
   return { error: 'unsupported-grid', grid };
 }
 
+// computeGrid returns a structured result — never throws.
+// Returns { ok: true, grid } for integral grids, { error: 'non-integral-grid' } otherwise.
+// Callers must check the result; no unexpected exceptions escape this function.
 function computeGrid(fpsNum, fpsDen) {
+  if (!Number.isSafeInteger(fpsNum) || !Number.isSafeInteger(fpsDen) || fpsNum <= 0 || fpsDen <= 0) {
+    return { error: 'invalid-rate-args', fpsNum: fpsNum, fpsDen: fpsDen };
+  }
   const product = FLICKS_PER_SECOND * fpsDen;
-  if (product % fpsNum !== 0) throw new Error('non-integral grid');
-  return product / fpsNum;
+  if (!Number.isSafeInteger(product)) {
+    return { error: 'unsafe-product', fpsNum: fpsNum, fpsDen: fpsDen, product: product };
+  }
+  if (product % fpsNum !== 0) return { error: 'non-integral-grid', fpsNum: fpsNum, fpsDen: fpsDen };
+  return { ok: true, grid: product / fpsNum };
 }
 
 // Exact replica of the dispatch JS algorithm from Timeline-SeekIntoClip
@@ -188,6 +201,18 @@ function runDispatchPipeline(csStr, ceStr, grid, phStr, rect, onDispatch) {
   return computeDispatchCore(temporal.csN, temporal.ceN, grid, phStr, rect, onDispatch);
 }
 
+// Rate-aware pipeline — validates rate via validateRate(fpsNum, fpsDen) before delegating
+// to computeDispatchCore. This is the SINGLE shared pipeline used by BOTH production IIFE
+// and tests: production passes real fpsNum/fpsDen from project.json; tests pass supported
+// and unsupported rates to verify the contract. Never throws — all errors are structured.
+// Returns { ok, ...result } on success or { error, stage } on failure (stage='rate' for
+// unsupported rate, plus all stages from computeDispatchCore).
+function runDispatchPipelineWithRate(csStr, ceStr, fpsNum, fpsDen, phStr, rect, onDispatch) {
+  var rateCheck = validateRate(fpsNum, fpsDen);
+  if (rateCheck.error) return { error: rateCheck.error, fpsNum: fpsNum, fpsDen: fpsDen, stage: 'rate' };
+  return runDispatchPipeline(csStr, ceStr, rateCheck.grid, phStr, rect, onDispatch);
+}
+
 // Conditional export for Node.js require() — allows tests to import these functions
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
@@ -203,5 +228,6 @@ if (typeof module !== 'undefined' && module.exports) {
     validateTemporalAttrs,
     computeDispatchCore,
     runDispatchPipeline,
+    runDispatchPipelineWithRate,
   };
 }
