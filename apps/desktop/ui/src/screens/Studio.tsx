@@ -3,7 +3,7 @@ import type { Screen } from './types';
 import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { MediaBin } from '../studio/MediaBin';
-import { MediaSearchFilter, type MediaContentFilter } from '../studio/MediaSearchFilter';
+import { MediaSearchFilter, type MediaContentFilter, type MediaResolutionFilter } from '../studio/MediaSearchFilter';
 import { SourceMonitor } from '../studio/SourceMonitor';
 import { PreviewPane } from '../studio/PreviewPane';
 import { Timeline } from '../studio/Timeline';
@@ -24,6 +24,7 @@ export function Studio({ setScreen }: StudioProps) {
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [mediaSearch, setMediaSearch] = useState('');
   const [mediaContentFilter, setMediaContentFilter] = useState<MediaContentFilter>('all');
+  const [mediaResolutionFilter, setMediaResolutionFilter] = useState<MediaResolutionFilter>('all');
   const filteredMedia = useMemo(() => {
     if (!state) return [];
     let result = state.media;
@@ -36,8 +37,13 @@ export function Studio({ setScreen }: StudioProps) {
     } else if (mediaContentFilter === 'silent') {
       result = result.filter((m) => !m.has_audio);
     }
+    if (mediaResolutionFilter === '4k') {
+      result = result.filter((m) => m.resolution.height >= 2160);
+    } else if (mediaResolutionFilter === '1080p') {
+      result = result.filter((m) => m.resolution.height >= 1080 && m.resolution.height < 2160);
+    }
     return result;
-  }, [state, mediaSearch, mediaContentFilter]);
+  }, [state, mediaSearch, mediaContentFilter, mediaResolutionFilter]);
   const media = useMemo(
     () => state?.media.find((m) => m.id === selectedMediaId) ?? null,
     [state, selectedMediaId],
@@ -71,6 +77,8 @@ export function Studio({ setScreen }: StudioProps) {
             onChange={setMediaSearch}
             contentFilter={mediaContentFilter}
             onContentFilterChange={setMediaContentFilter}
+            resolutionFilter={mediaResolutionFilter}
+            onResolutionFilterChange={setMediaResolutionFilter}
           />
           <MediaBin
             media={filteredMedia}

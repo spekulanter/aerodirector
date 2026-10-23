@@ -1,13 +1,16 @@
 export type MediaContentFilter = 'all' | 'with_audio' | 'silent';
+export type MediaResolutionFilter = 'all' | '4k' | '1080p';
 
 interface MediaSearchFilterProps {
   value: string;
   onChange: (query: string) => void;
   contentFilter: MediaContentFilter;
   onContentFilterChange: (filter: MediaContentFilter) => void;
+  resolutionFilter: MediaResolutionFilter;
+  onResolutionFilterChange: (filter: MediaResolutionFilter) => void;
 }
 
-export function MediaSearchFilter({ value, onChange, contentFilter, onContentFilterChange }: MediaSearchFilterProps) {
+export function MediaSearchFilter({ value, onChange, contentFilter, onContentFilterChange, resolutionFilter, onResolutionFilterChange }: MediaSearchFilterProps) {
   return (
     <div style={{
       padding: 'var(--space-2, 8px)',
@@ -105,6 +108,59 @@ export function MediaSearchFilter({ value, onChange, contentFilter, onContentFil
           }}
         >
           Silent
+        </button>
+      </div>
+      <div style={{
+        display: 'flex',
+        gap: 'var(--space-1, 4px)',
+      }}>
+        <button
+          onClick={() => onResolutionFilterChange('all')}
+          style={{
+            flex: 1,
+            padding: '4px 8px',
+            fontSize: '11px',
+            border: '1px solid #2b3a4d',
+            borderRadius: '4px',
+            background: resolutionFilter === 'all' ? '#81c8db' : '#10151d',
+            color: resolutionFilter === 'all' ? '#10151d' : '#e8edf5',
+            cursor: 'pointer',
+            fontWeight: resolutionFilter === 'all' ? '600' : '400',
+          }}
+        >
+          All
+        </button>
+        <button
+          onClick={() => onResolutionFilterChange('4k')}
+          style={{
+            flex: 1,
+            padding: '4px 8px',
+            fontSize: '11px',
+            border: '1px solid #2b3a4d',
+            borderRadius: '4px',
+            background: resolutionFilter === '4k' ? '#81c8db' : '#10151d',
+            color: resolutionFilter === '4k' ? '#10151d' : '#e8edf5',
+            cursor: 'pointer',
+            fontWeight: resolutionFilter === '4k' ? '600' : '400',
+          }}
+        >
+          4K
+        </button>
+        <button
+          onClick={() => onResolutionFilterChange('1080p')}
+          style={{
+            flex: 1,
+            padding: '4px 8px',
+            fontSize: '11px',
+            border: '1px solid #2b3a4d',
+            borderRadius: '4px',
+            background: resolutionFilter === '1080p' ? '#81c8db' : '#10151d',
+            color: resolutionFilter === '1080p' ? '#10151d' : '#e8edf5',
+            cursor: 'pointer',
+            fontWeight: resolutionFilter === '1080p' ? '600' : '400',
+          }}
+        >
+          1080p
         </button>
       </div>
     </div>
