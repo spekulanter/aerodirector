@@ -265,6 +265,19 @@ fn redo(state: State<'_, AppState>, expected_revision: Rev) -> Result<Rev, ApiEr
     autosave(project)?;
     Ok(revision)
 }
+/// Open the containing folder of a source media file in Explorer, selecting it.
+/// No-op if the path is empty or the spawn fails.
+#[tauri::command]
+#[specta::specta]
+fn reveal_source_file(path: String) -> Result<(), ApiError> {
+    if path.is_empty() {
+        return Ok(());
+    }
+    let _ = std::process::Command::new("explorer.exe")
+        .arg(format!("/select,{}", path))
+        .spawn();
+    Ok(())
+}
 #[tauri::command]
 #[specta::specta]
 fn register_media_dev(
@@ -302,7 +315,8 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         jobs::regenerate_tail,
         jobs::regenerate_unprotected,
         jobs::cancel_job,
-        jobs::job_status
+        jobs::job_status,
+        reveal_source_file
     ])
 }
 fn main() {
