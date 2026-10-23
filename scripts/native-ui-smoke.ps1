@@ -2539,7 +2539,8 @@ function Main-Flow {
     $matchingEntryPath = $null
     if ($recentProjectsRaw) {
         try {
-            $recentProjectsList = @(ConvertFrom-Json $recentProjectsRaw)
+            # PS 5.1 does not unroll a JSON array returned by ConvertFrom-Json; the parenthesized pipeline does.
+            $recentProjectsList = @((ConvertFrom-Json $recentProjectsRaw) | ForEach-Object { $_ })
             # Normalize the project path for comparison (case-insensitive on Windows).
             $normalizedProjectPath = [System.IO.Path]::GetFullPath($projectJson).ToLower()
             $malformedEntryCount = 0
