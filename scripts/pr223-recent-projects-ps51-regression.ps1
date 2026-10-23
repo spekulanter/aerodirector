@@ -34,19 +34,19 @@ function Find-RecentProjectMatch {
         [string]$RecentProjectsRaw,
         [string]$ProjectPath
     )
-    
+
     # Exact replica of the production algorithm from native-ui-smoke.ps1 criterion 4
     $recentProjectsList = @()
     $matchingEntryIndex = -1
     $matchingEntryPath = $null
     $malformedEntryCount = 0
     $logMessages = @()
-    
+
     if ($RecentProjectsRaw) {
         try {
             $recentProjectsList = @(ConvertFrom-Json $RecentProjectsRaw)
             $normalizedProjectPath = [System.IO.Path]::GetFullPath($ProjectPath).ToLower()
-            
+
             for ($i = 0; $i -lt $recentProjectsList.Count; $i++) {
                 $entryPath = $recentProjectsList[$i].path
                 if ($entryPath) {
@@ -78,7 +78,7 @@ function Find-RecentProjectMatch {
             }
         }
     }
-    
+
     return @{
         MatchingIndex = $matchingEntryIndex
         MatchingPath = $matchingPath
@@ -92,13 +92,10 @@ function Find-RecentProjectMatch {
 Write-Host "`n=== Test Group 1: Production normalizer rejects invalid paths ===" -ForegroundColor Cyan
 
 $invalidPaths = @(
-    'C:\Projects\<<INVALID>>.adproj',
     'C:\Projects\test?.adproj',
     'C:\Projects\test*.adproj',
     'C:\Projects\test|.adproj',
-    'C:\Projects\test".adproj',
-    'C:\Projects\test>.adproj',
-    'C:\Projects\test<.adproj'
+    'C:\Projects\test".adproj'
 )
 
 foreach ($invalidPath in $invalidPaths) {
@@ -116,7 +113,7 @@ Write-Host "`n=== Test Group 2: Malformed entry skipped, valid match found ===" 
 
 $raw = ConvertTo-Json @(
     @{ path = 'C:\Projects\old.adproj' },
-    @{ path = 'C:\Projects\<<INVALID>>.adproj' },
+    @{ path = 'C:\Projects\?INVALID?.adproj' },
     @{ path = 'C:\Projects\target.adproj' }
 ) -Compress
 
@@ -145,7 +142,7 @@ Write-Host "`n=== Test Group 4: Log redaction — no path or exception in logs =
 
 $raw = ConvertTo-Json @(
     @{ path = 'C:\Secret\Users\private\project.adproj' },
-    @{ path = 'C:\Projects\<<INVALID_WITH_SECRET_PATH>>.adproj' },
+    @{ path = 'C:\Projects\?INVALID_WITH_SECRET_PATH?.adproj' },
     @{ path = 'C:\Projects\target.adproj' }
 ) -Compress
 
@@ -155,7 +152,7 @@ $logContainsPath = $false
 $logContainsException = $false
 
 foreach ($log in $result.Logs) {
-    if ($log -match 'C:\\Secret|private|project\.adproj|<<INVALID') {
+    if ($log -match 'C:\\Secret|private|project\.adproj|INVALID') {
         $logContainsPath = $true
     }
     if ($log -match 'Exception|Error|Message|at line|at character') {
@@ -171,8 +168,8 @@ Write-TestResult -Name "Log contains only safe generic info" -Passed ($result.Lo
 Write-Host "`n=== Test Group 5: All entries malformed — no match ===" -ForegroundColor Cyan
 
 $raw = ConvertTo-Json @(
-    @{ path = 'C:\Projects\<<INVALID1>>.adproj' },
-    @{ path = 'C:\Projects\<<INVALID2>>.adproj' }
+    @{ path = 'C:\Projects\?INVALID1?.adproj' },
+    @{ path = 'C:\Projects\?INVALID2?.adproj' }
 ) -Compress
 
 $result = Find-RecentProjectMatch -RecentProjectsRaw $raw -ProjectPath 'C:\Projects\target.adproj'

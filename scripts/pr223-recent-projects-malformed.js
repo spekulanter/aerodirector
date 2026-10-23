@@ -99,13 +99,13 @@ test('Case 1: all valid entries, exact match found', () => {
 test('Case 2: one malformed entry, valid match still found', () => {
   const raw = JSON.stringify([
     { path: 'C:\\Projects\\old.adproj' },
-    { path: '<<INVALID>>' },
+    { path: 'C:\\Projects\\?INVALID?.adproj' },
     { path: 'C:\\Projects\\target.adproj' }
   ]);
   const result = findRecentProjectMatch(raw, 'C:\\Projects\\target.adproj');
   assertEqual(result.matchingIndex, 2, 'matchingIndex');
   assertEqual(result.matchingPath, 'C:\\Projects\\target.adproj', 'matchingPath');
-  assertEqual(result.malformedCount, 1, 'malformedCount (<<INVALID>> contains invalid chars)');
+  assertEqual(result.malformedCount, 1, 'malformedCount (?INVALID? contains invalid chars)');
   assertEqual(result.error, null, 'error');
 });
 
