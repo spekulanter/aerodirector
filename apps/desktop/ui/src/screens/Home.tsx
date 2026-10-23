@@ -52,7 +52,7 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
       <EmptyState message={state ? `Open: ${state.project_path ?? 'untitled'}` : 'No project open.'} />
       <div className="Home-actions">
         <Button primary onClick={onNewProject} disabled={busy}>New Project</Button>
-        <Button onClick={() => void openProject()} disabled={busy}>Open Project</Button>
+        <Button onClick={async () => { const ok = await openProject(); if (ok) setScreen('Studio'); }} disabled={busy}>Open Project</Button>
         <Button onClick={() => setScreen('Studio')} disabled={state === null}>Studio</Button>
         <Button onClick={() => setScreen('Import')}>Import Footage</Button>
         <Button onClick={() => setScreen('OneTap')}>One Tap</Button>

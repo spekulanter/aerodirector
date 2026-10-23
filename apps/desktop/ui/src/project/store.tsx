@@ -243,15 +243,6 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     [api, run, resetRate, loadRate],
   );
 
-  const save = useCallback(
-    () =>
-      run(async () => {
-        await api.save();
-        setState(await api.getState());
-      }),
-    [api, run],
-  );
-
   const saveAs = useCallback(
     () =>
       run(async () => {
@@ -269,6 +260,23 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         setState(await api.getState());
       }),
     [api, run],
+  );
+
+  const save = useCallback(
+    () =>
+      run(async () => {
+        try {
+          await api.save();
+        } catch (error) {
+          if (error instanceof CommandError && error.code === 'path_required') {
+            await saveAs();
+            return;
+          }
+          throw error;
+        }
+        setState(await api.getState());
+      }),
+    [api, run, saveAs],
   );
 
   const closeProject = useCallback(
