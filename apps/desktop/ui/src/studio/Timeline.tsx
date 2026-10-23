@@ -89,6 +89,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const [viewSession, setViewSession] = useState<number | null>(sessionId);
   const [dragClipId, setDragClipId] = useState<string | null>(null);
   const [dropIndicatorLeft, setDropIndicatorLeft] = useState<number | null>(null);
+  const [zoom, setZoom] = useState(1.0);
   const toggleInFlight = useRef(false);
   const clipRefs = useRef(new Map<string, HTMLDivElement>());
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -103,6 +104,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     setViewSession(sessionId);
     setPlayhead(0);
     setSelected(null);
+    setZoom(1.0);
   }
 
   // One authoritative frame for stepping, trimming, mouse snapping and every
@@ -365,6 +367,20 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     setPlayheadFromClientX(e.clientX);
   };
 
+  const onFit = () => {
+    const container = containerRef.current;
+    if (!container || clips.length === 0) return;
+    const containerWidth = container.clientWidth;
+    const totalDuration = clips.reduce((sum, c) => sum + c.duration, 0);
+    if (totalDuration <= 0) return;
+    const naturalWidth = totalDuration / 10000000;
+    const padding = 16;
+    const available = containerWidth - 2 * padding;
+    if (available <= 0) return;
+    setZoom(available / naturalWidth);
+    container.scrollLeft = 0;
+  };
+
   const end = clips.length > 0 ? Math.max(...clips.map(clipEnd)) : 0;
 
   return (
@@ -389,6 +405,16 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           {toggle.kind === 'ready' ? toggle.description : toggle.reason}
         </span>
         <span className="StatusMono">sel: {selected === null ? '—' : parseId(selected)?.value.toString(16) ?? selected}</span>
+        <button
+          type="button"
+          className="Button"
+          disabled={clips.length === 0}
+          aria-label="Fit all clips in timeline view"
+          title="Fit all clips in view"
+          onClick={onFit}
+        >
+          Fit
+        </button>
       </div>
       <PinControls clips={clips} selectedId={selected} />
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
@@ -422,7 +448,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
               else clipRefs.current.delete(c.clip_id);
             }}
             className={`TimelineClip ${selected === c.clip_id ? 'selected' : ''} ${dragClipId === c.clip_id ? 'dragging' : ''}`}
-            style={{ width: `${Math.max(100, c.duration / 10000000)}px` }}
+            style={{ width: `${Math.max(100, (c.duration / 10000000) * zoom)}px` }}
             draggable={!busy && grid !== null}
             onDragStart={(e) => onClipDragStart(e, c.clip_id)}
             onDragEnd={onDragEnd}
