@@ -8,6 +8,7 @@ import { QuickAdjust } from './screens/QuickAdjust';
 import { Button } from './components/Button';
 import { ErrorBanner } from './components/ErrorBanner';
 import { NewProjectModal } from './project/NewProjectModal';
+import { ProjectStatusDot } from './components/ProjectStatusDot';
 import { ProjectProvider, useProject } from './project/store';
 import { JobProvider, useJobs } from './project/jobStore';
 
@@ -41,7 +42,7 @@ function Shell() {
         </div>
         <div className="TopBar-status">
           <span className={`ModeChip ModeChip--${mode}`}>{mode === 'native' ? 'NATIVE' : 'BROWSER DEMO'}</span>
-          {busy ? 'Working…' : status}
+          {busy ? 'Working…' : <><ProjectStatusDot />{status}</>}
         </div>
       </div>
       {failure && <ErrorBanner message={`${failure.code}: ${failure.message}`} onDismiss={dismissFailure} />}
