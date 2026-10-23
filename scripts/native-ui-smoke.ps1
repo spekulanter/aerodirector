@@ -2542,10 +2542,18 @@ function Main-Flow {
             $recentProjectsList = @(ConvertFrom-Json $recentProjectsRaw)
             # Normalize the project path for comparison (case-insensitive on Windows).
             $normalizedProjectPath = [System.IO.Path]::GetFullPath($projectJson).ToLower()
+            $malformedEntryCount = 0
             for ($i = 0; $i -lt $recentProjectsList.Count; $i++) {
                 $entryPath = $recentProjectsList[$i].path
                 if ($entryPath) {
-                    $normalizedEntryPath = [System.IO.Path]::GetFullPath($entryPath).ToLower()
+                    try {
+                        $normalizedEntryPath = [System.IO.Path]::GetFullPath($entryPath).ToLower()
+                    } catch {
+                        # Stale or unparseable entry — skip individually, continue loop.
+                        $malformedEntryCount++
+                        Say ('criterion 4: skipping malformed recentProjects entry index=' + $i + ' error=' + $_.Exception.Message)
+                        continue
+                    }
                     if ($normalizedEntryPath -eq $normalizedProjectPath) {
                         $matchingEntryIndex = $i
                         $matchingEntryPath = $entryPath
@@ -2553,6 +2561,7 @@ function Main-Flow {
                     }
                 }
             }
+            $script:obs['criterion4_recent_projects_malformed_count'] = $malformedEntryCount
         } catch { Say ('recentProjects JSON parse failed: ' + $_) }
     }
     $script:obs['criterion4_recent_projects_entry_count'] = $recentProjectsList.Count
