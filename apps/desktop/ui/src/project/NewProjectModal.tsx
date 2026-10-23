@@ -102,11 +102,11 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
       </div>
       <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
         Width
-        <input type="number" value={width} onChange={(e) => setWidth(e.target.valueAsNumber)} />
+        <input type="number" min={1} step={1} value={width} onChange={(e) => setWidth(e.target.valueAsNumber)} />
       </label>
       <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
         Height
-        <input type="number" value={height} onChange={(e) => setHeight(e.target.valueAsNumber)} />
+        <input type="number" min={1} step={1} value={height} onChange={(e) => setHeight(e.target.valueAsNumber)} />
       </label>
       {invalid && <div style={{ color: 'var(--color-danger)' }}>Width and height must be positive integers.</div>}
       <div className="Modal-actions">
