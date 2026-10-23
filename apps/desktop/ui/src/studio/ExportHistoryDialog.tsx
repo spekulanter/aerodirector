@@ -148,6 +148,7 @@ export function ExportHistoryDialog({ onClose }: ExportHistoryDialogProps) {
             <button
               key={f.value}
               onClick={() => setFilter(f.value)}
+              aria-pressed={filter === f.value}
               style={{
                 padding: '4px 10px',
                 fontSize: '11px',
