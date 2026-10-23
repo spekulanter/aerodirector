@@ -1127,10 +1127,16 @@ function Timeline-SeekIntoClip([int]$index) {
     # --- Post-click temporal assertion ------------------------------------
     $postRaw = (Dom $readJs)
     $post = $null
+    $postNullDom = $false
+    $postJsonParseFailed = $false
     # Guard: Dom can return $null (websocket failure, dead app, missing element).
-    # $null | ConvertFrom-Json silently stays $null in PS 5.1 — explicit check preserves fail-fast.
-    if ($null -ne $postRaw -and $postRaw -is [string] -and $postRaw.Length -gt 0) {
-        try { $post = $postRaw | ConvertFrom-Json } catch { $post = $null }
+    # $null | ConvertFrom-Json silently stays $null in PS 5.1 — no exception thrown.
+    # Explicit null/type check preserves fail-fast: a null post result means the
+    # DOM read failed, which is a structured error (post-click-dom-null), not silent data loss.
+    if ($null -eq $postRaw -or -not ($postRaw -is [string]) -or $postRaw.Length -eq 0) {
+        $postNullDom = $true
+    } else {
+        try { $post = $postRaw | ConvertFrom-Json } catch { $postJsonParseFailed = $true }
     }
     $postProps = @()
     if ($null -ne $post) {
@@ -1138,8 +1144,16 @@ function Timeline-SeekIntoClip([int]$index) {
     }
     $hasError = ('error' -in $postProps)
     if ($null -eq $post -or ($hasError -and $null -ne $post.error)) {
-        $errReason = 'geo-read-failed'
-        if ($hasError -and $null -ne $post.error) { $errReason = $post.error }
+        # Differentiate: null Dom result vs non-JSON parse vs explicit JS error vs valid JSON no object
+        if ($postNullDom) {
+            $errReason = 'post-click-dom-null'
+        } elseif ($postJsonParseFailed) {
+            $errReason = 'post-click-json-parse-failed'
+        } elseif ($hasError -and $null -ne $post.error) {
+            $errReason = $post.error
+        } else {
+            $errReason = 'geo-read-failed'
+        }
         $result = [ordered]@{
             ok = $false
             reason = $errReason
