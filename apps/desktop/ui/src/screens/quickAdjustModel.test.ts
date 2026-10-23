@@ -34,11 +34,17 @@ assert(quickAdjustEligibilityMessage({ mode: 'native', project: { mediaCount: 5,
 // Scope options: default is EndOfTimeline; explainers distinguish the two modes.
 import {
   DEFAULT_QUICK_ADJUST_SCOPE,
+  DEFAULT_QUICK_ADJUST_STYLE,
+  DEFAULT_QUICK_ADJUST_DURATION_PRESET,
+  DEFAULT_QUICK_ADJUST_CUSTOM_DURATION,
   QUICK_ADJUST_SCOPE_OPTIONS,
   quickAdjustExplainer,
 } from './quickAdjustModel.ts';
 
 assert(DEFAULT_QUICK_ADJUST_SCOPE === 'EndOfTimeline', 'default scope is EndOfTimeline');
+assert(DEFAULT_QUICK_ADJUST_STYLE === 'Highlight', 'default style is Highlight');
+assert(DEFAULT_QUICK_ADJUST_DURATION_PRESET === 30, 'default duration preset is 30');
+assert(DEFAULT_QUICK_ADJUST_CUSTOM_DURATION === '30', 'default custom duration string is 30');
 assert(QUICK_ADJUST_SCOPE_OPTIONS.length === 2, 'two scope options');
 assert(QUICK_ADJUST_SCOPE_OPTIONS[0].scope === 'EndOfTimeline', 'first option is EndOfTimeline');
 assert(QUICK_ADJUST_SCOPE_OPTIONS[0].label === 'End of timeline', 'first option label is End of timeline');

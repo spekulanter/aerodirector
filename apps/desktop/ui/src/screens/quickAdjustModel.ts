@@ -1,4 +1,4 @@
-import type { RegenScope } from '../bindings.ts';
+import type { RegenScope, OneTapStyle } from '../bindings.ts';
 
 // Pure Quick Adjust UI decisions, kept framework-free so they can be unit tested
 // with `node --test`. Quick Adjust always submits 'Regenerate' and blocks on
@@ -20,6 +20,9 @@ export function quickAdjustEligibilityMessage({
 }
 
 export const DEFAULT_QUICK_ADJUST_SCOPE: RegenScope = 'EndOfTimeline';
+export const DEFAULT_QUICK_ADJUST_STYLE: OneTapStyle = 'Highlight';
+export const DEFAULT_QUICK_ADJUST_DURATION_PRESET: number | 'custom' = 30;
+export const DEFAULT_QUICK_ADJUST_CUSTOM_DURATION = '30';
 
 export interface QuickAdjustScopeOption {
   scope: RegenScope;
