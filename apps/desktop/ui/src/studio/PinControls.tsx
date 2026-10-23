@@ -1,12 +1,12 @@
 // Pin controls: lists existing pins, pins/unpins the selected clip's exact
 // range and pins a typed frame range. Every change is one revision-checked,
 // undoable edit; the list always renders the host's reported pins.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PinnedRange, TimelineClip } from '../bindings';
 import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import {
-  clipPinAction, describePin, gridForRate, isKnownFrameGrid, frameGridNotice, overlappingPins, PIN_EXPLAINER, PIN_PARTIAL_NOTE,
+  clipPinAction, clipRange, describePin, gridForRate, isKnownFrameGrid, frameGridNotice, overlappingPins, PIN_EXPLAINER, PIN_PARTIAL_NOTE,
   partialPinClips, rangePinAction, unpinAction,
 } from './pinModel';
 
@@ -19,6 +19,15 @@ export function PinControls({ clips, selectedId }: { clips: TimelineClip[]; sele
   const [endText, setEndText] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const inFlight = useRef(false);
+
+  useEffect(() => {
+    const clip = selectedId !== null ? clips.find((c) => c.clip_id === selectedId) : undefined;
+    const range = clip ? clipRange(clip) : null;
+    if (range !== null) {
+      setStartText(String(range.start));
+      setEndText(String(range.end));
+    }
+  }, [selectedId, clips]);
 
   const gate = { mode, busy, hasProject: state !== null };
   const grid = gridForRate(sequenceRate);
