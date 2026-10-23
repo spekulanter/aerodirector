@@ -1,49 +1,112 @@
+export type MediaContentFilter = 'all' | 'with_audio' | 'silent';
+
 interface MediaSearchFilterProps {
   value: string;
   onChange: (query: string) => void;
+  contentFilter: MediaContentFilter;
+  onContentFilterChange: (filter: MediaContentFilter) => void;
 }
 
-export function MediaSearchFilter({ value, onChange }: MediaSearchFilterProps) {
+export function MediaSearchFilter({ value, onChange, contentFilter, onContentFilterChange }: MediaSearchFilterProps) {
   return (
     <div style={{
       padding: 'var(--space-2, 8px)',
       borderBottom: '1px solid var(--color-border, #2b3a4d)',
       display: 'flex',
-      alignItems: 'center',
+      flexDirection: 'column',
       gap: 'var(--space-2, 8px)',
     }}>
-      <input
-        type="text"
-        placeholder="Search media…"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        style={{
-          flex: 1,
-          padding: '4px 8px',
-          fontSize: '12px',
-          border: '1px solid #2b3a4d',
-          borderRadius: '4px',
-          background: '#10151d',
-          color: '#e8edf5',
-          outline: 'none',
-        }}
-      />
-      {value && (
-        <button
-          onClick={() => onChange('')}
-          title="Clear search"
+      <div style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 'var(--space-2, 8px)',
+      }}>
+        <input
+          type="text"
+          placeholder="Search media…"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
           style={{
-            background: 'none',
-            border: 'none',
-            color: '#81c8db',
+            flex: 1,
+            padding: '4px 8px',
+            fontSize: '12px',
+            border: '1px solid #2b3a4d',
+            borderRadius: '4px',
+            background: '#10151d',
+            color: '#e8edf5',
+            outline: 'none',
+          }}
+        />
+        {value && (
+          <button
+            onClick={() => onChange('')}
+            title="Clear search"
+            style={{
+              background: 'none',
+              border: 'none',
+              color: '#81c8db',
+              cursor: 'pointer',
+              fontSize: '14px',
+              padding: '2px 6px',
+            }}
+          >
+            ✕
+          </button>
+        )}
+      </div>
+      <div style={{
+        display: 'flex',
+        gap: 'var(--space-1, 4px)',
+      }}>
+        <button
+          onClick={() => onContentFilterChange('all')}
+          style={{
+            flex: 1,
+            padding: '4px 8px',
+            fontSize: '11px',
+            border: '1px solid #2b3a4d',
+            borderRadius: '4px',
+            background: contentFilter === 'all' ? '#81c8db' : '#10151d',
+            color: contentFilter === 'all' ? '#10151d' : '#e8edf5',
             cursor: 'pointer',
-            fontSize: '14px',
-            padding: '2px 6px',
+            fontWeight: contentFilter === 'all' ? '600' : '400',
           }}
         >
-          ✕
+          All
         </button>
-      )}
+        <button
+          onClick={() => onContentFilterChange('with_audio')}
+          style={{
+            flex: 1,
+            padding: '4px 8px',
+            fontSize: '11px',
+            border: '1px solid #2b3a4d',
+            borderRadius: '4px',
+            background: contentFilter === 'with_audio' ? '#81c8db' : '#10151d',
+            color: contentFilter === 'with_audio' ? '#10151d' : '#e8edf5',
+            cursor: 'pointer',
+            fontWeight: contentFilter === 'with_audio' ? '600' : '400',
+          }}
+        >
+          With Audio
+        </button>
+        <button
+          onClick={() => onContentFilterChange('silent')}
+          style={{
+            flex: 1,
+            padding: '4px 8px',
+            fontSize: '11px',
+            border: '1px solid #2b3a4d',
+            borderRadius: '4px',
+            background: contentFilter === 'silent' ? '#81c8db' : '#10151d',
+            color: contentFilter === 'silent' ? '#10151d' : '#e8edf5',
+            cursor: 'pointer',
+            fontWeight: contentFilter === 'silent' ? '600' : '400',
+          }}
+        >
+          Silent
+        </button>
+      </div>
     </div>
   );
 }
