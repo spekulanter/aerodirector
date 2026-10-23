@@ -19,6 +19,7 @@ export function PreviewPane() {
   const [videoSrc, setVideoSrc] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [loopEnabled, setLoopEnabled] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const revision = state?.revision.revision ?? '0';
@@ -131,6 +132,10 @@ export function PreviewPane() {
     });
   }, []);
 
+  const toggleLoop = useCallback(() => {
+    setLoopEnabled((prev) => !prev);
+  }, []);
+
   if (mode === 'native') {
     const isRendering = activeJob && (activeJob.state === 'Running' || activeJob.state === 'Queued');
     const framesDone = activeJob?.frames_done ?? 0;
@@ -154,6 +159,7 @@ export function PreviewPane() {
               ref={videoRef}
               src={videoSrc}
               controls
+              loop={loopEnabled}
               style={{ width: '100%', height: '100%', background: '#111', objectFit: 'contain' }}
             />
             <button
@@ -172,6 +178,23 @@ export function PreviewPane() {
               }}
             >
               {playbackRate}x
+            </button>
+            <button
+              type="button"
+              className="Button"
+              aria-label={loopEnabled ? 'Loop playback on. Click to disable.' : 'Loop playback off. Click to enable.'}
+              title={loopEnabled ? 'Loop: on' : 'Loop: off'}
+              onClick={toggleLoop}
+              style={{
+                position: 'absolute',
+                bottom: 'var(--space-1)',
+                left: 'var(--space-1)',
+                padding: '2px 6px',
+                fontSize: '10px',
+                opacity: loopEnabled ? 1 : 0.5,
+              }}
+            >
+              🔁
             </button>
           </div>
         ) : (
