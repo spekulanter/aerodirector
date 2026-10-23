@@ -2531,8 +2531,15 @@ function Main-Flow {
     # recent-projects data from localStorage and asserting the exact saved project
     # path is present. This proves the relaunch uses the same user-data directory.
     $recentProjectsRaw = Dom "localStorage.getItem('aerodirector:recentProjects')"
-    $script:obs['criterion4_recent_projects_raw'] = $recentProjectsRaw
-    Say ('criterion 4: recentProjects localStorage=' + $recentProjectsRaw)
+    # Redaction: the raw localStorage value and any project path stay in memory only.
+    # Never emit them (or exception text from parsing them) to stdout, run.log, or
+    # run-summary.json; record only counts, indices, booleans, and fixed reasons.
+    $recentProjectsPresent = [bool]$recentProjectsRaw
+    $recentProjectsRawLength = 0
+    if ($recentProjectsPresent) { $recentProjectsRawLength = ([string]$recentProjectsRaw).Length }
+    $script:obs['criterion4_recent_projects_raw_present'] = $recentProjectsPresent
+    $script:obs['criterion4_recent_projects_raw_length'] = $recentProjectsRawLength
+    Say ('criterion 4: recentProjects localStorage present=' + $recentProjectsPresent + ' length=' + $recentProjectsRawLength)
     # Parse the JSON and find the entry with exact path match to $projectJson.
     $recentProjectsList = @()
     $matchingEntryIndex = -1
@@ -2564,11 +2571,15 @@ function Main-Flow {
                 }
             }
             $script:obs['criterion4_recent_projects_malformed_count'] = $malformedEntryCount
-        } catch { Say ('recentProjects JSON parse failed: ' + $_) }
+        } catch {
+            # Fixed generic reason only; the exception message can embed raw JSON/path text.
+            $script:obs['criterion4_recent_projects_parse_failed'] = $true
+            Say 'criterion 4: recentProjects JSON parse failed reason=parse-or-normalization-failed'
+        }
     }
     $script:obs['criterion4_recent_projects_entry_count'] = $recentProjectsList.Count
     $script:obs['criterion4_recent_projects_match_index'] = $matchingEntryIndex
-    $script:obs['criterion4_recent_projects_match_path'] = $matchingEntryPath
+    $script:obs['criterion4_recent_projects_match_found'] = ($matchingEntryIndex -ge 0)
     if ($matchingEntryIndex -lt 0) { Fatal 'criterion 4: Recent Projects localStorage does not contain exact saved project path (different profile)' }
     # Reopen via Recent Projects: find the DOM row whose React fiber key matches
     # the exact saved project path, then click it. This proves we click the exact
@@ -2580,7 +2591,7 @@ function Main-Flow {
     $jsonPath = ConvertTo-Json $matchingEntryPath -Compress
     $reopenJs = "(()=>{var rows=document.querySelectorAll('.RecentProjects-row');for(var i=0;i<rows.length;i++){var row=rows[i];var fiberKey=Object.keys(row).find(function(k){return k.startsWith('__reactFiber$')||k.startsWith('__reactInternalInstance$')});if(fiberKey){var fiber=row[fiberKey];if(fiber){if(!fiber.key){return 'no-fiber-key';}if(fiber.key!==" + $jsonPath + "){continue;}var btn=row.querySelector('.RecentProjects-open');if(btn){btn.click();return 'clicked';}}}}return 'not-found'})()"
     $reopenResult = Dom $reopenJs
-    Say ('criterion 4: recent projects reopen result=' + $reopenResult + ' path=' + $matchingEntryPath)
+    Say ('criterion 4: recent projects reopen result=' + $reopenResult + ' matchIndex=' + $matchingEntryIndex)
     $script:obs['criterion4_recent_projects_dom_verify'] = $reopenResult
     # Fail closed: if fiber key is missing or doesn't match, the identity proof fails
     if ($reopenResult -eq 'no-fiber-key') { Fatal 'criterion 4: React fiber key not available on RecentProjects-row (cannot prove DOM row identity)' }

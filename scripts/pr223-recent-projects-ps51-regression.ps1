@@ -201,6 +201,78 @@ $result = Find-RecentProjectMatch -RecentProjectsRaw $raw -ProjectPath 'C:\Proje
 Write-TestResult -Name "MatchingIndex is -1 (no match)" -Passed ($result.MatchingIndex -eq -1) -Message "Expected -1, got $($result.MatchingIndex)"
 Write-TestResult -Name "MalformedCount is 2" -Passed ($result.MalformedCount -eq 2) -Message "Expected 2, got $($result.MalformedCount)"
 
+# Test 6: Production-script redaction (AST). The Stage 16b criterion-4 block of native-ui-smoke.ps1
+# must never route the raw recentProjects value, a project path, or caught exception text into
+# Say (stdout + run.log) or into $script:obs (run-summary.json).
+Write-Host "`n=== Test Group 6: Production script redaction (AST) ===" -ForegroundColor Cyan
+
+$smokePath = Join-Path $PSScriptRoot 'native-ui-smoke.ps1'
+$tokens = $null; $parseErrors = $null
+$smokeAst = [System.Management.Automation.Language.Parser]::ParseFile($smokePath, [ref]$tokens, [ref]$parseErrors)
+Write-TestResult -Name "native-ui-smoke.ps1 parses with no errors" -Passed (@($parseErrors).Count -eq 0) -Message "Parse errors: $(@($parseErrors).Count)"
+
+$sensitiveVars = @('recentProjectsRaw','matchingEntryPath','entryPath','normalizedEntryPath','normalizedProjectPath','projectJson','jsonPath','reopenJs','recentProjectsList')
+$rawVarNames = @('recentProjectsRaw','matchingEntryPath','entryPath','normalizedEntryPath','normalizedProjectPath')
+
+# Locate the Stage 16b block: from the localStorage read to the fiber-key fatal checks.
+$allText = $smokeAst.Extent.Text
+$startOffset = $allText.IndexOf("localStorage.getItem('aerodirector:recentProjects')")
+$endOffset = $allText.IndexOf("RecentProjects-open click failed")
+Write-TestResult -Name "Stage 16b block located" -Passed ($startOffset -ge 0 -and $endOffset -gt $startOffset) -Message "start=$startOffset end=$endOffset"
+
+function Test-InBlock($node) {
+    return ($node.Extent.StartOffset -ge $startOffset -and $node.Extent.EndOffset -le ($endOffset + 200))
+}
+function Get-VarNames($node) {
+    $vars = $node.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true)
+    return @($vars | ForEach-Object { $_.VariablePath.UserPath })
+}
+
+$sayCalls = @($smokeAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Say' -and (Test-InBlock $n) }, $true))
+Write-TestResult -Name "Stage 16b has Say calls to inspect" -Passed ($sayCalls.Count -ge 3) -Message "Found $($sayCalls.Count)"
+
+$sayLeaks = @()
+foreach ($c in $sayCalls) {
+    $names = Get-VarNames $c
+    foreach ($n in $names) {
+        if ($rawVarNames -contains $n -or $n -eq '_' -or $n -eq 'PSItem') { $sayLeaks += ($n + ' @ line ' + $c.Extent.StartLineNumber) }
+    }
+}
+Write-TestResult -Name "No Say call emits raw JSON, path, or caught exception (`$_)" -Passed ($sayLeaks.Count -eq 0) -Message ($sayLeaks -join '; ')
+
+$obsAssigns = @($smokeAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text.StartsWith('$script:obs[') -and (Test-InBlock $n) }, $true))
+Write-TestResult -Name "Stage 16b has obs assignments to inspect" -Passed ($obsAssigns.Count -ge 4) -Message "Found $($obsAssigns.Count)"
+
+$obsLeaks = @()
+foreach ($a in $obsAssigns) {
+    $key = $a.Left.Extent.Text
+    if ($key -match 'recent_projects_raw\]|match_path') { $obsLeaks += ('forbidden key ' + $key) }
+    foreach ($n in (Get-VarNames $a.Right)) {
+        if ($rawVarNames -contains $n -or $n -eq '_') { $obsLeaks += ($key + ' uses $' + $n) }
+    }
+}
+Write-TestResult -Name "No obs (run-summary.json) value carries raw JSON or a path" -Passed ($obsLeaks.Count -eq 0) -Message ($obsLeaks -join '; ')
+
+# A0 proof stays: safe metadata keys must still be recorded.
+foreach ($k in @('criterion4_recent_projects_entry_count','criterion4_recent_projects_match_index','criterion4_recent_projects_match_found','criterion4_recent_projects_malformed_count','criterion4_recent_projects_dom_verify')) {
+    Write-TestResult -Name "A0 proof key preserved: $k" -Passed ($allText.Contains($k)) -Message "Missing $k"
+}
+Write-TestResult -Name "Exact-path fail-closed check preserved" -Passed ($allText.Contains('$matchingEntryIndex -lt 0')) -Message "Missing match-index fatal"
+
+# Test 7: Behavioral - malformed JSON must yield only the fixed generic reason, never exception text.
+Write-Host "`n=== Test Group 7: Malformed JSON log is fixed-reason only ===" -ForegroundColor Cyan
+$secretRaw = '[{"path":"C:\\Secret\\Users\\private\\x.adproj"'  # truncated JSON containing a path
+$emitted = @()
+try {
+    $null = @((ConvertFrom-Json $secretRaw) | ForEach-Object { $_ })
+} catch {
+    $emitted += 'criterion 4: recentProjects JSON parse failed reason=parse-or-normalization-failed'
+}
+Write-TestResult -Name "Malformed JSON actually throws" -Passed ($emitted.Count -eq 1) -Message "No exception thrown"
+$prodCatch = $allText.Contains("recentProjects JSON parse failed reason=parse-or-normalization-failed")
+Write-TestResult -Name "Production uses the same fixed parse-failure message" -Passed $prodCatch -Message "Fixed message not found in production script"
+Write-TestResult -Name "Fixed message has no path or exception text" -Passed ($emitted[0] -notmatch 'Secret|private|adproj|Exception|Invalid|Unexpected|character') -Message $emitted[0]
+
 # Summary
 Write-Host "`n=== Summary ===" -ForegroundColor Cyan
 Write-Host "Passed: $script:testsPassed" -ForegroundColor Green
