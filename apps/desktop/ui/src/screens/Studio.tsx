@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Screen } from './types';
 import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
@@ -25,6 +25,27 @@ export function Studio({ setScreen }: StudioProps) {
     () => state?.media.find((m) => m.id === selectedMediaId) ?? null,
     [state, selectedMediaId],
   );
+
+  // Space bar toggles preview playback — standard NLE transport control.
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key !== ' ' && e.code !== 'Space') return;
+      const target = e.target as HTMLElement | null;
+      if (target && /^(input|textarea|select|button)$/i.test(target.tagName)) return;
+      if (target?.closest('button, [role="button"]')) return;
+      if (!state) return;
+      const video = document.querySelector('.Monitor video') as HTMLVideoElement | null;
+      if (!video) return;
+      e.preventDefault();
+      if (video.paused) {
+        void video.play();
+      } else {
+        video.pause();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [state]);
 
   if (state === null) {
     return (
