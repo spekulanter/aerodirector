@@ -111,6 +111,14 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                 <div style={{ marginTop: '8px', color: 'var(--color-text-success)' }}>
                   Export completed! Saved to: {activeJob.completion.path}<br/>
                   Revision snapshot: {activeJob.completion.revision}
+                  {activeJob.completion.path && (
+                    <Button
+                      onClick={() => void nativeApi.revealInExplorer(activeJob.completion!.path!)}
+                      style={{ marginTop: '8px' }}
+                    >
+                      Show in File Explorer
+                    </Button>
+                  )}
                 </div>
               )}
             </div>

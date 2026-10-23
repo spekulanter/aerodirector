@@ -673,6 +673,23 @@ fn start_render(
         },
     ))
 }
+/// Open the containing folder of a file path in Windows Explorer, selecting the file.
+/// No-op if the path is invalid or the command fails; returns Ok(()) in both cases
+/// so the UI does not need to handle errors for this optional convenience action.
+#[tauri::command]
+#[specta::specta]
+pub fn reveal_in_explorer(path: String) -> Result<(), ApiError> {
+    let path_buf = PathBuf::from(&path);
+    let parent = path_buf.parent().unwrap_or(&path_buf);
+    let _ = std::process::Command::new("explorer.exe")
+        .arg("/select,")
+        .arg(&path)
+        .arg("/n,")
+        .arg(parent)
+        .spawn();
+    Ok(())
+}
+
 /// The FFmpeg program every job runs: `AERO_FFMPEG`, else `ffmpeg` on PATH.
 fn ffmpeg_program() -> PathBuf {
     std::env::var_os("AERO_FFMPEG").map_or_else(|| "ffmpeg".into(), PathBuf::from)
