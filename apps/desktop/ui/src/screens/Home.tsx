@@ -16,6 +16,12 @@ function displayName(path: string): string {
   return base.replace(/\.json$/i, '');
 }
 
+function parentFolder(path: string): string {
+  const segments = path.split(/[\\/]/);
+  if (segments.length < 2) return '';
+  return segments[segments.length - 2];
+}
+
 function relativeTime(epochMs: number): string {
   const diff = Date.now() - epochMs;
   const mins = Math.floor(diff / 60_000);
@@ -70,6 +76,9 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
                   onClick={() => void handleRecentClick(entry.path)}
                 >
                   <span className="RecentProjects-name">{displayName(entry.path)}</span>
+                  {parentFolder(entry.path) && (
+                    <span className="RecentProjects-folder">{parentFolder(entry.path)}</span>
+                  )}
                   <span className="RecentProjects-time">{relativeTime(entry.lastOpened)}</span>
                 </button>
               </li>
