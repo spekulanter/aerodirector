@@ -140,7 +140,11 @@ export function PreviewPane() {
     return (
       <div className="Monitor" style={{ flexDirection: 'column', flex: 1, position: 'relative' }}>
         {clipsCount === 0 ? (
-          <div style={{ color: 'var(--color-text-muted)' }}>Empty timeline</div>
+          <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
+            <span style={{ fontSize: '32px', opacity: 0.5 }} aria-hidden="true">🎬</span>
+            <div style={{ fontWeight: 600 }}>No clips on timeline</div>
+            <div>Import media and drag clips to the timeline to see a preview here.</div>
+          </div>
         ) : errorMsg ? (
           <div style={{ color: 'var(--color-error)' }}>{errorMsg}</div>
         ) : isRendering ? (
