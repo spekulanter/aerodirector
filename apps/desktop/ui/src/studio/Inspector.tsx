@@ -168,6 +168,8 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
   const [gainText, setGainText] = useState(clip.audio_gain_db.toFixed(1));
   const [fadeInText, setFadeInText] = useState((clip.audio_fade_in / FLICKS_PER_SEC).toFixed(6));
   const [fadeOutText, setFadeOutText] = useState((clip.audio_fade_out / FLICKS_PER_SEC).toFixed(6));
+  const [fadeInValue, setFadeInValue] = useState(clip.audio_fade_in / FLICKS_PER_SEC);
+  const [fadeOutValue, setFadeOutValue] = useState(clip.audio_fade_out / FLICKS_PER_SEC);
   const gainFocused = useRef(false);
   const fadeInFocused = useRef(false);
   const fadeOutFocused = useRef(false);
@@ -226,8 +228,14 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
     lastCommittedFadeOut.current = clip.audio_fade_out;
     // Also sync text buffers when not focused.
     if (!gainFocused.current) setGainText(clip.audio_gain_db.toFixed(1));
-    if (!fadeInFocused.current) setFadeInText((clip.audio_fade_in / FLICKS_PER_SEC).toFixed(6));
-    if (!fadeOutFocused.current) setFadeOutText((clip.audio_fade_out / FLICKS_PER_SEC).toFixed(6));
+    if (!fadeInFocused.current) {
+      setFadeInText((clip.audio_fade_in / FLICKS_PER_SEC).toFixed(6));
+      setFadeInValue(clip.audio_fade_in / FLICKS_PER_SEC);
+    }
+    if (!fadeOutFocused.current) {
+      setFadeOutText((clip.audio_fade_out / FLICKS_PER_SEC).toFixed(6));
+      setFadeOutValue(clip.audio_fade_out / FLICKS_PER_SEC);
+    }
   }, [clip.clip_id, clip.audio_gain_db, clip.audio_fade_in, clip.audio_fade_out]);
 
   const gainDb = clip.audio_gain_db;
@@ -295,6 +303,18 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
     }
   };
 
+  const handleFadeInSliderChange = (newVal: number) => {
+    const safe = Number.isFinite(newVal) ? Math.max(0, newVal) : 0;
+    setFadeInValue(safe);
+    setFadeInText(safe.toFixed(6));
+  };
+
+  const handleFadeOutSliderChange = (newVal: number) => {
+    const safe = Number.isFinite(newVal) ? Math.max(0, newVal) : 0;
+    setFadeOutValue(safe);
+    setFadeOutText(safe.toFixed(6));
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent, commit: () => void) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -344,16 +364,30 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
         <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: '2px' }}>
           Fade-in (seconds)
         </label>
-        <input
-          type="text"
-          inputMode="decimal"
-          value={fadeInText}
-          onChange={(e) => setFadeInText(e.target.value)}
-          onFocus={() => { fadeInFocused.current = true; }}
-          onBlur={() => { fadeInFocused.current = false; commitFadeInFromText(); }}
-          onKeyDown={(e) => handleKeyDown(e, commitFadeInFromText)}
-          style={{ width: '80px', fontSize: '11px' }}
-        />
+        <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+          <input
+            type="range"
+            min={0}
+            max={halfDurationSec}
+            step={0.01}
+            value={fadeInValue}
+            onChange={(e) => handleFadeInSliderChange(parseFloat(e.target.value))}
+            onMouseUp={commitFadeInFromText}
+            onKeyUp={commitFadeInFromText}
+            onBlur={commitFadeInFromText}
+            style={{ flex: 1 }}
+          />
+          <input
+            type="text"
+            inputMode="decimal"
+            value={fadeInText}
+            onChange={(e) => setFadeInText(e.target.value)}
+            onFocus={() => { fadeInFocused.current = true; }}
+            onBlur={() => { fadeInFocused.current = false; commitFadeInFromText(); }}
+            onKeyDown={(e) => handleKeyDown(e, commitFadeInFromText)}
+            style={{ width: '80px', fontSize: '11px' }}
+          />
+        </div>
         <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
           Current: {fadeInSec.toFixed(6)}s
         </div>
@@ -363,16 +397,30 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
         <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: '2px' }}>
           Fade-out (seconds)
         </label>
-        <input
-          type="text"
-          inputMode="decimal"
-          value={fadeOutText}
-          onChange={(e) => setFadeOutText(e.target.value)}
-          onFocus={() => { fadeOutFocused.current = true; }}
-          onBlur={() => { fadeOutFocused.current = false; commitFadeOutFromText(); }}
-          onKeyDown={(e) => handleKeyDown(e, commitFadeOutFromText)}
-          style={{ width: '80px', fontSize: '11px' }}
-        />
+        <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+          <input
+            type="range"
+            min={0}
+            max={halfDurationSec}
+            step={0.01}
+            value={fadeOutValue}
+            onChange={(e) => handleFadeOutSliderChange(parseFloat(e.target.value))}
+            onMouseUp={commitFadeOutFromText}
+            onKeyUp={commitFadeOutFromText}
+            onBlur={commitFadeOutFromText}
+            style={{ flex: 1 }}
+          />
+          <input
+            type="text"
+            inputMode="decimal"
+            value={fadeOutText}
+            onChange={(e) => setFadeOutText(e.target.value)}
+            onFocus={() => { fadeOutFocused.current = true; }}
+            onBlur={() => { fadeOutFocused.current = false; commitFadeOutFromText(); }}
+            onKeyDown={(e) => handleKeyDown(e, commitFadeOutFromText)}
+            style={{ width: '80px', fontSize: '11px' }}
+          />
+        </div>
         <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
           Current: {fadeOutSec.toFixed(6)}s
         </div>
