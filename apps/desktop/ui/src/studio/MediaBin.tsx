@@ -3,6 +3,7 @@ import type { MediaDescriptor, Thumbnail } from '../bindings';
 import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { actionForKey } from './mediaBinKeys';
+import { formatFrameTimecode, parseFrameRate } from '../api/time';
 
 export async function copyFilenameToClipboard(filename: string): Promise<{ ok: boolean }> {
   if (typeof navigator === 'undefined' || !navigator.clipboard) {
@@ -21,6 +22,12 @@ interface MediaBinProps {
   thumbnails?: Thumbnail[];
   selectedId: string | null;
   onPick: (id: string) => void;
+}
+
+function formatDuration(frameCount: number, rateNum: number, rateDen: number): string {
+  const rate = parseFrameRate(`${rateNum}/${rateDen}`);
+  if (!rate) return '—';
+  return formatFrameTimecode(BigInt(Math.max(0, frameCount - 1)), rate);
 }
 
 export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBinProps) {
@@ -55,14 +62,15 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
     setCopyStatus(result.ok ? 'copied' : 'failed');
     setTimeout(() => setCopyStatus('idle'), 2000);
   };
-  const getThumbnailSrc = (mediaId: string) => {
-    const thumb = thumbnails.find(t => t.media_id === mediaId);
-    if (!thumb) return undefined;
-    if (isTauriEnvironment()) {
-      return convertFileSrc(thumb.path);
+
+  const getThumbnailSrc = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of thumbnails) {
+      const src = isTauriEnvironment() ? convertFileSrc(t.path) : t.path;
+      map.set(t.media_id, src);
     }
-    return thumb.path;
-  };
+    return (mediaId: string) => map.get(mediaId);
+  }, [thumbnails]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const action = actionForKey(e);
@@ -134,29 +142,38 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
             No media registered. Use "Import Media" to add footage.
           </div>
         )}
-        {sortedMedia.map((m) => (
-          <div
-            key={m.id}
-            ref={(el) => {
-              if (el) itemRefs.current.set(m.id, el);
-              else itemRefs.current.delete(m.id);
-            }}
-            className={`MediaItem${selectedId === m.id ? ' selected' : ''}`}
-            role="option"
-            aria-selected={selectedId === m.id}
-            tabIndex={focusedId === m.id ? 0 : -1}
-            onClick={() => { setFocusedId(m.id); onPick(m.id); }}
-            title={m.original_path}
-          >
-            <div className="MediaItem-thumb" style={{
-              backgroundImage: getThumbnailSrc(m.id) ? `url("${getThumbnailSrc(m.id)}")` : 'none',
-              backgroundSize: 'cover',
-              backgroundPosition: 'center'
-            }} />
-            <div className="MediaItem-title">{m.original_path.split(/[\\/]/).pop()}</div>
-            <div className="MediaItem-sub">{m.frame_count} frames · {m.frame_rate.num}/{m.frame_rate.den} fps</div>
-          </div>
-        ))}
+        {sortedMedia.map((m) => {
+          const duration = formatDuration(m.frame_count, m.frame_rate.num, m.frame_rate.den);
+          const resolution = `${m.resolution.width}\u00D7${m.resolution.height}`;
+          return (
+            <div
+              key={m.id}
+              ref={(el) => {
+                if (el) itemRefs.current.set(m.id, el);
+                else itemRefs.current.delete(m.id);
+              }}
+              className={`MediaItem${selectedId === m.id ? ' selected' : ''}`}
+              role="option"
+              aria-selected={selectedId === m.id}
+              tabIndex={focusedId === m.id ? 0 : -1}
+              onClick={() => { setFocusedId(m.id); onPick(m.id); }}
+              title={m.original_path}
+            >
+              <div className="MediaItem-thumb" style={{
+                backgroundImage: getThumbnailSrc(m.id) ? `url("${getThumbnailSrc(m.id)}")` : 'none',
+                backgroundSize: 'cover',
+                backgroundPosition: 'center'
+              }} />
+              <div className="MediaItem-title">{m.original_path.split(/[\\/]/).pop()}</div>
+              <div className="MediaItem-sub">
+                {duration} · {resolution}{m.has_audio ? ' · 🔊' : ''}
+              </div>
+              <div className="MediaItem-sub">
+                {m.frame_count} frames · {m.frame_rate.num}/{m.frame_rate.den} fps
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
