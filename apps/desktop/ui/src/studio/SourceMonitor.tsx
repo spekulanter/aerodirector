@@ -53,6 +53,14 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
       } else if (e.key === 'o' || e.key === 'O') {
         setMarkOut(position);
         setMessage(null);
+      } else if (e.key === 'j' || e.key === 'J') {
+        e.preventDefault();
+        setPosition(markIn);
+        setMessage(null);
+      } else if (e.key === 'k' || e.key === 'K') {
+        e.preventDefault();
+        setPosition(markOut);
+        setMessage(null);
       } else if (e.key === 'e' || e.key === 'E') {
         e.preventDefault();
         if (markIn > markOut) {
@@ -143,7 +151,7 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
         }} />
       </div>
       <br />
-      ←/→ step frame · I mark in · O mark out · E append
+      ←/→ step frame · I mark in · O mark out · J jump to in · K jump to out · E append
       {message && <span style={{ color: 'var(--color-danger)' }}> · {message}</span>}
     </div>
   );
