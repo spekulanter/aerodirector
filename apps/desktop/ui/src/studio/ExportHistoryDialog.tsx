@@ -1,9 +1,27 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
 import { useJobs } from '../project/jobStore';
 import type { JobStatus } from '../bindings';
+
+type StatusFilter = 'All' | 'Active' | 'Completed' | 'Failed';
+
+const STATUS_FILTERS: { label: string; value: StatusFilter }[] = [
+  { label: 'All', value: 'All' },
+  { label: 'Active', value: 'Active' },
+  { label: 'Completed', value: 'Completed' },
+  { label: 'Failed', value: 'Failed' },
+];
+
+function matchesFilter(state: JobStatus['state'], filter: StatusFilter): boolean {
+  switch (filter) {
+    case 'All': return true;
+    case 'Active': return state === 'Queued' || state === 'Running';
+    case 'Completed': return state === 'Done';
+    case 'Failed': return state === 'Failed' || state === 'Cancelled';
+  }
+}
 
 interface ExportHistoryDialogProps {
   onClose: () => void;
@@ -96,6 +114,7 @@ function ExportJobRow({ job }: { job: JobStatus }) {
 
 export function ExportHistoryDialog({ onClose }: ExportHistoryDialogProps) {
   const { jobs } = useJobs();
+  const [filter, setFilter] = useState<StatusFilter>('All');
 
   const exportJobs = useMemo(
     () => Object.values(jobs)
@@ -104,17 +123,59 @@ export function ExportHistoryDialog({ onClose }: ExportHistoryDialogProps) {
     [jobs],
   );
 
+  const filteredJobs = useMemo(
+    () => (filter === 'All' ? exportJobs : exportJobs.filter((j) => matchesFilter(j.state, filter))),
+    [exportJobs, filter],
+  );
+
+  const filterCounts = useMemo(() => {
+    const counts: Record<StatusFilter, number> = { All: exportJobs.length, Active: 0, Completed: 0, Failed: 0 };
+    for (const j of exportJobs) {
+      if (j.state === 'Queued' || j.state === 'Running') counts.Active++;
+      else if (j.state === 'Done') counts.Completed++;
+      else counts.Failed++;
+    }
+    return counts;
+  }, [exportJobs]);
+
   return (
     <Modal onClose={onClose} aria-label="Export History">
       <h2>Export History</h2>
+
+      {exportJobs.length > 0 && (
+        <div style={{ display: 'flex', gap: '4px', marginBottom: '8px' }}>
+          {STATUS_FILTERS.map((f) => (
+            <button
+              key={f.value}
+              onClick={() => setFilter(f.value)}
+              style={{
+                padding: '4px 10px',
+                fontSize: '11px',
+                fontWeight: filter === f.value ? 600 : 400,
+                borderRadius: '4px',
+                border: '1px solid var(--color-border, #ccc)',
+                background: filter === f.value ? 'var(--color-bg-active, #e0e7ff)' : 'transparent',
+                color: filter === f.value ? 'var(--color-text, #111)' : 'var(--color-text-muted, #666)',
+                cursor: 'pointer',
+              }}
+            >
+              {f.label} ({filterCounts[f.value]})
+            </button>
+          ))}
+        </div>
+      )}
 
       {exportJobs.length === 0 ? (
         <p style={{ color: 'var(--color-text-muted, #666)', textAlign: 'center', padding: '16px 0' }}>
           No exports yet. Use the Export button to start your first export.
         </p>
+      ) : filteredJobs.length === 0 ? (
+        <p style={{ color: 'var(--color-text-muted, #666)', textAlign: 'center', padding: '16px 0' }}>
+          No {filter.toLowerCase()} exports.
+        </p>
       ) : (
         <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
-          {exportJobs.map((job) => (
+          {filteredJobs.map((job) => (
             <ExportJobRow key={job.id} job={job} />
           ))}
         </div>
