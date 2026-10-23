@@ -91,11 +91,17 @@ function Find-RecentProjectMatch {
 # Test 1: Prove [System.IO.Path]::GetFullPath() rejects paths with invalid Windows characters
 Write-Host "`n=== Test Group 1: Production normalizer rejects invalid paths ===" -ForegroundColor Cyan
 
+# Construct invalid chars via [char] to avoid parser issues with literal punctuation
+$q = [char]63  # ?
+$star = [char]42  # *
+$pipe = [char]124  # |
+$quote = [char]34  # "
+
 $invalidPaths = @(
-    'C:\Projects\test?.adproj',
-    'C:\Projects\test*.adproj',
-    'C:\Projects\test|.adproj',
-    'C:\Projects\test".adproj'
+    "C:\Projects\test$q.adproj",
+    "C:\Projects\test$star.adproj",
+    "C:\Projects\test$pipe.adproj",
+    "C:\Projects\test$quote.adproj"
 )
 
 foreach ($invalidPath in $invalidPaths) {
@@ -105,15 +111,18 @@ foreach ($invalidPath in $invalidPaths) {
     } catch {
         $threw = $true
     }
-    Write-TestResult -Name "GetFullPath rejects '$invalidPath'" -Passed $threw -Message "Expected exception but got none"
+    Write-TestResult -Name "GetFullPath rejects path with invalid char" -Passed $threw -Message "Expected exception but got none for $invalidPath"
 }
 
 # Test 2: Malformed entry followed by valid exact match — iteration continues
 Write-Host "`n=== Test Group 2: Malformed entry skipped, valid match found ===" -ForegroundColor Cyan
 
+# Construct invalid path using [char] to avoid parser issues
+$invalidPath = 'C:\Projects\' + [char]63 + 'INVALID' + [char]63 + '.adproj'
+
 $raw = ConvertTo-Json @(
     @{ path = 'C:\Projects\old.adproj' },
-    @{ path = 'C:\Projects\?INVALID?.adproj' },
+    @{ path = $invalidPath },
     @{ path = 'C:\Projects\target.adproj' }
 ) -Compress
 
@@ -140,9 +149,12 @@ Write-TestResult -Name "MatchingPath is null" -Passed ($null -eq $result.Matchin
 # Test 4: Log redaction — malformed entry log contains neither path nor exception text
 Write-Host "`n=== Test Group 4: Log redaction — no path or exception in logs ===" -ForegroundColor Cyan
 
+# Construct invalid path using [char] to avoid parser issues
+$invalidPathWithSecret = 'C:\Projects\' + [char]63 + 'INVALID_WITH_SECRET_PATH' + [char]63 + '.adproj'
+
 $raw = ConvertTo-Json @(
     @{ path = 'C:\Secret\Users\private\project.adproj' },
-    @{ path = 'C:\Projects\?INVALID_WITH_SECRET_PATH?.adproj' },
+    @{ path = $invalidPathWithSecret },
     @{ path = 'C:\Projects\target.adproj' }
 ) -Compress
 
@@ -167,9 +179,13 @@ Write-TestResult -Name "Log contains only safe generic info" -Passed ($result.Lo
 # Test 5: All entries malformed — no match
 Write-Host "`n=== Test Group 5: All entries malformed — no match ===" -ForegroundColor Cyan
 
+# Construct invalid paths using [char] to avoid parser issues
+$invalidPath1 = 'C:\Projects\' + [char]63 + 'INVALID1' + [char]63 + '.adproj'
+$invalidPath2 = 'C:\Projects\' + [char]63 + 'INVALID2' + [char]63 + '.adproj'
+
 $raw = ConvertTo-Json @(
-    @{ path = 'C:\Projects\?INVALID1?.adproj' },
-    @{ path = 'C:\Projects\?INVALID2?.adproj' }
+    @{ path = $invalidPath1 },
+    @{ path = $invalidPath2 }
 ) -Compress
 
 $result = Find-RecentProjectMatch -RecentProjectsRaw $raw -ProjectPath 'C:\Projects\target.adproj'
