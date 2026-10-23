@@ -42,6 +42,8 @@ interface JobContextValue {
     seconds: number,
     scope?: RegenScope,
   ) => Promise<string | null>;
+  // Remove completed/failed/cancelled export jobs from history.
+  clearCompletedExports: () => void;
 }
 
 const JobContext = createContext<JobContextValue | null>(null);
@@ -164,6 +166,17 @@ export function JobProvider({ children }: { children: ReactNode }) {
   const generationBusy = generationInFlight(jobs, ownership, sessionId, submittingSession);
   const anyJobActive = hasActiveJob(jobs);
 
+  const clearCompletedExports = useCallback(() => {
+    setJobs((prev) => {
+      const next: Record<number, JobStatus> = {};
+      for (const job of Object.values(prev)) {
+        const isTerminalExport = job.kind === 'Export' && (job.state === 'Done' || job.state === 'Failed' || job.state === 'Cancelled');
+        if (!isTerminalExport) next[job.id] = job;
+      }
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     if (!isTauriEnvironment()) return;
 
@@ -194,7 +207,7 @@ export function JobProvider({ children }: { children: ReactNode }) {
     };
   }, [applyStatus]);
 
-  return <JobContext.Provider value={{ jobs, reconcileJob, ownership, trackJob, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh, submitting, generationBusy, anyJobActive, submitGeneration }}>{children}</JobContext.Provider>;
+  return <JobContext.Provider value={{ jobs, reconcileJob, ownership, trackJob, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh, submitting, generationBusy, anyJobActive, submitGeneration, clearCompletedExports }}>{children}</JobContext.Provider>;
 }
 
 export function useJobs(): JobContextValue {
