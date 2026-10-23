@@ -151,10 +151,10 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                 {' '}Include source audio (where available)
               </label>
               <Button onClick={() => void handleChooseOutput()}>Choose Output...</Button>
-              <div style={{ color: 'var(--color-text-muted)' }}>
+              <div style={{ color: outputPath ? 'var(--color-text-success)' : 'var(--color-text-warning)' }}>
                 {outputPath
-                  ? `Destination: ${outputPath}`
-                  : 'No destination chosen — Start Export will ask where to save.'}
+                  ? `✓ Destination: ${outputPath}`
+                  : '⚠ No destination chosen — Start Export will ask where to save.'}
               </div>
             </div>
           )}
