@@ -3,6 +3,7 @@ import type { Screen } from './types';
 import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { MediaBin } from '../studio/MediaBin';
+import { MediaSearchFilter } from '../studio/MediaSearchFilter';
 import { SourceMonitor } from '../studio/SourceMonitor';
 import { PreviewPane } from '../studio/PreviewPane';
 import { Timeline } from '../studio/Timeline';
@@ -21,6 +22,13 @@ export function Studio({ setScreen }: StudioProps) {
   const [showExport, setShowExport] = useState(false);
   const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [mediaSearch, setMediaSearch] = useState('');
+  const filteredMedia = useMemo(() => {
+    if (!state) return [];
+    const q = mediaSearch.trim().toLowerCase();
+    if (!q) return state.media;
+    return state.media.filter((m) => m.original_path.toLowerCase().includes(q));
+  }, [state, mediaSearch]);
   const media = useMemo(
     () => state?.media.find((m) => m.id === selectedMediaId) ?? null,
     [state, selectedMediaId],
@@ -49,8 +57,9 @@ export function Studio({ setScreen }: StudioProps) {
     <div className="Studio">
       <div className="Studio-main">
         <div className="Studio-left">
+          <MediaSearchFilter value={mediaSearch} onChange={setMediaSearch} />
           <MediaBin
-            media={state.media}
+            media={filteredMedia}
             thumbnails={state.thumbnails}
             selectedId={selectedMediaId}
             onPick={(id) => setSelectedMediaId(id)}

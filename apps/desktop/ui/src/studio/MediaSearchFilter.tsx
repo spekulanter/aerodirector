@@ -1,0 +1,49 @@
+interface MediaSearchFilterProps {
+  value: string;
+  onChange: (query: string) => void;
+}
+
+export function MediaSearchFilter({ value, onChange }: MediaSearchFilterProps) {
+  return (
+    <div style={{
+      padding: 'var(--space-2, 8px)',
+      borderBottom: '1px solid var(--color-border, #2b3a4d)',
+      display: 'flex',
+      alignItems: 'center',
+      gap: 'var(--space-2, 8px)',
+    }}>
+      <input
+        type="text"
+        placeholder="Search media…"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        style={{
+          flex: 1,
+          padding: '4px 8px',
+          fontSize: '12px',
+          border: '1px solid #2b3a4d',
+          borderRadius: '4px',
+          background: '#10151d',
+          color: '#e8edf5',
+          outline: 'none',
+        }}
+      />
+      {value && (
+        <button
+          onClick={() => onChange('')}
+          title="Clear search"
+          style={{
+            background: 'none',
+            border: 'none',
+            color: '#81c8db',
+            cursor: 'pointer',
+            fontSize: '14px',
+            padding: '2px 6px',
+          }}
+        >
+          ✕
+        </button>
+      )}
+    </div>
+  );
+}
