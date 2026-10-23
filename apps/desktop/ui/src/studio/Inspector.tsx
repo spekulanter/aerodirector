@@ -3,6 +3,7 @@ import { Button } from '../components/Button';
 import { useProject } from '../project/store';
 import type { EditRequest, TimelineClip } from '../bindings';
 import { prepareGain, prepareFade, dedupCommit, FLICKS_PER_SEC } from './inspectorAudioDedup';
+import { setProtectedRequest } from './protectionModel';
 import { formatSeqTime, parseFrameRate, exactTimeToFrame, formatFrameTimecode, frameFlicks } from '../api/time';
 import { parseId } from '../api/ids';
 
@@ -15,7 +16,7 @@ interface InspectorProps {
 }
 
 export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }: InspectorProps) {
-  const { edit, sequenceRate, state } = useProject();
+  const { edit, sequenceRate, state, busy } = useProject();
   const clips = state?.timeline.clips ?? [];
 
   return (
@@ -27,7 +28,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
           <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
             Clip {clip.clip_id.slice(-8)}
           </div>
-          <ClipInfoSection clip={clip} sequenceRate={sequenceRate} />
+          <ClipInfoSection clip={clip} sequenceRate={sequenceRate} edit={edit} busy={busy} />
           <AudioSection key={clip.clip_id} clip={clip} edit={edit} />
         </>
       ) : (
@@ -76,9 +77,11 @@ function TimelineSummary({ clips, sequenceRate }: TimelineSummaryProps) {
 interface ClipInfoSectionProps {
   clip: TimelineClip;
   sequenceRate: string | null;
+  edit: (request: EditRequest) => Promise<boolean>;
+  busy: boolean;
 }
 
-function ClipInfoSection({ clip, sequenceRate }: ClipInfoSectionProps) {
+function ClipInfoSection({ clip, sequenceRate, edit, busy }: ClipInfoSectionProps) {
   const rate = useMemo(() => (sequenceRate ? parseFrameRate(sequenceRate) : null), [sequenceRate]);
   const grid = useMemo(() => (rate ? frameFlicks(rate) : null), [rate]);
 
@@ -144,9 +147,26 @@ function ClipInfoSection({ clip, sequenceRate }: ClipInfoSectionProps) {
           <span style={{ fontFamily: 'monospace', fontSize: '10px' }}>{mediaIdDisplay}</span>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span style={{ color: 'var(--color-text-muted)' }}>Protected:</span>
-          <span>{clip.protected ? 'Yes' : 'No'}</span>
+          <button
+            type="button"
+            onClick={() => void edit(setProtectedRequest(clip, !clip.protected))}
+            disabled={busy}
+            title={clip.protected ? 'Click to unprotect — automatic edits may change this clip' : 'Click to protect — shields clip from automatic edits and regeneration'}
+            style={{
+              background: 'none',
+              border: '1px solid var(--color-border)',
+              borderRadius: '3px',
+              color: clip.protected ? 'var(--color-primary)' : 'var(--color-text-muted)',
+              cursor: busy ? 'wait' : 'pointer',
+              fontSize: '11px',
+              padding: '1px 6px',
+              opacity: busy ? 0.6 : 1,
+            }}
+          >
+            {clip.protected ? '🔒 Yes' : '🔓 No'}
+          </button>
         </div>
       </div>
     </div>
