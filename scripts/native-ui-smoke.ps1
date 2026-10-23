@@ -993,6 +993,13 @@ function Timeline-SeekIntoClip([int]$index) {
     # We validate that the rounded result is strictly interior
     # (cs < snapped < ce) before dispatching.  If no interior frame
     # exists (duration <= 1), we return an explicit error.
+    # Frame grid derived from project.json core.frame_rate (read before Stage 9).
+    # The script-level $script:projectGridFlicks is set by reading and validating
+    # the saved project's exact rational rate string with overflow/integrality guards.
+    if (-not (Get-Variable -Name 'projectGridFlicks' -Scope Script -ErrorAction SilentlyContinue) -or $script:projectGridFlicks -le 0) {
+        Fatal 'projectGridFlicks not set — core.frame_rate must be read from project.json before Stage 9'
+    }
+    $grid = $script:projectGridFlicks
     $dispatchJs = "(()=>{" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
         "const clip=clips[" + $index + "];" + `
@@ -1000,17 +1007,63 @@ function Timeline-SeekIntoClip([int]$index) {
         "const cs=clip.getAttribute('data-clip-start-flicks');" + `
         "const ce=clip.getAttribute('data-clip-end-flicks');" + `
         "if(cs===null||ce===null)return JSON.stringify({error:'missing-temporal-attrs'});" + `
-        "const csN=Number(cs),ceN=Number(ce),dur=ceN-csN;" + `
-        "if(dur<=1)return JSON.stringify({error:'no-interior-frame',cs:csN,ce:ceN,dur:dur});" + `
-        "var mid=csN+Math.floor(dur/2);" + `
-        "var snapped=Math.round(csN+Math.floor(dur/2)/dur*dur);" + `
-        "if(!(snapped>csN&&snapped<ceN))" + `
-        "  return JSON.stringify({error:'midpoint-not-interior',mid:mid,snapped:snapped,cs:csN,ce:ceN});" + `
+        "const intRe=/^-?\d+$/;" + `
+        "if(!intRe.test(cs)||!intRe.test(ce))" + `
+        "  return JSON.stringify({error:'malformed-temporal-attrs',cs:cs,ce:ce});" + `
+        "const csN=Number(cs),ceN=Number(ce);" + `
+        "if(!Number.isSafeInteger(csN)||!Number.isSafeInteger(ceN))" + `
+        "  return JSON.stringify({error:'unsafe-integer',cs:cs,ce:ce,csN:csN,ceN:ceN});" + `
+        "const dur=ceN-csN;" + `
+        "if(!Number.isSafeInteger(dur))" + `
+        "  return JSON.stringify({error:'unsafe-dur',csN:csN,ceN:ceN,dur:dur});" + `
+        "const grid=" + $grid + ";" + `
+        "if(!Number.isSafeInteger(grid)||grid<=0)" + `
+        "  return JSON.stringify({error:'unsafe-grid',grid:grid});" + `
+        "var first=Math.floor(csN/grid)+1;" + `
+        "var last=Math.ceil(ceN/grid)-1;" + `
+        "if(!Number.isSafeInteger(first)||!Number.isSafeInteger(last))" + `
+        "  return JSON.stringify({error:'unsafe-indices',first:first,last:last});" + `
+        "if(first>last)return JSON.stringify({error:'no-interior-frame',cs:csN,ce:ceN,dur:dur,grid:grid,first:first,last:last});" + `
+        "var midFlick=csN+Math.floor(dur/2);" + `
+        "if(!Number.isSafeInteger(midFlick))" + `
+        "  return JSON.stringify({error:'unsafe-midFlick',cs:csN,dur:dur,midFlick:midFlick});" + `
+        "var midIdx=Math.round(midFlick/grid);" + `
+        "if(!Number.isSafeInteger(midIdx))" + `
+        "  return JSON.stringify({error:'unsafe-midIdx',midFlick:midFlick,grid:grid,midIdx:midIdx});" + `
+        "var candidate=Math.max(first,Math.min(last,midIdx));" + `
+        "const ct=document.querySelector('.Timeline');" + `
+        "const phStr=ct?ct.getAttribute('data-playhead-flicks'):null;" + `
+        "var phN=null;" + `
+        "if(phStr!==null){" + `
+        "  if(!/^-?\d+$/.test(phStr))return JSON.stringify({error:'malformed-playhead',ph:phStr});" + `
+        "  phN=Number(phStr);" + `
+        "  if(!Number.isSafeInteger(phN))return JSON.stringify({error:'unsafe-playhead',ph:phStr,phN:phN});" + `
+        "}" + `
+        "var target=candidate*grid;" + `
+        "if(!Number.isSafeInteger(target))" + `
+        "  return JSON.stringify({error:'unsafe-target',candidate:candidate,grid:grid,target:target});" + `
+        "var altUsed=false;" + `
+        "if(phN!==null&&target===phN){" + `
+        "  if(candidate+1<=last){target=(candidate+1)*grid;altUsed=true;}" + `
+        "  else if(candidate-1>=first){target=(candidate-1)*grid;altUsed=true;}" + `
+        "  else return JSON.stringify({error:'no-alternative-frame',cs:csN,ce:ceN,dur:dur,grid:grid,first:first,last:last,playhead:phN,candidate:candidate});" + `
+        "  if(!Number.isSafeInteger(target))" + `
+        "    return JSON.stringify({error:'unsafe-target-alt',candidate:candidate,grid:grid,target:target});" + `
+        "}" + `
+        "const delta=target-csN;" + `
+        "if(!Number.isSafeInteger(delta))" + `
+        "  return JSON.stringify({error:'unsafe-delta',target:target,cs:csN,delta:delta});" + `
         "const r=clip.getBoundingClientRect();" + `
+        "if(!Number.isFinite(r.left)||!Number.isFinite(r.width)||r.width<=0)" + `
+        "  return JSON.stringify({error:'invalid-rect',left:r.left,width:r.width});" + `
         "const pixelsPerFlick=r.width/dur;" + `
-        "const clientX=r.left+(mid-csN)*pixelsPerFlick;" + `
+        "if(!Number.isFinite(pixelsPerFlick)||pixelsPerFlick<=0)" + `
+        "  return JSON.stringify({error:'invalid-pixelsPerFlick',width:r.width,dur:dur,pixelsPerFlick:pixelsPerFlick});" + `
+        "const clientX=r.left+delta*pixelsPerFlick;" + `
+        "if(!Number.isFinite(clientX))" + `
+        "  return JSON.stringify({error:'invalid-clientX',left:r.left,delta:delta,pixelsPerFlick:pixelsPerFlick,clientX:clientX});" + `
         "clip.dispatchEvent(new MouseEvent('click',{clientX:clientX,bubbles:true}));" + `
-        "return JSON.stringify({ok:true,mid:mid,snapped:snapped,clientX:clientX,pixelsPerFlick:pixelsPerFlick});})()"
+        "return JSON.stringify({ok:true,targetFrame:target,firstGrid:first,lastGrid:last,candidateIndex:candidate,alternativeUsed:altUsed,clientX:clientX,pixelsPerFlick:pixelsPerFlick,playheadBefore:phN,grid:grid});})()"
     $dispatchRaw = (Dom $dispatchJs)
     $dispatchResult = $null
     try { $dispatchResult = $dispatchRaw | ConvertFrom-Json } catch { $dispatchResult = $null }
@@ -1168,14 +1221,26 @@ function Timeline-SeekIntoClip([int]$index) {
     if ('playheadX' -in $postProps -and $null -ne $post.playheadX) {
         $result.playheadX = [math]::Round([double]$post.playheadX, 1)
     }
-    if ('mid' -in $dispatchProps -and $null -ne $dispatchResult.mid) {
-        $result.targetFrame = [long]$dispatchResult.mid
+    if ('targetFrame' -in $dispatchProps -and $null -ne $dispatchResult.targetFrame) {
+        $result.targetFrame = [long]$dispatchResult.targetFrame
     }
-    if ('snapped' -in $dispatchProps -and $null -ne $dispatchResult.snapped) {
-        $result.snappedFrame = [long]$dispatchResult.snapped
+    if ('midpoint' -in $dispatchProps -and $null -ne $dispatchResult.midpoint) {
+        $result.midpoint = [long]$dispatchResult.midpoint
+    }
+    if ('alternativeUsed' -in $dispatchProps) {
+        $result.alternativeUsed = [bool]$dispatchResult.alternativeUsed
     }
     if ('clientX' -in $dispatchProps -and $null -ne $dispatchResult.clientX) {
         $result.clientX = [math]::Round([double]$dispatchResult.clientX, 1)
+    }
+    if ('pixelsPerFlick' -in $dispatchProps -and $null -ne $dispatchResult.pixelsPerFlick) {
+        $result.pixelsPerFlick = [double]$dispatchResult.pixelsPerFlick
+    }
+    if ('grid' -in $dispatchProps -and $null -ne $dispatchResult.grid) {
+        $result.grid = [long]$dispatchResult.grid
+    }
+    if ('numFrames' -in $dispatchProps -and $null -ne $dispatchResult.numFrames) {
+        $result.numFrames = [int]$dispatchResult.numFrames
     }
     if (-not $ok) {
         $result.reason = if ($null -eq $playheadBefore) { 'no-pre-click' } `
@@ -1552,6 +1617,73 @@ function Main-Flow {
     $script:obs['timeline_expected_from_sources'] = [math]::Round($sum, 2)
     [void](Assert ([math]::Abs($sum - $expectedFrames) -le $clipCount) 'timeline length maps from source durations at the sequence rate')
 
+    # Read core.frame_rate from the saved project.json to derive the exact
+    # frame grid in flicks.  This avoids hardcoding 30000/1001 and supports
+    # any project rate the app serialises as an exact rational string.
+    # Schema: crates/aero-api/src/lib.rs:226 ProjectFile { core: Project { frame_rate } }
+    # Serialised via serde rename as "30000/1001" (time.rs:274-300).
+    $script:FLICKS_PER_SECOND = [long]705600000
+    $projectDoc = $null
+    try {
+        $projectDoc = Get-Content -LiteralPath $projectJson -Raw | ConvertFrom-Json
+    } catch {
+        Fatal 'project.json unreadable after Save As'
+    }
+    if (-not $projectDoc -or -not $projectDoc.core.frame_rate) {
+        Fatal 'core.frame_rate absent from project.json'
+    }
+    $rateStr = [string]$projectDoc.core.frame_rate
+    Say ('project rate: ' + $rateStr)
+    if ($rateStr -notmatch '^(\d+)/(\d+)$') {
+        Fatal ('invalid core.frame_rate format: ' + $rateStr)
+    }
+    $pfpsNum = [long]$Matches[1]
+    $pfpsDen = [long]$Matches[2]
+    if ($pfpsNum -le 0 -or $pfpsDen -le 0) {
+        Fatal ('invalid rate components: num=' + $pfpsNum + ' den=' + $pfpsDen)
+    }
+    # Whitelist validation: only accept supported FrameRate enum values
+    # (from crates/aero-core/src/time.rs:274-300). This is more robust than
+    # just checking denominator bounds, as it prevents unsupported rational
+    # combinations that could cause overflow or precision issues.
+    $supportedRates = @(
+        @{ num = 24; den = 1 },
+        @{ num = 25; den = 1 },
+        @{ num = 30; den = 1 },
+        @{ num = 30000; den = 1001 },
+        @{ num = 48; den = 1 },
+        @{ num = 50; den = 1 },
+        @{ num = 60; den = 1 },
+        @{ num = 60000; den = 1001 }
+    )
+    $rateMatch = $false
+    foreach ($rate in $supportedRates) {
+        if ($pfpsNum -eq $rate.num -and $pfpsDen -eq $rate.den) {
+            $rateMatch = $true
+            break
+        }
+    }
+    if (-not $rateMatch) {
+        Fatal ('unsupported frame rate: ' + $rateStr + ' — must be one of the supported FrameRate enum values')
+    }
+    # Defense-in-depth: pre-multiplication overflow guard
+    $maxSafeDen = [long]::MaxValue / $script:FLICKS_PER_SECOND
+    if ($pfpsDen -gt $maxSafeDen) {
+        Fatal ('fpsDen exceeds safe range: ' + $pfpsDen + ' > ' + $maxSafeDen)
+    }
+    $pProduct = [long]($script:FLICKS_PER_SECOND * $pfpsDen)
+    $pRemainder = $pProduct % $pfpsNum
+    if ($pRemainder -ne 0) {
+        Fatal ('non-integral grid: ' + $pProduct + ' % ' + $pfpsNum + ' = ' + $pRemainder)
+    }
+    $script:projectGridFlicks = [long]($pProduct / $pfpsNum)
+    if ($script:projectGridFlicks -le 0) {
+        Fatal 'grid computation produced non-positive result'
+    }
+    $script:obs['project_frame_rate'] = $rateStr
+    $script:obs['project_grid_flicks'] = $script:projectGridFlicks
+    Say ('frame grid: ' + $script:projectGridFlicks + ' flicks/frame')
+
     # 9. Structural manual edit: split, trim, delete and undo.
     # A0 exit criterion 2 requires a real 1-2 minute manual edit, not just
     # whole-clip appends. These operations prove the timeline responds to
@@ -1612,14 +1744,32 @@ function Main-Flow {
         if ('targetFrame' -in $seekProps -and $null -ne $seekObj.targetFrame) {
             $sfDiag.targetFrame = [long]$seekObj.targetFrame
         }
-        if ('snappedFrame' -in $seekProps -and $null -ne $seekObj.snappedFrame) {
-            $sfDiag.snappedFrame = [long]$seekObj.snappedFrame
+        if ('midpoint' -in $seekProps -and $null -ne $seekObj.midpoint) {
+            $sfDiag.midpoint = [long]$seekObj.midpoint
+        }
+        if ('alternativeUsed' -in $seekProps) {
+            $sfDiag.alternativeUsed = [bool]$seekObj.alternativeUsed
         }
         if ('clientX' -in $seekProps -and $null -ne $seekObj.clientX) {
             $sfDiag.clientX = [double]$seekObj.clientX
         }
-        if ('clientY' -in $seekProps -and $null -ne $seekObj.clientY) {
-            $sfDiag.clientY = [double]$seekObj.clientY
+        if ('pixelsPerFlick' -in $seekProps -and $null -ne $seekObj.pixelsPerFlick) {
+            $sfDiag.pixelsPerFlick = [double]$seekObj.pixelsPerFlick
+        }
+        if ('grid' -in $seekProps -and $null -ne $seekObj.grid) {
+            $sfDiag.grid = [long]$seekObj.grid
+        }
+        if ('firstGrid' -in $seekProps -and $null -ne $seekObj.firstGrid) {
+            $sfDiag.firstGrid = [int]$seekObj.firstGrid
+        }
+        if ('lastGrid' -in $seekProps -and $null -ne $seekObj.lastGrid) {
+            $sfDiag.lastGrid = [int]$seekObj.lastGrid
+        }
+        if ('candidateIndex' -in $seekProps -and $null -ne $seekObj.candidateIndex) {
+            $sfDiag.candidateIndex = [int]$seekObj.candidateIndex
+        }
+        if ('numFrames' -in $seekProps -and $null -ne $seekObj.numFrames) {
+            $sfDiag.numFrames = [int]$seekObj.numFrames
         }
         if ('clipLeft' -in $seekProps -and $null -ne $seekObj.clipLeft) {
             $sfDiag.clipLeft = [double]$seekObj.clipLeft
