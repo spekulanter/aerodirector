@@ -8,6 +8,8 @@ import { isFreshCompletion } from '../project/jobReducer';
 import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
 
+const PLAYBACK_RATES = [0.5, 1, 1.5, 2] as const;
+
 export function PreviewPane() {
   const { mode, state } = useProject();
   const { jobs } = useJobs();
@@ -16,6 +18,8 @@ export function PreviewPane() {
   const [previewJobId, setPreviewJobId] = useState<number | null>(null);
   const [videoSrc, setVideoSrc] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const revision = state?.revision.revision ?? '0';
   const clipsCount = state?.timeline.clips.length ?? 0;
@@ -115,6 +119,18 @@ export function PreviewPane() {
     }
   }, [activeJob, revision]);
 
+  useEffect(() => {
+    const el = videoRef.current;
+    if (el) el.playbackRate = playbackRate;
+  }, [playbackRate, videoSrc]);
+
+  const cyclePlaybackRate = useCallback(() => {
+    setPlaybackRate((r) => {
+      const idx = PLAYBACK_RATES.indexOf(r as typeof PLAYBACK_RATES[number]);
+      return PLAYBACK_RATES[(idx + 1) % PLAYBACK_RATES.length];
+    });
+  }, []);
+
   if (mode === 'native') {
     const isRendering = activeJob && (activeJob.state === 'Running' || activeJob.state === 'Queued');
     const framesDone = activeJob?.frames_done ?? 0;
@@ -133,11 +149,31 @@ export function PreviewPane() {
             <ProgressBar progress={progress} />
           </div>
         ) : videoSrc ? (
-          <video
-            src={videoSrc}
-            controls
-            style={{ width: '100%', height: '100%', background: '#111', objectFit: 'contain' }}
-          />
+          <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+            <video
+              ref={videoRef}
+              src={videoSrc}
+              controls
+              style={{ width: '100%', height: '100%', background: '#111', objectFit: 'contain' }}
+            />
+            <button
+              type="button"
+              className="Button"
+              aria-label={`Playback speed ${playbackRate}x. Click to change.`}
+              title={`Playback speed: ${playbackRate}x`}
+              onClick={cyclePlaybackRate}
+              style={{
+                position: 'absolute',
+                bottom: 'var(--space-1)',
+                right: 'var(--space-1)',
+                padding: '2px 6px',
+                fontSize: '10px',
+                opacity: 0.85,
+              }}
+            >
+              {playbackRate}x
+            </button>
+          </div>
         ) : (
           <div style={{ color: 'var(--color-text-muted)' }}>Preparing...</div>
         )}
