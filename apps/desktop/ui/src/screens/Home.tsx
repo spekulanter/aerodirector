@@ -4,7 +4,7 @@ import { Button } from '../components/Button';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { useProject } from '../project/store';
-import { getRecentProjects } from '../project/recentProjects';
+import { getRecentProjects, toggleFavoriteProject } from '../project/recentProjects';
 
 interface HomeProps {
   setScreen: (s: Screen) => void;
@@ -31,6 +31,8 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
   const { mode, state, busy, failure, openProject, openProjectByPath } = useProject();
   const [recentVersion, setRecentVersion] = useState(0);
   const recent = getRecentProjects();
+  const favorites = recent.filter((e) => e.favorite);
+  const recents = recent.filter((e) => !e.favorite);
 
   const handleRecentClick = async (path: string) => {
     const ok = await openProjectByPath(path);
@@ -40,6 +42,11 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
       // openProjectByPath already removed the stale entry; refresh the list.
       setRecentVersion((v) => v + 1);
     }
+  };
+
+  const handleToggleFavorite = (path: string) => {
+    toggleFavoriteProject(path);
+    setRecentVersion((v) => v + 1);
   };
 
   // recentVersion is read to force re-render after a stale-entry removal.
@@ -57,12 +64,46 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
         <Button onClick={() => setScreen('Import')}>Import Footage</Button>
         <Button onClick={() => setScreen('OneTap')}>One Tap</Button>
       </div>
-      {recent.length > 0 && (
+      {favorites.length > 0 && (
+        <div className="FavoriteProjects">
+          <h2>Favorites</h2>
+          <ul className="RecentProjects-list">
+            {favorites.map((entry) => (
+              <li key={entry.path} className="RecentProjects-row">
+                <button
+                  type="button"
+                  className="RecentProjects-star"
+                  onClick={() => handleToggleFavorite(entry.path)}
+                  aria-label="Remove from favorites"
+                  title="Remove from favorites"
+                >★</button>
+                <button
+                  type="button"
+                  className="RecentProjects-open"
+                  disabled={busy}
+                  onClick={() => void handleRecentClick(entry.path)}
+                >
+                  <span className="RecentProjects-name">{displayName(entry.path)}</span>
+                  <span className="RecentProjects-time">{relativeTime(entry.lastOpened)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {recents.length > 0 && (
         <div className="RecentProjects">
           <h2>Recent Projects</h2>
           <ul className="RecentProjects-list">
-            {recent.map((entry) => (
+            {recents.map((entry) => (
               <li key={entry.path} className="RecentProjects-row">
+                <button
+                  type="button"
+                  className="RecentProjects-star"
+                  onClick={() => handleToggleFavorite(entry.path)}
+                  aria-label="Add to favorites"
+                  title="Add to favorites"
+                >☆</button>
                 <button
                   type="button"
                   className="RecentProjects-open"

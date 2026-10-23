@@ -8,6 +8,7 @@ const MAX_ENTRIES = 10;
 export interface RecentEntry {
   path: string;
   lastOpened: number;
+  favorite?: boolean;
 }
 
 // Parse raw JSON safely; return [] on any corruption. Entries must have a
@@ -56,17 +57,31 @@ export function getRecentProjects(): RecentEntry[] {
 }
 
 // Add or refresh an entry. Deduplicates by exact path, moves it to the front,
-// and caps at MAX_ENTRIES. Ignores non-absolute / demo paths.
+// and caps at MAX_ENTRIES. Ignores non-absolute / demo paths. Preserves the
+// favorite flag when refreshing an existing entry.
 export function recordRecentProject(path: string): void {
   if (!isValidPath(path)) return;
-  const list = getRecentProjects().filter((e) => e.path !== path);
-  list.unshift({ path, lastOpened: Date.now() });
-  if (list.length > MAX_ENTRIES) list.length = MAX_ENTRIES;
-  safeSetItem(STORAGE_KEY, JSON.stringify(list));
+  const list = getRecentProjects();
+  const existing = list.find((e) => e.path === path);
+  const favorite = existing?.favorite ?? false;
+  const filtered = list.filter((e) => e.path !== path);
+  filtered.unshift({ path, lastOpened: Date.now(), favorite });
+  if (filtered.length > MAX_ENTRIES) filtered.length = MAX_ENTRIES;
+  safeSetItem(STORAGE_KEY, JSON.stringify(filtered));
 }
 
 export function removeRecentProject(path: string): void {
   const list = getRecentProjects().filter((e) => e.path !== path);
+  safeSetItem(STORAGE_KEY, JSON.stringify(list));
+}
+
+// Toggle the favorite flag on an entry. No-op if the path is not in the list.
+// Favorites survive re-recording (recordRecentProject preserves the flag).
+export function toggleFavoriteProject(path: string): void {
+  const list = getRecentProjects();
+  const entry = list.find((e) => e.path === path);
+  if (!entry) return;
+  entry.favorite = !entry.favorite;
   safeSetItem(STORAGE_KEY, JSON.stringify(list));
 }
 
