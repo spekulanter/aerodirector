@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
@@ -140,6 +140,10 @@ export function ExportHistoryDialog({ onClose }: ExportHistoryDialogProps) {
   }, [exportJobs]);
 
   const clearableCount = filterCounts.Completed + filterCounts.Failed;
+
+  useEffect(() => {
+    if (clearableCount === 0) setConfirmingClear(false);
+  }, [clearableCount]);
 
   const handleClearClick = () => {
     if (confirmingClear) {
