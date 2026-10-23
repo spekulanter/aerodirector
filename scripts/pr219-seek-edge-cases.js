@@ -17,6 +17,7 @@ const {
   validatePlayhead,
   validateGeometry,
   validateTemporalAttrs,
+  computeDispatchCore,
   runDispatchPipeline,
 } = require('./pr219-seek-logic.js');
 
@@ -355,100 +356,110 @@ test('Case 18: Malformed temporal attrs — raw cs/ce string validation fails cl
 
 // Case 19: Integrated dispatch pipeline — proves invalid geometry prevents dispatch
 // in the FULL pipeline (temporal → grid → seek → geometry → dispatch), not just in isolation.
-// Tests observe the dispatch function directly — not a helper flag — proving the actual
-// click dispatch is sent (callable) or suppressed (null).
-test('Case 19: Integrated pipeline — invalid geometry prevents dispatch', () => {
+// Tests inject an observable onDispatch adapter — the SAME dispatch seam used by production
+// IIFE (which passes clip.dispatchEvent). Tests assert the adapter is called (click sent)
+// or not called (click suppressed), not a helper flag or synthetic closure.
+test('Case 19: Integrated pipeline — onDispatch adapter observes click sent or suppressed', () => {
   const csStr = '0', ceStr = String(10 * grid);
   const validRect = { left: 100, width: 300 };
   const invalidRect = { left: 100, width: 0 }; // zero-width → invalid-rect
 
-  // Valid inputs → dispatch is a callable function (click would be sent)
-  const r1 = runDispatchPipeline(csStr, ceStr, grid, null, validRect);
-  assert(r1.ok === true && typeof r1.dispatch === 'function', `valid inputs should have callable dispatch, got ${JSON.stringify(r1)}`);
+  // Valid inputs → onDispatch adapter IS called (click sent through production seam)
+  let dispatched1 = null;
+  const r1 = runDispatchPipeline(csStr, ceStr, grid, null, validRect, function(clientX) { dispatched1 = clientX; });
+  assert(r1.ok === true, `valid inputs should succeed, got ${JSON.stringify(r1)}`);
   assert(r1.stage === 'dispatch', `expected stage=dispatch, got ${r1.stage}`);
+  assert(dispatched1 !== null, `onDispatch adapter should have been called (click sent)`);
+  assert(dispatched1 === r1.clientX, `onDispatch should receive clientX=${r1.clientX}, got ${dispatched1}`);
   assert(Number.isFinite(r1.clientX), `clientX should be finite`);
   assert(Number.isFinite(r1.pixelsPerFlick), `pixelsPerFlick should be finite`);
-  // Invoke dispatch to observe the dispatched result
-  const dispatched = r1.dispatch();
-  assert(dispatched.ok === true && dispatched.dispatched === true, `dispatch() should return dispatched:true`);
-  assert(dispatched.targetFrame === r1.targetFrame, `dispatch() targetFrame should match pipeline result`);
-  assert(dispatched.clientX === r1.clientX, `dispatch() clientX should match pipeline result`);
 
-  // Malformed temporal attrs → dispatch is null (click suppressed)
-  const r2 = runDispatchPipeline('abc', ceStr, grid, null, validRect);
+  // Malformed temporal attrs → onDispatch adapter NOT called (click suppressed)
+  let dispatched2 = null;
+  const r2 = runDispatchPipeline('abc', ceStr, grid, null, validRect, function(clientX) { dispatched2 = clientX; });
   assert(r2.error === 'malformed-temporal-attrs', `expected malformed-temporal-attrs, got ${JSON.stringify(r2)}`);
-  assert(r2.dispatch === null, `malformed temporal should suppress dispatch (null)`);
+  assert(dispatched2 === null, `malformed temporal should suppress dispatch (adapter not called)`);
   assert(r2.stage === 'temporal', `expected stage=temporal, got ${r2.stage}`);
 
-  // Valid temporal + invalid geometry → dispatch is null (click suppressed)
-  const r3 = runDispatchPipeline(csStr, ceStr, grid, null, invalidRect);
+  // Valid temporal + invalid geometry → onDispatch adapter NOT called (click suppressed)
+  let dispatched3 = null;
+  const r3 = runDispatchPipeline(csStr, ceStr, grid, null, invalidRect, function(clientX) { dispatched3 = clientX; });
   assert(r3.error === 'invalid-rect', `expected invalid-rect, got ${JSON.stringify(r3)}`);
-  assert(r3.dispatch === null, `invalid geometry should suppress dispatch (null)`);
+  assert(dispatched3 === null, `invalid geometry should suppress dispatch (adapter not called)`);
   assert(r3.stage === 'geometry', `expected stage=geometry, got ${r3.stage}`);
 
-  // Valid temporal + NaN geometry → dispatch is null
+  // Valid temporal + NaN geometry → onDispatch adapter NOT called
+  let dispatched4 = null;
   const nanRect = { left: NaN, width: NaN };
-  const r4 = runDispatchPipeline(csStr, ceStr, grid, null, nanRect);
+  const r4 = runDispatchPipeline(csStr, ceStr, grid, null, nanRect, function(clientX) { dispatched4 = clientX; });
   assert(r4.error === 'invalid-rect', `expected invalid-rect for NaN geometry, got ${JSON.stringify(r4)}`);
-  assert(r4.dispatch === null, `NaN geometry should suppress dispatch (null)`);
+  assert(dispatched4 === null, `NaN geometry should suppress dispatch (adapter not called)`);
   assert(r4.stage === 'geometry', `expected stage=geometry, got ${r4.stage}`);
 
-  // Valid temporal + negative width → dispatch is null
+  // Valid temporal + negative width → onDispatch adapter NOT called
+  let dispatched5 = null;
   const negRect = { left: 100, width: -50 };
-  const r5 = runDispatchPipeline(csStr, ceStr, grid, null, negRect);
+  const r5 = runDispatchPipeline(csStr, ceStr, grid, null, negRect, function(clientX) { dispatched5 = clientX; });
   assert(r5.error === 'invalid-rect', `expected invalid-rect for negative width, got ${JSON.stringify(r5)}`);
-  assert(r5.dispatch === null, `negative width should suppress dispatch (null)`);
+  assert(dispatched5 === null, `negative width should suppress dispatch (adapter not called)`);
   assert(r5.stage === 'geometry', `expected stage=geometry, got ${r5.stage}`);
 
-  // Malformed playhead → dispatch is null (click suppressed)
-  const r6 = runDispatchPipeline(csStr, ceStr, grid, 'not-a-number', validRect);
+  // Malformed playhead → onDispatch adapter NOT called (click suppressed)
+  let dispatched6 = null;
+  const r6 = runDispatchPipeline(csStr, ceStr, grid, 'not-a-number', validRect, function(clientX) { dispatched6 = clientX; });
   assert(r6.error === 'malformed-playhead', `expected malformed-playhead, got ${JSON.stringify(r6)}`);
-  assert(r6.dispatch === null, `malformed playhead should suppress dispatch (null)`);
+  assert(dispatched6 === null, `malformed playhead should suppress dispatch (adapter not called)`);
   assert(r6.stage === 'playhead', `expected stage=playhead, got ${r6.stage}`);
 
-  // Valid playhead + valid geometry → dispatch is callable (click sent)
-  const r7 = runDispatchPipeline(csStr, ceStr, grid, '1000', validRect);
-  assert(r7.ok === true && typeof r7.dispatch === 'function', `valid playhead + geometry should have callable dispatch, got ${JSON.stringify(r7)}`);
+  // Valid playhead + valid geometry → onDispatch adapter IS called (click sent)
+  let dispatched7 = null;
+  const r7 = runDispatchPipeline(csStr, ceStr, grid, '1000', validRect, function(clientX) { dispatched7 = clientX; });
+  assert(r7.ok === true, `valid playhead + geometry should succeed, got ${JSON.stringify(r7)}`);
   assert(r7.stage === 'dispatch', `expected stage=dispatch, got ${r7.stage}`);
-  const dispatched7 = r7.dispatch();
-  assert(dispatched7.dispatched === true, `dispatch() should confirm click sent`);
+  assert(dispatched7 !== null, `onDispatch adapter should have been called (click sent)`);
+  assert(dispatched7 === r7.clientX, `onDispatch should receive clientX=${r7.clientX}, got ${dispatched7}`);
 });
 
 // Case 20: Integrated pipeline — temporal validation blocks before seek/geometry
 // Proves the validation order: temporal → dur → grid → seek → playhead → delta → geometry → dispatch
+// All error paths suppress the onDispatch adapter (click not sent); only success calls it.
 test('Case 20: Integrated pipeline — validation order is temporal-first', () => {
   const invalidCsStr = '0x1A'; // hex — fails regex
   const invalidCeStr = '1.5';  // float — fails regex
   const invalidRect = { left: 100, width: 0 }; // would fail geometry if reached
 
-  // Both temporal AND geometry are invalid — temporal must fail first, dispatch suppressed
-  const r1 = runDispatchPipeline(invalidCsStr, invalidCeStr, grid, null, invalidRect);
+  // Both temporal AND geometry are invalid — temporal must fail first, onDispatch not called
+  let d1 = null;
+  const r1 = runDispatchPipeline(invalidCsStr, invalidCeStr, grid, null, invalidRect, function(c) { d1 = c; });
   assert(r1.error === 'malformed-temporal-attrs', `temporal should fail before geometry, got ${JSON.stringify(r1)}`);
   assert(r1.stage === 'temporal', `expected stage=temporal, got ${r1.stage}`);
-  assert(r1.dispatch === null, `dispatch should be suppressed (null)`);
+  assert(d1 === null, `onDispatch should NOT be called (click suppressed)`);
 
   // Valid temporal + no-interior-frame (dur < grid) + invalid geometry
-  // Should fail at seek stage (no-interior-frame), NOT at geometry — dispatch suppressed
+  // Should fail at seek stage (no-interior-frame), NOT at geometry — onDispatch not called
+  let d2 = null;
   const shortCeStr = String(grid - 1); // dur < grid → no interior frame
-  const r2 = runDispatchPipeline('0', shortCeStr, grid, null, invalidRect);
+  const r2 = runDispatchPipeline('0', shortCeStr, grid, null, invalidRect, function(c) { d2 = c; });
   assert(r2.error === 'no-interior-frame', `expected no-interior-frame, got ${JSON.stringify(r2)}`);
   assert(r2.stage === 'seek', `expected stage=seek, got ${r2.stage}`);
-  assert(r2.dispatch === null, `dispatch should be suppressed (null)`);
+  assert(d2 === null, `onDispatch should NOT be called (click suppressed)`);
 
   // 2^53 cs (passes regex but fails isSafeInteger) + invalid geometry
-  // Should fail at temporal stage (unsafe-integer), NOT at geometry — dispatch suppressed
+  // Should fail at temporal stage (unsafe-integer), NOT at geometry — onDispatch not called
+  let d3 = null;
   const two53 = String(Math.pow(2, 53));
-  const r3 = runDispatchPipeline(two53, '200', grid, null, invalidRect);
+  const r3 = runDispatchPipeline(two53, '200', grid, null, invalidRect, function(c) { d3 = c; });
   assert(r3.error === 'unsafe-integer', `expected unsafe-integer, got ${JSON.stringify(r3)}`);
   assert(r3.stage === 'temporal', `expected stage=temporal, got ${r3.stage}`);
-  assert(r3.dispatch === null, `dispatch should be suppressed (null)`);
+  assert(d3 === null, `onDispatch should NOT be called (click suppressed)`);
 
-  // Unsupported grid (not matching any supported rate) → fails at grid stage, dispatch suppressed
+  // Unsupported grid (not matching any supported rate) → fails at grid stage, onDispatch not called
+  let d4 = null;
   const badGrid = 100800000; // grid for unsupported rate 7/1
-  const r4 = runDispatchPipeline('0', String(10 * badGrid), badGrid, null, { left: 100, width: 300 });
+  const r4 = runDispatchPipeline('0', String(10 * badGrid), badGrid, null, { left: 100, width: 300 }, function(c) { d4 = c; });
   assert(r4.error === 'unsupported-grid', `expected unsupported-grid, got ${JSON.stringify(r4)}`);
   assert(r4.stage === 'grid', `expected stage=grid, got ${r4.stage}`);
-  assert(r4.dispatch === null, `unsupported grid should suppress dispatch (null)`);
+  assert(d4 === null, `onDispatch should NOT be called (unsupported grid suppresses click)`);
 });
 
 // Case 21: Unsupported integral rate 7/1 — rejected by PRODUCTION validateRate() despite exact integer grid

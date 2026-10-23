@@ -1006,8 +1006,15 @@ function Timeline-SeekIntoClip([int]$index) {
         Fatal "Shared seek logic module not found: $seekLogicPath"
     }
     $seekLogicJs = Get-Content -LiteralPath $seekLogicPath -Raw
-    # Build dispatch JS: prepend shared logic, then DOM-specific glue
+    # Build dispatch JS: prepend shared logic, then call computeDispatchCore (the shared dispatch seam).
+    # Production passes clip.dispatchEvent as the onDispatch adapter — the real DOM dispatch call.
+    # Tests pass an observable adapter to assert click sent/suppressed through the SAME function.
+    # Explicit validateRate call before computeDispatchCore closes Codex blocker: production path
+    # calls the shared rate validator, rejecting unsupported rates (e.g. 7/1) before grid check.
     $dispatchJs = "(()=>{" + $seekLogicJs + `
+        "const fpsNum=" + $pfpsNum + ",fpsDen=" + $pfpsDen + ";" + `
+        "const rateCheck=validateRate(fpsNum,fpsDen);" + `
+        "if(rateCheck.error)return JSON.stringify(rateCheck);" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
         "const clip=clips[" + $index + "];" + `
         "if(!clip)return JSON.stringify({error:'no-clip'});" + `
@@ -1015,34 +1022,15 @@ function Timeline-SeekIntoClip([int]$index) {
         "const ce=clip.getAttribute('data-clip-end-flicks');" + `
         "const temporal=validateTemporalAttrs(cs,ce);" + `
         "if(temporal.error)return JSON.stringify(temporal);" + `
-        "const csN=temporal.csN,ceN=temporal.ceN;" + `
-        "const dur=ceN-csN;" + `
-        "if(!Number.isSafeInteger(dur))" + `
-        "  return JSON.stringify({error:'unsafe-dur',csN:csN,ceN:ceN,dur:dur});" + `
-        "const grid=" + $grid + ";" + `
-        "const gridCheck=validateGrid(grid);" + `
-        "if(gridCheck.error)return JSON.stringify(gridCheck);" + `
-        "const seek=seekTarget(csN,ceN,grid,null);" + `
-        "if(seek.error)return JSON.stringify(seek);" + `
         "const ct=document.querySelector('.Timeline');" + `
         "const phStr=ct?ct.getAttribute('data-playhead-flicks'):null;" + `
-        "const phResult=validatePlayhead(phStr);" + `
-        "if(phResult.error)return JSON.stringify(phResult);" + `
-        "const seekWithPh=seekTarget(csN,ceN,grid,phResult.phN);" + `
-        "if(seekWithPh.error)return JSON.stringify(seekWithPh);" + `
-        "const target=seekWithPh.targetFrame;" + `
-        "const altUsed=seekWithPh.alternativeUsed;" + `
-        "const first=seekWithPh.firstGrid;" + `
-        "const last=seekWithPh.lastGrid;" + `
-        "const candidate=seekWithPh.candidateIndex;" + `
-        "const delta=target-csN;" + `
-        "if(!Number.isSafeInteger(delta))" + `
-        "  return JSON.stringify({error:'unsafe-delta',target:target,cs:csN,delta:delta});" + `
         "const r=clip.getBoundingClientRect();" + `
-        "const geom=validateGeometry(r,dur,delta);" + `
-        "if(geom.error)return JSON.stringify(geom);" + `
-        "clip.dispatchEvent(new MouseEvent('click',{clientX:geom.clientX,bubbles:true}));" + `
-        "return JSON.stringify({ok:true,targetFrame:target,firstGrid:first,lastGrid:last,candidateIndex:candidate,alternativeUsed:altUsed,clientX:geom.clientX,pixelsPerFlick:geom.pixelsPerFlick,playheadBefore:phResult.phN,grid:grid});})()"
+        "const grid=" + $grid + ";" + `
+        "const result=computeDispatchCore(temporal.csN,temporal.ceN,grid,phStr,r,function(clientX){" + `
+        "clip.dispatchEvent(new MouseEvent('click',{clientX:clientX,bubbles:true}));" + `
+        "});" + `
+        "if(result.error)return JSON.stringify(result);" + `
+        "return JSON.stringify(result);})()"
     $dispatchRaw = (Dom $dispatchJs)
     $dispatchResult = $null
     try { $dispatchResult = $dispatchRaw | ConvertFrom-Json } catch { $dispatchResult = $null }

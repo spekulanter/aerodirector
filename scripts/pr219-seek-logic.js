@@ -123,60 +123,69 @@ function validateTemporalAttrs(csStr, ceStr) {
   return { ok: true, csN, ceN };
 }
 
-// Integrated dispatch pipeline — chains temporal → grid → seek → playhead → delta → geometry → dispatch.
-// Returns a `dispatch` function that is callable when all validations pass (dispatch would be sent)
-// or null when any validation fails (dispatch is suppressed). Tests observe the dispatch function
-// directly — not a helper flag — proving the actual click dispatch is sent or suppressed.
-function runDispatchPipeline(csStr, ceStr, grid, phStr, rect) {
-  // Stage 1: raw string validation (production lines 1007-1014)
-  const temporal = validateTemporalAttrs(csStr, ceStr);
-  if (temporal.error) return { error: temporal.error, dispatch: null, stage: 'temporal' };
-  const { csN, ceN } = temporal;
-
-  // Stage 2: dur safety (production lines 1017-1018)
+// Shared pure dispatch computation — single seam used by both production IIFE (native-ui-smoke.ps1)
+// and Node.js test pipeline (runDispatchPipeline). Chains: temporal → dur → grid → seek → playhead
+// → delta → geometry → onDispatch. The onDispatch callback is the dispatch seam: production passes
+// a real DOM dispatchEvent adapter; tests pass an observable adapter to assert click sent/suppressed.
+// Returns { ok, ...result } on success (after onDispatch runs) or { error, stage } on failure.
+function computeDispatchCore(csN, ceN, grid, phStr, rect, onDispatch) {
+  // Stage 1: dur safety
   const dur = ceN - csN;
-  if (!Number.isSafeInteger(dur)) return { error: 'unsafe-dur', csN, ceN, dur, dispatch: null, stage: 'dur' };
+  if (!Number.isSafeInteger(dur)) return { error: 'unsafe-dur', csN: csN, ceN: ceN, dur: dur, stage: 'dur' };
 
-  // Stage 2b: grid validation via shared rate validator (closes Codex blocker: production must call validateRate)
+  // Stage 2: grid validation (caller must call validateRate before this for explicit rate check)
   const gridCheck = validateGrid(grid);
-  if (gridCheck.error) return { error: gridCheck.error, grid, dispatch: null, stage: 'grid' };
+  if (gridCheck.error) return { error: gridCheck.error, grid: grid, stage: 'grid' };
 
-  // Stage 3: seek target computation (production lines 1019-1049)
+  // Stage 3: seek target — first without playhead to verify interior frame exists
   const seek = seekTarget(csN, ceN, grid, null);
   if (seek.error) {
-    const phResult = validatePlayhead(phStr);
-    if (phResult.error) return { error: phResult.error, dispatch: null, stage: 'playhead' };
-    return { error: seek.error, dispatch: null, stage: 'seek' };
+    var phPre = validatePlayhead(phStr);
+    if (phPre.error) return { error: phPre.error, stage: 'playhead' };
+    return { error: seek.error, stage: 'seek' };
   }
 
-  // Stage 4: playhead validation (production lines 1035-1040)
-  const phResult = validatePlayhead(phStr);
-  if (phResult.error) return { error: phResult.error, dispatch: null, stage: 'playhead' };
+  // Stage 4: playhead validation
+  var phResult = validatePlayhead(phStr);
+  if (phResult.error) return { error: phResult.error, stage: 'playhead' };
 
-  // Re-run seek with actual playhead for collision handling
-  const seekWithPh = seekTarget(csN, ceN, grid, phResult.phN);
-  if (seekWithPh.error) return { error: seekWithPh.error, dispatch: null, stage: 'seek' };
+  // Stage 5: seek with actual playhead for collision handling
+  var seekWithPh = seekTarget(csN, ceN, grid, phResult.phN);
+  if (seekWithPh.error) return { error: seekWithPh.error, stage: 'seek' };
 
-  // Stage 5: delta safety (production lines 1050-1052)
-  const delta = seekWithPh.targetFrame - csN;
-  if (!Number.isSafeInteger(delta)) return { error: 'unsafe-delta', target: seekWithPh.targetFrame, cs: csN, delta, dispatch: null, stage: 'delta' };
+  // Stage 6: delta safety
+  var delta = seekWithPh.targetFrame - csN;
+  if (!Number.isSafeInteger(delta)) return { error: 'unsafe-delta', target: seekWithPh.targetFrame, cs: csN, delta: delta, stage: 'delta' };
 
-  // Stage 6: geometry validation (production lines 1053-1065)
-  const geom = validateGeometry(rect, dur, delta);
-  if (geom.error) return { error: geom.error, dispatch: null, stage: 'geometry' };
+  // Stage 7: geometry validation
+  var geom = validateGeometry(rect, dur, delta);
+  if (geom.error) return { error: geom.error, stage: 'geometry' };
 
-  // All validations passed — dispatch function is callable, proving click would be sent.
-  // Callers invoke dispatch() to observe the dispatched result (no DOM side-effect in Node).
+  // Stage 8: dispatch via adapter — production calls dispatchEvent, tests observe the call
+  onDispatch(geom.clientX);
+
   return {
     ok: true,
-    dispatch: function dispatch() {
-      return { ok: true, dispatched: true, targetFrame: seekWithPh.targetFrame, clientX: geom.clientX, pixelsPerFlick: geom.pixelsPerFlick };
-    },
     stage: 'dispatch',
     targetFrame: seekWithPh.targetFrame,
+    firstGrid: seekWithPh.firstGrid,
+    lastGrid: seekWithPh.lastGrid,
+    candidateIndex: seekWithPh.candidateIndex,
+    alternativeUsed: seekWithPh.alternativeUsed,
     clientX: geom.clientX,
     pixelsPerFlick: geom.pixelsPerFlick,
+    playheadBefore: phResult.phN,
+    grid: grid
   };
+}
+
+// Test-friendly wrapper — validates raw string inputs, then delegates to computeDispatchCore.
+// Production IIFE calls computeDispatchCore directly (after its own string parsing).
+// Both paths share the same dispatch seam (onDispatch adapter).
+function runDispatchPipeline(csStr, ceStr, grid, phStr, rect, onDispatch) {
+  var temporal = validateTemporalAttrs(csStr, ceStr);
+  if (temporal.error) return { error: temporal.error, stage: 'temporal' };
+  return computeDispatchCore(temporal.csN, temporal.ceN, grid, phStr, rect, onDispatch);
 }
 
 // Conditional export for Node.js require() — allows tests to import these functions
@@ -192,6 +201,7 @@ if (typeof module !== 'undefined' && module.exports) {
     validatePlayhead,
     validateGeometry,
     validateTemporalAttrs,
+    computeDispatchCore,
     runDispatchPipeline,
   };
 }
