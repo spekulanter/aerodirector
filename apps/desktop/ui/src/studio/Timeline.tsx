@@ -25,6 +25,14 @@ function clipEnd(c: TimelineClip): number {
   return c.sequence_start + c.duration;
 }
 
+const ZOOM_MIN = 0.25;
+const ZOOM_MAX = 4.0;
+const ZOOM_STEP = 0.25;
+
+function clampZoom(v: number): number {
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, v));
+}
+
 // Integer flicks at an x position (container space) measured against rendered
 // clip boxes; between-box clicks snap to the next clip start.
 export function flicksAtX(ordered: { clip: TimelineClip; box: Box }[], x: number): number | null {
@@ -377,7 +385,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     const padding = 16;
     const available = containerWidth - 2 * padding;
     if (available <= 0) return;
-    setZoom(available / naturalWidth);
+    setZoom(clampZoom(available / naturalWidth));
     container.scrollLeft = 0;
   };
 
@@ -414,6 +422,47 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           onClick={onFit}
         >
           Fit
+        </button>
+        <input
+          type="range"
+          min={ZOOM_MIN}
+          max={ZOOM_MAX}
+          step={0.01}
+          value={zoom}
+          onChange={(e) => setZoom(parseFloat(e.target.value))}
+          aria-label="Timeline zoom"
+          style={{ width: '120px' }}
+        />
+        <span className="StatusMono" aria-live="polite">{Math.round(zoom * 100)}%</span>
+        <button
+          type="button"
+          className="Button"
+          aria-label="Zoom out"
+          title="Zoom out"
+          disabled={zoom <= ZOOM_MIN}
+          onClick={() => setZoom(clampZoom(zoom - ZOOM_STEP))}
+        >
+          −
+        </button>
+        <button
+          type="button"
+          className="Button"
+          aria-label="Zoom in"
+          title="Zoom in"
+          disabled={zoom >= ZOOM_MAX}
+          onClick={() => setZoom(clampZoom(zoom + ZOOM_STEP))}
+        >
+          +
+        </button>
+        <button
+          type="button"
+          className="Button"
+          aria-label="Reset zoom to 100%"
+          title="Reset zoom to 100%"
+          disabled={zoom === 1.0}
+          onClick={() => setZoom(1.0)}
+        >
+          Reset
         </button>
       </div>
       <PinControls clips={clips} selectedId={selected} />
