@@ -968,7 +968,34 @@ function Timeline-SeekIntoClip([int]$index) {
     # --- Pre-click capture (proves data attributes are present) -----------
     $preRaw = (Dom $readJs)
     $pre = $null
+    # Guard: Dom can return $null (websocket failure, dead app, missing element).
+    # $null | ConvertFrom-Json silently stays $null in PS 5.1 — no exception, no error.
+    # Explicit null check before ConvertFrom-Json preserves fail-fast contract.
+    # Pre-click null is FATAL: without temporal data the dispatch would run blind,
+    # producing a misleading dispatch-failed instead of the real cause (DOM read failure).
+    if ($null -eq $preRaw -or -not ($preRaw -is [string]) -or $preRaw.Length -eq 0) {
+        $result = [ordered]@{
+            ok = $false
+            reason = 'pre-click-dom-null'
+            before = $before
+            playheadBefore = $null
+            pollCount = 0
+            pollElapsedMs = 0
+        }
+        return ($result | ConvertTo-Json -Compress)
+    }
     try { $pre = $preRaw | ConvertFrom-Json } catch { $pre = $null }
+    if ($null -eq $pre) {
+        $result = [ordered]@{
+            ok = $false
+            reason = 'pre-click-json-parse-failed'
+            before = $before
+            playheadBefore = $null
+            pollCount = 0
+            pollElapsedMs = 0
+        }
+        return ($result | ConvertTo-Json -Compress)
+    }
     $playheadBefore = $null
     if ($null -ne $pre) {
         $preProps = @($pre.PSObject.Properties | ForEach-Object { $_.Name })
@@ -1006,16 +1033,14 @@ function Timeline-SeekIntoClip([int]$index) {
         Fatal "Shared seek logic module not found: $seekLogicPath"
     }
     $seekLogicJs = Get-Content -LiteralPath $seekLogicPath -Raw
-    # Build dispatch JS: prepend shared logic, then call runDispatchPipeline (the shared pipeline).
+    # Build dispatch JS: prepend shared logic, then call runDispatchPipelineWithRate (the shared pipeline).
     # Production passes clip.dispatchEvent as the onDispatch adapter — the real DOM dispatch call.
     # Tests pass an observable spy to assert click sent (called once) or suppressed (never called).
-    # Both production and tests go through the SAME runDispatchPipeline function — no copied logic.
-    # Explicit validateRate call before runDispatchPipeline closes Codex blocker: production path
-    # calls the shared rate validator, rejecting unsupported rates (e.g. 7/1) before grid check.
+    # Both production and tests go through the SAME runDispatchPipelineWithRate function — no copied logic.
+    # runDispatchPipelineWithRate includes validateRate(fpsNum, fpsDen) as the first stage (stage='rate'),
+    # so unsupported rates (e.g. 7/1) are rejected through the shared pipeline, not a separate call.
     $dispatchJs = "(()=>{" + $seekLogicJs + `
         "const fpsNum=" + $pfpsNum + ",fpsDen=" + $pfpsDen + ";" + `
-        "const rateCheck=validateRate(fpsNum,fpsDen);" + `
-        "if(rateCheck.error)return JSON.stringify(rateCheck);" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
         "const clip=clips[" + $index + "];" + `
         "if(!clip)return JSON.stringify({error:'no-clip'});" + `
@@ -1024,15 +1049,23 @@ function Timeline-SeekIntoClip([int]$index) {
         "const ct=document.querySelector('.Timeline');" + `
         "const phStr=ct?ct.getAttribute('data-playhead-flicks'):null;" + `
         "const r=clip.getBoundingClientRect();" + `
-        "const grid=" + $grid + ";" + `
-        "const result=runDispatchPipeline(cs,ce,grid,phStr,r,function(clientX){" + `
+        "const result=runDispatchPipelineWithRate(cs,ce,fpsNum,fpsDen,phStr,r,function(clientX){" + `
         "clip.dispatchEvent(new MouseEvent('click',{clientX:clientX,bubbles:true}));" + `
         "});" + `
-        "if(result.error)return JSON.stringify(result);" + `
         "return JSON.stringify(result);})()"
     $dispatchRaw = (Dom $dispatchJs)
     $dispatchResult = $null
-    try { $dispatchResult = $dispatchRaw | ConvertFrom-Json } catch { $dispatchResult = $null }
+    $dispatchNullDom = $false
+    $dispatchJsonParseFailed = $false
+    # Guard: Dom can return $null (websocket failure, dead app, JS exception).
+    # $null | ConvertFrom-Json silently stays $null in PS 5.1 — no exception thrown.
+    # Explicit null/type check preserves fail-fast: a null dispatch result means the
+    # DOM read failed, which is a structured error (dispatch-dom-null), not silent data loss.
+    if ($null -eq $dispatchRaw -or -not ($dispatchRaw -is [string]) -or $dispatchRaw.Length -eq 0) {
+        $dispatchNullDom = $true
+    } else {
+        try { $dispatchResult = $dispatchRaw | ConvertFrom-Json } catch { $dispatchJsonParseFailed = $true }
+    }
     $dispatchProps = @()
     if ($null -ne $dispatchResult) {
         $dispatchProps = @($dispatchResult.PSObject.Properties | ForEach-Object { $_.Name })
@@ -1042,7 +1075,16 @@ function Timeline-SeekIntoClip([int]$index) {
     $pollCount = 0
     $pollElapsedMs = 0
     if ($null -eq $dispatchResult -or ('error' -in $dispatchProps -and $null -ne $dispatchResult.error)) {
-        $dispatchError = if ($null -ne $dispatchResult -and 'error' -in $dispatchProps) { $dispatchResult.error } else { 'dispatch-failed' }
+        # Differentiate: null Dom result vs non-JSON parse vs explicit JS error
+        if ($dispatchNullDom) {
+            $dispatchError = 'dispatch-dom-null'
+        } elseif ($dispatchJsonParseFailed) {
+            $dispatchError = 'dispatch-json-parse-failed'
+        } elseif ($null -ne $dispatchResult -and 'error' -in $dispatchProps) {
+            $dispatchError = $dispatchResult.error
+        } else {
+            $dispatchError = 'dispatch-failed'
+        }
         $result = [ordered]@{
             ok = $false
             reason = $dispatchError
@@ -1085,7 +1127,11 @@ function Timeline-SeekIntoClip([int]$index) {
     # --- Post-click temporal assertion ------------------------------------
     $postRaw = (Dom $readJs)
     $post = $null
-    try { $post = $postRaw | ConvertFrom-Json } catch { $post = $null }
+    # Guard: Dom can return $null (websocket failure, dead app, missing element).
+    # $null | ConvertFrom-Json silently stays $null in PS 5.1 — explicit check preserves fail-fast.
+    if ($null -ne $postRaw -and $postRaw -is [string] -and $postRaw.Length -gt 0) {
+        try { $post = $postRaw | ConvertFrom-Json } catch { $post = $null }
+    }
     $postProps = @()
     if ($null -ne $post) {
         $postProps = @($post.PSObject.Properties | ForEach-Object { $_.Name })

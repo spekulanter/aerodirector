@@ -19,6 +19,7 @@ const {
   validateTemporalAttrs,
   computeDispatchCore,
   runDispatchPipeline,
+  runDispatchPipelineWithRate,
 } = require('./pr219-seek-logic.js');
 
 let passed = 0, failed = 0;
@@ -36,8 +37,10 @@ function test(name, fn) {
 
 function assert(cond, msg) { if (!cond) throw new Error(msg); }
 
-// Grid for 30000/1001 (default project rate)
-const grid = computeGrid(30000, 1001); // 23543520
+// Grid for 30000/1001 (default project rate) — computeGrid now returns structured result
+const gridResult = computeGrid(30000, 1001);
+assert(gridResult.ok === true, `computeGrid(30000, 1001) should succeed, got ${JSON.stringify(gridResult)}`);
+const grid = gridResult.grid; // 23543520
 
 console.log(`\nPR #219 edge-case validation (grid=${grid})\n`);
 
@@ -130,21 +133,23 @@ test('Case 7: Pre-multiplication overflow guard logic', () => {
     assert(rate.den <= maxSafeDen, `rate ${rate.num}/${rate.den} den ${rate.den} > maxSafeDen ${maxSafeDen}`);
     const product = FLICKS_PER_SECOND * rate.den;
     assert(Number.isSafeInteger(product), `product ${product} not safe for rate ${rate.num}/${rate.den}`);
-    const gridVal = computeGrid(rate.num, rate.den);
-    assert(Number.isSafeInteger(gridVal), `grid ${gridVal} not safe for rate ${rate.num}/${rate.den}`);
-    assert(gridVal > 0, `grid ${gridVal} not positive for rate ${rate.num}/${rate.den}`);
+    const gridResult = computeGrid(rate.num, rate.den);
+    assert(gridResult.ok === true, `computeGrid should succeed for rate ${rate.num}/${rate.den}, got ${JSON.stringify(gridResult)}`);
+    assert(Number.isSafeInteger(gridResult.grid), `grid ${gridResult.grid} not safe for rate ${rate.num}/${rate.den}`);
+    assert(gridResult.grid > 0, `grid ${gridResult.grid} not positive for rate ${rate.num}/${rate.den}`);
   }
   // Verify a pathological denominator would be caught
   const pathDen = maxSafeDen + 1;
   assert(pathDen > maxSafeDen, `pathological den should exceed bound`);
 });
 
-// Additional: verify all supported rates produce valid grids
+// Additional: verify all supported rates produce valid grids (structured return)
 test('All supported FrameRate rates produce valid positive grids', () => {
   for (const rate of SUPPORTED_RATES) {
-    const g = computeGrid(rate.num, rate.den);
-    assert(g > 0, `grid ${g} not positive for rate ${rate.num}/${rate.den}`);
-    assert(Number.isSafeInteger(g), `grid ${g} not safe integer for rate ${rate.num}/${rate.den}`);
+    const gResult = computeGrid(rate.num, rate.den);
+    assert(gResult.ok === true, `computeGrid should succeed for ${rate.num}/${rate.den}, got ${JSON.stringify(gResult)}`);
+    assert(gResult.grid > 0, `grid ${gResult.grid} not positive for rate ${rate.num}/${rate.den}`);
+    assert(Number.isSafeInteger(gResult.grid), `grid ${gResult.grid} not safe integer for rate ${rate.num}/${rate.den}`);
   }
 });
 
@@ -471,14 +476,15 @@ test('Case 20: Integrated pipeline — validation order is temporal-first', () =
 // This exercises the ACTUAL production rate validator from pr219-seek-logic.js, not a duplicate list.
 // Closes Codex review blocker: tests now execute the same implementation used by dispatch.
 test('Case 21: Unsupported integral rate 7/1 — rejected by production validateRate() despite exact grid', () => {
-  // Verify 7/1 produces an exact integer grid (the math works)
+  // Verify 7/1 produces an exact integer grid via computeGrid (structured return — never throws)
   const fpsNum = 7, fpsDen = 1;
   const product = FLICKS_PER_SECOND * fpsDen; // 705600000
   assert(product % fpsNum === 0, `705600000 % 7 should be 0 (exact integer grid)`);
-  const grid7 = product / fpsNum; // 100800000
-  assert(grid7 === 100800000, `grid should be 100800000, got ${grid7}`);
-  assert(Number.isSafeInteger(grid7), `grid ${grid7} should be safe integer`);
-  assert(grid7 > 0, `grid should be positive`);
+  const grid7Result = computeGrid(fpsNum, fpsDen);
+  assert(grid7Result.ok === true, `computeGrid(7, 1) should succeed (math works), got ${JSON.stringify(grid7Result)}`);
+  assert(grid7Result.grid === 100800000, `grid should be 100800000, got ${grid7Result.grid}`);
+  assert(Number.isSafeInteger(grid7Result.grid), `grid ${grid7Result.grid} should be safe integer`);
+  assert(grid7Result.grid > 0, `grid should be positive`);
 
   // Call the ACTUAL production rate validator — this is the key change from the old test
   // The old test only checked SUPPORTED_RATES.includes(), which is a duplicate list.
@@ -506,6 +512,119 @@ test('Case 21: Unsupported integral rate 7/1 — rejected by production validate
 
   const unsupported3 = validateRate(15, 1);
   assert(unsupported3.error === 'unsupported-rate', `validateRate(15, 1) should return unsupported-rate`);
+});
+
+// Case 22: computeGrid structured errors — never throws, always returns {ok} or {error}
+// Regression: computeGrid previously threw `new Error('non-integral grid')` which could escape
+// callers. Now it returns structured errors for all failure modes.
+test('Case 22: computeGrid structured errors — never throws for any input', () => {
+  // Non-integral grid: 705600000 * 1 % 7 === 0 (integral), but 705600000 * 1 % 11 !== 0
+  const r1 = computeGrid(11, 1);
+  assert(r1.error === 'non-integral-grid', `expected non-integral-grid for 11/1, got ${JSON.stringify(r1)}`);
+  assert(r1.fpsNum === 11 && r1.fpsDen === 1, `error should include fpsNum/fpsDen`);
+
+  // Invalid args: zero fpsNum
+  const r2 = computeGrid(0, 1);
+  assert(r2.error === 'invalid-rate-args', `expected invalid-rate-args for fpsNum=0, got ${JSON.stringify(r2)}`);
+
+  // Invalid args: negative fpsDen
+  const r3 = computeGrid(30, -1);
+  assert(r3.error === 'invalid-rate-args', `expected invalid-rate-args for negative fpsDen, got ${JSON.stringify(r3)}`);
+
+  // Invalid args: NaN
+  const r4 = computeGrid(NaN, 1);
+  assert(r4.error === 'invalid-rate-args', `expected invalid-rate-args for NaN fpsNum, got ${JSON.stringify(r4)}`);
+
+  // Invalid args: non-integer
+  const r5 = computeGrid(30.5, 1);
+  assert(r5.error === 'invalid-rate-args', `expected invalid-rate-args for non-integer fpsNum, got ${JSON.stringify(r5)}`);
+
+  // Valid supported rate: 30000/1001
+  const r6 = computeGrid(30000, 1001);
+  assert(r6.ok === true, `computeGrid(30000, 1001) should succeed`);
+  assert(r6.grid === 23543520, `grid should be 23543520, got ${r6.grid}`);
+
+  // Verify no exception is thrown for any input (the whole point of this regression)
+  let threw = false;
+  try { computeGrid(0, 0); } catch (e) { threw = true; }
+  assert(!threw, `computeGrid(0, 0) must NOT throw — should return structured error`);
+
+  try { computeGrid(-1, -1); } catch (e) { threw = true; }
+  assert(!threw, `computeGrid(-1, -1) must NOT throw`);
+});
+
+// Case 23: runDispatchPipelineWithRate — unsupported rate rejected through shared pipeline
+// Regression: validateRate was called only in production IIFE, not in the shared test pipeline.
+// Now runDispatchPipelineWithRate includes validateRate as the FIRST stage (stage='rate').
+// Both production and tests exercise the same rate validation through this function.
+test('Case 23: runDispatchPipelineWithRate — unsupported rate rejected through shared pipeline', () => {
+  function makeSpy() { return { callCount: 0, fn: function() { this.callCount++; } }; }
+  const validRect = { left: 100, width: 300 };
+
+  // Unsupported rate 7/1 → rejected at stage='rate', spy NOT called (callCount === 0)
+  const s1 = makeSpy();
+  const r1 = runDispatchPipelineWithRate('0', String(10 * 100800000), 7, 1, null, validRect, s1.fn.bind(s1));
+  assert(r1.error === 'unsupported-rate', `expected unsupported-rate, got ${JSON.stringify(r1)}`);
+  assert(r1.stage === 'rate', `expected stage=rate, got ${r1.stage}`);
+  assert(r1.fpsNum === 7 && r1.fpsDen === 1, `error should include fpsNum=7, fpsDen=1`);
+  assert(s1.callCount === 0, `unsupported rate: spy callCount should be 0, got ${s1.callCount}`);
+
+  // Unsupported rate 999/1 → rejected at stage='rate', spy NOT called
+  const s2 = makeSpy();
+  const r2 = runDispatchPipelineWithRate('0', '1000000', 999, 1, null, validRect, s2.fn.bind(s2));
+  assert(r2.error === 'unsupported-rate', `expected unsupported-rate for 999/1, got ${JSON.stringify(r2)}`);
+  assert(r2.stage === 'rate', `expected stage=rate, got ${r2.stage}`);
+  assert(s2.callCount === 0, `unsupported rate 999/1: spy callCount should be 0, got ${s2.callCount}`);
+
+  // Supported rate 30000/1001 → passes rate check, continues to full pipeline, spy called once
+  const s3 = makeSpy();
+  const r3 = runDispatchPipelineWithRate('0', String(10 * grid), 30000, 1001, null, validRect, s3.fn.bind(s3));
+  assert(r3.ok === true, `supported rate 30000/1001 should succeed, got ${JSON.stringify(r3)}`);
+  assert(r3.stage === 'dispatch', `expected stage=dispatch, got ${r3.stage}`);
+  assert(s3.callCount === 1, `supported rate: spy callCount should be 1, got ${s3.callCount}`);
+
+  // Supported rate 24/1 → passes rate check, spy called once
+  const grid24 = validateRate(24, 1).grid; // 29400000
+  const s4 = makeSpy();
+  const r4 = runDispatchPipelineWithRate('0', String(10 * grid24), 24, 1, null, validRect, s4.fn.bind(s4));
+  assert(r4.ok === true, `supported rate 24/1 should succeed, got ${JSON.stringify(r4)}`);
+  assert(s4.callCount === 1, `supported rate 24/1: spy callCount should be 1, got ${s4.callCount}`);
+
+  // Unsupported rate 120/1 + invalid geometry → fails at rate stage FIRST (before geometry)
+  const s5 = makeSpy();
+  const invalidRect = { left: 100, width: 0 };
+  const r5 = runDispatchPipelineWithRate('0', '1000000', 120, 1, null, invalidRect, s5.fn.bind(s5));
+  assert(r5.error === 'unsupported-rate', `rate check should preced geometry check, got ${JSON.stringify(r5)}`);
+  assert(r5.stage === 'rate', `expected stage=rate, got ${r5.stage}`);
+  assert(s5.callCount === 0, `rate fail before geometry: spy callCount should be 0, got ${s5.callCount}`);
+});
+
+// Case 24: runDispatchPipelineWithRate — validation order is rate-first
+// Proves the full validation order: rate → temporal → dur → grid → seek → playhead → delta → geometry → dispatch
+test('Case 24: runDispatchPipelineWithRate — validation order is rate-first', () => {
+  function makeSpy() { return { callCount: 0, fn: function() { this.callCount++; } }; }
+  const validRect = { left: 100, width: 300 };
+
+  // Unsupported rate + malformed temporal → rate fails first (stage='rate')
+  const s1 = makeSpy();
+  const r1 = runDispatchPipelineWithRate('abc', 'def', 999, 1, null, validRect, s1.fn.bind(s1));
+  assert(r1.error === 'unsupported-rate', `rate should fail before temporal, got ${JSON.stringify(r1)}`);
+  assert(r1.stage === 'rate', `expected stage=rate, got ${r1.stage}`);
+  assert(s1.callCount === 0, `rate-first: spy callCount should be 0, got ${s1.callCount}`);
+
+  // Supported rate + malformed temporal → temporal fails (stage='temporal')
+  const s2 = makeSpy();
+  const r2 = runDispatchPipelineWithRate('abc', 'def', 30000, 1001, null, validRect, s2.fn.bind(s2));
+  assert(r2.error === 'malformed-temporal-attrs', `temporal should fail for supported rate, got ${JSON.stringify(r2)}`);
+  assert(r2.stage === 'temporal', `expected stage=temporal, got ${r2.stage}`);
+  assert(s2.callCount === 0, `temporal fail: spy callCount should be 0, got ${s2.callCount}`);
+
+  // Supported rate + valid temporal + no-interior-frame → seek fails (stage='seek')
+  const s3 = makeSpy();
+  const r3 = runDispatchPipelineWithRate('0', String(grid - 1), 30000, 1001, null, validRect, s3.fn.bind(s3));
+  assert(r3.error === 'no-interior-frame', `expected no-interior-frame, got ${JSON.stringify(r3)}`);
+  assert(r3.stage === 'seek', `expected stage=seek, got ${r3.stage}`);
+  assert(s3.callCount === 0, `seek fail: spy callCount should be 0, got ${s3.callCount}`);
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
