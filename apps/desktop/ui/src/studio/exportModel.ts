@@ -3,7 +3,7 @@
 // ./pinModel.ts). The backend stays the authority on overwrite and job outcome;
 // this only decides which path the dialog shows and which path Start Export
 // hands to the existing export command.
-import type { ExportPreset } from '../bindings';
+import type { ExportPreset, JobState } from '../bindings';
 
 // The OS save dialog's suggested file name for a preset.
 export function defaultExportName(preset: ExportPreset): string {
@@ -35,4 +35,11 @@ export function resolveStartExport(
   if (chosenPath !== null) return { kind: 'export', path: chosenPath };
   if (pickedPath === null) return { kind: 'cancelled' };
   return { kind: 'export', path: pickedPath };
+}
+
+// Whether the ExportDialog should expose the Start Export button for a retry.
+// Only Failed and Cancelled jobs are retryable; a Done job is a completed
+// export and must not silently re-enter the export flow.
+export function canRetryExport(state: JobState | null | undefined): boolean {
+  return state === 'Failed' || state === 'Cancelled';
 }
