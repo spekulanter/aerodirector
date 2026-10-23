@@ -679,13 +679,8 @@ fn start_render(
 #[tauri::command]
 #[specta::specta]
 pub fn reveal_in_explorer(path: String) -> Result<(), ApiError> {
-    let path_buf = PathBuf::from(&path);
-    let parent = path_buf.parent().unwrap_or(&path_buf);
     let _ = std::process::Command::new("explorer.exe")
-        .arg("/select,")
-        .arg(&path)
-        .arg("/n,")
-        .arg(parent)
+        .arg(format!("/select,{}", path))
         .spawn();
     Ok(())
 }
