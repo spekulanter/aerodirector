@@ -43,6 +43,18 @@ interface NewProjectModalProps {
   onCancel: () => void;
 }
 
+interface ResolutionPreset {
+  label: string;
+  width: number;
+  height: number;
+}
+
+const RESOLUTION_PRESETS: ResolutionPreset[] = [
+  { label: '4K (3840×2160)', width: 3840, height: 2160 },
+  { label: '1080p (1920×1080)', width: 1920, height: 1080 },
+  { label: '720p (1280×720)', width: 1280, height: 720 },
+];
+
 export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalProps) {
   const [frameRate, setFrameRate] = useState<FrameRate>('30000/1001');
   const [width, setWidth] = useState(3840);
@@ -62,6 +74,32 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
           ))}
         </select>
       </label>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+        <span style={{ fontSize: '0.9em', color: 'var(--color-text-muted)' }}>Resolution preset</span>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {RESOLUTION_PRESETS.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => {
+                setWidth(preset.width);
+                setHeight(preset.height);
+              }}
+              style={{
+                padding: '6px 12px',
+                border: '1px solid var(--color-border)',
+                borderRadius: '4px',
+                background: width === preset.width && height === preset.height ? 'var(--color-primary)' : 'var(--color-bg-secondary)',
+                color: width === preset.width && height === preset.height ? 'white' : 'var(--color-text)',
+                cursor: 'pointer',
+                fontSize: '0.85em',
+              }}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      </div>
       <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
         Width
         <input type="number" value={width} onChange={(e) => setWidth(e.target.valueAsNumber)} />
