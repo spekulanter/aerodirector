@@ -7,6 +7,7 @@ import { OneTap } from './screens/OneTap';
 import { QuickAdjust } from './screens/QuickAdjust';
 import { Button } from './components/Button';
 import { ErrorBanner } from './components/ErrorBanner';
+import { AboutDialog } from './components/AboutDialog';
 import { NewProjectModal } from './project/NewProjectModal';
 import { ProjectProvider, useProject } from './project/store';
 import { JobProvider, useJobs } from './project/jobStore';
@@ -16,6 +17,7 @@ export type { Screen };
 function Shell() {
   const [screen, setScreen] = useState<Screen>('Home');
   const [showNewProject, setShowNewProject] = useState(false);
+  const [showAbout, setShowAbout] = useState(false);
   const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, closeProject, undo, redo } =
     useProject();
   const { generationBusy } = useJobs();
@@ -38,6 +40,7 @@ function Shell() {
           <Button onClick={() => void closeProject()} disabled={busy || state === null}>Close</Button>
           <Button onClick={() => void undo()} disabled={busy || generationBusy || !(state?.revision.can_undo ?? false)}>Undo</Button>
           <Button onClick={() => void redo()} disabled={busy || generationBusy || !(state?.revision.can_redo ?? false)}>Redo</Button>
+          <Button onClick={() => setShowAbout(true)}>About</Button>
         </div>
         <div className="TopBar-status">
           <span className={`ModeChip ModeChip--${mode}`}>{mode === 'native' ? 'NATIVE' : 'BROWSER DEMO'}</span>
@@ -67,6 +70,7 @@ function Shell() {
           }}
         />
       )}
+      {showAbout && <AboutDialog onClose={() => setShowAbout(false)} />}
     </div>
   );
 }
