@@ -46,6 +46,8 @@ static extern System.IntPtr SendMessageTimeout(System.IntPtr h, uint m, System.I
 static extern System.IntPtr SendMessageTimeout(System.IntPtr h, uint m, System.IntPtr w, System.Text.StringBuilder l, uint flags, uint ms, out System.IntPtr res);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern bool IsWindowVisible(System.IntPtr h);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern int GetDlgCtrlID(System.IntPtr h);
 // Start-Process -PassThru gives PowerShell 5.1 a Process object whose ExitCode
 // is unavailable after the target is gone, so the run holds its own query handle
 // from launch: without it an application that vanished would have no exit status
@@ -619,45 +621,113 @@ function Pick-File([string]$path, [string]$kind, [string]$expectDefault) {
         # (fresh-destination exports never trigger it). No locale-independent
         # UIA signal proves affirmative overwrite consent, so we do NOT press
         # any affirmative/unknown button. Instead, safely dismiss via the
-        # standard Cancel (class Button, IDCANCEL=2) which is locale-
-        # independent and structurally unique in this dialog.
-        # The Yes button is a CCPushButton (DirectUI); its AutomationId suffix
-        # is non-deterministic across runs. OK/Cancel use class Button.
+        # non-default button (No = decline overwrite, NOT Cancel = abort).
+        #
+        # Dialog topology (DirectUI-hosted #32770 message box):
+        #   MB_YESNO: two CCPushButton panes (Yes/No), no class Button elements.
+        #   MB_OKCANCEL: two class Button panes (OK id=1, Cancel id=2).
+        # The nested dialog type depends on the IFileDialog build and context.
+        #
+        # CCPushButton AutomationId suffix (CommandButton_N) is non-deterministic
+        # across runs. Win32 MB_YESNO sets IDYES as default (BS_DEFPUSHBUTTON),
+        # mapped to UIA IsDefault=true. The non-default CCPushButton is No.
         $deadline = (Get-Date).AddSeconds(8)
         while ((Get-Date) -lt $deadline) {
             $m = Dlg-Nested
             if ($m) {
                 Say '  nested OS confirm dialog detected (supplemental, not A0-required)'
-                # Enumerate for diagnostics only -- no affirmative press.
-                $cpCls = Uia-Cond ([System.Windows.Automation.AutomationElement]::ClassNameProperty) 'CCPushButton'
-                $all = @($m.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cpCls) |
-                    Where-Object { $_.Current.IsEnabled })
-                Say ("  nested confirm: " + $all.Count + " CCPushButton candidates (diagnostics only)")
                 Dlg-Dump $m
-                # Verify Cancel identity: exactly one enabled Button with id=2.
-                $cancelBtn = $null
-                $btns = @($m.FindAll([System.Windows.Automation.TreeScope]::Descendants,
-                    (Uia-Cond ([System.Windows.Automation.AutomationElement]::ClassNameProperty) 'Button')) |
-                    Where-Object { $_.Current.AutomationId -eq '2' -and $_.Current.IsEnabled })
-                if ($btns.Count -eq 1) { $cancelBtn = $btns[0] }
-                if ($cancelBtn) {
-                    Say '  nested confirm: skipping supplemental overwrite (Cancel via IDCANCEL=2)'
-                    $pressed = $false
-                    try { $pressed = Dlg-Press $cancelBtn } catch {}
-                    if (-not $pressed) { Fatal 'nested confirm: Cancel press dispatch failed'; break }
-                    $nestedGone = Dlg-NestedWaitGone 8
-                    if (-not $nestedGone) { Fatal 'nested confirm: nested dialog did not disappear after Cancel'; break }
+                # Topology enumeration: ALL descendants by class, regardless of
+                # enabled state or AutomationId format. Disabled or non-standard
+                # controls must be counted so unexpected topology fails closed.
+                $cpCls = Uia-Cond ([System.Windows.Automation.AutomationElement]::ClassNameProperty) 'CCPushButton'
+                $cpAll = @($m.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cpCls))
+                $btnCls = Uia-Cond ([System.Windows.Automation.AutomationElement]::ClassNameProperty) 'Button'
+                $clsAll = @($m.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCls))
+                Say ("  nested confirm: topology " + $cpAll.Count + " CCPushButton, " + $clsAll.Count + " class Button (all descendants)")
+                $dismissBtn = $null
+                $dismissLabel = ''
+                if ($cpAll.Count -eq 2 -and $clsAll.Count -eq 0) {
+                    # MB_YESNO exact topology: two CCPushButton, zero class Button.
+                    # Action selection: enabled CCPushButton only.
+                    $cpEnabled = @($cpAll | Where-Object { $_.Current.IsEnabled })
+                    if ($cpEnabled.Count -ne 2) {
+                        Fatal ("nested confirm: MB_YESNO topology but " + $cpEnabled.Count + "/2 CCPushButton enabled - cannot safely identify No")
+                    }
+                    # PROBE: capture AcceleratorKey, IsDefault, Name (length only),
+                    # and native control ID for each CCPushButton to stdout.
+                    # Output goes to run.log via Say (transient, not a separate
+                    # persistent artifact). Values are button captions/handles —
+                    # no path leak. Empirical evidence (run-20261022 PR #219
+                    # smoke) proves: IsDefault is EMPTY for both CCPushButton on
+                    # this host, AutomationId suffix (CommandButton_N) varies
+                    # across runs, patterns field is empty (no InvokePattern).
+                    # No verified locale-independent signal distinguishes Yes
+                    # from No. This probe collects the data needed to identify
+                    # one. Name is read in-memory but only its length is logged
+                    # (localised caption text omitted for privacy).
+                    foreach ($cp in $cpEnabled) {
+                        $pName = $cp.Current.Name
+                        $pAccKey = $cp.Current.AcceleratorKey
+                        $pDef = [string]$cp.Current.IsDefault
+                        $pHwnd = [int64]$cp.Current.NativeWindowHandle
+                        $pCtrlId = 'n/a'
+                        if ($pHwnd -ne 0) {
+                            try { $pCtrlId = [string]([Ad.Win]::GetDlgCtrlID([IntPtr]$pHwnd)) } catch {}
+                        }
+                        Say ("  nested confirm probe: id='" + $cp.Current.AutomationId + "' nameLen=" + ($pName.Length) + " accKey='" + $pAccKey + "' def=" + $pDef + " hwnd=" + $pHwnd + " ctrlId=" + $pCtrlId)
+                    }
+                    # BOUNDED CLEANUP: attempt best-effort outer dialog cancel
+                    # before Fatal. The outer dialog's Cancel (class Button,
+                    # id=2) is a known safe target — distinct from the nested
+                    # CCPushButton Yes/No. If the nested modal blocks the outer
+                    # cancel, the try/catch absorbs the failure silently.
+                    if (Dlg-Window) {
+                        Say '  nested confirm: MB_YESNO blocked — attempting bounded outer cancel cleanup'
+                        try { [void](Dlg-InvokeButton $dlg '^(Zru|Cancel|Storno)') } catch {}
+                        try { [void](Dlg-WaitGone 5) } catch {}
+                    }
+                    # FAIL-CLOSED: no verified selector exists.
+                    # Do NOT guess No from suffix, order, position, or IsDefault.
+                    Fatal 'nested confirm: MB_YESNO detected but no verified locale-independent signal identifies No — see probe output above; manual investigation required'
+                } elseif ($clsAll.Count -eq 2 -and $cpAll.Count -eq 0) {
+                    # MB_OKCANCEL exact topology: two class Button, zero CCPushButton.
+                    # Action selection: enabled class Button with numeric AutomationId.
+                    $clsEnabled = @($clsAll | Where-Object { $_.Current.IsEnabled -and $_.Current.AutomationId -match '^\d+$' })
+                    if ($clsEnabled.Count -ne 2) {
+                        Fatal ("nested confirm: MB_OKCANCEL topology but " + $clsEnabled.Count + "/2 class Button enabled with numeric id - cannot safely identify Cancel")
+                    }
+                    # Cancel is IDCANCEL=2, locale-independent.
+                    # Require exactly one enabled class Button with id=2;
+                    # zero or >1 is ambiguous and must fail closed.
+                    $cancelCandidates = @($clsEnabled | Where-Object { $_.Current.AutomationId -eq '2' })
+                    if ($cancelCandidates.Count -eq 1) {
+                        $dismissBtn = $cancelCandidates[0]
+                        $dismissLabel = 'Cancel (Button id=2)'
+                    } else {
+                        Fatal ("nested confirm: Cancel (id=2 class=Button) " + $cancelCandidates.Count + " candidates among 2 enabled class Button elements - expected exactly 1")
+                    }
                 } else {
-                    Fatal 'nested confirm: Cancel (id=2 class=Button) not found - cannot safely dismiss'
+                    Fatal ("nested confirm: unexpected button topology (CCPushButton=" + $cpAll.Count + " classButton=" + $clsAll.Count + ") - cannot safely dismiss")
                 }
-                # Cancel the outer save dialog too -- the nested confirm dismissal
-                # does not close the outer dialog. This skips the supplemental
-                # consented-overwrite scenario (not A0-required) and returns
-                # Pick-File cleanly so required A0 stages can continue.
-                $outerCancelled = Dlg-InvokeButton $dlg '^(Zru|Cancel|Storno)'
-                if (-not $outerCancelled) { Fatal 'nested confirm: outer cancel dispatch failed'; break }
-                $outerGone = Dlg-WaitGone 15
-                if (-not $outerGone) { Fatal 'nested confirm: outer dialog did not close after cancel'; break }
+                if ($dismissBtn) {
+                    Say ("  nested confirm: declining overwrite via " + $dismissLabel)
+                    $pressed = $false
+                    try { $pressed = Dlg-Press $dismissBtn } catch {}
+                    if (-not $pressed) { Fatal 'nested confirm: dismiss press dispatch failed'; break }
+                    $nestedGone = Dlg-NestedWaitGone 8
+                    if (-not $nestedGone) { Fatal 'nested confirm: nested dialog did not disappear after dismiss'; break }
+                }
+                # After declining overwrite the outer save dialog remains open
+                # (IFileDialog returns to file selection). Cancel it to skip the
+                # supplemental scenario (not A0-required) and return Pick-File
+                # cleanly so required A0 stages can continue.
+                if (Dlg-Window) {
+                    $outerCancelled = Dlg-InvokeButton $dlg '^(Zru|Cancel|Storno)'
+                    if (-not $outerCancelled) { Fatal 'nested confirm: outer cancel dispatch failed'; break }
+                    $outerGone = Dlg-WaitGone 15
+                    if (-not $outerGone) { Fatal 'nested confirm: outer dialog did not close after cancel'; break }
+                }
                 Say '  nested confirm: supplemental overwrite scenario SKIPPED (A0 criteria unaffected)'
                 $script:nestedOsConfirmSkipped = $true
                 return $false
