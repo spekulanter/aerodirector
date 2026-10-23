@@ -6,6 +6,16 @@
 
 const path = require('path');
 
+// Simulate PowerShell's [System.IO.Path]::GetFullPath() strict validation.
+// Throws on invalid Windows path characters that Node's path.resolve accepts.
+function normalizePathStrict(p) {
+  // PowerShell's GetFullPath throws on these invalid Windows path characters.
+  if (/[<>"|?*\x00-\x1f]/.test(p)) {
+    throw new Error('Path contains invalid characters');
+  }
+  return path.resolve(p);
+}
+
 // Exact replica of the PowerShell algorithm from native-ui-smoke.ps1 criterion 4.
 // Returns { matchingIndex, matchingPath, malformedCount, error }.
 function findRecentProjectMatch(recentProjectsRaw, projectPath) {
@@ -24,7 +34,7 @@ function findRecentProjectMatch(recentProjectsRaw, projectPath) {
     recentProjectsList = [recentProjectsList];
   }
 
-  const normalizedProjectPath = path.resolve(projectPath).toLowerCase();
+  const normalizedProjectPath = normalizePathStrict(projectPath).toLowerCase();
   let matchingIndex = -1;
   let matchingPath = null;
   let malformedCount = 0;
@@ -34,7 +44,7 @@ function findRecentProjectMatch(recentProjectsRaw, projectPath) {
     if (entryPath) {
       try {
         // Simulate [System.IO.Path]::GetFullPath() — throws on invalid chars/paths.
-        const normalizedEntryPath = path.resolve(entryPath).toLowerCase();
+        const normalizedEntryPath = normalizePathStrict(entryPath).toLowerCase();
         if (normalizedEntryPath === normalizedProjectPath) {
           matchingIndex = i;
           matchingPath = entryPath;
@@ -95,7 +105,7 @@ test('Case 2: one malformed entry, valid match still found', () => {
   const result = findRecentProjectMatch(raw, 'C:\\Projects\\target.adproj');
   assertEqual(result.matchingIndex, 2, 'matchingIndex');
   assertEqual(result.matchingPath, 'C:\\Projects\\target.adproj', 'matchingPath');
-  assertEqual(result.malformedCount, 0, 'malformedCount (path.resolve does not throw on <<INVALID>>)');
+  assertEqual(result.malformedCount, 1, 'malformedCount (<<INVALID>> contains invalid chars)');
   assertEqual(result.error, null, 'error');
 });
 

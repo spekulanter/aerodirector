@@ -2550,8 +2550,9 @@ function Main-Flow {
                         $normalizedEntryPath = [System.IO.Path]::GetFullPath($entryPath).ToLower()
                     } catch {
                         # Stale or unparseable entry — skip individually, continue loop.
+                        # Log only safe generic info (index + fixed reason); never exception message or path.
                         $malformedEntryCount++
-                        Say ('criterion 4: skipping malformed recentProjects entry index=' + $i + ' error=' + $_.Exception.Message)
+                        Say ('criterion 4: skipping malformed recentProjects entry index=' + $i + ' reason=normalization-failed')
                         continue
                     }
                     if ($normalizedEntryPath -eq $normalizedProjectPath) {
