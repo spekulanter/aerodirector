@@ -14,6 +14,8 @@ import {
   quickAdjustExplainer,
   DEFAULT_QUICK_ADJUST_SCOPE,
   QUICK_ADJUST_SCOPE_OPTIONS,
+  formatDurationLabel,
+  suggestDurationPreset,
 } from './quickAdjustModel';
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
@@ -57,6 +59,18 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   }, [disposition]);
 
   const clipCount = state?.timeline.clips.length ?? 0;
+
+  // Auto-select the duration preset closest to the current timeline duration.
+  // Runs once when clips become available (initial load or project switch).
+  const durationPresets = [30, 60, 90] as const;
+  useEffect(() => {
+    if (!state || clipCount === 0) return;
+    const currentSec = Math.max(...state.timeline.clips.map((c) => c.sequence_start + c.duration));
+    const suggestion = suggestDurationPreset(currentSec, durationPresets);
+    setDurationPreset(suggestion.preset);
+    setCustomDuration(suggestion.customValue);
+  }, [state, clipCount]);
+
   const eligibility = quickAdjustEligibilityMessage({
     mode,
     project: state === null ? null : { mediaCount: state.media.length, clipCount },
@@ -210,10 +224,10 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Target Duration</strong></label>
-            {[30, 60, 90].map((secs) => (
+            {durationPresets.map((secs) => (
               <label key={secs}>
                 <input type="radio" checked={durationPreset === secs} onChange={() => setDurationPreset(secs)} />
-                {secs} seconds
+                {formatDurationLabel(secs)}
               </label>
             ))}
             <label>

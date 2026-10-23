@@ -57,4 +57,47 @@ assert(
 );
 assert(quickAdjustExplainer() === quickAdjustExplainer('EndOfTimeline'), 'default explainer is EndOfTimeline');
 
+// Duration label formatting: human-readable "30s", "1m", "1m 30s".
+import { formatDurationLabel, suggestDurationPreset } from './quickAdjustModel.ts';
+
+assert(formatDurationLabel(30) === '30s', '30 seconds label');
+assert(formatDurationLabel(60) === '1m', '60 seconds label');
+assert(formatDurationLabel(90) === '1m 30s', '90 seconds label');
+assert(formatDurationLabel(0) === '0s', 'zero seconds label');
+assert(formatDurationLabel(59) === '59s', '59 seconds label');
+assert(formatDurationLabel(120) === '2m', '2 minutes label');
+assert(formatDurationLabel(125) === '2m 5s', '2m 5s label');
+
+// Suggest duration preset: closest to current timeline duration.
+const presets = [30, 60, 90];
+{
+  const r = suggestDurationPreset(25, presets);
+  assert(r.preset === 30, '25s suggests 30s preset');
+}
+{
+  const r = suggestDurationPreset(45, presets);
+  assert(r.preset === 30 || r.preset === 60, '45s suggests closest preset');
+}
+{
+  const r = suggestDurationPreset(55, presets);
+  assert(r.preset === 60, '55s suggests 60s preset');
+}
+{
+  const r = suggestDurationPreset(75, presets);
+  assert(r.preset === 60, '75s equidistant from 60 and 90, picks first closest (60)');
+}
+{
+  const r = suggestDurationPreset(120, presets);
+  assert(r.preset === 'custom', '120s exceeds all presets, suggests custom');
+  assert(r.customValue === '120', 'custom value is 120');
+}
+{
+  const r = suggestDurationPreset(0, presets);
+  assert(r.preset === 30, '0s defaults to first preset');
+}
+{
+  const r = suggestDurationPreset(90, presets);
+  assert(r.preset === 90, 'exactly 90s suggests 90s preset');
+}
+
 console.log('quickAdjustModel: all checks passed');
