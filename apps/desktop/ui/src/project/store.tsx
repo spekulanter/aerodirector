@@ -236,7 +236,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
           // Keep the entry unless the error confirms the project is gone; the
           // native "io" code conflates NotFound with transient failures, so a
           // plain reopen error must not drop the row (see recentProjects.ts).
-          if (shouldRemoveRecentOnOpenFailure(error)) removeRecentProject(path);
+          if (shouldRemoveRecentOnOpenFailure(error, path)) removeRecentProject(path);
           throw error;
         }
       }),

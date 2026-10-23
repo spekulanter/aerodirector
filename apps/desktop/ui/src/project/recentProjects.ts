@@ -83,6 +83,13 @@ function isValidPath(path: string): boolean {
   return /^\\\\[^\\/]+[\\/]/.test(path);
 }
 
+export function isNetworkPath(path: string): boolean {
+  const p = path.replace(/\//g, '\\');
+  if (p.startsWith('\\\\?\\UNC\\')) return p.length > '\\\\?\\UNC\\'.length;
+  if (p.startsWith('\\\\?\\')) return false;
+  return /^\\\\[^\\]+/.test(p);
+}
+
 // Whether a failed project_open result confirms the recent entry is stale
 // (file gone) rather than transient. The native contract maps every
 // std::fs failure — NotFound AND permission / network-share errors — to the
@@ -92,7 +99,12 @@ function isValidPath(path: string): boolean {
 // "missing file" from "transient I/O", so entries are preserved on all
 // failures and the error is surfaced instead. If the host later exposes a
 // distinct not-found code, match it here to re-enable targeted removal.
-export function shouldRemoveRecentOnOpenFailure(error: unknown): boolean {
+//
+// A UNC / network path is never treated as confirmed-missing: an offline host
+// or share can surface NotFound (Win32 53/67), so those entries are kept even
+// when the code is "not_found".
+export function shouldRemoveRecentOnOpenFailure(error: unknown, path?: string): boolean {
+  if (path !== undefined && isNetworkPath(path)) return false;
   const code =
     typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string'
       ? (error as { code: string }).code
