@@ -1186,9 +1186,15 @@ pub fn cancel_job(state: State<'_, AppState>, id: u32) -> Result<(), ApiError> {
 #[tauri::command]
 #[specta::specta]
 pub fn reveal_in_explorer(path: String) -> Result<(), ApiError> {
-    let _ = std::process::Command::new("explorer.exe")
-        .arg(format!("/select,{}", path))
-        .spawn();
+    let arg = if path.contains(' ') {
+        format!("/select,\"{}\"", path)
+    } else {
+        format!("/select,{}", path)
+    };
+    std::process::Command::new("explorer.exe")
+        .arg(&arg)
+        .spawn()
+        .map_err(|_| error("reveal_failed"))?;
     Ok(())
 }
 

@@ -65,6 +65,18 @@ function ExportJobRow({ job }: { job: JobStatus }) {
   }, [job.percent, job.frames_done, job.total_frames]);
 
   const revealPath = job.state === 'Done' && job.completion?.path ? job.completion.path : null;
+  const [revealStatus, setRevealStatus] = useState<'idle' | 'revealed' | 'failed'>('idle');
+
+  const handleReveal = async () => {
+    if (!revealPath) return;
+    try {
+      await nativeApi.revealInExplorer(revealPath);
+      setRevealStatus('revealed');
+    } catch {
+      setRevealStatus('failed');
+    }
+    setTimeout(() => setRevealStatus('idle'), 2000);
+  };
 
   return (
     <div style={{
@@ -92,27 +104,44 @@ function ExportJobRow({ job }: { job: JobStatus }) {
               </span>
               {revealPath && (
                 <button
-                  onClick={() => nativeApi.revealInExplorer(revealPath)}
-                  aria-label="Show in folder"
+                  onClick={handleReveal}
+                  aria-label={
+                    revealStatus === 'revealed' ? 'Folder opened' :
+                    revealStatus === 'failed' ? 'Could not open folder' :
+                    'Show in folder'
+                  }
                   title="Show in folder"
                   style={{
                     padding: '2px 8px',
                     fontSize: '11px',
                     fontWeight: 500,
                     borderRadius: '4px',
-                    border: '1px solid var(--color-border, #ccc)',
-                    background: 'transparent',
-                    color: 'var(--color-text, #111)',
+                    border: `1px solid ${
+                      revealStatus === 'failed' ? 'var(--color-text-error, #f44336)' :
+                      revealStatus === 'revealed' ? 'var(--color-text-success, #4caf50)' :
+                      'var(--color-border, #ccc)'
+                    }`,
+                    background: revealStatus === 'failed' ? 'var(--color-bg-error, #ffebee)' :
+                      revealStatus === 'revealed' ? 'var(--color-bg-success, #e8f5e9)' : 'transparent',
+                    color: revealStatus === 'failed' ? 'var(--color-text-error, #f44336)' :
+                      revealStatus === 'revealed' ? 'var(--color-text-success, #4caf50)' :
+                      'var(--color-text, #111)',
                     cursor: 'pointer',
                     whiteSpace: 'nowrap',
                     flexShrink: 0,
                   }}
                 >
-                  Show in folder
+                  {revealStatus === 'revealed' ? '✓ Opened' :
+                   revealStatus === 'failed' ? '✗ Failed' :
+                   'Show in folder'}
                 </button>
               )}
             </div>
           )}
+          <div aria-live="polite" style={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0,0,0,0)' }}>
+            {revealStatus === 'revealed' ? 'Folder opened' :
+             revealStatus === 'failed' ? 'Could not open folder' : ''}
+          </div>
           <div>Wall time: {formatWallTime(job.completion.wall_time_ms)}</div>
         </div>
       )}
