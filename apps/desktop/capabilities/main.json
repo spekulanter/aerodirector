@@ -29,6 +29,7 @@
     "allow-regenerate-unprotected",
     "allow-cancel-job",
     "allow-job-status",
+    "allow-reveal-source-file",
     "dialog:allow-open",
     "dialog:allow-save"
   ]
