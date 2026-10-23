@@ -54,6 +54,49 @@ function stateColor(state: JobStatus['state']): string {
   }
 }
 
+export async function copyPathToClipboard(path: string): Promise<{ ok: boolean }> {
+  if (typeof navigator === 'undefined' || !navigator.clipboard) {
+    return { ok: false };
+  }
+  try {
+    await navigator.clipboard.writeText(path);
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function CopyPathButton({ path }: { path: string }) {
+  const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+
+  const handleCopy = async () => {
+    const result = await copyPathToClipboard(path);
+    setStatus(result.ok ? 'copied' : 'failed');
+    setTimeout(() => setStatus('idle'), 2000);
+  };
+
+  return (
+    <button
+      onClick={handleCopy}
+      aria-label="Copy path"
+      aria-describedby="copy-path-status"
+      style={{
+        padding: '2px 6px',
+        fontSize: '11px',
+        borderRadius: '3px',
+        border: '1px solid var(--color-border, #ccc)',
+        background: 'transparent',
+        cursor: 'pointer',
+        color: status === 'copied' ? 'var(--color-text-success, #4caf50)'
+          : status === 'failed' ? 'var(--color-text-error, #f44336)'
+          : 'var(--color-text-muted, #666)',
+      }}
+    >
+      {status === 'copied' ? '✓ Copied' : status === 'failed' ? '✗ Failed' : 'Copy Path'}
+    </button>
+  );
+}
+
 function ExportJobRow({ job }: { job: JobStatus }) {
   const progress = useMemo(() => {
     if (job.percent !== null) return job.percent;
@@ -83,8 +126,11 @@ function ExportJobRow({ job }: { job: JobStatus }) {
       {job.state === 'Done' && job.completion && (
         <div style={{ color: 'var(--color-text-muted, #666)', lineHeight: '1.6' }}>
           {job.completion.path && (
-            <div style={{ wordBreak: 'break-all' }}>
-              Saved to: {job.completion.path}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{ wordBreak: 'break-all' }}>
+                Saved to: {job.completion.path}
+              </span>
+              <CopyPathButton path={job.completion.path} />
             </div>
           )}
           <div>Wall time: {formatWallTime(job.completion.wall_time_ms)}</div>
@@ -185,6 +231,7 @@ export function ExportHistoryDialog({ onClose }: ExportHistoryDialogProps) {
       <div className="Modal-actions">
         <Button onClick={onClose}>Close</Button>
       </div>
+      <div id="copy-path-status" aria-live="polite" style={{ position: 'absolute', left: '-9999px', width: '1px', height: '1px', overflow: 'hidden' }} />
     </Modal>
   );
 }
