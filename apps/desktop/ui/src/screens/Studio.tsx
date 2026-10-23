@@ -8,6 +8,7 @@ import { PreviewPane } from '../studio/PreviewPane';
 import { Timeline } from '../studio/Timeline';
 import { Inspector } from '../studio/Inspector';
 import { ExportDialog } from '../studio/ExportDialog';
+import { ExportHistoryDialog } from '../studio/ExportHistoryDialog';
 import { EmptyState } from '../components/EmptyState';
 import { Button } from '../components/Button';
 
@@ -19,6 +20,7 @@ export function Studio({ setScreen }: StudioProps) {
   const { mode, state, busy, openProject } = useProject();
   const { generationBusy } = useJobs();
   const [showExport, setShowExport] = useState(false);
+  const [showExportHistory, setShowExportHistory] = useState(false);
   const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const media = useMemo(
@@ -92,12 +94,18 @@ export function Studio({ setScreen }: StudioProps) {
         </div>
       </div>
       <div className="Studio-bottom">
+        <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 8px' }}>
+          <Button onClick={() => setShowExportHistory(true)} style={{ fontSize: '11px' }}>
+            Export History
+          </Button>
+        </div>
         <Timeline
           selectedClipId={selectedClipId}
           onClipSelect={(id) => setSelectedClipId(id)}
         />
       </div>
       {showExport && <ExportDialog onClose={() => setShowExport(false)} />}
+      {showExportHistory && <ExportHistoryDialog onClose={() => setShowExportHistory(false)} />}
     </div>
   );
 }
