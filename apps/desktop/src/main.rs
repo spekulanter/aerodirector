@@ -272,7 +272,10 @@ fn redo(state: State<'_, AppState>, expected_revision: Rev) -> Result<Rev, ApiEr
 #[specta::specta]
 fn reveal_source_file(path: String) -> Result<(), ApiError> {
     if path.is_empty() {
-        return Ok(());
+        return Err(ApiError {
+            code: "reveal_failed".into(),
+            message: "empty path".into(),
+        });
     }
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
@@ -292,7 +295,12 @@ fn reveal_source_file(path: String) -> Result<(), ApiError> {
             apidl: *const *const std::ffi::c_void,
             dwFlags: u32,
         ) -> i32;
+        fn ILClone(pidl: *const std::ffi::c_void) -> *mut std::ffi::c_void;
+        fn ILRemoveLastID(pidl: *mut std::ffi::c_void) -> bool;
         fn ILFindLastID(pidl: *const std::ffi::c_void) -> *const std::ffi::c_void;
+    }
+    #[link(name = "ole32")]
+    extern "system" {
         fn CoTaskMemFree(pv: *mut std::ffi::c_void);
     }
     let wide: Vec<u16> = OsStr::new(&path)
@@ -314,26 +322,30 @@ fn reveal_source_file(path: String) -> Result<(), ApiError> {
                 message: format!("SHParseDisplayName failed: 0x{:08x}", hr as u32),
             });
         }
-        let parent_pidl = ILFindLastID(file_pidl);
-        let result = if parent_pidl.is_null() {
+        let mut parent_pidl = ILClone(file_pidl);
+        if parent_pidl.is_null() || !ILRemoveLastID(parent_pidl) {
+            CoTaskMemFree(file_pidl);
+            if !parent_pidl.is_null() {
+                CoTaskMemFree(parent_pidl);
+            }
+            return Err(ApiError {
+                code: "reveal_failed".into(),
+                message: "failed to derive parent folder PIDL".into(),
+            });
+        }
+        let child_ptr = ILFindLastID(file_pidl);
+        let apidl = [child_ptr];
+        let hr = SHOpenFolderAndSelectItems(parent_pidl, 1, apidl.as_ptr(), 0);
+        CoTaskMemFree(file_pidl);
+        CoTaskMemFree(parent_pidl);
+        if hr < 0 {
             Err(ApiError {
                 code: "reveal_failed".into(),
-                message: "ILFindLastID returned null".into(),
+                message: format!("SHOpenFolderAndSelectItems failed: 0x{:08x}", hr as u32),
             })
         } else {
-            let apidl = [parent_pidl];
-            let hr = SHOpenFolderAndSelectItems(file_pidl, 1, apidl.as_ptr(), 0);
-            if hr < 0 {
-                Err(ApiError {
-                    code: "reveal_failed".into(),
-                    message: format!("SHOpenFolderAndSelectItems failed: 0x{:08x}", hr as u32),
-                })
-            } else {
-                Ok(())
-            }
-        };
-        CoTaskMemFree(file_pidl);
-        result
+            Ok(())
+        }
     }
 }
 #[tauri::command]
