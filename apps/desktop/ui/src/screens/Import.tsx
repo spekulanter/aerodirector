@@ -22,7 +22,7 @@ interface ImportProps {
 }
 
 export function Import({ setScreen }: ImportProps) {
-  const { mode, busy, failure, refresh } = useProject();
+  const { mode, busy, failure, refresh, state } = useProject();
   const { jobs, reconcileJob, generationBusy } = useJobs();
   const [files, setFiles] = useState<ImportFile[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -104,8 +104,21 @@ export function Import({ setScreen }: ImportProps) {
               {importJob.percent !== null && <ProgressBar progress={importJob.percent} />}
               {importJob.error && <ErrorBanner message={`${importJob.error.code}: ${importJob.error.message}`} />}
               {importJob.completion && (
-                <div style={{ color: 'var(--color-text-muted)' }}>
-                  Imported {importJob.completion.imported.length} files.
+                <div>
+                  <div style={{ color: 'var(--color-text-muted)', marginBottom: 'var(--space-1)' }}>
+                    Imported {importJob.completion.imported.length} file{importJob.completion.imported.length !== 1 ? 's' : ''} in {(importJob.completion.wall_time_ms / 1000).toFixed(1)}s
+                  </div>
+                  {state && importJob.completion.imported.length > 0 && (
+                    <ul style={{ margin: 0, paddingLeft: 'var(--space-3)', color: 'var(--color-text)' }}>
+                      {state.media
+                        .filter((m) => importJob.completion!.imported.includes(m.id))
+                        .map((m) => (
+                          <li key={m.id} style={{ marginBottom: '2px' }}>
+                            {m.original_path.split(/[\\/]/).pop()}
+                          </li>
+                        ))}
+                    </ul>
+                  )}
                 </div>
               )}
             </div>
