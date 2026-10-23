@@ -281,6 +281,22 @@ fn register_media_dev(
     Ok(())
 }
 
+/// Open the containing folder of the given file path in Windows Explorer,
+/// with the file selected. Fire-and-forget: spawn errors are reported but
+/// the explorer process itself is not awaited.
+#[tauri::command]
+#[specta::specta]
+fn reveal_in_folder(path: String) -> Result<(), ApiError> {
+    std::process::Command::new("explorer.exe")
+        .arg(format!("/select,{}", path))
+        .spawn()
+        .map_err(|e| ApiError {
+            code: "reveal_failed".into(),
+            message: e.to_string(),
+        })?;
+    Ok(())
+}
+
 fn commands() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::new().commands(tauri_specta::collect_commands![
         project_new,
@@ -302,7 +318,8 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         jobs::regenerate_tail,
         jobs::regenerate_unprotected,
         jobs::cancel_job,
-        jobs::job_status
+        jobs::job_status,
+        reveal_in_folder
     ])
 }
 fn main() {

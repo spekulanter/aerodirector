@@ -5,6 +5,7 @@ import { EmptyState } from '../components/EmptyState';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { useProject } from '../project/store';
 import { getRecentProjects } from '../project/recentProjects';
+import { nativeApi } from '../api/native';
 
 interface HomeProps {
   setScreen: (s: Screen) => void;
@@ -42,6 +43,14 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
     }
   };
 
+  const handleReveal = async (path: string) => {
+    try {
+      await nativeApi.revealInFolder(path);
+    } catch {
+      // Reveal is best-effort; do not surface or log the path.
+    }
+  };
+
   // recentVersion is read to force re-render after a stale-entry removal.
   void recentVersion;
 
@@ -74,6 +83,16 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
                   <span className="RecentProjects-name">{displayName(entry.path)}</span>
                   <span className="RecentProjects-time">{relativeTime(entry.lastOpened)}</span>
                 </button>
+                {mode === 'native' && (
+                  <button
+                    type="button"
+                    className="RecentProjects-reveal"
+                    onClick={() => void handleReveal(entry.path)}
+                    aria-label={`Show ${displayName(entry.path)} in folder`}
+                  >
+                    Show in folder
+                  </button>
+                )}
               </li>
             ))}
           </ul>

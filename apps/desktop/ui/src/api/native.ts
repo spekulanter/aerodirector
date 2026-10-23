@@ -74,4 +74,7 @@ export const nativeApi = {
     unwrapResult(await commands.cancelJob(id)),
   jobStatus: async (id: number): Promise<JobStatus> =>
     unwrapResult(await commands.jobStatus(id)),
+  revealInFolder: async (path: string): Promise<void> => {
+    unwrapResult(await commands.revealInFolder(path));
+  },
 };
