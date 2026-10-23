@@ -37,6 +37,13 @@ const FRAME_RATE_LABELS: Record<FrameRate, string> = {
   '240/1': '240',
 };
 
+const RESOLUTION_PRESETS = [
+  { label: '4K UHD', width: 3840, height: 2160 },
+  { label: '1080p', width: 1920, height: 1080 },
+  { label: '720p', width: 1280, height: 720 },
+  { label: '480p', width: 854, height: 480 },
+];
+
 interface NewProjectModalProps {
   busy: boolean;
   onCreate: (frameRate: FrameRate, width: number, height: number) => void;
@@ -62,6 +69,32 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
           ))}
         </select>
       </label>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+        <span>Resolution</span>
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          {RESOLUTION_PRESETS.map((p) => {
+            const active = width === p.width && height === p.height;
+            return (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => { setWidth(p.width); setHeight(p.height); }}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: '4px',
+                  border: active ? '1px solid var(--color-primary, #4a9eff)' : '1px solid var(--color-border, #555)',
+                  background: active ? 'var(--color-primary-bg, rgba(74,158,255,0.15))' : 'var(--color-surface, #2a2a2a)',
+                  color: 'inherit',
+                  cursor: 'pointer',
+                  fontSize: '0.85em',
+                }}
+              >
+                {p.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
       <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
         Width
         <input type="number" value={width} onChange={(e) => setWidth(e.target.valueAsNumber)} />
