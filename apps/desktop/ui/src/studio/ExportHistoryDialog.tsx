@@ -115,6 +115,7 @@ function ExportJobRow({ job }: { job: JobStatus }) {
 export function ExportHistoryDialog({ onClose }: ExportHistoryDialogProps) {
   const { jobs, clearCompletedExports } = useJobs();
   const [filter, setFilter] = useState<StatusFilter>('All');
+  const [confirmingClear, setConfirmingClear] = useState(false);
 
   const exportJobs = useMemo(
     () => Object.values(jobs)
@@ -140,9 +141,19 @@ export function ExportHistoryDialog({ onClose }: ExportHistoryDialogProps) {
 
   const clearableCount = filterCounts.Completed + filterCounts.Failed;
 
-  const handleClear = () => {
-    clearCompletedExports();
-    setFilter('All');
+  const handleClearClick = () => {
+    if (confirmingClear) {
+      clearCompletedExports();
+      setFilter('All');
+      setConfirmingClear(false);
+    } else {
+      setConfirmingClear(true);
+    }
+  };
+
+  const handleFilterChange = (value: StatusFilter) => {
+    setFilter(value);
+    setConfirmingClear(false);
   };
 
   return (
@@ -155,7 +166,7 @@ export function ExportHistoryDialog({ onClose }: ExportHistoryDialogProps) {
             {STATUS_FILTERS.map((f) => (
               <button
                 key={f.value}
-                onClick={() => setFilter(f.value)}
+                onClick={() => handleFilterChange(f.value)}
                 aria-pressed={filter === f.value}
                 style={{
                   padding: '4px 10px',
@@ -174,21 +185,25 @@ export function ExportHistoryDialog({ onClose }: ExportHistoryDialogProps) {
           </div>
           {clearableCount > 0 && (
             <button
-              onClick={handleClear}
-              aria-label={`Clear ${clearableCount} completed export${clearableCount !== 1 ? 's' : ''}`}
+              onClick={handleClearClick}
+              aria-label={confirmingClear
+                ? `Confirm clearing ${clearableCount} completed export${clearableCount !== 1 ? 's' : ''}`
+                : `Clear ${clearableCount} completed export${clearableCount !== 1 ? 's' : ''}`}
               style={{
                 padding: '4px 10px',
                 fontSize: '11px',
                 fontWeight: 500,
                 borderRadius: '4px',
-                border: '1px solid var(--color-border, #ccc)',
-                background: 'transparent',
-                color: 'var(--color-text-muted, #666)',
+                border: confirmingClear
+                  ? '1px solid var(--color-text-error, #f44336)'
+                  : '1px solid var(--color-border, #ccc)',
+                background: confirmingClear ? 'var(--color-bg-error, #ffebee)' : 'transparent',
+                color: confirmingClear ? 'var(--color-text-error, #f44336)' : 'var(--color-text-muted, #666)',
                 cursor: 'pointer',
                 whiteSpace: 'nowrap',
               }}
             >
-              Clear ({clearableCount})
+              {confirmingClear ? 'Confirm Clear' : `Clear (${clearableCount})`}
             </button>
           )}
         </div>
