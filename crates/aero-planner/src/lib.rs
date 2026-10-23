@@ -18,7 +18,7 @@ use aero_core::{
     history::{MAX_BATCH_COMMANDS, Rev},
     ids::{ClipId, MediaId},
     source::ExactTime,
-    time::{FrameRate, MAX_SEQUENCE_FLICKS, Rational32},
+    time::{FLICKS_PER_SECOND, FrameRate, MAX_SEQUENCE_FLICKS, Rational32, SeqTime},
 };
 use std::collections::BTreeSet;
 
@@ -44,6 +44,11 @@ impl Style {
 
 /// The One Tap presets; any positive whole number of seconds is accepted.
 pub const PRESET_SECONDS: [u32; 3] = [30, 60, 90];
+
+/// Audio bookend fade duration: 1 second, grid-aligned to 48 kHz.
+/// Applied to the first clip (fade-in) and last clip (fade-out) of initial plans
+/// so generated timelines have smooth audio starts and ends.
+const BOOKEND_FADE: SeqTime = SeqTime(FLICKS_PER_SECOND);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlanRequest {
@@ -162,8 +167,49 @@ impl Plan {
                 });
             }
         }
+        // Audio bookend fades: fade-in on the first clip, fade-out on the last
+        // clip. The fade is capped at half the clip's duration (grid-aligned to
+        // 48 kHz) so short clips are handled gracefully.
+        if let Some(first) = self.clips.first()
+            && let Some(fade) = bookend_fade(first)
+        {
+            reqs.push(EditRequest::SetAudioFadeIn {
+                clip_id: first.clip_id,
+                duration: fade,
+            });
+        }
+        if let Some(last) = self.clips.last()
+            && let Some(fade) = bookend_fade(last)
+        {
+            reqs.push(EditRequest::SetAudioFadeOut {
+                clip_id: last.clip_id,
+                duration: fade,
+            });
+        }
         Some(reqs)
     }
+}
+
+/// Compute the bookend fade duration for a clip: the requested 1-second fade,
+/// capped at half the clip's duration and grid-aligned to 48 kHz. Returns None
+/// if the clip is too short for any fade (less than 2 audio samples).
+fn bookend_fade(clip: &PlannedClip) -> Option<SeqTime> {
+    use aero_core::model::AUDIO_GRID;
+    let grid = AUDIO_GRID.sample_flicks();
+    // Source duration in flicks = source_frames * FLICKS_PER_SECOND * den / num.
+    // Uses i128 intermediates to avoid overflow; pure integer arithmetic.
+    let source_frames = clip.source_out_frame.saturating_sub(clip.source_in_frame) as i128;
+    let num = i128::from(clip.source_rate.num);
+    let den = i128::from(clip.source_rate.den);
+    let duration_flicks =
+        i64::try_from(source_frames * i128::from(FLICKS_PER_SECOND) * den / num).ok()?;
+    let half_duration = duration_flicks / 2;
+    let max_aligned = (half_duration / grid) * grid;
+    if max_aligned < grid {
+        return None;
+    }
+    let fade = BOOKEND_FADE.0.min(max_aligned);
+    Some(SeqTime(fade))
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -476,12 +522,13 @@ pub fn plan(
         return Err(PlanError::InvalidTarget(request.target_seconds));
     }
 
-    // Batch command limit: Cinematic style generates 2N-1 commands for N clips
-    // (Append + SetTransition for each clip after the first), so max clips = 25.
-    // Highlight style generates N commands, so max clips = 50.
+    // Batch command limit: Cinematic style generates 2N+1 commands for N clips
+    // (N Append + (N-1) SetTransition + 2 SetAudioFade for bookend fades),
+    // so max clips = 24. Highlight style generates N+2 commands (N Append +
+    // 2 SetAudioFade), so max clips = 48.
     let max_clips = match request.style {
-        Style::Cinematic => MAX_BATCH_COMMANDS.div_ceil(2),
-        Style::Highlight => MAX_BATCH_COMMANDS,
+        Style::Cinematic => (MAX_BATCH_COMMANDS - 1) / 2,
+        Style::Highlight => MAX_BATCH_COMMANDS - 2,
     };
 
     let mut pool = build_pool(request.style, request.sequence_rate, media, reports)?;
@@ -540,14 +587,16 @@ pub fn apply_initial_plan(
     }
     let ids: BTreeSet<_> = plan.clips.iter().map(|c| c.clip_id).collect();
     // Validate actual command count, not just clip count.
-    // Cinematic style: N clips = 2N-1 commands (Append + SetTransition for each after first).
-    // Highlight style: N clips = N commands.
+    // Cinematic style: N clips = 2N+1 commands (N Append + (N-1) SetTransition + 2 SetAudioFade).
+    // Highlight style: N clips = N+2 commands (N Append + 2 SetAudioFade).
+    let audio_fades = if plan.clips.is_empty() { 0 } else { 2 };
     let command_count = plan.clips.len()
         + plan
             .clips
             .iter()
             .filter(|c| c.transition_in_frames > 0)
-            .count();
+            .count()
+        + audio_fades;
     if command_count > MAX_BATCH_COMMANDS || ids.len() != plan.clips.len() {
         return Err(ApplyError::InvalidPlan);
     }
