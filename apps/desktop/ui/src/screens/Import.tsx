@@ -28,6 +28,7 @@ export function Import({ setScreen }: ImportProps) {
   const [error, setError] = useState<string | null>(null);
 
   const [importJobId, setImportJobId] = useState<number | null>(null);
+  const [lastImportPaths, setLastImportPaths] = useState<string[] | null>(null);
   const importJob = importJobId !== null ? jobs[importJobId] : null;
 
   useEffect(() => {
@@ -43,6 +44,7 @@ export function Import({ setScreen }: ImportProps) {
     try {
       const paths = await nativeApi.pickMediaPaths();
       if (paths.length > 0) {
+        setLastImportPaths(paths);
         const id = await nativeApi.importMedia(paths);
         setImportJobId(id);
         // The four raw listeners are installed at provider mount and may already
@@ -50,6 +52,18 @@ export function Import({ setScreen }: ImportProps) {
         // snapshot in case an event was missed or arrived before the id.
         await reconcileJob(id);
       }
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const handleRetryNative = async () => {
+    if (lastImportPaths === null || lastImportPaths.length === 0) return;
+    setError(null);
+    try {
+      const id = await nativeApi.importMedia(lastImportPaths);
+      setImportJobId(id);
+      await reconcileJob(id);
     } catch (e) {
       setError(String(e));
     }
@@ -115,6 +129,9 @@ export function Import({ setScreen }: ImportProps) {
             <Button onClick={() => void handlePickNative()} disabled={busy || generationBusy}>Choose Files</Button>
             {importJob && !isTerminal(importJob.state) && (
               <Button onClick={() => void handleCancelNative()}>Cancel Import</Button>
+            )}
+            {importJob?.state === 'Failed' && lastImportPaths !== null && (
+              <Button onClick={() => void handleRetryNative()} disabled={busy || generationBusy}>Retry Import</Button>
             )}
             <Button onClick={() => setScreen('Studio')}>Done</Button>
           </div>
