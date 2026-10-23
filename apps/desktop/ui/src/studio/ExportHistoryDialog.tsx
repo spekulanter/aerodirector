@@ -3,6 +3,7 @@ import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
 import { useJobs } from '../project/jobStore';
+import { nativeApi } from '../api/native';
 import type { JobStatus } from '../bindings';
 
 type StatusFilter = 'All' | 'Active' | 'Completed' | 'Failed';
@@ -63,6 +64,8 @@ function ExportJobRow({ job }: { job: JobStatus }) {
     return null;
   }, [job.percent, job.frames_done, job.total_frames]);
 
+  const revealPath = job.state === 'Done' && job.completion?.path ? job.completion.path : null;
+
   return (
     <div style={{
       padding: '8px 0',
@@ -83,8 +86,31 @@ function ExportJobRow({ job }: { job: JobStatus }) {
       {job.state === 'Done' && job.completion && (
         <div style={{ color: 'var(--color-text-muted, #666)', lineHeight: '1.6' }}>
           {job.completion.path && (
-            <div style={{ wordBreak: 'break-all' }}>
-              Saved to: {job.completion.path}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{ wordBreak: 'break-all', flex: 1 }}>
+                Saved to: {job.completion.path}
+              </span>
+              {revealPath && (
+                <button
+                  onClick={() => nativeApi.revealInExplorer(revealPath)}
+                  aria-label="Show in folder"
+                  title="Show in folder"
+                  style={{
+                    padding: '2px 8px',
+                    fontSize: '11px',
+                    fontWeight: 500,
+                    borderRadius: '4px',
+                    border: '1px solid var(--color-border, #ccc)',
+                    background: 'transparent',
+                    color: 'var(--color-text, #111)',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
+                  }}
+                >
+                  Show in folder
+                </button>
+              )}
             </div>
           )}
           <div>Wall time: {formatWallTime(job.completion.wall_time_ms)}</div>

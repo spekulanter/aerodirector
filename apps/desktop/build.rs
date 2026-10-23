@@ -22,6 +22,7 @@ const APP_COMMANDS: &[&str] = &[
     "regenerate_unprotected",
     "cancel_job",
     "job_status",
+    "reveal_in_explorer",
 ];
 
 fn main() {

@@ -302,7 +302,8 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         jobs::regenerate_tail,
         jobs::regenerate_unprotected,
         jobs::cancel_job,
-        jobs::job_status
+        jobs::job_status,
+        jobs::reveal_in_explorer
     ])
 }
 fn main() {

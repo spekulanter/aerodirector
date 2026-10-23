@@ -1183,6 +1183,15 @@ pub fn cancel_job(state: State<'_, AppState>, id: u32) -> Result<(), ApiError> {
     Ok(())
 }
 
+#[tauri::command]
+#[specta::specta]
+pub fn reveal_in_explorer(path: String) -> Result<(), ApiError> {
+    let _ = std::process::Command::new("explorer.exe")
+        .arg(format!("/select,{}", path))
+        .spawn();
+    Ok(())
+}
+
 struct TemporaryOutput {
     path: PathBuf,
     remove: bool,
