@@ -99,7 +99,6 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
               <button
                 onClick={handleRevealSource}
                 aria-label="Reveal selected clip source file in file manager"
-                role="status"
                 style={{
                   padding: '2px 6px',
                   fontSize: '11px',
@@ -114,6 +113,21 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
               >
                 {revealStatus === 'revealed' ? '✓ Revealed' : revealStatus === 'failed' ? '✗ Failed' : 'Reveal'}
               </button>
+            )}
+            {revealStatus === 'revealed' && (
+              <span role="status" style={{
+                position: 'absolute',
+                width: '1px',
+                height: '1px',
+                padding: 0,
+                margin: '-1px',
+                overflow: 'hidden',
+                clip: 'rect(0,0,0,0)',
+                whiteSpace: 'nowrap',
+                border: 0,
+              }}>
+                File revealed
+              </span>
             )}
             {revealStatus === 'failed' && revealError && (
               <span role="alert" style={{
