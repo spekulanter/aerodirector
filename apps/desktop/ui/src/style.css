@@ -11,3 +11,7 @@ h2 { font-size: 16px; margin: 0 0 20px; }
 .RecentProjects-star { background: none; border: none; color: #81c8db; font-size: 18px; cursor: pointer; padding: 4px 6px; line-height: 1; flex-shrink: 0; }
 .RecentProjects-star:hover { color: #a8e0f0; }
 .FavoriteProjects { margin-top: 32px; }
+.RecentProjects-header { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+.RecentProjects-header h2 { margin: 0; }
+.RecentProjects-clear { background: none; border: 1px solid #2b3a4d; color: #81c8db; font-size: 12px; cursor: pointer; padding: 4px 10px; border-radius: 4px; }
+.RecentProjects-clear:hover { background: #1a2a3d; color: #a8e0f0; }
