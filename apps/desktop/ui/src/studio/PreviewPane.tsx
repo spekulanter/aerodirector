@@ -159,6 +159,7 @@ export function PreviewPane() {
               ref={videoRef}
               src={videoSrc}
               controls
+              data-main-preview
               style={{ width: '100%', height: '100%', background: '#111', objectFit: 'contain' }}
             />
             <button
