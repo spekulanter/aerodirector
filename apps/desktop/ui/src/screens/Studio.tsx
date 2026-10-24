@@ -36,7 +36,7 @@ export function Studio({ setScreen }: StudioProps) {
       if (target && /^(input|textarea|select|button)$/i.test(target.tagName)) return;
       if (target?.closest('button, [role="button"]')) return;
       if (!state) return;
-      const video = document.querySelector('.Monitor video') as HTMLVideoElement | null;
+      const video = document.querySelector('[data-main-preview]') as HTMLVideoElement | null;
       if (!video) return;
       e.preventDefault();
       if (video.paused) {
