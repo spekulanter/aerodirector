@@ -7,6 +7,7 @@ import {
   removeRecentProject,
   shouldRemoveRecentOnOpenFailure,
   isNetworkPath,
+  toggleFavoriteProject,
 } from './recentProjects.ts';
 
 function assert(cond: boolean, what: string) {
@@ -287,6 +288,70 @@ function reset() {
   recordRecentProject('\\\\server\\share\\p.json');
   if (shouldRemoveRecentOnOpenFailure(nf, '\\\\server\\share\\p.json')) removeRecentProject('\\\\server\\share\\p.json');
   assert(getRecentProjects().length === 1, 'unavailable UNC reopen keeps the recent entry');
+}
+
+// --- Favorite toggle ---
+
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  toggleFavoriteProject('/a/one.json');
+  const list = getRecentProjects();
+  const aEntry = list.find((e) => e.path === '/a/one.json');
+  const bEntry = list.find((e) => e.path === '/b/two.json');
+  assert(aEntry?.favorite === true, 'toggled entry is favorite');
+  assert(!bEntry?.favorite, 'untouched entry is not favorite');
+}
+
+// Toggle off removes the favorite flag.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  toggleFavoriteProject('/a/one.json');
+  toggleFavoriteProject('/a/one.json');
+  const list = getRecentProjects();
+  assert(list[0].favorite === false, 'double toggle removes favorite');
+}
+
+// Toggle on a non-existent path is a no-op.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  toggleFavoriteProject('/does/not/exist.json');
+  assert(getRecentProjects().length === 1, 'toggle on missing path is a no-op');
+}
+
+// Favorite survives recordRecentProject refresh.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  toggleFavoriteProject('/a/one.json');
+  recordRecentProject('/a/one.json');
+  const list = getRecentProjects();
+  assert(list[0].favorite === true, 'favorite survives re-recording');
+  assert(list.length === 1, 're-recording does not duplicate');
+}
+
+// Removal drops the favorite flag (entry is gone).
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  toggleFavoriteProject('/a/one.json');
+  removeRecentProject('/a/one.json');
+  assert(getRecentProjects().length === 0, 'removing a favorite drops the entry');
+}
+
+// Read normalization preserves the favorite field.
+{
+  reset();
+  store.set('aerodirector:recentProjects', JSON.stringify([
+    { path: '/a.json', lastOpened: 200, favorite: true },
+    { path: '/b.json', lastOpened: 100 },
+  ]));
+  const list = getRecentProjects();
+  assert(list[0].favorite === true, 'favorite field survives read normalization');
+  assert(list[1].favorite === undefined, 'non-favorite has no favorite field');
 }
 
 console.log('recentProjects.test.ts: ok');
