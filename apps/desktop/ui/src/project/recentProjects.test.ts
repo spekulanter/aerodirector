@@ -488,4 +488,98 @@ function displayName(path: string): string {
   assert(sortedByName[2].path === '/z/Zebra.json', 'case-insensitive: Zebra third');
 }
 
+// --- Search filter: UI-layer filtering by displayName substring ---
+// The Home component filters non-favorite entries by a case-insensitive
+// substring match on displayName. These tests verify the filtering logic
+// that the component applies.
+
+// Helper: simulate the component's search filter.
+function matchesSearch(path: string, query: string): boolean {
+  if (!query) return true;
+  return displayName(path).toLowerCase().includes(query.toLowerCase());
+}
+
+// Empty query matches all entries.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  recordRecentProject('/c/three.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  const filtered = recents.filter((e) => matchesSearch(e.path, ''));
+  assert(filtered.length === 3, 'empty query matches all entries');
+}
+
+// Search filters by displayName substring, case-insensitive.
+{
+  reset();
+  recordRecentProject('/projects/AlphaCut.json');
+  recordRecentProject('/projects/BetaRender.json');
+  recordRecentProject('/projects/GammaEdit.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  const filtered = recents.filter((e) => matchesSearch(e.path, 'alpha'));
+  assert(filtered.length === 1, 'search matches one entry');
+  assert(filtered[0].path === '/projects/AlphaCut.json', 'search matches AlphaCut');
+}
+
+// Search is case-insensitive.
+{
+  reset();
+  recordRecentProject('/projects/AlphaCut.json');
+  recordRecentProject('/projects/alphav2.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  const filtered = recents.filter((e) => matchesSearch(e.path, 'ALPHA'));
+  assert(filtered.length === 2, 'case-insensitive search matches both');
+}
+
+// Search with no matches returns empty list.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  const filtered = recents.filter((e) => matchesSearch(e.path, 'nonexistent'));
+  assert(filtered.length === 0, 'no matches returns empty');
+}
+
+// Search combined with sort: filter first, then sort.
+{
+  reset();
+  recordRecentProject('/z/Zebra.json');
+  recordRecentProject('/a/Apple.json');
+  recordRecentProject('/m/Mango.json');
+  recordRecentProject('/b/Apricot.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  const filtered = recents.filter((e) => matchesSearch(e.path, 'a'));
+  const sorted = [...filtered].sort((a, b) =>
+    displayName(a.path).localeCompare(displayName(b.path)),
+  );
+  assert(sorted.length === 4, 'search+sort: four entries match "a"');
+  assert(sorted[0].path === '/a/Apple.json', 'search+sort: Apple first');
+  assert(sorted[1].path === '/b/Apricot.json', 'search+sort: Apricot second');
+  assert(sorted[2].path === '/m/Mango.json', 'search+sort: Mango third');
+  assert(sorted[3].path === '/z/Zebra.json', 'search+sort: Zebra fourth');
+}
+
+// Search does not affect favorites (favorites are always shown).
+{
+  reset();
+  recordRecentProject('/a/Alpha.json');
+  recordRecentProject('/b/Beta.json');
+  toggleFavoriteProject('/b/Beta.json');
+  const list = getRecentProjects();
+  const favorites = list.filter((e) => e.favorite);
+  const recents = list.filter((e) => !e.favorite);
+  const filteredRecents = recents.filter((e) => matchesSearch(e.path, 'alpha'));
+  assert(favorites.length === 1, 'favorites unaffected by search');
+  assert(favorites[0].path === '/b/Beta.json', 'favorite still shown');
+  assert(filteredRecents.length === 1, 'search filters recents only');
+  assert(filteredRecents[0].path === '/a/Alpha.json', 'search matches Alpha in recents');
+}
+
 console.log('recentProjects.test.ts: ok');

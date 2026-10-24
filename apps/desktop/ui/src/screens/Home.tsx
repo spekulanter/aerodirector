@@ -39,10 +39,15 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
   const { mode, state, busy, failure, openProject, openProjectByPath } = useProject();
   const [recentVersion, setRecentVersion] = useState(0);
   const [sortMode, setSortMode] = useState<SortMode>('recent');
+  const [searchQuery, setSearchQuery] = useState('');
   const recent = getRecentProjects();
   const favorites = recent.filter((e) => e.favorite);
   const recents = recent
     .filter((e) => !e.favorite)
+    .filter((e) => {
+      if (!searchQuery) return true;
+      return displayName(e.path).toLowerCase().includes(searchQuery.toLowerCase());
+    })
     .sort((a, b) =>
       sortMode === 'name'
         ? displayName(a.path).localeCompare(displayName(b.path))
@@ -145,6 +150,14 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
                   onClick={handleClearRecent}
                 >Clear All</button>
               </div>
+              <input
+                type="search"
+                className="RecentProjects-search"
+                placeholder="Search projects…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="Search recent projects"
+              />
               <ul className="RecentProjects-list">
                 {recents.map((entry) => (
                   <li key={entry.path} className="RecentProjects-row">
