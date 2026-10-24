@@ -1253,6 +1253,37 @@ mod tests {
         assert_eq!(clip.source_out, src_frame(700, rate));
         assert_eq!(clip.duration, frames(300));
         assert_eq!(clip.sequence_start, frames(299));
+        // 37 source frames at 59.94 fps truncate to 18 frames on a 29.97 fps
+        // sequence (integer division: 37/2 = 18, not 18.5).
+        let mut s2 = mixed_session(rate, 1200);
+        s2.apply(
+            Rev(0),
+            EditRequest::Append {
+                clip_id: ClipId(10),
+                media_id: MediaId(2),
+                source_in: src_frame(0, rate),
+                source_out: src_frame(37, rate),
+            },
+        )
+        .unwrap();
+        let view2 = s2.timeline_view().unwrap();
+        assert_eq!(view2.clips.len(), 1);
+        assert_eq!(view2.clips[0].duration, frames(18));
+        // Two such clips yield 36 sequence frames total.
+        s2.apply(
+            Rev(1),
+            EditRequest::Append {
+                clip_id: ClipId(11),
+                media_id: MediaId(2),
+                source_in: src_frame(100, rate),
+                source_out: src_frame(137, rate),
+            },
+        )
+        .unwrap();
+        let view3 = s2.timeline_view().unwrap();
+        assert_eq!(view3.clips.len(), 2);
+        let total_duration: i64 = view3.clips.iter().map(|c| c.duration.0).sum();
+        assert_eq!(total_duration, frames(36).0);
     }
 
     #[test]
