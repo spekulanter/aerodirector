@@ -63,17 +63,22 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
     }
   }, [media?.id, frameCount]);
 
-  // Pause first, then seek: stepping always leaves the transport paused at the
-  // target integer frame.
+  // Every position change must go through seekTo so the video frame stays
+  // synchronised with the displayed counter (bar click, J/K jump, step).
+  const seekTo = (frame: number) => {
+    if (rate) {
+      const video = videoRef.current;
+      if (video) {
+        if (!video.paused) video.pause();
+        video.currentTime = frameToVideoTime(frame, rate);
+      }
+    }
+    setPosition(frame);
+  };
+
   const stepBy = (delta: number) => {
     if (busy || !media || !rate) return;
-    const next = stepFrame(position, delta, frameCount);
-    const video = videoRef.current;
-    if (video) {
-      if (!video.paused) video.pause();
-      video.currentTime = frameToVideoTime(next, rate);
-    }
-    setPosition(next);
+    seekTo(stepFrame(position, delta, frameCount));
   };
 
   const togglePlay = () => {
@@ -120,11 +125,11 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
         setMessage(null);
       } else if (e.key === 'j' || e.key === 'J') {
         e.preventDefault();
-        setPosition(markIn);
+        seekTo(markIn);
         setMessage(null);
       } else if (e.key === 'k' || e.key === 'K') {
         e.preventDefault();
-        setPosition(markOut);
+        seekTo(markOut);
         setMessage(null);
       } else if (e.key === 'e' || e.key === 'E') {
         e.preventDefault();
@@ -151,7 +156,7 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
     if (!media || frameCount <= 1) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const ratio = (e.clientX - rect.left) / rect.width;
-    setPosition(Math.round(ratio * (frameCount - 1)));
+    seekTo(Math.round(ratio * (frameCount - 1)));
     setMessage(null);
   };
 
