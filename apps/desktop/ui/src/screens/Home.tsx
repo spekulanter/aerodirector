@@ -39,6 +39,7 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
   const recent = getRecentProjects();
   const favorites = recent.filter((e) => e.favorite);
   const recents = recent.filter((e) => !e.favorite);
+  const hasClearableRecents = recents.length > 0;
 
   const handleRecentClick = async (path: string) => {
     const ok = await openProjectByPath(path);
@@ -112,7 +113,7 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
               </ul>
             </div>
           )}
-          {recents.length > 0 && (
+          {hasClearableRecents && (
             <div className="RecentProjects">
               <div className="RecentProjects-header">
                 <h2>Recent Projects</h2>
