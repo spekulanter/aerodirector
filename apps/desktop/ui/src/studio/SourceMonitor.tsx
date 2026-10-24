@@ -148,6 +148,7 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
             src={preview.src}
             preload="metadata"
             playsInline
+            aria-label={`Source preview of ${media.original_path.split(/[\\/]/).pop()} (${preview.via})`}
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}
             onEnded={() => setPlaying(false)}
@@ -158,13 +159,13 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
         )}
       </div>
       <div className="SourceMonitor-transport">
-        <Button onClick={() => stepBy(-1)} disabled={busy || !rate} style={{ fontSize: 11 }}>
+        <Button onClick={() => stepBy(-1)} disabled={busy || !rate} style={{ fontSize: 11 }} aria-label="Step back one frame">
           ◀ 1f
         </Button>
         <Button onClick={togglePlay} disabled={preview.kind !== 'video'} style={{ fontSize: 11 }}>
           {playing ? 'Pause' : 'Play'}
         </Button>
-        <Button onClick={() => stepBy(1)} disabled={busy || !rate} style={{ fontSize: 11 }}>
+        <Button onClick={() => stepBy(1)} disabled={busy || !rate} style={{ fontSize: 11 }} aria-label="Step forward one frame">
           1f ▶
         </Button>
         <span className="SourceMonitor-hints">←/→ step frame · I mark in · O mark out · E append</span>
