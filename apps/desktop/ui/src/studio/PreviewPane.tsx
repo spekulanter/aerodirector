@@ -17,6 +17,7 @@ export function PreviewPane() {
 
   const [renderingDemo, setRenderingDemo] = useState(false);
   const [previewJobId, setPreviewJobId] = useState<number | null>(null);
+  const [fitMode, setFitMode] = useState<'contain' | 'cover'>('contain');
   const [videoSrc, setVideoSrc] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
@@ -160,8 +161,25 @@ export function PreviewPane() {
               src={videoSrc}
               controls
               data-main-preview
-              style={{ width: '100%', height: '100%', background: '#111', objectFit: 'contain' }}
+              style={{ width: '100%', height: '100%', background: '#111', objectFit: fitMode }}
             />
+            <button
+              type="button"
+              className="Button"
+              aria-label={fitMode === 'contain' ? 'Switch to fill mode' : 'Switch to fit mode'}
+              title={fitMode === 'contain' ? 'Fill — zoom to remove letterboxing' : 'Fit — show full frame'}
+              onClick={() => setFitMode((m) => (m === 'contain' ? 'cover' : 'contain'))}
+              style={{
+                position: 'absolute',
+                top: 'var(--space-1)',
+                right: 'var(--space-1)',
+                padding: '2px 6px',
+                fontSize: '10px',
+                opacity: 0.85,
+              }}
+            >
+              {fitMode === 'contain' ? 'Fill' : 'Fit'}
+            </button>
             <button
               type="button"
               className="Button"
