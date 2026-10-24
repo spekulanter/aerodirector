@@ -188,4 +188,22 @@ describe('MediaBin DOM behavior', () => {
     expect(options[1].getAttribute('aria-selected')).toBe('true');
     expect(options[2].getAttribute('aria-selected')).toBe('false');
   });
+
+  it('displays correct duration for one-second boundary (25 frames at 25fps)', async () => {
+    const oneSecondMedia = {
+      ...media('one-sec'),
+      frame_count: 25,
+      frame_rate: { num: 25, den: 1 },
+    };
+    const { container } = render(
+      <MediaBin media={[oneSecondMedia]} selectedId="one-sec" onPick={() => {}} />,
+    );
+    await act(async () => {
+      await flushEffects();
+    });
+    const subtitles = container.querySelectorAll('.MediaItem-sub');
+    const durationLine = subtitles[0]?.textContent ?? '';
+    expect(durationLine).toContain('00:00:01:00');
+    expect(durationLine).toContain('1920×1080');
+  });
 });
