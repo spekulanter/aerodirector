@@ -3,7 +3,7 @@ import { Button } from '../components/Button';
 import { useProject } from '../project/store';
 import type { EditRequest, TimelineClip } from '../bindings';
 import { prepareGain, prepareFade, dedupCommit, FLICKS_PER_SEC } from './inspectorAudioDedup';
-import { setProtectedRequest } from './protectionModel';
+import { protectionToggle } from './protectionModel';
 import { formatSeqTime, parseFrameRate, exactTimeToFrame, formatFrameTimecode, frameFlicks } from '../api/time';
 import { parseId } from '../api/ids';
 
@@ -16,7 +16,7 @@ interface InspectorProps {
 }
 
 export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }: InspectorProps) {
-  const { edit, sequenceRate, state, busy } = useProject();
+  const { edit, sequenceRate, state, busy, mode } = useProject();
   const clips = state?.timeline.clips ?? [];
 
   return (
@@ -28,7 +28,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
           <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
             Clip {clip.clip_id.slice(-8)}
           </div>
-          <ClipInfoSection clip={clip} sequenceRate={sequenceRate} edit={edit} busy={busy} />
+          <ClipInfoSection clip={clip} sequenceRate={sequenceRate} edit={edit} busy={busy} mode={mode} />
           <AudioSection key={clip.clip_id} clip={clip} edit={edit} />
         </>
       ) : (
@@ -79,11 +79,13 @@ interface ClipInfoSectionProps {
   sequenceRate: string | null;
   edit: (request: EditRequest) => Promise<boolean>;
   busy: boolean;
+  mode: 'native' | 'demo';
 }
 
-function ClipInfoSection({ clip, sequenceRate, edit, busy }: ClipInfoSectionProps) {
+function ClipInfoSection({ clip, sequenceRate, edit, busy, mode }: ClipInfoSectionProps) {
   const rate = useMemo(() => (sequenceRate ? parseFrameRate(sequenceRate) : null), [sequenceRate]);
   const grid = useMemo(() => (rate ? frameFlicks(rate) : null), [rate]);
+  const toggle = useMemo(() => protectionToggle({ clips: [clip], selectedId: clip.clip_id, mode, busy }), [clip, mode, busy]);
 
   const durationLabel = useMemo(() => {
     if (!grid) return '—';
@@ -151,21 +153,24 @@ function ClipInfoSection({ clip, sequenceRate, edit, busy }: ClipInfoSectionProp
           <span style={{ color: 'var(--color-text-muted)' }}>Protected:</span>
           <button
             type="button"
-            onClick={() => void edit(setProtectedRequest(clip, !clip.protected))}
-            disabled={busy}
-            title={clip.protected ? 'Click to unprotect — automatic edits may change this clip' : 'Click to protect — shields clip from automatic edits and regeneration'}
+            onClick={() => toggle.kind === 'ready' && void edit(toggle.request)}
+            disabled={toggle.kind === 'disabled'}
+            aria-label={`${toggle.label} clip`}
+            aria-disabled={toggle.kind === 'disabled'}
+            title={toggle.kind === 'ready' ? toggle.description : toggle.reason}
             style={{
               background: 'none',
               border: '1px solid var(--color-border)',
               borderRadius: '3px',
-              color: clip.protected ? 'var(--color-primary)' : 'var(--color-text-muted)',
-              cursor: busy ? 'wait' : 'pointer',
+              color: toggle.kind === 'ready' && toggle.request.type === 'set_protected' && toggle.request.protected ? 'var(--color-primary)' : 'var(--color-text-muted)',
+              cursor: toggle.kind === 'disabled' ? 'not-allowed' : 'pointer',
               fontSize: '11px',
               padding: '1px 6px',
-              opacity: busy ? 0.6 : 1,
+              opacity: toggle.kind === 'disabled' ? 0.6 : 1,
             }}
           >
-            {clip.protected ? '🔒 Yes' : '🔓 No'}
+            {toggle.kind === 'ready' && toggle.request.type === 'set_protected' && toggle.request.protected ? '🔒 ' : '🔓 '}
+            {toggle.label}
           </button>
         </div>
       </div>
