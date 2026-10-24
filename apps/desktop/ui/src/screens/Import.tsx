@@ -132,6 +132,12 @@ export function Import({ setScreen }: ImportProps) {
     }
   };
 
+  const handleClearImport = () => {
+    setImportJobId(null);
+    setLastImportPaths(null);
+    setError(null);
+  };
+
   const handleImportMock = () => {
     const mockFiles: ImportFile[] = [
       { name: 'DJI_001.MP4', stage: 'probing', progress: 0 },
@@ -226,6 +232,9 @@ export function Import({ setScreen }: ImportProps) {
             )}
             {importJob?.state === 'Failed' && lastImportPaths !== null && (
               <Button onClick={() => void handleRetryNative()} disabled={busy || generationBusy}>Retry Import</Button>
+            )}
+            {importJob && isTerminal(importJob.state) && (
+              <Button onClick={handleClearImport}>Import More</Button>
             )}
             <Button onClick={() => setScreen('Studio')}>Done</Button>
           </div>
