@@ -186,13 +186,15 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
                       )}
                       <span className="RecentProjects-time">{relativeTime(entry.lastOpened)}</span>
                     </button>
-                    <button
-                      type="button"
-                      className="RecentProjects-remove"
-                      onClick={() => handleRemove(entry.path)}
-                      aria-label={`Remove ${displayName(entry.path)} from recent projects`}
-                      title="Remove from recent projects"
-                    >✕</button>
+                    {!entry.favorite && (
+                      <button
+                        type="button"
+                        className="RecentProjects-remove"
+                        onClick={() => handleRemove(entry.path)}
+                        aria-label={`Remove ${displayName(entry.path)} from recent projects`}
+                        title="Remove from recent projects"
+                      >✕</button>
+                    )}
                   </li>
                 ))}
               </ul>
