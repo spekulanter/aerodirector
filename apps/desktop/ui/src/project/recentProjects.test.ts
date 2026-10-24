@@ -414,4 +414,78 @@ function reset() {
   assert(list[0].path === '/b/two.json', 'new entry stored correctly');
 }
 
+// --- Sort mode: UI-layer sorting by name or most recent ---
+// The data layer returns most-recent-first; the Home component re-sorts
+// non-favorite entries based on user selection. These tests verify the
+// sorting logic that the component applies.
+
+// Helper: simulate the component's displayName extraction.
+function displayName(path: string): string {
+  const base = path.split(/[\\/]/).pop() ?? path;
+  return base.replace(/\.json$/i, '');
+}
+
+// Sort by name: alphabetical by displayName, case-insensitive.
+{
+  reset();
+  recordRecentProject('/z/zebra.json');
+  recordRecentProject('/a/apple.json');
+  recordRecentProject('/m/mango.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  const sortedByName = [...recents].sort((a, b) =>
+    displayName(a.path).localeCompare(displayName(b.path)),
+  );
+  assert(sortedByName[0].path === '/a/apple.json', 'name sort: apple first');
+  assert(sortedByName[1].path === '/m/mango.json', 'name sort: mango second');
+  assert(sortedByName[2].path === '/z/zebra.json', 'name sort: zebra third');
+}
+
+// Sort by recent: most-recent-first by lastOpened (default order from getRecentProjects).
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  recordRecentProject('/c/three.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  const sortedByRecent = [...recents].sort((a, b) => b.lastOpened - a.lastOpened);
+  assert(sortedByRecent[0].path === '/c/three.json', 'recent sort: most recent first');
+  assert(sortedByRecent[2].path === '/a/one.json', 'recent sort: oldest last');
+}
+
+// Favorites are excluded from the sorted recents list (component filters them out).
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  recordRecentProject('/c/three.json');
+  toggleFavoriteProject('/b/two.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  assert(recents.length === 2, 'favorites excluded from recents');
+  assert(recents.every((e) => e.path !== '/b/two.json'), 'favorite not in recents list');
+  const sortedByName = [...recents].sort((a, b) =>
+    displayName(a.path).localeCompare(displayName(b.path)),
+  );
+  assert(sortedByName[0].path === '/a/one.json', 'name sort: apple first (no favorite)');
+  assert(sortedByName[1].path === '/c/three.json', 'name sort: cherry second (no favorite)');
+}
+
+// Name sort is case-insensitive (localeCompare default behavior).
+{
+  reset();
+  recordRecentProject('/z/Zebra.json');
+  recordRecentProject('/a/apple.json');
+  recordRecentProject('/m/Mango.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  const sortedByName = [...recents].sort((a, b) =>
+    displayName(a.path).localeCompare(displayName(b.path)),
+  );
+  assert(sortedByName[0].path === '/a/apple.json', 'case-insensitive: apple first');
+  assert(sortedByName[1].path === '/m/Mango.json', 'case-insensitive: Mango second');
+  assert(sortedByName[2].path === '/z/Zebra.json', 'case-insensitive: Zebra third');
+}
+
 console.log('recentProjects.test.ts: ok');

@@ -33,12 +33,21 @@ function relativeTime(epochMs: number): string {
   return `${days}d ago`;
 }
 
+type SortMode = 'recent' | 'name';
+
 export function Home({ setScreen, onNewProject }: HomeProps) {
   const { mode, state, busy, failure, openProject, openProjectByPath } = useProject();
   const [recentVersion, setRecentVersion] = useState(0);
+  const [sortMode, setSortMode] = useState<SortMode>('recent');
   const recent = getRecentProjects();
   const favorites = recent.filter((e) => e.favorite);
-  const recents = recent.filter((e) => !e.favorite);
+  const recents = recent
+    .filter((e) => !e.favorite)
+    .sort((a, b) =>
+      sortMode === 'name'
+        ? displayName(a.path).localeCompare(displayName(b.path))
+        : b.lastOpened - a.lastOpened,
+    );
   const hasClearableRecents = recents.length > 0;
 
   const handleRecentClick = async (path: string) => {
@@ -117,6 +126,19 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
             <div className="RecentProjects">
               <div className="RecentProjects-header">
                 <h2>Recent Projects</h2>
+                <label className="RecentProjects-sort-label" htmlFor="recent-sort">
+                  Sort
+                </label>
+                <select
+                  id="recent-sort"
+                  className="RecentProjects-sort"
+                  value={sortMode}
+                  onChange={(e) => setSortMode(e.target.value as SortMode)}
+                  aria-label="Sort recent projects"
+                >
+                  <option value="recent">Most Recent</option>
+                  <option value="name">Name</option>
+                </select>
                 <button
                   type="button"
                   className="RecentProjects-clear"
