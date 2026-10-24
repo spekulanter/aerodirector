@@ -3,6 +3,8 @@
 // call that could race with the adopt effect.
 // Run: node --experimental-strip-types src/project/autoOpenCoordination.test.ts
 
+export {};
+
 function assert(cond: boolean, what: string) {
   if (!cond) throw new Error(`FAILED: ${what}`);
 }
