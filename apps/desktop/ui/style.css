@@ -95,4 +95,5 @@ body {
 .TimelineClip.dragging { opacity: 0.5; }
 .TimelineDropIndicator { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--color-focus); pointer-events: none; z-index: 4; border-radius: 1px; }
 .MediaItem.selected { border-color: var(--color-focus); border-width: 2px; }
+.MediaItem:focus { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .MediaItem-sub { font-size: 10px; color: var(--color-text-muted); }
