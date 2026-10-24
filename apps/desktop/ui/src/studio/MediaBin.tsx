@@ -27,7 +27,7 @@ interface MediaBinProps {
 function formatDuration(frameCount: number, rateNum: number, rateDen: number): string {
   const rate = parseFrameRate(`${rateNum}/${rateDen}`);
   if (!rate) return '—';
-  return formatFrameTimecode(BigInt(Math.max(0, frameCount - 1)), rate);
+  return formatFrameTimecode(BigInt(Math.max(0, frameCount)), rate);
 }
 
 export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBinProps) {
@@ -66,8 +66,10 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
   const getThumbnailSrc = useMemo(() => {
     const map = new Map<string, string>();
     for (const t of thumbnails) {
-      const src = isTauriEnvironment() ? convertFileSrc(t.path) : t.path;
-      map.set(t.media_id, src);
+      if (!map.has(t.media_id)) {
+        const src = isTauriEnvironment() ? convertFileSrc(t.path) : t.path;
+        map.set(t.media_id, src);
+      }
     }
     return (mediaId: string) => map.get(mediaId);
   }, [thumbnails]);
