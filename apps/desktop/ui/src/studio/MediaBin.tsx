@@ -3,6 +3,7 @@ import type { MediaDescriptor, Thumbnail } from '../bindings';
 import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { actionForKey } from './mediaBinKeys';
+import { nextMediaIndex } from './mediaBinNav';
 import { formatFrameTimecode, parseFrameRate } from '../api/time';
 
 export async function copyFilenameToClipboard(filename: string): Promise<{ ok: boolean }> {
@@ -84,11 +85,9 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
     }
 
     const currentIndex = selectedId ? sortedMedia.findIndex(m => m.id === selectedId) : -1;
-    const nextIndex = currentIndex === -1
-      ? (action.direction === 1 ? 0 : sortedMedia.length - 1)
-      : Math.max(0, Math.min(sortedMedia.length - 1, currentIndex + action.direction));
-    if (nextIndex >= 0 && nextIndex < sortedMedia.length) {
-      const nextId = sortedMedia[nextIndex].id;
+    const next = nextMediaIndex(currentIndex, action.direction === -1 ? 'up' : 'down', sortedMedia.length);
+    if (next >= 0 && next < sortedMedia.length) {
+      const nextId = sortedMedia[next].id;
       setFocusedId(nextId);
       onPick(nextId);
     }
@@ -97,7 +96,13 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
       <div style={{ padding: 'var(--space-2)', borderBottom: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <span>Media Bin</span>
+        <span>Media Bin
+          {sortedMedia.length > 0 && (
+            <span style={{ color: 'var(--color-text-muted)', fontSize: '10px', marginLeft: 'var(--space-2)' }}>
+              ↑↓ navigate
+            </span>
+          )}
+        </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2, 8px)' }}>
           {sortedMedia.length > 0 && (
             <button
