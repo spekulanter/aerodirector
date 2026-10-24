@@ -100,14 +100,39 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
           ))}
         </div>
       </div>
-      <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-        Width
-        <input type="number" min={1} step={1} value={width} onChange={(e) => setWidth(e.target.valueAsNumber)} />
-      </label>
-      <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-        Height
-        <input type="number" min={1} step={1} value={height} onChange={(e) => setHeight(e.target.valueAsNumber)} />
-      </label>
+      <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-end' }}>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1 }}>
+          Width
+          <input type="number" min={1} step={1} value={width} onChange={(e) => setWidth(e.target.valueAsNumber)} />
+        </label>
+        <button
+          type="button"
+          onClick={() => {
+            const w = width;
+            setWidth(height);
+            setHeight(w);
+          }}
+          style={{
+            padding: '8px 12px',
+            border: '1px solid var(--color-border)',
+            borderRadius: '4px',
+            background: 'var(--color-bg-secondary)',
+            color: 'var(--color-text)',
+            cursor: 'pointer',
+            fontSize: '1.2em',
+            lineHeight: 1,
+            marginBottom: '2px',
+          }}
+          title="Swap width and height"
+          aria-label="Swap width and height"
+        >
+          ⇄
+        </button>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1 }}>
+          Height
+          <input type="number" min={1} step={1} value={height} onChange={(e) => setHeight(e.target.valueAsNumber)} />
+        </label>
+      </div>
       {invalid && <div style={{ color: 'var(--color-danger)' }}>Width and height must be positive integers.</div>}
       <div className="Modal-actions">
         <Button onClick={onCancel} disabled={busy}>Cancel</Button>
