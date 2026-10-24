@@ -10,41 +10,54 @@ function assert(cond: boolean, what: string) {
 }
 
 // The fix: auto-open is triggered by the adopt effect ONLY when getState()
-// rejects (no_project). If getState() resolves (host has a project), auto-open
-// must NOT proceed — even if decideInit rejected adoption (StrictMode duplicate
-// or epoch advance). shouldAttemptAutoOpen encapsulates this decision.
+// rejects with explicit 'no_project' error code. Other errors (IPC failure,
+// transient errors) must NOT trigger auto-open — a project may already be
+// open, or the failure may be transient. shouldAttemptAutoOpen encapsulates
+// this decision.
 
-// Invariant 1: shouldAttemptAutoOpen(true) returns false — host has a project
+// Invariant 1: shouldAttemptAutoOpen('no_project') returns true — no project found
 {
-  assert(shouldAttemptAutoOpen(true) === false, 'host has project → no auto-open');
+  assert(shouldAttemptAutoOpen('no_project') === true, 'no_project error → auto-open');
 }
 
-// Invariant 2: shouldAttemptAutoOpen(false) returns true — no project found
+// Invariant 2: shouldAttemptAutoOpen('ipc') returns false — IPC failure, don't auto-open
 {
-  assert(shouldAttemptAutoOpen(false) === true, 'no project → auto-open');
+  assert(shouldAttemptAutoOpen('ipc') === false, 'ipc error → no auto-open');
 }
 
-// Invariant 3: Duplicate successful-adoption responses (StrictMode race)
-// Both calls get adoptFoundProject=true, both return false — no double auto-open
+// Invariant 3: shouldAttemptAutoOpen(null) returns false — non-CommandError, don't auto-open
 {
-  const first = shouldAttemptAutoOpen(true);
-  const second = shouldAttemptAutoOpen(true);
-  assert(first === false, 'first StrictMode response → no auto-open');
-  assert(second === false, 'second StrictMode response → no auto-open');
+  assert(shouldAttemptAutoOpen(null) === false, 'null error code → no auto-open');
 }
 
-// Invariant 4: Idempotent — repeated calls with same argument return same result
+// Invariant 4: shouldAttemptAutoOpen with other error codes returns false
 {
-  assert(shouldAttemptAutoOpen(true) === shouldAttemptAutoOpen(true), 'idempotent for true');
-  assert(shouldAttemptAutoOpen(false) === shouldAttemptAutoOpen(false), 'idempotent for false');
+  assert(shouldAttemptAutoOpen('internal') === false, 'internal error → no auto-open');
+  assert(shouldAttemptAutoOpen('unknown') === false, 'unknown error → no auto-open');
 }
 
-// Invariant 5: Pure function — no side effects, deterministic
+// Invariant 5: Idempotent — repeated calls with same argument return same result
 {
-  const a = shouldAttemptAutoOpen(true);
-  const b = shouldAttemptAutoOpen(true);
+  assert(shouldAttemptAutoOpen('no_project') === shouldAttemptAutoOpen('no_project'), 'idempotent for no_project');
+  assert(shouldAttemptAutoOpen('ipc') === shouldAttemptAutoOpen('ipc'), 'idempotent for ipc');
+  assert(shouldAttemptAutoOpen(null) === shouldAttemptAutoOpen(null), 'idempotent for null');
+}
+
+// Invariant 6: Pure function — no side effects, deterministic
+{
+  const a = shouldAttemptAutoOpen('no_project');
+  const b = shouldAttemptAutoOpen('no_project');
   assert(a === b, 'pure function returns same result');
   assert(typeof shouldAttemptAutoOpen === 'function', 'exported as function');
+}
+
+// Invariant 7: Only 'no_project' triggers auto-open, all other codes do not
+{
+  const errorCodes = ['no_project', 'ipc', 'internal', 'demo_unsupported', 'io', null];
+  const results = errorCodes.map(code => shouldAttemptAutoOpen(code));
+  const autoOpenCount = results.filter(r => r === true).length;
+  assert(autoOpenCount === 1, 'exactly one error code triggers auto-open');
+  assert(results[0] === true, 'no_project is the only code that triggers auto-open');
 }
 
 console.log('autoOpenCoordination.test.ts: all invariants PASS');

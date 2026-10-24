@@ -161,9 +161,12 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         // epoch advanced. Host has a project — shouldAttemptAutoOpen(true) returns
         // false, so do NOT auto-open over it.
       },
-      () => {
-        // no_project: nothing to adopt — shouldAttemptAutoOpen(false) returns true
-        if (shouldAttemptAutoOpen(false)) {
+      (error) => {
+        // Only auto-open for explicit 'no_project' error. Other failures (IPC,
+        // transient errors) must NOT trigger auto-open — a project may already
+        // be open, or the failure may be transient.
+        const code = error instanceof CommandError ? error.code : null;
+        if (shouldAttemptAutoOpen(code)) {
           tryAutoOpenRef.current(startEpoch);
         }
       },

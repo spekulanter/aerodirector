@@ -156,9 +156,9 @@ export function decideInit(startEpoch: number, nowEpoch: number, session: number
 }
 
 // After the adopt effect completes, should we attempt auto-open?
-// Only attempt auto-open when adoption conclusively found no open project.
-// If the host has a project (even if we didn't adopt it due to StrictMode duplicate
-// or lifecycle advance), don't auto-open over it.
-export function shouldAttemptAutoOpen(adoptFoundProject: boolean): boolean {
-  return !adoptFoundProject;
+// Only attempt auto-open when getState() rejected with explicit 'no_project' code.
+// Other errors (IPC failure, etc.) must NOT trigger auto-open — a project may
+// already be open, or the failure may be transient.
+export function shouldAttemptAutoOpen(errorCode: string | null): boolean {
+  return errorCode === 'no_project';
 }
