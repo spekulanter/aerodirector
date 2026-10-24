@@ -134,8 +134,15 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     if (canRetry(rateRef.current) && sessionRef.current !== null) void loadRate();
   }, [loadRate]);
 
+  // Auto-open the last project on app launch (workspace continuity).
+  // Called by the adopt effect only after adoption conclusively finds no open
+  // project — no separate getState() call, so no race with adoption.
+  const autoOpenAttempted = useRef(false);
+  const tryAutoOpenRef = useRef<(startEpoch: number) => void>(() => {});
+
   // Adopt a project the host already has open (e.g. webview reload) as a real
   // session. Native only: the browser demo always has a stand-in state.
+  // If adopt conclusively finds no project, trigger auto-open of the last project.
   useEffect(() => {
     if (!isNative) return;
     const startEpoch = lifecycleEpoch.current;
@@ -147,10 +154,14 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
           resetRate(null);
           void loadRate();
           dispatchSession({ type: 'begin' });
+        } else {
+          // Adopt did not find a project (or lifecycle advanced) — try auto-open
+          tryAutoOpenRef.current(startEpoch);
         }
       },
       () => {
-        // no_project: nothing to adopt
+        // no_project: nothing to adopt — try auto-open
+        tryAutoOpenRef.current(startEpoch);
       },
     );
   }, [isNative, resetRate, loadRate]);
@@ -277,32 +288,14 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     [api, run, resetRate, loadRate],
   );
 
-  // Auto-open the last project on app launch (workspace continuity).
-  // Chains after the adopt check: if the host already has a project open
-  // (webview reload), adopt wins and auto-open is skipped.
-  const autoOpenAttempted = useRef(false);
-  useEffect(() => {
-    if (!isNative || autoOpenAttempted.current) return;
+  // Wire up auto-open helper now that openProjectByPath is defined
+  tryAutoOpenRef.current = (startEpoch: number) => {
+    if (autoOpenAttempted.current) return;
     autoOpenAttempted.current = true;
-    const startEpoch = lifecycleEpoch.current;
-    void nativeApi.getState().then(
-      () => {
-        // Adopt resolved. If it found a project (session already begun),
-        // skip auto-open. Otherwise try the last-opened path.
-        if (sessionRef.current !== null && sessionRef.current !== 0) return;
-        if (startEpoch !== lifecycleEpoch.current) return;
-        const lastPath = getLastOpenedProject();
-        if (lastPath) void openProjectByPath(lastPath);
-      },
-      () => {
-        // no_project from adopt — try auto-open
-        if (startEpoch !== lifecycleEpoch.current) return;
-        const lastPath = getLastOpenedProject();
-        if (lastPath) void openProjectByPath(lastPath);
-      },
-    );
-  }, [isNative, openProjectByPath]);
-
+    if (startEpoch !== lifecycleEpoch.current) return;
+    const lastPath = getLastOpenedProject();
+    if (lastPath) void openProjectByPath(lastPath);
+  };
 
   const saveAs = useCallback(
     () =>
