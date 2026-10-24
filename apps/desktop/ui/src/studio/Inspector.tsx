@@ -15,39 +15,60 @@ interface InspectorProps {
 }
 
 export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }: InspectorProps) {
-  const { edit, sequenceRate } = useProject();
+  const { edit, sequenceRate, state } = useProject();
+  const clips = state?.timeline.clips ?? [];
 
-  if (!clip) {
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-        <h3>Inspector</h3>
-        <p style={{ color: 'var(--color-text-muted)' }}>Select a clip</p>
-        <div style={{ flex: 1 }} />
-        <Button primary onClick={onExport} style={{ marginTop: 'var(--space-4)', width: '100%' }}>Export</Button>
-        <Button onClick={onQuickAdjust} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Quick Adjust</Button>
-        <Button onClick={onImport} disabled={disabled} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Import Media</Button>
-      </div>
-    );
-  }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto' }}>
       <h3>Inspector</h3>
-      <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
-        Clip {clip.clip_id.slice(-8)}
-      </div>
-
-      <ClipInfoSection clip={clip} sequenceRate={sequenceRate} />
-
-      <AudioSection
-        key={clip.clip_id}
-        clip={clip}
-        edit={edit}
-      />
-
+      <TimelineSummary clips={clips} sequenceRate={sequenceRate} />
+      {clip ? (
+        <>
+          <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
+            Clip {clip.clip_id.slice(-8)}
+          </div>
+          <ClipInfoSection clip={clip} sequenceRate={sequenceRate} />
+          <AudioSection key={clip.clip_id} clip={clip} edit={edit} />
+        </>
+      ) : (
+        <p style={{ color: 'var(--color-text-muted)' }}>Select a clip</p>
+      )}
       <div style={{ flex: 1 }} />
       <Button primary onClick={onExport} style={{ marginTop: 'var(--space-4)', width: '100%' }}>Export</Button>
       <Button onClick={onQuickAdjust} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Quick Adjust</Button>
       <Button onClick={onImport} disabled={disabled} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Import Media</Button>
+    </div>
+  );
+}
+
+interface TimelineSummaryProps {
+  clips: readonly TimelineClip[];
+  sequenceRate: string | null;
+}
+
+function TimelineSummary({ clips, sequenceRate }: TimelineSummaryProps) {
+  const summary = useMemo(() => {
+    if (clips.length === 0) return null;
+    const totalDuration = clips.reduce((sum, c) => sum + c.duration, 0);
+    const protectedCount = clips.filter((c) => c.protected).length;
+    const rate = sequenceRate ? parseFrameRate(sequenceRate) : null;
+    const grid = rate ? frameFlicks(rate) : null;
+    return { totalDuration, protectedCount, grid };
+  }, [clips, sequenceRate]);
+
+  if (!summary || !summary.grid) return null;
+
+  return (
+    <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)', lineHeight: '1.6' }}>
+      <div style={{ fontWeight: 600, color: 'var(--color-text)', marginBottom: '2px' }}>Timeline</div>
+      <div>
+        {clips.length} clip{clips.length !== 1 ? 's' : ''}
+        {summary.protectedCount > 0 && <> · {summary.protectedCount} protected</>}
+      </div>
+      <div style={{ fontFamily: 'monospace' }}>
+        {formatSeqTime(summary.totalDuration, 705600000, Number(summary.grid))}
+      </div>
+      {sequenceRate && <div>{sequenceRate.replace('/', '∶')} fps</div>}
     </div>
   );
 }
@@ -147,6 +168,8 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
   const [gainText, setGainText] = useState(clip.audio_gain_db.toFixed(1));
   const [fadeInText, setFadeInText] = useState((clip.audio_fade_in / FLICKS_PER_SEC).toFixed(6));
   const [fadeOutText, setFadeOutText] = useState((clip.audio_fade_out / FLICKS_PER_SEC).toFixed(6));
+  const [fadeInValue, setFadeInValue] = useState(clip.audio_fade_in / FLICKS_PER_SEC);
+  const [fadeOutValue, setFadeOutValue] = useState(clip.audio_fade_out / FLICKS_PER_SEC);
   const gainFocused = useRef(false);
   const fadeInFocused = useRef(false);
   const fadeOutFocused = useRef(false);
@@ -205,8 +228,14 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
     lastCommittedFadeOut.current = clip.audio_fade_out;
     // Also sync text buffers when not focused.
     if (!gainFocused.current) setGainText(clip.audio_gain_db.toFixed(1));
-    if (!fadeInFocused.current) setFadeInText((clip.audio_fade_in / FLICKS_PER_SEC).toFixed(6));
-    if (!fadeOutFocused.current) setFadeOutText((clip.audio_fade_out / FLICKS_PER_SEC).toFixed(6));
+    if (!fadeInFocused.current) {
+      setFadeInText((clip.audio_fade_in / FLICKS_PER_SEC).toFixed(6));
+      setFadeInValue(clip.audio_fade_in / FLICKS_PER_SEC);
+    }
+    if (!fadeOutFocused.current) {
+      setFadeOutText((clip.audio_fade_out / FLICKS_PER_SEC).toFixed(6));
+      setFadeOutValue(clip.audio_fade_out / FLICKS_PER_SEC);
+    }
   }, [clip.clip_id, clip.audio_gain_db, clip.audio_fade_in, clip.audio_fade_out]);
 
   const gainDb = clip.audio_gain_db;
@@ -274,6 +303,18 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
     }
   };
 
+  const handleFadeInSliderChange = (newVal: number) => {
+    const safe = Number.isFinite(newVal) ? Math.max(0, newVal) : 0;
+    setFadeInValue(safe);
+    setFadeInText(safe.toFixed(6));
+  };
+
+  const handleFadeOutSliderChange = (newVal: number) => {
+    const safe = Number.isFinite(newVal) ? Math.max(0, newVal) : 0;
+    setFadeOutValue(safe);
+    setFadeOutText(safe.toFixed(6));
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent, commit: () => void) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -323,16 +364,30 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
         <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: '2px' }}>
           Fade-in (seconds)
         </label>
-        <input
-          type="text"
-          inputMode="decimal"
-          value={fadeInText}
-          onChange={(e) => setFadeInText(e.target.value)}
-          onFocus={() => { fadeInFocused.current = true; }}
-          onBlur={() => { fadeInFocused.current = false; commitFadeInFromText(); }}
-          onKeyDown={(e) => handleKeyDown(e, commitFadeInFromText)}
-          style={{ width: '80px', fontSize: '11px' }}
-        />
+        <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+          <input
+            type="range"
+            min={0}
+            max={halfDurationSec}
+            step={0.01}
+            value={fadeInValue}
+            onChange={(e) => handleFadeInSliderChange(parseFloat(e.target.value))}
+            onMouseUp={commitFadeInFromText}
+            onKeyUp={commitFadeInFromText}
+            onBlur={commitFadeInFromText}
+            style={{ flex: 1 }}
+          />
+          <input
+            type="text"
+            inputMode="decimal"
+            value={fadeInText}
+            onChange={(e) => setFadeInText(e.target.value)}
+            onFocus={() => { fadeInFocused.current = true; }}
+            onBlur={() => { fadeInFocused.current = false; commitFadeInFromText(); }}
+            onKeyDown={(e) => handleKeyDown(e, commitFadeInFromText)}
+            style={{ width: '80px', fontSize: '11px' }}
+          />
+        </div>
         <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
           Current: {fadeInSec.toFixed(6)}s
         </div>
@@ -342,16 +397,30 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
         <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: '2px' }}>
           Fade-out (seconds)
         </label>
-        <input
-          type="text"
-          inputMode="decimal"
-          value={fadeOutText}
-          onChange={(e) => setFadeOutText(e.target.value)}
-          onFocus={() => { fadeOutFocused.current = true; }}
-          onBlur={() => { fadeOutFocused.current = false; commitFadeOutFromText(); }}
-          onKeyDown={(e) => handleKeyDown(e, commitFadeOutFromText)}
-          style={{ width: '80px', fontSize: '11px' }}
-        />
+        <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+          <input
+            type="range"
+            min={0}
+            max={halfDurationSec}
+            step={0.01}
+            value={fadeOutValue}
+            onChange={(e) => handleFadeOutSliderChange(parseFloat(e.target.value))}
+            onMouseUp={commitFadeOutFromText}
+            onKeyUp={commitFadeOutFromText}
+            onBlur={commitFadeOutFromText}
+            style={{ flex: 1 }}
+          />
+          <input
+            type="text"
+            inputMode="decimal"
+            value={fadeOutText}
+            onChange={(e) => setFadeOutText(e.target.value)}
+            onFocus={() => { fadeOutFocused.current = true; }}
+            onBlur={() => { fadeOutFocused.current = false; commitFadeOutFromText(); }}
+            onKeyDown={(e) => handleKeyDown(e, commitFadeOutFromText)}
+            style={{ width: '80px', fontSize: '11px' }}
+          />
+        </div>
         <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
           Current: {fadeOutSec.toFixed(6)}s
         </div>

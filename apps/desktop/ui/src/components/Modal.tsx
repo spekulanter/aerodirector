@@ -38,6 +38,16 @@ export function Modal({
     };
   }, []);
 
+  const handleOverlayClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      // Only close if clicking the overlay itself, not the dialog content
+      if (e.target === overlayRef.current && onClose) {
+        onClose();
+      }
+    },
+    [onClose],
+  );
+
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>) => {
       if (e.key === 'Escape' && onClose) {
@@ -104,7 +114,7 @@ export function Modal({
   }, []);
 
   return (
-    <div ref={overlayRef} className="Modal-overlay" onKeyDown={handleKeyDown}>
+    <div ref={overlayRef} className="Modal-overlay" onKeyDown={handleKeyDown} onClick={handleOverlayClick}>
       <div
         ref={contentRef}
         className="Modal"

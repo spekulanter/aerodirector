@@ -673,6 +673,18 @@ fn start_render(
         },
     ))
 }
+/// Open the containing folder of a file path in Windows Explorer, selecting the file.
+/// No-op if the path is invalid or the command fails; returns Ok(()) in both cases
+/// so the UI does not need to handle errors for this optional convenience action.
+#[tauri::command]
+#[specta::specta]
+pub fn reveal_in_explorer(path: String) -> Result<(), ApiError> {
+    let _ = std::process::Command::new("explorer.exe")
+        .arg(format!("/select,{}", path))
+        .spawn();
+    Ok(())
+}
+
 /// The FFmpeg program every job runs: `AERO_FFMPEG`, else `ffmpeg` on PATH.
 fn ffmpeg_program() -> PathBuf {
     std::env::var_os("AERO_FFMPEG").map_or_else(|| "ffmpeg".into(), PathBuf::from)
@@ -1181,6 +1193,78 @@ pub fn cancel_job(state: State<'_, AppState>, id: u32) -> Result<(), ApiError> {
     let mut entries = state.jobs.entries.lock().expect("jobs lock");
     Jobs::cancel_entry(entries.get_mut(&id).ok_or_else(|| error("unknown_job"))?);
     Ok(())
+}
+
+/// Open the containing folder of an exported file in Explorer, selecting it.
+/// Uses SHOpenFolderAndSelectItems to avoid explorer.exe command-line quoting
+/// issues with paths containing spaces. Returns an error on failure.
+#[tauri::command]
+#[specta::specta]
+pub fn reveal_in_explorer(path: String) -> Result<(), ApiError> {
+    if path.is_empty() {
+        return Err(error("reveal_failed"));
+    }
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHParseDisplayName(
+            pszName: *const u16,
+            pbc: *mut std::ffi::c_void,
+            ppidl: *mut *mut std::ffi::c_void,
+            sfgaoIn: u32,
+            psfgaoOut: *mut u32,
+        ) -> i32;
+        fn SHOpenFolderAndSelectItems(
+            pidlFolder: *const std::ffi::c_void,
+            cidl: u32,
+            apidl: *const *const std::ffi::c_void,
+            dwFlags: u32,
+        ) -> i32;
+        fn ILClone(pidl: *const std::ffi::c_void) -> *mut std::ffi::c_void;
+        fn ILRemoveLastID(pidl: *mut std::ffi::c_void) -> bool;
+        fn ILFindLastID(pidl: *const std::ffi::c_void) -> *const std::ffi::c_void;
+    }
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CoTaskMemFree(pv: *mut std::ffi::c_void);
+    }
+    let wide: Vec<u16> = OsStr::new(&path)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let mut file_pidl: *mut std::ffi::c_void = ptr::null_mut();
+        let hr = SHParseDisplayName(
+            wide.as_ptr(),
+            ptr::null_mut(),
+            &mut file_pidl,
+            0,
+            ptr::null_mut(),
+        );
+        if hr < 0 || file_pidl.is_null() {
+            return Err(error("reveal_failed"));
+        }
+        let mut parent_pidl = ILClone(file_pidl);
+        if parent_pidl.is_null() || !ILRemoveLastID(parent_pidl) {
+            CoTaskMemFree(file_pidl);
+            if !parent_pidl.is_null() {
+                CoTaskMemFree(parent_pidl);
+            }
+            return Err(error("reveal_failed"));
+        }
+        let child_ptr = ILFindLastID(file_pidl);
+        let apidl = [child_ptr];
+        let hr = SHOpenFolderAndSelectItems(parent_pidl, 1, apidl.as_ptr(), 0);
+        CoTaskMemFree(file_pidl);
+        CoTaskMemFree(parent_pidl);
+        if hr < 0 {
+            Err(error("reveal_failed"))
+        } else {
+            Ok(())
+        }
+    }
 }
 
 struct TemporaryOutput {

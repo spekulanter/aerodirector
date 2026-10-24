@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
@@ -7,8 +7,16 @@ import { exportVideo } from '../api/mock';
 import { useProject } from '../project/store';
 import { nativeApi } from '../api/native';
 import { useJobs } from '../project/jobStore';
-import { applyPickerResult, defaultExportName, resolveStartExport } from './exportModel';
+import { applyPickerResult, canRetryExport, defaultExportName, resolveStartExport } from './exportModel';
+import { getSavedPreset, getSavedOutputDir, savePreset, saveOutputDir, directoryFromPath, buildOutputPath } from './exportPreferences';
 import type { ExportPreset } from '../bindings';
+
+function formatWallTime(ms: number): string {
+  const totalSec = Math.floor(ms / 1000);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return m > 0 ? `${m}m ${s}s` : `${s}s`;
+}
 
 interface ExportDialogProps {
   onClose: () => void;
@@ -19,7 +27,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
   const { jobs, reconcileJob } = useJobs();
   const [demoProgress, setDemoProgress] = useState(-1);
 
-  const [preset, setPreset] = useState<ExportPreset>('Export1080p');
+  const [preset, setPreset] = useState<ExportPreset>(getSavedPreset);
   const [exportJobId, setExportJobId] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   // Consent to replace an existing file. The OS save dialog is not relied on to
@@ -30,8 +38,25 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
   // Opt-in to include source audio in the export. Default is silent (current behavior).
   const [includeAudio, setIncludeAudio] = useState(false);
   // Destination chosen via Choose Output (or remembered from an inline pick).
-  // null = not chosen yet; Start Export then falls back to the inline picker.
-  const [outputPath, setOutputPath] = useState<string | null>(null);
+  // Restored from the persisted output directory + current preset's default
+  // name so the user sees a fresh filename in their last-used location.
+  const [outputPath, setOutputPath] = useState<string | null>(() => {
+    const savedPreset = getSavedPreset();
+    return buildOutputPath(getSavedOutputDir(), defaultExportName(savedPreset));
+  });
+
+  // Persist the preset across dialog close/reopen and app restart.
+  useEffect(() => { savePreset(preset); }, [preset]);
+
+  // Persist the output *directory* (not the full filename) whenever the
+  // destination changes. Extracting the directory avoids silently reusing a
+  // stale output filename across sessions.
+  useEffect(() => {
+    if (outputPath) {
+      const dir = directoryFromPath(outputPath);
+      if (dir) saveOutputDir(dir);
+    }
+  }, [outputPath]);
 
   const activeJob = exportJobId !== null ? jobs[exportJobId] : null;
 
@@ -109,8 +134,16 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
               )}
               {activeJob.completion && (
                 <div style={{ marginTop: '8px', color: 'var(--color-text-success)' }}>
-                  Export completed! Saved to: {activeJob.completion.path}<br/>
+                  Export completed in {formatWallTime(activeJob.completion.wall_time_ms)}! Saved to: {activeJob.completion.path}<br/>
                   Revision snapshot: {activeJob.completion.revision}
+                  {activeJob.completion.path && (
+                    <Button
+                      onClick={() => void nativeApi.revealInExplorer(activeJob.completion!.path!)}
+                      style={{ marginTop: '8px' }}
+                    >
+                      Show in File Explorer
+                    </Button>
+                  )}
                 </div>
               )}
             </div>
@@ -151,10 +184,10 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                 {' '}Include source audio (where available)
               </label>
               <Button onClick={() => void handleChooseOutput()}>Choose Output...</Button>
-              <div style={{ color: 'var(--color-text-muted)' }}>
+              <div style={{ color: outputPath ? 'var(--color-text-success)' : 'var(--color-text-warning)' }}>
                 {outputPath
-                  ? `Destination: ${outputPath}`
-                  : 'No destination chosen — Start Export will ask where to save.'}
+                  ? `✓ Destination: ${outputPath}`
+                  : '⚠ No destination chosen — Start Export will ask where to save.'}
               </div>
             </div>
           )}
@@ -177,7 +210,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
         >
           {activeJob && (activeJob.state === 'Done' || activeJob.state === 'Failed' || activeJob.state === 'Cancelled') ? 'Close' : 'Cancel'}
         </Button>
-        {mode === 'native' && !activeJob && (
+        {mode === 'native' && (!activeJob || canRetryExport(activeJob.state)) && (
           <Button primary onClick={() => void handleExportNative()}>Start Export</Button>
         )}
         {mode === 'demo' && (

@@ -6,6 +6,7 @@ import {
   recordRecentProject,
   removeRecentProject,
   shouldRemoveRecentOnOpenFailure,
+  isNetworkPath,
   toggleFavoriteProject,
 } from './recentProjects.ts';
 
@@ -270,6 +271,23 @@ function reset() {
   const staleError = { code: 'not_found', message: 'gone' };
   if (shouldRemoveRecentOnOpenFailure(staleError)) removeRecentProject('/a/one.json');
   assert(getRecentProjects().length === 0, 'confirmed-stale reopen removes the recent entry');
+}
+
+// Unavailable UNC / network shares can report NotFound; never remove those.
+{
+  reset();
+  const nf = { code: 'not_found', message: 'bad netpath' };
+  for (const p of ['\\\\server\\share\\p.json', '//server/share/p.json', '\\\\?\\UNC\\server\\share\\p.json']) {
+    assert(isNetworkPath(p), `network path: ${p}`);
+    assert(!shouldRemoveRecentOnOpenFailure(nf, p), `not_found on network path preserves entry: ${p}`);
+  }
+  for (const p of ['/a/one.json', 'C:\\gone\\p.json', '\\\\?\\C:\\gone\\p.json']) {
+    assert(!isNetworkPath(p), `local path: ${p}`);
+    assert(shouldRemoveRecentOnOpenFailure(nf, p), `not_found on local path removes entry: ${p}`);
+  }
+  recordRecentProject('\\\\server\\share\\p.json');
+  if (shouldRemoveRecentOnOpenFailure(nf, '\\\\server\\share\\p.json')) removeRecentProject('\\\\server\\share\\p.json');
+  assert(getRecentProjects().length === 1, 'unavailable UNC reopen keeps the recent entry');
 }
 
 // --- Favorite toggle ---

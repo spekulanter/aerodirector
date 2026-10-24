@@ -3,7 +3,8 @@
 // Run: node --experimental-strip-types src/studio/pinModel.test.ts
 import {
   clipPinAction, describePin, frameRangeToFlicks, overlappingPins, partialPinClips,
-  gridForRate, pinBlockedReason, rangePinAction, setPinnedRangeRequest, unpinAction,
+  gridForRate, pinBlockedReason, pinAllClipsAction, buildPinAllRequests,
+  rangePinAction, setPinnedRangeRequest, unpinAction,
 } from './pinModel.ts';
 import type { PinnedRange, TimelineClip } from '../bindings.ts';
 
@@ -101,5 +102,32 @@ assert(overlappingPins(pins).size === 2 && overlappingPins([pin(0, 10), pin(10, 
 assert(partialPinClips([pin(0, 20)], clips).join() === A, 'partial pin names touched clip');
 assert(partialPinClips([pin(0, 30)], clips).length === 0, 'whole-clip pin is not partial');
 assert(describePin(pin(0, 600), G) === 'frames 0–600' && /flicks/.test(describePin(pin(0, 600), null)), 'labels');
+
+// Batch pin: pinAllClipsAction and buildPinAllRequests.
+const noPins: PinnedRange[] = [];
+const allReady = pinAllClipsAction(gate, clips, noPins);
+assert(allReady.kind === 'ready' && allReady.count === 2 && /2 unpinned clips/.test(allReady.description), 'batch pin all unpinned');
+const onePinned = pinAllClipsAction(gate, clips, [pin(0, 30)]);
+assert(onePinned.kind === 'ready' && onePinned.count === 1 && /1 unpinned clip\b/.test(onePinned.description), 'batch pin one remaining');
+const allPinned = pinAllClipsAction(gate, clips, [pin(0, 30), pin(30, 60)]);
+assert(allPinned.kind === 'disabled' && /already pinned/.test(allPinned.reason), 'batch pin all already pinned');
+const noClips = pinAllClipsAction(gate, [], noPins);
+assert(noClips.kind === 'disabled' && /No clips/.test(noClips.reason), 'batch pin no clips');
+const batchBusy = pinAllClipsAction({ ...gate, busy: true }, clips, noPins);
+assert(batchBusy.kind === 'disabled', 'batch pin busy disabled');
+const batchDemo = pinAllClipsAction({ ...gate, mode: 'demo' }, clips, noPins);
+assert(batchDemo.kind === 'disabled', 'batch pin demo disabled');
+const batchNoProject = pinAllClipsAction({ ...gate, hasProject: false }, clips, noPins);
+assert(batchNoProject.kind === 'disabled', 'batch pin no project disabled');
+
+// buildPinAllRequests: one request per unpinned clip, skips already-pinned.
+const reqs = buildPinAllRequests(clips, noPins);
+assert(reqs.length === 2 && reqs[0].type === 'set_pinned_range' && reqs[0].pinned === true, 'batch requests all clips');
+assert(reqs[0].range.start === 0 && reqs[0].range.end === 30 * GN, 'batch request A range');
+assert(reqs[1].range.start === 30 * GN && reqs[1].range.end === 60 * GN, 'batch request B range');
+const reqsPartial = buildPinAllRequests(clips, [pin(0, 30)]);
+assert(reqsPartial.length === 1 && reqsPartial[0].range.start === 30 * GN, 'batch requests skips pinned');
+const reqsNone = buildPinAllRequests(clips, [pin(0, 30), pin(30, 60)]);
+assert(reqsNone.length === 0, 'batch requests empty when all pinned');
 
 console.log('pinModel ok');

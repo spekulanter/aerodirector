@@ -7,7 +7,7 @@ import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { nativeApi } from '../api/native';
 import type { OneTapStyle } from '../bindings';
-import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, REGENERATE_EXPLAINER, submitBlockReason } from './oneTapModel';
+import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, planContextSummary, REGENERATE_EXPLAINER, submitBlockReason } from './oneTapModel';
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 import { initialOneTapStaleState, oneTapStaleReducer } from './oneTapSession';
@@ -222,6 +222,10 @@ export function OneTap({ setScreen }: OneTapProps) {
                 />
               )}
             </label>
+          </div>
+
+          <div style={{ padding: '8px 12px', background: '#f5f5f5', borderRadius: '4px', fontSize: '0.9em' }} role="note">
+            {planContextSummary(formKind, style, durationPreset === 'custom' ? (Number(customDuration) || 0) : durationPreset, state?.media.length ?? 0, clipCount)}
           </div>
 
           <div className="Home-actions" style={{ marginTop: '20px' }}>

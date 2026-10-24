@@ -9,6 +9,10 @@ import { generationInFlight, hasActiveJob, needsRefresh, recordOwner } from './j
 import type { Ownership } from './jobSession';
 import { useProject } from './store';
 
+export function isClearableExport(job: { kind: string; state: string }): boolean {
+  return job.kind === 'Export' && (job.state === 'Done' || job.state === 'Failed');
+}
+
 interface JobContextValue {
   jobs: Record<number, JobStatus>;
   // Pull the authoritative status for a job after submitting it. Events can
@@ -42,6 +46,8 @@ interface JobContextValue {
     seconds: number,
     scope?: RegenScope,
   ) => Promise<string | null>;
+  // Remove completed/failed export jobs from history (Done + Failed only; Cancelled preserved).
+  clearCompletedExports: () => void;
 }
 
 const JobContext = createContext<JobContextValue | null>(null);
@@ -164,6 +170,16 @@ export function JobProvider({ children }: { children: ReactNode }) {
   const generationBusy = generationInFlight(jobs, ownership, sessionId, submittingSession);
   const anyJobActive = hasActiveJob(jobs);
 
+  const clearCompletedExports = useCallback(() => {
+    setJobs((prev) => {
+      const next: Record<number, JobStatus> = {};
+      for (const job of Object.values(prev)) {
+        if (!isClearableExport(job)) next[job.id] = job;
+      }
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     if (!isTauriEnvironment()) return;
 
@@ -194,7 +210,7 @@ export function JobProvider({ children }: { children: ReactNode }) {
     };
   }, [applyStatus]);
 
-  return <JobContext.Provider value={{ jobs, reconcileJob, ownership, trackJob, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh, submitting, generationBusy, anyJobActive, submitGeneration }}>{children}</JobContext.Provider>;
+  return <JobContext.Provider value={{ jobs, reconcileJob, ownership, trackJob, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh, submitting, generationBusy, anyJobActive, submitGeneration, clearCompletedExports }}>{children}</JobContext.Provider>;
 }
 
 export function useJobs(): JobContextValue {
