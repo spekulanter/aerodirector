@@ -149,27 +149,24 @@ describe('MediaBin DOM behavior', () => {
     expect(document.activeElement).toBe(options[0]);
   });
 
-  it('does not move focus on click (only keyboard navigation triggers focus)', async () => {
+  it('moves DOM focus to the clicked option', async () => {
     const { container } = render(
       <MediaBin media={ITEMS} selectedId="m1" onPick={() => {}} />,
     );
 
     const options = container.querySelectorAll('[role="option"]');
-    const secondItem = options[1] as HTMLElement;
+    const firstItem = options[0] as HTMLElement;
+    firstItem.focus();
+    expect(document.activeElement).toBe(firstItem);
 
-    // Manually focus the second item to simulate browser click-focus behavior
-    secondItem.focus();
-    expect(document.activeElement).toBe(secondItem);
-
-    // Click the third item — component should NOT call .focus() on a different element
     await act(async () => {
       (options[2] as HTMLElement).click();
       await flushEffects();
     });
 
-    // document.activeElement should still be the second item (we didn't move it)
-    // The key assertion: component did NOT call .focus() on a different element
-    expect(document.activeElement).toBe(secondItem);
+    expect(document.activeElement).toBe(options[2]);
+    expect((options[0] as HTMLElement).tabIndex).toBe(-1);
+    expect((options[2] as HTMLElement).tabIndex).toBe(0);
   });
 
   it('only the effective-tab item has tabIndex 0', () => {

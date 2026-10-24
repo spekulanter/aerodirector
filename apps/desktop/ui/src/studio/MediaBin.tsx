@@ -116,7 +116,7 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
             role="option"
             aria-selected={selectedId === m.id}
             tabIndex={focusedId === m.id ? 0 : -1}
-            onClick={() => onPick(m.id)}
+            onClick={() => { setFocusedId(m.id); onPick(m.id); }}
             title={m.original_path}
           >
             <div className="MediaItem-thumb" style={{
