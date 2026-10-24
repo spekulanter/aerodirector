@@ -154,3 +154,11 @@ export function decideResync(session: number | null, loaded: boolean): 'begin' |
 export function decideInit(startEpoch: number, nowEpoch: number, session: number | null, loaded: boolean): 'begin' | 'none' {
   return loaded && startEpoch === nowEpoch && session === null ? 'begin' : 'none';
 }
+
+// After the adopt effect completes, should we attempt auto-open?
+// Only attempt auto-open when adoption conclusively found no open project.
+// If the host has a project (even if we didn't adopt it due to StrictMode duplicate
+// or lifecycle advance), don't auto-open over it.
+export function shouldAttemptAutoOpen(adoptFoundProject: boolean): boolean {
+  return !adoptFoundProject;
+}

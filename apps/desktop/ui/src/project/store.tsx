@@ -10,7 +10,7 @@ import { demoApi } from '../api/demo';
 import { isTauriEnvironment } from '../env';
 import { canRetry, initialRate, rateReducer } from './rateState';
 import type { RateStatus } from './rateState';
-import { decideInit, decideOpenOrCreate, decideResync, initialSession, sessionReducer } from './jobSession';
+import { decideInit, decideOpenOrCreate, decideResync, initialSession, sessionReducer, shouldAttemptAutoOpen } from './jobSession';
 import { recordRecentProject, removeRecentProject, shouldRemoveRecentOnOpenFailure } from './recentProjects';
 import { attemptNativeProjectOpen } from './attemptNativeProjectOpen';
 
@@ -142,7 +142,9 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
 
   // Adopt a project the host already has open (e.g. webview reload) as a real
   // session. Native only: the browser demo always has a stand-in state.
-  // If adopt conclusively finds no project, trigger auto-open of the last project.
+  // If adopt conclusively finds no project (rejection), trigger auto-open.
+  // If getState() resolved (host has a project), do NOT auto-open — even if
+  // decideInit rejected adoption (StrictMode duplicate or epoch advance).
   useEffect(() => {
     if (!isNative) return;
     const startEpoch = lifecycleEpoch.current;
@@ -154,14 +156,16 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
           resetRate(null);
           void loadRate();
           dispatchSession({ type: 'begin' });
-        } else {
-          // Adopt did not find a project (or lifecycle advanced) — try auto-open
-          tryAutoOpenRef.current(startEpoch);
         }
+        // If decideInit returned 'none': session already claimed (StrictMode) or
+        // epoch advanced. Host has a project — shouldAttemptAutoOpen(true) returns
+        // false, so do NOT auto-open over it.
       },
       () => {
-        // no_project: nothing to adopt — try auto-open
-        tryAutoOpenRef.current(startEpoch);
+        // no_project: nothing to adopt — shouldAttemptAutoOpen(false) returns true
+        if (shouldAttemptAutoOpen(false)) {
+          tryAutoOpenRef.current(startEpoch);
+        }
       },
     );
   }, [isNative, resetRate, loadRate]);
