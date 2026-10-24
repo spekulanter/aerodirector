@@ -150,6 +150,14 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
                   onClick={handleClearRecent}
                 >Clear All</button>
               </div>
+              <input
+                type="search"
+                className="RecentProjects-search"
+                placeholder="Search projects…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="Search recent projects"
+              />
               <ul className="RecentProjects-list">
                 {recents.map((entry) => (
                   <li key={entry.path} className="RecentProjects-row">
