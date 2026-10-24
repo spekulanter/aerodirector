@@ -154,3 +154,11 @@ export function decideResync(session: number | null, loaded: boolean): 'begin' |
 export function decideInit(startEpoch: number, nowEpoch: number, session: number | null, loaded: boolean): 'begin' | 'none' {
   return loaded && startEpoch === nowEpoch && session === null ? 'begin' : 'none';
 }
+
+// After the adopt effect completes, should we attempt auto-open?
+// Only attempt auto-open when getState() rejected with explicit 'no_project' code.
+// Other errors (IPC failure, etc.) must NOT trigger auto-open — a project may
+// already be open, or the failure may be transient.
+export function shouldAttemptAutoOpen(errorCode: string | null): boolean {
+  return errorCode === 'no_project';
+}

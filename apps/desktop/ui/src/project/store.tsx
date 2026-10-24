@@ -10,11 +10,42 @@ import { demoApi } from '../api/demo';
 import { isTauriEnvironment } from '../env';
 import { canRetry, initialRate, rateReducer } from './rateState';
 import type { RateStatus } from './rateState';
-import { decideInit, decideOpenOrCreate, decideResync, initialSession, sessionReducer } from './jobSession';
+import { decideInit, decideOpenOrCreate, decideResync, initialSession, sessionReducer, shouldAttemptAutoOpen } from './jobSession';
 import { recordRecentProject, removeRecentProject, shouldRemoveRecentOnOpenFailure } from './recentProjects';
 import { attemptNativeProjectOpen } from './attemptNativeProjectOpen';
 
 type Adapter = typeof nativeApi | typeof demoApi;
+
+// --- Last-opened project persistence (workspace continuity) ---
+// Remember the last project path so the app can auto-reopen it on next launch.
+// Separate from recentProjects: this is a single value, not a list.
+const LAST_PROJECT_KEY = 'aerodirector:lastOpenedProject';
+
+function getLastOpenedProject(): string | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(LAST_PROJECT_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Inline path validation (same rules as recentProjects.isValidPath, but
+// local to avoid adding an export to a module touched by other PRs).
+function isRestorablePath(path: string): boolean {
+  if (path === '' || path === 'demo://browser-only') return false;
+  if (/^[A-Za-z]:[\\/]/.test(path)) return true;
+  if (path.startsWith('/')) return true;
+  return /^\\\\[^\\/]+[\\/]/.test(path);
+}
+
+function recordLastOpenedProject(path: string): void {
+  if (!isRestorablePath(path)) return;
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(LAST_PROJECT_KEY, path);
+  } catch {
+    // Storage full or blocked — silently degrade.
+  }
+}
 
 export interface ProjectFailure {
   code: string;
@@ -103,8 +134,17 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     if (canRetry(rateRef.current) && sessionRef.current !== null) void loadRate();
   }, [loadRate]);
 
+  // Auto-open the last project on app launch (workspace continuity).
+  // Called by the adopt effect only after adoption conclusively finds no open
+  // project — no separate getState() call, so no race with adoption.
+  const autoOpenAttempted = useRef(false);
+  const tryAutoOpenRef = useRef<(startEpoch: number) => void>(() => {});
+
   // Adopt a project the host already has open (e.g. webview reload) as a real
   // session. Native only: the browser demo always has a stand-in state.
+  // If adopt conclusively finds no project (rejection), trigger auto-open.
+  // If getState() resolved (host has a project), do NOT auto-open — even if
+  // decideInit rejected adoption (StrictMode duplicate or epoch advance).
   useEffect(() => {
     if (!isNative) return;
     const startEpoch = lifecycleEpoch.current;
@@ -117,9 +157,18 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
           void loadRate();
           dispatchSession({ type: 'begin' });
         }
+        // If decideInit returned 'none': session already claimed (StrictMode) or
+        // epoch advanced. Host has a project — shouldAttemptAutoOpen(true) returns
+        // false, so do NOT auto-open over it.
       },
-      () => {
-        // no_project: nothing to adopt
+      (error) => {
+        // Only auto-open for explicit 'no_project' error. Other failures (IPC,
+        // transient errors) must NOT trigger auto-open — a project may already
+        // be open, or the failure may be transient.
+        const code = error instanceof CommandError ? error.code : null;
+        if (shouldAttemptAutoOpen(code)) {
+          tryAutoOpenRef.current(startEpoch);
+        }
       },
     );
   }, [isNative, resetRate, loadRate]);
@@ -194,6 +243,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
           }
           lifecycleEpoch.current += 1;
           await attemptNativeProjectOpen(path, nativeApi.openProject);
+          recordLastOpenedProject(path);
           opened = await api.getState();
         } else {
           lifecycleEpoch.current += 1;
@@ -228,6 +278,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         try {
           const opened = await nativeApi.openProject(path);
           recordRecentProject(path);
+          recordLastOpenedProject(path);
           setState(opened);
           resetRate(null);
           void loadRate();
@@ -244,6 +295,15 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     [api, run, resetRate, loadRate],
   );
 
+  // Wire up auto-open helper now that openProjectByPath is defined
+  tryAutoOpenRef.current = (startEpoch: number) => {
+    if (autoOpenAttempted.current) return;
+    autoOpenAttempted.current = true;
+    if (startEpoch !== lifecycleEpoch.current) return;
+    const lastPath = getLastOpenedProject();
+    if (lastPath) void openProjectByPath(lastPath);
+  };
+
   const saveAs = useCallback(
     () =>
       run(async () => {
@@ -255,6 +315,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
           }
           await nativeApi.saveAs(path);
           recordRecentProject(path);
+          recordLastOpenedProject(path);
         } else {
           await api.saveAs(fileName(stateRef.current?.project_path ?? null));
         }
