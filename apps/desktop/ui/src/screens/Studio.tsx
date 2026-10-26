@@ -16,11 +16,22 @@ interface StudioProps {
   setScreen: (s: Screen) => void;
 }
 
+const kbdStyle: React.CSSProperties = {
+  fontFamily: 'monospace',
+  fontSize: '10px',
+  background: 'var(--color-bg-base)',
+  border: '1px solid var(--color-border)',
+  borderRadius: '3px',
+  padding: '1px 5px',
+  marginRight: '4px',
+};
+
 export function Studio({ setScreen }: StudioProps) {
   const { mode, state, busy, openProject } = useProject();
   const { generationBusy } = useJobs();
   const [showExport, setShowExport] = useState(false);
   const [showExportHistory, setShowExportHistory] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const media = useMemo(
@@ -94,11 +105,67 @@ export function Studio({ setScreen }: StudioProps) {
         </div>
       </div>
       <div className="Studio-bottom">
-        <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 8px' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 8px', gap: '8px', alignItems: 'center' }}>
+          <Button 
+            onClick={() => setShowShortcuts(!showShortcuts)} 
+            style={{ fontSize: '11px' }}
+            aria-expanded={showShortcuts}
+            aria-controls="studio-shortcuts-panel"
+          >
+            {showShortcuts ? 'Hide Shortcuts' : 'Shortcuts'}
+          </Button>
           <Button onClick={() => setShowExportHistory(true)} style={{ fontSize: '11px' }}>
             Export History
           </Button>
         </div>
+        {showShortcuts && (
+          <div 
+            id="studio-shortcuts-panel"
+            role="region"
+            aria-label="Keyboard shortcuts quick reference"
+            style={{
+              padding: '8px 12px',
+              background: 'var(--color-bg-panel)',
+              borderTop: '1px solid var(--color-border)',
+              fontSize: '11px',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+              gap: '12px',
+              maxHeight: '120px',
+              overflowY: 'auto',
+            }}
+          >
+            <div>
+              <div style={{ fontWeight: 600, marginBottom: '4px', color: 'var(--color-text-muted)', textTransform: 'uppercase', fontSize: '10px', letterSpacing: '0.05em' }}>Timeline</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                <div><kbd style={kbdStyle}>S</kbd> Split clip</div>
+                <div><kbd style={kbdStyle}>M</kbd> Move to playhead</div>
+                <div><kbd style={kbdStyle}>Del</kbd> Delete clip</div>
+              </div>
+            </div>
+            <div>
+              <div style={{ fontWeight: 600, marginBottom: '4px', color: 'var(--color-text-muted)', textTransform: 'uppercase', fontSize: '10px', letterSpacing: '0.05em' }}>Source Monitor</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                <div><kbd style={kbdStyle}>I</kbd> Mark in <kbd style={kbdStyle}>O</kbd> Mark out</div>
+                <div><kbd style={kbdStyle}>E</kbd> Append to timeline</div>
+              </div>
+            </div>
+            <div>
+              <div style={{ fontWeight: 600, marginBottom: '4px', color: 'var(--color-text-muted)', textTransform: 'uppercase', fontSize: '10px', letterSpacing: '0.05em' }}>Playback</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                <div><kbd style={kbdStyle}>Space</kbd> Play/Pause</div>
+                <div><kbd style={kbdStyle}>←</kbd><kbd style={kbdStyle}>→</kbd> Step frame</div>
+              </div>
+            </div>
+            <div>
+              <div style={{ fontWeight: 600, marginBottom: '4px', color: 'var(--color-text-muted)', textTransform: 'uppercase', fontSize: '10px', letterSpacing: '0.05em' }}>More</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                <div><kbd style={kbdStyle}>?</kbd> Full shortcuts list</div>
+                <div><kbd style={kbdStyle}>Ctrl+Z</kbd> Undo</div>
+              </div>
+            </div>
+          </div>
+        )}
         <Timeline
           selectedClipId={selectedClipId}
           onClipSelect={(id) => setSelectedClipId(id)}
