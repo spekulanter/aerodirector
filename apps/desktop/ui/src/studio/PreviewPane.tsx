@@ -8,6 +8,7 @@ import { isFreshCompletion } from '../project/jobReducer';
 import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { formatPreviewError } from './previewModelError';
+import { formatResolution } from './previewResolution';
 
 const PLAYBACK_RATES = [0.5, 1, 1.5, 2] as const;
 
@@ -21,6 +22,7 @@ export function PreviewPane() {
   const [videoSrc, setVideoSrc] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [resolution, setResolution] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const revision = state?.revision.revision ?? '0';
@@ -126,6 +128,19 @@ export function PreviewPane() {
     if (el) el.playbackRate = playbackRate;
   }, [playbackRate, videoSrc]);
 
+  useEffect(() => {
+    setResolution(null);
+    const el = videoRef.current;
+    if (!el) return;
+    const onLoaded = () => {
+      const label = formatResolution(el.videoWidth, el.videoHeight);
+      setResolution(label);
+    };
+    el.addEventListener('loadedmetadata', onLoaded);
+    if (el.readyState >= 1) onLoaded();
+    return () => el.removeEventListener('loadedmetadata', onLoaded);
+  }, [videoSrc]);
+
   const cyclePlaybackRate = useCallback(() => {
     setPlaybackRate((r) => {
       const idx = PLAYBACK_RATES.indexOf(r as typeof PLAYBACK_RATES[number]);
@@ -163,6 +178,27 @@ export function PreviewPane() {
               data-main-preview
               style={{ width: '100%', height: '100%', background: '#111', objectFit: fitMode }}
             />
+            {resolution && (
+              <span
+                aria-label={`Video resolution ${resolution}`}
+                title={`Resolution: ${resolution}`}
+                style={{
+                  position: 'absolute',
+                  top: 'var(--space-1)',
+                  left: 'var(--space-1)',
+                  padding: '2px 6px',
+                  fontSize: '10px',
+                  opacity: 0.85,
+                  background: 'rgba(0, 0, 0, 0.6)',
+                  color: '#fff',
+                  borderRadius: '3px',
+                  pointerEvents: 'none',
+                  fontFamily: 'ui-monospace, monospace',
+                }}
+              >
+                {resolution}
+              </span>
+            )}
             <button
               type="button"
               className="Button"
