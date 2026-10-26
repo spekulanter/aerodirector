@@ -1,9 +1,8 @@
-// Lightweight tests for useStylePreference storage safety.
+// Focused checks for useStylePreference storage safety: persistence,
+// storage-unavailable fallback, corrupt/invalid storage recovery, and
+// QuickAdjust/OneTap integration behavior.
+// Self-asserting script, same convention as ./exportPreferences.test.ts.
 // Run: node --experimental-strip-types src/screens/useStylePreference.test.ts
-
-function assert(cond: boolean, what: string) {
-  if (!cond) throw new Error(`FAILED: ${what}`);
-}
 
 // --- Storage harness: swap localStorage with an in-memory map so tests are
 //     hermetic and do not touch the real browser store. ---
@@ -22,75 +21,129 @@ function reset() {
   store.clear();
 }
 
-// Import the pure storage functions by re-implementing them here for testing
-// (the hook itself requires React, so we test the storage logic directly)
-const STORAGE_KEY = 'aerodirector.onetap.style';
-const DEFAULT_STYLE = 'Highlight';
-
-function readStoredStyle(): string {
-  if (typeof localStorage === 'undefined') return DEFAULT_STYLE;
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored === 'Highlight' || stored === 'Cinematic') return stored;
-  } catch {
-    // localStorage unavailable or access denied
-  }
-  return DEFAULT_STYLE;
+// Local assertion helper — kept local to avoid polluting global namespace
+function check(cond: boolean, what: string): void {
+  if (!cond) throw new Error(`FAILED: ${what}`);
 }
 
-function writeStoredStyle(style: string): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.setItem(STORAGE_KEY, style);
-  } catch {
-    // localStorage unavailable or quota exceeded
-  }
-}
+// Import the pure storage functions from the implementation
+// Note: Testing storage logic directly; the hook itself requires React.
+import { readStoredStyle, writeStoredStyle, STORAGE_KEY, DEFAULT_STYLE } from './useStylePreference.ts';
 
 // --- Storage safety ---
 
 // Empty store returns default.
 {
   reset();
-  assert(readStoredStyle() === 'Highlight', 'empty store returns default Highlight');
+  check(readStoredStyle() === DEFAULT_STYLE, 'empty store returns default Highlight');
 }
 
 // Corrupt/invalid value returns default.
 {
   reset();
   store.set(STORAGE_KEY, 'InvalidStyle');
-  assert(readStoredStyle() === 'Highlight', 'invalid value returns default');
+  check(readStoredStyle() === DEFAULT_STYLE, 'invalid value returns default');
 }
 
 // Valid Highlight persists.
 {
   reset();
   writeStoredStyle('Highlight');
-  assert(readStoredStyle() === 'Highlight', 'Highlight persists');
+  check(readStoredStyle() === 'Highlight', 'Highlight persists');
 }
 
 // Valid Cinematic persists.
 {
   reset();
   writeStoredStyle('Cinematic');
-  assert(readStoredStyle() === 'Cinematic', 'Cinematic persists');
+  check(readStoredStyle() === 'Cinematic', 'Cinematic persists');
 }
 
 // Switching styles updates storage.
 {
   reset();
   writeStoredStyle('Highlight');
-  assert(readStoredStyle() === 'Highlight', 'first write persists');
+  check(readStoredStyle() === 'Highlight', 'first write persists');
   writeStoredStyle('Cinematic');
-  assert(readStoredStyle() === 'Cinematic', 'second write updates');
+  check(readStoredStyle() === 'Cinematic', 'second write updates');
 }
 
 // Storage key is namespaced.
 {
   reset();
   writeStoredStyle('Cinematic');
-  assert(store.has('aerodirector.onetap.style'), 'uses namespaced key');
-  assert(store.get('aerodirector.onetap.style') === 'Cinematic', 'correct value stored');
+  check(store.has('aerodirector.onetap.style'), 'uses namespaced key');
+  check(store.get('aerodirector.onetap.style') === 'Cinematic', 'correct value stored');
 }
 
-console.log('useStylePreference storage tests: 6/6 PASS');
+// --- Storage corruption recovery ---
+
+{
+  reset();
+  store.set(STORAGE_KEY, 'NotAValidStyle');
+  check(readStoredStyle() === DEFAULT_STYLE, 'corrupt style storage falls back to default');
+}
+
+{
+  reset();
+  store.set(STORAGE_KEY, '{not json');
+  check(readStoredStyle() === DEFAULT_STYLE, 'corrupt JSON falls back to default');
+}
+
+// --- Storage unavailable: localStorage throws ---
+
+{
+  reset();
+  const origGet = fakeLocalStorage.getItem;
+  const origSet = fakeLocalStorage.setItem;
+  fakeLocalStorage.getItem = () => { throw new Error('blocked'); };
+  fakeLocalStorage.setItem = () => { throw new Error('blocked'); };
+  try {
+    check(readStoredStyle() === DEFAULT_STYLE, 'readStoredStyle falls back on storage error');
+    // writeStoredStyle must not throw when storage is blocked
+    writeStoredStyle('Cinematic');
+    check(true, 'writeStoredStyle does not throw on storage error');
+  } finally {
+    fakeLocalStorage.getItem = origGet;
+    fakeLocalStorage.setItem = origSet;
+  }
+}
+
+// --- localStorage completely absent (SSR / non-browser) ---
+
+{
+  reset();
+  const saved = (globalThis as Record<string, unknown>).localStorage;
+  delete (globalThis as Record<string, unknown>).localStorage;
+  try {
+    check(readStoredStyle() === DEFAULT_STYLE, 'readStoredStyle falls back when localStorage undefined');
+    writeStoredStyle('Cinematic');
+    check(true, 'writeStoredStyle does not throw when localStorage undefined');
+  } finally {
+    Object.defineProperty(globalThis, 'localStorage', { value: saved, configurable: true });
+  }
+}
+
+// --- Cross-screen persistence: QuickAdjust and OneTap share the same key ---
+
+// Verify that the same key is used for both screens (integration check)
+{
+  reset();
+  writeStoredStyle('Cinematic');
+  // Simulate what QuickAdjust would read on next open
+  const quickAdjustStyle = readStoredStyle();
+  check(quickAdjustStyle === 'Cinematic', 'QuickAdjust sees persisted style from OneTap');
+  // Simulate user changing in QuickAdjust
+  writeStoredStyle('Highlight');
+  const oneTapStyle = readStoredStyle();
+  check(oneTapStyle === 'Highlight', 'OneTap sees style changed by QuickAdjust');
+}
+
+// --- DEFAULT_STYLE constant consistency ---
+
+// Verify DEFAULT_STYLE matches the expected value for reset behavior
+{
+  check(DEFAULT_STYLE === 'Highlight', 'DEFAULT_STYLE is Highlight for QuickAdjust reset');
+}
+
+console.log('useStylePreference.test.ts: all checks passed');

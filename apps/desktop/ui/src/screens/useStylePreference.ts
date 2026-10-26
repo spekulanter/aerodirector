@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
 import type { OneTapStyle } from '../bindings';
 
-const STORAGE_KEY = 'aerodirector.onetap.style';
-const DEFAULT_STYLE: OneTapStyle = 'Highlight';
+export const STORAGE_KEY = 'aerodirector.onetap.style';
+export const DEFAULT_STYLE: OneTapStyle = 'Highlight';
 
-function readStoredStyle(): OneTapStyle {
+export function readStoredStyle(): OneTapStyle {
   if (typeof localStorage === 'undefined') return DEFAULT_STYLE;
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
@@ -15,7 +15,7 @@ function readStoredStyle(): OneTapStyle {
   return DEFAULT_STYLE;
 }
 
-function writeStoredStyle(style: OneTapStyle): void {
+export function writeStoredStyle(style: OneTapStyle): void {
   if (typeof localStorage === 'undefined') return;
   try {
     localStorage.setItem(STORAGE_KEY, style);
