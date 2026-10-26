@@ -206,4 +206,109 @@ describe('MediaBin DOM behavior', () => {
     expect(durationLine).toContain('00:00:01:00');
     expect(durationLine).toContain('1920×1080');
   });
+
+  it('Home key jumps to first item and calls onPick', async () => {
+    let picked: string | null = null;
+    const { container, rerender } = render(
+      <MediaBin
+        media={ITEMS}
+        selectedId="m3"
+        onPick={(id) => { picked = id; }}
+      />,
+    );
+
+    const listbox = container.querySelector('[role="listbox"]') as HTMLElement;
+    const options = container.querySelectorAll('[role="option"]');
+    (options[2] as HTMLElement).focus();
+
+    await act(async () => {
+      fireKey(listbox, 'Home');
+      await flushEffects();
+    });
+    expect(picked).toBe('m1');
+
+    rerender(
+      <MediaBin
+        media={ITEMS}
+        selectedId="m1"
+        onPick={(id) => { picked = id; }}
+      />,
+    );
+    await act(async () => {
+      await flushEffects();
+    });
+
+    const updatedOptions = container.querySelectorAll('[role="option"]');
+    expect(document.activeElement).toBe(updatedOptions[0]);
+  });
+
+  it('End key jumps to last item and calls onPick', async () => {
+    let picked: string | null = null;
+    const { container, rerender } = render(
+      <MediaBin
+        media={ITEMS}
+        selectedId="m1"
+        onPick={(id) => { picked = id; }}
+      />,
+    );
+
+    const listbox = container.querySelector('[role="listbox"]') as HTMLElement;
+    const options = container.querySelectorAll('[role="option"]');
+    (options[0] as HTMLElement).focus();
+
+    await act(async () => {
+      fireKey(listbox, 'End');
+      await flushEffects();
+    });
+    expect(picked).toBe('m3');
+
+    rerender(
+      <MediaBin
+        media={ITEMS}
+        selectedId="m3"
+        onPick={(id) => { picked = id; }}
+      />,
+    );
+    await act(async () => {
+      await flushEffects();
+    });
+
+    const updatedOptions = container.querySelectorAll('[role="option"]');
+    expect(document.activeElement).toBe(updatedOptions[2]);
+  });
+
+  it('Home/End from null selection jumps to first/last item', async () => {
+    let picked: string | null = null;
+    const { container, rerender } = render(
+      <MediaBin
+        media={ITEMS}
+        selectedId={null}
+        onPick={(id) => { picked = id; }}
+      />,
+    );
+
+    const listbox = container.querySelector('[role="listbox"]') as HTMLElement;
+    const firstItem = container.querySelector('[tabindex="0"]') as HTMLElement;
+    firstItem.focus();
+
+    await act(async () => {
+      fireKey(listbox, 'End');
+      await flushEffects();
+    });
+    expect(picked).toBe('m3');
+
+    rerender(
+      <MediaBin
+        media={ITEMS}
+        selectedId="m3"
+        onPick={(id) => { picked = id; }}
+      />,
+    );
+    await act(async () => {
+      await flushEffects();
+    });
+
+    const options = container.querySelectorAll('[role="option"]');
+    expect(document.activeElement).toBe(options[2]);
+  });
 });
