@@ -41,7 +41,7 @@ export function Import({ setScreen }: ImportProps) {
   const [lastImportPaths, setLastImportPaths] = useState<string[] | null>(null);
   const importJob = importJobId !== null ? jobs[importJobId] : null;
 
-  // Live elapsed timer: tracks wall time since the import job started running.
+  // Live elapsed timer: tracks wall time since the import job was queued or started.
   // Resets when the job reaches a terminal state or is cleared.
   const [elapsedMs, setElapsedMs] = useState(0);
   const importStartRef = useRef<number | null>(null);
@@ -51,7 +51,8 @@ export function Import({ setScreen }: ImportProps) {
       importStartRef.current = null;
       return;
     }
-    if (importJob.state === 'Running' && importStartRef.current === null) {
+    // Start timing when queued OR running (not just running).
+    if ((importJob.state === 'Running' || importJob.state === 'Queued') && importStartRef.current === null) {
       importStartRef.current = Date.now();
     }
     if (importStartRef.current === null) return;
@@ -153,6 +154,7 @@ export function Import({ setScreen }: ImportProps) {
 
     setError(null);
     try {
+      setLastImportPaths(droppedPaths);
       const id = await nativeApi.importMedia(droppedPaths);
       setImportJobId(id);
       await reconcileJob(id);
@@ -231,8 +233,8 @@ export function Import({ setScreen }: ImportProps) {
           {importJob && (
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                <span style={{ fontSize: '20px' }}>{importStateIcon(importJob.state)}</span>
-                <span style={{ fontWeight: 500 }}>
+                <span style={{ fontSize: '20px' }} aria-hidden="true" role="presentation">{importStateIcon(importJob.state)}</span>
+                <span style={{ fontWeight: 500 }} aria-live="polite">
                   {importStatusLabel(lastImportPaths?.length ?? 0, importJob.state)}
                 </span>
                 {(importJob.state === 'Running' || importJob.state === 'Queued') && (
@@ -245,7 +247,9 @@ export function Import({ setScreen }: ImportProps) {
               {importJob.error && <ErrorBanner message={`${importJob.error.code}: ${importJob.error.message}`} />}
               {importJob.state === 'Cancelled' && (
                 <div style={{ color: 'var(--color-text-warning)', marginTop: '8px' }}>
-                  Import was cancelled. No files were imported.
+                  {importJob.completion && importJob.completion.imported.length > 0
+                    ? `Import was cancelled. ${importJob.completion.imported.length} file${importJob.completion.imported.length !== 1 ? 's' : ''} imported before cancellation.`
+                    : 'Import was cancelled. No files were imported.'}
                 </div>
               )}
               {importJob.state === 'Done' && importJob.completion && (
