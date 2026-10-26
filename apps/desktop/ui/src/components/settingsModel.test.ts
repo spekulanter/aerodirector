@@ -1,26 +1,9 @@
 // Settings model tests: verify localStorage helpers for auto-reopen preference
 // Run: node --experimental-strip-types src/components/settingsModel.test.ts
 
+import { getAutoReopenPreference, setAutoReopenPreference } from './settingsModel.ts';
+
 const AUTO_REOPEN_KEY = 'aerodirector:autoReopenLastProject';
-
-function getAutoReopenPreference(): boolean {
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(AUTO_REOPEN_KEY) : null;
-    return raw !== 'false';
-  } catch {
-    return true;
-  }
-}
-
-function setAutoReopenPreference(enabled: boolean): void {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(AUTO_REOPEN_KEY, enabled ? 'true' : 'false');
-    }
-  } catch {
-    // Storage unavailable — silently degrade
-  }
-}
 
 // --- Storage harness: swap localStorage with an in-memory map so tests are
 // hermetic (no browser state leaks between runs).

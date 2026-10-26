@@ -1,33 +1,13 @@
 import { useState, useEffect } from 'react';
 import { Modal } from './Modal';
 import { Button } from './Button';
-import { getSavedPreset, savePreset, getSavedOutputDir, saveOutputDir } from '../studio/exportPreferences';
+import { getSavedPreset, savePreset, getSavedOutputDir, saveOutputDir, clearOutputDir } from '../studio/exportPreferences';
 import { getRecentProjects, clearAllRecentProjects } from '../project/recentProjects';
+import { getAutoReopenPreference, setAutoReopenPreference } from './settingsModel';
 import type { ExportPreset } from '../bindings';
 
 interface SettingsDialogProps {
   onClose: () => void;
-}
-
-const AUTO_REOPEN_KEY = 'aerodirector:autoReopenLastProject';
-
-function getAutoReopenPreference(): boolean {
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(AUTO_REOPEN_KEY) : null;
-    return raw !== 'false';
-  } catch {
-    return true;
-  }
-}
-
-function setAutoReopenPreference(enabled: boolean): void {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(AUTO_REOPEN_KEY, enabled ? 'true' : 'false');
-    }
-  } catch {
-    // Storage unavailable — silently degrade
-  }
 }
 
 export function SettingsDialog({ onClose }: SettingsDialogProps) {
@@ -43,8 +23,11 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
 
   const handleSave = () => {
     savePreset(exportPreset);
-    if (outputDir.trim()) {
-      saveOutputDir(outputDir.trim());
+    const trimmedDir = outputDir.trim();
+    if (trimmedDir) {
+      saveOutputDir(trimmedDir);
+    } else {
+      clearOutputDir();
     }
     setAutoReopenPreference(autoReopen);
     setSaved(true);
@@ -53,7 +36,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
 
   const handleClearRecent = () => {
     clearAllRecentProjects();
-    setRecentCount(0);
+    setRecentCount(getRecentProjects().length);
   };
 
   return (
@@ -120,8 +103,8 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
             </label>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-2)' }}>
               <span style={{ fontSize: '14px' }}>Recent projects ({recentCount})</span>
-              <Button onClick={handleClearRecent} disabled={recentCount === 0}>
-                Clear All
+              <Button onClick={handleClearRecent} disabled={recentCount === 0} title="Clears non-favorited projects; favorites are preserved">
+                Clear Recent
               </Button>
             </div>
           </div>
