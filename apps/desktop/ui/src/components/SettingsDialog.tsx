@@ -102,7 +102,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
               <span>Auto-reopen last project on startup</span>
             </label>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-2)' }}>
-              <span style={{ fontSize: '14px' }}>Recent projects ({recentCount})</span>
+              <span style={{ fontSize: '14px' }}>Recent projects ({recentCount}) — favorites preserved</span>
               <Button onClick={handleClearRecent} disabled={recentCount === 0} title="Clears non-favorited projects; favorites are preserved">
                 Clear Recent
               </Button>
