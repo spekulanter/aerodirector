@@ -46,7 +46,11 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
     .filter((e) => !e.favorite)
     .filter((e) => {
       if (!searchQuery) return true;
-      return displayName(e.path).toLowerCase().includes(searchQuery.toLowerCase());
+      const query = searchQuery.toLowerCase();
+      return (
+        displayName(e.path).toLowerCase().includes(query) ||
+        parentFolder(e.path).toLowerCase().includes(query)
+      );
     })
     .sort((a, b) =>
       sortMode === 'name'
