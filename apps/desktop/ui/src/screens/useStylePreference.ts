@@ -4,21 +4,32 @@ import type { OneTapStyle } from '../bindings';
 export const STORAGE_KEY = 'aerodirector.onetap.style';
 export const DEFAULT_STYLE: OneTapStyle = 'Highlight';
 
-export function readStoredStyle(): OneTapStyle {
-  if (typeof localStorage === 'undefined') return DEFAULT_STYLE;
+function safeLocalStorage(): Storage | null {
   try {
-    const stored = localStorage.getItem(STORAGE_KEY);
+    if (typeof localStorage === 'undefined') return null;
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function readStoredStyle(): OneTapStyle {
+  const storage = safeLocalStorage();
+  if (!storage) return DEFAULT_STYLE;
+  try {
+    const stored = storage.getItem(STORAGE_KEY);
     if (stored === 'Highlight' || stored === 'Cinematic') return stored;
   } catch {
-    // localStorage unavailable or access denied
+    // localStorage access denied
   }
   return DEFAULT_STYLE;
 }
 
 export function writeStoredStyle(style: OneTapStyle): void {
-  if (typeof localStorage === 'undefined') return;
+  const storage = safeLocalStorage();
+  if (!storage) return;
   try {
-    localStorage.setItem(STORAGE_KEY, style);
+    storage.setItem(STORAGE_KEY, style);
   } catch {
     // localStorage unavailable or quota exceeded
   }
