@@ -42,7 +42,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
   return (
     <Modal onClose={onClose} aria-label="Application settings">
       <h2 style={{ margin: 0, fontSize: 'var(--font-lg)' }}>Settings</h2>
-      
+
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)', maxHeight: '60vh', overflowY: 'auto' }}>
         <section>
           <h3 style={{ fontSize: '13px', margin: '0 0 var(--space-2) 0', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
