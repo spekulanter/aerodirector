@@ -8,6 +8,7 @@ const MAX_ENTRIES = 10;
 export interface RecentEntry {
   path: string;
   lastOpened: number;
+  favorite?: boolean;
 }
 
 // Parse raw JSON safely; return [] on any corruption. Entries must have a
@@ -56,18 +57,42 @@ export function getRecentProjects(): RecentEntry[] {
 }
 
 // Add or refresh an entry. Deduplicates by exact path, moves it to the front,
-// and caps at MAX_ENTRIES. Ignores non-absolute / demo paths.
+// and caps at MAX_ENTRIES. Ignores non-absolute / demo paths. Preserves the
+// favorite flag when refreshing an existing entry.
 export function recordRecentProject(path: string): void {
   if (!isValidPath(path)) return;
-  const list = getRecentProjects().filter((e) => e.path !== path);
-  list.unshift({ path, lastOpened: Date.now() });
-  if (list.length > MAX_ENTRIES) list.length = MAX_ENTRIES;
-  safeSetItem(STORAGE_KEY, JSON.stringify(list));
+  const list = getRecentProjects();
+  const existing = list.find((e) => e.path === path);
+  const favorite = existing?.favorite ?? false;
+  const filtered = list.filter((e) => e.path !== path);
+  filtered.unshift({ path, lastOpened: Date.now(), favorite });
+  if (filtered.length > MAX_ENTRIES) filtered.length = MAX_ENTRIES;
+  safeSetItem(STORAGE_KEY, JSON.stringify(filtered));
 }
 
 export function removeRecentProject(path: string): void {
   const list = getRecentProjects().filter((e) => e.path !== path);
   safeSetItem(STORAGE_KEY, JSON.stringify(list));
+}
+
+// Toggle the favorite flag on an entry. No-op if the path is not in the list.
+// Favorites survive re-recording (recordRecentProject preserves the flag).
+export function toggleFavoriteProject(path: string): void {
+  const list = getRecentProjects();
+  const entry = list.find((e) => e.path === path);
+  if (!entry) return;
+  entry.favorite = !entry.favorite;
+  safeSetItem(STORAGE_KEY, JSON.stringify(list));
+}
+
+// Remove all non-favorited entries. Favorites are preserved intact. Returns
+// the number of entries removed so callers can show feedback or skip no-ops.
+export function clearAllRecentProjects(): number {
+  const before = getRecentProjects();
+  const kept = before.filter((e) => e.favorite);
+  if (kept.length === before.length) return 0;
+  safeSetItem(STORAGE_KEY, JSON.stringify(kept));
+  return before.length - kept.length;
 }
 
 // Paths must be absolute-looking and not the demo sentinel. The native host
@@ -83,6 +108,13 @@ function isValidPath(path: string): boolean {
   return /^\\\\[^\\/]+[\\/]/.test(path);
 }
 
+export function isNetworkPath(path: string): boolean {
+  const p = path.replace(/\//g, '\\');
+  if (p.startsWith('\\\\?\\UNC\\')) return p.length > '\\\\?\\UNC\\'.length;
+  if (p.startsWith('\\\\?\\')) return false;
+  return /^\\\\[^\\]+/.test(p);
+}
+
 // Whether a failed project_open result confirms the recent entry is stale
 // (file gone) rather than transient. The native contract maps every
 // std::fs failure — NotFound AND permission / network-share errors — to the
@@ -92,7 +124,12 @@ function isValidPath(path: string): boolean {
 // "missing file" from "transient I/O", so entries are preserved on all
 // failures and the error is surfaced instead. If the host later exposes a
 // distinct not-found code, match it here to re-enable targeted removal.
-export function shouldRemoveRecentOnOpenFailure(error: unknown): boolean {
+//
+// A UNC / network path is never treated as confirmed-missing: an offline host
+// or share can surface NotFound (Win32 53/67), so those entries are kept even
+// when the code is "not_found".
+export function shouldRemoveRecentOnOpenFailure(error: unknown, path?: string): boolean {
+  if (path !== undefined && isNetworkPath(path)) return false;
   const code =
     typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string'
       ? (error as { code: string }).code

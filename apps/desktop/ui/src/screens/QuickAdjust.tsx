@@ -13,7 +13,12 @@ import {
   quickAdjustSubmitBlockReason,
   quickAdjustExplainer,
   DEFAULT_QUICK_ADJUST_SCOPE,
+  DEFAULT_QUICK_ADJUST_STYLE,
+  DEFAULT_QUICK_ADJUST_DURATION_PRESET,
+  DEFAULT_QUICK_ADJUST_CUSTOM_DURATION,
   QUICK_ADJUST_SCOPE_OPTIONS,
+  formatDurationLabel,
+  suggestDurationPreset,
 } from './quickAdjustModel';
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
@@ -29,8 +34,8 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
 
   const [scope, setScope] = useState<RegenScope>(DEFAULT_QUICK_ADJUST_SCOPE);
   const [style, setStyle] = useStylePreference();
-  const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
-  const [customDuration, setCustomDuration] = useState<string>('30');
+  const [durationPreset, setDurationPreset] = useState<number | 'custom'>(DEFAULT_QUICK_ADJUST_DURATION_PRESET);
+  const [customDuration, setCustomDuration] = useState<string>(DEFAULT_QUICK_ADJUST_CUSTOM_DURATION);
 
   const [cancelling, setCancelling] = useState(false);
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
@@ -58,6 +63,18 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   }, [disposition]);
 
   const clipCount = state?.timeline.clips.length ?? 0;
+
+  // Auto-select the duration preset closest to the current timeline duration.
+  // Runs once when clips become available (initial load or project switch).
+  const durationPresets = [30, 60, 90] as const;
+  useEffect(() => {
+    if (!state || clipCount === 0) return;
+    const currentSec = Math.max(...state.timeline.clips.map((c) => c.sequence_start + c.duration));
+    const suggestion = suggestDurationPreset(currentSec, durationPresets);
+    setDurationPreset(suggestion.preset);
+    setCustomDuration(suggestion.customValue);
+  }, [state, clipCount]);
+
   const eligibility = quickAdjustEligibilityMessage({
     mode,
     project: state === null ? null : { mediaCount: state.media.length, clipCount },
@@ -108,6 +125,14 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     setStaleNote(false);
     setErrorMsg(null);
     setCancelRequested(null);
+  };
+
+  const handleResetDefaults = () => {
+    setScope(DEFAULT_QUICK_ADJUST_SCOPE);
+    setStyle(DEFAULT_QUICK_ADJUST_STYLE);
+    setDurationPreset(DEFAULT_QUICK_ADJUST_DURATION_PRESET);
+    setCustomDuration(DEFAULT_QUICK_ADJUST_CUSTOM_DURATION);
+    setErrorMsg(null);
   };
 
   // "Go to Studio" acknowledges the job and navigates.
@@ -211,10 +236,10 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Target Duration</strong></label>
-            {[30, 60, 90].map((secs) => (
+            {durationPresets.map((secs) => (
               <label key={secs}>
                 <input type="radio" checked={durationPreset === secs} onChange={() => setDurationPreset(secs)} />
-                {secs} seconds
+                {formatDurationLabel(secs)}
               </label>
             ))}
             <label>
@@ -235,6 +260,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
 
           <div className="Home-actions" style={{ marginTop: '20px' }}>
             <Button onClick={() => setScreen('Studio')}>Back</Button>
+            <Button onClick={handleResetDefaults}>Reset to defaults</Button>
             <Button primary onClick={() => void handleSubmit()} disabled={blockReason !== null}>
               {scope === 'EndOfTimeline' ? 'Regenerate tail' : 'Regenerate all unprotected parts'}
             </Button>

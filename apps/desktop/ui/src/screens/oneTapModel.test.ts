@@ -3,7 +3,7 @@
 // and the stale-session note transition. Self-asserting script, same convention
 // as ../project/jobReducer.test.ts.
 // Run: node --experimental-strip-types src/screens/oneTapModel.test.ts
-import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, submitBlockReason } from './oneTapModel.ts';
+import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, planContextSummary, submitBlockReason } from './oneTapModel.ts';
 import type { JobDisposition } from './oneTapModel.ts';
 import { initialOneTapStaleState, oneTapStaleReducer } from './oneTapSession.ts';
 import type { OneTapStaleState } from './oneTapSession.ts';
@@ -52,6 +52,28 @@ assert(generationKind(1) === 'Regenerate' && generationKind(40) === 'Regenerate'
   assert(submitBlockReason({ ...open, otherJobActive: true }) !== null, 'running import/export blocks regeneration');
 }
 assert(eligibilityMessage({ mode: 'native', project: { mediaCount: 2, clipCount: 0 } }) === null, 'eligible project allowed');
+
+// Plan context summary: human-readable description of what a submission will do.
+assert(
+  planContextSummary('OneTap', 'Highlight', 30, 5, 0) === 'Create a 30s Highlight from 5 media items',
+  'One Tap summary with multiple media',
+);
+assert(
+  planContextSummary('OneTap', 'Cinematic', 60, 1, 0) === 'Create a 60s Cinematic from 1 media item',
+  'One Tap summary singular media',
+);
+assert(
+  planContextSummary('Regenerate', 'Highlight', 45, 3, 2) === 'Regenerate tail (2 clips on timeline) — 45s Highlight',
+  'Regenerate summary with multiple clips',
+);
+assert(
+  planContextSummary('Regenerate', 'Cinematic', 90, 4, 1) === 'Regenerate tail (1 clip on timeline) — 90s Cinematic',
+  'Regenerate summary singular clip',
+);
+assert(
+  planContextSummary('OneTap', 'Highlight', 15, 0, 0) === 'Create a 15s Highlight from 0 media items',
+  'Zero media still renders (eligibility gate blocks submit separately)',
+);
 
 // Dispositions.
 assert(classifyJob(undefined) === 'pending', 'no status yet is pending, not success');

@@ -64,6 +64,9 @@ export function trimAction({ clips, selectedId, edge, extend, busy, grid }: Trim
   if (!selectedClip) {
     return { kind: 'disabled', label, reason: 'Selected clip is not on the timeline.' };
   }
+  if (selectedClip.protected) {
+    return { kind: 'disabled', label, reason: 'Clip is protected.' };
+  }
 
   // ±1 frame in sequence flicks.
   const step = Number(grid);

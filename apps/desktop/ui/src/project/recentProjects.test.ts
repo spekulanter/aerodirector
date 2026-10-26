@@ -2,10 +2,13 @@
 // read normalization, and the open-failure removal policy.
 // Run: node --experimental-strip-types src/project/recentProjects.test.ts
 import {
+  clearAllRecentProjects,
   getRecentProjects,
   recordRecentProject,
   removeRecentProject,
   shouldRemoveRecentOnOpenFailure,
+  isNetworkPath,
+  toggleFavoriteProject,
 } from './recentProjects.ts';
 
 function assert(cond: boolean, what: string) {
@@ -269,6 +272,314 @@ function reset() {
   const staleError = { code: 'not_found', message: 'gone' };
   if (shouldRemoveRecentOnOpenFailure(staleError)) removeRecentProject('/a/one.json');
   assert(getRecentProjects().length === 0, 'confirmed-stale reopen removes the recent entry');
+}
+
+// Unavailable UNC / network shares can report NotFound; never remove those.
+{
+  reset();
+  const nf = { code: 'not_found', message: 'bad netpath' };
+  for (const p of ['\\\\server\\share\\p.json', '//server/share/p.json', '\\\\?\\UNC\\server\\share\\p.json']) {
+    assert(isNetworkPath(p), `network path: ${p}`);
+    assert(!shouldRemoveRecentOnOpenFailure(nf, p), `not_found on network path preserves entry: ${p}`);
+  }
+  for (const p of ['/a/one.json', 'C:\\gone\\p.json', '\\\\?\\C:\\gone\\p.json']) {
+    assert(!isNetworkPath(p), `local path: ${p}`);
+    assert(shouldRemoveRecentOnOpenFailure(nf, p), `not_found on local path removes entry: ${p}`);
+  }
+  recordRecentProject('\\\\server\\share\\p.json');
+  if (shouldRemoveRecentOnOpenFailure(nf, '\\\\server\\share\\p.json')) removeRecentProject('\\\\server\\share\\p.json');
+  assert(getRecentProjects().length === 1, 'unavailable UNC reopen keeps the recent entry');
+}
+
+// --- Favorite toggle ---
+
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  toggleFavoriteProject('/a/one.json');
+  const list = getRecentProjects();
+  const aEntry = list.find((e) => e.path === '/a/one.json');
+  const bEntry = list.find((e) => e.path === '/b/two.json');
+  assert(aEntry?.favorite === true, 'toggled entry is favorite');
+  assert(!bEntry?.favorite, 'untouched entry is not favorite');
+}
+
+// Toggle off removes the favorite flag.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  toggleFavoriteProject('/a/one.json');
+  toggleFavoriteProject('/a/one.json');
+  const list = getRecentProjects();
+  assert(list[0].favorite === false, 'double toggle removes favorite');
+}
+
+// Toggle on a non-existent path is a no-op.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  toggleFavoriteProject('/does/not/exist.json');
+  assert(getRecentProjects().length === 1, 'toggle on missing path is a no-op');
+}
+
+// Favorite survives recordRecentProject refresh.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  toggleFavoriteProject('/a/one.json');
+  recordRecentProject('/a/one.json');
+  const list = getRecentProjects();
+  assert(list[0].favorite === true, 'favorite survives re-recording');
+  assert(list.length === 1, 're-recording does not duplicate');
+}
+
+// Removal drops the favorite flag (entry is gone).
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  toggleFavoriteProject('/a/one.json');
+  removeRecentProject('/a/one.json');
+  assert(getRecentProjects().length === 0, 'removing a favorite drops the entry');
+}
+
+// Read normalization preserves the favorite field.
+{
+  reset();
+  store.set('aerodirector:recentProjects', JSON.stringify([
+    { path: '/a.json', lastOpened: 200, favorite: true },
+    { path: '/b.json', lastOpened: 100 },
+  ]));
+  const list = getRecentProjects();
+  assert(list[0].favorite === true, 'favorite field survives read normalization');
+  assert(list[1].favorite === undefined, 'non-favorite has no favorite field');
+}
+
+// --- Clear all non-favorited ---
+
+// Clear removes all non-favorited entries.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  recordRecentProject('/c/three.json');
+  const removed = clearAllRecentProjects();
+  assert(removed === 3, 'clear returns count of removed entries');
+  assert(getRecentProjects().length === 0, 'all entries removed');
+}
+
+// Clear preserves favorited entries.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  recordRecentProject('/c/three.json');
+  toggleFavoriteProject('/b/two.json');
+  const removed = clearAllRecentProjects();
+  assert(removed === 2, 'clear returns count of non-favorite entries removed');
+  const list = getRecentProjects();
+  assert(list.length === 1, 'only favorite survives');
+  assert(list[0].path === '/b/two.json', 'favorite entry preserved');
+  assert(list[0].favorite === true, 'favorite flag intact');
+}
+
+// Clear on empty list is a no-op returning 0.
+{
+  reset();
+  const removed = clearAllRecentProjects();
+  assert(removed === 0, 'clear on empty returns 0');
+  assert(getRecentProjects().length === 0, 'still empty after clear');
+}
+
+// Clear when all entries are favorites is a no-op returning 0.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  toggleFavoriteProject('/a/one.json');
+  toggleFavoriteProject('/b/two.json');
+  const removed = clearAllRecentProjects();
+  assert(removed === 0, 'clear with all favorites returns 0');
+  assert(getRecentProjects().length === 2, 'all favorites preserved');
+}
+
+// New entries can be added after clear.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  clearAllRecentProjects();
+  recordRecentProject('/b/two.json');
+  const list = getRecentProjects();
+  assert(list.length === 1, 'new entry after clear');
+  assert(list[0].path === '/b/two.json', 'new entry stored correctly');
+}
+
+// --- Sort mode: UI-layer sorting by name or most recent ---
+// The data layer returns most-recent-first; the Home component re-sorts
+// non-favorite entries based on user selection. These tests verify the
+// sorting logic that the component applies.
+
+// Helper: simulate the component's displayName extraction.
+function displayName(path: string): string {
+  const base = path.split(/[\\/]/).pop() ?? path;
+  return base.replace(/\.json$/i, '');
+}
+
+// Sort by name: alphabetical by displayName, case-insensitive.
+{
+  reset();
+  recordRecentProject('/z/zebra.json');
+  recordRecentProject('/a/apple.json');
+  recordRecentProject('/m/mango.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  const sortedByName = [...recents].sort((a, b) =>
+    displayName(a.path).localeCompare(displayName(b.path)),
+  );
+  assert(sortedByName[0].path === '/a/apple.json', 'name sort: apple first');
+  assert(sortedByName[1].path === '/m/mango.json', 'name sort: mango second');
+  assert(sortedByName[2].path === '/z/zebra.json', 'name sort: zebra third');
+}
+
+// Sort by recent: most-recent-first by lastOpened (default order from getRecentProjects).
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  recordRecentProject('/c/three.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  const sortedByRecent = [...recents].sort((a, b) => b.lastOpened - a.lastOpened);
+  assert(sortedByRecent[0].path === '/c/three.json', 'recent sort: most recent first');
+  assert(sortedByRecent[2].path === '/a/one.json', 'recent sort: oldest last');
+}
+
+// Favorites are excluded from the sorted recents list (component filters them out).
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  recordRecentProject('/c/three.json');
+  toggleFavoriteProject('/b/two.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  assert(recents.length === 2, 'favorites excluded from recents');
+  assert(recents.every((e) => e.path !== '/b/two.json'), 'favorite not in recents list');
+  const sortedByName = [...recents].sort((a, b) =>
+    displayName(a.path).localeCompare(displayName(b.path)),
+  );
+  assert(sortedByName[0].path === '/a/one.json', 'name sort: apple first (no favorite)');
+  assert(sortedByName[1].path === '/c/three.json', 'name sort: cherry second (no favorite)');
+}
+
+// Name sort is case-insensitive (localeCompare default behavior).
+{
+  reset();
+  recordRecentProject('/z/Zebra.json');
+  recordRecentProject('/a/apple.json');
+  recordRecentProject('/m/Mango.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  const sortedByName = [...recents].sort((a, b) =>
+    displayName(a.path).localeCompare(displayName(b.path)),
+  );
+  assert(sortedByName[0].path === '/a/apple.json', 'case-insensitive: apple first');
+  assert(sortedByName[1].path === '/m/Mango.json', 'case-insensitive: Mango second');
+  assert(sortedByName[2].path === '/z/Zebra.json', 'case-insensitive: Zebra third');
+}
+
+// --- Search filter: UI-layer filtering by displayName substring ---
+// The Home component filters non-favorite entries by a case-insensitive
+// substring match on displayName. These tests verify the filtering logic
+// that the component applies.
+
+// Helper: simulate the component's search filter.
+function matchesSearch(path: string, query: string): boolean {
+  if (!query) return true;
+  return displayName(path).toLowerCase().includes(query.toLowerCase());
+}
+
+// Empty query matches all entries.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  recordRecentProject('/c/three.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  const filtered = recents.filter((e) => matchesSearch(e.path, ''));
+  assert(filtered.length === 3, 'empty query matches all entries');
+}
+
+// Search filters by displayName substring, case-insensitive.
+{
+  reset();
+  recordRecentProject('/projects/AlphaCut.json');
+  recordRecentProject('/projects/BetaRender.json');
+  recordRecentProject('/projects/GammaEdit.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  const filtered = recents.filter((e) => matchesSearch(e.path, 'alpha'));
+  assert(filtered.length === 1, 'search matches one entry');
+  assert(filtered[0].path === '/projects/AlphaCut.json', 'search matches AlphaCut');
+}
+
+// Search is case-insensitive.
+{
+  reset();
+  recordRecentProject('/projects/AlphaCut.json');
+  recordRecentProject('/projects/alphav2.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  const filtered = recents.filter((e) => matchesSearch(e.path, 'ALPHA'));
+  assert(filtered.length === 2, 'case-insensitive search matches both');
+}
+
+// Search with no matches returns empty list.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  const filtered = recents.filter((e) => matchesSearch(e.path, 'nonexistent'));
+  assert(filtered.length === 0, 'no matches returns empty');
+}
+
+// Search combined with sort: filter first, then sort.
+{
+  reset();
+  recordRecentProject('/z/Zebra.json');
+  recordRecentProject('/a/Apple.json');
+  recordRecentProject('/m/Mango.json');
+  recordRecentProject('/b/Apricot.json');
+  const list = getRecentProjects();
+  const recents = list.filter((e) => !e.favorite);
+  const filtered = recents.filter((e) => matchesSearch(e.path, 'a'));
+  const sorted = [...filtered].sort((a, b) =>
+    displayName(a.path).localeCompare(displayName(b.path)),
+  );
+  assert(sorted.length === 4, 'search+sort: four entries match "a"');
+  assert(sorted[0].path === '/a/Apple.json', 'search+sort: Apple first');
+  assert(sorted[1].path === '/b/Apricot.json', 'search+sort: Apricot second');
+  assert(sorted[2].path === '/m/Mango.json', 'search+sort: Mango third');
+  assert(sorted[3].path === '/z/Zebra.json', 'search+sort: Zebra fourth');
+}
+
+// Search does not affect favorites (favorites are always shown).
+{
+  reset();
+  recordRecentProject('/a/Alpha.json');
+  recordRecentProject('/b/Beta.json');
+  toggleFavoriteProject('/b/Beta.json');
+  const list = getRecentProjects();
+  const favorites = list.filter((e) => e.favorite);
+  const recents = list.filter((e) => !e.favorite);
+  const filteredRecents = recents.filter((e) => matchesSearch(e.path, 'alpha'));
+  assert(favorites.length === 1, 'favorites unaffected by search');
+  assert(favorites[0].path === '/b/Beta.json', 'favorite still shown');
+  assert(filteredRecents.length === 1, 'search filters recents only');
+  assert(filteredRecents[0].path === '/a/Alpha.json', 'search matches Alpha in recents');
 }
 
 console.log('recentProjects.test.ts: ok');

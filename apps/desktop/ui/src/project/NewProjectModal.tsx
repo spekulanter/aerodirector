@@ -43,6 +43,18 @@ interface NewProjectModalProps {
   onCancel: () => void;
 }
 
+interface ResolutionPreset {
+  label: string;
+  width: number;
+  height: number;
+}
+
+const RESOLUTION_PRESETS: ResolutionPreset[] = [
+  { label: '4K (3840×2160)', width: 3840, height: 2160 },
+  { label: '1080p (1920×1080)', width: 1920, height: 1080 },
+  { label: '720p (1280×720)', width: 1280, height: 720 },
+];
+
 export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalProps) {
   const [frameRate, setFrameRate] = useState<FrameRate>('30000/1001');
   const [width, setWidth] = useState(3840);
@@ -62,14 +74,65 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
           ))}
         </select>
       </label>
-      <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-        Width
-        <input type="number" value={width} onChange={(e) => setWidth(e.target.valueAsNumber)} />
-      </label>
-      <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-        Height
-        <input type="number" value={height} onChange={(e) => setHeight(e.target.valueAsNumber)} />
-      </label>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+        <span style={{ fontSize: '0.9em', color: 'var(--color-text-muted)' }}>Resolution preset</span>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {RESOLUTION_PRESETS.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => {
+                setWidth(preset.width);
+                setHeight(preset.height);
+              }}
+              style={{
+                padding: '6px 12px',
+                border: '1px solid var(--color-border)',
+                borderRadius: '4px',
+                background: width === preset.width && height === preset.height ? 'var(--color-primary)' : 'var(--color-bg-secondary)',
+                color: width === preset.width && height === preset.height ? 'white' : 'var(--color-text)',
+                cursor: 'pointer',
+                fontSize: '0.85em',
+              }}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-end' }}>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1 }}>
+          Width
+          <input type="number" min={1} step={1} value={width} onChange={(e) => setWidth(e.target.valueAsNumber)} />
+        </label>
+        <button
+          type="button"
+          onClick={() => {
+            const w = width;
+            setWidth(height);
+            setHeight(w);
+          }}
+          style={{
+            padding: '8px 12px',
+            border: '1px solid var(--color-border)',
+            borderRadius: '4px',
+            background: 'var(--color-bg-secondary)',
+            color: 'var(--color-text)',
+            cursor: 'pointer',
+            fontSize: '1.2em',
+            lineHeight: 1,
+            marginBottom: '2px',
+          }}
+          title="Swap width and height"
+          aria-label="Swap width and height"
+        >
+          ⇄
+        </button>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1 }}>
+          Height
+          <input type="number" min={1} step={1} value={height} onChange={(e) => setHeight(e.target.valueAsNumber)} />
+        </label>
+      </div>
       {invalid && <div style={{ color: 'var(--color-danger)' }}>Width and height must be positive integers.</div>}
       <div className="Modal-actions">
         <Button onClick={onCancel} disabled={busy}>Cancel</Button>

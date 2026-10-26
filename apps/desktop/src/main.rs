@@ -29,7 +29,13 @@ impl From<SessionError> for ApiError {
             SessionError::UnknownMedia(_) => "unknown_media",
             SessionError::UnknownFormatVersion(_) => "unknown_format_version",
             SessionError::SourceWindowTooShort { .. } => "source_window_too_short",
-            SessionError::Io(_) => "io",
+            SessionError::Io(io_err) => {
+                if io_err.kind() == std::io::ErrorKind::NotFound {
+                    "not_found"
+                } else {
+                    "io"
+                }
+            }
             SessionError::InvalidSourceRange
             | SessionError::InexactDuration
             | SessionError::InvalidMedia
@@ -46,6 +52,31 @@ impl From<SessionError> for ApiError {
             message: error.to_string(),
         }
     }
+}
+/// UNC (`\\server\share\…`, `\\?\UNC\…`) or `//server/share/…` paths.
+/// A NotFound here (e.g. Win32 53/67) can mean the host or share is merely
+/// unreachable, so it is not proof the project file is gone.
+fn is_network_path(path: &str) -> bool {
+    let p = path.replace('/', "\\");
+    if let Some(r) = p.strip_prefix("\\\\?\\UNC\\") {
+        return !r.is_empty();
+    }
+    if p.starts_with("\\\\?\\") {
+        return false;
+    }
+    p.strip_prefix("\\\\")
+        .and_then(|rest| rest.split('\\').next())
+        .is_some_and(|server| !server.is_empty())
+}
+
+/// project_open failure mapping: a NotFound on a network path is reported as
+/// "io" (possibly transient) rather than the definite "not_found".
+fn open_error(path: &str, error: SessionError) -> ApiError {
+    let mut api = ApiError::from(error);
+    if api.code == "not_found" && is_network_path(path) {
+        api.code = "io".into();
+    }
+    api
 }
 struct OpenProject {
     epoch: u64,
@@ -115,7 +146,7 @@ fn project_new(
 #[tauri::command]
 #[specta::specta]
 fn project_open(state: State<'_, AppState>, path: String) -> Result<ProjectState, ApiError> {
-    let session = ProjectSession::open(&path).map_err(ApiError::from)?;
+    let session = ProjectSession::open(&path).map_err(|e| open_error(&path, e))?;
     let mut guard = lock(&state)?;
     state.jobs.cancel_all();
     *guard = Some(OpenProject {
@@ -302,7 +333,8 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         jobs::regenerate_tail,
         jobs::regenerate_unprotected,
         jobs::cancel_job,
-        jobs::job_status
+        jobs::job_status,
+        jobs::reveal_in_explorer
     ])
 }
 fn main() {
@@ -492,5 +524,91 @@ mod tests {
             }
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn api_error_maps_not_found_io_to_not_found_code() {
+        let io_err = std::io::Error::new(std::io::ErrorKind::NotFound, "no such file");
+        let api_err = ApiError::from(SessionError::Io(io_err));
+        assert_eq!(api_err.code, "not_found");
+        assert!(api_err.message.contains("no such file"));
+    }
+
+    #[test]
+    fn api_error_maps_permission_denied_io_to_io_code() {
+        let io_err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "access denied");
+        let api_err = ApiError::from(SessionError::Io(io_err));
+        assert_eq!(api_err.code, "io");
+    }
+
+    #[test]
+    fn api_error_maps_other_io_kinds_to_io_code() {
+        for kind in [
+            std::io::ErrorKind::ConnectionRefused,
+            std::io::ErrorKind::TimedOut,
+            std::io::ErrorKind::Interrupted,
+        ] {
+            let io_err = std::io::Error::new(kind, "transient");
+            let api_err = ApiError::from(SessionError::Io(io_err));
+            assert_eq!(api_err.code, "io", "kind {kind:?} should map to io");
+        }
+    }
+
+    #[test]
+    fn project_open_nonexistent_path_returns_not_found() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        let state = app.state::<AppState>();
+        let err = project_open(state, "/nonexistent/path/that/does/not/exist.json".into())
+            .err()
+            .expect("open must fail");
+        assert_eq!(err.code, "not_found");
+    }
+
+    #[test]
+    fn network_path_detection() {
+        for p in [
+            r"\\server\share\p.json",
+            "//server/share/p.json",
+            r"\\?\UNC\server\share\p.json",
+        ] {
+            assert!(is_network_path(p), "{p}");
+        }
+        for p in [
+            "/nonexistent/p.json",
+            r"C:\p.json",
+            r"\\?\C:\p.json",
+            r"\\",
+            "",
+        ] {
+            assert!(!is_network_path(p), "{p}");
+        }
+    }
+
+    #[test]
+    fn open_error_unavailable_network_path_is_io_not_not_found() {
+        let nf = || {
+            SessionError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "bad netpath",
+            ))
+        };
+        let err = open_error(r"\\offline-host\share\p.json", nf());
+        assert_eq!(err.code, "io");
+        assert!(err.message.contains("bad netpath"));
+        // truly missing local paths stay definite
+        assert_eq!(open_error("/nonexistent/p.json", nf()).code, "not_found");
+        assert_eq!(open_error(r"C:\gone\p.json", nf()).code, "not_found");
+    }
+
+    #[test]
+    fn project_open_unavailable_unc_path_is_not_definitely_missing() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        let state = app.state::<AppState>();
+        let err = project_open(state, r"\\aero-offline-host.invalid\share\p.json".into())
+            .err()
+            .expect("open must fail");
+        assert_ne!(err.code, "not_found");
     }
 }
