@@ -12,7 +12,7 @@ export function ProgressBar({ progress }: ProgressBarProps) {
       aria-valuenow={clamped}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-label="Progress"
+      aria-label={`Progress: ${clamped}%`}
       style={{ width: '100%', background: '#333', height: '10px', borderRadius: 'var(--radius-sm)', position: 'relative' }}
     >
       <div style={{
