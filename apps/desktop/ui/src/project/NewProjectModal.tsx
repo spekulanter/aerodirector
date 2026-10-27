@@ -1,6 +1,6 @@
 // New Project dialog: collects the exact command parameters (frame rate,
 // width, height) and forwards them to the real project_new command.
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { FrameRate } from '../bindings';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
@@ -59,10 +59,30 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
   const [frameRate, setFrameRate] = useState<FrameRate>('30000/1001');
   const [width, setWidth] = useState(3840);
   const [height, setHeight] = useState(2160);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const invalid =
     !Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 4294967295 || height > 4294967295;
+
+  useEffect(() => {
+    const container = dialogRef.current;
+    if (!container) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || busy || invalid) return;
+      const target = e.target as HTMLElement;
+      const tag = target.tagName;
+      if (tag === 'BUTTON' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (tag === 'INPUT' && (target as HTMLInputElement).type !== 'number') return;
+      if (target.closest('form')) return;
+      e.preventDefault();
+      onCreate(frameRate, width, height);
+    };
+    container.addEventListener('keydown', handleKeyDown);
+    return () => container.removeEventListener('keydown', handleKeyDown);
+  }, [busy, invalid, frameRate, width, height, onCreate]);
+
   return (
-    <Modal>
+    <Modal onClose={busy ? undefined : onCancel}>
+      <div ref={dialogRef}>
       <h2>New Project</h2>
       <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
         Frame rate
@@ -139,6 +159,7 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
         <Button primary disabled={busy || invalid} onClick={() => onCreate(frameRate, width, height)}>
           Create
         </Button>
+      </div>
       </div>
     </Modal>
   );
