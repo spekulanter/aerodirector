@@ -84,7 +84,7 @@ export function KeyboardShortcutsDialog({ onClose }: KeyboardShortcutsDialogProp
         ))}
       </div>
       <div className="Modal-actions">
-        <Button onClick={onClose}>Close</Button>
+        <Button size="small" onClick={onClose}>Close</Button>
       </div>
     </Modal>
   );
