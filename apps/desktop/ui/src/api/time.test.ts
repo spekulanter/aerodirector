@@ -126,6 +126,18 @@ assertEqual(formatDurationCompact(7384n * 30n, rate30), '2:03:04');
 const frames90s = BigInt(Math.round(90 * 29.97));
 assertEqual(formatDurationCompact(frames90s, rate2997), '1:29');
 
+// formatDurationCompact — fractional rate, one frame past 1-hour boundary
+// 107893 frames at 30000/1001 fps = 107893*1001/30000 = 3600.001s → floor = 3600s → 1:00:00
+assertEqual(formatDurationCompact(107893n, rate2997), '1:00:00');
+
+// formatDurationCompact — fractional rate, exactly 1 hour
+// 107892 frames at 30000/1001 fps = 107892*1001/30000 = 3599.966s → floor = 3599s → 59:59
+assertEqual(formatDurationCompact(107892n, rate2997), '59:59');
+
+// formatDurationCompact — fractional-second rounding (floor)
+// 871 frames at 30000/1001 fps = 871*1001/30000 = 29.033s → floor = 29s → 0:29
+assertEqual(formatDurationCompact(871n, rate2997), '0:29');
+
 // formatDurationCompact — zero frame rate returns 0:00
 const zeroRate: Rational = { num: 0n, den: 1n };
 assertEqual(formatDurationCompact(100n, zeroRate), '0:00');
