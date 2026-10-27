@@ -1,6 +1,7 @@
 import type { ExactTime } from '../bindings';
 
 const MAX_DIGITS = 18;
+const MAX_EXPONENT = 1000;
 
 function gcdBigInt(a: bigint, b: bigint): bigint {
   a = a < 0n ? -a : a;
@@ -11,6 +12,14 @@ function gcdBigInt(a: bigint, b: bigint): bigint {
   return a;
 }
 
+export function compareExactTime(a: ExactTime, b: ExactTime): number {
+  const lhs = BigInt(a.num) * BigInt(b.den);
+  const rhs = BigInt(b.num) * BigInt(a.den);
+  if (lhs < rhs) return -1;
+  if (lhs > rhs) return 1;
+  return 0;
+}
+
 export function parseDecimalExactTime(input: string): ExactTime | null {
   const trimmed = input.trim();
   if (trimmed === '') return null;
@@ -19,10 +28,53 @@ export function parseDecimalExactTime(input: string): ExactTime | null {
   const match = trimmed.match(/^([+-]?\d*\.?\d+)(?:[eE]([+-]?\d+))?$/);
   if (!match) return null;
 
-  const mantissa = match[1];
-  const exponent = match[2] ? parseInt(match[2], 10) : 0;
+  const rawMantissa = match[1];
+  const rawExponentStr = match[2];
 
-  if (mantissa.startsWith('-')) return null;
+  if (rawMantissa.startsWith('-')) return null;
+
+  const mantissa = rawMantissa.startsWith('+') ? rawMantissa.slice(1) : rawMantissa;
+
+  if (rawExponentStr !== undefined) {
+    const expDigits = rawExponentStr.replace(/^[+-]/, '');
+    if (expDigits.length > 4) return null;
+    const exponent = parseInt(rawExponentStr, 10);
+    if (!Number.isFinite(exponent) || exponent < -MAX_EXPONENT || exponent > MAX_EXPONENT) return null;
+
+    const dotIndex = mantissa.indexOf('.');
+    let intPart: string;
+    let fracPart: string;
+
+    if (dotIndex === -1) {
+      intPart = mantissa;
+      fracPart = '';
+    } else {
+      intPart = mantissa.slice(0, dotIndex) || '0';
+      fracPart = mantissa.slice(dotIndex + 1);
+    }
+
+    const ten = 10n;
+    const fracDigits = BigInt(fracPart.length);
+
+    let num = BigInt(intPart) * (ten ** fracDigits) + (fracPart.length > 0 ? BigInt(fracPart) : 0n);
+    let den = ten ** fracDigits;
+
+    if (exponent > 0) {
+      num *= ten ** BigInt(exponent);
+    } else if (exponent < 0) {
+      den *= ten ** BigInt(-exponent);
+    }
+
+    if (num.toString().length > MAX_DIGITS || den.toString().length > MAX_DIGITS) return null;
+
+    if (num === 0n) return { num: '0', den: '1' };
+
+    const g = gcdBigInt(num, den);
+    num /= g;
+    den /= g;
+
+    return { num: num.toString(), den: den.toString() };
+  }
 
   const dotIndex = mantissa.indexOf('.');
   let intPart: string;
@@ -42,12 +94,6 @@ export function parseDecimalExactTime(input: string): ExactTime | null {
   let num = BigInt(intPart) * (ten ** fracDigits) + (fracPart.length > 0 ? BigInt(fracPart) : 0n);
   let den = ten ** fracDigits;
 
-  if (exponent > 0) {
-    num *= ten ** BigInt(exponent);
-  } else if (exponent < 0) {
-    den *= ten ** BigInt(-exponent);
-  }
-
   if (num.toString().length > MAX_DIGITS || den.toString().length > MAX_DIGITS) return null;
 
   if (num === 0n) return { num: '0', den: '1' };
@@ -64,7 +110,7 @@ export function validateTimeInput(value: string): string | null {
   if (trimmed === '') return 'Required';
   if (/^-/.test(trimmed)) return 'Must be ≥ 0';
   if (/^[+-]?(infinity|nan)$/i.test(trimmed)) return 'Must be finite';
-  if (!/^\d*\.?\d+([eE][+-]?\d+)?$/.test(trimmed)) return 'Must be a number';
+  if (!/^[+]?\d*\.?\d+([eE][+-]?\d+)?$/.test(trimmed)) return 'Must be a number';
   const result = parseDecimalExactTime(trimmed);
   if (result === null) return 'Value too large';
   return null;
@@ -85,10 +131,30 @@ export function formatRange(start: ExactTime, end: ExactTime): string {
 }
 
 export function exactTimeToInputValue(time: ExactTime): string {
-  const n = Number(time.num);
-  const d = Number(time.den);
-  if (d === 0) return '0';
-  const value = n / d;
-  if (Number.isInteger(value)) return String(value);
-  return value.toFixed(10).replace(/0+$/, '').replace(/\.$/, '');
+  const num = BigInt(time.num);
+  const den = BigInt(time.den);
+  if (den === 0n) return '0';
+  if (den === 1n) return num.toString();
+
+  let k = 0;
+  while (k <= 18 && (num * (10n ** BigInt(k))) % den !== 0n) {
+    k++;
+  }
+
+  if (k > 18) {
+    const value = Number(num) / Number(den);
+    if (Number.isInteger(value)) return String(value);
+    return value.toFixed(10).replace(/0+$/, '').replace(/\.$/, '');
+  }
+
+  if (k === 0) return num.toString();
+
+  const scaled = num * (10n ** BigInt(k)) / den;
+  const scaledStr = scaled.toString();
+  const intPart = scaledStr.length > k ? scaledStr.slice(0, scaledStr.length - k) : '0';
+  let fracPart = scaledStr.length > k ? scaledStr.slice(scaledStr.length - k) : scaledStr.padStart(k, '0');
+  fracPart = fracPart.replace(/0+$/, '');
+
+  if (fracPart === '') return intPart;
+  return `${intPart}.${fracPart}`;
 }

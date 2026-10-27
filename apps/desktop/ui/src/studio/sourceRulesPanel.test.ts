@@ -6,6 +6,7 @@ import {
   formatTime,
   formatRange,
   exactTimeToInputValue,
+  compareExactTime,
 } from './sourceRulesHelpers.ts';
 
 describe('formatTime', () => {
@@ -66,12 +67,34 @@ describe('parseDecimalExactTime', () => {
     assert.strictEqual(parseDecimalExactTime('-1'), null);
     assert.strictEqual(parseDecimalExactTime('Infinity'), null);
     assert.strictEqual(parseDecimalExactTime('NaN'), null);
-    assert.strictEqual(parseDecimalExactTime('1e99999'), null);
   });
 
   it('trims whitespace', () => {
     assert.deepStrictEqual(parseDecimalExactTime('  10  '), { num: '10', den: '1' });
     assert.strictEqual(parseDecimalExactTime('   '), null);
+  });
+
+  it('accepts leading + sign (aligned with validation)', () => {
+    assert.deepStrictEqual(parseDecimalExactTime('+5'), { num: '5', den: '1' });
+    assert.deepStrictEqual(parseDecimalExactTime('+1.5'), { num: '3', den: '2' });
+    assert.deepStrictEqual(parseDecimalExactTime('+0.1'), { num: '1', den: '10' });
+  });
+
+  it('rejects huge exponent strings before BigInt conversion', () => {
+    assert.strictEqual(parseDecimalExactTime('1e99999'), null);
+    assert.strictEqual(parseDecimalExactTime('1e9999999999999999'), null);
+    assert.strictEqual(parseDecimalExactTime('1e-9999999999999999'), null);
+    assert.strictEqual(parseDecimalExactTime('1e10000'), null);
+  });
+
+  it('rejects exponent exceeding MAX_EXPONENT bound', () => {
+    assert.strictEqual(parseDecimalExactTime('1e1001'), null);
+    assert.strictEqual(parseDecimalExactTime('1e-1001'), null);
+  });
+
+  it('accepts exponent at boundary of MAX_EXPONENT when result fits', () => {
+    assert.deepStrictEqual(parseDecimalExactTime('1e2'), { num: '100', den: '1' });
+    assert.deepStrictEqual(parseDecimalExactTime('1e-2'), { num: '1', den: '100' });
   });
 });
 
@@ -99,6 +122,55 @@ describe('validateTimeInput', () => {
     assert.strictEqual(validateTimeInput('1.5'), null);
     assert.strictEqual(validateTimeInput('1e-7'), null);
   });
+
+  it('accepts leading + sign (aligned with parser)', () => {
+    assert.strictEqual(validateTimeInput('+5'), null);
+    assert.strictEqual(validateTimeInput('+1.5'), null);
+    assert.strictEqual(validateTimeInput('+0.1'), null);
+    assert.strictEqual(validateTimeInput('+1e-7'), null);
+  });
+
+  it('rejects huge exponent as Value too large', () => {
+    assert.strictEqual(validateTimeInput('1e99999'), 'Value too large');
+    assert.strictEqual(validateTimeInput('1e9999999999999999'), 'Value too large');
+  });
+});
+
+describe('compareExactTime', () => {
+  it('returns 0 for equal rationals', () => {
+    assert.strictEqual(compareExactTime({ num: '1', den: '2' }, { num: '1', den: '2' }), 0);
+    assert.strictEqual(compareExactTime({ num: '2', den: '4' }, { num: '1', den: '2' }), 0);
+  });
+
+  it('returns -1 when a < b', () => {
+    assert.strictEqual(compareExactTime({ num: '1', den: '3' }, { num: '1', den: '2' }), -1);
+    assert.strictEqual(compareExactTime({ num: '0', den: '1' }, { num: '1', den: '1' }), -1);
+  });
+
+  it('returns 1 when a > b', () => {
+    assert.strictEqual(compareExactTime({ num: '1', den: '2' }, { num: '1', den: '3' }), 1);
+    assert.strictEqual(compareExactTime({ num: '1', den: '1' }, { num: '0', den: '1' }), 1);
+  });
+
+  it('orders close rationals beyond Number.MAX_SAFE_INTEGER correctly', () => {
+    const a = { num: '9007199254740993', den: '1' };
+    const b = { num: '9007199254740994', den: '1' };
+    assert.strictEqual(compareExactTime(a, b), -1);
+    assert.strictEqual(compareExactTime(b, a), 1);
+    assert.strictEqual(compareExactTime(a, a), 0);
+  });
+
+  it('distinguishes rationals that Number division conflates', () => {
+    const a = { num: '999999999999999999', den: '1000000000000000000' };
+    const b = { num: '1', den: '1' };
+    assert.strictEqual(compareExactTime(a, b), -1);
+  });
+
+  it('handles cross-multiplication without precision loss', () => {
+    const a = { num: '1', den: '999999999999999989' };
+    const b = { num: '1', den: '999999999999999990' };
+    assert.strictEqual(compareExactTime(a, b), 1);
+  });
 });
 
 describe('exactTimeToInputValue', () => {
@@ -110,6 +182,80 @@ describe('exactTimeToInputValue', () => {
   it('returns decimal string for rational values', () => {
     assert.strictEqual(exactTimeToInputValue({ num: '3', den: '2' }), '1.5');
     assert.strictEqual(exactTimeToInputValue({ num: '1', den: '10' }), '0.1');
+  });
+
+  it('returns 0 for zero denominator', () => {
+    assert.strictEqual(exactTimeToInputValue({ num: '5', den: '0' }), '0');
+  });
+
+  it('preserves high-precision rationals exactly (edit/resave round-trip)', () => {
+    const original = '0.123456789';
+    const parsed = parseDecimalExactTime(original);
+    assert.notStrictEqual(parsed, null);
+    const display = exactTimeToInputValue(parsed!);
+    const reparsed = parseDecimalExactTime(display);
+    assert.deepStrictEqual(reparsed, parsed);
+  });
+
+  it('round-trips 0.1 exactly through display and re-parse', () => {
+    const parsed = parseDecimalExactTime('0.1')!;
+    const display = exactTimeToInputValue(parsed);
+    assert.strictEqual(display, '0.1');
+    const reparsed = parseDecimalExactTime(display)!;
+    assert.strictEqual(reparsed.num, parsed.num);
+    assert.strictEqual(reparsed.den, parsed.den);
+  });
+
+  it('round-trips 1.5 exactly through display and re-parse', () => {
+    const parsed = parseDecimalExactTime('1.5')!;
+    const display = exactTimeToInputValue(parsed);
+    assert.strictEqual(display, '1.5');
+    const reparsed = parseDecimalExactTime(display)!;
+    assert.strictEqual(reparsed.num, parsed.num);
+    assert.strictEqual(reparsed.den, parsed.den);
+  });
+
+  it('round-trips large integer exactly', () => {
+    const parsed = parseDecimalExactTime('999999999999999999')!;
+    const display = exactTimeToInputValue(parsed);
+    assert.strictEqual(display, '999999999999999999');
+    const reparsed = parseDecimalExactTime(display)!;
+    assert.strictEqual(reparsed.num, parsed.num);
+    assert.strictEqual(reparsed.den, parsed.den);
+  });
+
+  it('round-trips 1e-7 exactly through display and re-parse', () => {
+    const parsed = parseDecimalExactTime('1e-7')!;
+    const display = exactTimeToInputValue(parsed);
+    const reparsed = parseDecimalExactTime(display)!;
+    assert.strictEqual(reparsed.num, parsed.num);
+    assert.strictEqual(reparsed.den, parsed.den);
+  });
+
+  it('round-trips 2.25 exactly through display and re-parse', () => {
+    const parsed = parseDecimalExactTime('2.25')!;
+    const display = exactTimeToInputValue(parsed);
+    assert.strictEqual(display, '2.25');
+    const reparsed = parseDecimalExactTime(display)!;
+    assert.strictEqual(reparsed.num, parsed.num);
+    assert.strictEqual(reparsed.den, parsed.den);
+  });
+});
+
+describe('huge exponent never throws', () => {
+  it('returns null for pathologically large exponent digits', () => {
+    assert.strictEqual(parseDecimalExactTime('1e99999999999999999999999999'), null);
+    assert.strictEqual(parseDecimalExactTime('1e-99999999999999999999999999'), null);
+  });
+
+  it('returns null for exponent at 5 digits', () => {
+    assert.strictEqual(parseDecimalExactTime('1e10000'), null);
+    assert.strictEqual(parseDecimalExactTime('1e-10000'), null);
+  });
+
+  it('validateTimeInput returns error for huge exponents instead of throwing', () => {
+    assert.strictEqual(validateTimeInput('1e9999999999999999'), 'Value too large');
+    assert.strictEqual(validateTimeInput('1e-9999999999999999'), 'Value too large');
   });
 });
 

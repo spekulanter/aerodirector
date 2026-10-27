@@ -8,6 +8,7 @@ import {
   formatTime,
   formatRange,
   exactTimeToInputValue,
+  compareExactTime,
 } from './sourceRulesHelpers';
 
 interface SourceRulesPanelProps {
@@ -72,8 +73,9 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
 
   const inError = validateTimeInput(formIn);
   const outError = validateTimeInput(formOut);
-  const rangeError = !inError && !outError && Number(parseDecimalExactTime(formIn)?.num ?? '0') / Number(parseDecimalExactTime(formIn)?.den ?? '1')
-    >= Number(parseDecimalExactTime(formOut)?.num ?? '0') / Number(parseDecimalExactTime(formOut)?.den ?? '1')
+  const parsedIn = !inError ? parseDecimalExactTime(formIn) : null;
+  const parsedOut = !outError ? parseDecimalExactTime(formOut) : null;
+  const rangeError = parsedIn && parsedOut && compareExactTime(parsedIn, parsedOut) >= 0
     ? 'In must be < Out'
     : null;
   const canSubmit = !!formMediaId && !inError && !outError && !rangeError;
