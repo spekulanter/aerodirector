@@ -41,6 +41,7 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [gotoFrameInput, setGotoFrameInput] = useState('');
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const preview = resolveSourcePreview(mode, media, (path) =>
@@ -161,6 +162,26 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
   };
 
   const lastFrame = Math.max(0, frameCount - 1);
+
+  const handleGotoFrame = () => {
+    if (!media || !rate) return;
+    const frame = parseInt(gotoFrameInput, 10);
+    if (isNaN(frame) || frame < 0 || frame > lastFrame) {
+      setMessage(`Frame must be between 0 and ${lastFrame}.`);
+      return;
+    }
+    seekTo(frame);
+    setGotoFrameInput('');
+    setMessage(null);
+  };
+
+  const handleGotoKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleGotoFrame();
+    }
+  };
+
   const posPercent = lastFrame > 0 ? (position / lastFrame) * 100 : 0;
   const inPercent = lastFrame > 0 ? (Math.min(markIn, lastFrame) / lastFrame) * 100 : 0;
   const outPercent = lastFrame > 0 ? (Math.min(markOut, lastFrame) / lastFrame) * 100 : 0;
@@ -175,7 +196,7 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
     <div className="Monitor SourceMonitor">
       <div className="SourceMonitor-header">
         Source Monitor — {media.original_path.split(/[\\/]/).pop()}
-        {' · '}frame {position} / {Math.max(0, frameCount - 1)} · in {markIn} · out {markOut}
+        {' · '}frame {position} / {lastFrame} · in {markIn} · out {markOut}
         {message && <span style={{ color: 'var(--color-danger)' }}> · {message}</span>}
       </div>
       <div className="SourceMonitor-stage">
@@ -250,7 +271,26 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
         <Button onClick={toggleMute} disabled={preview.kind !== 'video'} style={{ fontSize: 11 }} aria-label={muted ? 'Unmute preview audio' : 'Mute preview audio'}>
           {muted ? '🔇' : '🔊'}
         </Button>
-        <span className="SourceMonitor-hints">←/→ step frame · I mark in · O mark out · J jump to in · K jump to out · E append</span>
+        <div className="SourceMonitor-goto" style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', marginLeft: 'auto' }}>
+          <label htmlFor="goto-frame-input" style={{ fontSize: 11, color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>Go to:</label>
+          <input
+            id="goto-frame-input"
+            type="number"
+            min={0}
+            max={lastFrame}
+            value={gotoFrameInput}
+            onChange={(e) => setGotoFrameInput(e.target.value)}
+            onKeyDown={handleGotoKeyDown}
+            placeholder={`0–${lastFrame}`}
+            disabled={busy || !rate}
+            style={{ width: 70, fontSize: 11, padding: '2px 4px' }}
+            aria-label="Frame number to jump to"
+          />
+          <Button onClick={handleGotoFrame} disabled={busy || !rate || gotoFrameInput === ''} style={{ fontSize: 11 }}>
+            Go
+          </Button>
+        </div>
+        <span className="SourceMonitor-hints">←/→ step · I/O marks · J/K jump · E append</span>
       </div>
     </div>
   );
