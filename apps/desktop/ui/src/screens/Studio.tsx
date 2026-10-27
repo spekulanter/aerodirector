@@ -11,6 +11,8 @@ import { ExportDialog } from '../studio/ExportDialog';
 import { ExportHistoryDialog } from '../studio/ExportHistoryDialog';
 import { EmptyState } from '../components/EmptyState';
 import { Button } from '../components/Button';
+import { computeProjectStats, formatProjectSummary } from '../studio/projectStats';
+import { formatSeqTime } from '../api/time';
 
 interface StudioProps {
   setScreen: (s: Screen) => void;
@@ -27,6 +29,9 @@ export function Studio({ setScreen }: StudioProps) {
     () => state?.media.find((m) => m.id === selectedMediaId) ?? null,
     [state, selectedMediaId],
   );
+  const stats = useMemo(() => computeProjectStats(state), [state]);
+  const formatDuration = (flicks: number) => formatSeqTime(flicks, 705600000, 30);
+  const summary = useMemo(() => formatProjectSummary(stats, formatDuration), [stats]);
 
   // Space bar toggles preview playback — standard NLE transport control.
   useEffect(() => {
@@ -94,7 +99,18 @@ export function Studio({ setScreen }: StudioProps) {
         </div>
       </div>
       <div className="Studio-bottom">
-        <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 8px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 8px' }}>
+          {summary ? (
+            <span className="StatusMono" style={{ fontSize: '11px' }} aria-label="Project statistics">
+              {summary}
+              {stats.protectedClipCount > 0 && <> · 🔒 {stats.protectedClipCount}</>}
+              {stats.hasAudio && <> · 🔊</>}
+            </span>
+          ) : (
+            <span className="StatusMono" style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
+              No clips on timeline
+            </span>
+          )}
           <Button onClick={() => setShowExportHistory(true)} style={{ fontSize: '11px' }}>
             Export History
           </Button>
