@@ -13,6 +13,13 @@ export function isClearableExport(job: { kind: string; state: string }): boolean
   return job.kind === 'Export' && (job.state === 'Done' || job.state === 'Failed');
 }
 
+// Individual dismiss covers all terminal export states (Done, Failed, Cancelled).
+// Bulk clear (isClearableExport) intentionally skips Cancelled so the user can
+// still inspect what was cancelled; per-row dismiss is explicit and scoped.
+export function isDismissibleExport(job: { kind: string; state: string }): boolean {
+  return job.kind === 'Export' && (job.state === 'Done' || job.state === 'Failed' || job.state === 'Cancelled');
+}
+
 interface JobContextValue {
   jobs: Record<number, JobStatus>;
   // Pull the authoritative status for a job after submitting it. Events can
@@ -48,6 +55,8 @@ interface JobContextValue {
   ) => Promise<string | null>;
   // Remove completed/failed export jobs from history (Done + Failed only; Cancelled preserved).
   clearCompletedExports: () => void;
+  // Remove a single terminal export job from history by id.
+  dismissExport: (id: number) => void;
 }
 
 const JobContext = createContext<JobContextValue | null>(null);
@@ -180,6 +189,16 @@ export function JobProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const dismissExport = useCallback((id: number) => {
+    setJobs((prev) => {
+      const job = prev[id];
+      if (!job || !isDismissibleExport(job)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     if (!isTauriEnvironment()) return;
 
@@ -210,7 +229,7 @@ export function JobProvider({ children }: { children: ReactNode }) {
     };
   }, [applyStatus]);
 
-  return <JobContext.Provider value={{ jobs, reconcileJob, ownership, trackJob, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh, submitting, generationBusy, anyJobActive, submitGeneration, clearCompletedExports }}>{children}</JobContext.Provider>;
+  return <JobContext.Provider value={{ jobs, reconcileJob, ownership, trackJob, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh, submitting, generationBusy, anyJobActive, submitGeneration, clearCompletedExports, dismissExport }}>{children}</JobContext.Provider>;
 }
 
 export function useJobs(): JobContextValue {

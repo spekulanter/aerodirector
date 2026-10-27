@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
-import { useJobs, isClearableExport } from '../project/jobStore';
+import { useJobs, isClearableExport, isDismissibleExport } from '../project/jobStore';
 import { nativeApi } from '../api/native';
 import type { JobStatus } from '../bindings';
 
@@ -55,7 +55,7 @@ function stateColor(state: JobStatus['state']): string {
   }
 }
 
-function ExportJobRow({ job }: { job: JobStatus }) {
+function ExportJobRow({ job, onDismiss }: { job: JobStatus; onDismiss: (id: number) => void }) {
   const progress = useMemo(() => {
     if (job.percent !== null) return job.percent;
     if (job.frames_done !== null && job.total_frames !== null && job.total_frames > 0) {
@@ -66,6 +66,7 @@ function ExportJobRow({ job }: { job: JobStatus }) {
 
   const revealPath = job.state === 'Done' && job.completion?.path ? job.completion.path : null;
   const [revealStatus, setRevealStatus] = useState<'idle' | 'revealed' | 'failed'>('idle');
+  const canDismiss = isDismissibleExport(job);
 
   const handleReveal = async () => {
     if (!revealPath) return;
@@ -86,9 +87,31 @@ function ExportJobRow({ job }: { job: JobStatus }) {
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
         <span style={{ fontWeight: 600 }}>Export #{job.id}</span>
-        <span style={{ color: stateColor(job.state), fontWeight: 500 }}>
-          {stateLabel(job.state)}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <span style={{ color: stateColor(job.state), fontWeight: 500 }}>
+            {stateLabel(job.state)}
+          </span>
+          {canDismiss && (
+            <button
+              onClick={() => onDismiss(job.id)}
+              aria-label={`Dismiss export ${job.id}`}
+              title="Dismiss"
+              style={{
+                padding: '1px 6px',
+                fontSize: '11px',
+                fontWeight: 500,
+                borderRadius: '4px',
+                border: '1px solid var(--color-border, #ccc)',
+                background: 'transparent',
+                color: 'var(--color-text-muted, #666)',
+                cursor: 'pointer',
+                lineHeight: '1.4',
+              }}
+            >
+              ✕
+            </button>
+          )}
+        </div>
       </div>
 
       {job.state === 'Running' && progress !== null && (
@@ -168,7 +191,7 @@ function ExportJobRow({ job }: { job: JobStatus }) {
 }
 
 export function ExportHistoryDialog({ onClose }: ExportHistoryDialogProps) {
-  const { jobs, clearCompletedExports } = useJobs();
+  const { jobs, clearCompletedExports, dismissExport } = useJobs();
   const [filter, setFilter] = useState<StatusFilter>('All');
   const [confirmingClear, setConfirmingClear] = useState(false);
 
@@ -282,7 +305,7 @@ export function ExportHistoryDialog({ onClose }: ExportHistoryDialogProps) {
       ) : (
         <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
           {filteredJobs.map((job) => (
-            <ExportJobRow key={job.id} job={job} />
+            <ExportJobRow key={job.id} job={job} onDismiss={dismissExport} />
           ))}
         </div>
       )}
