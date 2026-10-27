@@ -61,12 +61,14 @@ approx(transferTime(1000, 0), 0, 'zero bandwidth = 0s');
 approx(transferTime(1000, -1), 0, 'negative bandwidth = 0s');
 approx(transferTime(-100, 10), 0, 'negative bytes = 0s');
 
-// formatBytes
+// formatBytes (decimal/SI: KB=1e3, MB=1e6, GB=1e9, TB=1e12)
 assert(formatBytes(0) === '0 B', `formatBytes(0) = "0 B", got "${formatBytes(0)}"`);
 assert(formatBytes(500) === '500 B', `formatBytes(500) = "500 B", got "${formatBytes(500)}"`);
-assert(formatBytes(1024) === '1.00 KB', `formatBytes(1024) = "1.00 KB", got "${formatBytes(1024)}"`);
-assert(formatBytes(1048576) === '1.00 MB', `formatBytes(1MB) = "1.00 MB", got "${formatBytes(1048576)}"`);
-assert(formatBytes(1073741824) === '1.00 GB', `formatBytes(1GB) = "1.00 GB", got "${formatBytes(1073741824)}"`);
+assert(formatBytes(999) === '999 B', `formatBytes(999) = "999 B", got "${formatBytes(999)}"`);
+assert(formatBytes(1000) === '1.00 KB', `formatBytes(1000) = "1.00 KB", got "${formatBytes(1000)}"`);
+assert(formatBytes(1500000) === '1.50 MB', `formatBytes(1.5e6) = "1.50 MB", got "${formatBytes(1500000)}"`);
+assert(formatBytes(1000000000) === '1.00 GB', `formatBytes(1e9) = "1.00 GB", got "${formatBytes(1000000000)}"`);
+assert(formatBytes(1000000000000) === '1.00 TB', `formatBytes(1e12) = "1.00 TB", got "${formatBytes(1000000000000)}"`);
 assert(formatBytes(-1) === '0 B', 'negative bytes → "0 B"');
 assert(formatBytes(Number.NaN) === '0 B', 'NaN → "0 B"');
 assert(formatBytes(Number.POSITIVE_INFINITY) === '0 B', 'Infinity → "0 B"');
