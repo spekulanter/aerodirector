@@ -37,7 +37,11 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
     }
   }, [clip?.clip_id]);
 
-  useEffect(() => {
+  // Commit-phase unmount cleanup — useLayoutEffect cleanup runs synchronously
+  // when the component unmounts, before any pending promise continuations.
+  // This closes the window where a pending clipboard write could resolve
+  // after unmount but before passive effect cleanup.
+  useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
