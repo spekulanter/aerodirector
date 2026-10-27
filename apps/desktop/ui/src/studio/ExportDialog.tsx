@@ -146,8 +146,12 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                       </Button>
                       <Button
                         onClick={async () => {
-                          const result = await copyFilenameToClipboard(activeJob.completion!.path!);
-                          if (!result.ok) setErrorMsg('Failed to copy path to clipboard.');
+                          try {
+                            const result = await copyFilenameToClipboard(activeJob.completion!.path!);
+                            if (!result.ok) setErrorMsg('Failed to copy path to clipboard.');
+                          } catch {
+                            setErrorMsg('Failed to copy path to clipboard.');
+                          }
                         }}
                       >
                         Copy path
