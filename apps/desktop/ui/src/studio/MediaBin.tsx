@@ -43,6 +43,11 @@ export function MediaBin({ media, thumbnails = [], selectedIds, onPick }: MediaB
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
       <div style={{ padding: 'var(--space-2)', borderBottom: '1px solid var(--color-border)' }}>
         Media Bin{selectedIds.size > 0 ? ` (${selectedIds.size} selected)` : ''}
+        {selectedIds.size > 0 && (
+          <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '2px' }}>
+            <kbd>Shift</kbd>+click range · <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+click toggle
+          </div>
+        )}
       </div>
       <div className="MediaBin">
         {media.length === 0 && (
