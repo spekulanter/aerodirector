@@ -6,6 +6,7 @@ import { prepareGain, prepareFade, dedupCommit, FLICKS_PER_SEC } from './inspect
 import { protectionToggle } from './protectionModel';
 import { formatSeqTime, parseFrameRate, exactTimeToFrame, formatFrameTimecode, frameFlicks } from '../api/time';
 import { parseId } from '../api/ids';
+import { SourceRulesPanel } from './SourceRulesPanel';
 
 interface InspectorProps {
   clip: TimelineClip | null;
@@ -23,6 +24,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto' }}>
       <h3>Inspector</h3>
       <TimelineSummary clips={clips} sequenceRate={sequenceRate} />
+      <SourceRulesPanel />
       {clip ? (
         <>
           <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
