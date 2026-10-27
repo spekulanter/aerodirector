@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
@@ -66,30 +66,60 @@ function ExportJobRow({ job }: { job: JobStatus }) {
 
   const revealPath = job.state === 'Done' && job.completion?.path ? job.completion.path : null;
   const [revealStatus, setRevealStatus] = useState<'idle' | 'revealed' | 'failed'>('idle');
+  const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const errorMessage = job.state === 'Failed' && job.error ? `${job.error.code}: ${job.error.message}` : null;
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (revealTimerRef.current !== null) clearTimeout(revealTimerRef.current);
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const handleReveal = async () => {
     if (!revealPath) return;
+    if (revealTimerRef.current !== null) {
+      clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
     try {
       await nativeApi.revealInExplorer(revealPath);
-      setRevealStatus('revealed');
+      if (mountedRef.current) setRevealStatus('revealed');
     } catch {
-      setRevealStatus('failed');
+      if (mountedRef.current) setRevealStatus('failed');
     }
-    setTimeout(() => setRevealStatus('idle'), 2000);
+    if (mountedRef.current) {
+      revealTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setRevealStatus('idle');
+        revealTimerRef.current = null;
+      }, 2000);
+    }
   };
 
   const handleCopyError = async () => {
     if (!errorMessage) return;
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
     try {
       await navigator.clipboard.writeText(errorMessage);
-      setCopyStatus('copied');
+      if (mountedRef.current) setCopyStatus('copied');
     } catch {
-      setCopyStatus('failed');
+      if (mountedRef.current) setCopyStatus('failed');
     }
-    setTimeout(() => setCopyStatus('idle'), 2000);
+    if (mountedRef.current) {
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopyStatus('idle');
+        copyTimerRef.current = null;
+      }, 2000);
+    }
   };
 
   return (
