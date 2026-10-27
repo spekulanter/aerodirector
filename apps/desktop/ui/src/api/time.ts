@@ -156,12 +156,10 @@ export function formatFrameTimecode(frames: bigint, rate: Rational): string {
 // Uses exact rational arithmetic: frames = floor(flicks * fpsNum / (FLICKS_PER_SECOND * fpsDen)),
 // then seconds = floor(frames * fpsDen / fpsNum). No ceil(fps) approximation.
 // Omits zero components (e.g., "45 sec" not "0 min 45 sec").
-// Returns "0 sec" for zero or negative input. Throws on invalid rate.
+// Returns "0 sec" for zero or negative finite input. Throws on invalid rate or non-finite/non-integer/non-safe-integer flicks.
 export function formatDurationWithRate(flicks: number, fpsNum: number, fpsDen: number): string {
-  if (flicks <= 0) return '0 sec';
-  if (!Number.isFinite(flicks) || !Number.isInteger(flicks)) {
-    throw new RangeError('flicks must be a finite integer');
-  }
+  // Validate frame rate FIRST (before any early return for zero/negative flicks)
+  // so invalid rates always reject, even when flicks is zero or negative.
   if (!Number.isFinite(fpsNum) || !Number.isFinite(fpsDen)) {
     throw new RangeError('frame rate must be finite');
   }
@@ -171,6 +169,21 @@ export function formatDurationWithRate(flicks: number, fpsNum: number, fpsDen: n
   if (fpsNum <= 0 || fpsDen <= 0) {
     throw new RangeError('frame rate must be positive');
   }
+
+  // Validate flicks: must be finite, integer, and safe for exact BigInt conversion.
+  // Reject ±Infinity, NaN, non-integers, and integers beyond MAX_SAFE_INTEGER.
+  if (!Number.isFinite(flicks)) {
+    throw new RangeError('flicks must be finite');
+  }
+  if (!Number.isInteger(flicks)) {
+    throw new RangeError('flicks must be an integer');
+  }
+  if (!Number.isSafeInteger(flicks)) {
+    throw new RangeError('flicks must be a safe integer (within ±2^53)');
+  }
+
+  // Early return for zero or negative finite input (after rate validation).
+  if (flicks <= 0) return '0 sec';
 
   const f = BigInt(flicks);
   const num = BigInt(fpsNum);
@@ -182,14 +195,16 @@ export function formatDurationWithRate(flicks: number, fpsNum: number, fpsDen: n
   // totalSeconds = floor(frames × fpsDen / fpsNum) — exact rational back-conversion
   const totalSeconds = (frames * den) / num;
 
-  const h = Number(totalSeconds / 3600n);
-  const m = Number((totalSeconds % 3600n) / 60n);
-  const s = Number(totalSeconds % 60n);
+  // Keep all arithmetic in bigint to avoid Number overflow on huge durations.
+  // BigInt.toString() handles arbitrarily large values without loss.
+  const h = totalSeconds / 3600n;
+  const m = (totalSeconds % 3600n) / 60n;
+  const s = totalSeconds % 60n;
 
   const parts: string[] = [];
-  if (h > 0) parts.push(`${h} hr`);
-  if (m > 0) parts.push(`${m} min`);
-  if (s > 0 || parts.length === 0) parts.push(`${s} sec`);
+  if (h > 0n) parts.push(`${h.toString()} hr`);
+  if (m > 0n) parts.push(`${m.toString()} min`);
+  if (s > 0n || parts.length === 0) parts.push(`${s.toString()} sec`);
 
   return parts.join(' ');
 }

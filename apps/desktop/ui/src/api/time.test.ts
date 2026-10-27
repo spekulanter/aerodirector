@@ -166,4 +166,44 @@ threw = false;
 try { formatDurationWithRate(NaN, 30, 1); } catch { threw = true; }
 if (!threw) throw new Error('expected throw for NaN flicks');
 
+// formatDurationWithRate — validation: unsafe integer (beyond MAX_SAFE_INTEGER)
+threw = false;
+try { formatDurationWithRate(Number.MAX_SAFE_INTEGER + 1, 30, 1); } catch { threw = true; }
+if (!threw) throw new Error('expected throw for unsafe integer flicks (MAX_SAFE_INTEGER + 1)');
+
+// formatDurationWithRate — validation: negative unsafe integer
+threw = false;
+try { formatDurationWithRate(-Number.MAX_SAFE_INTEGER - 1, 30, 1); } catch { threw = true; }
+if (!threw) throw new Error('expected throw for negative unsafe integer flicks');
+
+// formatDurationWithRate — huge duration (10^15 flicks, within safe integer range)
+// 10^15 flicks at 30 fps: frames = floor(10^15 * 30 / (705600000 * 1)) = 42517006
+// seconds = floor(42517006 * 1 / 30) = 1417233 sec = 393 hr 40 min 33 sec
+assertEqual(formatDurationWithRate(1000000000000000, 30, 1), '393 hr 40 min 33 sec');
+
+// formatDurationWithRate — zero flicks with invalid fpsNum=0 (should throw, not return "0 sec")
+threw = false;
+try { formatDurationWithRate(0, 0, 1); } catch { threw = true; }
+if (!threw) throw new Error('expected throw for zero flicks with invalid fpsNum=0');
+
+// formatDurationWithRate — negative flicks with invalid fpsDen=0 (should throw, not return "0 sec")
+threw = false;
+try { formatDurationWithRate(-100, 30, 0); } catch { threw = true; }
+if (!threw) throw new Error('expected throw for negative flicks with invalid fpsDen=0');
+
+// formatDurationWithRate — negative infinity flicks (should throw, not return "0 sec")
+threw = false;
+try { formatDurationWithRate(-Infinity, 30, 1); } catch { threw = true; }
+if (!threw) throw new Error('expected throw for -Infinity flicks');
+
+// formatDurationWithRate — positive infinity flicks (should throw)
+threw = false;
+try { formatDurationWithRate(Infinity, 30, 1); } catch { threw = true; }
+if (!threw) throw new Error('expected throw for Infinity flicks');
+
+// formatDurationWithRate — zero flicks with Infinity fpsNum (should throw)
+threw = false;
+try { formatDurationWithRate(0, Infinity, 1); } catch { threw = true; }
+if (!threw) throw new Error('expected throw for zero flicks with Infinity fpsNum');
+
 console.log('time.test.ts passed');
