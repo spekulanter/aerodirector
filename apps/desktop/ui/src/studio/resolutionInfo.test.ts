@@ -93,4 +93,25 @@ assert(formatResolutionLabel(0, 0, { includeMegapixels: true }) === 'Unknown res
 // Fractional dimensions are truncated (1079 < 1080 → HD, not Full HD).
 assert(formatResolutionLabel(1920.7, 1079.3) === '1920\u00D71079 (HD)', 'fractional dims truncated');
 
-console.log('resolutionInfo.test.ts passed (38/38)');
+// --- Edge cases (Codex review fixes) ---
+
+// Megapixel overflow guard: very large finite dims whose product overflows to Infinity.
+assert(resolutionMegapixels(1e200, 1e200) === 0, '1e200² overflows → 0');
+assert(resolutionMegapixels(1e300, 1e300) === 0, '1e300² overflows → 0');
+assert(resolutionMegapixels(2, Number.MAX_VALUE) === 0, '2 × MAX_VALUE overflows → 0');
+// Sanity: large but non-overflowing product still works.
+assert(resolutionMegapixels(1e150, 1) > 0, '1e150 × 1 does not overflow → positive');
+
+// Aspect ratio safe-integer guard: truncated dims beyond MAX_SAFE_INTEGER → null.
+assert(aspectRatio(Number.MAX_SAFE_INTEGER + 2, 1080) === null, 'beyond safe integer → null');
+assert(aspectRatio(1920, Number.MAX_SAFE_INTEGER + 2) === null, 'height beyond safe integer → null');
+// Fractional inputs are truncated to integers before GCD.
+assert(aspectRatio(1920.9, 1079.1) === '1920:1079', 'fractional truncated to integers');
+
+// classifyResolution contract: every positive finite height gets a tier (never 'unknown').
+assert(classifyResolution(1) === 'sd', 'height 1 → SD (threshold floor)');
+assert(classifyResolution(719) === 'sd', 'height 719 → SD (just below HD)');
+assert(classifyResolution(720) === 'hd', 'height 720 → HD (exact threshold)');
+assert(classifyResolution(1e10) === 'uhd_8k', 'huge height → 8K UHD (above 4320)');
+
+console.log('resolutionInfo.test.ts passed (49/49)');

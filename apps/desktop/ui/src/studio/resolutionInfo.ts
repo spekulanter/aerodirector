@@ -18,9 +18,12 @@ export interface ResolutionInfo {
   readonly megapixels: number;
 }
 
-// Classify a video frame by its height (rows). Standard broadcast and cinema
-// resolutions are bucketed into well-known tiers; non-standard heights that
-// fall between tiers get the closest lower tier. Heights below 576 are SD.
+// Classify a video frame by its height (rows) using threshold-based tiers.
+// Any positive finite height maps to a tier: heights below 720 are SD, then
+// each standard tier (HD 720, FHD 1080, QHD 1440, 4K 2160, 8K 4320) covers
+// from its threshold up to the next. Non-standard heights between tiers get
+// the closest lower tier — e.g. 540 → SD, 1000 → HD, 3000 → 4K UHD.
+// Only non-finite or non-positive heights return 'unknown'.
 export function classifyResolution(height: number): ResolutionClass {
   if (!Number.isFinite(height) || height <= 0) return 'unknown';
   if (height >= 4320) return 'uhd_8k';
@@ -32,9 +35,12 @@ export function classifyResolution(height: number): ResolutionClass {
 }
 
 // Compute megapixels from width × height, rounded to one decimal.
+// Returns 0 for non-finite, non-positive, or overflow-to-Infinity products.
 export function resolutionMegapixels(width: number, height: number): number {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return 0;
-  return Math.round((width * height) / 100_000) / 10;
+  const product = width * height;
+  if (!Number.isFinite(product)) return 0;
+  return Math.round(product / 100_000) / 10;
 }
 
 const CLASSIFICATION_LABEL: Record<ResolutionClass, string> = {
@@ -60,7 +66,9 @@ const CLASSIFICATION_LABEL: Record<ResolutionClass, string> = {
 // With { includeAspectRatio: true }: appends reduced aspect ratio, e.g.
 //   "3840×2160 (4K UHD) · 16:9"
 //
-// Non-standard or invalid dimensions fall back to "WxH" with no classification.
+// Non-standard positive dimensions are classified by the closest lower tier
+// (e.g. 960×540 → "960×540 (SD)"). Only invalid dims (non-finite, zero, or
+// negative) produce the "Unknown resolution" fallback.
 export function formatResolutionLabel(
   width: number,
   height: number,
@@ -86,12 +94,15 @@ export function formatResolutionLabel(
 }
 
 // Reduced aspect ratio as "W:H" string, e.g. "16:9", "4:3", "21:9".
-// Returns null for invalid or zero dimensions. Uses the GCD to reduce.
+// Inputs are truncated to integers (matching video pixel grids). Returns null
+// for invalid, zero, negative, or beyond-safe-integer dimensions — the GCD
+// modulo arithmetic is only reliable within the safe-integer range.
 export function aspectRatio(width: number, height: number): string | null {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
   const w = Math.trunc(width);
   const h = Math.trunc(height);
   if (w === 0 || h === 0) return null;
+  if (w > Number.MAX_SAFE_INTEGER || h > Number.MAX_SAFE_INTEGER) return null;
   const g = gcd(w, h);
   return `${w / g}:${h / g}`;
 }
