@@ -18,6 +18,18 @@ interface InspectorProps {
 export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }: InspectorProps) {
   const { edit, sequenceRate, state, busy, mode } = useProject();
   const clips = state?.timeline.clips ?? [];
+  const [copied, setCopied] = useState(false);
+
+  const handleCopyId = useCallback(async () => {
+    if (!clip) return;
+    try {
+      await navigator.clipboard.writeText(clip.clip_id);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard write can fail in some contexts; silently ignore
+    }
+  }, [clip]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto' }}>
@@ -25,8 +37,26 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
       <TimelineSummary clips={clips} sequenceRate={sequenceRate} />
       {clip ? (
         <>
-          <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
-            Clip {clip.clip_id.slice(-8)}
+          <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)', display: 'flex', alignItems: 'center', gap: 'var(--space-1)' }}>
+            <span>Clip {clip.clip_id.slice(-8)}</span>
+            <button
+              type="button"
+              onClick={handleCopyId}
+              aria-label="Copy clip ID"
+              title="Copy full clip ID to clipboard"
+              style={{
+                background: 'none',
+                border: '1px solid var(--color-border)',
+                borderRadius: '3px',
+                cursor: 'pointer',
+                fontSize: '10px',
+                padding: '1px 6px',
+                color: copied ? 'var(--color-primary)' : 'var(--color-text-muted)',
+                transition: 'color 0.2s',
+              }}
+            >
+              {copied ? '✓ Copied' : '⧉ Copy ID'}
+            </button>
           </div>
           <ClipInfoSection clip={clip} sequenceRate={sequenceRate} edit={edit} busy={busy} mode={mode} />
           <AudioSection key={clip.clip_id} clip={clip} edit={edit} />
