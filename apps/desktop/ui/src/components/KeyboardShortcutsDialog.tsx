@@ -1,3 +1,4 @@
+import { useState, useMemo } from 'react';
 import { Modal } from './Modal';
 import { Button } from './Button';
 
@@ -54,34 +55,82 @@ const sections: ShortcutSection[] = [
 ];
 
 export function KeyboardShortcutsDialog({ onClose }: KeyboardShortcutsDialogProps) {
+  const [search, setSearch] = useState('');
+
+  const filteredSections = useMemo(() => {
+    const q = search.toLowerCase().trim();
+    if (!q) return sections;
+    return sections
+      .map((section) => ({
+        ...section,
+        shortcuts: section.shortcuts.filter(
+          (s) => s.description.toLowerCase().includes(q) || s.keys.toLowerCase().includes(q)
+        ),
+      }))
+      .filter((section) => section.shortcuts.length > 0);
+  }, [search]);
+
+  const totalMatches = filteredSections.reduce((sum, s) => sum + s.shortcuts.length, 0);
+
   return (
     <Modal onClose={onClose} aria-label="Keyboard shortcuts reference">
       <h2 style={{ margin: 0, fontSize: 'var(--font-lg)' }}>Keyboard Shortcuts</h2>
+      <input
+        type="text"
+        placeholder="Search shortcuts..."
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            if (search) {
+              setSearch('');
+              e.stopPropagation();
+            }
+          }
+        }}
+        autoFocus
+        style={{
+          width: '100%',
+          padding: '6px 10px',
+          fontSize: '12px',
+          border: '1px solid var(--color-border)',
+          borderRadius: 'var(--radius-sm)',
+          background: 'var(--color-bg-panel)',
+          color: 'var(--color-text-base)',
+          outline: 'none',
+        }}
+      />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', maxHeight: '60vh', overflowY: 'auto' }}>
-        {sections.map((section) => (
-          <div key={section.title}>
-            <h3 style={{ fontSize: '13px', margin: '0 0 var(--space-2) 0', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              {section.title}
-            </h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-              {section.shortcuts.map((s) => (
-                <div key={s.keys} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '3px 0', fontSize: '12px' }}>
-                  <span style={{ color: 'var(--color-text-base)' }}>{s.description}</span>
-                  <kbd style={{
-                    fontFamily: 'monospace',
-                    fontSize: '11px',
-                    background: 'var(--color-bg-panel)',
-                    border: '1px solid var(--color-border)',
-                    borderRadius: 'var(--radius-sm)',
-                    padding: '1px 6px',
-                    whiteSpace: 'nowrap',
-                    marginLeft: 'var(--space-3)',
-                  }}>{s.keys}</kbd>
-                </div>
-              ))}
-            </div>
+        {totalMatches === 0 ? (
+          <div style={{ textAlign: 'center', padding: 'var(--space-4)', color: 'var(--color-text-muted)', fontSize: '12px' }}>
+            No shortcuts match "{search}"
           </div>
-        ))}
+        ) : (
+          filteredSections.map((section) => (
+            <div key={section.title}>
+              <h3 style={{ fontSize: '13px', margin: '0 0 var(--space-2) 0', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                {section.title}
+              </h3>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                {section.shortcuts.map((s) => (
+                  <div key={s.keys} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '3px 0', fontSize: '12px' }}>
+                    <span style={{ color: 'var(--color-text-base)' }}>{s.description}</span>
+                    <kbd style={{
+                      fontFamily: 'monospace',
+                      fontSize: '11px',
+                      background: 'var(--color-bg-panel)',
+                      border: '1px solid var(--color-border)',
+                      borderRadius: 'var(--radius-sm)',
+                      padding: '1px 6px',
+                      whiteSpace: 'nowrap',
+                      marginLeft: 'var(--space-3)',
+                    }}>{s.keys}</kbd>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))
+        )}
       </div>
       <div className="Modal-actions">
         <Button size="small" onClick={onClose}>Close</Button>
