@@ -1,6 +1,7 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { Modal } from './Modal';
 import { Button } from './Button';
+import { formatShortcutsAsText, type ShortcutSection } from './keyboardShortcutsFormat.ts';
 
 interface KeyboardShortcutsDialogProps {
   onClose: () => void;
@@ -11,9 +12,16 @@ interface ShortcutRow {
   description: string;
 }
 
-interface ShortcutSection {
-  title: string;
-  shortcuts: ShortcutRow[];
+async function copyShortcutsToClipboard(text: string): Promise<{ ok: boolean }> {
+  if (typeof navigator === 'undefined' || !navigator.clipboard) {
+    return { ok: false };
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
 }
 
 const sections: ShortcutSection[] = [
@@ -56,6 +64,17 @@ const sections: ShortcutSection[] = [
 
 export function KeyboardShortcutsDialog({ onClose }: KeyboardShortcutsDialogProps) {
   const [search, setSearch] = useState('');
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const genRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   const filteredSections = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -71,6 +90,24 @@ export function KeyboardShortcutsDialog({ onClose }: KeyboardShortcutsDialogProp
   }, [search]);
 
   const totalMatches = filteredSections.reduce((sum, s) => sum + s.shortcuts.length, 0);
+
+  const handleCopyShortcuts = async () => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const thisGen = ++genRef.current;
+    const text = formatShortcutsAsText(filteredSections);
+    const result = await copyShortcutsToClipboard(text);
+    if (genRef.current !== thisGen) return;
+    setCopyStatus(result.ok ? 'copied' : 'failed');
+    timerRef.current = setTimeout(() => {
+      if (genRef.current === thisGen) {
+        setCopyStatus('idle');
+        timerRef.current = null;
+      }
+    }, 2000);
+  };
 
   return (
     <Modal onClose={onClose} aria-label="Keyboard shortcuts reference">
@@ -133,8 +170,35 @@ export function KeyboardShortcutsDialog({ onClose }: KeyboardShortcutsDialogProp
         )}
       </div>
       <div className="Modal-actions">
+        <Button
+          size="small"
+          onClick={handleCopyShortcuts}
+          disabled={totalMatches === 0}
+          aria-label="Copy shortcuts to clipboard"
+        >
+          <span style={{
+            color: copyStatus === 'copied' ? 'var(--color-text-success, #4caf50)'
+              : copyStatus === 'failed' ? 'var(--color-text-error, #f44336)'
+              : undefined
+          }}>
+            {copyStatus === 'copied' ? '✓ Copied' : copyStatus === 'failed' ? '✗ Failed' : 'Copy shortcuts'}
+          </span>
+        </Button>
         <Button size="small" onClick={onClose}>Close</Button>
       </div>
+      <span
+        role="status"
+        aria-live="polite"
+        style={{
+          position: 'absolute',
+          left: '-9999px',
+          width: '1px',
+          height: '1px',
+          overflow: 'hidden',
+        }}
+      >
+        {copyStatus === 'copied' ? 'Shortcuts copied to clipboard' : copyStatus === 'failed' ? 'Failed to copy shortcuts' : ''}
+      </span>
     </Modal>
   );
 }
