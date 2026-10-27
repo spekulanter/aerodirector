@@ -150,3 +150,20 @@ export function formatFrameTimecode(frames: bigint, rate: Rational): string {
   const ff = frames % fps;
   return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}:${ff.toString().padStart(2, '0')}`;
 }
+
+// Compact duration format: "M:SS" for durations under 1 hour, "H:MM:SS" otherwise.
+// Omits frame counter for human-readable duration display.
+// Rounding rule: total seconds = floor(frames * rate.den / rate.num); the displayed
+// second is the floor of the exact rational duration — no ceil/fps approximation.
+export function formatDurationCompact(frames: bigint, rate: Rational): string {
+  if (rate.num === 0n) return '0:00';
+  // Exact rational duration in seconds: frames * (den/num), truncated toward zero.
+  const totalSeconds = (frames * rate.den) / rate.num;
+  const h = totalSeconds / 3600n;
+  const m = (totalSeconds % 3600n) / 60n;
+  const s = totalSeconds % 60n;
+  if (h > 0n) {
+    return `${h.toString()}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  }
+  return `${m.toString()}:${s.toString().padStart(2, '0')}`;
+}
