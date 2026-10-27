@@ -38,6 +38,13 @@ body {
   letter-spacing: 0.5px;
 }
 
+.calc-ndf-note {
+  font-size: 10px;
+  color: var(--muted);
+  font-style: italic;
+  margin-top: -8px;
+}
+
 .calc-section {
   display: flex;
   flex-direction: column;

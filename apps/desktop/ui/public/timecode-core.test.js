@@ -28,8 +28,38 @@ describe("parseRate", () => {
     assert.equal(parseRate("30/0"), null);
   });
 
+  it("returns null for zero numerator", () => {
+    assert.equal(parseRate("0/1"), null);
+  });
+
   it("returns null for non-numeric", () => {
     assert.equal(parseRate("abc"), null);
+  });
+
+  it("rejects multiple slashes", () => {
+    assert.equal(parseRate("30/1/2"), null);
+  });
+
+  it("rejects negative sign in rate", () => {
+    assert.equal(parseRate("-24"), null);
+  });
+
+  it("rejects decimal in rate", () => {
+    assert.equal(parseRate("29.97"), null);
+  });
+
+  it("rejects non-digit characters in rational parts", () => {
+    assert.equal(parseRate("30x/1001"), null);
+    assert.equal(parseRate("30000/1x"), null);
+  });
+
+  it("rejects empty string", () => {
+    assert.equal(parseRate(""), null);
+  });
+
+  it("rejects non-string input", () => {
+    assert.equal(parseRate(24), null);
+    assert.equal(parseRate(null), null);
   });
 });
 
@@ -73,8 +103,25 @@ describe("parseTimecode", () => {
     assert.equal(parseTimecode("", 30), null);
   });
 
-  it("rejects negative values", () => {
+  it("rejects non-digit characters in fields", () => {
+    assert.equal(parseTimecode("1x:00:00:00", 30), null);
+    assert.equal(parseTimecode("00:2a:00:00", 30), null);
+    assert.equal(parseTimecode("00:00:01 :00", 30), null);
+    assert.equal(parseTimecode("00:00:00:+", 30), null);
+  });
+
+  it("rejects negative sign in fields", () => {
     assert.equal(parseTimecode("-1:00:00:00", 30), null);
+    assert.equal(parseTimecode("00:-1:00:00", 30), null);
+  });
+
+  it("rejects decimal point in fields", () => {
+    assert.equal(parseTimecode("01.5:00:00:00", 30), null);
+  });
+
+  it("rejects non-string input", () => {
+    assert.equal(parseTimecode(123, 30), null);
+    assert.equal(parseTimecode(null, 30), null);
   });
 });
 
@@ -99,9 +146,24 @@ describe("framesToTimecode", () => {
     assert.equal(framesToTimecode(1800, rate), "00:01:00:00");
   });
 
-  it("clamps negative frames to zero", () => {
+  it("rejects negative frames", () => {
     const rate = parseRate("30");
-    assert.equal(framesToTimecode(-5, rate), "00:00:00:00");
+    assert.equal(framesToTimecode(-5, rate), null);
+  });
+
+  it("rejects decimal frames", () => {
+    const rate = parseRate("30");
+    assert.equal(framesToTimecode(1.5, rate), null);
+  });
+
+  it("rejects NaN", () => {
+    const rate = parseRate("30");
+    assert.equal(framesToTimecode(NaN, rate), null);
+  });
+
+  it("rejects Infinity", () => {
+    const rate = parseRate("30");
+    assert.equal(framesToTimecode(Infinity, rate), null);
   });
 });
 
@@ -121,6 +183,16 @@ describe("framesToSeconds", () => {
     const rate = parseRate("24");
     assert.equal(framesToSeconds(0, rate), 0);
   });
+
+  it("rejects negative frames", () => {
+    const rate = parseRate("30");
+    assert.equal(framesToSeconds(-1, rate), null);
+  });
+
+  it("rejects decimal frames", () => {
+    const rate = parseRate("30");
+    assert.equal(framesToSeconds(1.5, rate), null);
+  });
 });
 
 describe("framesToFlicks", () => {
@@ -137,7 +209,17 @@ describe("framesToFlicks", () => {
   it("converts rational rate correctly", () => {
     const rate = parseRate("30000/1001");
     const flicks = framesToFlicks(30000, rate);
-    assert.equal(flicks, 1001 * FLICKS_PER_SECOND / 1001 * 1001);
+    assert.equal(flicks, 1001 * FLICKS_PER_SECOND);
+  });
+
+  it("rejects negative frames", () => {
+    const rate = parseRate("30");
+    assert.equal(framesToFlicks(-1, rate), null);
+  });
+
+  it("rejects decimal frames", () => {
+    const rate = parseRate("30");
+    assert.equal(framesToFlicks(2.7, rate), null);
   });
 });
 

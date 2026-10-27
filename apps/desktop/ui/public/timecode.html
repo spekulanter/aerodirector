@@ -9,6 +9,7 @@
 <body>
   <div class="calc">
     <h1 class="calc-title">Timecode Calculator</h1>
+    <p class="calc-ndf-note">Non-drop-frame timecode</p>
 
     <div class="calc-section">
       <label class="calc-label" for="frame-rate">Frame Rate</label>
@@ -28,7 +29,7 @@
     <div class="calc-section">
       <label class="calc-label" for="tc-input">Timecode (HH:MM:SS:FF)</label>
       <input id="tc-input" class="calc-input" type="text" placeholder="00:00:00:00" autocomplete="off" spellcheck="false" />
-      <div id="tc-error" class="calc-error" hidden></div>
+      <div id="tc-error" class="calc-error" role="alert" aria-live="assertive" hidden></div>
     </div>
 
     <div class="calc-results" id="results">
@@ -47,20 +48,22 @@
     </div>
 
     <div class="calc-section">
-      <label class="calc-label">Arithmetic</label>
+      <label class="calc-label" for="arith-frames">Arithmetic — frames to add or subtract</label>
       <div class="calc-arith">
-        <input id="arith-frames" class="calc-input calc-input-sm" type="number" placeholder="frames" min="0" value="0" />
+        <input id="arith-frames" class="calc-input calc-input-sm" type="number" placeholder="frames" min="0" step="1" value="0" />
         <button id="btn-add" class="calc-btn" type="button">Add</button>
         <button id="btn-sub" class="calc-btn" type="button">Subtract</button>
       </div>
+      <div id="arith-error" class="calc-error" role="alert" aria-live="assertive" hidden></div>
     </div>
 
     <div class="calc-section">
-      <label class="calc-label">Convert from frames</label>
+      <label class="calc-label" for="from-frames">Convert from frame count</label>
       <div class="calc-arith">
-        <input id="from-frames" class="calc-input calc-input-sm" type="number" placeholder="frames" min="0" value="0" />
+        <input id="from-frames" class="calc-input calc-input-sm" type="number" placeholder="frames" min="0" step="1" value="0" />
         <button id="btn-convert" class="calc-btn" type="button">Convert</button>
       </div>
+      <div id="from-frames-error" class="calc-error" role="alert" aria-live="assertive" hidden></div>
       <div id="from-frames-result" class="calc-from-result" hidden></div>
     </div>
   </div>
