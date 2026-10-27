@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
@@ -109,12 +109,25 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
     }
   };
 
+  // Keep the handler current without causing listener churn. The ref is updated
+  // on every render so the keydown handler always calls the latest version with
+  // current preset/outputPath/allowOverwrite/includeAudio values.
+  const handleExportNativeRef = useRef(handleExportNative);
+  useEffect(() => {
+    handleExportNativeRef.current = handleExportNative;
+  });
+
   useEffect(() => {
     if (!canStartExport) return;
     const handler = (e: KeyboardEvent) => {
+      // Ignore Enter in editable fields to avoid interfering with form interactions.
+      const target = e.target as HTMLElement;
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
+        return;
+      }
       if (e.key === 'Enter' && !e.repeat) {
         e.preventDefault();
-        void handleExportNative();
+        void handleExportNativeRef.current();
       }
     };
     window.addEventListener('keydown', handler);
