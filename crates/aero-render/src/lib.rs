@@ -35,6 +35,7 @@ pub struct RenderSegment {
     pub source_end_frame: i64,
     pub sequence_first_frame: i64,
     pub frame_count: u64,
+    pub muted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,6 +148,7 @@ impl RenderGraph {
                 source_end_frame: source_end,
                 sequence_first_frame: seq_first,
                 frame_count: count,
+                muted: clip.muted,
             });
             expected_seq = sequence_end;
         }
@@ -297,7 +299,8 @@ fn filter_script_for_decode(
         (graph.resolution.width, graph.resolution.height)
     };
     let mut script = String::new();
-    let mut labels = Vec::new();
+    let mut vlabels = Vec::new();
+    let mut alabels = Vec::new();
     for (i, s) in graph.segments.iter().enumerate() {
         let m = paths
             .get(&s.media_id)
@@ -324,12 +327,19 @@ fn filter_script_for_decode(
         } else {
             script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p[v{i}];\n",s.source_end_frame-s.source_first_frame));
         }
-        labels.push(format!("[v{i}]"));
+        vlabels.push(format!("[v{i}]"));
+        let mute_filter = if s.muted { "volume=0," } else { "" };
+        script.push_str(&format!(
+            "[{i}:a:0]atrim=end_frame={},asetpts=PTS-STARTPTS,{}aresample=async=1[a{i}];\n",
+            s.source_end_frame - s.source_first_frame,
+            mute_filter
+        ));
+        alabels.push(format!("[a{i}]"));
     }
     script.push_str(&format!(
-        "{}concat=n={}:v=1:a=0[outv]\n",
-        labels.join(""),
-        labels.len()
+        "{}concat=n={}:v=1:a=1[outv][outa]\n",
+        vlabels.join("") + &alabels.join(""),
+        vlabels.len()
     ));
     Ok(script)
 }
@@ -435,7 +445,8 @@ fn build_spec_with_decode(
         script_path.as_os_str().to_owned(),
         "-map".into(),
         "[outv]".into(),
-        "-an".into(),
+        "-map".into(),
+        "[outa]".into(),
         "-r".into(),
         format!("{}/{}", graph.frame_rate.num, graph.frame_rate.den).into(),
         "-frames:v".into(),
@@ -450,6 +461,10 @@ fn build_spec_with_decode(
         "bt709".into(),
         "-colorspace".into(),
         "bt709".into(),
+        "-c:a".into(),
+        "aac".into(),
+        "-b:a".into(),
+        "192k".into(),
         "-movflags".into(),
         "+faststart".into(),
         "-b:v".into(),
@@ -996,5 +1011,41 @@ mod tests {
         let old = c.begin(1);
         let _new = c.begin(2);
         assert!(old.is_cancelled());
+    }
+    #[test]
+    fn muted_clip_produces_silent_audio() {
+        let (mut s, descriptors) = session(
+            FrameRate::Fps29_97,
+            (30_000, 1001),
+            Rational32::new(1, 30_000),
+        );
+        s.apply(
+            Rev(0),
+            append(1, 1, 0, 30, (30_000, 1001), Rational32::new(1, 30_000)),
+        )
+        .unwrap();
+        let mut view = s.timeline_view().unwrap();
+        view.clips[0].muted = true;
+        let graph = RenderGraph::from_read_models(
+            &view,
+            &descriptors,
+            FrameRate::Fps29_97,
+            OutputResolution {
+                width: 64,
+                height: 64,
+            },
+        )
+        .unwrap();
+        assert!(graph.segments[0].muted);
+        let script = filter_script(
+            &graph,
+            &descriptors,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+        )
+        .unwrap();
+        assert!(script.contains("volume=0,"), "muted clip should have volume=0 filter");
+        assert!(script.contains("[outa]"), "filter graph should produce audio output");
+        assert!(script.contains("a=1"), "concat should include audio streams");
     }
 }
