@@ -150,3 +150,20 @@ export function formatFrameTimecode(frames: bigint, rate: Rational): string {
   const ff = frames % fps;
   return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}:${ff.toString().padStart(2, '0')}`;
 }
+
+// Format bytes into human-readable file size (e.g., "1.5 MB", "320 KB").
+// Uses binary prefixes (1 KB = 1024 bytes) for consistency with OS file managers.
+// Negative values are treated as 0; non-finite values return "0 B".
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  if (bytes === 0) return '0 B';
+
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const k = 1024;
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  const size = bytes / Math.pow(k, i);
+
+  // Use up to 2 decimal places, but drop trailing zeros
+  const formatted = size < 10 ? size.toFixed(2) : size < 100 ? size.toFixed(1) : size.toFixed(0);
+  return `${parseFloat(formatted)} ${units[i]}`;
+}
