@@ -1,14 +1,14 @@
 // Bitrate Calculator UI — standalone utility window
 import {
-  parseDuration,
   formatDuration,
-  parseFileSize,
   formatFileSize,
-  parseBitrate,
   formatBitrate,
   calculateBitrate,
   calculateFileSize,
   calculateDuration,
+  validateFileSizeInput,
+  validateBitrateInput,
+  validateDurationInput,
 } from "./bitrate-calc.js";
 
 var mode = "bitrate"; // "bitrate" | "filesize" | "duration"
@@ -88,40 +88,40 @@ function calculate() {
 
   try {
     if (mode === "bitrate") {
-      var fileSizeBytes = parseFileSize(values["input-filesize"] || "");
-      var durationSec = parseDuration(values["input-duration"] || "");
-      if (!fileSizeBytes) {
-        error = "Invalid file size. Use format like '1.5 GB' or '500 MB'.";
-      } else if (!durationSec) {
-        error = "Invalid duration. Use format like '01:30:00' or '90:00'.";
+      var fileSizeResult = validateFileSizeInput(values["input-filesize"] || "");
+      var durationResult = validateDurationInput(values["input-duration"] || "");
+      if (fileSizeResult.error) {
+        error = fileSizeResult.error;
+      } else if (durationResult.error) {
+        error = durationResult.error;
       } else {
-        var bps = calculateBitrate(fileSizeBytes, durationSec);
+        var bps = calculateBitrate(fileSizeResult.value, durationResult.value);
         if (bps !== null) {
           result = { label: "Bitrate", value: formatBitrate(bps) };
         }
       }
     } else if (mode === "filesize") {
-      var bitrateBps = parseBitrate(values["input-bitrate"] || "");
-      var durationSec = parseDuration(values["input-duration"] || "");
-      if (!bitrateBps) {
-        error = "Invalid bitrate. Use format like '10 Mbps' or '5000 kbps'.";
-      } else if (!durationSec) {
-        error = "Invalid duration. Use format like '01:30:00' or '90:00'.";
+      var bitrateResult = validateBitrateInput(values["input-bitrate"] || "");
+      var durationResult = validateDurationInput(values["input-duration"] || "");
+      if (bitrateResult.error) {
+        error = bitrateResult.error;
+      } else if (durationResult.error) {
+        error = durationResult.error;
       } else {
-        var bytes = calculateFileSize(bitrateBps, durationSec);
+        var bytes = calculateFileSize(bitrateResult.value, durationResult.value);
         if (bytes !== null) {
           result = { label: "File Size", value: formatFileSize(bytes) };
         }
       }
     } else if (mode === "duration") {
-      var fileSizeBytes = parseFileSize(values["input-filesize"] || "");
-      var bitrateBps = parseBitrate(values["input-bitrate"] || "");
-      if (!fileSizeBytes) {
-        error = "Invalid file size. Use format like '1.5 GB' or '500 MB'.";
-      } else if (!bitrateBps) {
-        error = "Invalid bitrate. Use format like '10 Mbps' or '5000 kbps'.";
+      var fileSizeResult = validateFileSizeInput(values["input-filesize"] || "");
+      var bitrateResult = validateBitrateInput(values["input-bitrate"] || "");
+      if (fileSizeResult.error) {
+        error = fileSizeResult.error;
+      } else if (bitrateResult.error) {
+        error = bitrateResult.error;
       } else {
-        var sec = calculateDuration(fileSizeBytes, bitrateBps);
+        var sec = calculateDuration(fileSizeResult.value, bitrateResult.value);
         if (sec !== null) {
           result = { label: "Duration", value: formatDuration(sec) };
         }

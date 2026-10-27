@@ -10,6 +10,9 @@ import {
   calculateBitrate,
   calculateFileSize,
   calculateDuration,
+  validateFileSizeInput,
+  validateBitrateInput,
+  validateDurationInput,
 } from "./bitrate-calc.js";
 
 describe("parseDuration", () => {
@@ -301,5 +304,92 @@ describe("calculateDuration", () => {
   it("returns null for non-finite values", () => {
     assert.equal(calculateDuration(NaN, 1000), null);
     assert.equal(calculateDuration(1000, NaN), null);
+  });
+});
+
+describe("validateFileSizeInput", () => {
+  it("returns value for valid positive input", () => {
+    var result = validateFileSizeInput("1.5 GB");
+    assert.equal(result.error, null);
+    assert.equal(result.value, 1.5 * 1024 * 1024 * 1024);
+  });
+
+  it("returns error for invalid format", () => {
+    var result = validateFileSizeInput("abc");
+    assert.equal(result.value, null);
+    assert.ok(result.error !== null);
+    assert.ok(result.error.includes("Invalid file size"));
+  });
+
+  it("returns error for zero input", () => {
+    var result = validateFileSizeInput("0 GB");
+    assert.equal(result.value, null);
+    assert.ok(result.error !== null);
+    assert.ok(result.error.includes("greater than zero"));
+  });
+
+  it("returns error for empty string", () => {
+    var result = validateFileSizeInput("");
+    assert.equal(result.value, null);
+    assert.ok(result.error !== null);
+    assert.ok(result.error.includes("Invalid file size"));
+  });
+});
+
+describe("validateBitrateInput", () => {
+  it("returns value for valid positive input", () => {
+    var result = validateBitrateInput("10 Mbps");
+    assert.equal(result.error, null);
+    assert.equal(result.value, 10 * 1000 * 1000);
+  });
+
+  it("returns error for invalid format", () => {
+    var result = validateBitrateInput("abc");
+    assert.equal(result.value, null);
+    assert.ok(result.error !== null);
+    assert.ok(result.error.includes("Invalid bitrate"));
+  });
+
+  it("returns error for zero input", () => {
+    var result = validateBitrateInput("0 Mbps");
+    assert.equal(result.value, null);
+    assert.ok(result.error !== null);
+    assert.ok(result.error.includes("greater than zero"));
+  });
+
+  it("returns error for empty string", () => {
+    var result = validateBitrateInput("");
+    assert.equal(result.value, null);
+    assert.ok(result.error !== null);
+    assert.ok(result.error.includes("Invalid bitrate"));
+  });
+});
+
+describe("validateDurationInput", () => {
+  it("returns value for valid positive input", () => {
+    var result = validateDurationInput("01:30:00");
+    assert.equal(result.error, null);
+    assert.equal(result.value, 5400);
+  });
+
+  it("returns error for invalid format", () => {
+    var result = validateDurationInput("abc");
+    assert.equal(result.value, null);
+    assert.ok(result.error !== null);
+    assert.ok(result.error.includes("Invalid duration"));
+  });
+
+  it("returns error for zero input", () => {
+    var result = validateDurationInput("00:00:00");
+    assert.equal(result.value, null);
+    assert.ok(result.error !== null);
+    assert.ok(result.error.includes("greater than zero"));
+  });
+
+  it("returns error for empty string", () => {
+    var result = validateDurationInput("");
+    assert.equal(result.value, null);
+    assert.ok(result.error !== null);
+    assert.ok(result.error.includes("Invalid duration"));
   });
 });

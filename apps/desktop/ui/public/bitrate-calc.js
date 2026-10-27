@@ -136,3 +136,48 @@ export function calculateDuration(fileSizeBytes, bitrateBps) {
 function pad2(n) {
   return n < 10 ? "0" + n : "" + n;
 }
+
+/**
+ * Validate file size input string.
+ * Returns { value, error } where value is parsed bytes (or null) and error is message (or null).
+ */
+export function validateFileSizeInput(str) {
+  var parsed = parseFileSize(str);
+  if (parsed === null) {
+    return { value: null, error: "Invalid file size. Use format like '1.5 GB' or '500 MB'." };
+  }
+  if (parsed <= 0) {
+    return { value: null, error: "File size must be greater than zero." };
+  }
+  return { value: parsed, error: null };
+}
+
+/**
+ * Validate bitrate input string.
+ * Returns { value, error } where value is parsed bps (or null) and error is message (or null).
+ */
+export function validateBitrateInput(str) {
+  var parsed = parseBitrate(str);
+  if (parsed === null) {
+    return { value: null, error: "Invalid bitrate. Use format like '10 Mbps' or '5000 kbps'." };
+  }
+  if (parsed <= 0) {
+    return { value: null, error: "Bitrate must be greater than zero." };
+  }
+  return { value: parsed, error: null };
+}
+
+/**
+ * Validate duration input string.
+ * Returns { value, error } where value is parsed seconds (or null) and error is message (or null).
+ */
+export function validateDurationInput(str) {
+  var parsed = parseDuration(str);
+  if (parsed === null) {
+    return { value: null, error: "Invalid duration. Use format like '01:30:00' or '90:00'." };
+  }
+  if (parsed <= 0) {
+    return { value: null, error: "Duration must be greater than zero." };
+  }
+  return { value: parsed, error: null };
+}
