@@ -20,8 +20,10 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
   const clips = state?.timeline.clips ?? [];
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clipIdRef = useRef(clip?.clip_id ?? null);
 
   useEffect(() => {
+    clipIdRef.current = clip?.clip_id ?? null;
     setCopyStatus('idle');
     if (copyTimerRef.current) {
       clearTimeout(copyTimerRef.current);
@@ -39,19 +41,23 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
 
   const handleCopyId = useCallback(async () => {
     if (!clip) return;
+    const requestedId = clip.clip_id;
     if (copyTimerRef.current) {
       clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
     if (typeof navigator === 'undefined' || !navigator.clipboard) {
+      if (clipIdRef.current !== requestedId) return;
       setCopyStatus('failed');
       copyTimerRef.current = setTimeout(() => { setCopyStatus('idle'); copyTimerRef.current = null; }, 2000);
       return;
     }
     try {
       await navigator.clipboard.writeText(clip.clip_id);
+      if (clipIdRef.current !== requestedId) return;
       setCopyStatus('copied');
     } catch {
+      if (clipIdRef.current !== requestedId) return;
       setCopyStatus('failed');
     }
     copyTimerRef.current = setTimeout(() => { setCopyStatus('idle'); copyTimerRef.current = null; }, 2000);

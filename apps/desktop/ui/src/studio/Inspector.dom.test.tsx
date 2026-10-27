@@ -138,4 +138,40 @@ describe('Inspector Copy Clip ID', () => {
     expect(status).toBeTruthy();
     expect(status!.textContent).toContain('Clip ID copied to clipboard');
   });
+
+  it('does not apply stale copy status when clip changes during pending write', async () => {
+    let resolveWrite!: () => void;
+    writeTextMock.mockReturnValueOnce(new Promise<void>((r) => { resolveWrite = r; }));
+
+    const clip1 = mockClip('clip_aaa');
+    const clip2 = mockClip('clip_bbb');
+    const { getByRole, rerender } = renderInspector(clip1);
+
+    await act(async () => {
+      getByRole('button', { name: /copy clip id/i }).click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    rerender(
+      <Inspector
+        clip={clip2}
+        onExport={() => {}}
+        onQuickAdjust={() => {}}
+        onImport={() => {}}
+        disabled={false}
+      />,
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(getByRole('button', { name: /copy clip id/i }).textContent).toContain('Copy ID');
+
+    await act(async () => {
+      resolveWrite();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(getByRole('button', { name: /copy clip id/i }).textContent).toContain('Copy ID');
+  });
 });
