@@ -1,112 +1,115 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
+import {
+  parseDecimalExactTime,
+  validateTimeInput,
+  formatTime,
+  formatRange,
+  exactTimeToInputValue,
+} from './sourceRulesHelpers.ts';
 
-function gcd(a: number, b: number): number {
-  a = Math.abs(a);
-  b = Math.abs(b);
-  while (b) {
-    [a, b] = [b, a % b];
-  }
-  return a;
-}
-
-function decimalToExactTime(decimal: string): { num: string; den: string } | null {
-  if (decimal === '' || isNaN(Number(decimal))) return null;
-  const value = Number(decimal);
-  if (value < 0) return null;
-  if (!Number.isFinite(value)) return null;
-  const dotIndex = decimal.indexOf('.');
-  if (dotIndex === -1) {
-    return { num: String(Math.trunc(value)), den: '1' };
-  }
-  const decimals = decimal.length - dotIndex - 1;
-  const factor = Math.pow(10, decimals);
-  const num = Math.round(value * factor);
-  const den = factor;
-  const g = gcd(num, den);
-  return { num: String(num / g), den: String(den / g) };
-}
-
-function validateTimeInput(value: string): string | null {
-  if (value === '') return 'Required';
-  if (isNaN(Number(value))) return 'Must be a number';
-  if (Number(value) < 0) return 'Must be ≥ 0';
-  if (!Number.isFinite(Number(value))) return 'Must be finite';
-  return null;
-}
-
-describe('SourceRulesPanel', () => {
-  it('should format time correctly', () => {
-    const formatTime = (num: string, den: string): string => {
-      const n = parseFloat(num);
-      const d = parseFloat(den);
-      if (d === 0) return '0:00';
-      const seconds = n / d;
-      const mins = Math.floor(seconds / 60);
-      const secs = Math.floor(seconds % 60);
-      return `${mins}:${secs.toString().padStart(2, '0')}`;
-    };
-
-    assert.strictEqual(formatTime('0', '1'), '0:00');
-    assert.strictEqual(formatTime('30', '1'), '0:30');
-    assert.strictEqual(formatTime('60', '1'), '1:00');
-    assert.strictEqual(formatTime('90', '1'), '1:30');
-    assert.strictEqual(formatTime('30000', '1001'), '0:29');
+describe('formatTime', () => {
+  it('formats integer seconds as MM:SS', () => {
+    assert.strictEqual(formatTime({ num: '0', den: '1' }), '0:00');
+    assert.strictEqual(formatTime({ num: '30', den: '1' }), '0:30');
+    assert.strictEqual(formatTime({ num: '60', den: '1' }), '1:00');
+    assert.strictEqual(formatTime({ num: '90', den: '1' }), '1:30');
   });
 
-  it('should format range correctly', () => {
-    const formatRange = (startNum: string, startDen: string, endNum: string, endDen: string): string => {
-      const formatTime = (num: string, den: string): string => {
-        const n = parseFloat(num);
-        const d = parseFloat(den);
-        if (d === 0) return '0:00';
-        const seconds = n / d;
-        const mins = Math.floor(seconds / 60);
-        const secs = Math.floor(seconds % 60);
-        return `${mins}:${secs.toString().padStart(2, '0')}`;
-      };
-      return `${formatTime(startNum, startDen)} – ${formatTime(endNum, endDen)}`;
-    };
-
-    assert.strictEqual(formatRange('0', '1', '10', '1'), '0:00 – 0:10');
-    assert.strictEqual(formatRange('30', '1', '60', '1'), '0:30 – 1:00');
+  it('formats rational seconds via num/den division', () => {
+    assert.strictEqual(formatTime({ num: '30000', den: '1001' }), '0:29');
   });
 
-  it('should handle source rule kinds', () => {
-    type SourceRuleKind = 'never_use' | 'prefer';
+  it('returns 0:00 for zero denominator', () => {
+    assert.strictEqual(formatTime({ num: '5', den: '0' }), '0:00');
+  });
+});
 
-    const kind1: SourceRuleKind = 'never_use';
-    const kind2: SourceRuleKind = 'prefer';
+describe('formatRange', () => {
+  it('formats start–end pair', () => {
+    assert.strictEqual(
+      formatRange({ num: '0', den: '1' }, { num: '10', den: '1' }),
+      '0:00 – 0:10',
+    );
+    assert.strictEqual(
+      formatRange({ num: '30', den: '1' }, { num: '60', den: '1' }),
+      '0:30 – 1:00',
+    );
+  });
+});
 
-    assert.strictEqual(kind1, 'never_use');
-    assert.strictEqual(kind2, 'prefer');
+describe('parseDecimalExactTime', () => {
+  it('converts integer strings to num/den with den=1', () => {
+    assert.deepStrictEqual(parseDecimalExactTime('0'), { num: '0', den: '1' });
+    assert.deepStrictEqual(parseDecimalExactTime('10'), { num: '10', den: '1' });
+    assert.deepStrictEqual(parseDecimalExactTime('100'), { num: '100', den: '1' });
   });
 
-  it('should convert decimal seconds to integer rational ExactTime', () => {
-    assert.deepStrictEqual(decimalToExactTime('0'), { num: '0', den: '1' });
-    assert.deepStrictEqual(decimalToExactTime('10'), { num: '10', den: '1' });
-    assert.deepStrictEqual(decimalToExactTime('1.5'), { num: '3', den: '2' });
-    assert.deepStrictEqual(decimalToExactTime('0.1'), { num: '1', den: '10' });
-    assert.deepStrictEqual(decimalToExactTime('2.25'), { num: '9', den: '4' });
-    assert.deepStrictEqual(decimalToExactTime('100.5'), { num: '201', den: '2' });
+  it('converts decimal strings to reduced integer rational', () => {
+    assert.deepStrictEqual(parseDecimalExactTime('1.5'), { num: '3', den: '2' });
+    assert.deepStrictEqual(parseDecimalExactTime('0.1'), { num: '1', den: '10' });
+    assert.deepStrictEqual(parseDecimalExactTime('2.25'), { num: '9', den: '4' });
+    assert.deepStrictEqual(parseDecimalExactTime('100.5'), { num: '201', den: '2' });
   });
 
-  it('should reject invalid decimal inputs', () => {
-    assert.strictEqual(decimalToExactTime(''), null);
-    assert.strictEqual(decimalToExactTime('abc'), null);
-    assert.strictEqual(decimalToExactTime('-1'), null);
-    assert.strictEqual(decimalToExactTime('Infinity'), null);
-    assert.strictEqual(decimalToExactTime('NaN'), null);
+  it('handles exponent notation preserving precision', () => {
+    assert.deepStrictEqual(parseDecimalExactTime('1e-7'), { num: '1', den: '10000000' });
+    assert.deepStrictEqual(parseDecimalExactTime('1e3'), { num: '1000', den: '1' });
+    assert.deepStrictEqual(parseDecimalExactTime('5e2'), { num: '500', den: '1' });
+    assert.deepStrictEqual(parseDecimalExactTime('1.5e2'), { num: '150', den: '1' });
+    assert.deepStrictEqual(parseDecimalExactTime('1.23e-4'), { num: '123', den: '1000000' });
   });
 
-  it('should validate time input values', () => {
+  it('rejects invalid inputs', () => {
+    assert.strictEqual(parseDecimalExactTime(''), null);
+    assert.strictEqual(parseDecimalExactTime('abc'), null);
+    assert.strictEqual(parseDecimalExactTime('-1'), null);
+    assert.strictEqual(parseDecimalExactTime('Infinity'), null);
+    assert.strictEqual(parseDecimalExactTime('NaN'), null);
+    assert.strictEqual(parseDecimalExactTime('1e99999'), null);
+  });
+
+  it('trims whitespace', () => {
+    assert.deepStrictEqual(parseDecimalExactTime('  10  '), { num: '10', den: '1' });
+    assert.strictEqual(parseDecimalExactTime('   '), null);
+  });
+});
+
+describe('validateTimeInput', () => {
+  it('returns Required for empty', () => {
     assert.strictEqual(validateTimeInput(''), 'Required');
-    assert.strictEqual(validateTimeInput('abc'), 'Must be a number');
+  });
+
+  it('returns Must be ≥ 0 for negative', () => {
     assert.strictEqual(validateTimeInput('-5'), 'Must be ≥ 0');
+  });
+
+  it('returns Must be finite for Infinity/NaN', () => {
     assert.strictEqual(validateTimeInput('Infinity'), 'Must be finite');
+    assert.strictEqual(validateTimeInput('NaN'), 'Must be finite');
+  });
+
+  it('returns Must be a number for non-numeric', () => {
+    assert.strictEqual(validateTimeInput('abc'), 'Must be a number');
+  });
+
+  it('returns null for valid inputs', () => {
     assert.strictEqual(validateTimeInput('0'), null);
     assert.strictEqual(validateTimeInput('10'), null);
     assert.strictEqual(validateTimeInput('1.5'), null);
+    assert.strictEqual(validateTimeInput('1e-7'), null);
+  });
+});
+
+describe('exactTimeToInputValue', () => {
+  it('returns integer string for den=1', () => {
+    assert.strictEqual(exactTimeToInputValue({ num: '10', den: '1' }), '10');
+    assert.strictEqual(exactTimeToInputValue({ num: '0', den: '1' }), '0');
+  });
+
+  it('returns decimal string for rational values', () => {
+    assert.strictEqual(exactTimeToInputValue({ num: '3', den: '2' }), '1.5');
+    assert.strictEqual(exactTimeToInputValue({ num: '1', den: '10' }), '0.1');
   });
 });
 

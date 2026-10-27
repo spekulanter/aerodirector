@@ -2,54 +2,13 @@ import { useMemo, useState } from 'react';
 import { useProject } from '../project/store';
 import type { SourceRule, SourceRuleKind, ExactTime } from '../bindings';
 import { Button } from '../components/Button';
-
-function formatTime(time: ExactTime): string {
-  const num = parseFloat(time.num);
-  const den = parseFloat(time.den);
-  if (den === 0) return '0:00';
-  const seconds = num / den;
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
-}
-
-function formatRange(start: ExactTime, end: ExactTime): string {
-  return `${formatTime(start)} – ${formatTime(end)}`;
-}
-
-function gcd(a: number, b: number): number {
-  a = Math.abs(a);
-  b = Math.abs(b);
-  while (b) {
-    [a, b] = [b, a % b];
-  }
-  return a;
-}
-
-function decimalToExactTime(decimal: string): ExactTime | null {
-  if (decimal === '' || isNaN(Number(decimal))) return null;
-  const value = Number(decimal);
-  if (value < 0) return null;
-  if (!Number.isFinite(value)) return null;
-  const dotIndex = decimal.indexOf('.');
-  if (dotIndex === -1) {
-    return { num: String(Math.trunc(value)), den: '1' };
-  }
-  const decimals = decimal.length - dotIndex - 1;
-  const factor = Math.pow(10, decimals);
-  const num = Math.round(value * factor);
-  const den = factor;
-  const g = gcd(num, den);
-  return { num: String(num / g), den: String(den / g) };
-}
-
-function validateTimeInput(value: string): string | null {
-  if (value === '') return 'Required';
-  if (isNaN(Number(value))) return 'Must be a number';
-  if (Number(value) < 0) return 'Must be ≥ 0';
-  if (!Number.isFinite(Number(value))) return 'Must be finite';
-  return null;
-}
+import {
+  parseDecimalExactTime,
+  validateTimeInput,
+  formatTime,
+  formatRange,
+  exactTimeToInputValue,
+} from './sourceRulesHelpers';
 
 interface SourceRulesPanelProps {
   onClose?: () => void;
@@ -58,10 +17,11 @@ interface SourceRulesPanelProps {
 export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
   const { state, edit } = useProject();
   const [showAddForm, setShowAddForm] = useState(false);
-  const [newRuleMediaId, setNewRuleMediaId] = useState('');
-  const [newRuleKind, setNewRuleKind] = useState<SourceRuleKind>('never_use');
-  const [newRuleIn, setNewRuleIn] = useState('0');
-  const [newRuleOut, setNewRuleOut] = useState('10');
+  const [editingRule, setEditingRule] = useState<SourceRule | null>(null);
+  const [formMediaId, setFormMediaId] = useState('');
+  const [formKind, setFormKind] = useState<SourceRuleKind>('never_use');
+  const [formIn, setFormIn] = useState('0');
+  const [formOut, setFormOut] = useState('10');
 
   const sourceRules = state?.timeline.source_rules ?? [];
   const media = state?.media ?? [];
@@ -76,15 +36,27 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
     return grouped;
   }, [sourceRules]);
 
-  const handleToggleRule = async (rule: SourceRule) => {
-    await edit({
-      type: 'set_source_rule',
-      kind: rule.kind,
-      media_id: rule.media,
-      source_in: rule.start,
-      source_out: rule.end,
-      enabled: false,
-    });
+  const openAddForm = () => {
+    setEditingRule(null);
+    setFormMediaId('');
+    setFormKind('never_use');
+    setFormIn('0');
+    setFormOut('10');
+    setShowAddForm(true);
+  };
+
+  const openEditForm = (rule: SourceRule) => {
+    setEditingRule(rule);
+    setFormMediaId(rule.media);
+    setFormKind(rule.kind);
+    setFormIn(exactTimeToInputValue(rule.start));
+    setFormOut(exactTimeToInputValue(rule.end));
+    setShowAddForm(true);
+  };
+
+  const cancelForm = () => {
+    setShowAddForm(false);
+    setEditingRule(null);
   };
 
   const handleDeleteRule = async (rule: SourceRule) => {
@@ -98,34 +70,46 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
     });
   };
 
-  const inError = validateTimeInput(newRuleIn);
-  const outError = validateTimeInput(newRuleOut);
-  const rangeError = !inError && !outError && Number(newRuleIn) >= Number(newRuleOut)
+  const inError = validateTimeInput(formIn);
+  const outError = validateTimeInput(formOut);
+  const rangeError = !inError && !outError && Number(parseDecimalExactTime(formIn)?.num ?? '0') / Number(parseDecimalExactTime(formIn)?.den ?? '1')
+    >= Number(parseDecimalExactTime(formOut)?.num ?? '0') / Number(parseDecimalExactTime(formOut)?.den ?? '1')
     ? 'In must be < Out'
     : null;
-  const canSubmit = !!newRuleMediaId && !inError && !outError && !rangeError;
+  const canSubmit = !!formMediaId && !inError && !outError && !rangeError;
 
-  const handleAddRule = async () => {
+  const handleSubmit = async () => {
     if (!canSubmit) return;
 
-    const sourceIn = decimalToExactTime(newRuleIn);
-    const sourceOut = decimalToExactTime(newRuleOut);
+    const sourceIn = parseDecimalExactTime(formIn);
+    const sourceOut = parseDecimalExactTime(formOut);
     if (!sourceIn || !sourceOut) return;
+
+    if (editingRule) {
+      await edit({
+        type: 'set_source_rule',
+        kind: editingRule.kind,
+        media_id: editingRule.media,
+        source_in: editingRule.start,
+        source_out: editingRule.end,
+        enabled: false,
+      });
+    }
 
     await edit({
       type: 'set_source_rule',
-      kind: newRuleKind,
-      media_id: newRuleMediaId,
+      kind: formKind,
+      media_id: formMediaId,
       source_in: sourceIn,
       source_out: sourceOut,
       enabled: true,
     });
 
-    setShowAddForm(false);
-    setNewRuleMediaId('');
-    setNewRuleIn('0');
-    setNewRuleOut('10');
+    cancelForm();
   };
+
+  const inErrorId = 'source-rule-in-error';
+  const outErrorId = 'source-rule-out-error';
 
   if (sourceRules.length === 0 && !showAddForm) {
     return (
@@ -137,7 +121,7 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
           No source rules defined. Rules control which parts of media the automatic planner can use.
         </p>
         <Button
-          onClick={() => setShowAddForm(true)}
+          onClick={openAddForm}
           style={{ marginTop: 'var(--space-2)', width: '100%', fontSize: 'var(--font-size-xs)' }}
         >
           Add Rule
@@ -154,7 +138,7 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
         </h4>
         <div style={{ display: 'flex', gap: 'var(--space-1)' }}>
           <Button
-            onClick={() => setShowAddForm(!showAddForm)}
+            onClick={showAddForm ? cancelForm : openAddForm}
             style={{ fontSize: 'var(--font-size-xs)', padding: 'var(--space-1) var(--space-2)' }}
           >
             {showAddForm ? 'Cancel' : '+ Add'}
@@ -173,13 +157,15 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
       {showAddForm && (
         <div style={{ marginBottom: 'var(--space-3)', padding: 'var(--space-2)', background: 'var(--color-bg-secondary)', borderRadius: 'var(--radius-sm)' }}>
           <div style={{ marginBottom: 'var(--space-2)' }}>
-            <label style={{ display: 'block', fontSize: 'var(--font-size-xs)', marginBottom: 'var(--space-1)' }}>
+            <label htmlFor="source-rule-media" style={{ display: 'block', fontSize: 'var(--font-size-xs)', marginBottom: 'var(--space-1)' }}>
               Media
             </label>
             <select
-              value={newRuleMediaId}
-              onChange={(e) => setNewRuleMediaId(e.target.value)}
+              id="source-rule-media"
+              value={formMediaId}
+              onChange={(e) => setFormMediaId(e.target.value)}
               style={{ width: '100%', padding: 'var(--space-1)', fontSize: 'var(--font-size-xs)' }}
+              aria-label="Select media for source rule"
             >
               <option value="">Select media...</option>
               {media.map((m) => (
@@ -190,13 +176,15 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
             </select>
           </div>
           <div style={{ marginBottom: 'var(--space-2)' }}>
-            <label style={{ display: 'block', fontSize: 'var(--font-size-xs)', marginBottom: 'var(--space-1)' }}>
+            <label htmlFor="source-rule-kind" style={{ display: 'block', fontSize: 'var(--font-size-xs)', marginBottom: 'var(--space-1)' }}>
               Type
             </label>
             <select
-              value={newRuleKind}
-              onChange={(e) => setNewRuleKind(e.target.value as SourceRuleKind)}
+              id="source-rule-kind"
+              value={formKind}
+              onChange={(e) => setFormKind(e.target.value as SourceRuleKind)}
               style={{ width: '100%', padding: 'var(--space-1)', fontSize: 'var(--font-size-xs)' }}
+              aria-label="Select rule type"
             >
               <option value="never_use">Never Use</option>
               <option value="prefer">Prefer</option>
@@ -204,37 +192,43 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-2)', marginBottom: 'var(--space-2)' }}>
             <div>
-              <label style={{ display: 'block', fontSize: 'var(--font-size-xs)', marginBottom: 'var(--space-1)' }}>
+              <label htmlFor="source-rule-in" style={{ display: 'block', fontSize: 'var(--font-size-xs)', marginBottom: 'var(--space-1)' }}>
                 In (seconds)
               </label>
               <input
-                type="number"
-                value={newRuleIn}
-                onChange={(e) => setNewRuleIn(e.target.value)}
-                min="0"
-                step="0.1"
+                id="source-rule-in"
+                type="text"
+                inputMode="decimal"
+                value={formIn}
+                onChange={(e) => setFormIn(e.target.value)}
+                aria-label="Source in time in seconds"
+                aria-invalid={!!inError}
+                aria-describedby={inError ? inErrorId : undefined}
                 style={{ width: '100%', padding: 'var(--space-1)', fontSize: 'var(--font-size-xs)' }}
               />
-              {(inError || rangeError) && (
-                <div style={{ color: 'var(--color-error, #c00)', fontSize: 'var(--font-size-xs)', marginTop: '2px' }}>
-                  {inError ?? rangeError}
+              {inError && (
+                <div id={inErrorId} role="alert" style={{ color: 'var(--color-error, #c00)', fontSize: 'var(--font-size-xs)', marginTop: '2px' }}>
+                  {inError}
                 </div>
               )}
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: 'var(--font-size-xs)', marginBottom: 'var(--space-1)' }}>
+              <label htmlFor="source-rule-out" style={{ display: 'block', fontSize: 'var(--font-size-xs)', marginBottom: 'var(--space-1)' }}>
                 Out (seconds)
               </label>
               <input
-                type="number"
-                value={newRuleOut}
-                onChange={(e) => setNewRuleOut(e.target.value)}
-                min="0"
-                step="0.1"
+                id="source-rule-out"
+                type="text"
+                inputMode="decimal"
+                value={formOut}
+                onChange={(e) => setFormOut(e.target.value)}
+                aria-label="Source out time in seconds"
+                aria-invalid={!!outError || !!rangeError}
+                aria-describedby={outError ? outErrorId : rangeError ? outErrorId : undefined}
                 style={{ width: '100%', padding: 'var(--space-1)', fontSize: 'var(--font-size-xs)' }}
               />
               {(outError || rangeError) && (
-                <div style={{ color: 'var(--color-error, #c00)', fontSize: 'var(--font-size-xs)', marginTop: '2px' }}>
+                <div id={outErrorId} role="alert" style={{ color: 'var(--color-error, #c00)', fontSize: 'var(--font-size-xs)', marginTop: '2px' }}>
                   {outError ?? rangeError}
                 </div>
               )}
@@ -242,11 +236,12 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
           </div>
           <Button
             primary
-            onClick={handleAddRule}
+            onClick={handleSubmit}
             disabled={!canSubmit}
             style={{ width: '100%', fontSize: 'var(--font-size-xs)' }}
+            aria-label={editingRule ? 'Update source rule' : 'Add source rule'}
           >
-            Add Rule
+            {editingRule ? 'Update Rule' : 'Add Rule'}
           </Button>
         </div>
       )}
@@ -290,9 +285,18 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
                     {formatRange(rule.start, rule.end)}
                   </span>
                   <Button
+                    onClick={() => openEditForm(rule)}
+                    style={{ padding: '2px 6px', fontSize: 'var(--font-size-xs)' }}
+                    title="Edit rule"
+                    aria-label={`Edit ${rule.kind === 'never_use' ? 'never use' : 'prefer'} rule ${formatRange(rule.start, rule.end)}`}
+                  >
+                    ✎
+                  </Button>
+                  <Button
                     onClick={() => handleDeleteRule(rule)}
                     style={{ padding: '2px 6px', fontSize: 'var(--font-size-xs)' }}
                     title="Remove rule"
+                    aria-label={`Remove ${rule.kind === 'never_use' ? 'never use' : 'prefer'} rule ${formatRange(rule.start, rule.end)}`}
                   >
                     ✕
                   </Button>
