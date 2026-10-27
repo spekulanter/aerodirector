@@ -214,8 +214,16 @@ export function Import({ setScreen }: ImportProps) {
                       {state.media
                         .filter((m) => importJob.completion!.imported.includes(m.id))
                         .map((m) => (
-                          <li key={m.id} style={{ marginBottom: '2px' }}>
-                            {m.original_path.split(/[\\/]/).pop()}
+                          <li key={m.id} style={{ marginBottom: '2px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {m.original_path.split(/[\\/]/).pop()}
+                            </span>
+                            <Button
+                              onClick={() => void nativeApi.revealInExplorer(m.original_path)}
+                              aria-label={`Show in folder: ${m.original_path.split(/[\\/]/).pop()}`}
+                            >
+                              📂
+                            </Button>
                           </li>
                         ))}
                     </ul>
