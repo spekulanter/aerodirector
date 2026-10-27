@@ -66,10 +66,10 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
 
   const handleAddRule = async () => {
     if (!newRuleMediaId || !newRuleIn || !newRuleOut) return;
-    
+
     const sourceIn: ExactTime = { num: newRuleIn, den: '1' };
     const sourceOut: ExactTime = { num: newRuleOut, den: '1' };
-    
+
     await edit({
       type: 'set_source_rule',
       kind: newRuleKind,
@@ -78,7 +78,7 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
       source_out: sourceOut,
       enabled: true,
     });
-    
+
     setShowAddForm(false);
     setNewRuleMediaId('');
     setNewRuleIn('0');
@@ -203,7 +203,7 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
         {Array.from(rulesByMedia.entries()).map(([mediaId, rules]) => {
           const mediaItem = media.find((m) => m.id === mediaId);
           const mediaName = mediaItem?.original_path.split(/[\\/]/).pop() ?? mediaId;
-          
+
           return (
             <div key={mediaId}>
               <div style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600, marginBottom: 'var(--space-1)', color: 'var(--color-text-secondary)' }}>

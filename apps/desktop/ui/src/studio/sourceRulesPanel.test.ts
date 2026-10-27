@@ -40,10 +40,10 @@ describe('SourceRulesPanel', () => {
 
   it('should handle source rule kinds', () => {
     type SourceRuleKind = 'never_use' | 'prefer';
-    
+
     const kind1: SourceRuleKind = 'never_use';
     const kind2: SourceRuleKind = 'prefer';
-    
+
     assert.strictEqual(kind1, 'never_use');
     assert.strictEqual(kind2, 'prefer');
   });
