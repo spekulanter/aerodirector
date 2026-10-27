@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { readPanelCollapsed, writePanelCollapsed } from './panelStorage';
 
 interface PanelProps {
@@ -21,6 +21,18 @@ export function Panel({ children, className, style, title, collapsible = false, 
     setCollapsed(next);
     if (storageKey) writePanelCollapsed(storageKey, next);
   };
+
+  useEffect(() => {
+    if (!collapsible) return;
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent).detail as { collapsed: boolean } | undefined;
+      if (!detail) return;
+      setCollapsed(detail.collapsed);
+      if (storageKey) writePanelCollapsed(storageKey, detail.collapsed);
+    };
+    window.addEventListener('studio-panels-collapse', handler);
+    return () => window.removeEventListener('studio-panels-collapse', handler);
+  }, [collapsible, storageKey]);
 
   const header = title ? (
     <div className="Panel-header">
