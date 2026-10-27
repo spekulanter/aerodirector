@@ -47,7 +47,7 @@ function doneJob(id: number, path: string): JobStatus {
   } as unknown as JobStatus;
 }
 
-describe('ExportHistoryDialog timer cleanup', () => {
+describe('ExportHistoryDialog async race safety', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useFakeTimers();
@@ -58,77 +58,142 @@ describe('ExportHistoryDialog timer cleanup', () => {
     vi.useRealTimers();
   });
 
-  it('clears prior copy timer on rapid repeated clicks', async () => {
+  it('stale copy attempt cannot overwrite status or schedule a second timer', async () => {
     mockJobs['1'] = failedJob(1);
 
-    let writeCount = 0;
+    // Controlled promises: each click gets its own resolver
+    const resolvers: (() => void)[] = [];
     Object.defineProperty(navigator, 'clipboard', {
       value: {
-        writeText: async () => {
-          writeCount++;
-          await new Promise((r) => setTimeout(r, 10));
-        },
+        writeText: () =>
+          new Promise<void>((resolve) => {
+            resolvers.push(resolve);
+          }),
       },
       configurable: true,
     });
 
-    const { findByTitle } = render(<ExportHistoryDialog onClose={() => {}} />);
+    const setTimeoutSpy = vi.spyOn(global, 'setTimeout');
+
+    const { findByTitle, queryByText } = render(
+      <ExportHistoryDialog onClose={() => {}} />,
+    );
     const copyBtn = await findByTitle('Copy error');
 
-    // First click
+    // Click 1 — starts attempt 1 (slow)
     await act(async () => {
       copyBtn.click();
-      await vi.advanceTimersByTimeAsync(10);
     });
+    expect(resolvers).toHaveLength(1);
 
-    // Second click before first timer fires
+    // Click 2 — starts attempt 2 (will resolve first)
     await act(async () => {
       copyBtn.click();
-      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(resolvers).toHaveLength(2);
+
+    // Record setTimeout call count before any resolution
+    const setTimeoutBeforeResolve = setTimeoutSpy.mock.calls.length;
+
+    // Resolve attempt 2 FIRST (the latest operation)
+    await act(async () => {
+      resolvers[1]!();
+      await Promise.resolve();
     });
 
-    // Advance past the 2s timeout
+    // Status should show '✓ Copied'
+    expect(queryByText('✓ Copied')).not.toBeNull();
+
+    // Exactly one setTimeout(…, 2000) should have been scheduled by attempt 2
+    const scheduledByAttempt2 = setTimeoutSpy.mock.calls.length - setTimeoutBeforeResolve;
+    expect(scheduledByAttempt2).toBe(1);
+
+    // Now resolve attempt 1 (stale — should be a no-op)
+    await act(async () => {
+      resolvers[0]!();
+      await Promise.resolve();
+    });
+
+    // No additional timer should have been scheduled by the stale attempt
+    expect(setTimeoutSpy.mock.calls.length).toBe(setTimeoutBeforeResolve + 1);
+
+    // Status should still be '✓ Copied' (not reset, not changed)
+    expect(queryByText('✓ Copied')).not.toBeNull();
+
+    // Advance 2s from attempt 2's completion — status should reset to idle
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
+    expect(queryByText('✓ Copied')).toBeNull();
 
-    // Both clicks completed, but only one timer should have fired
-    expect(writeCount).toBe(2);
+    setTimeoutSpy.mockRestore();
   });
 
-  it('clears prior reveal timer on rapid repeated clicks', async () => {
+  it('stale reveal attempt cannot overwrite status or schedule a second timer', async () => {
     mockJobs['2'] = doneJob(2, '/output/video.mp4');
 
     const { nativeApi } = await import('../api/native');
     const mockReveal = vi.mocked(nativeApi.revealInExplorer);
-    mockReveal.mockImplementation(async () => {
-      await new Promise((r) => setTimeout(r, 10));
-    });
 
-    const { findByTitle } = render(<ExportHistoryDialog onClose={() => {}} />);
+    const resolvers: (() => void)[] = [];
+    mockReveal.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+
+    const setTimeoutSpy = vi.spyOn(global, 'setTimeout');
+
+    const { findByTitle, queryByText } = render(
+      <ExportHistoryDialog onClose={() => {}} />,
+    );
     const revealBtn = await findByTitle('Show in folder');
 
-    // First click
+    // Click 1 — slow
     await act(async () => {
       revealBtn.click();
-      await vi.advanceTimersByTimeAsync(10);
     });
+    expect(resolvers).toHaveLength(1);
 
-    // Second click before first timer fires
+    // Click 2 — will resolve first
     await act(async () => {
       revealBtn.click();
-      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(resolvers).toHaveLength(2);
+
+    const setTimeoutBeforeResolve = setTimeoutSpy.mock.calls.length;
+
+    // Resolve attempt 2 first
+    await act(async () => {
+      resolvers[1]!();
+      await Promise.resolve();
+    });
+    expect(queryByText('✓ Opened')).not.toBeNull();
+
+    const scheduledByAttempt2 = setTimeoutSpy.mock.calls.length - setTimeoutBeforeResolve;
+    expect(scheduledByAttempt2).toBe(1);
+
+    // Resolve stale attempt 1
+    await act(async () => {
+      resolvers[0]!();
+      await Promise.resolve();
     });
 
-    // Advance past the 2s timeout
+    // No additional timer
+    expect(setTimeoutSpy.mock.calls.length).toBe(setTimeoutBeforeResolve + 1);
+    expect(queryByText('✓ Opened')).not.toBeNull();
+
+    // Full 2s from attempt 2 — resets to idle
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
+    expect(queryByText('✓ Opened')).toBeNull();
 
-    expect(mockReveal).toHaveBeenCalledTimes(2);
+    setTimeoutSpy.mockRestore();
   });
 
-  it('does not update state after unmount during async clipboard write', async () => {
+  it('does not schedule timer or update state after unmount during async clipboard write', async () => {
     mockJobs['3'] = failedJob(3);
 
     let resolveClipboard: (() => void) | null = null;
@@ -142,7 +207,11 @@ describe('ExportHistoryDialog timer cleanup', () => {
       configurable: true,
     });
 
-    const { findByTitle, unmount } = render(<ExportHistoryDialog onClose={() => {}} />);
+    const setTimeoutSpy = vi.spyOn(global, 'setTimeout');
+
+    const { findByTitle, unmount } = render(
+      <ExportHistoryDialog onClose={() => {}} />,
+    );
     const copyBtn = await findByTitle('Copy error');
 
     // Start async operation
@@ -150,21 +219,33 @@ describe('ExportHistoryDialog timer cleanup', () => {
       copyBtn.click();
     });
 
+    const setTimeoutBeforeUnmount = setTimeoutSpy.mock.calls.length;
+
     // Unmount before clipboard resolves
     unmount();
 
     // Resolve clipboard after unmount
     await act(async () => {
       resolveClipboard?.();
-      await vi.advanceTimersByTimeAsync(0);
+      await Promise.resolve();
     });
 
-    // No error thrown — state update guarded by mountedRef
-    expect(true).toBe(true);
+    // No timer should have been scheduled (mountedRef guard prevented it)
+    expect(setTimeoutSpy.mock.calls.length).toBe(setTimeoutBeforeUnmount);
+
+    // Advancing timers produces no errors and no additional calls
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(setTimeoutSpy.mock.calls.length).toBe(setTimeoutBeforeUnmount);
+
+    setTimeoutSpy.mockRestore();
   });
 
-  it('clears timers on unmount', async () => {
+  it('clears pending timers on unmount so they do not fire', async () => {
     mockJobs['4'] = failedJob(4);
+
+    const clearTimeoutSpy = vi.spyOn(global, 'clearTimeout');
 
     Object.defineProperty(navigator, 'clipboard', {
       value: {
@@ -175,22 +256,28 @@ describe('ExportHistoryDialog timer cleanup', () => {
       configurable: true,
     });
 
-    const { findByTitle, unmount } = render(<ExportHistoryDialog onClose={() => {}} />);
+    const { findByTitle, unmount } = render(
+      <ExportHistoryDialog onClose={() => {}} />,
+    );
     const copyBtn = await findByTitle('Copy error');
 
+    // Complete the copy so a 2s timer is scheduled
     await act(async () => {
       copyBtn.click();
       await vi.advanceTimersByTimeAsync(10);
     });
 
-    // Unmount before timer fires
+    // Unmount while timer is pending — cleanup effect must call clearTimeout
     unmount();
 
-    // Advance timers — no error should occur
+    // clearTimeout was called at least once (for the pending copy timer)
+    expect(clearTimeoutSpy.mock.calls.length).toBeGreaterThanOrEqual(1);
+
+    // Advancing real time past 2s produces no errors
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(2000);
+      await vi.advanceTimersByTimeAsync(3000);
     });
 
-    expect(true).toBe(true);
+    clearTimeoutSpy.mockRestore();
   });
 });

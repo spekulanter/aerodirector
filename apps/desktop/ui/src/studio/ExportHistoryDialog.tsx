@@ -67,10 +67,12 @@ function ExportJobRow({ job }: { job: JobStatus }) {
   const revealPath = job.state === 'Done' && job.completion?.path ? job.completion.path : null;
   const [revealStatus, setRevealStatus] = useState<'idle' | 'revealed' | 'failed'>('idle');
   const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const revealGenRef = useRef(0);
 
   const errorMessage = job.state === 'Failed' && job.error ? `${job.error.code}: ${job.error.message}` : null;
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyGenRef = useRef(0);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -88,13 +90,14 @@ function ExportJobRow({ job }: { job: JobStatus }) {
       clearTimeout(revealTimerRef.current);
       revealTimerRef.current = null;
     }
+    const thisGen = ++revealGenRef.current;
     try {
       await nativeApi.revealInExplorer(revealPath);
-      if (mountedRef.current) setRevealStatus('revealed');
+      if (mountedRef.current && revealGenRef.current === thisGen) setRevealStatus('revealed');
     } catch {
-      if (mountedRef.current) setRevealStatus('failed');
+      if (mountedRef.current && revealGenRef.current === thisGen) setRevealStatus('failed');
     }
-    if (mountedRef.current) {
+    if (mountedRef.current && revealGenRef.current === thisGen) {
       revealTimerRef.current = setTimeout(() => {
         if (mountedRef.current) setRevealStatus('idle');
         revealTimerRef.current = null;
@@ -108,13 +111,14 @@ function ExportJobRow({ job }: { job: JobStatus }) {
       clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
+    const thisGen = ++copyGenRef.current;
     try {
       await navigator.clipboard.writeText(errorMessage);
-      if (mountedRef.current) setCopyStatus('copied');
+      if (mountedRef.current && copyGenRef.current === thisGen) setCopyStatus('copied');
     } catch {
-      if (mountedRef.current) setCopyStatus('failed');
+      if (mountedRef.current && copyGenRef.current === thisGen) setCopyStatus('failed');
     }
-    if (mountedRef.current) {
+    if (mountedRef.current && copyGenRef.current === thisGen) {
       copyTimerRef.current = setTimeout(() => {
         if (mountedRef.current) setCopyStatus('idle');
         copyTimerRef.current = null;
