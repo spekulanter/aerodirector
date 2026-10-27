@@ -5,6 +5,8 @@ import { convertFileSrc } from '@tauri-apps/api/core';
 import { actionForKey } from './mediaBinKeys';
 import { nextMediaIndex } from './mediaBinNav';
 import { formatFrameTimecode, parseFrameRate } from '../api/time';
+import { isVideoFile, VIDEO_EXTENSIONS } from '../api/media';
+import { nativeApi } from '../api/native';
 
 export async function copyFilenameToClipboard(filename: string): Promise<{ ok: boolean }> {
   if (typeof navigator === 'undefined' || !navigator.clipboard) {
@@ -45,6 +47,8 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [sortAsc, setSortAsc] = useState(true);
   const [density, setDensity] = useState<'compact' | 'comfortable' | 'large'>('comfortable');
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [dropError, setDropError] = useState<string | null>(null);
 
   const sortedMedia = useMemo(() => {
     return [...media].sort((a, b) => {
@@ -110,8 +114,60 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
     }
   };
 
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!isDragOver) setIsDragOver(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (isDragOver) setIsDragOver(false);
+  };
+
+  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragOver(false);
+    setDropError(null);
+
+    const droppedPaths: string[] = [];
+    if (e.dataTransfer.files.length > 0) {
+      for (const file of Array.from(e.dataTransfer.files)) {
+        const path = (file as File & { path?: string }).path ?? file.name;
+        if (isVideoFile(path)) {
+          droppedPaths.push(path);
+        }
+      }
+    }
+
+    if (droppedPaths.length === 0) {
+      setDropError(`No supported video files dropped. Supported: ${VIDEO_EXTENSIONS.map(e => e.toUpperCase()).join(', ')}`);
+      return;
+    }
+
+    try {
+      await nativeApi.importMedia(droppedPaths);
+    } catch (err) {
+      setDropError(String(err));
+    }
+  };
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        flex: 1,
+        border: isDragOver ? '2px dashed var(--color-primary, #007acc)' : '2px solid transparent',
+        backgroundColor: isDragOver ? 'var(--color-bg-hover, rgba(0, 122, 204, 0.1))' : 'transparent',
+        transition: 'all 0.2s ease',
+      }}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       <div style={{ padding: 'var(--space-2)', borderBottom: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <span>Media Bin
           {sortedMedia.length > 0 && (
@@ -185,7 +241,20 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
         </div>
       </div>
       <div className="MediaBin" role="listbox" aria-label="Media Bin" onKeyDown={handleKeyDown}>
-        {sortedMedia.length === 0 && (
+        {dropError && (
+          <div style={{
+            padding: 'var(--space-2)',
+            margin: 'var(--space-2)',
+            backgroundColor: 'var(--color-bg-error, rgba(244, 67, 54, 0.1))',
+            border: '1px solid var(--color-error, #f44336)',
+            borderRadius: '4px',
+            color: 'var(--color-text-error, #f44336)',
+            fontSize: '12px',
+          }}>
+            {dropError}
+          </div>
+        )}
+        {sortedMedia.length === 0 && !dropError && (
           <div style={{ color: 'var(--color-text-muted)', fontSize: '12px', padding: 'var(--space-2)' }}>
             No media registered. Use "Import Media" to add footage.
           </div>
