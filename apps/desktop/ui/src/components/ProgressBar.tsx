@@ -3,7 +3,8 @@ interface ProgressBarProps {
 }
 
 export function ProgressBar({ progress }: ProgressBarProps) {
-  const clamped = Math.max(0, Math.min(100, Math.round(progress)));
+  const safe = Number.isFinite(progress) ? progress : 0;
+  const clamped = Math.max(0, Math.min(100, Math.round(safe)));
 
   return (
     <div
