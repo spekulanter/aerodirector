@@ -7,15 +7,22 @@ interface ButtonProps {
   onClick?: () => void;
   style?: CSSProperties;
   'aria-label'?: string;
+  size?: 'small' | 'medium';
 }
 
-export function Button({ children, primary, disabled, onClick, style, 'aria-label': ariaLabel }: ButtonProps) {
+const sizeStyles: Record<string, CSSProperties> = {
+  small: { padding: '4px 10px', fontSize: '12px' },
+};
+
+export function Button({ children, primary, disabled, onClick, style, 'aria-label': ariaLabel, size }: ButtonProps) {
+  const sizeStyle = size ? sizeStyles[size] : undefined;
+  const mergedStyle = sizeStyle ? { ...sizeStyle, ...style } : style;
   return (
     <button
-      className={`Button ${primary ? 'Button--primary' : ''}`}
+      className={`Button ${primary ? 'Button--primary' : ''} ${size ? `Button--${size}` : ''}`}
       disabled={disabled}
       onClick={onClick}
-      style={style}
+      style={mergedStyle}
       aria-label={ariaLabel}
     >{children}</button>
   );
