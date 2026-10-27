@@ -61,7 +61,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
   };
 
   return (
-    <Modal>
+    <Modal onClose={onClose}>
       <h2>Export Video</h2>
       {mode === 'native' ? (
         <>
