@@ -9,20 +9,38 @@
 //   MM:SS        — minutes, seconds
 //   SS           — seconds only
 //
-// Separators: colon ':', semicolon ';', and dot '.' are all accepted and may
-// be mixed. Semicolon is SMPTE drop-frame notation; dot is a convenience
-// alias. Leading/trailing whitespace is trimmed. Returns null for any input
-// that does not match a supported format, has out-of-range fields, or uses
-// an fps where Math.round(fps) < 1 (sub-integer frame rates are rejected).
+// Accepted separators: colon ':' and dot '.'. They are treated as equivalent
+// and may be mixed within a single timecode string.
+//
+// Rejected: semicolon ';' (SMPTE drop-frame notation). True drop-frame
+// conversion requires a different calculation (skipping frame counts 0–1 at
+// the start of each minute except every 10th minute). Since this is not
+// implemented, any input containing ';' is rejected rather than silently
+// parsed as non-drop-frame arithmetic.
+//
+// FPS contract: fps must be a finite number >= 1. Sub-integer rates (e.g.
+// 0.5) are rejected because timecode output must represent integer frame
+// counts. Non-integer rates like 29.97 are accepted (used as-is in frame
+// arithmetic).
+//
+// Output safety: the computed total frame count is checked with
+// Number.isFinite and Number.isSafeInteger. Inputs producing results beyond
+// Number.MAX_SAFE_INTEGER (≈ 9.007 × 10¹⁵) return null to prevent silent
+// precision loss.
+//
+// Leading/trailing whitespace is trimmed. Returns null for any input that
+// does not match a supported format, has out-of-range fields, violates the
+// separator or fps constraints, or produces an unsafe output value.
 
 export function parseTimecode(input: string, fps: number): number | null {
-  if (!Number.isFinite(fps) || fps <= 0) return null;
-  if (Math.round(fps) < 1) return null;
+  if (!Number.isFinite(fps) || fps < 1) return null;
 
   const trimmed = input.trim();
   if (trimmed.length === 0) return null;
 
-  const parts = trimmed.split(/[:;.]/);
+  if (trimmed.includes(';')) return null;
+
+  const parts = trimmed.split(/[:.]/);
   if (parts.length < 1 || parts.length > 4) return null;
 
   const nums: number[] = [];
@@ -63,5 +81,9 @@ export function parseTimecode(input: string, fps: number): number | null {
   if (minutes >= 60 || seconds >= 60 || frames >= fps) return null;
 
   const totalSeconds = hours * 3600 + minutes * 60 + seconds;
-  return totalSeconds * fps + frames;
+  const totalFrames = totalSeconds * fps + frames;
+
+  if (!Number.isFinite(totalFrames) || !Number.isSafeInteger(totalFrames)) return null;
+
+  return totalFrames;
 }

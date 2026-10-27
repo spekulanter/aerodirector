@@ -20,14 +20,11 @@ function run() {
   assert(parseTimecode('01:30', fps) === 90 * 30, 'MM:SS → 1m30s');
   assert(parseTimecode('45', fps) === 45 * 30, 'SS → 45 seconds');
 
-  // Semicolon separator (SMPTE drop-frame notation)
-  assert(parseTimecode('00;01;00;00', fps) === 1800, 'semicolon separator accepted');
-
   // Dot separator
   assert(parseTimecode('00.01.00.00', fps) === 1800, 'dot separator accepted');
 
-  // Mixed separators
-  assert(parseTimecode('00:01;00.00', fps) === 1800, 'mixed separators accepted');
+  // Mixed colon and dot separators (both accepted, no semicolons)
+  assert(parseTimecode('00:01.00:00', fps) === 1800, 'mixed colon+dot accepted');
 
   // Leading/trailing whitespace
   assert(parseTimecode('  00:00:01:00  ', fps) === 30, 'whitespace trimmed');
@@ -56,25 +53,49 @@ function run() {
   assert(parseTimecode('00:00:00:', fps) === null, 'trailing separator → null');
   assert(parseTimecode(':00:00:00', fps) === null, 'leading separator → null');
   assert(parseTimecode('00:00:00:-1', fps) === null, 'negative frames → null');
+  assert(parseTimecode('00:00:01:00', Infinity) === null, 'Infinity fps → null');
+  assert(parseTimecode('+00:00:01:00', fps) === null, 'leading plus → null');
 
   // Invalid fps
   assert(parseTimecode('00:00:01:00', 0) === null, 'fps=0 → null');
   assert(parseTimecode('00:00:01:00', -1) === null, 'negative fps → null');
   assert(parseTimecode('00:00:01:00', NaN) === null, 'NaN fps → null');
 
-  // Sub-integer fps rejection (Codex blocker fix)
-  assert(parseTimecode('00:00:01:00', 0.1) === null, 'fps=0.1 → null (Math.round(0.1)=0)');
-  assert(parseTimecode('00:00:01:00', 0.4) === null, 'fps=0.4 → null (Math.round(0.4)=0)');
-  assert(parseTimecode('00:00:01:00', 0.49) === null, 'fps=0.49 → null (Math.round(0.49)=0)');
-  assert(parseTimecode('10', 0.5) === 5, 'fps=0.5 → accepted (Math.round(0.5)=1), 10s=5frames');
-  assert(parseTimecode('00:00:00:00', 0.5) === 0, 'fps=0.5 zero timecode → 0');
+  // FPS contract: fps must be >= 1
+  assert(parseTimecode('00:00:01:00', 0.1) === null, 'fps=0.1 → null');
+  assert(parseTimecode('00:00:01:00', 0.4) === null, 'fps=0.4 → null');
+  assert(parseTimecode('00:00:01:00', 0.49) === null, 'fps=0.49 → null');
+  assert(parseTimecode('00:00:01:00', 0.5) === null, 'fps=0.5 → null (below 1)');
+  assert(parseTimecode('00:00:01:00', 0.99) === null, 'fps=0.99 → null (below 1)');
+  assert(parseTimecode('00:00:01:00', 1) === 1, 'fps=1 → accepted, 1s = 1 frame');
+  assert(parseTimecode('00:00:00:00', 1) === 0, 'fps=1 zero timecode → 0');
+
+  // Semicolon rejection (drop-frame notation not implemented)
+  assert(parseTimecode('00;01;00;00', fps) === null, 'semicolon separator rejected');
+  assert(parseTimecode('00:01;00:00', fps) === null, 'mixed colon+semicolon rejected');
+  assert(parseTimecode('00;01.00:00', fps) === null, 'mixed semicolon+dot rejected');
+  assert(parseTimecode('00;00', fps) === null, 'semicolon in short form rejected');
+
+  // Safe integer boundary at 60fps
+  // 41699996549 * 216000 = 9007199254584000 (< MAX_SAFE_INTEGER 9007199254740991)
+  assert(
+    parseTimecode('41699996549:00:00:00', 60) === 41699996549 * 3600 * 60,
+    'largest safe output at 60fps → safe integer result',
+  );
+  // 41699996550 * 216000 = 9007199254800000 (> MAX_SAFE_INTEGER, not representable)
+  assert(
+    parseTimecode('41699996550:00:00:00', 60) === null,
+    'first unsafe output at 60fps → null',
+  );
 
   // Round-trip with formatFrameTimecode semantics:
   // formatFrameTimecode(108000n, {num:30n,den:1n}) → "01:00:00:00"
   // parseTimecode("01:00:00:00", 30) → 108000
   assert(parseTimecode('01:00:00:00', 30) === 108000, 'round-trip: 1 hour at 30fps');
 
-  console.log('parseTimecode.test.ts passed (33/33)');
+  console.log('parseTimecode.test.ts passed');
 }
 
 run();
+
+export {};
