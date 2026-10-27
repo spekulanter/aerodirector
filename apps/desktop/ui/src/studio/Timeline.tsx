@@ -390,6 +390,22 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     container.scrollLeft = 0;
   };
 
+  const onResetZoom = () => {
+    setZoom(1.0);
+    const container = containerRef.current;
+    if (container) {
+      container.scrollLeft = 0;
+    }
+  };
+
+  const onResetZoom = () => {
+    setZoom(1.0);
+    const container = containerRef.current;
+    if (container) {
+      container.scrollLeft = 0;
+    }
+  };
+
   const end = clips.length > 0 ? Math.max(...clips.map(clipEnd)) : 0;
 
   // Clip the playhead is inside (if any) and local time within that clip.
@@ -432,6 +448,15 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           onClick={onFit}
         >
           Fit
+        </button>
+        <button
+          type="button"
+          className="Button"
+          aria-label="Reset zoom to 100%"
+          title="Reset zoom to 100%"
+          onClick={onResetZoom}
+        >
+          1×
         </button>
       </div>
       <PinControls clips={clips} selectedId={selected} />
