@@ -1,6 +1,7 @@
 // Self-asserting tests for projectStats — same convention as ./exportModel.test.ts.
 // Run: node --experimental-strip-types src/studio/projectStats.test.ts
 import { computeProjectStats, formatClipCount, formatMediaCount, formatProjectSummary } from './projectStats.ts';
+import { formatSeqTime, parseFrameRate } from '../api/time.ts';
 import type { MediaDescriptor, TimelineClip } from '../bindings.ts';
 
 function assert(cond: boolean, what: string) {
@@ -145,4 +146,22 @@ assertEqual(formatMediaCount(3), '3 sources', 'formatMediaCount(3) plural');
   assertEqual(summary, '1 clip', 'summary with only clipCount');
 }
 
-console.log('projectStats.test.ts passed (17/17)');
+// --- formatProjectSummary with real formatSeqTime at non-30fps rates ---
+{
+  const stats = { clipCount: 2, totalDurationFlicks: 10 * FLICKS_PER_SEC, uniqueMediaCount: 1, protectedClipCount: 0, hasAudio: false };
+  const rate2997 = parseFrameRate('30000/1001');
+  if (!rate2997) throw new Error('parseFrameRate 30000/1001 failed');
+  const fmt2997 = (flicks: number) => formatSeqTime(flicks, Number(rate2997.num), Number(rate2997.den));
+  const summary = formatProjectSummary(stats, fmt2997);
+  assertEqual(summary, '2 clips · 1 source · 00:00:09:29', 'summary at 29.97fps: 10s = 299 frames ≈ 09:29');
+}
+{
+  const stats = { clipCount: 1, totalDurationFlicks: 25 * FLICKS_PER_SEC, uniqueMediaCount: 0, protectedClipCount: 0, hasAudio: false };
+  const rate25 = parseFrameRate('25/1');
+  if (!rate25) throw new Error('parseFrameRate 25/1 failed');
+  const fmt25 = (flicks: number) => formatSeqTime(flicks, Number(rate25.num), Number(rate25.den));
+  const summary = formatProjectSummary(stats, fmt25);
+  assertEqual(summary, '1 clip · 00:00:25:00', 'summary at 25fps: 25s = 00:00:25:00');
+}
+
+console.log('projectStats.test.ts passed (19/19)');

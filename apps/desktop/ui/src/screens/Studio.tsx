@@ -12,14 +12,14 @@ import { ExportHistoryDialog } from '../studio/ExportHistoryDialog';
 import { EmptyState } from '../components/EmptyState';
 import { Button } from '../components/Button';
 import { computeProjectStats, formatProjectSummary } from '../studio/projectStats';
-import { formatSeqTime } from '../api/time';
+import { formatSeqTime, parseFrameRate } from '../api/time';
 
 interface StudioProps {
   setScreen: (s: Screen) => void;
 }
 
 export function Studio({ setScreen }: StudioProps) {
-  const { mode, state, busy, openProject } = useProject();
+  const { mode, state, busy, openProject, sequenceRate } = useProject();
   const { generationBusy } = useJobs();
   const [showExport, setShowExport] = useState(false);
   const [showExportHistory, setShowExportHistory] = useState(false);
@@ -30,8 +30,13 @@ export function Studio({ setScreen }: StudioProps) {
     [state, selectedMediaId],
   );
   const stats = useMemo(() => computeProjectStats(state), [state]);
-  const formatDuration = (flicks: number) => formatSeqTime(flicks, 705600000, 30);
-  const summary = useMemo(() => formatProjectSummary(stats, formatDuration), [stats]);
+  const formatDuration = useMemo(() => {
+    const rate = sequenceRate ? parseFrameRate(sequenceRate) : null;
+    const fpsNum = rate ? Number(rate.num) : 30;
+    const fpsDen = rate ? Number(rate.den) : 1;
+    return (flicks: number) => formatSeqTime(flicks, fpsNum, fpsDen);
+  }, [sequenceRate]);
+  const summary = useMemo(() => formatProjectSummary(stats, formatDuration), [stats, formatDuration]);
 
   // Space bar toggles preview playback — standard NLE transport control.
   useEffect(() => {
