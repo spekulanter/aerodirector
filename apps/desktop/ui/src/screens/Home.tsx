@@ -163,6 +163,12 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
                   placeholder="Search projects…"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && searchQuery) {
+                      e.preventDefault();
+                      setSearchQuery('');
+                    }
+                  }}
                   aria-label="Search recent projects"
                   style={{ paddingRight: searchQuery ? '24px' : undefined }}
                 />
