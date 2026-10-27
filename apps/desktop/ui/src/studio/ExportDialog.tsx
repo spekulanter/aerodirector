@@ -137,12 +137,18 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                   Export completed in {formatWallTime(activeJob.completion.wall_time_ms)}! Saved to: {activeJob.completion.path}<br/>
                   Revision snapshot: {activeJob.completion.revision}
                   {activeJob.completion.path && (
-                    <Button
-                      onClick={() => void nativeApi.revealInExplorer(activeJob.completion!.path!)}
-                      style={{ marginTop: '8px' }}
-                    >
-                      Show in File Explorer
-                    </Button>
+                    <div style={{ marginTop: '8px', display: 'flex', gap: '8px' }}>
+                      <Button
+                        onClick={() => void nativeApi.revealInExplorer(activeJob.completion!.path!)}
+                      >
+                        Show in File Explorer
+                      </Button>
+                      <Button
+                        onClick={() => void navigator.clipboard.writeText(activeJob.completion!.path!)}
+                      >
+                        Copy path
+                      </Button>
+                    </div>
                   )}
                 </div>
               )}
