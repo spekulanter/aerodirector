@@ -72,6 +72,7 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
       const tag = target.tagName;
       if (tag === 'BUTTON' || tag === 'SELECT' || tag === 'TEXTAREA') return;
       if (tag === 'INPUT' && (target as HTMLInputElement).type !== 'number') return;
+      if (target.closest('form')) return;
       e.preventDefault();
       onCreate(frameRate, width, height);
     };
