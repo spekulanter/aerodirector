@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Modal } from './Modal';
 import { Button } from './Button';
 import { isTauriEnvironment } from '../env';
@@ -14,22 +14,45 @@ interface AboutDialogProps {
 export function AboutDialog({ onClose }: AboutDialogProps) {
   const environment = isTauriEnvironment() ? 'Native (Tauri)' : 'Browser Demo';
   const [status, setStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const statusTimerRef = useRef<number | null>(null);
 
   const versionInfo = `${APP_NAME} ${APP_VERSION}\nEnvironment: ${environment}\nLicense: ${APP_LICENSE}`;
 
+  useEffect(() => {
+    return () => {
+      if (statusTimerRef.current !== null) {
+        clearTimeout(statusTimerRef.current);
+      }
+    };
+  }, []);
+
   async function handleCopyVersion() {
+    if (statusTimerRef.current !== null) {
+      clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
+
     if (!navigator.clipboard?.writeText) {
       setStatus({ type: 'error', message: 'Clipboard not available' });
-      setTimeout(() => setStatus(null), 3000);
+      statusTimerRef.current = window.setTimeout(() => {
+        statusTimerRef.current = null;
+        setStatus(null);
+      }, 3000);
       return;
     }
     try {
       await navigator.clipboard.writeText(versionInfo);
       setStatus({ type: 'success', message: 'Version info copied to clipboard' });
-      setTimeout(() => setStatus(null), 2000);
+      statusTimerRef.current = window.setTimeout(() => {
+        statusTimerRef.current = null;
+        setStatus(null);
+      }, 2000);
     } catch {
       setStatus({ type: 'error', message: 'Failed to copy — check browser permissions' });
-      setTimeout(() => setStatus(null), 3000);
+      statusTimerRef.current = window.setTimeout(() => {
+        statusTimerRef.current = null;
+        setStatus(null);
+      }, 3000);
     }
   }
 

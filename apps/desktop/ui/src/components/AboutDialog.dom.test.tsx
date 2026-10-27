@@ -82,4 +82,67 @@ describe('AboutDialog clipboard feedback', () => {
     const status = screen.getByRole('status');
     expect(status).toHaveTextContent(/clipboard not available/i);
   });
+
+  it('does not dismiss newer feedback when an earlier timeout fires', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const onClose = vi.fn();
+    render(<AboutDialog onClose={onClose} />);
+
+    const copyButton = screen.getByRole('button', { name: /copy version info/i });
+
+    // First click — success feedback with 2s auto-dismiss
+    fireEvent.click(copyButton);
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/copied to clipboard/i);
+    });
+
+    // Advance 1.5s — first timeout has NOT fired yet
+    vi.advanceTimersByTime(1500);
+
+    // Second click — resets the timer; status should still be visible
+    fireEvent.click(copyButton);
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/copied to clipboard/i);
+    });
+
+    // Advance another 1.5s — the ORIGINAL timeout would have fired at 2s from
+    // the first click, but the newer click should have replaced it
+    vi.advanceTimersByTime(1500);
+    expect(screen.queryByRole('status')).toBeInTheDocument();
+
+    // Advance the remaining 500ms — now the second click's 2s timer has elapsed
+    vi.advanceTimersByTime(500);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('does not update state after unmount', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const onClose = vi.fn();
+    const { unmount } = render(<AboutDialog onClose={onClose} />);
+
+    const copyButton = screen.getByRole('button', { name: /copy version info/i });
+    fireEvent.click(copyButton);
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/copied to clipboard/i);
+    });
+
+    // Unmount before the 2s timer fires
+    unmount();
+
+    // Advancing timers after unmount must not throw (no state update on unmounted component)
+    expect(() => {
+      vi.advanceTimersByTime(3000);
+    }).not.toThrow();
+  });
 });
