@@ -52,6 +52,26 @@ export function PreviewPane() {
     };
   }, [mode, revision]);
 
+  const takeSnapshot = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0);
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `preview-frame-${Date.now()}.png`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }, 'image/png');
+  }, []);
+
   useEffect(() => {
     if (mode !== 'native') return;
 
@@ -196,6 +216,33 @@ export function PreviewPane() {
               }}
             >
               {playbackRate}x
+            </button>
+            <button
+              type="button"
+              onClick={takeSnapshot}
+              title="Save current frame as PNG"
+              aria-label="Save snapshot of current frame"
+              style={{
+                position: 'absolute',
+                bottom: 'var(--space-2, 8px)',
+                left: 'var(--space-2, 8px)',
+                zIndex: 2,
+                width: 28,
+                height: 28,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: 'rgba(0,0,0,0.55)',
+                color: '#fff',
+                border: '1px solid rgba(255,255,255,0.2)',
+                borderRadius: 4,
+                cursor: 'pointer',
+                fontSize: 14,
+                lineHeight: 1,
+                padding: 0,
+              }}
+            >
+              📸
             </button>
           </div>
         ) : (
