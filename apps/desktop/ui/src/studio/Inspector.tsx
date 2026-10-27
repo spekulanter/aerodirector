@@ -20,10 +20,11 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
   const clips = state?.timeline.clips ?? [];
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clipIdRef = useRef(clip?.clip_id ?? null);
+  const copyGenRef = useRef(0);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    clipIdRef.current = clip?.clip_id ?? null;
+    ++copyGenRef.current;
     setCopyStatus('idle');
     if (copyTimerRef.current) {
       clearTimeout(copyTimerRef.current);
@@ -32,35 +33,50 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
   }, [clip?.clip_id]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (copyTimerRef.current) {
         clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
       }
     };
   }, []);
 
   const handleCopyId = useCallback(async () => {
     if (!clip) return;
-    const requestedId = clip.clip_id;
+    const thisGen = ++copyGenRef.current;
     if (copyTimerRef.current) {
       clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
     if (typeof navigator === 'undefined' || !navigator.clipboard) {
-      if (clipIdRef.current !== requestedId) return;
+      if (!mountedRef.current || copyGenRef.current !== thisGen) return;
       setCopyStatus('failed');
-      copyTimerRef.current = setTimeout(() => { setCopyStatus('idle'); copyTimerRef.current = null; }, 2000);
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current && copyGenRef.current === thisGen) {
+          setCopyStatus('idle');
+          copyTimerRef.current = null;
+        }
+      }, 2000);
       return;
     }
     try {
       await navigator.clipboard.writeText(clip.clip_id);
-      if (clipIdRef.current !== requestedId) return;
+      if (!mountedRef.current || copyGenRef.current !== thisGen) return;
       setCopyStatus('copied');
     } catch {
-      if (clipIdRef.current !== requestedId) return;
+      if (!mountedRef.current || copyGenRef.current !== thisGen) return;
       setCopyStatus('failed');
     }
-    copyTimerRef.current = setTimeout(() => { setCopyStatus('idle'); copyTimerRef.current = null; }, 2000);
+    if (mountedRef.current && copyGenRef.current === thisGen) {
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current && copyGenRef.current === thisGen) {
+          setCopyStatus('idle');
+          copyTimerRef.current = null;
+        }
+      }, 2000);
+    }
   }, [clip]);
 
   return (

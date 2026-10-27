@@ -30,6 +30,18 @@ function renderInspector(clip: TimelineClip | null) {
   );
 }
 
+function rerenderInspector(rerender: (ui: React.ReactElement) => void, clip: TimelineClip | null) {
+  rerender(
+    <Inspector
+      clip={clip}
+      onExport={() => {}}
+      onQuickAdjust={() => {}}
+      onImport={() => {}}
+      disabled={false}
+    />,
+  );
+}
+
 describe('Inspector Copy Clip ID', () => {
   let writeTextMock: ReturnType<typeof vi.fn>;
 
@@ -173,5 +185,90 @@ describe('Inspector Copy Clip ID', () => {
     });
 
     expect(getByRole('button', { name: /copy clip id/i }).textContent).toContain('Copy ID');
+  });
+
+  it('does not apply stale status after A→B→A selection change during pending write', async () => {
+    let resolveWrite!: () => void;
+    writeTextMock.mockReturnValueOnce(new Promise<void>((r) => { resolveWrite = r; }));
+
+    const clipA = mockClip('clip_aaa');
+    const clipB = mockClip('clip_bbb');
+    const { getByRole, rerender } = renderInspector(clipA);
+
+    await act(async () => {
+      getByRole('button', { name: /copy clip id/i }).click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    await act(async () => {
+      rerenderInspector(rerender, clipB);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    await act(async () => {
+      rerenderInspector(rerender, clipA);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(getByRole('button', { name: /copy clip id/i }).textContent).toContain('Copy ID');
+
+    await act(async () => {
+      resolveWrite();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(getByRole('button', { name: /copy clip id/i }).textContent).toContain('Copy ID');
+  });
+
+  it('does not update state or schedule timer after unmount during pending write', async () => {
+    let resolveWrite!: () => void;
+    writeTextMock.mockReturnValueOnce(new Promise<void>((r) => { resolveWrite = r; }));
+
+    const { getByRole, unmount } = renderInspector(mockClip('clip_aaa'));
+
+    await act(async () => {
+      getByRole('button', { name: /copy clip id/i }).click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    unmount();
+
+    await act(async () => {
+      resolveWrite();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  });
+
+  it('discards earlier overlapping request when second click settles first', async () => {
+    let resolveFirst!: () => void;
+    let resolveSecond!: () => void;
+    writeTextMock
+      .mockReturnValueOnce(new Promise<void>((r) => { resolveFirst = r; }))
+      .mockReturnValueOnce(new Promise<void>((r) => { resolveSecond = r; }));
+
+    const { getByRole } = renderInspector(mockClip('clip_aaa'));
+
+    await act(async () => {
+      getByRole('button', { name: /copy clip id/i }).click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    await act(async () => {
+      getByRole('button', { name: /copy clip id/i }).click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    await act(async () => {
+      resolveSecond();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(getByRole('button', { name: /copy clip id/i }).textContent).toContain('✓ Copied');
+
+    await act(async () => {
+      resolveFirst();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(getByRole('button', { name: /copy clip id/i }).textContent).toContain('✓ Copied');
   });
 });
