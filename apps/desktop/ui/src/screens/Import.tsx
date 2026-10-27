@@ -38,6 +38,7 @@ export function Import({ setScreen }: ImportProps) {
 
   const [importJobId, setImportJobId] = useState<number | null>(null);
   const [lastImportPaths, setLastImportPaths] = useState<string[] | null>(null);
+  const [revealStatus, setRevealStatus] = useState<Record<string, 'revealed'>>({});
   const importJob = importJobId !== null ? jobs[importJobId] : null;
 
   useEffect(() => {
@@ -136,6 +137,23 @@ export function Import({ setScreen }: ImportProps) {
     setImportJobId(null);
     setLastImportPaths(null);
     setError(null);
+    setRevealStatus({});
+  };
+
+  const handleReveal = async (mediaId: string, filePath: string) => {
+    try {
+      await nativeApi.revealInExplorer(filePath);
+      setRevealStatus((prev) => ({ ...prev, [mediaId]: 'revealed' }));
+      setTimeout(() => {
+        setRevealStatus((prev) => {
+          const next = { ...prev };
+          delete next[mediaId];
+          return next;
+        });
+      }, 2000);
+    } catch (e) {
+      setError(`Failed to show in folder: ${String(e)}`);
+    }
   };
 
   const handleImportMock = () => {
@@ -219,10 +237,10 @@ export function Import({ setScreen }: ImportProps) {
                               {m.original_path.split(/[\\/]/).pop()}
                             </span>
                             <Button
-                              onClick={() => void nativeApi.revealInExplorer(m.original_path)}
+                              onClick={() => void handleReveal(m.id, m.original_path)}
                               aria-label={`Show in folder: ${m.original_path.split(/[\\/]/).pop()}`}
                             >
-                              📂
+                              {revealStatus[m.id] === 'revealed' ? '✓' : '📂'}
                             </Button>
                           </li>
                         ))}
