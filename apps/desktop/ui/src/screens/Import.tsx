@@ -8,6 +8,7 @@ import { useProject } from '../project/store';
 import { nativeApi } from '../api/native';
 import { useJobs } from '../project/jobStore';
 import { isTerminal } from '../project/jobReducer';
+import { isVideoFile, VIDEO_EXTENSIONS } from '../api/media';
 
 type ImportStage = 'probing' | 'thumbnail' | 'proxy' | 'ready' | 'error';
 
@@ -19,13 +20,6 @@ interface ImportFile {
 
 interface ImportProps {
   setScreen: (s: Screen) => void;
-}
-
-const VIDEO_EXTENSIONS = ['mp4', 'mov', 'mkv', 'avi', 'mxf'];
-
-function isVideoFile(path: string): boolean {
-  const ext = path.split('.').pop()?.toLowerCase() ?? '';
-  return VIDEO_EXTENSIONS.includes(ext);
 }
 
 export function Import({ setScreen }: ImportProps) {
