@@ -183,4 +183,72 @@ describe('ErrorBanner', () => {
     expect(second).toHaveBeenCalledTimes(1);
     expect(first).not.toHaveBeenCalled();
   });
+
+  describe('autoDismissMs', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('does not auto-dismiss when autoDismissMs is not provided', () => {
+      const onDismiss = vi.fn();
+      render(<ErrorBanner message="Test error" onDismiss={onDismiss} />);
+      vi.advanceTimersByTime(60000);
+      expect(onDismiss).not.toHaveBeenCalled();
+    });
+
+    it('does not auto-dismiss when onDismiss is not provided', () => {
+      expect(() => {
+        render(<ErrorBanner message="Test error" autoDismissMs={3000} />);
+        vi.advanceTimersByTime(3000);
+      }).not.toThrow();
+    });
+
+    it('calls onDismiss after the specified delay', () => {
+      const onDismiss = vi.fn();
+      render(<ErrorBanner message="Test error" onDismiss={onDismiss} autoDismissMs={3000} />);
+      expect(onDismiss).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(2999);
+      expect(onDismiss).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+    });
+
+    it('resets timer when message changes', () => {
+      const onDismiss = vi.fn();
+      const { rerender } = render(
+        <ErrorBanner message="first" onDismiss={onDismiss} autoDismissMs={3000} />,
+      );
+      vi.advanceTimersByTime(2000);
+      expect(onDismiss).not.toHaveBeenCalled();
+
+      rerender(<ErrorBanner message="second" onDismiss={onDismiss} autoDismissMs={3000} />);
+      vi.advanceTimersByTime(2000);
+      expect(onDismiss).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1000);
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not call onDismiss after unmount', () => {
+      const onDismiss = vi.fn();
+      const { unmount } = render(
+        <ErrorBanner message="Test error" onDismiss={onDismiss} autoDismissMs={3000} />,
+      );
+      unmount();
+      vi.advanceTimersByTime(3000);
+      expect(onDismiss).not.toHaveBeenCalled();
+    });
+
+    it('treats autoDismissMs={0} as immediate dismiss', () => {
+      const onDismiss = vi.fn();
+      render(<ErrorBanner message="Test error" onDismiss={onDismiss} autoDismissMs={0} />);
+      expect(onDismiss).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(0);
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+    });
+  });
 });
