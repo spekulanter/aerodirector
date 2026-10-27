@@ -115,8 +115,11 @@ export function OneTap({ setScreen }: OneTapProps) {
   };
 
   const showProjectInFolder = async () => {
-    if (state?.project_path) {
+    if (!state?.project_path) return;
+    try {
       await nativeApi.revealInExplorer(state.project_path);
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : String(e));
     }
   };
 
