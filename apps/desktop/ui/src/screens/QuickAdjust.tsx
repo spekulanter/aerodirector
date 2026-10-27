@@ -35,7 +35,6 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   const [style, setStyle] = useState<OneTapStyle>(DEFAULT_QUICK_ADJUST_STYLE);
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(DEFAULT_QUICK_ADJUST_DURATION_PRESET);
   const [customDuration, setCustomDuration] = useState<string>(DEFAULT_QUICK_ADJUST_CUSTOM_DURATION);
-  const [customDurationError, setCustomDurationError] = useState<string | null>(null);
 
   const [cancelling, setCancelling] = useState(false);
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
@@ -75,15 +74,9 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     setCustomDuration(suggestion.customValue);
   }, [state, clipCount]);
 
-  // Live validation for custom duration input — shows error immediately as user types.
-  useEffect(() => {
-    if (durationPreset !== 'custom') {
-      setCustomDurationError(null);
-      return;
-    }
-    const parsed = parseTargetSeconds(customDuration);
-    setCustomDurationError(parsed.ok ? null : parsed.message);
-  }, [customDuration, durationPreset]);
+  // Live validation for custom duration input — derived synchronously from current input.
+  const customParse = durationPreset === 'custom' ? parseTargetSeconds(customDuration) : { ok: true as const, seconds: 0 };
+  const customDurationError = customParse.ok ? null : customParse.message;
 
   const eligibility = quickAdjustEligibilityMessage({
     mode,
