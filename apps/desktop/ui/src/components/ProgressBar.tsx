@@ -1,29 +1,34 @@
-import { clampProgress } from './clampProgress';
-
 interface ProgressBarProps {
   progress: number;
 }
 
 export function ProgressBar({ progress }: ProgressBarProps) {
-  const clamped = clampProgress(progress);
-  const rounded = Math.round(clamped);
+  const clamped = Math.max(0, Math.min(100, Math.round(progress)));
+
   return (
     <div
       role="progressbar"
-      aria-valuenow={rounded}
+      aria-valuenow={clamped}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-label={`Progress: ${rounded}%`}
-      title={`${rounded}%`}
-      style={{ width: '100%', background: '#333', height: '10px', borderRadius: 'var(--radius-sm)' }}
+      aria-label={`${clamped}% complete`}
+      style={{ width: '100%', background: '#333', height: '10px', position: 'relative' }}
     >
-      <div style={{
-        width: `${clamped}%`,
-        background: 'var(--color-primary)',
-        height: '100%',
-        borderRadius: 'var(--radius-sm)',
-        transition: 'width 0.3s ease',
-      }}></div>
+      <div style={{ width: `${clamped}%`, background: 'var(--color-primary)', height: '100%' }} />
+      <span
+        aria-hidden="true"
+        style={{
+          position: 'absolute',
+          right: 4,
+          top: -1,
+          fontSize: '9px',
+          lineHeight: '12px',
+          color: 'var(--color-text-muted, #aaa)',
+          fontFamily: 'monospace',
+        }}
+      >
+        {clamped}%
+      </span>
     </div>
   );
 }
