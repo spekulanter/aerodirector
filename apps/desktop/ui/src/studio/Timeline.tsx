@@ -94,7 +94,6 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const copyGenRef = useRef(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyMountedRef = useRef(true);
-  const prevPlayheadRef = useRef(playhead);
   const toggleInFlight = useRef(false);
   const clipRefs = useRef(new Map<string, HTMLDivElement>());
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -138,26 +137,22 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     }
   }, [clips, dragClipId]);
 
-  // Invalidate stale copy feedback synchronously when playhead changes.
-  // Render-phase invalidation closes the window between the playhead change
-  // and passive effects where a pending promise could resolve and see the old
-  // generation (passive effects flush after a yield to the browser).
-  if (playhead !== prevPlayheadRef.current) {
-    prevPlayheadRef.current = playhead;
+  // Invalidate stale copy feedback in commit phase when playhead changes.
+  // useLayoutEffect runs synchronously after DOM commit but before paint, and
+  // only for committed renders — abandoned concurrent renders never mutate
+  // copyGenRef/copyTimerRef, so a pending promise from the committed playhead
+  // cannot be incorrectly invalidated by a speculative render.
+  useLayoutEffect(() => {
     ++copyGenRef.current;
     if (copyTimerRef.current) {
       clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
-  }
-
-  // Reset status after render-phase invalidation (setState not permitted during render).
-  useEffect(() => {
     if (copyStatus !== 'idle') setCopyStatus('idle');
   }, [playhead]);
 
-  // Clear pending timer on unmount and mark as unmounted to guard post-await updates.
-  useEffect(() => {
+  // Mark mounted and clear pending timer on unmount (commit-phase cleanup).
+  useLayoutEffect(() => {
     copyMountedRef.current = true;
     return () => {
       copyMountedRef.current = false;
