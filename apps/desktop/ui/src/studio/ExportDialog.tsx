@@ -9,6 +9,7 @@ import { nativeApi } from '../api/native';
 import { useJobs } from '../project/jobStore';
 import { applyPickerResult, canRetryExport, defaultExportName, resolveStartExport } from './exportModel';
 import { getSavedPreset, getSavedOutputDir, savePreset, saveOutputDir, directoryFromPath, buildOutputPath } from './exportPreferences';
+import { copyFilenameToClipboard } from './MediaBin';
 import type { ExportPreset } from '../bindings';
 
 function formatWallTime(ms: number): string {
@@ -137,12 +138,25 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                   Export completed in {formatWallTime(activeJob.completion.wall_time_ms)}! Saved to: {activeJob.completion.path}<br/>
                   Revision snapshot: {activeJob.completion.revision}
                   {activeJob.completion.path && (
-                    <Button
-                      onClick={() => void nativeApi.revealInExplorer(activeJob.completion!.path!)}
-                      style={{ marginTop: '8px' }}
-                    >
-                      Show in File Explorer
-                    </Button>
+                    <div style={{ marginTop: '8px', display: 'flex', gap: '8px' }}>
+                      <Button
+                        onClick={() => void nativeApi.revealInExplorer(activeJob.completion!.path!)}
+                      >
+                        Show in File Explorer
+                      </Button>
+                      <Button
+                        onClick={async () => {
+                          try {
+                            const result = await copyFilenameToClipboard(activeJob.completion!.path!);
+                            if (!result.ok) setErrorMsg('Failed to copy path to clipboard.');
+                          } catch {
+                            setErrorMsg('Failed to copy path to clipboard.');
+                          }
+                        }}
+                      >
+                        Copy path
+                      </Button>
+                    </div>
                   )}
                 </div>
               )}
