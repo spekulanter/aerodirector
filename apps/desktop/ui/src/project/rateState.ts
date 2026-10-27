@@ -53,3 +53,13 @@ export function rateReducer(state: RateState, event: RateEvent): RateState {
 export function canRetry(state: RateState): boolean {
   return state.status === 'failed';
 }
+
+// Build a loading event that retries a failed rate read with a fresh generation
+// counter. Returns null when the state is not retryable (not failed), so callers
+// can forward the result directly to the reducer without a separate canRetry
+// check. The generation is always state.gen + 1, which the reducer accepts
+// because gens only ever increase at issue time.
+export function retryRate(state: RateState): RateEvent | null {
+  if (!canRetry(state)) return null;
+  return { type: 'loading', gen: state.gen + 1 };
+}
