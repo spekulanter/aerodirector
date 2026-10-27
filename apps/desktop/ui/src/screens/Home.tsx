@@ -156,14 +156,40 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
                   onClick={handleClearRecent}
                 >Clear All</button>
               </div>
-              <input
-                type="search"
-                className="RecentProjects-search"
-                placeholder="Search projects…"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                aria-label="Search recent projects"
-              />
+              <div style={{ position: 'relative' }}>
+                <input
+                  type="search"
+                  className="RecentProjects-search"
+                  placeholder="Search projects…"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  aria-label="Search recent projects"
+                  style={{ paddingRight: searchQuery ? '24px' : undefined }}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    title="Clear search"
+                    style={{
+                      position: 'absolute',
+                      right: '4px',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                      padding: '2px 4px',
+                      fontSize: '14px',
+                      lineHeight: 1,
+                      color: 'var(--color-text-muted)',
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
               <ul className="RecentProjects-list">
                 {recents.map((entry) => (
                   <li key={entry.path} className="RecentProjects-row">
