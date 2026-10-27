@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Modal } from './Modal';
 import { Button } from './Button';
 import { isTauriEnvironment } from '../env';
@@ -12,6 +13,22 @@ interface AboutDialogProps {
 
 export function AboutDialog({ onClose }: AboutDialogProps) {
   const environment = isTauriEnvironment() ? 'Native (Tauri)' : 'Browser Demo';
+  const [copied, setCopied] = useState(false);
+
+  const versionInfo = `${APP_NAME} ${APP_VERSION}\nEnvironment: ${environment}\nLicense: ${APP_LICENSE}`;
+
+  async function handleCopyVersion() {
+    if (!navigator.clipboard?.writeText) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(versionInfo);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard write failed silently
+    }
+  }
 
   return (
     <Modal onClose={onClose} aria-label="About AeroDirector">
@@ -26,7 +43,10 @@ export function AboutDialog({ onClose }: AboutDialogProps) {
         <dt>License</dt>
         <dd style={{ margin: 0 }}>{APP_LICENSE}</dd>
       </dl>
-      <div className="Modal-actions">
+      <div className="Modal-actions" style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+        <Button onClick={handleCopyVersion} disabled={!navigator.clipboard?.writeText}>
+          {copied ? '✓ Copied' : 'Copy version info'}
+        </Button>
         <Button onClick={onClose}>Close</Button>
       </div>
     </Modal>
