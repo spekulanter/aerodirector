@@ -17,6 +17,18 @@ import {
 var currentMode = "simplify";
 var selectedPreset = null;
 
+function formatRatioLabel(rw, rh) {
+  if (Number.isInteger(rw) && Number.isInteger(rh)) return rw + ":" + rh;
+  return formatDecimal(rw) + ":" + formatDecimal(rh);
+}
+
+function scalePresetToPixels(preset) {
+  if (Number.isInteger(preset.w) && Number.isInteger(preset.h)) {
+    return { w: preset.w, h: preset.h };
+  }
+  return { w: Math.round(preset.w * 1000), h: Math.round(preset.h * 1000) };
+}
+
 function init() {
   renderModeButtons();
   renderPresets();
@@ -79,14 +91,16 @@ function applyPreset(idx) {
   if (!preset) return;
 
   if (currentMode === "simplify") {
-    setInputValue("input-w", String(preset.w));
-    setInputValue("input-h", String(preset.h));
+    var px = scalePresetToPixels(preset);
+    setInputValue("input-w", String(px.w));
+    setInputValue("input-h", String(px.h));
   } else if (currentMode === "compute") {
     setInputValue("ratio-w", String(preset.w));
     setInputValue("ratio-h", String(preset.h));
   } else if (currentMode === "identify") {
-    setInputValue("input-w", String(preset.w));
-    setInputValue("input-h", String(preset.h));
+    var px = scalePresetToPixels(preset);
+    setInputValue("input-w", String(px.w));
+    setInputValue("input-h", String(px.h));
   }
 }
 
@@ -215,32 +229,43 @@ function updateResult() {
   } else if (currentMode === "compute") {
     var rw = parseRatioComponent(getVal("ratio-w"));
     var rh = parseRatioComponent(getVal("ratio-h"));
-    var kw = parseDimension(getVal("known-width"));
-    var kh = parseDimension(getVal("known-height"));
+    var kwInput = getVal("known-width").trim();
+    var khInput = getVal("known-height").trim();
+    var kw = parseDimension(kwInput);
+    var kh = parseDimension(khInput);
 
     if (rw === null || rh === null) {
       showPlaceholder("Enter a ratio and one dimension to compute the other");
       return;
     }
 
+    if (kwInput && kw === null) {
+      showPlaceholder("Width must be a positive integer");
+      return;
+    }
+    if (khInput && kh === null) {
+      showPlaceholder("Height must be a positive integer");
+      return;
+    }
+
     var html = "";
     if (kw !== null) {
-      var computedH = computeMatchingHeight(kw, Math.round(rw), Math.round(rh));
+      var computedH = computeMatchingHeight(kw, rw, rh);
       if (computedH !== null) {
         html +=
           '<div class="result-label">Matching Height</div>' +
           '<div class="result-value">' + computedH.toLocaleString("en-US") + ' px</div>' +
-          '<div class="result-secondary">at ' + formatDecimal(rw / rh) + ' ratio (' + Math.round(rw) + ':' + Math.round(rh) + ')</div>';
+          '<div class="result-secondary">at ' + formatDecimal(rw / rh) + ' ratio (' + formatRatioLabel(rw, rh) + ')</div>';
       }
     }
     if (kh !== null) {
-      var computedW = computeMatchingWidth(kh, Math.round(rw), Math.round(rh));
+      var computedW = computeMatchingWidth(kh, rw, rh);
       if (computedW !== null) {
         if (html) html += '<div style="margin-top:12px"></div>';
         html +=
           '<div class="result-label">Matching Width</div>' +
           '<div class="result-value">' + computedW.toLocaleString("en-US") + ' px</div>' +
-          '<div class="result-secondary">at ' + formatDecimal(rw / rh) + ' ratio (' + Math.round(rw) + ':' + Math.round(rh) + ')</div>';
+          '<div class="result-secondary">at ' + formatDecimal(rw / rh) + ' ratio (' + formatRatioLabel(rw, rh) + ')</div>';
       }
     }
     if (!html) {

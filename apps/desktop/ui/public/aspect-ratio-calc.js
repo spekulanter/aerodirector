@@ -98,20 +98,24 @@ export function identifyRatio(decimal) {
 
 /**
  * Compute matching height given width and ratio (w:h).
+ * Width must be a positive integer; ratio components may be positive numbers (integer or decimal).
  * Returns integer or null.
  */
 export function computeMatchingHeight(width, ratioW, ratioH) {
-  if (!isValidDimension(width) || !isValidDimension(ratioW) || !isValidDimension(ratioH)) return null;
+  if (!isValidDimension(width)) return null;
+  if (!isPositiveNumber(ratioW) || !isPositiveNumber(ratioH)) return null;
   if (ratioW === 0) return null;
   return Math.round(width * ratioH / ratioW);
 }
 
 /**
  * Compute matching width given height and ratio (w:h).
+ * Height must be a positive integer; ratio components may be positive numbers (integer or decimal).
  * Returns integer or null.
  */
 export function computeMatchingWidth(height, ratioW, ratioH) {
-  if (!isValidDimension(height) || !isValidDimension(ratioW) || !isValidDimension(ratioH)) return null;
+  if (!isValidDimension(height)) return null;
+  if (!isPositiveNumber(ratioW) || !isPositiveNumber(ratioH)) return null;
   if (ratioH === 0) return null;
   return Math.round(height * ratioW / ratioH);
 }
@@ -135,6 +139,14 @@ export function parseDimension(str) {
  */
 export function isValidDimension(value) {
   return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value > 0;
+}
+
+/**
+ * Check if a value is a positive finite number (integer or decimal, > 0).
+ * Used for ratio components which may be decimal (e.g. 2.39).
+ */
+export function isPositiveNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
 /**

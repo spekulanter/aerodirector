@@ -11,6 +11,7 @@ import {
   computeMatchingWidth,
   parseDimension,
   isValidDimension,
+  isPositiveNumber,
   validateDimensionInput,
   validateRatioInput,
   parseRatioComponent,
@@ -238,8 +239,29 @@ describe("computeMatchingHeight", () => {
     assert.equal(computeMatchingHeight(-100, 16, 9), null);
   });
 
-  it("returns null for non-integer", () => {
+  it("returns null for non-integer width", () => {
     assert.equal(computeMatchingHeight(1920.5, 16, 9), null);
+  });
+
+  it("computes height for decimal ratio 2.39:1 with width 2390", () => {
+    assert.equal(computeMatchingHeight(2390, 2.39, 1), 1000);
+  });
+
+  it("computes height for decimal ratio 2.35:1 with width 2350", () => {
+    assert.equal(computeMatchingHeight(2350, 2.35, 1), 1000);
+  });
+
+  it("computes height for decimal ratio 1.85:1 with width 1850", () => {
+    assert.equal(computeMatchingHeight(1850, 1.85, 1), 1000);
+  });
+
+  it("returns null for non-positive ratioW", () => {
+    assert.equal(computeMatchingHeight(1920, -1, 9), null);
+    assert.equal(computeMatchingHeight(1920, 0, 9), null);
+  });
+
+  it("returns null for NaN ratio", () => {
+    assert.equal(computeMatchingHeight(1920, NaN, 9), null);
   });
 });
 
@@ -262,6 +284,58 @@ describe("computeMatchingWidth", () => {
 
   it("returns null for invalid height", () => {
     assert.equal(computeMatchingWidth(0, 16, 9), null);
+  });
+
+  it("computes width for decimal ratio 2.39:1 with height 1000", () => {
+    assert.equal(computeMatchingWidth(1000, 2.39, 1), 2390);
+  });
+
+  it("computes width for decimal ratio 1.85:1 with height 1000", () => {
+    assert.equal(computeMatchingWidth(1000, 1.85, 1), 1850);
+  });
+
+  it("returns null for non-positive ratioH", () => {
+    assert.equal(computeMatchingWidth(1080, 16, -1), null);
+    assert.equal(computeMatchingWidth(1080, 16, 0), null);
+  });
+
+  it("returns null for NaN ratio", () => {
+    assert.equal(computeMatchingWidth(1080, 16, NaN), null);
+  });
+});
+
+describe("isPositiveNumber", () => {
+  it("returns true for positive integer", () => {
+    assert.equal(isPositiveNumber(1), true);
+    assert.equal(isPositiveNumber(16), true);
+  });
+
+  it("returns true for positive decimal", () => {
+    assert.equal(isPositiveNumber(2.39), true);
+    assert.equal(isPositiveNumber(1.85), true);
+    assert.equal(isPositiveNumber(0.5), true);
+  });
+
+  it("returns false for zero", () => {
+    assert.equal(isPositiveNumber(0), false);
+  });
+
+  it("returns false for negative", () => {
+    assert.equal(isPositiveNumber(-1), false);
+    assert.equal(isPositiveNumber(-2.39), false);
+  });
+
+  it("returns false for NaN", () => {
+    assert.equal(isPositiveNumber(NaN), false);
+  });
+
+  it("returns false for Infinity", () => {
+    assert.equal(isPositiveNumber(Infinity), false);
+  });
+
+  it("returns false for non-number", () => {
+    assert.equal(isPositiveNumber("16"), false);
+    assert.equal(isPositiveNumber(null), false);
   });
 });
 
