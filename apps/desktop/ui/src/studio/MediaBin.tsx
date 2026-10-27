@@ -31,12 +31,20 @@ function formatDuration(frameCount: number, rateNum: number, rateDen: number): s
   return formatFrameTimecode(BigInt(Math.max(0, frameCount)), rate);
 }
 
+type Density = 'compact' | 'comfortable' | 'large';
+const DENSITY_CONFIG: Record<Density, { thumb: number; title: number; sub: number; pad: number; label: string }> = {
+  compact:     { thumb: 48,  title: 10, sub: 9,  pad: 4, label: '▣' },
+  comfortable: { thumb: 80,  title: 11, sub: 10, pad: 8, label: '▤' },
+  large:       { thumb: 120, title: 12, sub: 11, pad: 12, label: '▢' },
+};
+
 export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBinProps) {
   const itemRefs = useRef(new Map<string, HTMLDivElement>());
   const [focusedId, setFocusedId] = useState<string | null>(selectedId ?? (media.length > 0 ? media[0].id : null));
   const prevFocusedId = useRef(focusedId);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [sortAsc, setSortAsc] = useState(true);
+  const [density, setDensity] = useState<'compact' | 'comfortable' | 'large'>('comfortable');
 
   const sortedMedia = useMemo(() => {
     return [...media].sort((a, b) => {
@@ -130,6 +138,30 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
               {sortAsc ? '↑ A-Z' : '↓ Z-A'}
             </button>
           )}
+          {sortedMedia.length > 0 && (
+            <div style={{ display: 'flex', gap: '2px' }} role="group" aria-label="Thumbnail density">
+              {(['compact', 'comfortable', 'large'] as const).map((d) => (
+                <button
+                  key={d}
+                  onClick={() => setDensity(d)}
+                  aria-pressed={density === d}
+                  style={{
+                    fontSize: '12px',
+                    padding: '2px 6px',
+                    background: density === d ? 'var(--color-focus, #2196f3)' : 'var(--color-bg-secondary, #f0f0f0)',
+                    color: density === d ? '#fff' : 'var(--color-text)',
+                    border: '1px solid var(--color-border)',
+                    borderRadius: '3px',
+                    cursor: 'pointer',
+                    lineHeight: 1,
+                  }}
+                  title={`${d} density`}
+                >
+                  {DENSITY_CONFIG[d].label}
+                </button>
+              ))}
+            </div>
+          )}
           {selectedFilename && (
             <button
               onClick={handleCopyFilename}
@@ -161,6 +193,7 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
         {sortedMedia.map((m) => {
           const duration = formatDuration(m.frame_count, m.frame_rate.num, m.frame_rate.den);
           const resolution = `${m.resolution.width}\u00D7${m.resolution.height}`;
+          const dc = DENSITY_CONFIG[density];
           return (
             <div
               key={m.id}
@@ -174,17 +207,19 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
               tabIndex={focusedId === m.id ? 0 : -1}
               onClick={() => { setFocusedId(m.id); onPick(m.id); }}
               title={m.original_path}
+              style={{ padding: `${dc.pad}px` }}
             >
               <div className="MediaItem-thumb" style={{
+                height: `${dc.thumb}px`,
                 backgroundImage: getThumbnailSrc(m.id) ? `url("${getThumbnailSrc(m.id)}")` : 'none',
                 backgroundSize: 'cover',
                 backgroundPosition: 'center'
               }} />
-              <div className="MediaItem-title">{m.original_path.split(/[\\/]/).pop()}</div>
-              <div className="MediaItem-sub">
+              <div className="MediaItem-title" style={{ fontSize: `${dc.title}px` }}>{m.original_path.split(/[\\/]/).pop()}</div>
+              <div className="MediaItem-sub" style={{ fontSize: `${dc.sub}px` }}>
                 {duration} · {resolution}{m.has_audio ? ' · 🔊' : ''}
               </div>
-              <div className="MediaItem-sub">
+              <div className="MediaItem-sub" style={{ fontSize: `${dc.sub}px` }}>
                 {m.frame_count} frames · {m.frame_rate.num}/{m.frame_rate.den} fps
               </div>
             </div>
