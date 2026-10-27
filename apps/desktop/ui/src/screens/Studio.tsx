@@ -17,11 +17,30 @@ interface StudioProps {
 export function Studio({ setScreen }: StudioProps) {
   const { mode, state, openProject } = useProject();
   const [showExport, setShowExport] = useState(false);
-  const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [lastClickedId, setLastClickedId] = useState<string | null>(null);
+  
   const media = useMemo(
-    () => state?.media.find((m) => m.id === selectedMediaId) ?? null,
-    [state, selectedMediaId],
+    () => state?.media.find((m) => m.id === lastClickedId) ?? null,
+    [state, lastClickedId],
   );
+
+  const handleMediaPick = (id: string, event: { shiftKey: boolean; ctrlKey: boolean; rangeIds?: string[] }) => {
+    if (event.shiftKey && event.rangeIds) {
+      setSelectedIds(new Set(event.rangeIds));
+    } else if (event.ctrlKey) {
+      const newSet = new Set(selectedIds);
+      if (newSet.has(id)) {
+        newSet.delete(id);
+      } else {
+        newSet.add(id);
+      }
+      setSelectedIds(newSet);
+    } else {
+      setSelectedIds(new Set([id]));
+    }
+    setLastClickedId(id);
+  };
 
   if (state === null) {
     return (
@@ -43,8 +62,8 @@ export function Studio({ setScreen }: StudioProps) {
           <MediaBin
             media={state.media}
             thumbnails={state.thumbnails}
-            selectedId={selectedMediaId}
-            onPick={(id) => setSelectedMediaId(id)}
+            selectedIds={selectedIds}
+            onPick={handleMediaPick}
           />
         </div>
         <div className="Studio-center">

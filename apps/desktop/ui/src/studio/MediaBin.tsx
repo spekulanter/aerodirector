@@ -1,15 +1,17 @@
 import type { MediaDescriptor, Thumbnail } from '../bindings';
 import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
+import React, { useState } from 'react';
 
 interface MediaBinProps {
   media: MediaDescriptor[];
   thumbnails?: Thumbnail[];
-  selectedId: string | null;
-  onPick: (id: string) => void;
+  selectedIds: Set<string>;
+  onPick: (id: string, event: { shiftKey: boolean; ctrlKey: boolean; rangeIds?: string[] }) => void;
 }
 
-export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBinProps) {
+export function MediaBin({ media, thumbnails = [], selectedIds, onPick }: MediaBinProps) {
+  const [lastClickedId, setLastClickedId] = useState<string | null>(null);
   const getThumbnailSrc = (mediaId: string) => {
     const thumb = thumbnails.find(t => t.media_id === mediaId);
     if (!thumb) return undefined;
@@ -17,6 +19,24 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
       return convertFileSrc(thumb.path);
     }
     return thumb.path; // mock or relative path
+  };
+
+  const handleClick = (id: string, event: React.MouseEvent) => {
+    if (event.shiftKey && lastClickedId !== null) {
+      const lastIndex = media.findIndex(m => m.id === lastClickedId);
+      const currentIndex = media.findIndex(m => m.id === id);
+      if (lastIndex !== -1 && currentIndex !== -1) {
+        const start = Math.min(lastIndex, currentIndex);
+        const end = Math.max(lastIndex, currentIndex);
+        const rangeIds = media.slice(start, end + 1).map(m => m.id);
+        onPick(id, { shiftKey: true, ctrlKey: false, rangeIds });
+      }
+    } else if (event.ctrlKey || event.metaKey) {
+      onPick(id, { shiftKey: false, ctrlKey: true });
+    } else {
+      onPick(id, { shiftKey: false, ctrlKey: false });
+    }
+    setLastClickedId(id);
   };
 
   return (
@@ -31,8 +51,8 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
         {media.map((m) => (
           <div
             key={m.id}
-            className={`MediaItem${selectedId === m.id ? ' selected' : ''}`}
-            onClick={() => onPick(m.id)}
+            className={`MediaItem${selectedIds.has(m.id) ? ' selected' : ''}`}
+            onClick={(e) => handleClick(m.id, e)}
             title={m.original_path}
           >
             <div className="MediaItem-thumb" style={{
