@@ -1,6 +1,6 @@
 // Pure timecode string parser. Converts SMPTE-style timecode strings into
-// total frame counts at a given integer frame rate. Framework-free so it can
-// be unit tested with `node --test` (same convention as other studio models).
+// total frame counts at a given frame rate. Framework-free so it can be
+// unit tested with `node --test` (same convention as other studio models).
 //
 // Supported formats:
 //   HH:MM:SS:FF  — hours, minutes, seconds, frames (full SMPTE)
@@ -20,8 +20,11 @@
 //
 // FPS contract: fps must be a finite number >= 1. Sub-integer rates (e.g.
 // 0.5) are rejected because timecode output must represent integer frame
-// counts. Non-integer rates like 29.97 are accepted (used as-is in frame
-// arithmetic).
+// counts. Non-integer rates like 29.97 are accepted and use the nominal
+// integer FPS (ceil(fps)) for frame arithmetic, consistent with SMPTE
+// non-drop-frame timecode convention and the formatFrameTimecode/formatSeqTime
+// formatters. For example, 29.97 fps uses nominal 30 fps, so 1 second = 30
+// frames.
 //
 // Output safety: the computed total frame count is checked with
 // Number.isFinite and Number.isSafeInteger. Inputs producing results beyond
@@ -34,6 +37,13 @@
 
 export function parseTimecode(input: string, fps: number): number | null {
   if (!Number.isFinite(fps) || fps < 1) return null;
+
+  // For fractional frame rates (e.g. 29.97, 59.94), use the nominal integer
+  // FPS (ceil(fps)) for timecode frame arithmetic. This matches the SMPTE
+  // non-drop-frame convention and is consistent with formatFrameTimecode and
+  // formatSeqTime, which both use ceil(num/den) as the timecode base.
+  // Example: 29.97 fps → nominal 30 fps, so 1 second = 30 frames.
+  const nominalFps = Math.ceil(fps);
 
   const trimmed = input.trim();
   if (trimmed.length === 0) return null;
@@ -78,10 +88,10 @@ export function parseTimecode(input: string, fps: number): number | null {
       break;
   }
 
-  if (minutes >= 60 || seconds >= 60 || frames >= fps) return null;
+  if (minutes >= 60 || seconds >= 60 || frames >= nominalFps) return null;
 
   const totalSeconds = hours * 3600 + minutes * 60 + seconds;
-  const totalFrames = totalSeconds * fps + frames;
+  const totalFrames = totalSeconds * nominalFps + frames;
 
   if (!Number.isFinite(totalFrames) || !Number.isSafeInteger(totalFrames)) return null;
 

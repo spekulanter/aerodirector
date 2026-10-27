@@ -93,6 +93,27 @@ function run() {
   // parseTimecode("01:00:00:00", 30) → 108000
   assert(parseTimecode('01:00:00:00', 30) === 108000, 'round-trip: 1 hour at 30fps');
 
+  // Fractional FPS: 29.97 (30000/1001) uses nominal 30 fps for timecode arithmetic
+  assert(parseTimecode('00:00:01:00', 29.97) === 30, '1 second at 29.97 → 30 frames (nominal)');
+  assert(parseTimecode('00:00:00:29', 29.97) === 29, '29 frames at 29.97 valid (max frame < 30)');
+  assert(parseTimecode('00:00:00:30', 29.97) === null, '30 frames at 29.97 rejected (>= nominal 30)');
+  assert(parseTimecode('00:01:00:00', 29.97) === 1800, '1 minute at 29.97 → 1800 frames');
+  assert(parseTimecode('01:00:00:00', 29.97) === 108000, '1 hour at 29.97 → 108000 frames');
+  assert(parseTimecode('00:00:01', 29.97) === 30, 'HH:MM:SS short form at 29.97 → 30 frames');
+  assert(parseTimecode('01:30:45:10', 29.97) === 5400 * 30 + 45 * 30 + 10, '1h30m45s10f at 29.97');
+
+  // Fractional FPS: 59.94 (60000/1001) uses nominal 60 fps for timecode arithmetic
+  assert(parseTimecode('00:00:01:00', 59.94) === 60, '1 second at 59.94 → 60 frames (nominal)');
+  assert(parseTimecode('00:00:00:59', 59.94) === 59, '59 frames at 59.94 valid (max frame < 60)');
+  assert(parseTimecode('00:00:00:60', 59.94) === null, '60 frames at 59.94 rejected (>= nominal 60)');
+  assert(parseTimecode('00:01:00:00', 59.94) === 3600, '1 minute at 59.94 → 3600 frames');
+  assert(parseTimecode('01:00:00:00', 59.94) === 216000, '1 hour at 59.94 → 216000 frames');
+  assert(parseTimecode('00:00:01', 59.94) === 60, 'HH:MM:SS short form at 59.94 → 60 frames');
+
+  // Fractional FPS results are integral (not fractional frame counts)
+  assert(Number.isInteger(parseTimecode('00:00:01:00', 29.97)), '29.97 result is integer');
+  assert(Number.isInteger(parseTimecode('00:00:01:00', 59.94)), '59.94 result is integer');
+
   console.log('parseTimecode.test.ts passed');
 }
 
