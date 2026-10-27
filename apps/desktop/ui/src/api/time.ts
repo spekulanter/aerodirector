@@ -150,3 +150,17 @@ export function formatFrameTimecode(frames: bigint, rate: Rational): string {
   const ff = frames % fps;
   return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}:${ff.toString().padStart(2, '0')}`;
 }
+
+// Human-readable duration for a flicks value.
+// Omits hours when < 1h, omits minutes when < 1m. Always shows seconds.
+// Negative values are treated as zero.
+export function formatDuration(flicks: bigint): string {
+  if (flicks < 0n) return '0s';
+  const totalSeconds = flicks / FLICKS_PER_SECOND;
+  const h = totalSeconds / 3600n;
+  const m = (totalSeconds % 3600n) / 60n;
+  const s = totalSeconds % 60n;
+  if (h > 0n) return `${h}h ${m}m ${s}s`;
+  if (m > 0n) return `${m}m ${s}s`;
+  return `${s}s`;
+}
