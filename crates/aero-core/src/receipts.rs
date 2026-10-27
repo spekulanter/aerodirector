@@ -453,6 +453,10 @@ enum ReceiptCommand {
         clip: ClipId,
         protected: bool,
     },
+    ToggleMute {
+        clip: ClipId,
+        muted: bool,
+    },
     TogglePinnedRange {
         track: TrackId,
         seq: ReceiptRange,
@@ -512,6 +516,7 @@ impl From<Command> for ReceiptCommand {
             Command::ToggleProtection { clip, protected } => {
                 Self::ToggleProtection { clip, protected }
             }
+            Command::ToggleMute { clip, muted } => Self::ToggleMute { clip, muted },
             Command::TogglePinnedRange { pinned, add } => Self::TogglePinnedRange {
                 track: pinned.track,
                 seq: ReceiptRange {
@@ -567,6 +572,7 @@ impl From<ReceiptCommand> for Command {
             ReceiptCommand::ToggleProtection { clip, protected } => {
                 Self::ToggleProtection { clip, protected }
             }
+            ReceiptCommand::ToggleMute { clip, muted } => Self::ToggleMute { clip, muted },
             ReceiptCommand::TogglePinnedRange { track, seq, add } => Self::TogglePinnedRange {
                 pinned: crate::model::PinnedRange {
                     track,

@@ -64,14 +64,26 @@ function orderedBoxes(clips: TimelineClip[], refs: Map<string, HTMLDivElement>, 
     .sort((a, z) => a.clip.sequence_start - z.clip.sequence_start);
 }
 
-export function Timeline() {
+interface TimelineProps {
+  selectedClipId?: string | null;
+  onSelectionChange?: (clipId: string | null) => void;
+}
+
+export function Timeline({ selectedClipId: externalSelectedClipId, onSelectionChange }: TimelineProps = {}) {
   const { mode, state, busy: projectBusy, edit, undo, redo } = useProject();
   // Manual edits wait for an in-flight One Tap / regeneration of this project.
   const { generationBusy } = useJobs();
   const busy = projectBusy || generationBusy;
   const clips = state?.timeline.clips ?? [];
   const revision = state?.revision.revision ?? '0';
-  const [selected, setSelected] = useState<string | null>(null);
+  const [internalSelected, setInternalSelected] = useState<string | null>(null);
+  const selected = externalSelectedClipId !== undefined ? externalSelectedClipId : internalSelected;
+  const setSelected = (clipId: string | null) => {
+    if (externalSelectedClipId === undefined) {
+      setInternalSelected(clipId);
+    }
+    onSelectionChange?.(clipId);
+  };
   const [playhead, setPlayhead] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
   const [markerLeft, setMarkerLeft] = useState<number | null>(null);
