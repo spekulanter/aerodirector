@@ -58,7 +58,7 @@ describe('Inspector Copy Clip ID', () => {
     );
 
     const copyButton = getByRole('button', { name: /copy clip id/i });
-    
+
     await act(async () => {
       copyButton.click();
       await new Promise((r) => setTimeout(r, 0));
@@ -80,7 +80,7 @@ describe('Inspector Copy Clip ID', () => {
     );
 
     const copyButton = getByRole('button', { name: /copy clip id/i });
-    
+
     await act(async () => {
       copyButton.click();
       await new Promise((r) => setTimeout(r, 0));
