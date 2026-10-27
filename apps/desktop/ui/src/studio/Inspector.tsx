@@ -22,14 +22,22 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyGenRef = useRef(0);
   const mountedRef = useRef(true);
+  const prevClipIdRef = useRef(clip?.clip_id ?? null);
 
-  useEffect(() => {
+  // Synchronous invalidation during render — closes the window between
+  // clip change and passive effect where a pending promise could resolve
+  // and see the old generation (passive effects flush after a yield).
+  if (clip?.clip_id !== prevClipIdRef.current) {
+    prevClipIdRef.current = clip?.clip_id ?? null;
     ++copyGenRef.current;
-    setCopyStatus('idle');
     if (copyTimerRef.current) {
       clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
+  }
+
+  useEffect(() => {
+    setCopyStatus('idle');
   }, [clip?.clip_id]);
 
   useEffect(() => {
