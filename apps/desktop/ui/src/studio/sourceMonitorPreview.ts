@@ -66,3 +66,15 @@ export function sourceAppendRequest(
     source_out: frameToExactTime(BigInt(markOut) + 1n, rate),
   };
 }
+
+// Loop boundary check: returns true when the playhead has reached or passed
+// the out point during loop playback, so the caller should seek back to markIn.
+// Requires looping enabled, a valid in<out range, and currentFrame at or past out.
+export function shouldLoopToStart(
+  looping: boolean,
+  markIn: number,
+  markOut: number,
+  currentFrame: number,
+): boolean {
+  return looping && markIn < markOut && currentFrame >= markOut;
+}

@@ -9,6 +9,7 @@ import {
   frameFromVideoTime,
   frameToVideoTime,
   resolveSourcePreview,
+  shouldLoopToStart,
   sourceAppendRequest,
   stepFrame,
 } from './sourceMonitorPreview.ts';
@@ -115,5 +116,26 @@ assert(
 // 5 frames at 30000/1001: in = 5*1001/30000 = 1001/6000, out = 30*1001/30000 = 1001/1000.
 assert(req.source_in.num === '1001' && req.source_in.den === '6000', 'source_in exact values');
 assert(req.source_out.num === '1001' && req.source_out.den === '1000', 'source_out exact values');
+
+// Loop boundary check: looping disabled never triggers.
+assert(!shouldLoopToStart(false, 0, 29, 30), 'looping off: no loop at any frame');
+assert(!shouldLoopToStart(false, 10, 20, 25), 'looping off: no loop mid-range');
+
+// Loop boundary check: valid range triggers at or past markOut.
+assert(shouldLoopToStart(true, 10, 20, 20), 'loop at markOut triggers');
+assert(shouldLoopToStart(true, 10, 20, 25), 'loop past markOut triggers');
+assert(shouldLoopToStart(true, 0, 29, 29), 'loop at last frame of range triggers');
+
+// Loop boundary check: before markOut does not trigger.
+assert(!shouldLoopToStart(true, 10, 20, 10), 'loop at markIn: no trigger');
+assert(!shouldLoopToStart(true, 10, 20, 15), 'loop mid-range: no trigger');
+assert(!shouldLoopToStart(true, 10, 20, 19), 'loop one before markOut: no trigger');
+
+// Loop boundary check: inverted range (markIn >= markOut) never triggers.
+assert(!shouldLoopToStart(true, 20, 10, 25), 'inverted range: no trigger');
+assert(!shouldLoopToStart(true, 10, 10, 10), 'equal marks: no trigger');
+
+// Loop boundary check: edge case at frame 0.
+assert(!shouldLoopToStart(true, 0, 0, 0), 'equal marks at 0: no trigger (markIn not < markOut)');
 
 console.log('sourceMonitorPreview.test.ts: all checks passed');
