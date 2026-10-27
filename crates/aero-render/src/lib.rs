@@ -196,6 +196,23 @@ fn time_for_frame(frame: i64, fps_num: i32, fps_den: i32) -> Result<String, Rend
     ))
 }
 
+fn time_for_frame_ceil(frame: i64, fps_num: i32, fps_den: i32) -> Result<String, RenderError> {
+    if frame == 0 {
+        return Ok("0.000000000".into());
+    }
+    let numerator = i128::from(frame)
+        .checked_mul(i128::from(fps_den))
+        .and_then(|v| v.checked_mul(1_000_000_000))
+        .ok_or(RenderError::InexactBoundary)?;
+    let fps = i128::from(fps_num);
+    let nanos = (numerator + fps - 1) / fps;
+    Ok(format!(
+        "{}.{:09}",
+        nanos / 1_000_000_000,
+        nanos % 1_000_000_000
+    ))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderSettings {
     Preview,
@@ -308,7 +325,7 @@ fn filter_script_for_decode(
         let _ = path;
         let (src_fpsn, src_fpsd) = (m.frame_rate.num, m.frame_rate.den);
         let start_time = time_for_frame(s.source_first_frame, src_fpsn, src_fpsd)?;
-        let end_time = time_for_frame(s.source_end_frame, src_fpsn, src_fpsd)?;
+        let end_time = time_for_frame_ceil(s.source_end_frame, src_fpsn, src_fpsd)?;
         if decode_mode == DecodeMode::Cuda {
             if m.frame_rate != graph.frame_rate {
                 return Err(RenderError::IncompatibleDecodeMode(decode_mode));
@@ -337,7 +354,7 @@ fn filter_script_for_decode(
                 "[{i}:a:0]atrim=start={start_time}:end={end_time},asetpts=PTS-STARTPTS,{mute_filter}aresample=async=1[a{i}];\n"
             ));
         } else {
-            let duration_time = time_for_frame(
+            let duration_time = time_for_frame_ceil(
                 s.source_end_frame - s.source_first_frame,
                 src_fpsn,
                 src_fpsd,
@@ -1256,6 +1273,125 @@ mod tests {
         assert!(
             !script.contains("anullsrc="),
             "audio-bearing clips must use source audio, not anullsrc"
+        );
+    }
+    #[test]
+    fn non_integral_ns_frame_duration_uses_ceiling_for_end_bound() {
+        let (mut s, mut descriptors) = session(
+            FrameRate::Fps29_97,
+            (30_000, 1001),
+            Rational32::new(1, 30_000),
+        );
+        for d in &mut descriptors {
+            d.has_audio = true;
+        }
+        s.apply(
+            Rev(0),
+            append(1, 1, 0, 1, (30_000, 1001), Rational32::new(1, 30_000)),
+        )
+        .unwrap();
+        let graph = RenderGraph::from_session(
+            &s,
+            FrameRate::Fps29_97,
+            OutputResolution {
+                width: 64,
+                height: 64,
+            },
+        )
+        .unwrap();
+        let script = filter_script(
+            &graph,
+            &descriptors,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+        )
+        .unwrap();
+        let audio_line = script.lines().find(|l| l.contains("[0:a:0]")).unwrap();
+        assert!(
+            audio_line.contains("end=0.033366667"),
+            "audio end bound must use ceiling to include all samples of last frame; got: {audio_line}"
+        );
+        assert!(
+            !audio_line.contains("end=0.033366666"),
+            "audio end bound must not truncate and drop last frame samples; got: {audio_line}"
+        );
+    }
+    #[test]
+    fn cuda_path_with_matching_rates_produces_correct_duration() {
+        let (mut s, mut descriptors) = session(
+            FrameRate::Fps29_97,
+            (30_000, 1001),
+            Rational32::new(1, 30_000),
+        );
+        for d in &mut descriptors {
+            d.has_audio = true;
+        }
+        s.apply(
+            Rev(0),
+            append(1, 1, 0, 30, (30_000, 1001), Rational32::new(1, 30_000)),
+        )
+        .unwrap();
+        let graph = RenderGraph::from_session(
+            &s,
+            FrameRate::Fps29_97,
+            OutputResolution {
+                width: 64,
+                height: 64,
+            },
+        )
+        .unwrap();
+        let script = filter_script_for_decode(
+            &graph,
+            &descriptors,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+            DecodeMode::Cuda,
+        )
+        .unwrap();
+        let video_line = script.lines().find(|l| l.contains("[0:v:0]")).unwrap();
+        assert!(
+            video_line.contains("trim=start_frame=0:end_frame=30"),
+            "CUDA path with matching rates must produce exactly 30 frames; got: {video_line}"
+        );
+        assert!(
+            !video_line.contains("fps="),
+            "CUDA path must not apply fps conversion when rates match; got: {video_line}"
+        );
+    }
+    #[test]
+    fn cuda_path_rejects_mismatched_source_sequence_rates() {
+        let (mut s, mut descriptors) = session(
+            FrameRate::Fps29_97,
+            (60_000, 1001),
+            Rational32::new(1, 60_000),
+        );
+        for d in &mut descriptors {
+            d.has_audio = true;
+        }
+        s.apply(
+            Rev(0),
+            append(1, 1, 0, 60, (60_000, 1001), Rational32::new(1, 60_000)),
+        )
+        .unwrap();
+        let graph = RenderGraph::from_session(
+            &s,
+            FrameRate::Fps29_97,
+            OutputResolution {
+                width: 64,
+                height: 64,
+            },
+        )
+        .unwrap();
+        let result = filter_script_for_decode(
+            &graph,
+            &descriptors,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+            DecodeMode::Cuda,
+        );
+        assert!(
+            matches!(result, Err(RenderError::IncompatibleDecodeMode(DecodeMode::Cuda))),
+            "CUDA path must reject mismatched source/sequence rates"
         );
     }
 }
