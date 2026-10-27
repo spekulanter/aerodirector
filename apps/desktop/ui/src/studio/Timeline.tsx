@@ -15,6 +15,7 @@ import { dragReorderAction } from './dragReorderModel';
 import type { ClipBox } from './dragReorderModel';
 import { trimAction, trimFromKeyEvent } from './trimModel';
 import { resolveManualGrid } from './timelineGrid';
+import { multiFrameDelta } from './stepModel';
 
 interface Box {
   left: number;
@@ -263,6 +264,15 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         }
         setMessage(null);
         void edit(action.request);
+      } else if (e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+        e.preventDefault();
+        if (grid === null) {
+          setMessage(manual.notice);
+          return;
+        }
+        const direction = key === 'ArrowLeft' ? 'left' : 'right';
+        const delta = multiFrameDelta(direction, 10, grid);
+        setPlayhead((p) => Math.max(0, Number(snapToFlicks(BigInt(p) + delta, grid))));
       }
     };
     window.addEventListener('keydown', handler);
@@ -437,6 +447,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       <PinControls clips={clips} selectedId={selected} />
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
         keys: , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
+        Shift+←/→ ±10f ·
         Home/End timeline start/end ·
         S split · [ ] trim ±1f (Shift extends) · M move to playhead · Del delete ·
         Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · Ctrl+Z/Y undo/redo
