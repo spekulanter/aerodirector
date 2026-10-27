@@ -545,6 +545,7 @@ impl ProjectSession {
                         source_in,
                         source_out,
                         protected: clip.protected,
+                        muted: clip.muted,
                     });
                 }
             }

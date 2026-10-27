@@ -35,6 +35,7 @@ pub struct RenderSegment {
     pub source_end_frame: i64,
     pub sequence_first_frame: i64,
     pub frame_count: u64,
+    pub muted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,6 +148,7 @@ impl RenderGraph {
                 source_end_frame: source_end,
                 sequence_first_frame: seq_first,
                 frame_count: count,
+                muted: clip.muted,
             });
             expected_seq = sequence_end;
         }
@@ -178,17 +180,32 @@ fn source_frame(t: ExactTime, fps_num: i64, fps_den: i64) -> Result<i64, RenderE
     i64::try_from(n / d).map_err(|_| RenderError::InexactBoundary)
 }
 
-fn midpoint_seek(frame: i64, fps_num: i32, fps_den: i32) -> Result<String, RenderError> {
+fn time_for_frame(frame: i64, fps_num: i32, fps_den: i32) -> Result<String, RenderError> {
     if frame == 0 {
         return Ok("0.000000000".into());
     }
     let numerator = i128::from(frame)
-        .checked_mul(2)
-        .and_then(|v| v.checked_sub(1))
-        .and_then(|v| v.checked_mul(i128::from(fps_den)))
+        .checked_mul(i128::from(fps_den))
         .and_then(|v| v.checked_mul(1_000_000_000))
         .ok_or(RenderError::InexactBoundary)?;
-    let nanos = numerator / (i128::from(fps_num) * 2);
+    let nanos = numerator / i128::from(fps_num);
+    Ok(format!(
+        "{}.{:09}",
+        nanos / 1_000_000_000,
+        nanos % 1_000_000_000
+    ))
+}
+
+fn time_for_frame_ceil(frame: i64, fps_num: i32, fps_den: i32) -> Result<String, RenderError> {
+    if frame == 0 {
+        return Ok("0.000000000".into());
+    }
+    let numerator = i128::from(frame)
+        .checked_mul(i128::from(fps_den))
+        .and_then(|v| v.checked_mul(1_000_000_000))
+        .ok_or(RenderError::InexactBoundary)?;
+    let fps = i128::from(fps_num);
+    let nanos = (numerator + fps - 1) / fps;
     Ok(format!(
         "{}.{:09}",
         nanos / 1_000_000_000,
@@ -297,7 +314,7 @@ fn filter_script_for_decode(
         (graph.resolution.width, graph.resolution.height)
     };
     let mut script = String::new();
-    let mut labels = Vec::new();
+    let mut concat_labels = String::new();
     for (i, s) in graph.segments.iter().enumerate() {
         let m = paths
             .get(&s.media_id)
@@ -306,6 +323,9 @@ fn filter_script_for_decode(
             .resolve(m, quality)
             .ok_or(RenderError::MissingPath)?;
         let _ = path;
+        let (src_fpsn, src_fpsd) = (m.frame_rate.num, m.frame_rate.den);
+        let start_time = time_for_frame(s.source_first_frame, src_fpsn, src_fpsd)?;
+        let end_time = time_for_frame_ceil(s.source_end_frame, src_fpsn, src_fpsd)?;
         if decode_mode == DecodeMode::Cuda {
             if m.frame_rate != graph.frame_rate {
                 return Err(RenderError::IncompatibleDecodeMode(decode_mode));
@@ -318,18 +338,37 @@ fn filter_script_for_decode(
                 )
             };
             script.push_str(&format!(
-                "[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS{resize}[v{i}];\n",
-                s.source_end_frame - s.source_first_frame
+                "[{i}:v:0]trim=start_frame={}:end_frame={}{resize},setpts=PTS-STARTPTS[v{i}];\n",
+                s.source_first_frame, s.source_end_frame
             ));
         } else {
-            script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p[v{i}];\n",s.source_end_frame-s.source_first_frame));
+            script.push_str(&format!(
+                "[{i}:v:0]trim=start_frame={}:end_frame={},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p[v{i}];\n",
+                s.source_first_frame, s.source_end_frame
+            ));
         }
-        labels.push(format!("[v{i}]"));
+        concat_labels.push_str(&format!("[v{i}]"));
+        let mute_filter = if s.muted { "volume=0," } else { "" };
+        if m.has_audio {
+            script.push_str(&format!(
+                "[{i}:a:0]atrim=start={start_time}:end={end_time},asetpts=PTS-STARTPTS,{mute_filter}aresample=async=1[a{i}];\n"
+            ));
+        } else {
+            let duration_time = time_for_frame_ceil(
+                s.source_end_frame - s.source_first_frame,
+                src_fpsn,
+                src_fpsd,
+            )?;
+            script.push_str(&format!(
+                "anullsrc=r=48000:cl=stereo,atrim=start=0:end={duration_time},asetpts=PTS-STARTPTS,{mute_filter}aresample=async=1[a{i}];\n"
+            ));
+        }
+        concat_labels.push_str(&format!("[a{i}]"));
     }
     script.push_str(&format!(
-        "{}concat=n={}:v=1:a=0[outv]\n",
-        labels.join(""),
-        labels.len()
+        "{}concat=n={}:v=1:a=1[outv][outa]\n",
+        concat_labels,
+        graph.segments.len()
     ));
     Ok(script)
 }
@@ -421,12 +460,7 @@ fn build_spec_with_decode(
             DecodeMode::D3d11va => args.extend(["-hwaccel".into(), "d3d11va".into()]),
             DecodeMode::Software => {}
         }
-        args.extend([
-            "-ss".into(),
-            midpoint_seek(s.source_first_frame, m.frame_rate.num, m.frame_rate.den)?.into(),
-            "-i".into(),
-            p.into_os_string(),
-        ]);
+        args.extend(["-i".into(), p.into_os_string()]);
     }
     let script = filter_script_for_decode(graph, media, resolver, settings, decode_mode)?;
     fs::write(script_path, &script)?;
@@ -435,7 +469,8 @@ fn build_spec_with_decode(
         script_path.as_os_str().to_owned(),
         "-map".into(),
         "[outv]".into(),
-        "-an".into(),
+        "-map".into(),
+        "[outa]".into(),
         "-r".into(),
         format!("{}/{}", graph.frame_rate.num, graph.frame_rate.den).into(),
         "-frames:v".into(),
@@ -450,6 +485,10 @@ fn build_spec_with_decode(
         "bt709".into(),
         "-colorspace".into(),
         "bt709".into(),
+        "-c:a".into(),
+        "aac".into(),
+        "-b:a".into(),
+        "192k".into(),
         "-movflags".into(),
         "+faststart".into(),
         "-b:v".into(),
@@ -996,5 +1035,363 @@ mod tests {
         let old = c.begin(1);
         let _new = c.begin(2);
         assert!(old.is_cancelled());
+    }
+    #[test]
+    fn muted_clip_produces_silent_audio() {
+        let (mut s, descriptors) = session(
+            FrameRate::Fps29_97,
+            (30_000, 1001),
+            Rational32::new(1, 30_000),
+        );
+        s.apply(
+            Rev(0),
+            append(1, 1, 0, 30, (30_000, 1001), Rational32::new(1, 30_000)),
+        )
+        .unwrap();
+        let mut view = s.timeline_view().unwrap();
+        view.clips[0].muted = true;
+        let graph = RenderGraph::from_read_models(
+            &view,
+            &descriptors,
+            FrameRate::Fps29_97,
+            OutputResolution {
+                width: 64,
+                height: 64,
+            },
+        )
+        .unwrap();
+        assert!(graph.segments[0].muted);
+        let script = filter_script(
+            &graph,
+            &descriptors,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+        )
+        .unwrap();
+        assert!(script.contains("volume=0,"), "muted clip should have volume=0 filter");
+        assert!(script.contains("[outa]"), "filter graph should produce audio output");
+        assert!(script.contains("a=1"), "concat should include audio streams");
+        assert!(
+            script.contains("anullsrc="),
+            "video-only source should use anullsrc for silent audio"
+        );
+        assert!(
+            !script.contains("[0:a:0]"),
+            "video-only source must not reference [i:a:0]"
+        );
+    }
+    #[test]
+    fn multi_clip_concat_interleaves_video_audio_labels() {
+        let (mut s, mut descriptors) = session(
+            FrameRate::Fps29_97,
+            (30_000, 1001),
+            Rational32::new(1, 30_000),
+        );
+        for d in &mut descriptors {
+            d.has_audio = true;
+        }
+        s.apply_batch(
+            Rev(0),
+            vec![
+                append(1, 1, 0, 30, (30_000, 1001), Rational32::new(1, 30_000)),
+                append(2, 2, 0, 30, (30_000, 1001), Rational32::new(1, 30_000)),
+            ],
+        )
+        .unwrap();
+        let graph = RenderGraph::from_session(
+            &s,
+            FrameRate::Fps29_97,
+            OutputResolution {
+                width: 64,
+                height: 64,
+            },
+        )
+        .unwrap();
+        let script = filter_script(
+            &graph,
+            &descriptors,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+        )
+        .unwrap();
+        let concat_line = script.lines().last().unwrap();
+        assert!(
+            concat_line.contains("[v0][a0][v1][a1]concat=n=2:v=1:a=1[outv][outa]"),
+            "concat must interleave per-segment [vN][aN] not group all-video-then-all-audio; got: {concat_line}"
+        );
+    }
+    #[test]
+    fn nonzero_source_in_point_sets_absolute_trim_and_time_audio() {
+        let (mut s, mut descriptors) = session(
+            FrameRate::Fps29_97,
+            (30_000, 1001),
+            Rational32::new(1, 30_000),
+        );
+        for d in &mut descriptors {
+            d.has_audio = true;
+        }
+        s.apply(
+            Rev(0),
+            append(1, 1, 90, 30, (30_000, 1001), Rational32::new(1, 30_000)),
+        )
+        .unwrap();
+        let graph = RenderGraph::from_session(
+            &s,
+            FrameRate::Fps29_97,
+            OutputResolution {
+                width: 64,
+                height: 64,
+            },
+        )
+        .unwrap();
+        assert_eq!(graph.segments[0].source_first_frame, 90);
+        assert_eq!(graph.segments[0].source_end_frame, 120);
+        let script = filter_script(
+            &graph,
+            &descriptors,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+        )
+        .unwrap();
+        assert!(
+            script.contains("trim=start_frame=90:end_frame=120"),
+            "video trim must use absolute source frame numbers, not relative; got: {script}"
+        );
+        assert!(
+            script.contains("atrim=start=3.003000000:end=4.004000000"),
+            "audio trim must use time-based units derived from source frame rate, not video frame counts; got: {script}"
+        );
+        assert!(
+            !script.contains("atrim=start_frame="),
+            "audio trim must not use video frame counts as audio frame units; got: {script}"
+        );
+    }
+    #[test]
+    fn video_only_source_uses_anullsrc_not_audio_stream() {
+        let (mut s, descriptors) = session(
+            FrameRate::Fps29_97,
+            (30_000, 1001),
+            Rational32::new(1, 30_000),
+        );
+        s.apply(
+            Rev(0),
+            append(1, 1, 0, 30, (30_000, 1001), Rational32::new(1, 30_000)),
+        )
+        .unwrap();
+        let graph = RenderGraph::from_session(
+            &s,
+            FrameRate::Fps29_97,
+            OutputResolution {
+                width: 64,
+                height: 64,
+            },
+        )
+        .unwrap();
+        assert!(
+            !descriptors[0].has_audio,
+            "test fixture must be video-only"
+        );
+        let script = filter_script(
+            &graph,
+            &descriptors,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+        )
+        .unwrap();
+        assert!(
+            script.contains("anullsrc="),
+            "video-only source must generate silent audio via anullsrc"
+        );
+        assert!(
+            !script.contains("[0:a:0]"),
+            "video-only source must not reference [i:a:0] which would fail FFmpeg stream mapping"
+        );
+        assert!(
+            script.contains("[outa]"),
+            "filter graph must still produce [outa] for consistent concat"
+        );
+    }
+    #[test]
+    fn audio_bearing_clip_exercises_muted_and_unmuted_paths() {
+        let (mut s, mut descriptors) = session(
+            FrameRate::Fps29_97,
+            (30_000, 1001),
+            Rational32::new(1, 30_000),
+        );
+        for d in &mut descriptors {
+            d.has_audio = true;
+        }
+        s.apply_batch(
+            Rev(0),
+            vec![
+                append(1, 1, 0, 30, (30_000, 1001), Rational32::new(1, 30_000)),
+                append(2, 2, 0, 30, (30_000, 1001), Rational32::new(1, 30_000)),
+            ],
+        )
+        .unwrap();
+        let mut view = s.timeline_view().unwrap();
+        view.clips[0].muted = true;
+        view.clips[1].muted = false;
+        let graph = RenderGraph::from_read_models(
+            &view,
+            &descriptors,
+            FrameRate::Fps29_97,
+            OutputResolution {
+                width: 64,
+                height: 64,
+            },
+        )
+        .unwrap();
+        assert!(graph.segments[0].muted);
+        assert!(!graph.segments[1].muted);
+        let script = filter_script(
+            &graph,
+            &descriptors,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+        )
+        .unwrap();
+        let lines: Vec<&str> = script.lines().collect();
+        let first_audio_line = lines.iter().find(|l| l.contains("[0:a:0]")).unwrap();
+        assert!(
+            first_audio_line.contains("volume=0,"),
+            "muted audio-bearing clip must apply volume=0; got: {first_audio_line}"
+        );
+        assert!(
+            first_audio_line.contains("atrim=start=0.000000000:end=1.001000000"),
+            "muted audio trim must use time-based units; got: {first_audio_line}"
+        );
+        let second_audio_line = lines.iter().find(|l| l.contains("[1:a:0]")).unwrap();
+        assert!(
+            !second_audio_line.contains("volume=0"),
+            "unmuted audio-bearing clip must not apply volume=0; got: {second_audio_line}"
+        );
+        assert!(
+            second_audio_line.contains("atrim=start=0.000000000:end=1.001000000"),
+            "unmuted audio trim must use time-based units; got: {second_audio_line}"
+        );
+        assert!(
+            !script.contains("anullsrc="),
+            "audio-bearing clips must use source audio, not anullsrc"
+        );
+    }
+    #[test]
+    fn non_integral_ns_frame_duration_uses_ceiling_for_end_bound() {
+        let (mut s, mut descriptors) = session(
+            FrameRate::Fps29_97,
+            (30_000, 1001),
+            Rational32::new(1, 30_000),
+        );
+        for d in &mut descriptors {
+            d.has_audio = true;
+        }
+        s.apply(
+            Rev(0),
+            append(1, 1, 0, 1, (30_000, 1001), Rational32::new(1, 30_000)),
+        )
+        .unwrap();
+        let graph = RenderGraph::from_session(
+            &s,
+            FrameRate::Fps29_97,
+            OutputResolution {
+                width: 64,
+                height: 64,
+            },
+        )
+        .unwrap();
+        let script = filter_script(
+            &graph,
+            &descriptors,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+        )
+        .unwrap();
+        let audio_line = script.lines().find(|l| l.contains("[0:a:0]")).unwrap();
+        assert!(
+            audio_line.contains("end=0.033366667"),
+            "audio end bound must use ceiling to include all samples of last frame; got: {audio_line}"
+        );
+        assert!(
+            !audio_line.contains("end=0.033366666"),
+            "audio end bound must not truncate and drop last frame samples; got: {audio_line}"
+        );
+    }
+    #[test]
+    fn cuda_path_with_matching_rates_produces_correct_duration() {
+        let (mut s, mut descriptors) = session(
+            FrameRate::Fps29_97,
+            (30_000, 1001),
+            Rational32::new(1, 30_000),
+        );
+        for d in &mut descriptors {
+            d.has_audio = true;
+        }
+        s.apply(
+            Rev(0),
+            append(1, 1, 0, 30, (30_000, 1001), Rational32::new(1, 30_000)),
+        )
+        .unwrap();
+        let graph = RenderGraph::from_session(
+            &s,
+            FrameRate::Fps29_97,
+            OutputResolution {
+                width: 64,
+                height: 64,
+            },
+        )
+        .unwrap();
+        let script = filter_script_for_decode(
+            &graph,
+            &descriptors,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+            DecodeMode::Cuda,
+        )
+        .unwrap();
+        let video_line = script.lines().find(|l| l.contains("[0:v:0]")).unwrap();
+        assert!(
+            video_line.contains("trim=start_frame=0:end_frame=30"),
+            "CUDA path with matching rates must produce exactly 30 frames; got: {video_line}"
+        );
+        assert!(
+            !video_line.contains("fps="),
+            "CUDA path must not apply fps conversion when rates match; got: {video_line}"
+        );
+    }
+    #[test]
+    fn cuda_path_rejects_mismatched_source_sequence_rates() {
+        let (mut s, mut descriptors) = session(
+            FrameRate::Fps29_97,
+            (60_000, 1001),
+            Rational32::new(1, 60_000),
+        );
+        for d in &mut descriptors {
+            d.has_audio = true;
+        }
+        s.apply(
+            Rev(0),
+            append(1, 1, 0, 60, (60_000, 1001), Rational32::new(1, 60_000)),
+        )
+        .unwrap();
+        let graph = RenderGraph::from_session(
+            &s,
+            FrameRate::Fps29_97,
+            OutputResolution {
+                width: 64,
+                height: 64,
+            },
+        )
+        .unwrap();
+        let result = filter_script_for_decode(
+            &graph,
+            &descriptors,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+            DecodeMode::Cuda,
+        );
+        assert!(
+            matches!(result, Err(RenderError::IncompatibleDecodeMode(DecodeMode::Cuda))),
+            "CUDA path must reject mismatched source/sequence rates"
+        );
     }
 }

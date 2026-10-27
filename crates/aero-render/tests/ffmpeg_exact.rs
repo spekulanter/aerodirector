@@ -134,6 +134,7 @@ fn ffmpeg_cut_reorder_is_frame_exact() {
             source_end_frame: first + 10,
             sequence_first_frame: seq,
             frame_count: 10,
+            muted: false,
         });
         let _ = index;
     }
@@ -254,6 +255,7 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
         source_end_frame: 60,
         sequence_first_frame: 0,
         frame_count: 30,
+        muted: false,
     };
     let graph = RenderGraph {
         frame_rate: Rational32::new(30_000, 1001),
@@ -365,6 +367,7 @@ fn ffmpeg_deep_seek_is_frame_exact() {
         source_end_frame: first + count,
         sequence_first_frame: 0,
         frame_count: count as u64,
+        muted: false,
     };
     let graph = RenderGraph {
         frame_rate: Rational32::new(30_000, 1001),
