@@ -311,4 +311,34 @@ describe('MediaBin DOM behavior', () => {
     const options = container.querySelectorAll('[role="option"]');
     expect(document.activeElement).toBe(options[2]);
   });
+
+  it('shows clear selection button when item is selected and calls onPick(null)', async () => {
+    let picked: string | null | undefined;
+    const { container } = render(
+      <MediaBin
+        media={ITEMS}
+        selectedId="m2"
+        onPick={(id) => { picked = id; }}
+      />,
+    );
+
+    const clearButton = container.querySelector('button[aria-label="Clear selection"]') as HTMLButtonElement;
+    expect(clearButton).toBeTruthy();
+    expect(clearButton.textContent).toBe('✕');
+
+    await act(async () => {
+      clearButton.click();
+    });
+
+    expect(picked).toBe(null);
+  });
+
+  it('does not show clear selection button when no item is selected', () => {
+    const { container } = render(
+      <MediaBin media={ITEMS} selectedId={null} onPick={() => {}} />,
+    );
+
+    const clearButton = container.querySelector('button[aria-label="Clear selection"]');
+    expect(clearButton).toBeNull();
+  });
 });

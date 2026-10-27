@@ -24,7 +24,7 @@ interface MediaBinProps {
   media: MediaDescriptor[];
   thumbnails?: Thumbnail[];
   selectedId: string | null;
-  onPick: (id: string) => void;
+  onPick: (id: string | null) => void;
 }
 
 function formatDuration(frameCount: number, rateNum: number, rateDen: number): string {
@@ -219,24 +219,42 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
             </div>
           )}
           {selectedFilename && (
-            <button
-              onClick={handleCopyFilename}
-              aria-label="Copy selected clip filename"
-              aria-live="polite"
-              style={{
-                padding: '2px 6px',
-                fontSize: '11px',
-                borderRadius: '3px',
-                border: '1px solid var(--color-border, #ccc)',
-                background: 'transparent',
-                cursor: 'pointer',
-                color: copyStatus === 'copied' ? 'var(--color-text-success, #4caf50)'
-                  : copyStatus === 'failed' ? 'var(--color-text-error, #f44336)'
-                  : 'var(--color-text-muted, #666)',
-              }}
-            >
-              {copyStatus === 'copied' ? '✓ Copied' : copyStatus === 'failed' ? '✗ Failed' : 'Copy name'}
-            </button>
+            <>
+              <button
+                onClick={() => onPick(null)}
+                aria-label="Clear selection"
+                title="Clear selection"
+                style={{
+                  padding: '2px 6px',
+                  fontSize: '11px',
+                  borderRadius: '3px',
+                  border: '1px solid var(--color-border, #ccc)',
+                  background: 'transparent',
+                  cursor: 'pointer',
+                  color: 'var(--color-text-muted, #666)',
+                }}
+              >
+                ✕
+              </button>
+              <button
+                onClick={handleCopyFilename}
+                aria-label="Copy selected clip filename"
+                aria-live="polite"
+                style={{
+                  padding: '2px 6px',
+                  fontSize: '11px',
+                  borderRadius: '3px',
+                  border: '1px solid var(--color-border, #ccc)',
+                  background: 'transparent',
+                  cursor: 'pointer',
+                  color: copyStatus === 'copied' ? 'var(--color-text-success, #4caf50)'
+                    : copyStatus === 'failed' ? 'var(--color-text-error, #f44336)'
+                    : 'var(--color-text-muted, #666)',
+                }}
+              >
+                {copyStatus === 'copied' ? '✓ Copied' : copyStatus === 'failed' ? '✗ Failed' : 'Copy name'}
+              </button>
+            </>
           )}
         </div>
       </div>
