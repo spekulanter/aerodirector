@@ -124,6 +124,27 @@ export function OneTap({ setScreen }: OneTapProps) {
       ? (activeJob.frames_done / activeJob.total_frames) * 100
       : null);
 
+  // Keyboard shortcuts for quick form filling when the options form is visible.
+  // H/C select style (Highlight/Cinematic), 1-4 select duration preset.
+  // Skipped when focus is in an input/textarea/select to avoid conflicts.
+  useEffect(() => {
+    if (disposition !== null) return;
+    const handler = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'h' || e.key === 'H') {
+        setStyle('Highlight');
+      } else if (e.key === 'c' || e.key === 'C') {
+        setStyle('Cinematic');
+      } else if (e.key >= '1' && e.key <= '4') {
+        const presets: (number | 'custom')[] = [30, 60, 90, 'custom'];
+        setDurationPreset(presets[Number(e.key) - 1]);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [disposition]);
+
   return (
     <div className="Home">
       <h2>{label}</h2>
@@ -189,7 +210,7 @@ export function OneTap({ setScreen }: OneTapProps) {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: '400px', margin: '0 auto' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <label><strong>Style</strong></label>
+            <label><strong>Style</strong> <span style={{ fontWeight: 'normal', fontSize: '0.85em', color: '#666' }}>H / C</span></label>
             <label>
               <input type="radio" checked={style === 'Highlight'} onChange={() => setStyle('Highlight')} />
               Highlight
@@ -201,7 +222,7 @@ export function OneTap({ setScreen }: OneTapProps) {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <label><strong>Target Duration</strong></label>
+            <label><strong>Target Duration</strong> <span style={{ fontWeight: 'normal', fontSize: '0.85em', color: '#666' }}>1–4</span></label>
             {[30, 60, 90].map((secs) => (
               <label key={secs}>
                 <input type="radio" checked={durationPreset === secs} onChange={() => setDurationPreset(secs)} />
