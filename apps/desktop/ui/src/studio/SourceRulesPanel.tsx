@@ -9,6 +9,7 @@ import {
   formatRange,
   exactTimeToInputValue,
   compareExactTime,
+  resolveEditedTime,
 } from './sourceRulesHelpers';
 
 interface SourceRulesPanelProps {
@@ -23,6 +24,10 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
   const [formKind, setFormKind] = useState<SourceRuleKind>('never_use');
   const [formIn, setFormIn] = useState('0');
   const [formOut, setFormOut] = useState('10');
+  const [originalStart, setOriginalStart] = useState<ExactTime | null>(null);
+  const [originalEnd, setOriginalEnd] = useState<ExactTime | null>(null);
+  const [originalInDisplay, setOriginalInDisplay] = useState('');
+  const [originalOutDisplay, setOriginalOutDisplay] = useState('');
 
   const sourceRules = state?.timeline.source_rules ?? [];
   const media = state?.media ?? [];
@@ -43,6 +48,10 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
     setFormKind('never_use');
     setFormIn('0');
     setFormOut('10');
+    setOriginalStart(null);
+    setOriginalEnd(null);
+    setOriginalInDisplay('');
+    setOriginalOutDisplay('');
     setShowAddForm(true);
   };
 
@@ -50,8 +59,14 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
     setEditingRule(rule);
     setFormMediaId(rule.media);
     setFormKind(rule.kind);
-    setFormIn(exactTimeToInputValue(rule.start));
-    setFormOut(exactTimeToInputValue(rule.end));
+    const inDisplay = exactTimeToInputValue(rule.start);
+    const outDisplay = exactTimeToInputValue(rule.end);
+    setFormIn(inDisplay);
+    setFormOut(outDisplay);
+    setOriginalStart(rule.start);
+    setOriginalEnd(rule.end);
+    setOriginalInDisplay(inDisplay);
+    setOriginalOutDisplay(outDisplay);
     setShowAddForm(true);
   };
 
@@ -73,8 +88,8 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
 
   const inError = validateTimeInput(formIn);
   const outError = validateTimeInput(formOut);
-  const parsedIn = !inError ? parseDecimalExactTime(formIn) : null;
-  const parsedOut = !outError ? parseDecimalExactTime(formOut) : null;
+  const parsedIn = !inError ? resolveEditedTime(formIn, originalInDisplay, originalStart) : null;
+  const parsedOut = !outError ? resolveEditedTime(formOut, originalOutDisplay, originalEnd) : null;
   const rangeError = parsedIn && parsedOut && compareExactTime(parsedIn, parsedOut) >= 0
     ? 'In must be < Out'
     : null;
@@ -83,8 +98,8 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
   const handleSubmit = async () => {
     if (!canSubmit) return;
 
-    const sourceIn = parseDecimalExactTime(formIn);
-    const sourceOut = parseDecimalExactTime(formOut);
+    const sourceIn = resolveEditedTime(formIn, originalInDisplay, originalStart);
+    const sourceOut = resolveEditedTime(formOut, originalOutDisplay, originalEnd);
     if (!sourceIn || !sourceOut) return;
 
     if (editingRule) {

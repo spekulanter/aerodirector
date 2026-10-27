@@ -7,6 +7,7 @@ import {
   formatRange,
   exactTimeToInputValue,
   compareExactTime,
+  resolveEditedTime,
 } from './sourceRulesHelpers.ts';
 
 describe('formatTime', () => {
@@ -256,6 +257,72 @@ describe('huge exponent never throws', () => {
   it('validateTimeInput returns error for huge exponents instead of throwing', () => {
     assert.strictEqual(validateTimeInput('1e9999999999999999'), 'Value too large');
     assert.strictEqual(validateTimeInput('1e-9999999999999999'), 'Value too large');
+  });
+});
+
+describe('resolveEditedTime — lossless edit/resave for non-terminating rationals', () => {
+  it('preserves 1/3 exactly when field is unchanged', () => {
+    const original = { num: '1', den: '3' };
+    const display = exactTimeToInputValue(original);
+    // 1/3 is non-terminating; display is an approximation
+    const reparsed_naive = parseDecimalExactTime(display);
+    // Naive re-parse MUST differ from original (this is the bug we fix)
+    assert.notDeepStrictEqual(reparsed_naive, original);
+    // resolveEditedTime preserves the original when text is unchanged
+    const resolved = resolveEditedTime(display, display, original);
+    assert.deepStrictEqual(resolved, original);
+  });
+
+  it('preserves 10/3 exactly when field is unchanged', () => {
+    const original = { num: '10', den: '3' };
+    const display = exactTimeToInputValue(original);
+    const resolved = resolveEditedTime(display, display, original);
+    assert.deepStrictEqual(resolved, original);
+  });
+
+  it('preserves rational with large non-terminating denominator when unchanged', () => {
+    // 1/999999999999999989 — non-terminating, denominator near MAX_DIGITS
+    const original = { num: '1', den: '999999999999999989' };
+    const display = exactTimeToInputValue(original);
+    const resolved = resolveEditedTime(display, display, original);
+    assert.deepStrictEqual(resolved, original);
+  });
+
+  it('preserves 1/7 (repeating) exactly when field is unchanged', () => {
+    const original = { num: '1', den: '7' };
+    const display = exactTimeToInputValue(original);
+    const resolved = resolveEditedTime(display, display, original);
+    assert.deepStrictEqual(resolved, original);
+  });
+
+  it('parses new input when user edits the field', () => {
+    const original = { num: '1', den: '3' };
+    const display = exactTimeToInputValue(original);
+    // User changed the field to a new value
+    const resolved = resolveEditedTime('2.5', display, original);
+    assert.deepStrictEqual(resolved, { num: '5', den: '2' });
+  });
+
+  it('parses when originalExact is null (add form, not edit)', () => {
+    const resolved = resolveEditedTime('1.5', '', null);
+    assert.deepStrictEqual(resolved, { num: '3', den: '2' });
+  });
+
+  it('returns null for invalid input when field was edited', () => {
+    const original = { num: '1', den: '3' };
+    const display = exactTimeToInputValue(original);
+    const resolved = resolveEditedTime('', display, original);
+    assert.strictEqual(resolved, null);
+  });
+
+  it('still preserves terminating rationals exactly via display round-trip', () => {
+    const original = { num: '3', den: '2' }; // 1.5
+    const display = exactTimeToInputValue(original);
+    assert.strictEqual(display, '1.5');
+    // Even though parseDecimalExactTime can round-trip 1.5, resolveEditedTime
+    // takes the fast path and returns the original directly
+    const resolved = resolveEditedTime(display, display, original);
+    assert.deepStrictEqual(resolved, original);
   });
 });
 

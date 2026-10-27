@@ -142,6 +142,9 @@ export function exactTimeToInputValue(time: ExactTime): string {
   }
 
   if (k > 18) {
+    // Non-terminating decimal — render a bounded approximation for display.
+    // Callers that need lossless edit/resave must use resolveEditedTime
+    // to retain the original ExactTime when the field is unchanged.
     const value = Number(num) / Number(den);
     if (Number.isInteger(value)) return String(value);
     return value.toFixed(10).replace(/0+$/, '').replace(/\.$/, '');
@@ -157,4 +160,21 @@ export function exactTimeToInputValue(time: ExactTime): string {
 
   if (fracPart === '') return intPart;
   return `${intPart}.${fracPart}`;
+}
+
+/**
+ * Resolve an edited time field back to an ExactTime.
+ * If the user did not change the rendered text, return the original exact value
+ * (preserving non-terminating rationals like 1/3 that cannot survive a
+ * Number round-trip). Otherwise parse the new text.
+ */
+export function resolveEditedTime(
+  currentInput: string,
+  originalDisplay: string,
+  originalExact: ExactTime | null,
+): ExactTime | null {
+  if (originalExact !== null && currentInput === originalDisplay) {
+    return originalExact;
+  }
+  return parseDecimalExactTime(currentInput);
 }
