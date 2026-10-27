@@ -114,6 +114,12 @@ export function OneTap({ setScreen }: OneTapProps) {
     setScreen('Studio');
   };
 
+  const showProjectInFolder = async () => {
+    if (state?.project_path) {
+      await nativeApi.revealInExplorer(state.project_path);
+    }
+  };
+
   const summary = activeJob?.completion?.one_tap ?? null;
   const regenSummary = activeJob?.completion?.regeneration ?? null;
   const regenView = regenSummary ? describeRegeneration(regenSummary) : null;
@@ -180,6 +186,9 @@ export function OneTap({ setScreen }: OneTapProps) {
               <>
                 {(disposition === 'failed' || disposition === 'cancelled' || disposition === 'applied' || disposition === 'applied_unsaved') && (
                   <Button onClick={reset}>Back to options</Button>
+                )}
+                {state?.project_path && (disposition === 'applied' || disposition === 'applied_unsaved') && (
+                  <Button onClick={() => void showProjectInFolder()}>Show project in folder</Button>
                 )}
                 <Button onClick={goToStudio}>Go to Studio</Button>
               </>
