@@ -1,6 +1,6 @@
 // New Project dialog: collects the exact command parameters (frame rate,
 // width, height) and forwards them to the real project_new command.
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import type { FrameRate } from '../bindings';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
@@ -61,6 +61,22 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
   const [height, setHeight] = useState(2160);
   const invalid =
     !Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 4294967295 || height > 4294967295;
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (busy) return;
+      if (e.key === 'Enter' && !invalid) {
+        e.preventDefault();
+        onCreate(frameRate, width, height);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [busy, invalid, frameRate, width, height, onCreate, onCancel]);
+
   return (
     <Modal>
       <h2>New Project</h2>
