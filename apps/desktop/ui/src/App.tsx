@@ -66,7 +66,7 @@ function Shell() {
           <Button onClick={() => void openProject()} disabled={busy}>Open</Button>
           <Button onClick={() => void save()} disabled={busy || state === null}>Save</Button>
           <Button onClick={() => void saveAs()} disabled={busy || state === null}>Save As</Button>
-          <Button onClick={() => void revertProject()} disabled={busy || state === null || !state.project_path || mode === 'demo'} title={mode === 'demo' ? 'Revert is not available in demo mode' : 'Reload project from disk, discarding unsaved changes'}>Revert to Saved</Button>
+          <Button onClick={() => void revertProject()} disabled={busy || state === null || !state.project_path || mode === 'demo'}>Revert to Saved</Button>
           <Button onClick={() => void closeProject()} disabled={busy || state === null}>Close</Button>
           <Button onClick={() => void undo()} disabled={busy || generationBusy || !(state?.revision.can_undo ?? false)}>Undo</Button>
           <Button onClick={() => void redo()} disabled={busy || generationBusy || !(state?.revision.can_redo ?? false)}>Redo</Button>
