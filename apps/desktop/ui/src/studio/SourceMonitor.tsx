@@ -19,6 +19,7 @@ import {
   sourceAppendRequest,
   stepFrame,
 } from './sourceMonitorPreview';
+import { parseGotoFrameInput } from './sourceMonitorGotoParser';
 
 interface SourceMonitorProps {
   media: MediaDescriptor | null;
@@ -165,12 +166,14 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
 
   const handleGotoFrame = () => {
     if (!media || !rate) return;
-    const frame = parseInt(gotoFrameInput, 10);
-    if (isNaN(frame) || frame < 0 || frame > lastFrame) {
-      setMessage(`Frame must be between 0 and ${lastFrame}.`);
+    const raw = gotoFrameInput.trim();
+    if (!raw) return;
+    const parsed = parseGotoFrameInput(raw, rate, lastFrame);
+    if (!parsed.ok) {
+      setMessage(parsed.error);
       return;
     }
-    seekTo(frame);
+    seekTo(parsed.frame);
     setGotoFrameInput('');
     setMessage(null);
   };
@@ -275,16 +278,15 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
           <label htmlFor="goto-frame-input" style={{ fontSize: 11, color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>Go to:</label>
           <input
             id="goto-frame-input"
-            type="number"
-            min={0}
-            max={lastFrame}
+            type="text"
+            inputMode="numeric"
             value={gotoFrameInput}
             onChange={(e) => setGotoFrameInput(e.target.value)}
             onKeyDown={handleGotoKeyDown}
-            placeholder={`0–${lastFrame}`}
+            placeholder="0 or HH:MM:SS:FF"
             disabled={busy || !rate}
-            style={{ width: 70, fontSize: 11, padding: '2px 4px' }}
-            aria-label="Frame number to jump to"
+            style={{ width: 90, fontSize: 11, padding: '2px 4px' }}
+            aria-label="Frame number or timecode to jump to"
           />
           <Button onClick={handleGotoFrame} disabled={busy || !rate || gotoFrameInput === ''} style={{ fontSize: 11 }}>
             Go
