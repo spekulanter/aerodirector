@@ -16,9 +16,11 @@ export function PreviewPane() {
   const [previewJobId, setPreviewJobId] = useState<number | null>(null);
   const [videoSrc, setVideoSrc] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const revision = state?.revision.revision ?? '0';
   const clipsCount = state?.timeline.clips.length ?? 0;
+  const monitorRef = useRef<HTMLDivElement>(null);
 
   // The id of the preview job we currently consider authoritative for the
   // shown revision. A ref (not state) so a superseded effect's cleanup can read
@@ -33,6 +35,36 @@ export function PreviewPane() {
       // Already terminal / unknown: nothing left to cancel.
     });
   }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    const el = monitorRef.current;
+    if (!el) return;
+    if (!document.fullscreenElement) {
+      el.requestFullscreen().catch(() => {});
+    } else {
+      document.exitFullscreen().catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsFullscreen(document.fullscreenElement === monitorRef.current);
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'f' || e.key === 'F') {
+        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        toggleFullscreen();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [toggleFullscreen]);
 
   useEffect(() => {
     if (mode !== 'demo' || revision === '0') return;
@@ -122,7 +154,36 @@ export function PreviewPane() {
     const progress = totalFrames > 0 ? (framesDone / totalFrames) * 100 : 0;
 
     return (
-      <div className="Monitor" style={{ flexDirection: 'column', flex: 1, position: 'relative' }}>
+      <div ref={monitorRef} className="Monitor" style={{ flexDirection: 'column', flex: 1, position: 'relative' }}>
+        {videoSrc && (
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            title={isFullscreen ? 'Exit fullscreen (F)' : 'Enter fullscreen (F)'}
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            style={{
+              position: 'absolute',
+              top: 'var(--space-2, 8px)',
+              right: 'var(--space-2, 8px)',
+              zIndex: 2,
+              width: 28,
+              height: 28,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'rgba(0,0,0,0.55)',
+              color: '#fff',
+              border: '1px solid rgba(255,255,255,0.2)',
+              borderRadius: 4,
+              cursor: 'pointer',
+              fontSize: 14,
+              lineHeight: 1,
+              padding: 0,
+            }}
+          >
+            {isFullscreen ? '⛶' : '⛶'}
+          </button>
+        )}
         {clipsCount === 0 ? (
           <div style={{ color: 'var(--color-text-muted)' }}>Empty timeline</div>
         ) : errorMsg ? (
@@ -146,7 +207,7 @@ export function PreviewPane() {
   }
 
   return (
-    <div className="Monitor" style={{ flex: 1 }}>
+    <div ref={monitorRef} className="Monitor" style={{ flex: 1 }}>
       {renderingDemo ? (
         <div style={{ width: '80%' }}>Rendering preview (demo)…<ProgressBar progress={50} /></div>
       ) : (
