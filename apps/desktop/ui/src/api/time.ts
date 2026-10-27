@@ -150,3 +150,33 @@ export function formatFrameTimecode(frames: bigint, rate: Rational): string {
   const ff = frames % fps;
   return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}:${ff.toString().padStart(2, '0')}`;
 }
+
+// Human-readable duration like "2 min 30 sec" or "1 hr 15 min".
+// Omits zero components (e.g., "45 sec" not "0 min 45 sec").
+// Returns "0 sec" for zero or negative input.
+export function formatDuration(flicks: number, fpsNum: number, fpsDen: number): string {
+  if (flicks <= 0) return '0 sec';
+
+  const f = BigInt(flicks);
+  const num = BigInt(fpsNum);
+  const den = BigInt(fpsDen);
+
+  // frames = floor(flicks × fpsNum / (705600000 × fpsDen))
+  const frames = (f * num) / (FLICKS_PER_SECOND * den);
+
+  // the nominal timecode base = ceil(fpsNum / fpsDen)
+  const fps = (num + den - 1n) / den;
+  if (fps === 0n) return '0 sec';
+
+  const totalSeconds = frames / fps;
+  const h = Number(totalSeconds / 3600n);
+  const m = Number((totalSeconds % 3600n) / 60n);
+  const s = Number(totalSeconds % 60n);
+
+  const parts: string[] = [];
+  if (h > 0) parts.push(`${h} hr`);
+  if (m > 0) parts.push(`${m} min`);
+  if (s > 0 || parts.length === 0) parts.push(`${s} sec`);
+
+  return parts.join(' ');
+}

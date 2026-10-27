@@ -1,4 +1,4 @@
-import { formatSeqTime, computeFitZoom } from './time.ts';
+import { formatSeqTime, formatDuration, computeFitZoom } from './time.ts';
 
 // 30000/1001 fps
 const fpsNum = 30000;
@@ -98,5 +98,29 @@ assertClose(
   computeFitZoom([{ sequence_start: 1000, duration: 500 }], 1000),
   2.0,
 );
+
+// formatDuration — zero and negative input
+assertEqual(formatDuration(0, fpsNum, fpsDen), '0 sec');
+assertEqual(formatDuration(-100, fpsNum, fpsDen), '0 sec');
+
+// formatDuration — seconds only (45 sec at 30000/1001 fps)
+// 45 seconds = 45 * 30 frames = 1350 frames = 1350 * 23543520 flicks = 31783752000
+assertEqual(formatDuration(31783752000, fpsNum, fpsDen), '45 sec');
+
+// formatDuration — minutes and seconds (2 min 30 sec)
+// 150 seconds = 150 * 30 = 4500 frames = 4500 * 23543520 = 105945840000
+assertEqual(formatDuration(105945840000, fpsNum, fpsDen), '2 min 30 sec');
+
+// formatDuration — hours, minutes, seconds (1 hr 10 min)
+// 4200 seconds = 4200 * 30 = 126000 frames = 126000 * 23543520 = 2966483520000
+assertEqual(formatDuration(2966483520000, fpsNum, fpsDen), '1 hr 10 min');
+
+// formatDuration — exact hours (omit minutes and seconds)
+// 3600 seconds = 108000 frames = 2542700160000 flicks
+assertEqual(formatDuration(2542700160000, fpsNum, fpsDen), '1 hr');
+
+// formatDuration — exact minutes (omit seconds)
+// 120 seconds = 3600 frames = 84756672000 flicks
+assertEqual(formatDuration(84756672000, fpsNum, fpsDen), '2 min');
 
 console.log('time.test.ts passed');
