@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Modal } from './Modal';
 import { Button } from './Button';
 import { isTauriEnvironment } from '../env';
@@ -12,6 +13,25 @@ interface AboutDialogProps {
 
 export function AboutDialog({ onClose }: AboutDialogProps) {
   const environment = isTauriEnvironment() ? 'Native (Tauri)' : 'Browser Demo';
+  const [status, setStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const versionInfo = `${APP_NAME} ${APP_VERSION}\nEnvironment: ${environment}\nLicense: ${APP_LICENSE}`;
+
+  async function handleCopyVersion() {
+    if (!navigator.clipboard?.writeText) {
+      setStatus({ type: 'error', message: 'Clipboard not available' });
+      setTimeout(() => setStatus(null), 3000);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(versionInfo);
+      setStatus({ type: 'success', message: 'Version info copied to clipboard' });
+      setTimeout(() => setStatus(null), 2000);
+    } catch {
+      setStatus({ type: 'error', message: 'Failed to copy — check browser permissions' });
+      setTimeout(() => setStatus(null), 3000);
+    }
+  }
 
   return (
     <Modal onClose={onClose} aria-label="About AeroDirector">
@@ -26,7 +46,27 @@ export function AboutDialog({ onClose }: AboutDialogProps) {
         <dt>License</dt>
         <dd style={{ margin: 0 }}>{APP_LICENSE}</dd>
       </dl>
-      <div className="Modal-actions">
+      {status && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            marginTop: '12px',
+            padding: '8px 12px',
+            borderRadius: '4px',
+            fontSize: '13px',
+            backgroundColor: status.type === 'success' ? 'var(--color-success-bg, #d4edda)' : 'var(--color-error-bg, #f8d7da)',
+            color: status.type === 'success' ? 'var(--color-success-text, #155724)' : 'var(--color-error-text, #721c24)',
+            border: `1px solid ${status.type === 'success' ? 'var(--color-success-border, #c3e6cb)' : 'var(--color-error-border, #f5c6cb)'}`,
+          }}
+        >
+          {status.message}
+        </div>
+      )}
+      <div className="Modal-actions" style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+        <Button onClick={handleCopyVersion}>
+          {status?.type === 'success' ? '✓ Copied' : 'Copy version info'}
+        </Button>
         <Button onClick={onClose}>Close</Button>
       </div>
     </Modal>
