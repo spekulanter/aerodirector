@@ -35,6 +35,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   const [style, setStyle] = useState<OneTapStyle>(DEFAULT_QUICK_ADJUST_STYLE);
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(DEFAULT_QUICK_ADJUST_DURATION_PRESET);
   const [customDuration, setCustomDuration] = useState<string>(DEFAULT_QUICK_ADJUST_CUSTOM_DURATION);
+  const [customDurationError, setCustomDurationError] = useState<string | null>(null);
 
   const [cancelling, setCancelling] = useState(false);
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
@@ -73,6 +74,16 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     setDurationPreset(suggestion.preset);
     setCustomDuration(suggestion.customValue);
   }, [state, clipCount]);
+
+  // Live validation for custom duration input — shows error immediately as user types.
+  useEffect(() => {
+    if (durationPreset !== 'custom') {
+      setCustomDurationError(null);
+      return;
+    }
+    const parsed = parseTargetSeconds(customDuration);
+    setCustomDurationError(parsed.ok ? null : parsed.message);
+  }, [customDuration, durationPreset]);
 
   const eligibility = quickAdjustEligibilityMessage({
     mode,
@@ -245,14 +256,23 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
               <input type="radio" checked={durationPreset === 'custom'} onChange={() => setDurationPreset('custom')} />
               Custom
               {durationPreset === 'custom' && (
-                <input
-                  type="number"
-                  value={customDuration}
-                  onChange={(e) => setCustomDuration(e.target.value)}
-                  style={{ marginLeft: '8px', width: '60px' }}
-                  min="1"
-                  step="1"
-                />
+                <>
+                  <input
+                    type="number"
+                    value={customDuration}
+                    onChange={(e) => setCustomDuration(e.target.value)}
+                    style={{ marginLeft: '8px', width: '60px' }}
+                    min="1"
+                    step="1"
+                    aria-invalid={customDurationError !== null}
+                    aria-describedby={customDurationError ? 'custom-duration-error' : undefined}
+                  />
+                  {customDurationError && (
+                    <span id="custom-duration-error" role="alert" style={{ marginLeft: '8px', color: '#d32f2f', fontSize: '0.9em' }}>
+                      {customDurationError}
+                    </span>
+                  )}
+                </>
               )}
             </label>
           </div>
@@ -260,7 +280,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
           <div className="Home-actions" style={{ marginTop: '20px' }}>
             <Button onClick={() => setScreen('Studio')}>Back</Button>
             <Button onClick={handleResetDefaults}>Reset to defaults</Button>
-            <Button primary onClick={() => void handleSubmit()} disabled={blockReason !== null}>
+            <Button primary onClick={() => void handleSubmit()} disabled={blockReason !== null || customDurationError !== null}>
               {scope === 'EndOfTimeline' ? 'Regenerate tail' : 'Regenerate all unprotected parts'}
             </Button>
           </div>
