@@ -91,6 +91,10 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const [dropIndicatorLeft, setDropIndicatorLeft] = useState<number | null>(null);
   const [zoom, setZoom] = useState(1.0);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyGenRef = useRef(0);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyMountedRef = useRef(true);
+  const prevPlayheadRef = useRef(playhead);
   const toggleInFlight = useRef(false);
   const clipRefs = useRef(new Map<string, HTMLDivElement>());
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -134,24 +138,62 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     }
   }, [clips, dragClipId]);
 
-  // Reset copy feedback when playhead moves so the button reflects the current position.
+  // Invalidate stale copy feedback synchronously when playhead changes.
+  // Render-phase invalidation closes the window between the playhead change
+  // and passive effects where a pending promise could resolve and see the old
+  // generation (passive effects flush after a yield to the browser).
+  if (playhead !== prevPlayheadRef.current) {
+    prevPlayheadRef.current = playhead;
+    ++copyGenRef.current;
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }
+
+  // Reset status after render-phase invalidation (setState not permitted during render).
   useEffect(() => {
     if (copyStatus !== 'idle') setCopyStatus('idle');
-  }, [playhead, copyStatus]);
+  }, [playhead]);
+
+  // Clear pending timer on unmount and mark as unmounted to guard post-await updates.
+  useEffect(() => {
+    copyMountedRef.current = true;
+    return () => {
+      copyMountedRef.current = false;
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const onCopyPlayhead = async () => {
     const tc = timecode(playhead);
     if (tc === '—') return;
+    const thisGen = ++copyGenRef.current;
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
     try {
       if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
         throw new Error('clipboard unavailable');
       }
       await navigator.clipboard.writeText(tc);
+      if (!copyMountedRef.current || copyGenRef.current !== thisGen) return;
       setCopyStatus('copied');
-      window.setTimeout(() => setCopyStatus((s) => (s === 'copied' ? 'idle' : s)), 2000);
     } catch {
+      if (!copyMountedRef.current || copyGenRef.current !== thisGen) return;
       setCopyStatus('failed');
-      window.setTimeout(() => setCopyStatus((s) => (s === 'failed' ? 'idle' : s)), 2000);
+    }
+    if (copyMountedRef.current && copyGenRef.current === thisGen) {
+      copyTimerRef.current = window.setTimeout(() => {
+        if (copyMountedRef.current && copyGenRef.current === thisGen) {
+          setCopyStatus('idle');
+          copyTimerRef.current = null;
+        }
+      }, 2000);
     }
   };
 
@@ -434,6 +476,9 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         >
           {copyStatus === 'copied' ? '✓ Copied' : copyStatus === 'failed' ? '✗ Failed' : '⧉ Copy'}
         </button>
+        <span aria-live="polite" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0,0,0,0)', whiteSpace: 'nowrap' }}>
+          {copyStatus === 'copied' ? 'Copied' : copyStatus === 'failed' ? 'Failed' : '\u00A0'}
+        </span>
         {playheadClip && (
           <span className="StatusMono" title={`clip start ${timecode(playheadClip.sequence_start)}`}>
             in {parseId(playheadClip.clip_id)?.value.toString(16) ?? playheadClip.clip_id} · {timecode(playheadLocal)} / {timecode(playheadClip.duration)}
