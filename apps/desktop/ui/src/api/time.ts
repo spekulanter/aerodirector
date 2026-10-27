@@ -154,16 +154,34 @@ export function formatFrameTimecode(frames: bigint, rate: Rational): string {
 // Format bytes into human-readable file size (e.g., "1.5 MB", "320 KB").
 // Uses binary prefixes (1 KB = 1024 bytes) for consistency with OS file managers.
 // Negative values are treated as 0; non-finite values return "0 B".
+// Values beyond YB are capped at the largest unit to avoid undefined output.
 export function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
   if (bytes === 0) return '0 B';
 
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
   const k = 1024;
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  const size = bytes / Math.pow(k, i);
+  let i = Math.floor(Math.log(bytes) / Math.log(k));
+
+  // Cap at the largest unit to avoid undefined for extremely large values
+  if (i >= units.length) {
+    i = units.length - 1;
+  }
+
+  let size = bytes / Math.pow(k, i);
 
   // Use up to 2 decimal places, but drop trailing zeros
-  const formatted = size < 10 ? size.toFixed(2) : size < 100 ? size.toFixed(1) : size.toFixed(0);
-  return `${parseFloat(formatted)} ${units[i]}`;
+  let formatted = size < 10 ? size.toFixed(2) : size < 100 ? size.toFixed(1) : size.toFixed(0);
+  let rounded = parseFloat(formatted);
+
+  // Promote to next unit when rounding crosses threshold (e.g., 1023.99 B → 1 KB)
+  // Only promote if we haven't reached the largest unit
+  while (rounded >= 1024 && i < units.length - 1) {
+    i++;
+    size = bytes / Math.pow(k, i);
+    formatted = size < 10 ? size.toFixed(2) : size < 100 ? size.toFixed(1) : size.toFixed(0);
+    rounded = parseFloat(formatted);
+  }
+
+  return `${rounded} ${units[i]}`;
 }
