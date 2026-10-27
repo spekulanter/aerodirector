@@ -1,6 +1,6 @@
 // Races of the authoritative-rate loader across session changes.
 // Run: node --experimental-strip-types src/project/rateState.test.ts
-import { canRetry, initialRate, rateReducer } from './rateState.ts';
+import { canRetry, initialRate, rateReducer, retryRate } from './rateState.ts';
 import type { RateEvent, RateState } from './rateState.ts';
 import { frameGridNotice, gridForRate, frameRangeToFlicks } from '../studio/pinModel.ts';
 
@@ -99,5 +99,31 @@ const next = () => ++gen;
   assert(/boom/.test(frameGridNotice('failed', 'boom') ?? '') && /retry/.test(frameGridNotice('failed', 'boom') ?? ''), 'failed notice shows error and retry');
   assert(/Reading/.test(frameGridNotice('loading', null) ?? ''), 'loading notice');
   assert(/not available/.test(frameGridNotice('none', null) ?? ''), 'none notice');
+}
+// retryRate: null when not failed
+{
+  assert(retryRate(initialRate) === null, 'retryRate returns null for initial (none) state');
+  const s1 = run([{ type: 'reset', gen: next(), rate: null }, { type: 'loading', gen: gen }, { type: 'loaded', gen, rate: '24/1' }]);
+  assert(retryRate(s1) === null, 'retryRate returns null for known state');
+  const s2 = run([{ type: 'reset', gen: next(), rate: null }, { type: 'loading', gen: gen }]);
+  assert(retryRate(s2) === null, 'retryRate returns null for loading state');
+}
+// retryRate: returns loading event with bumped gen when failed
+{
+  const g = next();
+  const s = run([{ type: 'reset', gen: g, rate: null }, { type: 'loading', gen: g }, { type: 'failed', gen: g, error: 'boom' }]);
+  const ev = retryRate(s);
+  assert(ev !== null && ev.type === 'loading' && ev.gen === g + 1, 'retryRate returns loading event with gen+1');
+}
+// retryRate: full flow — dispatch returned event, reducer transitions to loading, retry succeeds
+{
+  const g = next();
+  let s = run([{ type: 'reset', gen: g, rate: null }, { type: 'loading', gen: g }, { type: 'failed', gen: g, error: 'boom' }]);
+  const ev = retryRate(s);
+  if (ev === null) throw new Error('FAILED: retryRate must return event for failed state');
+  s = rateReducer(s, ev);
+  assert(s.status === 'loading' && s.gen === g + 1, 'retryRate event transitions to loading with bumped gen');
+  s = rateReducer(s, { type: 'loaded', gen: g + 1, rate: '30/1' });
+  assert(s.status === 'known' && s.rate === '30/1', 'retry succeeds after retryRate-driven transition');
 }
 console.log('rateState.test.ts: ok');
