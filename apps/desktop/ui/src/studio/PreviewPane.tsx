@@ -21,6 +21,7 @@ export function PreviewPane() {
   const [videoSrc, setVideoSrc] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [muted, setMuted] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const revision = state?.revision.revision ?? '0';
@@ -126,11 +127,20 @@ export function PreviewPane() {
     if (el) el.playbackRate = playbackRate;
   }, [playbackRate, videoSrc]);
 
+  useEffect(() => {
+    const el = videoRef.current;
+    if (el) el.muted = muted;
+  }, [muted, videoSrc]);
+
   const cyclePlaybackRate = useCallback(() => {
     setPlaybackRate((r) => {
       const idx = PLAYBACK_RATES.indexOf(r as typeof PLAYBACK_RATES[number]);
       return PLAYBACK_RATES[(idx + 1) % PLAYBACK_RATES.length];
     });
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    setMuted((m) => !m);
   }, []);
 
   if (mode === 'native') {
@@ -196,6 +206,23 @@ export function PreviewPane() {
               }}
             >
               {playbackRate}x
+            </button>
+            <button
+              type="button"
+              className="Button"
+              aria-label={muted ? 'Unmute preview audio' : 'Mute preview audio'}
+              title={muted ? 'Unmute' : 'Mute'}
+              onClick={toggleMute}
+              style={{
+                position: 'absolute',
+                bottom: 'var(--space-1)',
+                left: 'var(--space-1)',
+                padding: '2px 6px',
+                fontSize: '12px',
+                opacity: 0.85,
+              }}
+            >
+              {muted ? '🔇' : '🔊'}
             </button>
           </div>
         ) : (
