@@ -16,7 +16,7 @@ import {
   frameFromVideoTime,
   frameToVideoTime,
   resolveSourcePreview,
-  shouldLoopToStart,
+  shouldLoopByVideoTime,
   sourceAppendRequest,
   stepFrame,
 } from './sourceMonitorPreview';
@@ -104,7 +104,20 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
   };
 
   const toggleLoop = () => {
-    setLooping((l) => !l);
+    setLooping((prev) => {
+      const willLoop = !prev;
+      if (willLoop && rate && markIn < markOut) {
+        const video = videoRef.current;
+        if (video && !video.paused) {
+          const currentFrame = frameFromVideoTime(video.currentTime, rate, frameCount);
+          if (currentFrame >= markOut) {
+            video.currentTime = frameToVideoTime(markIn, rate);
+            setPosition(markIn);
+          }
+        }
+      }
+      return willLoop;
+    });
   };
 
   const onTimeUpdate = () => {
@@ -112,16 +125,37 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
     const video = videoRef.current;
     const currentFrame = frameFromVideoTime(video ? video.currentTime : 0, rate, frameCount);
     setPosition(currentFrame);
-    if (shouldLoopToStart(looping, markIn, markOut, currentFrame) && video && !video.paused) {
-      video.currentTime = frameToVideoTime(markIn, rate);
-      setPosition(markIn);
-    }
   };
+
+  // Boundary-accurate loop scheduling: rAF polls video.currentTime at display
+  // refresh rate (~60Hz) instead of relying on throttled timeupdate (~4Hz).
+  // When the playhead crosses the markOut boundary, seek back to markIn immediately.
+  useEffect(() => {
+    if (!looping || !playing || !rate) return;
+    const video = videoRef.current;
+    if (!video) return;
+    let rafId: number;
+    const check = () => {
+      if (video.paused) return;
+      if (shouldLoopByVideoTime(looping, markIn, markOut, rate, video.currentTime)) {
+        video.currentTime = frameToVideoTime(markIn, rate);
+        setPosition(markIn);
+      }
+      rafId = requestAnimationFrame(check);
+    };
+    rafId = requestAnimationFrame(check);
+    return () => cancelAnimationFrame(rafId);
+  }, [looping, playing, markIn, markOut, rate]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && /^(input|textarea|select)$/i.test(target.tagName)) return;
+      if (target) {
+        if (/^(input|textarea|select)$/i.test(target.tagName)) return;
+        if (target.isContentEditable) return;
+        const role = target.getAttribute('role');
+        if (role === 'textbox' || role === 'combobox' || role === 'spinbutton') return;
+      }
       if (busy || !media || !rate) return;
       if (e.key === 'ArrowLeft') {
         e.preventDefault();

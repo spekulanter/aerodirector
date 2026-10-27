@@ -9,6 +9,7 @@ import {
   frameFromVideoTime,
   frameToVideoTime,
   resolveSourcePreview,
+  shouldLoopByVideoTime,
   shouldLoopToStart,
   sourceAppendRequest,
   stepFrame,
@@ -137,5 +138,37 @@ assert(!shouldLoopToStart(true, 10, 10, 10), 'equal marks: no trigger');
 
 // Loop boundary check: edge case at frame 0.
 assert(!shouldLoopToStart(true, 0, 0, 0), 'equal marks at 0: no trigger (markIn not < markOut)');
+
+// Time-domain loop boundary check: looping disabled never triggers.
+const outTime20 = frameToVideoTime(20, RATE_2997);
+assert(!shouldLoopByVideoTime(false, 10, 20, RATE_2997, outTime20), 'time: looping off: no trigger');
+assert(!shouldLoopByVideoTime(false, 10, 20, RATE_2997, outTime20 + 1), 'time: looping off past out: no trigger');
+
+// Time-domain loop boundary check: valid range triggers at/past boundary time.
+assert(shouldLoopByVideoTime(true, 10, 20, RATE_2997, outTime20), 'time: at boundary triggers');
+assert(shouldLoopByVideoTime(true, 10, 20, RATE_2997, outTime20 + 0.001), 'time: 1ms past boundary triggers');
+assert(shouldLoopByVideoTime(true, 10, 20, RATE_2997, outTime20 + 1), 'time: 1s past boundary triggers');
+
+// Time-domain loop boundary check: before boundary does not trigger.
+const inTime10 = frameToVideoTime(10, RATE_2997);
+assert(!shouldLoopByVideoTime(true, 10, 20, RATE_2997, inTime10), 'time: at markIn: no trigger');
+assert(!shouldLoopByVideoTime(true, 10, 20, RATE_2997, (inTime10 + outTime20) / 2), 'time: mid-range: no trigger');
+assert(!shouldLoopByVideoTime(true, 10, 20, RATE_2997, outTime20 - 0.001), 'time: 1ms before boundary: no trigger');
+
+// Time-domain loop boundary check: inverted/equal ranges never trigger.
+assert(!shouldLoopByVideoTime(true, 20, 10, RATE_2997, 999), 'time: inverted range: no trigger');
+assert(!shouldLoopByVideoTime(true, 10, 10, RATE_2997, 999), 'time: equal marks: no trigger');
+
+// Time-domain loop boundary check: invalid video times never trigger.
+assert(!shouldLoopByVideoTime(true, 10, 20, RATE_2997, Number.NaN), 'time: NaN: no trigger');
+assert(!shouldLoopByVideoTime(true, 10, 20, RATE_2997, -1), 'time: negative: no trigger');
+assert(!shouldLoopByVideoTime(true, 10, 20, RATE_2997, Number.NEGATIVE_INFINITY), 'time: -Infinity: no trigger');
+
+// Time-domain loop boundary check: sub-frame accuracy (the key advantage over frame-based).
+// At 29.97fps, frame 20 = 0.667333...s. A time of 0.6675s is past the boundary
+// but rounds to frame 20 (same frame). Time-based check catches it; frame-based
+// would need currentFrame >= 20 which is the same result here, but the time-based
+// check is more precise for fractional boundaries.
+assert(shouldLoopByVideoTime(true, 10, 20, RATE_2997, 0.6675), 'time: sub-frame past boundary triggers');
 
 console.log('sourceMonitorPreview.test.ts: all checks passed');

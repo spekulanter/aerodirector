@@ -67,9 +67,7 @@ export function sourceAppendRequest(
   };
 }
 
-// Loop boundary check: returns true when the playhead has reached or passed
-// the out point during loop playback, so the caller should seek back to markIn.
-// Requires looping enabled, a valid in<out range, and currentFrame at or past out.
+// Frame-based loop boundary check (specification / tests).
 export function shouldLoopToStart(
   looping: boolean,
   markIn: number,
@@ -77,4 +75,20 @@ export function shouldLoopToStart(
   currentFrame: number,
 ): boolean {
   return looping && markIn < markOut && currentFrame >= markOut;
+}
+
+// Time-domain loop boundary check for rAF-driven scheduling. Compares
+// video.currentTime directly against the markOut boundary time, avoiding the
+// frame rounding in frameFromVideoTime. Returns true when the playhead has
+// reached or passed the out point during loop playback.
+export function shouldLoopByVideoTime(
+  looping: boolean,
+  markIn: number,
+  markOut: number,
+  rate: Rational,
+  videoTime: number,
+): boolean {
+  if (!looping || markIn >= markOut) return false;
+  if (!Number.isFinite(videoTime) || videoTime < 0) return false;
+  return videoTime >= frameToVideoTime(markOut, rate);
 }
