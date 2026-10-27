@@ -90,6 +90,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const [dragClipId, setDragClipId] = useState<string | null>(null);
   const [dropIndicatorLeft, setDropIndicatorLeft] = useState<number | null>(null);
   const [zoom, setZoom] = useState(1.0);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const toggleInFlight = useRef(false);
   const clipRefs = useRef(new Map<string, HTMLDivElement>());
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -132,6 +133,27 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       setDropIndicatorLeft(null);
     }
   }, [clips, dragClipId]);
+
+  // Reset copy feedback when playhead moves so the button reflects the current position.
+  useEffect(() => {
+    if (copyStatus !== 'idle') setCopyStatus('idle');
+  }, [playhead, copyStatus]);
+
+  const onCopyPlayhead = async () => {
+    const tc = timecode(playhead);
+    if (tc === '—') return;
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        throw new Error('clipboard unavailable');
+      }
+      await navigator.clipboard.writeText(tc);
+      setCopyStatus('copied');
+      window.setTimeout(() => setCopyStatus((s) => (s === 'copied' ? 'idle' : s)), 2000);
+    } catch {
+      setCopyStatus('failed');
+      window.setTimeout(() => setCopyStatus((s) => (s === 'failed' ? 'idle' : s)), 2000);
+    }
+  };
 
   const selectedClip = clips.find((c) => c.clip_id === selected) ?? null;
 
@@ -401,6 +423,17 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       <div style={{ marginBottom: 'var(--space-2)', display: 'flex', gap: 'var(--space-3)', alignItems: 'center' }}>
         <span>Timeline — click to set playhead, click clip to select</span>
         <span className="StatusMono">playhead {timecode(playhead)}</span>
+        <button
+          type="button"
+          className="Button"
+          onClick={() => void onCopyPlayhead()}
+          disabled={grid === null}
+          aria-label="Copy playhead timecode to clipboard"
+          title="Copy playhead timecode"
+          style={{ padding: '2px 6px', fontSize: '11px' }}
+        >
+          {copyStatus === 'copied' ? '✓ Copied' : copyStatus === 'failed' ? '✗ Failed' : '⧉ Copy'}
+        </button>
         {playheadClip && (
           <span className="StatusMono" title={`clip start ${timecode(playheadClip.sequence_start)}`}>
             in {parseId(playheadClip.clip_id)?.value.toString(16) ?? playheadClip.clip_id} · {timecode(playheadLocal)} / {timecode(playheadClip.duration)}
