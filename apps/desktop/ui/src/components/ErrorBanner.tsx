@@ -43,7 +43,7 @@ export function ErrorBanner({ message, onDismiss, autoDismissMs }: ErrorBannerPr
   }, [!!onDismiss]);
 
   useEffect(() => {
-    if (!autoDismissMs || !onDismiss) return;
+    if (autoDismissMs == null || !onDismiss) return;
     const id = setTimeout(() => callbackRef.current?.(), autoDismissMs);
     return () => clearTimeout(id);
   }, [autoDismissMs, message, onDismiss]);

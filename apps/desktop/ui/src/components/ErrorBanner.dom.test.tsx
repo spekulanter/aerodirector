@@ -242,5 +242,13 @@ describe('ErrorBanner', () => {
       vi.advanceTimersByTime(3000);
       expect(onDismiss).not.toHaveBeenCalled();
     });
+
+    it('treats autoDismissMs={0} as immediate dismiss', () => {
+      const onDismiss = vi.fn();
+      render(<ErrorBanner message="Test error" onDismiss={onDismiss} autoDismissMs={0} />);
+      expect(onDismiss).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(0);
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+    });
   });
 });
