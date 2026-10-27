@@ -138,6 +138,16 @@ export function Import({ setScreen }: ImportProps) {
     setError(null);
   };
 
+  const handleDone = () => {
+    if (importJob && !isTerminal(importJob.state)) {
+      const proceed = window.confirm(
+        'An import is currently running. It will continue in the background. Continue?',
+      );
+      if (!proceed) return;
+    }
+    setScreen('Studio');
+  };
+
   const handleImportMock = () => {
     const mockFiles: ImportFile[] = [
       { name: 'DJI_001.MP4', stage: 'probing', progress: 0 },
@@ -236,7 +246,7 @@ export function Import({ setScreen }: ImportProps) {
             {importJob && isTerminal(importJob.state) && (
               <Button onClick={handleClearImport}>Import More</Button>
             )}
-            <Button onClick={() => setScreen('Studio')}>Done</Button>
+            <Button onClick={handleDone}>Done</Button>
           </div>
         </>
       ) : (
@@ -248,7 +258,7 @@ export function Import({ setScreen }: ImportProps) {
           ))}
           <div className="Home-actions">
             <Button onClick={handleImportMock}>Choose Files (demo)</Button>
-            <Button onClick={() => setScreen('Studio')}>Done</Button>
+            <Button onClick={handleDone}>Done</Button>
           </div>
         </>
       )}
