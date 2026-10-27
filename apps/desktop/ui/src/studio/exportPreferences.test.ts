@@ -1,13 +1,14 @@
 // Focused checks for export preferences persistence helpers: directory
-// extraction, path building, preset round-trip, output-dir round-trip,
-// storage-unavailable fallback, and corrupt/invalid storage recovery.
-// Self-asserting script, same convention as ./exportModel.test.ts.
+// extraction, path building, preset round-trip, preset display label,
+// output-dir round-trip, storage-unavailable fallback, and corrupt/invalid
+// storage recovery. Self-asserting script, same convention as ./exportModel.test.ts.
 // Run: node --experimental-strip-types src/studio/exportPreferences.test.ts
 import {
   directoryFromPath,
   buildOutputPath,
   getSavedPreset,
   savePreset,
+  formatPresetLabel,
   getSavedOutputDir,
   saveOutputDir,
 } from './exportPreferences.ts';
@@ -225,5 +226,13 @@ assert(buildOutputPath('C:\\Users\\test\\', 'export-1080p.mp4') === 'C:\\Users\\
   assert(dir === '\\\\nas\\exports\\sub', 'round-trip: deep UNC directory extracted');
   assert(buildOutputPath(dir, 'export-4k.mp4') === fullPath, 'round-trip: deep UNC path rebuilt identically');
 }
+
+// --- formatPresetLabel ---
+
+assert(formatPresetLabel('Export1080p') === '1080p Full HD', 'formatPresetLabel: 1080p label');
+assert(formatPresetLabel('Export4K30') === '4K Ultra HD (30 fps)', 'formatPresetLabel: 4K30 label');
+// Unknown future preset falls back to the raw enum value, never blank
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+assert(formatPresetLabel('Export8K60' as any) === 'Export8K60', 'formatPresetLabel: unknown preset returns raw value');
 
 console.log('exportPreferences.test.ts: all checks passed');
