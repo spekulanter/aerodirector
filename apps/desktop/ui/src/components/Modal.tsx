@@ -4,6 +4,7 @@ import { getFocusableElements, getNextFocusIndex } from './focusTrap';
 interface ModalProps {
   children: ReactNode;
   onClose?: () => void;
+  closeDisabled?: boolean;
   'aria-label'?: string;
   'aria-labelledby'?: string;
 }
@@ -11,6 +12,7 @@ interface ModalProps {
 export function Modal({
   children,
   onClose,
+  closeDisabled,
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledBy,
 }: ModalProps) {
@@ -40,17 +42,18 @@ export function Modal({
 
   const handleOverlayClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
+      if (closeDisabled) return;
       // Only close if clicking the overlay itself, not the dialog content
       if (e.target === overlayRef.current && onClose) {
         onClose();
       }
     },
-    [onClose],
+    [onClose, closeDisabled],
   );
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>) => {
-      if (e.key === 'Escape' && onClose) {
+      if (e.key === 'Escape' && onClose && !closeDisabled) {
         e.stopPropagation();
         onClose();
         return;
@@ -84,7 +87,7 @@ export function Modal({
       );
       focusable[nextIndex].focus();
     },
-    [onClose],
+    [onClose, closeDisabled],
   );
 
   useEffect(() => {
@@ -129,6 +132,7 @@ export function Modal({
             type="button"
             className="Modal-close"
             onClick={onClose}
+            disabled={closeDisabled}
             aria-label="Close dialog"
           >
             ×

@@ -109,7 +109,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
   };
 
   return (
-    <Modal onClose={onClose} aria-label="Export Video">
+    <Modal onClose={onClose} closeDisabled={mode === 'native' ? (activeJob?.state === 'Running' || activeJob?.state === 'Queued') : (demoProgress >= 0 && demoProgress < 100)} aria-label="Export Video">
       <h2>Export Video</h2>
       {mode === 'native' ? (
         <>
