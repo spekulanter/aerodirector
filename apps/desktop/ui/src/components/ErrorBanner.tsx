@@ -9,9 +9,10 @@ const dismissibleStack: DismissibleEntry[] = [];
 interface ErrorBannerProps {
   message: string;
   onDismiss?: () => void;
+  autoDismissMs?: number;
 }
 
-export function ErrorBanner({ message, onDismiss }: ErrorBannerProps) {
+export function ErrorBanner({ message, onDismiss, autoDismissMs }: ErrorBannerProps) {
   const callbackRef = useRef(onDismiss);
   callbackRef.current = onDismiss;
 
@@ -40,6 +41,12 @@ export function ErrorBanner({ message, onDismiss }: ErrorBannerProps) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [!!onDismiss]);
+
+  useEffect(() => {
+    if (!autoDismissMs || !onDismiss) return;
+    const id = setTimeout(() => callbackRef.current?.(), autoDismissMs);
+    return () => clearTimeout(id);
+  }, [autoDismissMs, message, onDismiss]);
 
   return (
     <div className="ErrorBanner" role="alert" aria-live="assertive">
