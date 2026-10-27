@@ -124,6 +124,16 @@ export function Modal({
         aria-labelledby={ariaLabelledBy}
         tabIndex={-1}
       >
+        {onClose && (
+          <button
+            type="button"
+            className="Modal-close"
+            onClick={onClose}
+            aria-label="Close dialog"
+          >
+            ×
+          </button>
+        )}
         {children}
       </div>
     </div>
