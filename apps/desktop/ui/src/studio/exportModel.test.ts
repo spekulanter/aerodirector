@@ -7,6 +7,7 @@ import {
   applyPickerResult,
   resolveStartExport,
   canRetryExport,
+  computeExportProgress,
 } from './exportModel.ts';
 
 function assert(cond: boolean, what: string) {
@@ -51,5 +52,23 @@ assert(canRetryExport('Running') === false, 'Running is not retryable');
 assert(canRetryExport('Queued') === false, 'Queued is not retryable');
 assert(canRetryExport(null) === false, 'null state is not retryable');
 assert(canRetryExport(undefined) === false, 'undefined state is not retryable');
+
+// computeExportProgress: backend percent is preferred over frame ratio.
+assert(computeExportProgress({ percent: 42, frames_done: 100, total_frames: 1000 }) === 42, 'backend percent takes priority');
+assert(computeExportProgress({ percent: 0, frames_done: 500, total_frames: 1000 }) === 0, 'zero percent is returned even with frames');
+
+// Frame ratio fallback when percent is null.
+assert(computeExportProgress({ percent: null, frames_done: 500, total_frames: 1000 }) === 50, 'frame ratio fallback: 50%');
+assert(computeExportProgress({ percent: null, frames_done: 0, total_frames: 1000 }) === 0, 'frame ratio fallback: 0%');
+assert(computeExportProgress({ percent: null, frames_done: 1000, total_frames: 1000 }) === 100, 'frame ratio fallback: 100%');
+
+// Null when no progress data is available.
+assert(computeExportProgress({ percent: null, frames_done: null, total_frames: null }) === null, 'all null returns null');
+assert(computeExportProgress({ percent: null, frames_done: 100, total_frames: null }) === null, 'missing total returns null');
+assert(computeExportProgress({ percent: null, frames_done: null, total_frames: 1000 }) === null, 'missing done returns null');
+
+// Zero total frames returns null (avoid division by zero).
+assert(computeExportProgress({ percent: null, frames_done: 0, total_frames: 0 }) === null, 'zero total returns null');
+assert(computeExportProgress({ percent: null, frames_done: 100, total_frames: 0 }) === null, 'nonzero done with zero total returns null');
 
 console.log('exportModel.test.ts: all checks passed');

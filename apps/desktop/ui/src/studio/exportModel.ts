@@ -43,3 +43,21 @@ export function resolveStartExport(
 export function canRetryExport(state: JobState | null | undefined): boolean {
   return state === 'Failed' || state === 'Cancelled';
 }
+
+// Export progress as a percentage (0-100). Prefers the backend's overall
+// percent when available; otherwise falls back to the frame ratio. Returns
+// null when no progress data is available (job not started, no frames, or
+// zero total frames). Pure — no side effects, safe for useMemo.
+export interface ExportProgressInput {
+  readonly percent: number | null;
+  readonly frames_done: number | null;
+  readonly total_frames: number | null;
+}
+
+export function computeExportProgress(job: ExportProgressInput): number | null {
+  if (job.percent !== null) return job.percent;
+  if (job.frames_done !== null && job.total_frames !== null && job.total_frames > 0) {
+    return (job.frames_done / job.total_frames) * 100;
+  }
+  return null;
+}
