@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 function formatElapsed(seconds: number): string {
@@ -23,21 +23,54 @@ const containerStyle: React.CSSProperties = {
   zIndex: 9999,
 };
 
+const srOnlyStyle: React.CSSProperties = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  padding: 0,
+  margin: -1,
+  overflow: 'hidden',
+  clip: 'rect(0, 0, 0, 0)',
+  whiteSpace: 'nowrap',
+  borderWidth: 0,
+};
+
 export function SessionTimer() {
+  const startRef = useRef(performance.now());
   const [elapsed, setElapsed] = useState(0);
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const [srText, setSrText] = useState('Session started');
 
   useEffect(() => {
-    const id = setInterval(() => setElapsed((e) => e + 1), 1000);
+    const el = document.createElement('div');
+    el.id = 'session-timer-root';
+    document.body.appendChild(el);
+    setHost(el);
+    return () => {
+      el.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      const secs = Math.floor((performance.now() - startRef.current) / 1000);
+      setElapsed(secs);
+      if (secs > 0 && secs % 60 === 0) {
+        setSrText(`Session duration ${formatElapsed(secs)}`);
+      }
+    }, 1000);
     return () => clearInterval(id);
   }, []);
 
-  const container = document.getElementById('session-timer-root');
-  if (!container) return null;
+  if (!host) return null;
 
   return createPortal(
-    <div style={containerStyle} aria-label={`Session duration ${formatElapsed(elapsed)}`}>
-      {formatElapsed(elapsed)}
+    <div style={containerStyle} role="timer" aria-label="Session timer">
+      <span aria-hidden="true">{formatElapsed(elapsed)}</span>
+      <span style={srOnlyStyle} role="status" aria-live="polite" aria-atomic="true">
+        {srText}
+      </span>
     </div>,
-    container,
+    host,
   );
 }
