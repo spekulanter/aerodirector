@@ -78,6 +78,16 @@ export function PinControls({ clips, selectedId }: { clips: TimelineClip[]; sele
         <button
           type="button"
           className="Button"
+          disabled={startText === '' && endText === ''}
+          aria-label="Clear frame inputs"
+          title="Clear frame inputs"
+          onClick={() => { setStartText(''); setEndText(''); }}
+        >
+          Clear
+        </button>
+        <button
+          type="button"
+          className="Button"
           disabled={rangeAction.kind === 'disabled'}
           aria-disabled={rangeAction.kind === 'disabled'}
           title={rangeAction.kind === 'ready' ? rangeAction.description : rangeAction.reason}
