@@ -26,6 +26,19 @@
         "minHeight": 400,
         "backgroundColor": "#10151d",
         "devtools": false
+      },
+      {
+        "label": "bitrate",
+        "title": "Bitrate Calculator",
+        "url": "/bitrate.html",
+        "width": 420,
+        "height": 560,
+        "minWidth": 340,
+        "minHeight": 440,
+        "resizable": true,
+        "alwaysOnTop": true,
+        "backgroundColor": "#121212",
+        "devtools": false
       }
     ],
     "security": {
