@@ -299,8 +299,7 @@ fn filter_script_for_decode(
         (graph.resolution.width, graph.resolution.height)
     };
     let mut script = String::new();
-    let mut vlabels = Vec::new();
-    let mut alabels = Vec::new();
+    let mut concat_labels = String::new();
     for (i, s) in graph.segments.iter().enumerate() {
         let m = paths
             .get(&s.media_id)
@@ -309,6 +308,7 @@ fn filter_script_for_decode(
             .resolve(m, quality)
             .ok_or(RenderError::MissingPath)?;
         let _ = path;
+        let duration = s.source_end_frame - s.source_first_frame;
         if decode_mode == DecodeMode::Cuda {
             if m.frame_rate != graph.frame_rate {
                 return Err(RenderError::IncompatibleDecodeMode(decode_mode));
@@ -321,25 +321,28 @@ fn filter_script_for_decode(
                 )
             };
             script.push_str(&format!(
-                "[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS{resize}[v{i}];\n",
-                s.source_end_frame - s.source_first_frame
+                "[{i}:v:0]trim=start_frame=0:end_frame={duration},setpts=PTS-STARTPTS{resize}[v{i}];\n",
             ));
         } else {
-            script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p[v{i}];\n",s.source_end_frame-s.source_first_frame));
+            script.push_str(&format!("[{i}:v:0]trim=start_frame=0:end_frame={duration},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p[v{i}];\n"));
         }
-        vlabels.push(format!("[v{i}]"));
+        concat_labels.push_str(&format!("[v{i}]"));
         let mute_filter = if s.muted { "volume=0," } else { "" };
-        script.push_str(&format!(
-            "[{i}:a:0]atrim=end_frame={},asetpts=PTS-STARTPTS,{}aresample=async=1[a{i}];\n",
-            s.source_end_frame - s.source_first_frame,
-            mute_filter
-        ));
-        alabels.push(format!("[a{i}]"));
+        if m.has_audio {
+            script.push_str(&format!(
+                "[{i}:a:0]atrim=start_frame=0:end_frame={duration},asetpts=PTS-STARTPTS,{mute_filter}aresample=async=1[a{i}];\n"
+            ));
+        } else {
+            script.push_str(&format!(
+                "anullsrc=r=48000:cl=stereo,atrim=start_frame=0:end_frame={duration},asetpts=PTS-STARTPTS,{mute_filter}aresample=async=1[a{i}];\n"
+            ));
+        }
+        concat_labels.push_str(&format!("[a{i}]"));
     }
     script.push_str(&format!(
         "{}concat=n={}:v=1:a=1[outv][outa]\n",
-        vlabels.join("") + &alabels.join(""),
-        vlabels.len()
+        concat_labels,
+        graph.segments.len()
     ));
     Ok(script)
 }
@@ -1047,5 +1050,139 @@ mod tests {
         assert!(script.contains("volume=0,"), "muted clip should have volume=0 filter");
         assert!(script.contains("[outa]"), "filter graph should produce audio output");
         assert!(script.contains("a=1"), "concat should include audio streams");
+        assert!(
+            script.contains("anullsrc="),
+            "video-only source should use anullsrc for silent audio"
+        );
+        assert!(
+            !script.contains("[0:a:0]"),
+            "video-only source must not reference [i:a:0]"
+        );
+    }
+    #[test]
+    fn multi_clip_concat_interleaves_video_audio_labels() {
+        let (mut s, mut descriptors) = session(
+            FrameRate::Fps29_97,
+            (30_000, 1001),
+            Rational32::new(1, 30_000),
+        );
+        for d in &mut descriptors {
+            d.has_audio = true;
+        }
+        s.apply_batch(
+            Rev(0),
+            vec![
+                append(1, 1, 0, 30, (30_000, 1001), Rational32::new(1, 30_000)),
+                append(2, 2, 0, 30, (30_000, 1001), Rational32::new(1, 30_000)),
+            ],
+        )
+        .unwrap();
+        let graph = RenderGraph::from_session(
+            &s,
+            FrameRate::Fps29_97,
+            OutputResolution {
+                width: 64,
+                height: 64,
+            },
+        )
+        .unwrap();
+        let script = filter_script(
+            &graph,
+            &descriptors,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+        )
+        .unwrap();
+        let concat_line = script.lines().last().unwrap();
+        assert!(
+            concat_line.contains("[v0][a0][v1][a1]concat=n=2:v=1:a=1[outv][outa]"),
+            "concat must interleave per-segment [vN][aN] not group all-video-then-all-audio; got: {concat_line}"
+        );
+    }
+    #[test]
+    fn nonzero_source_in_point_sets_atrim_start_frame() {
+        let (mut s, mut descriptors) = session(
+            FrameRate::Fps29_97,
+            (30_000, 1001),
+            Rational32::new(1, 30_000),
+        );
+        for d in &mut descriptors {
+            d.has_audio = true;
+        }
+        s.apply(
+            Rev(0),
+            append(1, 1, 90, 30, (30_000, 1001), Rational32::new(1, 30_000)),
+        )
+        .unwrap();
+        let graph = RenderGraph::from_session(
+            &s,
+            FrameRate::Fps29_97,
+            OutputResolution {
+                width: 64,
+                height: 64,
+            },
+        )
+        .unwrap();
+        assert_eq!(graph.segments[0].source_first_frame, 90);
+        let script = filter_script(
+            &graph,
+            &descriptors,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+        )
+        .unwrap();
+        assert!(
+            script.contains("atrim=start_frame=0:end_frame=30"),
+            "atrim must explicitly seek to clip source in-point with start_frame=0; got: {script}"
+        );
+        assert!(
+            script.contains("trim=start_frame=0:end_frame=30"),
+            "video trim must also use explicit start_frame=0; got: {script}"
+        );
+    }
+    #[test]
+    fn video_only_source_uses_anullsrc_not_audio_stream() {
+        let (mut s, descriptors) = session(
+            FrameRate::Fps29_97,
+            (30_000, 1001),
+            Rational32::new(1, 30_000),
+        );
+        s.apply(
+            Rev(0),
+            append(1, 1, 0, 30, (30_000, 1001), Rational32::new(1, 30_000)),
+        )
+        .unwrap();
+        let graph = RenderGraph::from_session(
+            &s,
+            FrameRate::Fps29_97,
+            OutputResolution {
+                width: 64,
+                height: 64,
+            },
+        )
+        .unwrap();
+        assert!(
+            !descriptors[0].has_audio,
+            "test fixture must be video-only"
+        );
+        let script = filter_script(
+            &graph,
+            &descriptors,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+        )
+        .unwrap();
+        assert!(
+            script.contains("anullsrc="),
+            "video-only source must generate silent audio via anullsrc"
+        );
+        assert!(
+            !script.contains("[0:a:0]"),
+            "video-only source must not reference [i:a:0] which would fail FFmpeg stream mapping"
+        );
+        assert!(
+            script.contains("[outa]"),
+            "filter graph must still produce [outa] for consistent concat"
+        );
     }
 }
