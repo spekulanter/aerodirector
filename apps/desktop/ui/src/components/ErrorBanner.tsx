@@ -12,13 +12,15 @@ interface ErrorBannerProps {
 }
 
 export function ErrorBanner({ message, onDismiss }: ErrorBannerProps) {
-  const entryRef = useRef<DismissibleEntry | null>(null);
+  const callbackRef = useRef(onDismiss);
+  callbackRef.current = onDismiss;
 
   useEffect(() => {
     if (!onDismiss) return;
 
-    const entry: DismissibleEntry = { dismiss: onDismiss };
-    entryRef.current = entry;
+    const entry: DismissibleEntry = {
+      dismiss: () => callbackRef.current?.(),
+    };
     dismissibleStack.push(entry);
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -27,7 +29,7 @@ export function ErrorBanner({ message, onDismiss }: ErrorBannerProps) {
       if (document.querySelector('[role="dialog"]')) return;
       if (dismissibleStack.length === 0) return;
       if (dismissibleStack[dismissibleStack.length - 1] !== entry) return;
-      onDismiss();
+      entry.dismiss();
     };
 
     document.addEventListener('keydown', handleKeyDown);
@@ -35,9 +37,9 @@ export function ErrorBanner({ message, onDismiss }: ErrorBannerProps) {
       document.removeEventListener('keydown', handleKeyDown);
       const idx = dismissibleStack.indexOf(entry);
       if (idx !== -1) dismissibleStack.splice(idx, 1);
-      entryRef.current = null;
     };
-  }, [onDismiss]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!onDismiss]);
 
   return (
     <div className="ErrorBanner" role="alert" aria-live="assertive">

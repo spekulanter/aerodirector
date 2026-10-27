@@ -143,4 +143,44 @@ describe('ErrorBanner', () => {
     expect(second).toHaveBeenCalledTimes(1);
     expect(first).not.toHaveBeenCalled();
   });
+
+  it('stack order stable when non-top banner callback identity changes', () => {
+    const topDismiss = vi.fn();
+    const bottomA = vi.fn();
+    const { rerender } = render(
+      <>
+        <ErrorBanner message="bottom" onDismiss={bottomA} />
+        <ErrorBanner message="top" onDismiss={topDismiss} />
+      </>,
+    );
+
+    // Change the non-top banner's callback identity
+    const bottomB = vi.fn();
+    rerender(
+      <>
+        <ErrorBanner message="bottom" onDismiss={bottomB} />
+        <ErrorBanner message="top" onDismiss={topDismiss} />
+      </>,
+    );
+
+    // Top banner must still own Escape — bottom's callback change must not steal ownership
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(topDismiss).toHaveBeenCalledTimes(1);
+    expect(bottomA).not.toHaveBeenCalled();
+    expect(bottomB).not.toHaveBeenCalled();
+  });
+
+  it('calls latest callback when identity changes on the topmost banner', () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    const { rerender } = render(
+      <ErrorBanner message="only" onDismiss={first} />,
+    );
+
+    rerender(<ErrorBanner message="only" onDismiss={second} />);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(first).not.toHaveBeenCalled();
+  });
 });
