@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
@@ -7,6 +7,7 @@ import { exportVideo } from '../api/mock';
 import { useProject } from '../project/store';
 import { nativeApi } from '../api/native';
 import { useJobs } from '../project/jobStore';
+import { handleExportDialogKey } from './exportEscapeClose';
 import type { ExportPreset } from '../bindings';
 
 interface ExportDialogProps {
@@ -28,6 +29,13 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
   const [allowOverwrite, setAllowOverwrite] = useState(false);
 
   const activeJob = exportJobId !== null ? jobs[exportJobId] : null;
+  const isRunning = activeJob?.state === 'Running' || activeJob?.state === 'Queued';
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => handleExportDialogKey(e, !isRunning, onClose);
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [isRunning, onClose]);
 
   const handleExportDemo = async () => {
     setDemoProgress(0);
