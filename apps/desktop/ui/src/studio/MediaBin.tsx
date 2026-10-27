@@ -41,7 +41,9 @@ export function MediaBin({ media, thumbnails = [], selectedIds, onPick }: MediaB
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
-      <div style={{ padding: 'var(--space-2)', borderBottom: '1px solid var(--color-border)' }}>Media Bin</div>
+      <div style={{ padding: 'var(--space-2)', borderBottom: '1px solid var(--color-border)' }}>
+        Media Bin{selectedIds.size > 0 ? ` (${selectedIds.size} selected)` : ''}
+      </div>
       <div className="MediaBin">
         {media.length === 0 && (
           <div style={{ color: 'var(--color-text-muted)', fontSize: '12px', padding: 'var(--space-2)' }}>
