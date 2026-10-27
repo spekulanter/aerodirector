@@ -73,7 +73,7 @@ export function Studio({ setScreen }: StudioProps) {
     <div className="Studio">
       <div className="Studio-main">
         <div className="Studio-left">
-          <Panel title="Media" collapsible>
+          <Panel title="Media" collapsible storageKey="media">
             <MediaBin
               media={state.media}
               thumbnails={state.thumbnails}
@@ -83,15 +83,15 @@ export function Studio({ setScreen }: StudioProps) {
           </Panel>
         </div>
         <div className="Studio-center">
-          <Panel title="Source" collapsible>
+          <Panel title="Source" collapsible storageKey="source">
             <SourceMonitor media={media} usedClipIds={state.timeline.clips.map((c) => c.clip_id)} />
           </Panel>
-          <Panel title="Preview" collapsible>
+          <Panel title="Preview" collapsible storageKey="preview">
             <PreviewPane />
           </Panel>
         </div>
         <div className="Studio-right">
-          <Panel title="Inspector" collapsible>
+          <Panel title="Inspector" collapsible storageKey="inspector">
             <Inspector
               clip={selectedClipId ? state.timeline.clips.find((c) => c.clip_id === selectedClipId) ?? null : null}
               onExport={() => setShowExport(true)}
@@ -103,7 +103,7 @@ export function Studio({ setScreen }: StudioProps) {
         </div>
       </div>
       <div className="Studio-bottom">
-        <Panel title="Timeline" collapsible>
+        <Panel title="Timeline" collapsible storageKey="timeline">
           <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 8px' }}>
             <Button onClick={() => setShowExportHistory(true)} style={{ fontSize: '11px' }}>
               Export History
