@@ -16,6 +16,30 @@ interface ShortcutSection {
   shortcuts: ShortcutRow[];
 }
 
+function formatShortcutsAsText(sections: ShortcutSection[]): string {
+  return sections
+    .map((section) => {
+      const header = `${section.title}\n`;
+      const rows = section.shortcuts
+        .map((s) => `  ${s.description}: ${s.keys}`)
+        .join('\n');
+      return header + rows;
+    })
+    .join('\n\n');
+}
+
+async function copyShortcutsToClipboard(text: string): Promise<{ ok: boolean }> {
+  if (typeof navigator === 'undefined' || !navigator.clipboard) {
+    return { ok: false };
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
 const sections: ShortcutSection[] = [
   {
     title: 'Timeline',
@@ -56,6 +80,7 @@ const sections: ShortcutSection[] = [
 
 export function KeyboardShortcutsDialog({ onClose }: KeyboardShortcutsDialogProps) {
   const [search, setSearch] = useState('');
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
 
   const filteredSections = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -71,6 +96,13 @@ export function KeyboardShortcutsDialog({ onClose }: KeyboardShortcutsDialogProp
   }, [search]);
 
   const totalMatches = filteredSections.reduce((sum, s) => sum + s.shortcuts.length, 0);
+
+  const handleCopyShortcuts = async () => {
+    const text = formatShortcutsAsText(filteredSections);
+    const result = await copyShortcutsToClipboard(text);
+    setCopyStatus(result.ok ? 'copied' : 'failed');
+    setTimeout(() => setCopyStatus('idle'), 2000);
+  };
 
   return (
     <Modal onClose={onClose} aria-label="Keyboard shortcuts reference">
@@ -133,6 +165,20 @@ export function KeyboardShortcutsDialog({ onClose }: KeyboardShortcutsDialogProp
         )}
       </div>
       <div className="Modal-actions">
+        <Button
+          size="small"
+          onClick={handleCopyShortcuts}
+          disabled={totalMatches === 0}
+          aria-label="Copy shortcuts to clipboard"
+        >
+          <span style={{
+            color: copyStatus === 'copied' ? 'var(--color-text-success, #4caf50)'
+              : copyStatus === 'failed' ? 'var(--color-text-error, #f44336)'
+              : undefined
+          }}>
+            {copyStatus === 'copied' ? '✓ Copied' : copyStatus === 'failed' ? '✗ Failed' : 'Copy shortcuts'}
+          </span>
+        </Button>
         <Button size="small" onClick={onClose}>Close</Button>
       </div>
     </Modal>
