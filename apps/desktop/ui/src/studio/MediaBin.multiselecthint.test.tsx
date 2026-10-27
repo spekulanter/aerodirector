@@ -27,10 +27,11 @@ describe('MediaBin multi-select hint', () => {
     );
 
     const kbdElements = container.querySelectorAll('kbd');
-    expect(kbdElements.length).toBeGreaterThanOrEqual(2);
+    expect(kbdElements.length).toBeGreaterThanOrEqual(3);
     const kbdTexts = Array.from(kbdElements).map(el => el.textContent);
     expect(kbdTexts).toContain('Shift');
     expect(kbdTexts).toContain('Ctrl');
+    expect(kbdTexts).toContain('Cmd');
   });
 
   it('hint does not disrupt the selected count display', () => {
@@ -43,13 +44,18 @@ describe('MediaBin multi-select hint', () => {
     expect(header?.textContent).toContain('Media Bin (3 selected)');
   });
 
-  it('hint is aria-hidden', () => {
+  it('hint is accessible to screen readers', () => {
     const onPick = vi.fn();
     const { container } = render(
       <MediaBin media={mockMedia} selectedIds={new Set(['m1'])} onPick={onPick} />
     );
 
     const hintDiv = container.querySelector('[aria-hidden="true"]');
-    expect(hintDiv).not.toBeNull();
+    expect(hintDiv).toBeNull();
+    const kbdElements = container.querySelectorAll('kbd');
+    const kbdTexts = Array.from(kbdElements).map(el => el.textContent);
+    expect(kbdTexts).toContain('Shift');
+    expect(kbdTexts).toContain('Ctrl');
+    expect(kbdTexts).toContain('Cmd');
   });
 });
