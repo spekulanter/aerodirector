@@ -11,6 +11,13 @@ import { formatPreviewError } from './previewModelError';
 
 const PLAYBACK_RATES = [0.5, 1, 1.5, 2] as const;
 
+function formatTime(seconds: number): string {
+  if (!isFinite(seconds) || seconds < 0) return '0:00';
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
 export function PreviewPane() {
   const { mode, state } = useProject();
   const { jobs } = useJobs();
@@ -21,6 +28,8 @@ export function PreviewPane() {
   const [videoSrc, setVideoSrc] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const revision = state?.revision.revision ?? '0';
@@ -126,6 +135,19 @@ export function PreviewPane() {
     if (el) el.playbackRate = playbackRate;
   }, [playbackRate, videoSrc]);
 
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    const onTime = () => setCurrentTime(el.currentTime);
+    const onMeta = () => setDuration(el.duration);
+    el.addEventListener('timeupdate', onTime);
+    el.addEventListener('loadedmetadata', onMeta);
+    return () => {
+      el.removeEventListener('timeupdate', onTime);
+      el.removeEventListener('loadedmetadata', onMeta);
+    };
+  }, [videoSrc]);
+
   const cyclePlaybackRate = useCallback(() => {
     setPlaybackRate((r) => {
       const idx = PLAYBACK_RATES.indexOf(r as typeof PLAYBACK_RATES[number]);
@@ -197,6 +219,24 @@ export function PreviewPane() {
             >
               {playbackRate}x
             </button>
+            <span
+              aria-label={`Elapsed time ${formatTime(currentTime)} of ${formatTime(duration)}`}
+              title={`${formatTime(currentTime)} / ${formatTime(duration)}`}
+              style={{
+                position: 'absolute',
+                bottom: 'var(--space-1)',
+                left: 'var(--space-1)',
+                padding: '2px 6px',
+                fontSize: '10px',
+                opacity: 0.85,
+                background: 'rgba(0,0,0,0.5)',
+                color: '#fff',
+                borderRadius: '2px',
+                pointerEvents: 'none',
+              }}
+            >
+              {formatTime(currentTime)} / {formatTime(duration)}
+            </span>
           </div>
         ) : (
           <div style={{ color: 'var(--color-text-muted)' }}>Preparing...</div>
