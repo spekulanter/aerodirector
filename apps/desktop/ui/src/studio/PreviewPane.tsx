@@ -55,21 +55,30 @@ export function PreviewPane() {
   const takeSnapshot = useCallback(() => {
     const video = videoRef.current;
     if (!video || video.readyState < 2) return;
+    if (!video.videoWidth || !video.videoHeight) return;
     const canvas = document.createElement('canvas');
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.drawImage(video, 0, 0);
-    canvas.toBlob((blob) => {
-      if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `preview-frame-${Date.now()}.png`;
-      a.click();
-      URL.revokeObjectURL(url);
-    }, 'image/png');
+    try {
+      ctx.drawImage(video, 0, 0);
+    } catch {
+      return;
+    }
+    try {
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `preview-frame-${Date.now()}.png`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }, 'image/png');
+    } catch {
+      // SecurityError: canvas tainted by cross-origin video frame — nothing to do.
+    }
   }, []);
 
   useEffect(() => {
@@ -219,30 +228,20 @@ export function PreviewPane() {
             </button>
             <button
               type="button"
+              className="Button"
               onClick={takeSnapshot}
               title="Save current frame as PNG"
               aria-label="Save snapshot of current frame"
               style={{
                 position: 'absolute',
-                bottom: 'var(--space-2, 8px)',
-                left: 'var(--space-2, 8px)',
-                zIndex: 2,
-                width: 28,
-                height: 28,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                background: 'rgba(0,0,0,0.55)',
-                color: '#fff',
-                border: '1px solid rgba(255,255,255,0.2)',
-                borderRadius: 4,
-                cursor: 'pointer',
-                fontSize: 14,
-                lineHeight: 1,
-                padding: 0,
+                bottom: 'var(--space-1)',
+                left: 'var(--space-1)',
+                padding: '2px 6px',
+                fontSize: '10px',
+                opacity: 0.85,
               }}
             >
-              📸
+              📸 Save frame
             </button>
           </div>
         ) : (
