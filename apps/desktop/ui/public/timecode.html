@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Timecode Calculator</title>
+  <link rel="stylesheet" href="/timecode.css" />
+</head>
+<body>
+  <div class="calc">
+    <h1 class="calc-title">Timecode Calculator</h1>
+
+    <div class="calc-section">
+      <label class="calc-label" for="frame-rate">Frame Rate</label>
+      <select id="frame-rate" class="calc-select">
+        <option value="24">24 fps</option>
+        <option value="24000/1001">23.976 fps (24000/1001)</option>
+        <option value="25">25 fps</option>
+        <option value="30">30 fps</option>
+        <option value="30000/1001" selected>29.97 fps (30000/1001)</option>
+        <option value="48">48 fps</option>
+        <option value="50">50 fps</option>
+        <option value="60">60 fps</option>
+        <option value="60000/1001">59.94 fps (60000/1001)</option>
+      </select>
+    </div>
+
+    <div class="calc-section">
+      <label class="calc-label" for="tc-input">Timecode (HH:MM:SS:FF)</label>
+      <input id="tc-input" class="calc-input" type="text" placeholder="00:00:00:00" autocomplete="off" spellcheck="false" />
+      <div id="tc-error" class="calc-error" hidden></div>
+    </div>
+
+    <div class="calc-results" id="results">
+      <div class="calc-row">
+        <span class="calc-row-label">Total frames</span>
+        <span class="calc-row-value" id="r-frames">0</span>
+      </div>
+      <div class="calc-row">
+        <span class="calc-row-label">Duration (seconds)</span>
+        <span class="calc-row-value" id="r-seconds">0.000</span>
+      </div>
+      <div class="calc-row">
+        <span class="calc-row-label">Flicks (100ns ticks)</span>
+        <span class="calc-row-value" id="r-flicks">0</span>
+      </div>
+    </div>
+
+    <div class="calc-section">
+      <label class="calc-label">Arithmetic</label>
+      <div class="calc-arith">
+        <input id="arith-frames" class="calc-input calc-input-sm" type="number" placeholder="frames" min="0" value="0" />
+        <button id="btn-add" class="calc-btn" type="button">Add</button>
+        <button id="btn-sub" class="calc-btn" type="button">Subtract</button>
+      </div>
+    </div>
+
+    <div class="calc-section">
+      <label class="calc-label">Convert from frames</label>
+      <div class="calc-arith">
+        <input id="from-frames" class="calc-input calc-input-sm" type="number" placeholder="frames" min="0" value="0" />
+        <button id="btn-convert" class="calc-btn" type="button">Convert</button>
+      </div>
+      <div id="from-frames-result" class="calc-from-result" hidden></div>
+    </div>
+  </div>
+  <script type="module" src="/timecode.js"></script>
+</body>
+</html>

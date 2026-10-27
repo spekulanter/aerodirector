@@ -1,0 +1,143 @@
+:root {
+  --bg: #121212;
+  --surface: #1e1e1e;
+  --panel: #252525;
+  --text: #e0e0e0;
+  --muted: #9e9e9e;
+  --primary: #0078d4;
+  --primary-hover: #005a9e;
+  --danger: #d13438;
+  --border: #333;
+  --radius: 4px;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 13px;
+  padding: 12px;
+  user-select: none;
+}
+
+.calc {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 380px;
+  margin: 0 auto;
+}
+
+.calc-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.calc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.calc-label {
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.calc-select,
+.calc-input {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 6px 8px;
+  font-size: 13px;
+  font-family: "Cascadia Code", "Fira Code", "Consolas", monospace;
+  outline: none;
+  width: 100%;
+}
+
+.calc-select:focus,
+.calc-input:focus {
+  border-color: var(--primary);
+}
+
+.calc-input-sm {
+  width: 100px;
+  flex: none;
+}
+
+.calc-error {
+  color: var(--danger);
+  font-size: 11px;
+}
+
+.calc-results {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.calc-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.calc-row-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.calc-row-value {
+  font-family: "Cascadia Code", "Fira Code", "Consolas", monospace;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.calc-arith {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.calc-btn {
+  background: var(--primary);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius);
+  padding: 6px 12px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.calc-btn:hover {
+  background: var(--primary-hover);
+}
+
+.calc-btn:active {
+  transform: translateY(1px);
+}
+
+.calc-from-result {
+  font-family: "Cascadia Code", "Fira Code", "Consolas", monospace;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 6px 8px;
+  margin-top: 4px;
+}
