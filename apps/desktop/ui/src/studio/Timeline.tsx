@@ -15,6 +15,7 @@ import { dragReorderAction } from './dragReorderModel';
 import type { ClipBox } from './dragReorderModel';
 import { trimAction, trimFromKeyEvent } from './trimModel';
 import { resolveManualGrid } from './timelineGrid';
+import { timelineContentDuration } from './timelineContentDuration';
 
 interface Box {
   left: number;
@@ -391,6 +392,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   };
 
   const end = clips.length > 0 ? Math.max(...clips.map(clipEnd)) : 0;
+  const contentDuration = timelineContentDuration(clips);
 
   // Clip the playhead is inside (if any) and local time within that clip.
   const playheadClip = clips.find((c) => c.sequence_start <= playhead && playhead < clipEnd(c)) ?? null;
@@ -407,6 +409,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           </span>
         )}
         <span className="StatusMono">end {timecode(end)}</span>
+        <span className="StatusMono" title="Total clip content duration (excludes gaps)">content {timecode(contentDuration)}</span>
         <button
           type="button"
           className="Button"
