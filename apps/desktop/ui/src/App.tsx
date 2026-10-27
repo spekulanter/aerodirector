@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Screen } from './screens/types';
 import { Home } from './screens/Home';
 import { Import } from './screens/Import';
@@ -25,9 +25,20 @@ function Shell() {
   const [showAbout, setShowAbout] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [revealStatus, setRevealStatus] = useState<'idle' | 'revealed' | 'failed'>('idle');
+  const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const revealGenerationRef = useRef(0);
   const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, closeProject, undo, redo } =
     useProject();
   const { generationBusy } = useJobs();
+
+  // Clean up reveal timer on unmount to prevent memory leaks
+  useEffect(() => {
+    return () => {
+      if (revealTimerRef.current !== null) {
+        clearTimeout(revealTimerRef.current);
+      }
+    };
+  }, []);
 
   // Prompt the user before closing the browser tab or native window while the
   // open project has unsaved changes. The Tauri WebView2 forwards the native
@@ -56,13 +67,34 @@ function Shell() {
 
   const handleShowInFolder = async () => {
     if (!state?.project_path || mode !== 'native') return;
+    // Bump generation to invalidate any pending timeout from a previous reveal
+    const thisGeneration = ++revealGenerationRef.current;
+    // Clear any existing timer before starting a new one
+    if (revealTimerRef.current !== null) {
+      clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
     try {
       await nativeApi.revealInExplorer(state.project_path);
-      setRevealStatus('revealed');
+      // Only update status if this is still the newest request
+      if (revealGenerationRef.current === thisGeneration) {
+        setRevealStatus('revealed');
+      }
     } catch {
-      setRevealStatus('failed');
+      if (revealGenerationRef.current === thisGeneration) {
+        setRevealStatus('failed');
+      }
     }
-    setTimeout(() => setRevealStatus('idle'), 2000);
+    // Only schedule timeout if this is still the newest request
+    if (revealGenerationRef.current === thisGeneration) {
+      revealTimerRef.current = setTimeout(() => {
+        // Only reset to idle if this timeout is still the newest
+        if (revealGenerationRef.current === thisGeneration) {
+          setRevealStatus('idle');
+          revealTimerRef.current = null;
+        }
+      }, 2000);
+    }
   };
 
   const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
