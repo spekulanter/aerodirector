@@ -18,17 +18,43 @@ interface InspectorProps {
 export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }: InspectorProps) {
   const { edit, sequenceRate, state, busy, mode } = useProject();
   const clips = state?.timeline.clips ?? [];
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setCopyStatus('idle');
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, [clip?.clip_id]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleCopyId = useCallback(async () => {
     if (!clip) return;
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    if (typeof navigator === 'undefined' || !navigator.clipboard) {
+      setCopyStatus('failed');
+      copyTimerRef.current = setTimeout(() => { setCopyStatus('idle'); copyTimerRef.current = null; }, 2000);
+      return;
+    }
     try {
       await navigator.clipboard.writeText(clip.clip_id);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      setCopyStatus('copied');
     } catch {
-      // Clipboard write can fail in some contexts; silently ignore
+      setCopyStatus('failed');
     }
+    copyTimerRef.current = setTimeout(() => { setCopyStatus('idle'); copyTimerRef.current = null; }, 2000);
   }, [clip]);
 
   return (
@@ -51,12 +77,17 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
                 cursor: 'pointer',
                 fontSize: '10px',
                 padding: '1px 6px',
-                color: copied ? 'var(--color-primary)' : 'var(--color-text-muted)',
+                color: copyStatus === 'copied' ? 'var(--color-text-success, #4caf50)'
+                  : copyStatus === 'failed' ? 'var(--color-text-error, #f44336)'
+                  : 'var(--color-text-muted)',
                 transition: 'color 0.2s',
               }}
             >
-              {copied ? '✓ Copied' : '⧉ Copy ID'}
+              {copyStatus === 'copied' ? '✓ Copied' : copyStatus === 'failed' ? '✗ Failed' : '⧉ Copy ID'}
             </button>
+          </div>
+          <div aria-live="polite" role="status" style={{ position: 'absolute', left: '-9999px', width: '1px', height: '1px', overflow: 'hidden' }}>
+            {copyStatus === 'copied' ? 'Clip ID copied to clipboard' : copyStatus === 'failed' ? 'Failed to copy clip ID' : ''}
           </div>
           <ClipInfoSection clip={clip} sequenceRate={sequenceRate} edit={edit} busy={busy} mode={mode} />
           <AudioSection key={clip.clip_id} clip={clip} edit={edit} />

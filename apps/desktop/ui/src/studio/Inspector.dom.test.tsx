@@ -8,7 +8,7 @@ function mockClip(id: string): TimelineClip {
     clip_id: id,
     media_id: 'media_123',
     sequence_start: 0,
-    duration: 705600000, // 1 second at 705600000 ticks/sec
+    duration: 705600000,
     source_in: { num: '0', den: '1' },
     source_out: { num: '1', den: '1' },
     protected: false,
@@ -16,6 +16,18 @@ function mockClip(id: string): TimelineClip {
     audio_fade_in: 0,
     audio_fade_out: 0,
   } as TimelineClip;
+}
+
+function renderInspector(clip: TimelineClip | null) {
+  return render(
+    <Inspector
+      clip={clip}
+      onExport={() => {}}
+      onQuickAdjust={() => {}}
+      onImport={() => {}}
+      disabled={false}
+    />,
+  );
 }
 
 describe('Inspector Copy Clip ID', () => {
@@ -29,16 +41,7 @@ describe('Inspector Copy Clip ID', () => {
   });
 
   it('renders copy button when clip is selected', () => {
-    const clip = mockClip('clip_abc123def456');
-    const { getByRole } = render(
-      <Inspector
-        clip={clip}
-        onExport={() => {}}
-        onQuickAdjust={() => {}}
-        onImport={() => {}}
-        disabled={false}
-      />,
-    );
+    const { getByRole } = renderInspector(mockClip('clip_abc123def456'));
 
     const copyButton = getByRole('button', { name: /copy clip id/i });
     expect(copyButton).toBeTruthy();
@@ -46,61 +49,93 @@ describe('Inspector Copy Clip ID', () => {
   });
 
   it('copies full clip ID to clipboard when button is clicked', async () => {
-    const clip = mockClip('clip_abc123def456');
-    const { getByRole } = render(
-      <Inspector
-        clip={clip}
-        onExport={() => {}}
-        onQuickAdjust={() => {}}
-        onImport={() => {}}
-        disabled={false}
-      />,
-    );
-
-    const copyButton = getByRole('button', { name: /copy clip id/i });
+    const { getByRole } = renderInspector(mockClip('clip_abc123def456'));
 
     await act(async () => {
-      copyButton.click();
+      getByRole('button', { name: /copy clip id/i }).click();
       await new Promise((r) => setTimeout(r, 0));
     });
 
     expect(writeTextMock).toHaveBeenCalledWith('clip_abc123def456');
   });
 
-  it('shows copied feedback after clicking', async () => {
-    const clip = mockClip('clip_abc123def456');
-    const { getByRole } = render(
-      <Inspector
-        clip={clip}
-        onExport={() => {}}
-        onQuickAdjust={() => {}}
-        onImport={() => {}}
-        disabled={false}
-      />,
-    );
-
-    const copyButton = getByRole('button', { name: /copy clip id/i });
+  it('shows copied feedback after successful copy', async () => {
+    const { getByRole } = renderInspector(mockClip('clip_abc123def456'));
 
     await act(async () => {
-      copyButton.click();
+      getByRole('button', { name: /copy clip id/i }).click();
       await new Promise((r) => setTimeout(r, 0));
     });
 
-    expect(copyButton.textContent).toContain('✓ Copied');
+    expect(getByRole('button', { name: /copy clip id/i }).textContent).toContain('✓ Copied');
   });
 
-  it('does not render copy button when no clip is selected', () => {
-    const { queryByRole } = render(
+  it('shows failed feedback when clipboard write throws', async () => {
+    writeTextMock.mockRejectedValueOnce(new Error('denied'));
+    const { getByRole } = renderInspector(mockClip('clip_abc123def456'));
+
+    await act(async () => {
+      getByRole('button', { name: /copy clip id/i }).click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(getByRole('button', { name: /copy clip id/i }).textContent).toContain('✗ Failed');
+  });
+
+  it('shows failed feedback when clipboard API is unavailable', async () => {
+    Object.assign(navigator, { clipboard: undefined });
+    const { getByRole } = renderInspector(mockClip('clip_abc123def456'));
+
+    await act(async () => {
+      getByRole('button', { name: /copy clip id/i }).click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(getByRole('button', { name: /copy clip id/i }).textContent).toContain('✗ Failed');
+  });
+
+  it('resets copy status when selected clip changes', async () => {
+    const clip1 = mockClip('clip_aaa');
+    const clip2 = mockClip('clip_bbb');
+    const { getByRole, rerender } = renderInspector(clip1);
+
+    await act(async () => {
+      getByRole('button', { name: /copy clip id/i }).click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(getByRole('button', { name: /copy clip id/i }).textContent).toContain('✓ Copied');
+
+    rerender(
       <Inspector
-        clip={null}
+        clip={clip2}
         onExport={() => {}}
         onQuickAdjust={() => {}}
         onImport={() => {}}
         disabled={false}
       />,
     );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
 
-    const copyButton = queryByRole('button', { name: /copy clip id/i });
-    expect(copyButton).toBeNull();
+    expect(getByRole('button', { name: /copy clip id/i }).textContent).toContain('Copy ID');
+  });
+
+  it('does not render copy button when no clip is selected', () => {
+    const { queryByRole } = renderInspector(null);
+    expect(queryByRole('button', { name: /copy clip id/i })).toBeNull();
+  });
+
+  it('announces copy status via aria-live region', async () => {
+    const { container } = renderInspector(mockClip('clip_abc123def456'));
+
+    await act(async () => {
+      container.querySelector('button')!.click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    const status = container.querySelector('[aria-live="polite"]');
+    expect(status).toBeTruthy();
+    expect(status!.textContent).toContain('Clip ID copied to clipboard');
   });
 });
