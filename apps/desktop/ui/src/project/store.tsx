@@ -73,6 +73,7 @@ interface ProjectContextValue {
   openProjectByPath: (path: string) => Promise<boolean>;
   save: () => Promise<boolean>;
   saveAs: () => Promise<boolean>;
+  revertProject: () => Promise<boolean>;
   closeProject: () => Promise<boolean>;
   refresh: () => Promise<boolean>;
   edit: (requests: EditRequest | EditRequest[]) => Promise<boolean>;
@@ -341,6 +342,35 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     [api, run, saveAs],
   );
 
+  const revertProject = useCallback(
+    () =>
+      run(async () => {
+        if (api.mode !== 'native') {
+          setNotice('Revert is not available in demo mode.');
+          return;
+        }
+        const current = stateRef.current;
+        const path = current?.project_path ?? null;
+        if (!path) {
+          setNotice('Nothing to revert — project has not been saved yet.');
+          return;
+        }
+        if (current?.dirty) {
+          const confirmed = window.confirm(
+            'Revert to Saved?\n\nAll unsaved changes will be lost. This cannot be undone.',
+          );
+          if (!confirmed) {
+            setNotice('Revert cancelled.');
+            return;
+          }
+        }
+        await nativeApi.openProject(path);
+        setState(await api.getState());
+        setNotice('Reverted to saved.');
+      }),
+    [api, run],
+  );
+
   const closeProject = useCallback(
     () =>
       run(async () => {
@@ -416,13 +446,14 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       openProjectByPath,
       save,
       saveAs,
+      revertProject,
       closeProject,
       refresh,
       edit,
       undo,
       redo,
     }),
-    [api.mode, state, session.current, rate, retrySequenceRate, busy, failure, notice, newProject, openProject, openProjectByPath, save, saveAs, closeProject, refresh, edit, undo, redo],
+    [api.mode, state, session.current, rate, retrySequenceRate, busy, failure, notice, newProject, openProject, openProjectByPath, save, saveAs, revertProject, closeProject, refresh, edit, undo, redo],
   );
 
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;
