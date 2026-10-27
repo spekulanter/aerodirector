@@ -120,6 +120,22 @@ describe("parseFrameRate", () => {
   it("rejects division by zero", () => {
     assert.equal(parseFrameRate("30/0"), null);
   });
+
+  it("rejects trailing junk like '30fps'", () => {
+    assert.equal(parseFrameRate("30fps"), null);
+  });
+
+  it("rejects trailing junk like '29.97 Hz'", () => {
+    assert.equal(parseFrameRate("29.97 Hz"), null);
+  });
+
+  it("rejects leading junk like 'fps30'", () => {
+    assert.equal(parseFrameRate("fps30"), null);
+  });
+
+  it("rejects embedded junk like '30 fps extra'", () => {
+    assert.equal(parseFrameRate("30 fps extra"), null);
+  });
 });
 
 describe("formatFrameRate", () => {
@@ -407,6 +423,13 @@ describe("validateFrameRateInput", () => {
     var result = validateFrameRateInput("");
     assert.equal(result.value, null);
     assert.ok(result.error !== null);
+  });
+
+  it("returns error for trailing junk like '30fps'", () => {
+    var result = validateFrameRateInput("30fps");
+    assert.equal(result.value, null);
+    assert.ok(result.error !== null);
+    assert.ok(result.error.includes("Invalid frame rate"));
   });
 });
 

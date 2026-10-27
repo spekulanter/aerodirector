@@ -73,8 +73,10 @@ export function parseFrameRate(str) {
     return num / den;
   }
 
-  // Try plain number format
-  var fps = parseFloat(trimmed);
+  // Try plain number format — strict: reject trailing junk like "30fps"
+  var plainMatch = trimmed.match(/^(\d+(?:\.\d+)?)$/);
+  if (!plainMatch) return null;
+  var fps = parseFloat(plainMatch[1]);
   if (!Number.isFinite(fps) || fps <= 0) return null;
   return fps;
 }
