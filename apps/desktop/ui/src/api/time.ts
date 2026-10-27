@@ -152,23 +152,36 @@ export function formatFrameTimecode(frames: bigint, rate: Rational): string {
 }
 
 // Human-readable duration like "2 min 30 sec" or "1 hr 15 min".
+// Input: flicks (absolute time), fpsNum/fpsDen (frame rate as rational).
+// Uses exact rational arithmetic: frames = floor(flicks * fpsNum / (FLICKS_PER_SECOND * fpsDen)),
+// then seconds = floor(frames * fpsDen / fpsNum). No ceil(fps) approximation.
 // Omits zero components (e.g., "45 sec" not "0 min 45 sec").
-// Returns "0 sec" for zero or negative input.
-export function formatDuration(flicks: number, fpsNum: number, fpsDen: number): string {
+// Returns "0 sec" for zero or negative input. Throws on invalid rate.
+export function formatDurationWithRate(flicks: number, fpsNum: number, fpsDen: number): string {
   if (flicks <= 0) return '0 sec';
+  if (!Number.isFinite(flicks) || !Number.isInteger(flicks)) {
+    throw new RangeError('flicks must be a finite integer');
+  }
+  if (!Number.isFinite(fpsNum) || !Number.isFinite(fpsDen)) {
+    throw new RangeError('frame rate must be finite');
+  }
+  if (!Number.isInteger(fpsNum) || !Number.isInteger(fpsDen)) {
+    throw new RangeError('frame rate components must be integers');
+  }
+  if (fpsNum <= 0 || fpsDen <= 0) {
+    throw new RangeError('frame rate must be positive');
+  }
 
   const f = BigInt(flicks);
   const num = BigInt(fpsNum);
   const den = BigInt(fpsDen);
 
-  // frames = floor(flicks × fpsNum / (705600000 × fpsDen))
+  // frames = floor(flicks × fpsNum / (705600000 × fpsDen)) — exact rational
   const frames = (f * num) / (FLICKS_PER_SECOND * den);
 
-  // the nominal timecode base = ceil(fpsNum / fpsDen)
-  const fps = (num + den - 1n) / den;
-  if (fps === 0n) return '0 sec';
+  // totalSeconds = floor(frames × fpsDen / fpsNum) — exact rational back-conversion
+  const totalSeconds = (frames * den) / num;
 
-  const totalSeconds = frames / fps;
   const h = Number(totalSeconds / 3600n);
   const m = Number((totalSeconds % 3600n) / 60n);
   const s = Number(totalSeconds % 60n);

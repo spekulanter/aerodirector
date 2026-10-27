@@ -1,4 +1,4 @@
-import { formatSeqTime, formatDuration, computeFitZoom } from './time.ts';
+import { formatSeqTime, formatDurationWithRate, computeFitZoom } from './time.ts';
 
 // 30000/1001 fps
 const fpsNum = 30000;
@@ -99,28 +99,71 @@ assertClose(
   2.0,
 );
 
-// formatDuration — zero and negative input
-assertEqual(formatDuration(0, fpsNum, fpsDen), '0 sec');
-assertEqual(formatDuration(-100, fpsNum, fpsDen), '0 sec');
+// formatDurationWithRate — zero and negative input
+assertEqual(formatDurationWithRate(0, fpsNum, fpsDen), '0 sec');
+assertEqual(formatDurationWithRate(-100, fpsNum, fpsDen), '0 sec');
 
-// formatDuration — seconds only (45 sec at 30000/1001 fps)
-// 45 seconds = 45 * 30 frames = 1350 frames = 1350 * 23543520 flicks = 31783752000
-assertEqual(formatDuration(31783752000, fpsNum, fpsDen), '45 sec');
+// formatDurationWithRate — seconds only (45 sec at 30000/1001 fps)
+// Exact rational: frames = floor(flicks * 30000 / (705600000 * 1001))
+// For 45 sec: min frames where floor(frames * 1001 / 30000) = 45 → frames = 1349
+// flicks = 1349 * 23543520 = 31760208480
+assertEqual(formatDurationWithRate(31760208480, fpsNum, fpsDen), '45 sec');
 
-// formatDuration — minutes and seconds (2 min 30 sec)
-// 150 seconds = 150 * 30 = 4500 frames = 4500 * 23543520 = 105945840000
-assertEqual(formatDuration(105945840000, fpsNum, fpsDen), '2 min 30 sec');
+// formatDurationWithRate — minutes and seconds (2 min 30 sec = 150 sec)
+// frames = 4496, flicks = 4496 * 23543520 = 105851665920
+assertEqual(formatDurationWithRate(105851665920, fpsNum, fpsDen), '2 min 30 sec');
 
-// formatDuration — hours, minutes, seconds (1 hr 10 min)
-// 4200 seconds = 4200 * 30 = 126000 frames = 126000 * 23543520 = 2966483520000
-assertEqual(formatDuration(2966483520000, fpsNum, fpsDen), '1 hr 10 min');
+// formatDurationWithRate — hours and minutes (1 hr 10 min = 4200 sec)
+// frames = 125875, flicks = 125875 * 23543520 = 2963540580000
+assertEqual(formatDurationWithRate(2963540580000, fpsNum, fpsDen), '1 hr 10 min');
 
-// formatDuration — exact hours (omit minutes and seconds)
-// 3600 seconds = 108000 frames = 2542700160000 flicks
-assertEqual(formatDuration(2542700160000, fpsNum, fpsDen), '1 hr');
+// formatDurationWithRate — exact hours (1 hr = 3600 sec)
+// frames = 107893, flicks = 107893 * 23543520 = 2540181003360
+assertEqual(formatDurationWithRate(2540181003360, fpsNum, fpsDen), '1 hr');
 
-// formatDuration — exact minutes (omit seconds)
-// 120 seconds = 3600 frames = 84756672000 flicks
-assertEqual(formatDuration(84756672000, fpsNum, fpsDen), '2 min');
+// formatDurationWithRate — exact minutes (2 min = 120 sec)
+// frames = 3597, flicks = 3597 * 23543520 = 84686041440
+assertEqual(formatDurationWithRate(84686041440, fpsNum, fpsDen), '2 min');
+
+// formatDurationWithRate — boundary: 1 frame at 30000/1001 is sub-second (0 sec)
+// 1 frame = 23543520 flicks, floor(1 * 1001 / 30000) = 0
+assertEqual(formatDurationWithRate(23543520, fpsNum, fpsDen), '0 sec');
+
+// formatDurationWithRate — fractional rate 24000/1001 (23.976 fps)
+// 45 sec at 24000/1001: frames = 1079, flicks = 1079 * 29429400 = 31754322600
+assertEqual(formatDurationWithRate(31754322600, 24000, 1001), '45 sec');
+
+// formatDurationWithRate — 1-hour boundary at 24000/1001
+// 3600 sec: frames = 86314, flicks = 86314 * 29429400 = 2540169231600
+assertEqual(formatDurationWithRate(2540169231600, 24000, 1001), '1 hr');
+
+// formatDurationWithRate — integer rate 24/1
+// 25 sec at 24 fps: frames = 600, flicks = 600 * (705600000/24) = 600 * 29400000 = 17640000000
+assertEqual(formatDurationWithRate(17640000000, 24, 1), '25 sec');
+
+// formatDurationWithRate — validation: zero fps
+let threw = false;
+try { formatDurationWithRate(1000, 0, 1); } catch { threw = true; }
+if (!threw) throw new Error('expected throw for fpsNum=0');
+
+// formatDurationWithRate — validation: negative fps
+threw = false;
+try { formatDurationWithRate(1000, -30, 1); } catch { threw = true; }
+if (!threw) throw new Error('expected throw for negative fpsNum');
+
+// formatDurationWithRate — validation: zero denominator
+threw = false;
+try { formatDurationWithRate(1000, 30, 0); } catch { threw = true; }
+if (!threw) throw new Error('expected throw for fpsDen=0');
+
+// formatDurationWithRate — validation: non-integer flicks
+threw = false;
+try { formatDurationWithRate(1.5, 30, 1); } catch { threw = true; }
+if (!threw) throw new Error('expected throw for non-integer flicks');
+
+// formatDurationWithRate — validation: NaN
+threw = false;
+try { formatDurationWithRate(NaN, 30, 1); } catch { threw = true; }
+if (!threw) throw new Error('expected throw for NaN flicks');
 
 console.log('time.test.ts passed');
