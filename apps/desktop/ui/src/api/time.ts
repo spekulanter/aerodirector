@@ -119,3 +119,18 @@ export function formatFrameTimecode(frames: bigint, rate: Rational): string {
   const ff = frames % fps;
   return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}:${ff.toString().padStart(2, '0')}`;
 }
+
+// Compact duration format: "M:SS" for durations under 1 hour, "H:MM:SS" otherwise.
+// Omits frame counter for human-readable duration display.
+export function formatDurationCompact(frames: bigint, rate: Rational): string {
+  const fps = (rate.num + rate.den - 1n) / rate.den;
+  if (fps === 0n) return '0:00';
+  const totalSeconds = frames / fps;
+  const h = totalSeconds / 3600n;
+  const m = (totalSeconds % 3600n) / 60n;
+  const s = totalSeconds % 60n;
+  if (h > 0n) {
+    return `${h.toString()}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  }
+  return `${m.toString()}:${s.toString().padStart(2, '0')}`;
+}
