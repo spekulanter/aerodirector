@@ -9,6 +9,7 @@ import { nativeApi } from '../api/native';
 import { useJobs } from '../project/jobStore';
 import { applyPickerResult, canRetryExport, defaultExportName, resolveStartExport } from './exportModel';
 import { getSavedPreset, getSavedOutputDir, savePreset, saveOutputDir, directoryFromPath, buildOutputPath } from './exportPreferences';
+import { copyFilenameToClipboard } from './MediaBin';
 import type { ExportPreset } from '../bindings';
 
 function formatWallTime(ms: number): string {
@@ -144,7 +145,10 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                         Show in File Explorer
                       </Button>
                       <Button
-                        onClick={() => void navigator.clipboard.writeText(activeJob.completion!.path!)}
+                        onClick={async () => {
+                          const result = await copyFilenameToClipboard(activeJob.completion!.path!);
+                          if (!result.ok) setErrorMsg('Failed to copy path to clipboard.');
+                        }}
                       >
                         Copy path
                       </Button>
