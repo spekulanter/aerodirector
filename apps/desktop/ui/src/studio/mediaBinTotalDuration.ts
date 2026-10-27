@@ -1,62 +1,42 @@
 import type { MediaDescriptor } from '../bindings';
 
-interface Rational {
-  num: bigint;
-  den: bigint;
+const FLICKS_PER_SECOND = 705600000n;
+
+/**
+ * Computes elapsed flicks for a single clip using its own frame rate.
+ * elapsed = frame_count * rate.den * FLICKS_PER_SECOND / rate.num
+ * Uses exact bigint arithmetic — no floating-point, no ceil/floor of fps.
+ */
+function clipElapsedFlicks(frameCount: number, rateNum: number, rateDen: number): bigint {
+  const frames = BigInt(Math.max(0, frameCount));
+  const num = BigInt(rateNum);
+  const den = BigInt(rateDen);
+  if (num === 0n) return 0n;
+  return (frames * den * FLICKS_PER_SECOND) / num;
 }
 
-function parseFrameRate(rate: string): Rational | null {
-  const m = /^(\d+)\/(\d+)$/.exec(rate);
-  if (!m) return null;
-  const num = BigInt(m[1]);
-  const den = BigInt(m[2]);
-  if (num === 0n || den === 0n) return null;
-  // Reduce rational
-  const gcd = (a: bigint, b: bigint): bigint => b === 0n ? a : gcd(b, a % b);
-  const g = gcd(num < 0n ? -num : num, den < 0n ? -den : den);
-  return { num: num / g, den: den / g };
-}
-
-function formatFrameTimecode(frames: bigint, rate: Rational): string {
-  const fps = (rate.num + rate.den - 1n) / rate.den;
-  if (fps === 0n) return '00:00:00:00';
-  const totalSeconds = frames / fps;
+function formatElapsedFlicks(totalFlicks: bigint): string {
+  if (totalFlicks <= 0n) return '00:00:00';
+  const totalSeconds = totalFlicks / FLICKS_PER_SECOND;
   const h = totalSeconds / 3600n;
   const m = (totalSeconds % 3600n) / 60n;
   const s = totalSeconds % 60n;
-  const ff = frames % fps;
-  return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}:${ff.toString().padStart(2, '0')}`;
+  return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 }
 
 /**
- * Computes the total duration of all media items in the bin.
- * Sums frame counts and formats using the most common frame rate.
- * Returns "—" if no media or no valid frame rate.
+ * Computes total elapsed duration of all media items in the bin.
+ * Each clip's elapsed time is computed using its own frame rate (exact rational),
+ * then summed. This is correct for mixed-rate libraries.
+ * Returns "—" if no media, "00:00:00" if all clips have zero frames.
  */
 export function computeTotalDuration(media: MediaDescriptor[]): string {
   if (media.length === 0) return '—';
 
-  const totalFrames = media.reduce((sum, m) => sum + Math.max(0, m.frame_count), 0);
-  if (totalFrames === 0) return '00:00:00:00';
-
-  // Find the most common frame rate
-  const rateCounts = new Map<string, number>();
+  let totalFlicks = 0n;
   for (const m of media) {
-    const key = `${m.frame_rate.num}/${m.frame_rate.den}`;
-    rateCounts.set(key, (rateCounts.get(key) || 0) + 1);
+    totalFlicks += clipElapsedFlicks(m.frame_count, m.frame_rate.num, m.frame_rate.den);
   }
 
-  let dominantRate = '';
-  let maxCount = 0;
-  for (const [key, count] of rateCounts) {
-    if (count > maxCount) {
-      maxCount = count;
-      dominantRate = key;
-    }
-  }
-
-  const rate = parseFrameRate(dominantRate);
-  if (!rate) return '—';
-
-  return formatFrameTimecode(BigInt(totalFrames), rate);
+  return formatElapsedFlicks(totalFlicks);
 }

@@ -107,7 +107,7 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
           )}
           {sortedMedia.length > 0 && totalDuration !== '—' && (
             <span style={{ color: 'var(--color-text-muted)', fontSize: '10px', marginLeft: 'var(--space-2)' }}>
-              · Total: {totalDuration}
+              · Total elapsed: {totalDuration}
             </span>
           )}
         </span>

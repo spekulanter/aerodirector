@@ -47,38 +47,41 @@ function makeMedia(frameCount: number, rateNum: number, rateDen: number): MediaD
 // Empty list returns "—"
 assert(computeTotalDuration([]) === '—', 'empty list → —');
 
-// Single item at 30fps: 90 frames = 3 seconds = 00:00:03:00
+// Single item at 30fps: 90 frames = 3 seconds = 00:00:03
 const single30 = [makeMedia(90, 30, 1)];
-assert(computeTotalDuration(single30) === '00:00:03:00', 'single 30fps item → 00:00:03:00');
+assert(computeTotalDuration(single30) === '00:00:03', 'single 30fps item → 00:00:03');
 
-// Multiple items at same rate: 30 + 60 = 90 frames at 30fps = 00:00:03:00
+// Multiple items at same rate: 30 + 60 = 90 frames at 30fps = 3s
 const multi30 = [makeMedia(30, 30, 1), makeMedia(60, 30, 1)];
-assert(computeTotalDuration(multi30) === '00:00:03:00', 'multiple same-rate items → summed');
-
-// Mixed rates: dominant rate wins (2 items at 24fps, 1 at 30fps)
-const mixed = [makeMedia(24, 24, 1), makeMedia(48, 24, 1), makeMedia(30, 30, 1)];
-// Total frames = 24 + 48 + 30 = 102, dominant = 24fps
-// 102 frames at 24fps = 4 seconds + 6 frames = 00:00:04:06
-assert(computeTotalDuration(mixed) === '00:00:04:06', 'mixed rates → dominant rate formatting');
+assert(computeTotalDuration(multi30) === '00:00:03', 'multiple same-rate items → summed');
 
 // Zero frame count items
 const zeroFrames = [makeMedia(0, 30, 1), makeMedia(0, 30, 1)];
-assert(computeTotalDuration(zeroFrames) === '00:00:00:00', 'zero frames → 00:00:00:00');
+assert(computeTotalDuration(zeroFrames) === '00:00:00', 'zero frames → 00:00:00');
 
-// NTSC rate: 30000/1001 fps
+// NTSC rate: 30000 frames at 30000/1001 fps
+// elapsed = 30000 * 1001 / 30000 = 1001 seconds = 16m 41s
 const ntsc = [makeMedia(30000, 30000, 1001)];
-// 30000 frames at 29.97fps (30000/1001) = ~1001 seconds
-// fps = ceil(30000/1001) = 30
-// totalSeconds = 30000 / 30 = 1000
-// h=0, m=16, s=40, ff=0
-assert(computeTotalDuration(ntsc) === '00:16:40:00', 'NTSC rate → correct timecode');
+assert(computeTotalDuration(ntsc) === '00:16:41', 'NTSC 30000 frames at 30000/1001 → 00:16:41 (exact rational, not 00:16:40)');
 
 // Large frame count: 1 hour at 30fps = 108000 frames
 const oneHour = [makeMedia(108000, 30, 1)];
-assert(computeTotalDuration(oneHour) === '01:00:00:00', '1 hour → 01:00:00:00');
+assert(computeTotalDuration(oneHour) === '01:00:00', '1 hour → 01:00:00');
 
 // Negative frame count clamped to 0
 const negative = [makeMedia(-10, 30, 1)];
-assert(computeTotalDuration(negative) === '00:00:00:00', 'negative frames → clamped to 0');
+assert(computeTotalDuration(negative) === '00:00:00', 'negative frames → clamped to 0');
+
+// Mixed-rate: 2 clips at different rates with different durations
+// Clip A: 90 frames at 30/1 = 3.0 seconds
+// Clip B: 48 frames at 24/1 = 2.0 seconds
+// Total elapsed = 5.0 seconds
+const mixedRate = [makeMedia(90, 30, 1), makeMedia(48, 24, 1)];
+assert(computeTotalDuration(mixedRate) === '00:00:05', 'mixed-rate: 3s@30fps + 2s@24fps → 00:00:05');
+
+// Mixed-rate with NTSC: 30000 frames at 30000/1001 (≈1001s) + 90 frames at 30/1 (3s)
+// Total = 1001 + 3 = 1004 seconds = 16m 44s
+const mixedNtsc = [makeMedia(30000, 30000, 1001), makeMedia(90, 30, 1)];
+assert(computeTotalDuration(mixedNtsc) === '00:16:44', 'mixed NTSC+integer: 1001s + 3s → 00:16:44');
 
 console.log('mediaBinTotalDuration: all assertions passed');
