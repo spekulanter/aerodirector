@@ -132,6 +132,8 @@ export function Import({ setScreen }: ImportProps) {
     }
   };
 
+  const handleDismissError = () => setError(null);
+
   const handleClearImport = () => {
     setImportJobId(null);
     setLastImportPaths(null);
@@ -166,7 +168,7 @@ export function Import({ setScreen }: ImportProps) {
     <div className="Home">
       <h2>Import Media</h2>
       {failure && <ErrorBanner message={`${failure.code}: ${failure.message}`} />}
-      {error && <ErrorBanner message={error} />}
+      {error && <ErrorBanner message={error} onDismiss={handleDismissError} />}
       {mode === 'native' ? (
         <>
           {!importJob && (
