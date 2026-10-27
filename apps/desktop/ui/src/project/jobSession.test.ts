@@ -1,7 +1,7 @@
 // Lifecycle and ownership checks for project-session identity and One Tap job
 // adoption. Self-asserting script, same convention as jobReducer.test.ts.
 // Run: node --experimental-strip-types src/project/jobSession.test.ts
-import { decideInit, decideOpenOrCreate, decideResync, generationInFlight, hasActiveJob, initialSession, isOwnedBy, needsRefresh, recordOwner, selectGenerationJob, selectOneTapJob, selectOwnedJob, sessionReducer, timelineViewIsStale } from './jobSession.ts';
+import { decideInit, decideOpenOrCreate, decideResync, generationInFlight, hasActiveJob, countActiveJobs, initialSession, isOwnedBy, needsRefresh, recordOwner, selectGenerationJob, selectOneTapJob, selectOwnedJob, sessionReducer, timelineViewIsStale } from './jobSession.ts';
 import { mergeJobStatus } from './jobReducer.ts';
 import { formatId, nextId } from '../api/ids.ts';
 import type { Ownership, SessionState } from './jobSession.ts';
@@ -245,6 +245,11 @@ const end = (s: SessionState) => sessionReducer(s, { type: 'end' });
   assert(!generationInFlight({}, own, 2, 1), 'submission from a closed session does not block the new one');
   assert(!hasActiveJob({ 2: regen(2, 'Done'), 4: job({ id: 4, state: 'Cancelled' }) }), 'terminal jobs are not active');
   assert(hasActiveJob({ 4: job({ id: 4, state: 'Running', kind: 'Export' }) }), 'running export is active');
+  // countActiveJobs complements hasActiveJob by returning the exact count.
+  assert(countActiveJobs({}) === 0, 'empty job map has zero active jobs');
+  assert(countActiveJobs({ 2: regen(2, 'Done'), 4: job({ id: 4, state: 'Cancelled' }) }) === 0, 'terminal jobs do not count');
+  assert(countActiveJobs({ 4: job({ id: 4, state: 'Running', kind: 'Export' }) }) === 1, 'single running job counts as one');
+  assert(countActiveJobs({ 1: job({ id: 1, state: 'Queued' }), 2: job({ id: 2, state: 'Running' }), 3: job({ id: 3, state: 'Done' }) }) === 2, 'queued and running count, done does not');
 }
 
 // Submission lifecycle replayed with the pure pieces the store uses: the owner

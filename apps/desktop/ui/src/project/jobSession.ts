@@ -116,6 +116,13 @@ export function hasActiveJob(jobs: Record<number, JobStatus>): boolean {
   return Object.values(jobs).some((j) => j.state === 'Queued' || j.state === 'Running');
 }
 
+// Count of jobs that have not reached a terminal state. Complements hasActiveJob
+// by providing the exact number rather than a boolean, useful for UI badges or
+// indicators showing how many operations are in progress.
+export function countActiveJobs(jobs: Record<number, JobStatus>): number {
+  return Object.values(jobs).filter((j) => j.state === 'Queued' || j.state === 'Running').length;
+}
+
 // A finished generation job whose timeline change must be pulled into the
 // project state: owned by the current session and not handled before. A
 // regeneration that reports no change made no revision, so there is nothing to
