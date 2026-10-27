@@ -23,3 +23,11 @@ h2 { font-size: 16px; margin: 0 0 20px; }
 .RecentProjects-search:focus { outline: none; border-color: #81c8db; }
 .RecentProjects-remove { background: none; border: none; color: #6b7a8d; font-size: 14px; cursor: pointer; padding: 4px 6px; line-height: 1; flex-shrink: 0; margin-left: auto; }
 .RecentProjects-remove:hover { color: #e07070; }
+.Panel { display: flex; flex-direction: column; border: 1px solid #2b3a4d; border-radius: 6px; background: #17212e; }
+.Panel-header { display: flex; align-items: center; padding: 6px 10px; background: #1a2a3d; border-bottom: 1px solid #2b3a4d; border-radius: 6px 6px 0 0; }
+.Panel-toggle { display: flex; align-items: center; gap: 6px; background: none; border: none; color: #e8edf5; font-size: 12px; font-weight: 500; cursor: pointer; padding: 0; text-align: left; }
+.Panel-toggle:hover { color: #81c8db; }
+.Panel-toggle:focus-visible { outline: 2px solid #81c8db; outline-offset: 2px; border-radius: 3px; }
+.Panel-chevron { font-size: 10px; line-height: 1; color: #81c8db; }
+.Panel-title { font-size: 12px; font-weight: 500; color: #e8edf5; }
+.Panel-content { flex: 1; overflow: auto; }

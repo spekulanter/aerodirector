@@ -11,6 +11,7 @@ import { ExportDialog } from '../studio/ExportDialog';
 import { ExportHistoryDialog } from '../studio/ExportHistoryDialog';
 import { EmptyState } from '../components/EmptyState';
 import { Button } from '../components/Button';
+import { Panel } from '../components/Panel';
 
 interface StudioProps {
   setScreen: (s: Screen) => void;
@@ -72,37 +73,47 @@ export function Studio({ setScreen }: StudioProps) {
     <div className="Studio">
       <div className="Studio-main">
         <div className="Studio-left">
-          <MediaBin
-            media={state.media}
-            thumbnails={state.thumbnails}
-            selectedId={selectedMediaId}
-            onPick={(id) => setSelectedMediaId(id)}
-          />
+          <Panel title="Media" collapsible>
+            <MediaBin
+              media={state.media}
+              thumbnails={state.thumbnails}
+              selectedId={selectedMediaId}
+              onPick={(id) => setSelectedMediaId(id)}
+            />
+          </Panel>
         </div>
         <div className="Studio-center">
-          <SourceMonitor media={media} usedClipIds={state.timeline.clips.map((c) => c.clip_id)} />
-          <PreviewPane />
+          <Panel title="Source" collapsible>
+            <SourceMonitor media={media} usedClipIds={state.timeline.clips.map((c) => c.clip_id)} />
+          </Panel>
+          <Panel title="Preview" collapsible>
+            <PreviewPane />
+          </Panel>
         </div>
         <div className="Studio-right">
-          <Inspector
-            clip={selectedClipId ? state.timeline.clips.find((c) => c.clip_id === selectedClipId) ?? null : null}
-            onExport={() => setShowExport(true)}
-            onQuickAdjust={() => setScreen('QuickAdjust')}
-            onImport={handleImport}
-            disabled={busy || generationBusy}
-          />
+          <Panel title="Inspector" collapsible>
+            <Inspector
+              clip={selectedClipId ? state.timeline.clips.find((c) => c.clip_id === selectedClipId) ?? null : null}
+              onExport={() => setShowExport(true)}
+              onQuickAdjust={() => setScreen('QuickAdjust')}
+              onImport={handleImport}
+              disabled={busy || generationBusy}
+            />
+          </Panel>
         </div>
       </div>
       <div className="Studio-bottom">
-        <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 8px' }}>
-          <Button onClick={() => setShowExportHistory(true)} style={{ fontSize: '11px' }}>
-            Export History
-          </Button>
-        </div>
-        <Timeline
-          selectedClipId={selectedClipId}
-          onClipSelect={(id) => setSelectedClipId(id)}
-        />
+        <Panel title="Timeline" collapsible>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 8px' }}>
+            <Button onClick={() => setShowExportHistory(true)} style={{ fontSize: '11px' }}>
+              Export History
+            </Button>
+          </div>
+          <Timeline
+            selectedClipId={selectedClipId}
+            onClipSelect={(id) => setSelectedClipId(id)}
+          />
+        </Panel>
       </div>
       {showExport && <ExportDialog onClose={() => setShowExport(false)} />}
       {showExportHistory && <ExportHistoryDialog onClose={() => setShowExportHistory(false)} />}
