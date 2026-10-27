@@ -398,12 +398,26 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     }
   };
 
-  const onResetZoom = () => {
-    setZoom(1.0);
+  const onZoomToClip = () => {
+    if (!selectedClip) return;
     const container = containerRef.current;
-    if (container) {
-      container.scrollLeft = 0;
-    }
+    if (!container) return;
+    const clipDurationSec = selectedClip.duration / 10000000;
+    if (clipDurationSec <= 0) return;
+    const containerWidth = container.clientWidth;
+    if (containerWidth <= 0) return;
+    const padding = 32;
+    const available = containerWidth - 2 * padding;
+    if (available <= 0) return;
+    const newZoom = available / clipDurationSec;
+    setZoom(newZoom);
+    // Calculate scroll position to center the selected clip.
+    // Clips render sequentially: clip pixel offset = sum of widths of all preceding clips.
+    const clipPixelStart = clips
+      .filter((c) => c.sequence_start < selectedClip.sequence_start)
+      .reduce((sum, c) => sum + (c.duration / 10000000) * newZoom, 0);
+    const clipPixelWidth = clipDurationSec * newZoom;
+    container.scrollLeft = clipPixelStart - (containerWidth - clipPixelWidth) / 2;
   };
 
   const end = clips.length > 0 ? Math.max(...clips.map(clipEnd)) : 0;
@@ -457,6 +471,16 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           onClick={onResetZoom}
         >
           1×
+        </button>
+        <button
+          type="button"
+          className="Button"
+          disabled={!selectedClip}
+          aria-label={selectedClip ? 'Zoom to fit selected clip in view' : 'Select a clip to zoom'}
+          title={selectedClip ? 'Zoom to selected clip' : 'No clip selected'}
+          onClick={onZoomToClip}
+        >
+          ⌖ Clip
         </button>
       </div>
       <PinControls clips={clips} selectedId={selected} />
