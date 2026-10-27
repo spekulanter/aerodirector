@@ -90,6 +90,8 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const [dragClipId, setDragClipId] = useState<string | null>(null);
   const [dropIndicatorLeft, setDropIndicatorLeft] = useState<number | null>(null);
   const [zoom, setZoom] = useState(1.0);
+  const [gotoValue, setGotoValue] = useState('');
+  const [gotoError, setGotoError] = useState<string | null>(null);
   const toggleInFlight = useRef(false);
   const clipRefs = useRef(new Map<string, HTMLDivElement>());
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -420,6 +422,48 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     container.scrollLeft = clipPixelStart - (containerWidth - clipPixelWidth) / 2;
   };
 
+  const onGotoSubmit = () => {
+    if (grid === null) {
+      setGotoError(manual.notice);
+      return;
+    }
+    const input = gotoValue.trim();
+    if (!input) {
+      setGotoError('Enter a frame number or timecode.');
+      return;
+    }
+    // Parse timecode (HH:MM:SS:FF) or frame number
+    let targetFrame: number;
+    const timecodeMatch = input.match(/^(\d+):(\d{2}):(\d{2}):(\d+)$/);
+    if (timecodeMatch) {
+      const [, h, m, s, f] = timecodeMatch;
+      const hours = parseInt(h, 10);
+      const minutes = parseInt(m, 10);
+      const seconds = parseInt(s, 10);
+      const frames = parseInt(f, 10);
+      const fps = Number(grid) / 10000000;
+      targetFrame = Math.round((hours * 3600 + minutes * 60 + seconds) * fps + frames);
+    } else {
+      const frameNum = parseInt(input, 10);
+      if (isNaN(frameNum)) {
+        setGotoError('Invalid format. Use frame number or HH:MM:SS:FF.');
+        return;
+      }
+      targetFrame = frameNum;
+    }
+    // Validate against timeline duration
+    const maxFrame = Math.max(0, Math.round((end / 10000000) * (Number(grid) / 10000000)));
+    if (targetFrame < 0 || targetFrame > maxFrame) {
+      setGotoError(`Frame out of range (0-${maxFrame}).`);
+      return;
+    }
+    // Seek playhead
+    const targetFlicks = Math.round(targetFrame * 10000000 / (Number(grid) / 10000000));
+    setPlayhead(Math.max(0, Number(snapToFlicks(BigInt(targetFlicks), grid))));
+    setGotoError(null);
+    setGotoValue('');
+  };
+
   const end = clips.length > 0 ? Math.max(...clips.map(clipEnd)) : 0;
 
   // Clip the playhead is inside (if any) and local time within that clip.
@@ -482,6 +526,50 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         >
           ⌖ Clip
         </button>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1)', fontSize: '12px' }}>
+          <span className="visually-hidden" id="goto-label">Go to frame or timecode</span>
+          <input
+            type="text"
+            value={gotoValue}
+            onChange={(e) => {
+              setGotoValue(e.target.value);
+              setGotoError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                onGotoSubmit();
+              }
+            }}
+            placeholder="Frame or HH:MM:SS:FF"
+            aria-label="Go to frame or timecode"
+            aria-describedby="goto-error"
+            style={{
+              width: '140px',
+              padding: '2px 6px',
+              fontSize: '11px',
+              border: gotoError ? '1px solid var(--color-danger, #f66)' : '1px solid var(--color-border, #444)',
+              borderRadius: '3px',
+              background: 'var(--color-surface, #1a1a1a)',
+              color: 'var(--color-text, #fff)',
+            }}
+          />
+          <button
+            type="button"
+            className="Button"
+            onClick={onGotoSubmit}
+            aria-label="Go to specified frame or timecode"
+            title="Go to frame or timecode"
+            style={{ fontSize: '11px', padding: '2px 8px' }}
+          >
+            Go
+          </button>
+        </label>
+        {gotoError && (
+          <span id="goto-error" role="alert" style={{ color: 'var(--color-danger, #f66)', fontSize: '11px' }}>
+            {gotoError}
+          </span>
+        )}
       </div>
       <PinControls clips={clips} selectedId={selected} />
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
