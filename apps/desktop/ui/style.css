@@ -53,6 +53,8 @@ body {
 .Button:hover { background: var(--color-border); }
 .Button--primary { background: var(--color-primary); border-color: var(--color-primary); }
 .Button--primary:hover { background: var(--color-primary-hover); }
+.Button--active { background: var(--color-primary); border-color: var(--color-primary); color: #fff; }
+.Button--active:hover { background: var(--color-primary-hover); }
 
 .Studio { display: flex; flex-direction: column; flex: 1; }
 .Studio-main { display: flex; flex: 1; min-height: 0; }

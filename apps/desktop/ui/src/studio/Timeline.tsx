@@ -92,6 +92,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const [zoom, setZoom] = useState(1.0);
   const [gotoValue, setGotoValue] = useState('');
   const [gotoError, setGotoError] = useState<string | null>(null);
+  const [snapEnabled, setSnapEnabled] = useState(true);
   const toggleInFlight = useRef(false);
   const clipRefs = useRef(new Map<string, HTMLDivElement>());
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -207,7 +208,9 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           const trim = trimFromKeyEvent(e.shiftKey, e.key);
           if (trim) {
             e.preventDefault();
-            const action = trimAction({ clips, selectedId: selected, edge: trim.edge, extend: trim.extend, busy, grid });
+            // When snap is enabled, use full grid (1 frame); otherwise half-grid (sub-frame).
+            const trimGrid = snapEnabled ? grid : (grid !== null ? grid / 2n : null);
+            const action = trimAction({ clips, selectedId: selected, edge: trim.edge, extend: trim.extend, busy, grid: trimGrid });
             if (action.kind === 'disabled') {
               setMessage(action.reason);
               return;
@@ -242,8 +245,10 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           setMessage(manual.notice);
           return;
         }
-        const delta = key === ',' ? -grid : grid;
-        setPlayhead((p) => Math.max(0, Number(snapToFlicks(BigInt(p) + delta, grid))));
+        // When snap is enabled, step by full grid (1 frame); otherwise half-grid (sub-frame).
+        const step = snapEnabled ? grid : grid / 2n;
+        const delta = key === ',' ? -step : step;
+        setPlayhead((p) => Math.max(0, Number(snapToFlicks(BigInt(p) + delta, snapEnabled ? grid : step))));
       } else if (key === 'Home') {
         e.preventDefault();
         setPlayhead(0);
@@ -269,7 +274,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [busy, selectedClip, playhead, grid, manual.notice, edit, undo, redo, clips, selected, dragClipId]);
+  }, [busy, selectedClip, playhead, grid, manual.notice, edit, undo, redo, clips, selected, dragClipId, snapEnabled]);
 
   const setPlayheadFromClientX = (clientX: number) => {
     const container = containerRef.current;
@@ -282,7 +287,9 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     const x = clientX - rect.left + container.scrollLeft;
     const flicks = flicksAtX(orderedBoxes(clips, clipRefs.current, container), x);
     if (flicks === null) return;
-    setPlayhead(Math.max(0, Number(snapToFlicks(BigInt(flicks), grid))));
+    // When snap is enabled, quantize to the frame grid; otherwise use raw position.
+    const target = snapEnabled ? Number(snapToFlicks(BigInt(flicks), grid)) : flicks;
+    setPlayhead(Math.max(0, target));
   };
 
   // Drag-and-drop reorder handlers.
@@ -496,6 +503,19 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         <span id="protect-help" className="visually-hidden">
           {toggle.kind === 'ready' ? toggle.description : toggle.reason}
         </span>
+        <button
+          type="button"
+          className={`Button ${snapEnabled ? 'Button--active' : ''}`}
+          aria-pressed={snapEnabled}
+          aria-describedby="snap-help"
+          title={snapEnabled ? 'Snap to frame grid is ON — click to disable' : 'Snap to frame grid is OFF — click to enable'}
+          onClick={() => setSnapEnabled(!snapEnabled)}
+        >
+          {snapEnabled ? '🧲 ' : '⊘ '}Snap
+        </button>
+        <span id="snap-help" className="visually-hidden">
+          {snapEnabled ? 'Snap enabled: playhead seeks and trims snap to frame grid' : 'Snap disabled: playhead seeks and trims use sub-frame precision'}
+        </span>
         <span className="StatusMono">sel: {selected === null ? '—' : parseId(selected)?.value.toString(16) ?? selected}</span>
         <button
           type="button"
@@ -573,9 +593,9 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       </div>
       <PinControls clips={clips} selectedId={selected} />
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
-        keys: , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
+        keys: , . playhead {manual.kind === 'authoritative' ? (snapEnabled ? '±1f' : '±½f') : manual.kind === 'demo' ? '±clip' : '±—'} ·
         Home/End timeline start/end ·
-        S split · [ ] trim ±1f (Shift extends) · M move to playhead · Del delete ·
+        S split · [ ] trim {snapEnabled ? '±1f' : '±½f'} (Shift extends) · M move to playhead · Del delete ·
         Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · Ctrl+Z/Y undo/redo
       </div>
       {grid === null && (
