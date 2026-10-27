@@ -15,6 +15,7 @@ import { dragReorderAction } from './dragReorderModel';
 import type { ClipBox } from './dragReorderModel';
 import { trimAction, trimFromKeyEvent } from './trimModel';
 import { resolveManualGrid } from './timelineGrid';
+import { jumpTarget } from './jumpModel';
 
 interface Box {
   left: number;
@@ -249,6 +250,32 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         e.preventDefault();
         const timelineEnd = clips.length > 0 ? Math.max(...clips.map(clipEnd)) : 0;
         setPlayhead(timelineEnd);
+      } else if (key === 'i' || key === 'I') {
+        e.preventDefault();
+        if (grid === null) {
+          setMessage(manual.notice);
+          return;
+        }
+        const target = jumpTarget('in', selectedClip);
+        if (target === null) {
+          setMessage('Select a clip, then press I to jump to its start.');
+          return;
+        }
+        setMessage(null);
+        setPlayhead(target);
+      } else if (key === 'o' || key === 'O') {
+        e.preventDefault();
+        if (grid === null) {
+          setMessage(manual.notice);
+          return;
+        }
+        const target = jumpTarget('out', selectedClip);
+        if (target === null) {
+          setMessage('Select a clip, then press O to jump to its end.');
+          return;
+        }
+        setMessage(null);
+        setPlayhead(target);
       } else if (e.altKey && e.shiftKey && (key === 'ArrowLeft' || key === 'ArrowRight')) {
         e.preventDefault();
         if (grid === null) {
@@ -438,6 +465,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
         keys: , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
         Home/End timeline start/end ·
+        I/O jump to clip start/end ·
         S split · [ ] trim ±1f (Shift extends) · M move to playhead · Del delete ·
         Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · Ctrl+Z/Y undo/redo
       </div>
