@@ -17,6 +17,40 @@ function formatRange(start: ExactTime, end: ExactTime): string {
   return `${formatTime(start)} – ${formatTime(end)}`;
 }
 
+function gcd(a: number, b: number): number {
+  a = Math.abs(a);
+  b = Math.abs(b);
+  while (b) {
+    [a, b] = [b, a % b];
+  }
+  return a;
+}
+
+function decimalToExactTime(decimal: string): ExactTime | null {
+  if (decimal === '' || isNaN(Number(decimal))) return null;
+  const value = Number(decimal);
+  if (value < 0) return null;
+  if (!Number.isFinite(value)) return null;
+  const dotIndex = decimal.indexOf('.');
+  if (dotIndex === -1) {
+    return { num: String(Math.trunc(value)), den: '1' };
+  }
+  const decimals = decimal.length - dotIndex - 1;
+  const factor = Math.pow(10, decimals);
+  const num = Math.round(value * factor);
+  const den = factor;
+  const g = gcd(num, den);
+  return { num: String(num / g), den: String(den / g) };
+}
+
+function validateTimeInput(value: string): string | null {
+  if (value === '') return 'Required';
+  if (isNaN(Number(value))) return 'Must be a number';
+  if (Number(value) < 0) return 'Must be ≥ 0';
+  if (!Number.isFinite(Number(value))) return 'Must be finite';
+  return null;
+}
+
 interface SourceRulesPanelProps {
   onClose?: () => void;
 }
@@ -64,11 +98,19 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
     });
   };
 
-  const handleAddRule = async () => {
-    if (!newRuleMediaId || !newRuleIn || !newRuleOut) return;
+  const inError = validateTimeInput(newRuleIn);
+  const outError = validateTimeInput(newRuleOut);
+  const rangeError = !inError && !outError && Number(newRuleIn) >= Number(newRuleOut)
+    ? 'In must be < Out'
+    : null;
+  const canSubmit = !!newRuleMediaId && !inError && !outError && !rangeError;
 
-    const sourceIn: ExactTime = { num: newRuleIn, den: '1' };
-    const sourceOut: ExactTime = { num: newRuleOut, den: '1' };
+  const handleAddRule = async () => {
+    if (!canSubmit) return;
+
+    const sourceIn = decimalToExactTime(newRuleIn);
+    const sourceOut = decimalToExactTime(newRuleOut);
+    if (!sourceIn || !sourceOut) return;
 
     await edit({
       type: 'set_source_rule',
@@ -173,6 +215,11 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
                 step="0.1"
                 style={{ width: '100%', padding: 'var(--space-1)', fontSize: 'var(--font-size-xs)' }}
               />
+              {(inError || rangeError) && (
+                <div style={{ color: 'var(--color-error, #c00)', fontSize: 'var(--font-size-xs)', marginTop: '2px' }}>
+                  {inError ?? rangeError}
+                </div>
+              )}
             </div>
             <div>
               <label style={{ display: 'block', fontSize: 'var(--font-size-xs)', marginBottom: 'var(--space-1)' }}>
@@ -186,12 +233,17 @@ export function SourceRulesPanel({ onClose }: SourceRulesPanelProps) {
                 step="0.1"
                 style={{ width: '100%', padding: 'var(--space-1)', fontSize: 'var(--font-size-xs)' }}
               />
+              {(outError || rangeError) && (
+                <div style={{ color: 'var(--color-error, #c00)', fontSize: 'var(--font-size-xs)', marginTop: '2px' }}>
+                  {outError ?? rangeError}
+                </div>
+              )}
             </div>
           </div>
           <Button
             primary
             onClick={handleAddRule}
-            disabled={!newRuleMediaId}
+            disabled={!canSubmit}
             style={{ width: '100%', fontSize: 'var(--font-size-xs)' }}
           >
             Add Rule
