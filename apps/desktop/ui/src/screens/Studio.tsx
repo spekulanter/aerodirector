@@ -22,6 +22,7 @@ export function Studio({ setScreen }: StudioProps) {
   const { generationBusy } = useJobs();
   const [showExport, setShowExport] = useState(false);
   const [showExportHistory, setShowExportHistory] = useState(false);
+  const [allCollapsed, setAllCollapsed] = useState(false);
   const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const media = useMemo(
@@ -69,8 +70,25 @@ export function Studio({ setScreen }: StudioProps) {
     }
   };
 
+  const handleToggleAllPanels = () => {
+    const next = !allCollapsed;
+    setAllCollapsed(next);
+    window.dispatchEvent(new CustomEvent('studio-panels-collapse', { detail: { collapsed: next } }));
+  };
+
   return (
     <div className="Studio">
+      <div className="Studio-toolbar">
+        <button
+          type="button"
+          className="Studio-toolbar-btn"
+          onClick={handleToggleAllPanels}
+          aria-label={allCollapsed ? 'Expand all panels' : 'Collapse all panels'}
+          title={allCollapsed ? 'Expand all panels' : 'Collapse all panels'}
+        >
+          {allCollapsed ? '▸ Expand All' : '▾ Collapse All'}
+        </button>
+      </div>
       <div className="Studio-main">
         <div className="Studio-left">
           <Panel title="Media" collapsible storageKey="media">
