@@ -122,7 +122,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
     const handler = (e: KeyboardEvent) => {
       // Ignore Enter in editable fields to avoid interfering with form interactions.
       const target = e.target as HTMLElement;
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable) {
         return;
       }
       if (e.key === 'Enter' && !e.repeat) {
