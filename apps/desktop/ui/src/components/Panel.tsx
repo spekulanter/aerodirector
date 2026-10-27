@@ -1,4 +1,5 @@
 import { useState, type CSSProperties, type ReactNode } from 'react';
+import { readPanelCollapsed, writePanelCollapsed } from './panelStorage';
 
 interface PanelProps {
   children?: ReactNode;
@@ -7,10 +8,19 @@ interface PanelProps {
   title?: string;
   collapsible?: boolean;
   defaultCollapsed?: boolean;
+  storageKey?: string;
 }
 
-export function Panel({ children, className, style, title, collapsible = false, defaultCollapsed = false }: PanelProps) {
-  const [collapsed, setCollapsed] = useState(defaultCollapsed);
+export function Panel({ children, className, style, title, collapsible = false, defaultCollapsed = false, storageKey }: PanelProps) {
+  const [collapsed, setCollapsed] = useState(
+    storageKey ? () => readPanelCollapsed(storageKey, defaultCollapsed) : defaultCollapsed,
+  );
+
+  const handleToggle = () => {
+    const next = !collapsed;
+    setCollapsed(next);
+    if (storageKey) writePanelCollapsed(storageKey, next);
+  };
 
   const header = title ? (
     <div className="Panel-header">
@@ -18,7 +28,7 @@ export function Panel({ children, className, style, title, collapsible = false, 
         <button
           type="button"
           className="Panel-toggle"
-          onClick={() => setCollapsed(!collapsed)}
+          onClick={handleToggle}
           aria-expanded={!collapsed}
           aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${title} panel`}
         >
