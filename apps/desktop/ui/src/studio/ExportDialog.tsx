@@ -59,6 +59,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
   }, [outputPath]);
 
   const activeJob = exportJobId !== null ? jobs[exportJobId] : null;
+  const canStartExport = mode === 'native' && !activeJob;
 
   const handleExportDemo = async () => {
     setDemoProgress(0);
@@ -107,6 +108,18 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
       }
     }
   };
+
+  useEffect(() => {
+    if (!canStartExport) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && !e.repeat) {
+        e.preventDefault();
+        void handleExportNative();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [canStartExport]);
 
   return (
     <Modal onClose={onClose} aria-label="Export Video">
