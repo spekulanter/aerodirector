@@ -67,6 +67,9 @@ function ExportJobRow({ job }: { job: JobStatus }) {
   const revealPath = job.state === 'Done' && job.completion?.path ? job.completion.path : null;
   const [revealStatus, setRevealStatus] = useState<'idle' | 'revealed' | 'failed'>('idle');
 
+  const errorMessage = job.state === 'Failed' && job.error ? `${job.error.code}: ${job.error.message}` : null;
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+
   const handleReveal = async () => {
     if (!revealPath) return;
     try {
@@ -76,6 +79,17 @@ function ExportJobRow({ job }: { job: JobStatus }) {
       setRevealStatus('failed');
     }
     setTimeout(() => setRevealStatus('idle'), 2000);
+  };
+
+  const handleCopyError = async () => {
+    if (!errorMessage) return;
+    try {
+      await navigator.clipboard.writeText(errorMessage);
+      setCopyStatus('copied');
+    } catch {
+      setCopyStatus('failed');
+    }
+    setTimeout(() => setCopyStatus('idle'), 2000);
   };
 
   return (
@@ -147,9 +161,51 @@ function ExportJobRow({ job }: { job: JobStatus }) {
       )}
 
       {job.state === 'Failed' && job.error && (
-        <div style={{ color: 'var(--color-text-error, #f44336)' }}>
-          {job.error.code}: {job.error.message}
-        </div>
+        <>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+            <div style={{ color: 'var(--color-text-error, #f44336)', flex: 1, wordBreak: 'break-word' }}>
+              {job.error.code}: {job.error.message}
+            </div>
+            {errorMessage && (
+              <button
+                onClick={handleCopyError}
+                aria-label={
+                  copyStatus === 'copied' ? 'Error copied to clipboard' :
+                  copyStatus === 'failed' ? 'Could not copy error' :
+                  'Copy error message'
+                }
+                title="Copy error"
+                style={{
+                  padding: '2px 8px',
+                  fontSize: '11px',
+                  fontWeight: 500,
+                  borderRadius: '4px',
+                  border: `1px solid ${
+                    copyStatus === 'failed' ? 'var(--color-text-error, #f44336)' :
+                    copyStatus === 'copied' ? 'var(--color-text-success, #4caf50)' :
+                    'var(--color-border, #ccc)'
+                  }`,
+                  background: copyStatus === 'failed' ? 'var(--color-bg-error, #ffebee)' :
+                    copyStatus === 'copied' ? 'var(--color-bg-success, #e8f5e9)' : 'transparent',
+                  color: copyStatus === 'failed' ? 'var(--color-text-error, #f44336)' :
+                    copyStatus === 'copied' ? 'var(--color-text-success, #4caf50)' :
+                    'var(--color-text, #111)',
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                }}
+              >
+                {copyStatus === 'copied' ? '✓ Copied' :
+                 copyStatus === 'failed' ? '✗ Failed' :
+                 'Copy'}
+              </button>
+            )}
+          </div>
+          <div aria-live="polite" style={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0,0,0,0)' }}>
+            {copyStatus === 'copied' ? 'Error copied to clipboard' :
+             copyStatus === 'failed' ? 'Could not copy error' : ''}
+          </div>
+        </>
       )}
 
       {job.state === 'Cancelled' && (
