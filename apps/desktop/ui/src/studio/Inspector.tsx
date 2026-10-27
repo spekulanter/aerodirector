@@ -4,16 +4,17 @@ import { useJobs } from '../project/jobStore';
 import { muteToggle } from './muteModel';
 
 interface InspectorProps {
+  selectedClipId?: string | null;
   onExport: () => void;
   onQuickAdjust: () => void;
 }
 
-export function Inspector({ onExport, onQuickAdjust }: InspectorProps) {
+export function Inspector({ selectedClipId = null, onExport, onQuickAdjust }: InspectorProps) {
   const { mode, state, busy: projectBusy, edit } = useProject();
   const { generationBusy } = useJobs();
   const busy = projectBusy || generationBusy;
   const clips = state?.timeline.clips ?? [];
-  const selectedId = null; // TODO: wire to actual selection state
+  const selectedId = selectedClipId;
 
   const toggle = muteToggle({ clips, selectedId, mode, busy });
 

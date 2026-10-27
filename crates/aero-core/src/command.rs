@@ -72,6 +72,8 @@ pub enum Command {
     Reorder { clip: ClipId, to_index: usize },
     /// Explicitly toggle protection on a clip.
     ToggleProtection { clip: ClipId, protected: bool },
+    /// Explicitly toggle mute on a clip's audio.
+    ToggleMute { clip: ClipId, muted: bool },
     TogglePinnedRange {
         pinned: crate::model::PinnedRange,
         add: bool,
@@ -94,6 +96,7 @@ impl Command {
             Command::RippleDelete { .. } => "ripple_delete",
             Command::Reorder { .. } => "reorder",
             Command::ToggleProtection { .. } => "toggle_protection",
+            Command::ToggleMute { .. } => "toggle_mute",
             Command::TogglePinnedRange { .. } => "toggle_pinned_range",
             Command::ToggleSourceRule { .. } => "toggle_source_rule",
         }
@@ -288,6 +291,7 @@ impl Compiler {
                         .ok_or(CommandError::Overflow)?,
                     content: content.clone(),
                     protected: *protected,
+                    muted: false,
                 };
                 self.insert(*track, clip)
             }
@@ -334,6 +338,7 @@ impl Compiler {
                     seq: SeqRange::new(*at, c.seq.end),
                     content: shift_source(&c.content, c.id, offset)?,
                     protected: c.protected,
+                    muted: c.muted,
                 };
                 let mut left = c.clone();
                 left.seq.end = *at;
@@ -378,6 +383,13 @@ impl Compiler {
                 let (track, _, c) = self.locate(*clip)?;
                 let mut after = c.clone();
                 after.protected = *protected;
+                self.update(track, &c, after);
+                Ok(())
+            }
+            Command::ToggleMute { clip, muted } => {
+                let (track, _, c) = self.locate(*clip)?;
+                let mut after = c.clone();
+                after.muted = *muted;
                 self.update(track, &c, after);
                 Ok(())
             }
@@ -544,6 +556,7 @@ impl Compiler {
                     seq: SeqRange::new(range.start, sub(s.end, len)?),
                     content: shift_source(&c.content, c.id, cut)?,
                     protected: c.protected,
+                    muted: c.muted,
                 };
                 self.update(track, &c, after);
             }

@@ -50,6 +50,11 @@ pub struct Clip {
     #[serde(default = "default_protected")]
     #[serde(skip_serializing_if = "is_true")]
     pub protected: bool,
+    /// Muted clips produce no audio in preview and export. Absent in serialized
+    /// form means `false` (clips are unmuted by default).
+    #[serde(default)]
+    #[serde(skip_serializing_if = "is_false")]
+    pub muted: bool,
 }
 
 pub fn default_protected() -> bool {
@@ -58,6 +63,10 @@ pub fn default_protected() -> bool {
 
 pub fn is_true(b: &bool) -> bool {
     *b
+}
+
+pub fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl Clip {

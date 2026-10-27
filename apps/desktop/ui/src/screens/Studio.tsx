@@ -18,6 +18,7 @@ export function Studio({ setScreen }: StudioProps) {
   const { mode, state, openProject } = useProject();
   const [showExport, setShowExport] = useState(false);
   const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null);
+  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const media = useMemo(
     () => state?.media.find((m) => m.id === selectedMediaId) ?? null,
     [state, selectedMediaId],
@@ -53,13 +54,14 @@ export function Studio({ setScreen }: StudioProps) {
         </div>
         <div className="Studio-right">
           <Inspector
+            selectedClipId={selectedClipId}
             onExport={() => setShowExport(true)}
             onQuickAdjust={() => setScreen('QuickAdjust')}
           />
         </div>
       </div>
       <div className="Studio-bottom">
-        <Timeline />
+        <Timeline selectedClipId={selectedClipId} onSelectionChange={setSelectedClipId} />
       </div>
       {showExport && <ExportDialog onClose={() => setShowExport(false)} />}
     </div>

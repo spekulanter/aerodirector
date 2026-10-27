@@ -416,6 +416,10 @@ impl ProjectSession {
                 clip: clip_id,
                 protected,
             },
+            EditRequest::SetMuted { clip_id, muted } => Command::ToggleMute {
+                clip: clip_id,
+                muted,
+            },
             EditRequest::SetPinnedRange {
                 track_id,
                 range,
