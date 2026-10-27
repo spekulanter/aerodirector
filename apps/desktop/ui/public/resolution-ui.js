@@ -73,7 +73,11 @@ function renderInputs() {
       '<input id="input-aspect-ratio" type="text" placeholder="e.g., 16:9" autocomplete="off">' +
       "</div>" +
       '<div class="input-group">' +
-      '<label for="input-known-dimension">Known Dimension (width or height)</label>' +
+      '<label>Known Dimension</label>' +
+      '<div class="dim-toggle">' +
+      '<button id="dim-width" class="active" aria-pressed="true">Width</button>' +
+      '<button id="dim-height" aria-pressed="false">Height</button>' +
+      "</div>" +
       '<input id="input-known-dimension" type="text" placeholder="e.g., 1920" autocomplete="off">' +
       "</div>";
   } else if (mode === "info") {
@@ -90,6 +94,30 @@ function renderInputs() {
   inputs.forEach(function (input) {
     input.addEventListener("input", calculate);
   });
+
+  // Attach dimension toggle listeners (ratio mode)
+  var dimWidthBtn = document.getElementById("dim-width");
+  var dimHeightBtn = document.getElementById("dim-height");
+  if (dimWidthBtn && dimHeightBtn) {
+    dimWidthBtn.addEventListener("click", function () {
+      dimWidthBtn.classList.add("active");
+      dimWidthBtn.setAttribute("aria-pressed", "true");
+      dimHeightBtn.classList.remove("active");
+      dimHeightBtn.setAttribute("aria-pressed", "false");
+      var dimInput = document.getElementById("input-known-dimension");
+      if (dimInput) dimInput.placeholder = "e.g., 1920";
+      calculate();
+    });
+    dimHeightBtn.addEventListener("click", function () {
+      dimHeightBtn.classList.add("active");
+      dimHeightBtn.setAttribute("aria-pressed", "true");
+      dimWidthBtn.classList.remove("active");
+      dimWidthBtn.setAttribute("aria-pressed", "false");
+      var dimInput = document.getElementById("input-known-dimension");
+      if (dimInput) dimInput.placeholder = "e.g., 1080";
+      calculate();
+    });
+  }
 }
 
 function renderPresets() {
@@ -240,12 +268,22 @@ function calculate() {
           if (dimResult.error) {
             error = dimResult.error;
           } else {
-            // Assume it's width, calculate height
-            var calcH = Math.round((dimResult.value * ratio.h) / ratio.w);
+            var dimWidthBtn = document.getElementById("dim-width");
+            var isWidth = dimWidthBtn && dimWidthBtn.classList.contains("active");
+            var calcW, calcH, detailsText;
+            if (isWidth) {
+              calcW = dimResult.value;
+              calcH = Math.round((dimResult.value * ratio.h) / ratio.w);
+              detailsText = "Width " + calcW + " \u2192 height " + calcH + " at " + formatAspectRatio(ratio.w, ratio.h);
+            } else {
+              calcH = dimResult.value;
+              calcW = Math.round((dimResult.value * ratio.w) / ratio.h);
+              detailsText = "Height " + calcH + " \u2192 width " + calcW + " at " + formatAspectRatio(ratio.w, ratio.h);
+            }
             result = {
               label: "Resolution for " + formatAspectRatio(ratio.w, ratio.h) + " aspect ratio",
-              value: formatResolution(dimResult.value, calcH),
-              details: "If width is " + dimResult.value + ", height is " + calcH,
+              value: formatResolution(calcW, calcH),
+              details: detailsText,
             };
           }
         } else {

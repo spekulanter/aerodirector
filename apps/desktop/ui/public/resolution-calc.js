@@ -1,9 +1,11 @@
 // Resolution Calculator utility — pure functions for video resolution math
 
+export var MAX_SAFE_DIGITS = 16;
+
 export var COMMON_RESOLUTIONS = [
   { label: "4K UHD", w: 3840, h: 2160 },
   { label: "DCI 4K", w: 4096, h: 2160 },
-  { label: "2K QHD", w: 2560, h: 1440 },
+  { label: "QHD", w: 2560, h: 1440 },
   { label: "1080p FHD", w: 1920, h: 1080 },
   { label: "DCI 2K", w: 2048, h: 1080 },
   { label: "720p HD", w: 1280, h: 720 },
@@ -43,6 +45,7 @@ export function reduceRatio(w, h) {
 /**
  * Parse a resolution string like "1920x1080", "1920×1080", "1920 X 1080".
  * Returns { w, h } or null if invalid.
+ * Rejects digit strings that exceed MAX_SAFE_DIGITS to prevent precision loss.
  */
 export function parseResolution(str) {
   if (typeof str !== "string") return null;
@@ -50,8 +53,10 @@ export function parseResolution(str) {
   if (!trimmed) return null;
   var match = trimmed.match(/^(\d+)\s*[x×]\s*(\d+)$/);
   if (!match) return null;
+  if (match[1].length > MAX_SAFE_DIGITS || match[2].length > MAX_SAFE_DIGITS) return null;
   var w = parseInt(match[1], 10);
   var h = parseInt(match[2], 10);
+  if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h)) return null;
   if (w <= 0 || h <= 0) return null;
   return { w: w, h: h };
 }
@@ -201,7 +206,7 @@ export function classifyResolution(w, h) {
 
   // Check by height category (landscape orientation)
   if (h >= 2160) return "4K-class";
-  if (h >= 1440) return "2K-class";
+  if (h >= 1440) return "QHD-class";
   if (h >= 1080) return "1080p-class";
   if (h >= 720) return "720p-class";
   if (h >= 576) return "576p-class";
@@ -236,13 +241,16 @@ export function validateAspectRatioInput(str) {
 /**
  * Validate a positive integer input.
  * Returns { value, error }.
+ * Rejects digit strings that exceed MAX_SAFE_DIGITS to prevent precision loss.
  */
 export function validatePositiveInt(str) {
   if (typeof str !== "string") return { value: null, error: "Enter a positive integer." };
   var trimmed = str.trim();
   if (!trimmed) return { value: null, error: "Enter a positive integer." };
   if (!/^\d+$/.test(trimmed)) return { value: null, error: "Enter a positive integer." };
+  if (trimmed.length > MAX_SAFE_DIGITS) return { value: null, error: "Value is too large." };
   var n = parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(n)) return { value: null, error: "Value is too large." };
   if (n <= 0) return { value: null, error: "Must be greater than zero." };
   return { value: n, error: null };
 }

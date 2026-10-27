@@ -83,6 +83,37 @@ h1 {
   color: #666;
 }
 
+.dim-toggle {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.dim-toggle button {
+  flex: 1;
+  padding: 5px 10px;
+  background: #1e1e1e;
+  color: #888;
+  border: 1px solid #333;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  transition: all 0.2s;
+}
+
+.dim-toggle button:hover {
+  background: #252525;
+  border-color: #444;
+  color: #b0b0b0;
+}
+
+.dim-toggle button.active {
+  background: #1a2332;
+  color: #60a5fa;
+  border-color: #2563eb;
+}
+
 .result {
   margin-top: 16px;
   padding: 12px;

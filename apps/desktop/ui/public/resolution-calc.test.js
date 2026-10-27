@@ -21,6 +21,7 @@ import {
   validatePositiveInt,
   validatePositiveNumber,
   COMMON_RESOLUTIONS,
+  MAX_SAFE_DIGITS,
 } from "./resolution-calc.js";
 
 var passed = 0;
@@ -71,6 +72,15 @@ assertEq(parseResolution("1920x0"), null, "parseResolution('1920x0') = null");
 assertEq(parseResolution("invalid"), null, "parseResolution('invalid') = null");
 assertEq(parseResolution(""), null, "parseResolution('') = null");
 assertEq(parseResolution(null), null, "parseResolution(null) = null");
+
+// parseResolution safe-integer rejection tests
+assertEq(parseResolution("9999999999999999x1080"), null, "parseResolution rejects 16-digit width (> MAX_SAFE_INTEGER)");
+assertEq(parseResolution("1920x9999999999999999"), null, "parseResolution rejects 16-digit height");
+assertEq(parseResolution("99999999999999999x1080"), null, "parseResolution rejects 17-digit width");
+assertEq(parseResolution("1920x99999999999999999999999"), null, "parseResolution rejects huge height string");
+assertEq(parseResolution("999999999999999999999999999x1"), null, "parseResolution rejects 27-digit width");
+assert(MAX_SAFE_DIGITS === 16, "MAX_SAFE_DIGITS is 16");
+assertEq(parseResolution("999999999999999x1080"), { w: 999999999999999, h: 1080 }, "parseResolution accepts 15-digit width (safe)");
 
 // formatResolution tests
 assertEq(formatResolution(1920, 1080), "1920 \u00d7 1080", "formatResolution(1920, 1080)");
@@ -128,7 +138,7 @@ assertEq(formatMegapixels(8.2944), "8.3 MP", "formatMegapixels(8.2944)");
 assertEq(classifyResolution(3840, 2160), "4K UHD", "classifyResolution 4K UHD");
 assertEq(classifyResolution(1920, 1080), "1080p FHD", "classifyResolution 1080p FHD");
 assertEq(classifyResolution(1280, 720), "720p HD", "classifyResolution 720p HD");
-assertEq(classifyResolution(2560, 1440), "2K QHD", "classifyResolution 2K QHD");
+assertEq(classifyResolution(2560, 1440), "QHD", "classifyResolution QHD");
 assertEq(classifyResolution(2000, 1100), "1080p-class", "classifyResolution near-1080p");
 assertEq(classifyResolution(500, 300), null, "classifyResolution small = null");
 
@@ -146,6 +156,13 @@ assertEq(validatePositiveInt("100"), { value: 100, error: null }, "validatePosit
 assert(validatePositiveInt("0").error !== null, "validatePositiveInt zero has error");
 assert(validatePositiveInt("-5").error !== null, "validatePositiveInt negative has error");
 assert(validatePositiveInt("abc").error !== null, "validatePositiveInt non-numeric has error");
+
+// validatePositiveInt safe-integer rejection tests
+assert(validatePositiveInt("9999999999999999").error !== null, "validatePositiveInt rejects 16-digit value (> MAX_SAFE_INTEGER)");
+assert(validatePositiveInt("99999999999999999").error !== null, "validatePositiveInt rejects 17-digit value");
+assert(validatePositiveInt("99999999999999999999999").error !== null, "validatePositiveInt rejects 23-digit value");
+assert(validatePositiveInt("999999999999999999999999999999").error !== null, "validatePositiveInt rejects 30-digit value");
+assertEq(validatePositiveInt("999999999999999"), { value: 999999999999999, error: null }, "validatePositiveInt accepts 15-digit value (safe)");
 
 // validatePositiveNumber tests
 assertEq(validatePositiveNumber("50.5"), { value: 50.5, error: null }, "validatePositiveNumber valid decimal");
