@@ -10,7 +10,7 @@ function assert(cond: boolean, what: string) {
 
 // --- revertNoticeText ---
 // Pure helper: maps revert outcome to user-visible notice string.
-function revertNoticeText(outcome: 'no_path' | 'cancelled' | 'success'): string {
+function revertNoticeText(outcome: 'no_path' | 'cancelled' | 'success' | 'demo_unavailable'): string {
   switch (outcome) {
     case 'no_path':
       return 'Nothing to revert — project has not been saved yet.';
@@ -18,6 +18,8 @@ function revertNoticeText(outcome: 'no_path' | 'cancelled' | 'success'): string 
       return 'Revert cancelled.';
     case 'success':
       return 'Reverted to saved.';
+    case 'demo_unavailable':
+      return 'Revert is not available in demo mode.';
   }
 }
 
@@ -28,6 +30,10 @@ function revertNoticeText(outcome: 'no_path' | 'cancelled' | 'success'): string 
   );
   assert(revertNoticeText('cancelled') === 'Revert cancelled.', 'cancelled notice text');
   assert(revertNoticeText('success') === 'Reverted to saved.', 'success notice text');
+  assert(
+    revertNoticeText('demo_unavailable') === 'Revert is not available in demo mode.',
+    'demo_unavailable notice text',
+  );
 }
 
 // --- shouldPromptRevert ---

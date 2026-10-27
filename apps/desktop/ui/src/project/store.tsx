@@ -345,6 +345,10 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const revertProject = useCallback(
     () =>
       run(async () => {
+        if (api.mode !== 'native') {
+          setNotice('Revert is not available in demo mode.');
+          return;
+        }
         const current = stateRef.current;
         const path = current?.project_path ?? null;
         if (!path) {
@@ -360,11 +364,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
             return;
           }
         }
-        if (api.mode === 'native') {
-          await nativeApi.openProject(path);
-        } else {
-          await api.openProject();
-        }
+        await nativeApi.openProject(path);
         setState(await api.getState());
         setNotice('Reverted to saved.');
       }),
