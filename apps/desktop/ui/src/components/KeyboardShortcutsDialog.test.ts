@@ -1,3 +1,5 @@
+import { formatShortcutsAsText, type ShortcutSection } from './keyboardShortcutsFormat.ts';
+
 export {};
 
 function assertEqual<T>(actual: T, expected: T, label: string) {
@@ -10,29 +12,6 @@ function assertContains(actual: string, expected: string, label: string) {
   if (!actual.includes(expected)) {
     throw new Error(`${label}: expected "${actual}" to contain "${expected}"`);
   }
-}
-
-// Test formatShortcutsAsText logic inline (since we can't easily import from the component)
-interface ShortcutRow {
-  keys: string;
-  description: string;
-}
-
-interface ShortcutSection {
-  title: string;
-  shortcuts: ShortcutRow[];
-}
-
-function formatShortcutsAsText(sections: ShortcutSection[]): string {
-  return sections
-    .map((section) => {
-      const header = `${section.title}\n`;
-      const rows = section.shortcuts
-        .map((s) => `  ${s.description}: ${s.keys}`)
-        .join('\n');
-      return header + rows;
-    })
-    .join('\n\n');
 }
 
 // Test 1: Single section with one shortcut
