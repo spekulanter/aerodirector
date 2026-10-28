@@ -187,3 +187,101 @@ export function templateSettings(t: OneTapTemplateSettings): OneTapTemplateSetti
 export function settingsMatch(a: OneTapTemplateSettings, b: OneTapTemplateSettings): boolean {
   return a.style === b.style && a.pacing === b.pacing && a.transition === b.transition;
 }
+
+// --- Export / Import (portable JSON) ---
+
+export const EXPORT_SCHEMA_VERSION = 1;
+
+/** Portable template document — no ids, no builtin flag. */
+export interface OneTapTemplateExport {
+  version: number;
+  exportedAt: string;
+  templates: { name: string; style: OneTapStyle; pacing: OneTapPacing; transition: OneTapTransitionPreset }[];
+}
+
+/** Serialize user templates to a portable JSON string. */
+export function exportTemplatesJson(): string {
+  const user = load().templates;
+  const doc: OneTapTemplateExport = {
+    version: EXPORT_SCHEMA_VERSION,
+    exportedAt: new Date().toISOString(),
+    templates: user.map((t) => ({
+      name: t.name,
+      style: t.style,
+      pacing: t.pacing,
+      transition: t.transition,
+    })),
+  };
+  return JSON.stringify(doc, null, 2);
+}
+
+/** Result of importing templates. */
+export interface ImportResult {
+  imported: number;
+  skipped: number;
+  total: number;
+}
+
+type ImportDoc = { version?: unknown; templates?: unknown };
+
+/** Validate and import templates from a JSON string. Merges with existing. */
+export function importTemplatesJson(json: string): TemplateResult<ImportResult> {
+  const loaded = load();
+  if (loaded.newerVersion) return { ok: false, message: NEWER_MESSAGE };
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return { ok: false, message: 'Invalid JSON file.' };
+  }
+  if (typeof parsed !== 'object' || parsed === null) {
+    return { ok: false, message: 'Invalid template file format.' };
+  }
+  const doc = parsed as ImportDoc;
+  if (typeof doc.version !== 'number') {
+    return { ok: false, message: 'Missing template file version.' };
+  }
+  if (doc.version > EXPORT_SCHEMA_VERSION) {
+    return { ok: false, message: 'This file was created by a newer version of the app.' };
+  }
+  if (doc.version !== EXPORT_SCHEMA_VERSION || !Array.isArray(doc.templates)) {
+    return { ok: false, message: 'Unsupported template file version.' };
+  }
+
+  const existing = [...BUILTIN_TEMPLATES, ...loaded.templates];
+  const toImport: StoredTemplate[] = [];
+  let skipped = 0;
+
+  for (const item of doc.templates as unknown[]) {
+    if (typeof item !== 'object' || item === null) { skipped++; continue; }
+    const e = item as Record<string, unknown>;
+    if (typeof e.name !== 'string' || !isSettings(e)) { skipped++; continue; }
+    const name = normalizeName(e.name);
+    if (name === '') { skipped++; continue; }
+    if (existing.some((t) => sameName(t.name, name)) || toImport.some((t) => sameName(t.name, name))) {
+      skipped++;
+      continue;
+    }
+    toImport.push({
+      id: newId([...loaded.templates, ...toImport]),
+      name,
+      style: e.style as OneTapStyle,
+      pacing: e.pacing as OneTapPacing,
+      transition: e.transition as OneTapTransitionPreset,
+    });
+  }
+
+  const remaining = MAX_USER_TEMPLATES - loaded.templates.length;
+  const accepted = toImport.slice(0, Math.max(0, remaining));
+  if (toImport.length > accepted.length) {
+    skipped += toImport.length - accepted.length;
+  }
+  if (accepted.length === 0 && skipped > 0) {
+    return { ok: false, message: 'No new templates to import (all duplicates or invalid).' };
+  }
+
+  const saved = persist([...loaded.templates, ...accepted]);
+  if (!saved.ok) return saved;
+  return { ok: true, value: { imported: accepted.length, skipped, total: loaded.templates.length + accepted.length } };
+}

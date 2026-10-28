@@ -12,7 +12,7 @@ import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 import { initialOneTapStaleState, oneTapStaleReducer } from './oneTapSession';
 import { applyOneTapTransition, type OneTapTransitionPreset } from './oneTapTransitionIntegration';
-import { deleteTemplate, listTemplates, renameTemplate, saveTemplate, settingsMatch, templateSettings, type OneTapTemplate } from './oneTapTemplates';
+import { deleteTemplate, exportTemplatesJson, importTemplatesJson, listTemplates, renameTemplate, saveTemplate, settingsMatch, templateSettings, type OneTapTemplate } from './oneTapTemplates';
 
 function formatTransitionLabel(preset: OneTapTransitionPreset): string {
   switch (preset) {
@@ -38,6 +38,7 @@ export function OneTap({ setScreen }: OneTapProps) {
   const [templateId, setTemplateId] = useState<string>('');
   const [templateName, setTemplateName] = useState('');
   const [templateMsg, setTemplateMsg] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
 
@@ -161,6 +162,51 @@ export function OneTap({ setScreen }: OneTapProps) {
     setTemplateName('');
   };
 
+  const handleExportTemplates = () => {
+    const userTemplates = templates.filter((t) => !t.builtin);
+    if (userTemplates.length === 0) {
+      setTemplateMsg('No user templates to export.');
+      return;
+    }
+    try {
+      const json = exportTemplatesJson();
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'onetap-templates.json';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setTemplateMsg(`Exported ${userTemplates.length} template${userTemplates.length === 1 ? '' : 's'}.`);
+    } catch {
+      setTemplateMsg('Could not export templates.');
+    }
+  };
+
+  const handleImportTemplates = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      const r = importTemplatesJson(text);
+      if (r.ok) {
+        setTemplates(listTemplates());
+        const parts: string[] = [];
+        parts.push(`Imported ${r.value.imported} template${r.value.imported === 1 ? '' : 's'}.`);
+        if (r.value.skipped > 0) parts.push(`${r.value.skipped} skipped (duplicate or invalid).`);
+        setTemplateMsg(parts.join(' '));
+      } else {
+        setTemplateMsg(r.message);
+      }
+    };
+    reader.onerror = () => setTemplateMsg('Could not read file.');
+    reader.readAsText(file);
+  };
+
   const reset = () => {
     if (jobId !== null) acknowledgeJob(jobId);
     setErrorMsg(null);
@@ -278,6 +324,18 @@ export function OneTap({ setScreen }: OneTapProps) {
                 const r = deleteTemplate(templateId);
                 finishTemplateOp(r.ok ? { ok: true, value: null } : r);
               }}>Delete</Button>
+            </div>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', borderTop: '1px solid #ddd', paddingTop: '8px' }}>
+              <Button onClick={handleExportTemplates}>Export templates</Button>
+              <Button onClick={() => fileInputRef.current?.click()}>Import templates</Button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                style={{ display: 'none' }}
+                onChange={handleImportTemplates}
+                aria-label="Import templates from file"
+              />
             </div>
             {templateMsg && <span role="alert">{templateMsg}</span>}
           </div>
