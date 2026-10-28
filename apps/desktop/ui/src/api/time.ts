@@ -139,6 +139,17 @@ export function computeFitZoom(
   return available / span;
 }
 
+// Zoom step constants for timeline zoom in/out
+export const ZOOM_STEP = 1.25;
+export const MIN_ZOOM = 0.1;
+export const MAX_ZOOM = 10.0;
+
+// Compute new zoom level for zoom in/out, clamped to bounds
+export function computeZoomStep(currentZoom: number, direction: 'in' | 'out'): number {
+  const newZoom = direction === 'in' ? currentZoom * ZOOM_STEP : currentZoom / ZOOM_STEP;
+  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, newZoom));
+}
+
 // Nominal timecode for a frame index, matching formatSeqTime's base = ceil(fps).
 export function formatFrameTimecode(frames: bigint, rate: Rational): string {
   const fps = (rate.num + rate.den - 1n) / rate.den;
