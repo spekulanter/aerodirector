@@ -9,7 +9,6 @@ import type { EditRequest, FrameRate, TimelineClip } from '../bindings';
 
 /**
  * Transition preset keys for Quick Adjust integration.
- * Maps to frame counts at common frame rates.
  */
 export type QuickAdjustTransitionPreset = 'NONE' | 'FADE_SHORT' | 'FADE_MEDIUM' | 'FADE_LONG';
 
@@ -23,48 +22,49 @@ export interface RationalRate {
 
 /**
  * Parse a FrameRate string (e.g. "30000/1001", "24/1") into a rational {num, den}.
+ * Strictly validates: each component must be all digits, no partial matches.
  * Returns null if the string is malformed.
  */
 export function parseFrameRate(rate: FrameRate | null | undefined): RationalRate | null {
   if (!rate) return null;
   const parts = rate.split('/');
   if (parts.length !== 2) return null;
-  const num = parseInt(parts[0], 10);
-  const den = parseInt(parts[1], 10);
+  // Strict validation: each part must be non-empty digits only.
+  if (!/^\d+$/.test(parts[0]) || !/^\d+$/.test(parts[1])) return null;
+  const num = Number(parts[0]);
+  const den = Number(parts[1]);
   if (!Number.isFinite(num) || !Number.isFinite(den) || den === 0 || num <= 0) return null;
   return { num, den };
 }
 
 /**
- * Duration in seconds for each transition preset.
- * Frame counts are derived from these durations and the exact rational sequence rate.
+ * Preset durations as exact rational seconds (no float intermediates).
+ * FADE_SHORT = 1/2s, FADE_MEDIUM = 1/1s, FADE_LONG = 2/1s.
  */
-const PRESET_DURATIONS: Record<QuickAdjustTransitionPreset, number> = {
-  NONE: 0,
-  FADE_SHORT: 0.5,
-  FADE_MEDIUM: 1.0,
-  FADE_LONG: 2.0,
+const PRESET_DURATION_RATIONALS: Record<QuickAdjustTransitionPreset, { num: number; den: number }> = {
+  NONE: { num: 0, den: 1 },
+  FADE_SHORT: { num: 1, den: 2 },
+  FADE_MEDIUM: { num: 1, den: 1 },
+  FADE_LONG: { num: 2, den: 1 },
 };
 
 /**
  * Compute the number of frames for a transition preset at the given rational rate.
- * Uses exact rational arithmetic: frames = round(duration * num / den).
+ * Uses integer/rational arithmetic: frames = round(dur_num * rate_num / (dur_den * rate_den)).
+ * All multiplications are integer × integer (safe for rates up to ~10^15).
  * This avoids floating-point drift for NTSC rates like 30000/1001.
- * First clip never has a transition (no preceding clip to dissolve from).
  */
 function framesForPreset(preset: QuickAdjustTransitionPreset, rate: RationalRate): number {
   if (rate.num <= 0 || rate.den <= 0) return 0;
-  return Math.round((PRESET_DURATIONS[preset] * rate.num) / rate.den);
+  const dur = PRESET_DURATION_RATIONALS[preset];
+  // Integer arithmetic: (dur.num * rate.num) / (dur.den * rate.den)
+  // All values are safe integers (max ~120 * 2 = 240 for numerator, ~2 * 1001 = 2002 for denominator).
+  return Math.round((dur.num * rate.num) / (dur.den * rate.den));
 }
 
 /**
  * Generate EditRequests to apply a transition preset to all clips (except the first).
  * Returns an empty array if the preset matches the current state (no-op).
- *
- * @param clips - Timeline clips from the regenerated plan
- * @param preset - Chosen transition preset
- * @param rate - Exact rational sequence rate (e.g. {num:30000,den:1001} for 29.97fps)
- * @returns Array of set_transition EditRequests to apply via applyBatch
  */
 export function applyQuickAdjustTransition(
   clips: TimelineClip[],
@@ -73,8 +73,6 @@ export function applyQuickAdjustTransition(
 ): EditRequest[] {
   if (clips.length === 0) return [];
   const frames = framesForPreset(preset, rate);
-  // Skip the first clip (no preceding clip to dissolve from).
-  // Only generate requests for clips whose transition_in_frames differs from the target.
   return clips
     .slice(1)
     .filter((clip) => clip.transition_in_frames !== frames)
@@ -87,7 +85,6 @@ export function applyQuickAdjustTransition(
 
 /**
  * Check if a transition preset differs from the current clip state.
- * Returns true if applyQuickAdjustTransition would generate any requests.
  */
 export function needsQuickAdjustTransitionUpdate(
   clips: TimelineClip[],
@@ -113,4 +110,44 @@ export function formatQuickAdjustTransitionLabel(preset: QuickAdjustTransitionPr
     case 'FADE_LONG':
       return 'Long fade (2s)';
   }
+}
+
+// ─── Production effect decision logic ───────────────────────────────────────
+// Extracted so both the component and tests exercise the SAME guard logic.
+
+export type TransitionAction =
+  | { kind: 'skip' }
+  | { kind: 'apply'; requests: EditRequest[] }
+  | { kind: 'mark-done' };
+
+/**
+ * Pure decision function: given the current transition state, what should the
+ * effect do? This is the SINGLE source of truth for the guard logic — both
+ * QuickAdjust.tsx and the test suite call this function.
+ *
+ * Returns:
+ * - 'skip': conditions not met or in-flight; do nothing
+ * - 'apply': generate requests and submit via edit API
+ * - 'mark-done': no requests needed (NONE preset or all clips match); mark done
+ */
+export function computeTransitionAction(opts: {
+  disposition: string | null;
+  jobId: number | null;
+  transitionAppliedFor: number | null;
+  transitionEditDone: boolean;
+  transitionEditInFlight: boolean;
+  clips: TimelineClip[] | null;
+  preset: QuickAdjustTransitionPreset;
+  rate: RationalRate;
+}): TransitionAction {
+  if (opts.transitionEditInFlight) return { kind: 'skip' };
+  if (opts.disposition !== 'applied') return { kind: 'skip' };
+  if (opts.jobId === null) return { kind: 'skip' };
+  if (opts.transitionAppliedFor === opts.jobId) return { kind: 'skip' };
+  if (opts.clips === null) return { kind: 'skip' };
+  if (opts.transitionEditDone) return { kind: 'skip' };
+
+  const requests = applyQuickAdjustTransition(opts.clips, opts.preset, opts.rate);
+  if (requests.length === 0) return { kind: 'mark-done' };
+  return { kind: 'apply', requests };
 }

@@ -31,6 +31,7 @@ import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 import {
   applyQuickAdjustTransition,
+  computeTransitionAction,
   formatQuickAdjustTransitionLabel,
   parseFrameRate,
 } from './quickAdjustTransitionIntegration';
@@ -62,10 +63,13 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   const transitionAppliedFor = useRef<number | null>(null);
   const [transitionEditDone, setTransitionEditDone] = useState(false);
   // In-flight guard: prevents re-entry while edit(requests) is pending.
-  // If dependencies change during the async edit, the effect skips until the edit resolves.
+  // Only cleared by .finally(), NEVER by reset(). This prevents duplicates if
+  // the user resets while an edit is pending.
   const transitionEditInFlight = useRef(false);
-  // Retry token: incremented by the user to re-trigger the effect after a failure.
-  const [transitionRetryToken, setTransitionRetryToken] = useState(0);
+  // Generation counter: incremented on reset and retry. The .then()/.catch() handlers
+  // capture the current generation before starting the edit. If the generation has
+  // changed by the time the edit resolves, the handlers skip state updates (stale edit).
+  const [transitionGeneration, setTransitionGeneration] = useState(0);
 
   // Quick Adjust shows only jobs owned by the current project session.
   // It always submits 'Regenerate' kind, never 'OneTap'.
@@ -91,44 +95,59 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   // Uses the same edit API (applyBatch with set_transition requests) so the result
   // is editable and undoable. Runs once per job when disposition becomes 'applied'.
   // Uses exact rational sequence rate to avoid floating-point drift for NTSC rates.
+  // Guard logic is delegated to computeTransitionAction (single source of truth).
   const rate: RationalRate | null = parseFrameRate(sequenceRate);
   const defaultRate: RationalRate = { num: 24, den: 1 };
   const effectiveRate = rate ?? defaultRate;
   useEffect(() => {
-    // In-flight guard: skip if an edit is already pending.
-    if (transitionEditInFlight.current) return;
-    if (
-      disposition === 'applied' &&
-      jobId !== null &&
-      transitionAppliedFor.current !== jobId &&
-      state !== null &&
-      !transitionEditDone
-    ) {
-      const clips = state.timeline.clips;
-      const requests = applyQuickAdjustTransition(clips, transitionPreset, effectiveRate);
-      if (requests.length > 0) {
-        // Mark in-flight BEFORE the async edit to prevent re-entry.
-        transitionEditInFlight.current = true;
-        // Don't mark as applied until the edit succeeds.
-        // If the edit fails, reset the ref so the user can retry.
-        void edit(requests)
-          .then(() => {
-            transitionAppliedFor.current = jobId;
+    const action = computeTransitionAction({
+      disposition,
+      jobId,
+      transitionAppliedFor: transitionAppliedFor.current,
+      transitionEditDone,
+      transitionEditInFlight: transitionEditInFlight.current,
+      clips: state?.timeline.clips ?? null,
+      preset: transitionPreset,
+      rate: effectiveRate,
+    });
+
+    if (action.kind === 'skip') return;
+    if (action.kind === 'mark-done') {
+      setTransitionEditDone(true);
+      return;
+    }
+
+    // action.kind === 'apply': submit the edit requests.
+    // Capture the current generation for stale detection.
+    const capturedGeneration = transitionGeneration;
+    const capturedJobId = jobId!;
+    transitionEditInFlight.current = true;
+
+    void edit(action.requests)
+      .then(() => {
+        // Only update state if the generation hasn't changed (not stale).
+        // Use a callback to read the latest generation without adding it to deps.
+        setTransitionGeneration((currentGen) => {
+          if (currentGen === capturedGeneration) {
+            transitionAppliedFor.current = capturedJobId;
             setTransitionEditDone(true);
-          })
-          .catch((err) => {
+          }
+          return currentGen;
+        });
+      })
+      .catch((err) => {
+        setTransitionGeneration((currentGen) => {
+          if (currentGen === capturedGeneration) {
             transitionAppliedFor.current = null;
             setErrorMsg(err instanceof Error ? err.message : String(err));
-          })
-          .finally(() => {
-            transitionEditInFlight.current = false;
-          });
-      } else {
-        // No transition to apply (NONE preset or all clips already match).
-        setTransitionEditDone(true);
-      }
-    }
-  }, [disposition, jobId, state, transitionPreset, effectiveRate, edit, transitionEditDone, transitionRetryToken]);
+          }
+          return currentGen;
+        });
+      })
+      .finally(() => {
+        transitionEditInFlight.current = false;
+      });
+  }, [disposition, jobId, state, transitionPreset, effectiveRate, edit, transitionEditDone, transitionGeneration]);
 
   const clipCount = state?.timeline.clips.length ?? 0;
   const protectedCount = state ? countProtectedClips(state.timeline.clips) : 0;
@@ -195,10 +214,12 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     setErrorMsg(null);
     setCancelRequested(null);
     // Reset transition tracking for next job.
+    // Do NOT clear transitionEditInFlight — it's only cleared by .finally().
+    // Increment the generation so any pending edit's .then()/.catch() handlers
+    // see a stale generation and skip state updates (prevents duplicates).
     transitionAppliedFor.current = null;
-    transitionEditInFlight.current = false;
     setTransitionEditDone(false);
-    setTransitionRetryToken(0);
+    setTransitionGeneration((g) => g + 1);
   };
 
   const handleResetDefaults = () => {
@@ -255,7 +276,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
         <div>
           <ErrorBanner message={errorMsg} />
           {disposition === 'applied' && !transitionEditDone && (
-            <Button onClick={() => { setErrorMsg(null); setTransitionRetryToken((t) => t + 1); }}>
+            <Button onClick={() => { setErrorMsg(null); setTransitionGeneration((g) => g + 1); }}>
               Retry transition
             </Button>
           )}

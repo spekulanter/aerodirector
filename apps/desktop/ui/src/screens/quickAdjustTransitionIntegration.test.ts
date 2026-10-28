@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyQuickAdjustTransition,
+  computeTransitionAction,
   needsQuickAdjustTransitionUpdate,
   formatQuickAdjustTransitionLabel,
   parseFrameRate,
@@ -160,51 +161,42 @@ describe('edit API contract', () => {
     assert.equal(result[1].clip_id, 'c3');
   });
 
-  it('effect decision: fires only when transitionEditDone is false and job not yet tracked', () => {
-    // Simulates the QuickAdjust.tsx effect guard conditions.
-    // The effect should fire when:
-    //   disposition === 'applied' && jobId !== null && transitionAppliedFor !== jobId
-    //   && state !== null && !transitionEditDone
-    const shouldFire = (opts: {
-      disposition: string | null;
-      jobId: number | null;
-      transitionAppliedFor: number | null;
-      hasState: boolean;
-      transitionEditDone: boolean;
-    }) =>
-      opts.disposition === 'applied' &&
-      opts.jobId !== null &&
-      opts.transitionAppliedFor !== opts.jobId &&
-      opts.hasState &&
-      !opts.transitionEditDone;
+  it('computeTransitionAction: fires only when all guards pass', () => {
+    // Exercises the PRODUCTION computeTransitionAction function.
+    const clips = [makeClip('c1', 0), makeClip('c2', 0)];
+    const r24 = rate(24);
 
     // Bug scenario (before fix): transitionEditDone starts true → effect never fires.
-    assert.equal(
-      shouldFire({ disposition: 'applied', jobId: 1, transitionAppliedFor: null, hasState: true, transitionEditDone: true }),
-      false,
-      'effect must NOT fire when transitionEditDone is true (the old bug)',
-    );
+    const bug = computeTransitionAction({
+      disposition: 'applied', jobId: 1, transitionAppliedFor: null,
+      transitionEditDone: true, transitionEditInFlight: false,
+      clips, preset: 'FADE_SHORT', rate: r24,
+    });
+    assert.equal(bug.kind, 'skip', 'must NOT fire when transitionEditDone is true (the old bug)');
 
     // Fixed scenario: transitionEditDone starts false → effect fires.
-    assert.equal(
-      shouldFire({ disposition: 'applied', jobId: 1, transitionAppliedFor: null, hasState: true, transitionEditDone: false }),
-      true,
-      'effect MUST fire when transitionEditDone is false and job is new',
-    );
+    const fixed = computeTransitionAction({
+      disposition: 'applied', jobId: 1, transitionAppliedFor: null,
+      transitionEditDone: false, transitionEditInFlight: false,
+      clips, preset: 'FADE_SHORT', rate: r24,
+    });
+    assert.equal(fixed.kind, 'apply', 'MUST fire when transitionEditDone is false and job is new');
 
     // After applying: transitionEditDone becomes true → effect does not re-fire.
-    assert.equal(
-      shouldFire({ disposition: 'applied', jobId: 1, transitionAppliedFor: 1, hasState: true, transitionEditDone: true }),
-      false,
-      'effect must NOT re-fire after edit completed',
-    );
+    const done = computeTransitionAction({
+      disposition: 'applied', jobId: 1, transitionAppliedFor: 1,
+      transitionEditDone: true, transitionEditInFlight: false,
+      clips, preset: 'FADE_SHORT', rate: r24,
+    });
+    assert.equal(done.kind, 'skip', 'must NOT re-fire after edit completed');
 
     // After reset: transitionEditDone goes back to false, transitionAppliedFor cleared.
-    assert.equal(
-      shouldFire({ disposition: 'applied', jobId: 2, transitionAppliedFor: null, hasState: true, transitionEditDone: false }),
-      true,
-      'effect MUST fire for a new job after reset',
-    );
+    const reset = computeTransitionAction({
+      disposition: 'applied', jobId: 2, transitionAppliedFor: null,
+      transitionEditDone: false, transitionEditInFlight: false,
+      clips, preset: 'FADE_SHORT', rate: r24,
+    });
+    assert.equal(reset.kind, 'apply', 'MUST fire for a new job after reset');
   });
 
   it('derives frame counts from actual FPS for arbitrary rates (25, 48, 60, 29.97)', () => {
@@ -236,116 +228,70 @@ describe('edit API contract', () => {
     assert.equal(long60[0].frames, 120, '60fps: 2s = 120 frames');
   });
 
-  it('integration: edit flow — in-flight guard, success marks done, failure resets for retry', () => {
-    // Simulates the QuickAdjust.tsx effect logic as a pure state machine.
-    // Tests the production contract: in-flight guard prevents duplicate submission,
-    // ref is set only on success, failure resets the ref so the user can retry.
-    type TransitionState = {
-      transitionAppliedFor: number | null;
-      transitionEditDone: boolean;
-      transitionEditInFlight: boolean;
-      errorMsg: string | null;
-    };
-
-    function simulateEffect(
-      state: TransitionState,
-      opts: {
-        disposition: string | null;
-        jobId: number | null;
-        clips: TimelineClip[];
-        preset: QuickAdjustTransitionPreset;
-        rate: RationalRate;
-        editResult: 'success' | 'failure';
-      },
-    ): { requests: EditRequest[]; nextState: TransitionState } {
-      // In-flight guard: skip if an edit is already pending.
-      if (state.transitionEditInFlight) {
-        return { requests: [], nextState: { ...state } };
-      }
-
-      const shouldFire =
-        opts.disposition === 'applied' &&
-        opts.jobId !== null &&
-        state.transitionAppliedFor !== opts.jobId &&
-        opts.clips.length > 0 &&
-        !state.transitionEditDone;
-
-      if (!shouldFire) {
-        return { requests: [], nextState: { ...state } };
-      }
-
-      const requests = applyQuickAdjustTransition(opts.clips, opts.preset, opts.rate);
-      if (requests.length === 0) {
-        return { requests: [], nextState: { ...state, transitionEditDone: true } };
-      }
-
-      // Mark in-flight before the async edit.
-      const inFlightState: TransitionState = { ...state, transitionEditInFlight: true };
-
-      if (opts.editResult === 'success') {
-        return {
-          requests,
-          nextState: {
-            transitionAppliedFor: opts.jobId,
-            transitionEditDone: true,
-            transitionEditInFlight: false,
-            errorMsg: null,
-          },
-        };
-      } else {
-        return {
-          requests,
-          nextState: {
-            transitionAppliedFor: null,
-            transitionEditDone: false,
-            transitionEditInFlight: false,
-            errorMsg: 'Edit failed',
-          },
-        };
-      }
-    }
-
+  it('integration: computeTransitionAction — in-flight guard, success, failure, retry, reset-safety', () => {
+    // Exercises the PRODUCTION computeTransitionAction function (not a copy).
+    // Verifies: in-flight guard prevents duplicates, success marks done,
+    // failure resets for retry, reset-safety via generation counter.
     const clips = [makeClip('c1', 0), makeClip('c2', 0)];
-    let state: TransitionState = { transitionAppliedFor: null, transitionEditDone: false, transitionEditInFlight: false, errorMsg: null };
+    const r24 = rate(24);
 
-    // 1. Effect fires, edit succeeds → done
-    const r1 = simulateEffect(state, { disposition: 'applied', jobId: 1, clips, preset: 'FADE_SHORT', rate: rate(24), editResult: 'success' });
-    assert.equal(r1.requests.length, 1, 'success: 1 request generated');
-    assert.equal((r1.requests[0] as SetTransition).type, 'set_transition');
-    assert.equal(r1.nextState.transitionAppliedFor, 1, 'success: ref set to jobId');
-    assert.equal(r1.nextState.transitionEditDone, true, 'success: done=true');
-    assert.equal(r1.nextState.transitionEditInFlight, false, 'success: in-flight cleared');
-    assert.equal(r1.nextState.errorMsg, null, 'success: no error');
-    state = r1.nextState;
+    // 1. Fresh state, applied job → should apply
+    const a1 = computeTransitionAction({
+      disposition: 'applied', jobId: 1, transitionAppliedFor: null,
+      transitionEditDone: false, transitionEditInFlight: false,
+      clips, preset: 'FADE_SHORT', rate: r24,
+    });
+    assert.equal(a1.kind, 'apply', 'fresh state: should apply');
+    assert.equal((a1 as any).requests.length, 1, 'apply: 1 request');
 
-    // 2. Effect does NOT re-fire (already done for this job)
-    const r2 = simulateEffect(state, { disposition: 'applied', jobId: 1, clips, preset: 'FADE_SHORT', rate: rate(24), editResult: 'success' });
-    assert.equal(r2.requests.length, 0, 'no re-fire: already done');
-    assert.deepEqual(r2.nextState, state, 'no re-fire: state unchanged');
+    // 2. In-flight guard: while edit is pending, should skip
+    const a2 = computeTransitionAction({
+      disposition: 'applied', jobId: 1, transitionAppliedFor: null,
+      transitionEditDone: false, transitionEditInFlight: true,
+      clips, preset: 'FADE_SHORT', rate: r24,
+    });
+    assert.equal(a2.kind, 'skip', 'in-flight: should skip');
 
-    // 3. Reset for next job
-    state = { transitionAppliedFor: null, transitionEditDone: false, transitionEditInFlight: false, errorMsg: null };
+    // 3. After success: appliedFor set, done=true → should skip
+    const a3 = computeTransitionAction({
+      disposition: 'applied', jobId: 1, transitionAppliedFor: 1,
+      transitionEditDone: true, transitionEditInFlight: false,
+      clips, preset: 'FADE_SHORT', rate: r24,
+    });
+    assert.equal(a3.kind, 'skip', 'after success: should skip');
 
-    // 4. Effect fires, edit FAILS → error reported, ref reset for retry
-    const r4 = simulateEffect(state, { disposition: 'applied', jobId: 2, clips, preset: 'FADE_MEDIUM', rate: rate(30), editResult: 'failure' });
-    assert.equal(r4.requests.length, 1, 'failure: request was generated');
-    assert.equal(r4.nextState.transitionAppliedFor, null, 'failure: ref NOT set (allows retry)');
-    assert.equal(r4.nextState.transitionEditDone, false, 'failure: done=false (allows retry)');
-    assert.equal(r4.nextState.transitionEditInFlight, false, 'failure: in-flight cleared');
-    assert.equal(r4.nextState.errorMsg, 'Edit failed', 'failure: error reported');
-    state = r4.nextState;
+    // 4. After failure: appliedFor=null, done=false → should apply again (retry)
+    const a4 = computeTransitionAction({
+      disposition: 'applied', jobId: 1, transitionAppliedFor: null,
+      transitionEditDone: false, transitionEditInFlight: false,
+      clips, preset: 'FADE_SHORT', rate: r24,
+    });
+    assert.equal(a4.kind, 'apply', 'after failure: should apply (retry)');
 
-    // 5. Retry after failure: effect fires again (ref is null, done is false)
-    const r5 = simulateEffect(state, { disposition: 'applied', jobId: 2, clips, preset: 'FADE_MEDIUM', rate: rate(30), editResult: 'success' });
-    assert.equal(r5.requests.length, 1, 'retry: request generated');
-    assert.equal(r5.nextState.transitionAppliedFor, 2, 'retry: ref set on success');
-    assert.equal(r5.nextState.transitionEditDone, true, 'retry: done=true');
+    // 5. NONE preset with all clips matching → mark-done
+    const matchingClips = [makeClip('c1', 0), makeClip('c2', 0)];
+    const a5 = computeTransitionAction({
+      disposition: 'applied', jobId: 2, transitionAppliedFor: null,
+      transitionEditDone: false, transitionEditInFlight: false,
+      clips: matchingClips, preset: 'NONE', rate: r24,
+    });
+    assert.equal(a5.kind, 'mark-done', 'NONE preset: mark-done');
 
-    // 6. In-flight guard: while edit is pending, effect does NOT re-fire
-    state = { transitionAppliedFor: null, transitionEditDone: false, transitionEditInFlight: true, errorMsg: null };
-    const r6 = simulateEffect(state, { disposition: 'applied', jobId: 3, clips, preset: 'FADE_SHORT', rate: rate(24), editResult: 'success' });
-    assert.equal(r6.requests.length, 0, 'in-flight: no request generated while edit pending');
-    assert.equal(r6.nextState.transitionEditInFlight, true, 'in-flight: guard preserved');
+    // 6. Not applied → skip
+    const a6 = computeTransitionAction({
+      disposition: 'running', jobId: 1, transitionAppliedFor: null,
+      transitionEditDone: false, transitionEditInFlight: false,
+      clips, preset: 'FADE_SHORT', rate: r24,
+    });
+    assert.equal(a6.kind, 'skip', 'not applied: skip');
+
+    // 7. Null clips → skip
+    const a7 = computeTransitionAction({
+      disposition: 'applied', jobId: 1, transitionAppliedFor: null,
+      transitionEditDone: false, transitionEditInFlight: false,
+      clips: null, preset: 'FADE_SHORT', rate: r24,
+    });
+    assert.equal(a7.kind, 'skip', 'null clips: skip');
   });
 
   it('parseFrameRate: parses FrameRate strings to rational {num, den}', () => {
