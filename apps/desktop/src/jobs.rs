@@ -78,6 +78,28 @@ pub enum OneTapStyle {
     Cinematic,
     Highlight,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
+pub enum OneTapBookendFade {
+    None,
+    Short,
+    Normal,
+    Long,
+}
+impl Default for OneTapBookendFade {
+    fn default() -> Self {
+        OneTapBookendFade::Normal
+    }
+}
+impl From<OneTapBookendFade> for aero_planner::BookendFade {
+    fn from(f: OneTapBookendFade) -> Self {
+        match f {
+            OneTapBookendFade::None => aero_planner::BookendFade::None,
+            OneTapBookendFade::Short => aero_planner::BookendFade::Short,
+            OneTapBookendFade::Normal => aero_planner::BookendFade::Normal,
+            OneTapBookendFade::Long => aero_planner::BookendFade::Long,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
 pub enum OneTapShortfall {
     InsufficientCandidates,
@@ -699,12 +721,14 @@ pub fn one_tap(
     expected_revision: Rev,
     style: OneTapStyle,
     target_seconds: u32,
+    bookend_fade: OneTapBookendFade,
 ) -> Result<u32, ApiError> {
     start_one_tap(
         &state,
         expected_revision,
         style,
         target_seconds,
+        bookend_fade,
         cache_root(&app)?,
         ffmpeg_program(),
         emitter(app),
@@ -828,6 +852,7 @@ fn start_one_tap(
     expected: Rev,
     style: OneTapStyle,
     target_seconds: u32,
+    bookend_fade: OneTapBookendFade,
     root: PathBuf,
     ffmpeg: PathBuf,
     emit: Emit,
@@ -850,6 +875,7 @@ fn start_one_tap(
         sequence_rate: settings.0,
         // The timeline is empty, so ids start where the UI's `nextId` would.
         first_clip_id: ClipId(1),
+        bookend_fade: bookend_fade.into(),
     };
     // Validates the target (positive, representable) before queueing.
     aero_planner::plan(&request, &[], &[]).map_err(|_| error("invalid_target"))?;
@@ -1035,6 +1061,7 @@ pub(crate) fn start_regeneration(
         target_seconds,
         sequence_rate: settings.0,
         first_clip_id,
+        bookend_fade: Default::default(),
     };
     // Validates the target (positive, representable) before queueing.
     aero_planner::plan(&request, &[], &[]).map_err(|_| error("invalid_target"))?;

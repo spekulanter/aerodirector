@@ -75,6 +75,28 @@ assert(
   'Zero media still renders (eligibility gate blocks submit separately)',
 );
 
+// Bookend fade in summary: only shown when not Normal (default).
+assert(
+  planContextSummary('OneTap', 'Highlight', 30, 5, 0, 'None') === 'Create a 30s Highlight with none audio fade from 5 media items',
+  'None fade shown in summary',
+);
+assert(
+  planContextSummary('OneTap', 'Cinematic', 60, 1, 0, 'Short') === 'Create a 60s Cinematic with short audio fade from 1 media item',
+  'Short fade shown in summary',
+);
+assert(
+  planContextSummary('OneTap', 'Highlight', 30, 5, 0, 'Long') === 'Create a 30s Highlight with long audio fade from 5 media items',
+  'Long fade shown in summary',
+);
+assert(
+  planContextSummary('OneTap', 'Highlight', 30, 5, 0, 'Normal') === 'Create a 30s Highlight from 5 media items',
+  'Normal fade not shown (default)',
+);
+assert(
+  planContextSummary('OneTap', 'Highlight', 30, 5, 0) === 'Create a 30s Highlight from 5 media items',
+  'Undefined fade not shown (backward compatible)',
+);
+
 // Dispositions.
 assert(classifyJob(undefined) === 'pending', 'no status yet is pending, not success');
 assert(classifyJob(job({ id: 1, state: 'Queued' })) === 'running', 'queued running');
