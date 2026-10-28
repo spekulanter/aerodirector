@@ -7,6 +7,7 @@ import { nextMediaIndex } from './mediaBinNav';
 import { formatFrameTimecode, parseFrameRate } from '../api/time';
 import { nativeApi } from '../api/native';
 import { Button } from '../components/Button';
+import { sortMedia, type SortMode, type SortOrder } from './mediaBinSort';
 
 export async function copyFilenameToClipboard(filename: string): Promise<{ ok: boolean }> {
   if (typeof navigator === 'undefined' || !navigator.clipboard) {
@@ -39,7 +40,8 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onRelinkS
   const [focusedId, setFocusedId] = useState<string | null>(selectedId ?? (media.length > 0 ? media[0].id : null));
   const prevFocusedId = useRef(focusedId);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const [sortAsc, setSortAsc] = useState(true);
+  const [sortMode, setSortMode] = useState<SortMode>('name');
+  const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
   const [missingMap, setMissingMap] = useState<Record<string, boolean>>({});
   const [relinkError, setRelinkError] = useState<string | null>(null);
   const [relinkingId, setRelinkingId] = useState<string | null>(null);
@@ -87,13 +89,8 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onRelinkS
   };
 
   const sortedMedia = useMemo(() => {
-    return [...media].sort((a, b) => {
-      const aName = a.original_path.split(/[\\/]/).pop() || '';
-      const bName = b.original_path.split(/[\\/]/).pop() || '';
-      const cmp = aName.localeCompare(bName);
-      return sortAsc ? cmp : -cmp;
-    });
-  }, [media, sortAsc]);
+    return sortMedia(media, sortMode, sortOrder);
+  }, [media, sortMode, sortOrder]);
 
   useEffect(() => {
     if (focusedId && focusedId !== prevFocusedId.current) {
@@ -153,21 +150,38 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onRelinkS
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2, 8px)' }}>
           {sortedMedia.length > 0 && (
-            <button
-              onClick={() => setSortAsc(!sortAsc)}
-              style={{
-                fontSize: '10px',
-                padding: '2px 6px',
-                background: 'var(--color-bg-secondary, #f0f0f0)',
-                border: '1px solid var(--color-border)',
-                borderRadius: '3px',
-                cursor: 'pointer',
-                color: 'var(--color-text)'
-              }}
-              title={sortAsc ? 'Zoradené vzostupne (A→Z)' : 'Zoradené zostupne (Z→A)'}
-            >
-              {sortAsc ? '↑ A-Z' : '↓ Z-A'}
-            </button>
+            <>
+              <button
+                onClick={() => setSortMode(sortMode === 'name' ? 'duration' : 'name')}
+                style={{
+                  fontSize: '10px',
+                  padding: '2px 6px',
+                  background: 'var(--color-bg-secondary, #f0f0f0)',
+                  border: '1px solid var(--color-border)',
+                  borderRadius: '3px',
+                  cursor: 'pointer',
+                  color: 'var(--color-text)'
+                }}
+                title={sortMode === 'name' ? 'Zoradené podľa názvu' : 'Zoradené podľa dĺžky'}
+              >
+                {sortMode === 'name' ? '📝 Názov' : '⏱️ Dĺžka'}
+              </button>
+              <button
+                onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')}
+                style={{
+                  fontSize: '10px',
+                  padding: '2px 6px',
+                  background: 'var(--color-bg-secondary, #f0f0f0)',
+                  border: '1px solid var(--color-border)',
+                  borderRadius: '3px',
+                  cursor: 'pointer',
+                  color: 'var(--color-text)'
+                }}
+                title={sortOrder === 'asc' ? 'Zoradené vzostupne' : 'Zoradené zostupne'}
+              >
+                {sortOrder === 'asc' ? '↑' : '↓'}
+              </button>
+            </>
           )}
           {selectedFilename && (
             <button
