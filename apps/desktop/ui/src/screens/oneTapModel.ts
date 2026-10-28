@@ -12,6 +12,27 @@ export const SUPPORTED_AUDIO_EXTENSIONS = ['wav', 'mp3'] as const;
 
 export type SoundtrackValidation = { ok: true; fileName: string } | { ok: false; message: string };
 
+// Soundtrack mix level presets: control the gain applied to the optional
+// soundtrack clip relative to source clip audio. Default is Balanced.
+export type SoundtrackMix = 'Subtle' | 'Balanced' | 'Prominent';
+
+// Maps mix level to actual gain in dB. Subtle ducks the soundtrack significantly,
+// Balanced is a moderate duck, Prominent keeps soundtrack at original level.
+export function soundtrackMixToGainDb(mix: SoundtrackMix): number {
+  switch (mix) {
+    case 'Subtle': return -12.0;
+    case 'Balanced': return -6.0;
+    case 'Prominent': return 0.0;
+  }
+}
+
+// Clamps gain to the backend's valid range [-60, +12] dB. The mix presets are
+// already in range, but this guards against future changes or custom values.
+export function clampSoundtrackGain(gainDb: number): number {
+  if (!Number.isFinite(gainDb)) return -6.0;
+  return Math.max(-60.0, Math.min(12.0, gainDb));
+}
+
 // Pure validation of a soundtrack file path: checks extension only (the backend
 // re-validates existence and decodability). Null/empty means no soundtrack.
 export function validateSoundtrackPath(path: string | null): SoundtrackValidation | null {

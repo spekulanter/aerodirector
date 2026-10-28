@@ -35,7 +35,7 @@ interface JobContextValue {
   anyJobActive: boolean;
   // Submit the initial One Tap plan (empty timeline) or a tail regeneration.
   // Deduplicated; resolves with a user-facing error message or null.
-  submitGeneration: (kind: 'OneTap' | 'Regenerate', expectedRevision: string, style: OneTapStyle, seconds: number, soundtrackPath?: string | null) => Promise<string | null>;
+  submitGeneration: (kind: 'OneTap' | 'Regenerate', expectedRevision: string, style: OneTapStyle, seconds: number, soundtrackPath?: string | null, soundtrackMix?: 'Subtle' | 'Balanced' | 'Prominent') => Promise<string | null>;
 }
 
 const JobContext = createContext<JobContextValue | null>(null);
@@ -115,7 +115,7 @@ export function JobProvider({ children }: { children: ReactNode }) {
   );
 
   const submitGeneration = useCallback(
-    async (kind: 'OneTap' | 'Regenerate', expectedRevision: string, style: OneTapStyle, seconds: number, soundtrackPath?: string | null): Promise<string | null> => {
+    async (kind: 'OneTap' | 'Regenerate', expectedRevision: string, style: OneTapStyle, seconds: number, soundtrackPath?: string | null, soundtrackMix?: 'Subtle' | 'Balanced' | 'Prominent'): Promise<string | null> => {
       // Captured before the await: ownership is the submitting session even if
       // the project changes while the command is in flight (never adopted then).
       const ownerSession = sessionRef.current;
@@ -131,7 +131,7 @@ export function JobProvider({ children }: { children: ReactNode }) {
         const id =
           kind === 'Regenerate'
             ? await nativeApi.regenerateTail(expectedRevision, style, seconds)
-            : await nativeApi.oneTap(expectedRevision, style, seconds, soundtrackPath ?? null);
+            : await nativeApi.oneTap(expectedRevision, style, seconds, soundtrackPath ?? null, soundtrackMix ?? 'Balanced');
         trackJob(id, ownerSession);
         // Events may have arrived before the id; pull the authoritative status.
         await reconcileJob(id);

@@ -3,7 +3,7 @@
 // (including applied-but-unsaved). Self-asserting script, same convention as
 // ../project/jobReducer.test.ts.
 // Run: node --experimental-strip-types src/screens/oneTapModel.test.ts
-import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, submitBlockReason, validateSoundtrackPath } from './oneTapModel.ts';
+import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, submitBlockReason, validateSoundtrackPath, soundtrackMixToGainDb, clampSoundtrackGain } from './oneTapModel.ts';
 import { mergeJobStatus } from '../project/jobReducer.ts';
 import type { Completion, JobStatus } from '../bindings.ts';
 
@@ -101,6 +101,18 @@ assert(validateSoundtrackPath('  ') === null, 'whitespace path means no soundtra
   assert(bad !== null && !bad.ok && bad.message.includes('.flac'), 'unsupported extension rejected');
   const noExt = validateSoundtrackPath('/home/user/noext');
   assert(noExt !== null && !noExt.ok, 'missing extension rejected');
+}
+
+// Soundtrack mix level: maps to gain dB and clamps safely.
+{
+  assert(soundtrackMixToGainDb('Subtle') === -12.0, 'Subtle is -12 dB');
+  assert(soundtrackMixToGainDb('Balanced') === -6.0, 'Balanced is -6 dB');
+  assert(soundtrackMixToGainDb('Prominent') === 0.0, 'Prominent is 0 dB');
+  assert(clampSoundtrackGain(-12.0) === -12.0, 'in-range gain unchanged');
+  assert(clampSoundtrackGain(-100.0) === -60.0, 'too low clamped to -60');
+  assert(clampSoundtrackGain(20.0) === 12.0, 'too high clamped to +12');
+  assert(clampSoundtrackGain(NaN) === -6.0, 'NaN falls back to -6');
+  assert(clampSoundtrackGain(Infinity) === -6.0, 'Infinity falls back to -6');
 }
 
 console.log('oneTapModel: all checks passed');

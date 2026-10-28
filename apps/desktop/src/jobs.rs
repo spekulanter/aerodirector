@@ -673,10 +673,33 @@ fn start_render(
 fn ffmpeg_program() -> PathBuf {
     std::env::var_os("AERO_FFMPEG").map_or_else(|| "ffmpeg".into(), PathBuf::from)
 }
+/// Soundtrack mix level presets for One Tap: control the gain applied to the
+/// optional soundtrack clip. Default is Balanced (-6 dB).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum OneTapSoundtrackMix {
+    Subtle,
+    #[default]
+    Balanced,
+    Prominent,
+}
+
+impl OneTapSoundtrackMix {
+    /// Returns the gain in dB for this mix level.
+    pub fn gain_db(self) -> f64 {
+        match self {
+            Self::Subtle => -12.0,
+            Self::Balanced => -6.0,
+            Self::Prominent => 0.0,
+        }
+    }
+}
+
 /// Build and apply a One Tap initial timeline. The plan is applied by the
 /// backend only (never replayed by the UI), as one revision on an empty timeline.
 /// Optional `soundtrack_path`: a WAV/MP3 file to include as a soundtrack beneath
-/// the video clips, trimmed to the output duration.
+/// the video clips, trimmed to the output duration. `soundtrack_mix` controls
+/// the gain applied to the soundtrack clip (default: Balanced).
 #[tauri::command]
 #[specta::specta]
 pub fn one_tap(
@@ -686,6 +709,7 @@ pub fn one_tap(
     style: OneTapStyle,
     target_seconds: u32,
     soundtrack_path: Option<String>,
+    soundtrack_mix: OneTapSoundtrackMix,
 ) -> Result<u32, ApiError> {
     start_one_tap(
         &state,
@@ -693,6 +717,7 @@ pub fn one_tap(
         style,
         target_seconds,
         soundtrack_path,
+        soundtrack_mix,
         cache_root(&app)?,
         ffmpeg_program(),
         emitter(app),
@@ -817,6 +842,7 @@ fn start_one_tap(
     style: OneTapStyle,
     target_seconds: u32,
     soundtrack_path: Option<String>,
+    soundtrack_mix: OneTapSoundtrackMix,
     root: PathBuf,
     ffmpeg: PathBuf,
     emit: Emit,
@@ -957,9 +983,23 @@ fn start_one_tap(
                     source_in: ExactTime::zero(),
                     source_out: trimmed_out,
                 };
-                p.session
+                let revision = p.session
                     .apply_batch(revision, vec![st_request])
-                    .map_err(|_| error("soundtrack_append_failed"))?
+                    .map_err(|_| error("soundtrack_append_failed"))?;
+                // Apply the soundtrack mix level gain. The gain is clamped to
+                // the backend's valid range [-60, +12] dB by the command.
+                let gain_db = soundtrack_mix.gain_db();
+                if gain_db.abs() > f64::EPSILON {
+                    let gain_request = EditRequest::SetAudioGain {
+                        clip_id: st_clip_id,
+                        gain_db,
+                    };
+                    p.session
+                        .apply_batch(revision, vec![gain_request])
+                        .map_err(|_| error("soundtrack_gain_failed"))?
+                } else {
+                    revision
+                }
             } else {
                 revision
             };
