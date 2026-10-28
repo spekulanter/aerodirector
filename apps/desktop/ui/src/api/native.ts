@@ -58,6 +58,13 @@ export const nativeApi = {
     if (picked === null) return [];
     return typeof picked === 'string' ? [picked] : picked;
   },
+  pickDirectory: async (): Promise<string | null> => {
+    const picked = await open({
+      directory: true,
+      multiple: false,
+    });
+    return typeof picked === 'string' ? picked : null;
+  },
   importMedia: async (paths: string[]): Promise<number> =>
     unwrapResult(await commands.importMedia(paths)),
   mediaRelink: async (mediaId: string, newPath: string): Promise<void> => {
@@ -65,6 +72,9 @@ export const nativeApi = {
   },
   mediaCheckExist: async (): Promise<Record<string, boolean>> => {
     return unwrapResult(await commands.mediaCheckExist());
+  },
+  mediaBatchRelink: async (directory: string, mediaIds: string[]): Promise<Record<string, string>> => {
+    return unwrapResult(await commands.mediaBatchRelink(directory, mediaIds));
   },
   renderPreview: async (expectedRevision: string): Promise<number> =>
     unwrapResult(await commands.renderPreview(expectedRevision)),

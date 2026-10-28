@@ -374,6 +374,103 @@ fn media_check_exist(
     Ok(result)
 }
 
+/// Batch relink multiple missing media files by searching a directory for matching filenames.
+/// Returns a map of media_id -> result ("success", "not_found_in_dir", "probe_failed", "mismatch", "error").
+#[tauri::command]
+#[specta::specta]
+fn media_batch_relink(
+    state: State<'_, AppState>,
+    directory: String,
+    media_ids: Vec<String>,
+) -> Result<std::collections::HashMap<String, String>, ApiError> {
+    let dir_path = PathBuf::from(&directory);
+    if !dir_path.is_dir() {
+        return Err(ApiError {
+            code: "invalid_directory".into(),
+            message: format!("directory not found: {directory}"),
+        });
+    }
+
+    let mut results = std::collections::HashMap::new();
+    let mut guard = current_mut(&state)?;
+    let project = guard.as_mut().expect("checked above");
+    let descriptors = project.session.media_list();
+
+    for media_id_str in &media_ids {
+        let media_id = match media_id_str.parse::<aero_core::ids::MediaId>() {
+            Ok(id) => id,
+            Err(_) => {
+                results.insert(media_id_str.clone(), "error".to_string());
+                continue;
+            }
+        };
+
+        let descriptor = match descriptors.iter().find(|d| d.id == media_id) {
+            Some(d) => d,
+            None => {
+                results.insert(media_id_str.clone(), "error".to_string());
+                continue;
+            }
+        };
+
+        let original_filename = descriptor
+            .original_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+
+        if original_filename.is_empty() {
+            results.insert(media_id_str.clone(), "error".to_string());
+            continue;
+        }
+
+        let candidate_path = dir_path.join(original_filename);
+        if !candidate_path.exists() {
+            results.insert(media_id_str.clone(), "not_found_in_dir".to_string());
+            continue;
+        }
+
+        let facts = match aero_media::import::probe_file(&candidate_path) {
+            Ok(f) => f,
+            Err(_) => {
+                results.insert(media_id_str.clone(), "probe_failed".to_string());
+                continue;
+            }
+        };
+
+        let candidate = RelinkIdentity {
+            frame_rate: facts.frame_rate,
+            time_base: facts.time_base,
+            frame_count: facts.frame_count,
+            duration: facts.duration,
+            resolution: Resolution {
+                width: facts.width,
+                height: facts.height,
+            },
+            has_audio: facts.has_audio,
+        };
+
+        match project
+            .session
+            .relink_media(media_id, candidate_path, candidate)
+        {
+            Ok(()) => {
+                results.insert(media_id_str.clone(), "success".to_string());
+            }
+            Err(aero_api::SessionError::RelinkMismatch { .. }) => {
+                results.insert(media_id_str.clone(), "mismatch".to_string());
+            }
+            Err(_) => {
+                results.insert(media_id_str.clone(), "error".to_string());
+            }
+        }
+    }
+
+    project.dirty = true;
+    autosave(project)?;
+    Ok(results)
+}
+
 fn commands() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::new().commands(tauri_specta::collect_commands![
         project_new,
@@ -390,6 +487,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         register_media_dev,
         media_relink,
         media_check_exist,
+        media_batch_relink,
         jobs::import_media,
         jobs::render_preview,
         jobs::export_preset,

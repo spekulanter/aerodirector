@@ -23,6 +23,7 @@
     "allow-redo",
     "allow-media-relink",
     "allow-media-check-exist",
+    "allow-media-batch-relink",
     "allow-import-media",
     "allow-render-preview",
     "allow-export-preset",
