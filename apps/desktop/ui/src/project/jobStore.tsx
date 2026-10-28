@@ -45,6 +45,7 @@ interface JobContextValue {
     style: OneTapStyle,
     seconds: number,
     scope?: RegenScope,
+    minClipSeconds?: number,
   ) => Promise<string | null>;
   // Remove completed/failed export jobs from history (Done + Failed only; Cancelled preserved).
   clearCompletedExports: () => void;
@@ -133,6 +134,7 @@ export function JobProvider({ children }: { children: ReactNode }) {
       style: OneTapStyle,
       seconds: number,
       scope?: RegenScope,
+    minClipSeconds?: number,
     ): Promise<string | null> => {
       // Captured before the await: ownership is the submitting session even if
       // the project changes while the command is in flight (never adopted then).
@@ -151,7 +153,7 @@ export function JobProvider({ children }: { children: ReactNode }) {
             ? scope === 'AllUnprotectedParts'
               ? await nativeApi.regenerateUnprotected(expectedRevision, style, seconds)
               : await nativeApi.regenerateTail(expectedRevision, style, seconds)
-            : await nativeApi.oneTap(expectedRevision, style, seconds);
+            : await nativeApi.oneTap(expectedRevision, style, seconds, minClipSeconds ?? 0);
         trackJob(id, ownerSession);
         // Events may have arrived before the id; pull the authoritative status.
         await reconcileJob(id);

@@ -57,6 +57,8 @@ pub struct PlanRequest {
     pub sequence_rate: FrameRate,
     /// Clips get `first_clip_id`, `first_clip_id + 1`, ... in timeline order.
     pub first_clip_id: ClipId,
+    /// Minimum clip duration in seconds (0 = no minimum, default).
+    pub min_clip_seconds: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +78,10 @@ pub enum SkipReason {
     TargetReached,
     /// The style-specific clip cap was reached (Cinematic: 25, Highlight: 50).
     BatchLimit,
+    /// The candidate is shorter than the user-specified minimum clip duration.
+    BelowMinimumDuration {
+        min_seconds: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +95,10 @@ pub enum Decision {
 pub enum Shortfall {
     InsufficientCandidates,
     BatchLimit,
+    /// The candidate is shorter than the user-specified minimum clip duration.
+    BelowMinimumDuration {
+        min_seconds: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -406,6 +416,7 @@ fn select(
     pool: &[Pending],
     budget: i128,
     max_clips: usize,
+    min_clip_seconds: u32,
 ) -> Result<(Chosen, Vec<Option<Decision>>, i128), PlanError> {
     let mut remaining = budget;
     let mut chosen: Chosen = Vec::new();
@@ -428,6 +439,32 @@ fn select(
             .any(|(j, out, _)| c.source_in < *out && pool[*j].source_in < c.source_out)
         {
             Some(SkipReason::OverlapsSelection)
+        } else if min_clip_seconds > 0 {
+            // Check if candidate meets minimum duration requirement.
+            let candidate_frames = c.source_out - c.source_in;
+            let (sn, sd) = (i128::from(c.rate.num), i128::from(c.rate.den));
+            let duration_seconds = candidate_frames * sd / sn;
+            if duration_seconds < i128::from(min_clip_seconds) {
+                Some(SkipReason::BelowMinimumDuration {
+                    min_seconds: min_clip_seconds,
+                })
+            } else {
+                let usable = (c.source_out - c.source_in).min(c.cap.max(c.lattice));
+                let units = (usable / c.lattice).min(remaining / c.step);
+                if usable / c.lattice == 0 {
+                    Some(SkipReason::NoAlignedLength {
+                        lattice_frames: to_u64(c.lattice)?,
+                    })
+                } else if units == 0 {
+                    Some(SkipReason::ExceedsRemainingTarget {
+                        step_frames: to_u64(c.step)?,
+                    })
+                } else {
+                    chosen.push((index, c.source_in + units * c.lattice, units * c.step));
+                    remaining -= units * c.step;
+                    None
+                }
+            }
         } else {
             // The style cap never shortens a window below one lattice step, so
             // large exact lattices (e.g. 29.97 source on a 30 sequence) stay usable.
@@ -537,7 +574,7 @@ pub fn plan(
 
     let mut pool = build_pool(request.style, request.sequence_rate, media, reports)?;
     sort_pool(&mut pool);
-    let (chosen, decisions, remaining) = select(&pool, target_frames, max_clips)?;
+    let (chosen, decisions, remaining) = select(&pool, target_frames, max_clips, request.min_clip_seconds)?;
     let selected = chosen.len();
     let (clips, outcomes) = materialize(
         request.style,

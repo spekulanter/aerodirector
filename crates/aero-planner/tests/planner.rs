@@ -68,6 +68,7 @@ fn request(style: Style, target_seconds: u32, sequence_rate: FrameRate) -> PlanR
         target_seconds,
         sequence_rate,
         first_clip_id: ClipId(100),
+        min_clip_seconds: 0,
     }
 }
 
@@ -697,4 +698,35 @@ fn applied_plan_sets_clip_audio_fades() {
             assert_eq!(clip.audio_fade_out, SeqTime::ZERO);
         }
     }
+}
+
+
+#[test]
+fn min_clip_seconds_filters_short_candidates() {
+    let mut req = request(Style::Highlight, 10, FrameRate::Fps30);
+    req.min_clip_seconds = 3;
+
+    let media = vec![media(1, (30, 1), 300)];
+    let report = report((30, 1), 300, &[(0, 30, 100), (100, 250, 90)]);
+    let reports = vec![(MediaId(1), report)];
+
+    let plan = plan(&req, &media, &reports).unwrap();
+
+    assert_eq!(plan.clips.len(), 1);
+    assert_eq!(plan.clips[0].source_in_frame, 100);
+}
+
+#[test]
+fn min_clip_seconds_zero_accepts_all() {
+    let mut req = request(Style::Highlight, 10, FrameRate::Fps30);
+    req.min_clip_seconds = 0;
+
+    let media = vec![media(1, (30, 1), 300)];
+    let report = report((30, 1), 300, &[(0, 30, 100)]);
+    let reports = vec![(MediaId(1), report)];
+
+    let plan = plan(&req, &media, &reports).unwrap();
+
+    assert_eq!(plan.clips.len(), 1);
+    assert_eq!(plan.clips[0].source_in_frame, 0);
 }

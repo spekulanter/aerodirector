@@ -64,8 +64,8 @@ export const nativeApi = {
     unwrapResult(await commands.renderPreview(expectedRevision)),
   exportPreset: async (preset: ExportPreset, outPath: string, overwrite: boolean, includeAudio: boolean): Promise<number> =>
     unwrapResult(await commands.exportPreset(preset, outPath, overwrite, includeAudio)),
-  oneTap: async (expectedRevision: string, style: 'Cinematic' | 'Highlight', targetSeconds: number): Promise<number> =>
-    unwrapResult(await commands.oneTap(expectedRevision, style, targetSeconds)),
+  oneTap: async (expectedRevision: string, style: 'Cinematic' | 'Highlight', targetSeconds: number, minClipSeconds: number): Promise<number> =>
+    unwrapResult(await commands.oneTap(expectedRevision, style, targetSeconds, minClipSeconds)),
   regenerateTail: async (expectedRevision: string, style: 'Cinematic' | 'Highlight', targetSeconds: number): Promise<number> =>
     unwrapResult(await commands.regenerateTail(expectedRevision, style, targetSeconds)),
   regenerateUnprotected: async (expectedRevision: string, style: 'Cinematic' | 'Highlight', targetSeconds: number): Promise<number> =>
