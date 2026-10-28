@@ -20,3 +20,6 @@ pub mod receipts;
 pub mod snapshot;
 pub mod source;
 pub mod time;
+
+#[cfg(test)]
+mod color_label_test;

@@ -2,7 +2,7 @@
 // as revision-checked commands. No client-side timeline mutation.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
-import type { TimelineClip } from '../bindings';
+import type { TimelineClip, ColorLabel } from '../bindings';
 import { formatId, nextId, parseId, TRACK_V1 } from '../api/ids';
 import { formatSeqTime, snapToFlicks } from '../api/time';
 import { useProject } from '../project/store';
@@ -23,6 +23,20 @@ interface Box {
 
 function clipEnd(c: TimelineClip): number {
   return c.sequence_start + c.duration;
+}
+
+const COLOR_PALETTE: { value: ColorLabel; hex: string; label: string }[] = [
+  { value: 'red', hex: '#ef4444', label: 'Red' },
+  { value: 'orange', hex: '#f97316', label: 'Orange' },
+  { value: 'yellow', hex: '#eab308', label: 'Yellow' },
+  { value: 'green', hex: '#22c55e', label: 'Green' },
+  { value: 'blue', hex: '#3b82f6', label: 'Blue' },
+  { value: 'purple', hex: '#a855f7', label: 'Purple' },
+];
+
+function getColorHex(color: ColorLabel | null): string | null {
+  if (!color) return null;
+  return COLOR_PALETTE.find((c) => c.value === color)?.hex ?? null;
 }
 
 // Integer flicks at an x position (container space) measured against rendered
@@ -422,6 +436,48 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         <span id="protect-help" className="visually-hidden">
           {toggle.kind === 'ready' ? toggle.description : toggle.reason}
         </span>
+        <span style={{ display: 'inline-flex', gap: '2px', alignItems: 'center' }} aria-label="Clip color label">
+          {COLOR_PALETTE.map((c) => (
+            <button
+              key={c.value}
+              type="button"
+              className="Button"
+              style={{
+                width: '20px',
+                height: '20px',
+                padding: 0,
+                backgroundColor: c.hex,
+                border: selectedClip?.color_label === c.value ? '2px solid var(--color-text)' : '1px solid var(--color-border)',
+                cursor: busy || !selectedClip ? 'not-allowed' : 'pointer',
+                opacity: busy || !selectedClip ? 0.5 : 1,
+              }}
+              disabled={busy || !selectedClip}
+              aria-label={`Set label ${c.label}`}
+              title={`Set label ${c.label}`}
+              onClick={() => void edit({ type: 'set_color_label', clip_id: selectedClip!.clip_id, color: c.value })}
+            />
+          ))}
+          <button
+            type="button"
+            className="Button"
+            style={{
+              width: '20px',
+              height: '20px',
+              padding: 0,
+              backgroundColor: 'var(--color-bg)',
+              border: selectedClip?.color_label === null ? '2px solid var(--color-text)' : '1px solid var(--color-border)',
+              cursor: busy || !selectedClip ? 'not-allowed' : 'pointer',
+              opacity: busy || !selectedClip ? 0.5 : 1,
+              fontSize: '10px',
+            }}
+            disabled={busy || !selectedClip}
+            aria-label="Clear label"
+            title="Clear label"
+            onClick={() => void edit({ type: 'set_color_label', clip_id: selectedClip!.clip_id, color: null })}
+          >
+            ✕
+          </button>
+        </span>
         <span className="StatusMono">sel: {selected === null ? '—' : parseId(selected)?.value.toString(16) ?? selected}</span>
         <button
           type="button"
@@ -477,8 +533,23 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
               onClipSelect?.(c.clip_id);
               setPlayheadFromClientX(e.clientX);
             }}
-            title={`clip ${c.clip_id} · media ${c.media_id} · ${timecode(c.duration)}${c.protected ? ' · protected' : ''}`}
+            title={`clip ${c.clip_id} · media ${c.media_id} · ${timecode(c.duration)}${c.protected ? ' · protected' : ''}${c.color_label ? ` · ${c.color_label} label` : ''}`}
           >
+            {c.color_label && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: '3px',
+                  backgroundColor: getColorHex(c.color_label) ?? 'transparent',
+                  borderTopLeftRadius: '3px',
+                  borderTopRightRadius: '3px',
+                }}
+                aria-hidden="true"
+              />
+            )}
             {c.protected && (
               <span className="TimelineClip-lock" role="img" aria-label="Protected clip">
                 🔒

@@ -101,6 +101,22 @@ async registerMediaDev(descriptor: MediaDescriptor) : Promise<Result<null, ApiEr
     else return { status: "error", error: e  as any };
 }
 },
+async mediaRelink(mediaId: string, newPath: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("media_relink", { mediaId, newPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async mediaCheckExist() : Promise<Result<Record<string, boolean>, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("media_check_exist") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async importMedia(paths: string[]) : Promise<Result<number, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("import_media", { paths }) };
@@ -232,7 +248,11 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
 /**
  * Set per-clip audio fade-out duration (sequence time, grid-aligned to 48kHz).
  */
-{ type: "set_audio_fade_out"; clip_id: string; duration: number }
+{ type: "set_audio_fade_out"; clip_id: string; duration: number } |
+/**
+ * Set per-clip color label for visual organization (null = clear label).
+ */
+{ type: "set_color_label"; clip_id: string; color: ColorLabel | null }
 /**
  * Exact seconds, used for offsets and mapped instants. Public fields permit
  * typed validation of untrusted input. Canonical form is reduced, den > 0;
@@ -294,6 +314,7 @@ export type RegenSummary = { style: OneTapStyle; scope: RegenScope; requested_se
  * False when the timeline already matched the plan: no revision was created.
  */
 changed: boolean; anchor_frames: number; target_frames: number; achieved_frames: number; shortfall_frames: number; anchor: ExactTime; target: ExactTime; achieved: ExactTime; shortfall: ExactTime; shortfall_reason: RegenShortfallReason | null; deleted_clips: number; added_clips: number; gaps_filled: number; analyzed_media: string[]; skipped_media: string[] }
+export type RelinkIdentity = { frame_rate: Rational32; time_base: Rational32; frame_count: number; duration: SrcTime; resolution: Resolution; has_audio: boolean }
 export type Resolution = { width: number; height: number }
 export type RevisionState = { revision: string; can_undo: boolean; can_redo: boolean }
 /**
@@ -320,8 +341,9 @@ export type SourceRuleKind =
  */
 export type SrcTime = { ticks: string; time_base: Rational32 }
 export type Thumbnail = { media_id: string; path: string }
-export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime; protected: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number }
+export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime; protected: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; color_label: ColorLabel | null }
 export type TimelineView = { clips: TimelineClip[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
+export type ColorLabel = "red" | "orange" | "yellow" | "green" | "blue" | "purple"
 
 /** tauri-specta globals **/
 
