@@ -26,6 +26,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
   const { mode } = useProject();
   const { jobs, reconcileJob } = useJobs();
   const [demoProgress, setDemoProgress] = useState(-1);
+  const [copyPathStatus, setCopyPathStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
 
   const [preset, setPreset] = useState<ExportPreset>(getSavedPreset);
   const [exportJobId, setExportJobId] = useState<number | null>(null);
@@ -108,6 +109,17 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
     }
   };
 
+  const handleCopyPath = async () => {
+    if (!activeJob?.completion?.path) return;
+    try {
+      await navigator.clipboard.writeText(activeJob.completion.path);
+      setCopyPathStatus('copied');
+    } catch {
+      setCopyPathStatus('failed');
+    }
+    setTimeout(() => setCopyPathStatus('idle'), 2000);
+  };
+
   return (
     <Modal onClose={onClose} aria-label="Export Video">
       <h2>Export Video</h2>
@@ -137,12 +149,25 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                   Export completed in {formatWallTime(activeJob.completion.wall_time_ms)}! Saved to: {activeJob.completion.path}<br/>
                   Revision snapshot: {activeJob.completion.revision}
                   {activeJob.completion.path && (
-                    <Button
-                      onClick={() => void nativeApi.revealInExplorer(activeJob.completion!.path!)}
-                      style={{ marginTop: '8px' }}
-                    >
-                      Show in File Explorer
-                    </Button>
+                    <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
+                      <Button
+                        onClick={() => void nativeApi.revealInExplorer(activeJob.completion!.path!)}
+                      >
+                        Show in File Explorer
+                      </Button>
+                      <Button
+                        onClick={() => void handleCopyPath()}
+                        aria-label={
+                          copyPathStatus === 'copied' ? 'Path copied' :
+                          copyPathStatus === 'failed' ? 'Copy failed' :
+                          'Copy output path to clipboard'
+                        }
+                      >
+                        {copyPathStatus === 'copied' ? '✓ Copied' :
+                         copyPathStatus === 'failed' ? '✗ Failed' :
+                         'Copy path'}
+                      </Button>
+                    </div>
                   )}
                 </div>
               )}
