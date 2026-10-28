@@ -1,4 +1,4 @@
-import { formatSeqTime, computeFitZoom } from './time.ts';
+import { formatSeqTime, computeFitZoom, computeZoomStep, ZOOM_STEP, MIN_ZOOM, MAX_ZOOM } from './time.ts';
 
 // 30000/1001 fps
 const fpsNum = 30000;
@@ -98,5 +98,37 @@ assertClose(
   computeFitZoom([{ sequence_start: 1000, duration: 500 }], 1000),
   2.0,
 );
+
+// computeZoomStep — zoom in from 1.0
+assertClose(computeZoomStep(1.0, 'in'), 1.25);
+
+// computeZoomStep — zoom out from 1.0
+assertClose(computeZoomStep(1.0, 'out'), 0.8);
+
+// computeZoomStep — zoom in clamps to MAX_ZOOM
+assertClose(computeZoomStep(9.0, 'in'), MAX_ZOOM);
+
+// computeZoomStep — zoom out clamps to MIN_ZOOM
+assertClose(computeZoomStep(0.12, 'out'), MIN_ZOOM);
+
+// computeZoomStep — multiple zoom in steps
+let zoom = 1.0;
+zoom = computeZoomStep(zoom, 'in'); // 1.25
+assertClose(zoom, 1.25);
+zoom = computeZoomStep(zoom, 'in'); // 1.5625
+assertClose(zoom, 1.5625);
+
+// computeZoomStep — zoom in then out returns to original (within epsilon)
+zoom = 1.0;
+zoom = computeZoomStep(zoom, 'in'); // 1.25
+zoom = computeZoomStep(zoom, 'out'); // 1.0
+assertClose(zoom, 1.0);
+
+// ZOOM_STEP constant is 1.25
+assertClose(ZOOM_STEP, 1.25);
+
+// MIN_ZOOM and MAX_ZOOM bounds
+assertClose(MIN_ZOOM, 0.1);
+assertClose(MAX_ZOOM, 10.0);
 
 console.log('time.test.ts passed');

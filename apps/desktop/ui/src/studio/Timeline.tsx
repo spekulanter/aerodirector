@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import type { TimelineClip } from '../bindings';
 import { formatId, nextId, parseId, TRACK_V1 } from '../api/ids';
-import { formatSeqTime, snapToFlicks } from '../api/time';
+import { formatSeqTime, snapToFlicks, ZOOM_STEP, MIN_ZOOM, MAX_ZOOM, computeZoomStep } from '../api/time';
 import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { timelineViewIsStale } from '../project/jobSession';
@@ -263,6 +263,12 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         }
         setMessage(null);
         void edit(action.request);
+      } else if (key === '+' || key === '=') {
+        e.preventDefault();
+        onZoomIn();
+      } else if (key === '-' || key === '_') {
+        e.preventDefault();
+        onZoomOut();
       }
     };
     window.addEventListener('keydown', handler);
@@ -390,6 +396,46 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     container.scrollLeft = 0;
   };
 
+  const onZoomIn = () => {
+    const container = containerRef.current;
+    if (!container) return;
+    const newZoom = computeZoomStep(zoom, 'in');
+    if (newZoom === zoom) return;
+    
+    // Calculate playhead pixel position before zoom change
+    const playheadPixel = (playhead / 10000000) * zoom;
+    const scrollBefore = container.scrollLeft;
+    const playheadInView = playheadPixel - scrollBefore;
+    
+    // Apply new zoom
+    setZoom(newZoom);
+    
+    // Adjust scroll to keep playhead at same visual position (centered)
+    const newPlayheadPixel = (playhead / 10000000) * newZoom;
+    const targetScroll = newPlayheadPixel - playheadInView;
+    container.scrollLeft = Math.max(0, targetScroll);
+  };
+
+  const onZoomOut = () => {
+    const container = containerRef.current;
+    if (!container) return;
+    const newZoom = computeZoomStep(zoom, 'out');
+    if (newZoom === zoom) return;
+    
+    // Calculate playhead pixel position before zoom change
+    const playheadPixel = (playhead / 10000000) * zoom;
+    const scrollBefore = container.scrollLeft;
+    const playheadInView = playheadPixel - scrollBefore;
+    
+    // Apply new zoom
+    setZoom(newZoom);
+    
+    // Adjust scroll to keep playhead at same visual position (centered)
+    const newPlayheadPixel = (playhead / 10000000) * newZoom;
+    const targetScroll = newPlayheadPixel - playheadInView;
+    container.scrollLeft = Math.max(0, targetScroll);
+  };
+
   const end = clips.length > 0 ? Math.max(...clips.map(clipEnd)) : 0;
 
   // Clip the playhead is inside (if any) and local time within that clip.
@@ -439,7 +485,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         keys: , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
         Home/End timeline start/end ·
         S split · [ ] trim ±1f (Shift extends) · M move to playhead · Del delete ·
-        Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · Ctrl+Z/Y undo/redo
+        Shift+Del ripple · Alt+Shift+←/→ reorder · +/- zoom · drag to reorder · Ctrl+Z/Y undo/redo
       </div>
       {grid === null && (
         <div role="status" style={{ color: 'var(--color-text-muted)', fontSize: '11px', marginBottom: '4px' }}>
