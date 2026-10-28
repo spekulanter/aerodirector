@@ -31,50 +31,50 @@ describe('applyOneTapTransition', () => {
     const clips = [makeClip(1, 0), makeClip(2, 0), makeClip(3, 0)];
     const requests = applyOneTapTransition(clips, 'FADE_MEDIUM', 24);
     expect(requests).toHaveLength(2);
-    expect(requests[0].clip_id).toBe('clip-2');
-    expect(requests[1].clip_id).toBe('clip-3');
+    expect((requests[0] as { type: 'set_transition'; clip_id: string; frames: number }).clip_id).toBe('clip-2');
+    expect((requests[1] as { type: 'set_transition'; clip_id: string; frames: number }).clip_id).toBe('clip-3');
   });
 
   it('generates correct frames for FADE_SHORT at 24fps', () => {
     const clips = [makeClip(1, 0), makeClip(2, 0)];
     const requests = applyOneTapTransition(clips, 'FADE_SHORT', 24);
     expect(requests).toHaveLength(1);
-    expect(requests[0].frames).toBe(12); // 0.5s at 24fps
+    expect((requests[0] as { type: 'set_transition'; clip_id: string; frames: number }).frames).toBe(12); // 0.5s at 24fps
   });
 
   it('generates correct frames for FADE_SHORT at 30fps', () => {
     const clips = [makeClip(1, 0), makeClip(2, 0)];
     const requests = applyOneTapTransition(clips, 'FADE_SHORT', 30);
     expect(requests).toHaveLength(1);
-    expect(requests[0].frames).toBe(15); // 0.5s at 30fps
+    expect((requests[0] as { type: 'set_transition'; clip_id: string; frames: number }).frames).toBe(15); // 0.5s at 30fps
   });
 
   it('generates correct frames for FADE_MEDIUM at 24fps', () => {
     const clips = [makeClip(1, 0), makeClip(2, 0)];
     const requests = applyOneTapTransition(clips, 'FADE_MEDIUM', 24);
     expect(requests).toHaveLength(1);
-    expect(requests[0].frames).toBe(24); // 1s at 24fps
+    expect((requests[0] as { type: 'set_transition'; clip_id: string; frames: number }).frames).toBe(24); // 1s at 24fps
   });
 
   it('generates correct frames for FADE_LONG at 30fps', () => {
     const clips = [makeClip(1, 0), makeClip(2, 0)];
     const requests = applyOneTapTransition(clips, 'FADE_LONG', 30);
     expect(requests).toHaveLength(1);
-    expect(requests[0].frames).toBe(60); // 2s at 30fps
+    expect((requests[0] as { type: 'set_transition'; clip_id: string; frames: number }).frames).toBe(60); // 2s at 30fps
   });
 
   it('generates 0 frames for NONE preset (hard cut)', () => {
     const clips = [makeClip(1, 24), makeClip(2, 24)];
     const requests = applyOneTapTransition(clips, 'NONE', 24);
     expect(requests).toHaveLength(1);
-    expect(requests[0].frames).toBe(0);
+    expect((requests[0] as { type: 'set_transition'; clip_id: string; frames: number }).frames).toBe(0);
   });
 
   it('skips clips that already have the target transition', () => {
     const clips = [makeClip(1, 0), makeClip(2, 24), makeClip(3, 0)];
     const requests = applyOneTapTransition(clips, 'FADE_MEDIUM', 24);
     expect(requests).toHaveLength(1);
-    expect(requests[0].clip_id).toBe('clip-3');
+    expect((requests[0] as { type: 'set_transition'; clip_id: string; frames: number }).clip_id).toBe('clip-3');
   });
 
   it('handles single clip (no transitions possible)', () => {

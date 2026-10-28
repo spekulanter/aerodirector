@@ -16,7 +16,7 @@ const G = 23543520n; // 30000/1001 (29.97) frame in flicks
 const GN = Number(G);
 const exact = { num: '0', den: '1' };
 function clip(id: string, startFrame: number, frames: number): TimelineClip {
-  return { clip_id: id, media_id: 'med_0000000000000001', sequence_start: startFrame * GN, duration: frames * GN, source_in: exact, source_out: exact, protected: false, audio_gain_db: 0, audio_fade_in: 0, audio_fade_out: 0 };
+  return { clip_id: id, media_id: 'med_0000000000000001', sequence_start: startFrame * GN, duration: frames * GN, source_in: exact, source_out: exact, protected: false, audio_gain_db: 0, audio_fade_in: 0, audio_fade_out: 0, transition_in_frames: 0 };
 }
 const A = 'clp_000000000000000a';
 const B = 'clp_000000000000000b';
@@ -123,10 +123,10 @@ assert(batchNoProject.kind === 'disabled', 'batch pin no project disabled');
 // buildPinAllRequests: one request per unpinned clip, skips already-pinned.
 const reqs = buildPinAllRequests(clips, noPins);
 assert(reqs.length === 2 && reqs[0].type === 'set_pinned_range' && reqs[0].pinned === true, 'batch requests all clips');
-assert(reqs[0].range.start === 0 && reqs[0].range.end === 30 * GN, 'batch request A range');
-assert(reqs[1].range.start === 30 * GN && reqs[1].range.end === 60 * GN, 'batch request B range');
+assert(reqs[0].type === 'set_pinned_range' && reqs[0].range.start === 0 && reqs[0].range.end === 30 * GN, 'batch request A range');
+assert(reqs[1].type === 'set_pinned_range' && reqs[1].range.start === 30 * GN && reqs[1].range.end === 60 * GN, 'batch request B range');
 const reqsPartial = buildPinAllRequests(clips, [pin(0, 30)]);
-assert(reqsPartial.length === 1 && reqsPartial[0].range.start === 30 * GN, 'batch requests skips pinned');
+assert(reqsPartial.length === 1 && reqsPartial[0].type === 'set_pinned_range' && reqsPartial[0].range.start === 30 * GN, 'batch requests skips pinned');
 const reqsNone = buildPinAllRequests(clips, [pin(0, 30), pin(30, 60)]);
 assert(reqsNone.length === 0, 'batch requests empty when all pinned');
 

@@ -11,16 +11,27 @@ import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, pl
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 import { initialOneTapStaleState, oneTapStaleReducer } from './oneTapSession';
+import { applyOneTapTransition, type OneTapTransitionPreset } from './oneTapTransitionIntegration';
+
+function formatTransitionLabel(preset: OneTapTransitionPreset): string {
+  switch (preset) {
+    case 'NONE': return 'None';
+    case 'FADE_SHORT': return 'Short';
+    case 'FADE_MEDIUM': return 'Medium';
+    case 'FADE_LONG': return 'Long';
+  }
+}
 
 interface OneTapProps {
   setScreen: (s: Screen) => void;
 }
 
 export function OneTap({ setScreen }: OneTapProps) {
-  const { mode, state, sessionId } = useProject();
+  const { mode, state, sessionId, sequenceRate, edit } = useProject();
   const { jobs, reconcileJob, ownership, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh, submitting, anyJobActive, submitGeneration } = useJobs();
 
   const [style, setStyle] = useState<OneTapStyle>('Highlight');
+  const [transitionPreset, setTransitionPreset] = useState<OneTapTransitionPreset>('NONE');
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
 
@@ -67,12 +78,32 @@ export function OneTap({ setScreen }: OneTapProps) {
 
   const applied = disposition === 'applied';
   const refreshDone = jobId !== null && refreshed.has(jobId);
+  // Apply the chosen transition preset after the generated plan is refreshed.
+  // Runs at most once per job; the edit goes through the normal path so it is
+  // undoable and visible in the timeline. Navigation to Studio waits until the
+  // transition edit completes so the user sees the final result.
+  const transitionAppliedFor = useRef<number | null>(null);
+  const [transitionEditDone, setTransitionEditDone] = useState(false);
+  const fps = sequenceRate ? Number(sequenceRate.split('/')[0]) / Number(sequenceRate.split('/')[1]) : 24;
   useEffect(() => {
-    if (applied && jobId !== null && refreshDone && watched.current === jobId) {
+    if (applied && refreshDone && jobId !== null && transitionAppliedFor.current !== jobId && state !== null && !transitionEditDone) {
+      const clips = state.timeline.clips;
+      const requests = applyOneTapTransition(clips, transitionPreset, fps);
+      if (requests.length > 0) {
+        transitionAppliedFor.current = jobId;
+        void edit(requests).then(() => setTransitionEditDone(true));
+      } else {
+        // No transition to apply (NONE preset or all clips already match).
+        setTransitionEditDone(true);
+      }
+    }
+  }, [applied, refreshDone, jobId, state, transitionPreset, fps, edit, transitionEditDone]);
+  useEffect(() => {
+    if (applied && jobId !== null && refreshDone && transitionEditDone && watched.current === jobId) {
       watched.current = null;
       setScreen('Studio');
     }
-  }, [applied, jobId, refreshDone, setScreen]);
+  }, [applied, jobId, refreshDone, transitionEditDone, setScreen]);
 
   const handleSubmit = async () => {
     if (blockReason !== null || state === null) return;
@@ -107,6 +138,8 @@ export function OneTap({ setScreen }: OneTapProps) {
     if (jobId !== null) acknowledgeJob(jobId);
     setErrorMsg(null);
     dispatchStale({ type: 'dismiss' });
+    transitionAppliedFor.current = null;
+    setTransitionEditDone(false);
   };
 
   const goToStudio = () => {
@@ -201,6 +234,26 @@ export function OneTap({ setScreen }: OneTapProps) {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label><strong>Transition</strong></label>
+            <label>
+              <input type="radio" checked={transitionPreset === 'NONE'} onChange={() => setTransitionPreset('NONE')} />
+              None
+            </label>
+            <label>
+              <input type="radio" checked={transitionPreset === 'FADE_SHORT'} onChange={() => setTransitionPreset('FADE_SHORT')} />
+              Short (0.5s)
+            </label>
+            <label>
+              <input type="radio" checked={transitionPreset === 'FADE_MEDIUM'} onChange={() => setTransitionPreset('FADE_MEDIUM')} />
+              Medium (1s)
+            </label>
+            <label>
+              <input type="radio" checked={transitionPreset === 'FADE_LONG'} onChange={() => setTransitionPreset('FADE_LONG')} />
+              Long (2s)
+            </label>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Target Duration</strong></label>
             {[30, 60, 90].map((secs) => (
               <label key={secs}>
@@ -225,7 +278,7 @@ export function OneTap({ setScreen }: OneTapProps) {
           </div>
 
           <div style={{ padding: '8px 12px', background: '#f5f5f5', borderRadius: '4px', fontSize: '0.9em' }} role="note">
-            {planContextSummary(formKind, style, durationPreset === 'custom' ? (Number(customDuration) || 0) : durationPreset, state?.media.length ?? 0, clipCount)}
+            {planContextSummary(formKind, style, durationPreset === 'custom' ? (Number(customDuration) || 0) : durationPreset, state?.media.length ?? 0, clipCount, formatTransitionLabel(transitionPreset))}
           </div>
 
           <div className="Home-actions" style={{ marginTop: '20px' }}>
