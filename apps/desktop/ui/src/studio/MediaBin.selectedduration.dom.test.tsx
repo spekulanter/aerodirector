@@ -16,18 +16,19 @@ describe('MediaBin selected duration display', () => {
     const { container } = render(
       <MediaBin media={mockMedia} selectedIds={new Set()} onPick={onPick} />
     );
-    const header = container.querySelector('span');
-    expect(header?.textContent).toBe('Media Bin');
+    const header = container.querySelector('[data-testid="selection-summary"]');
+    expect(header).toBeNull();
   });
 
-  it('shows duration for single selected item', () => {
+  it('shows count and duration for single selected item', () => {
     const onPick = vi.fn();
     const { container } = render(
       <MediaBin media={mockMedia} selectedIds={new Set(['m1'])} onPick={onPick} />
     );
-    const header = container.querySelector('span');
-    expect(header?.textContent).toContain('1 selected');
-    expect(header?.textContent).toContain('3:00');
+    const summary = container.querySelector('[data-testid="selection-summary"]');
+    // m1 = 90 frames at 30fps = 3 seconds → "0:03"
+    expect(summary?.textContent).toContain('1 selected');
+    expect(summary?.textContent).toContain('0:03');
   });
 
   it('shows total duration for multiple selected items', () => {
@@ -35,10 +36,10 @@ describe('MediaBin selected duration display', () => {
     const { container } = render(
       <MediaBin media={mockMedia} selectedIds={new Set(['m1', 'm2'])} onPick={onPick} />
     );
-    const header = container.querySelector('span');
-    expect(header?.textContent).toContain('2 selected');
-    // m1=90 frames (3s) + m2=180 frames (6s) = 9s = 0:09
-    expect(header?.textContent).toContain('0:09');
+    const summary = container.querySelector('[data-testid="selection-summary"]');
+    // m1=90 frames (3s) + m2=180 frames (6s) = 9s → "0:09"
+    expect(summary?.textContent).toContain('2 selected');
+    expect(summary?.textContent).toContain('0:09');
   });
 
   it('updates duration when selection changes', () => {
@@ -47,16 +48,17 @@ describe('MediaBin selected duration display', () => {
       <MediaBin media={mockMedia} selectedIds={new Set(['m1'])} onPick={onPick} />
     );
 
-    let header = container.querySelector('span');
-    expect(header?.textContent).toContain('3:00');
+    let summary = container.querySelector('[data-testid="selection-summary"]');
+    // m1 = 90 frames at 30fps = 3s → "0:03"
+    expect(summary?.textContent).toContain('0:03');
 
     rerender(
       <MediaBin media={mockMedia} selectedIds={new Set(['m1', 'm3'])} onPick={onPick} />
     );
 
-    header = container.querySelector('span');
-    // m1=90 frames (3s) + m3=60 frames (2s) = 5s = 0:05
-    expect(header?.textContent).toContain('5:00');
+    summary = container.querySelector('[data-testid="selection-summary"]');
+    // m1=90 frames (3s) + m3=60 frames (2s) = 5s → "0:05"
+    expect(summary?.textContent).toContain('0:05');
   });
 
   it('handles mixed frame rates correctly', () => {
@@ -68,8 +70,38 @@ describe('MediaBin selected duration display', () => {
     const { container } = render(
       <MediaBin media={mixedMedia} selectedIds={new Set(['m1', 'm2'])} onPick={onPick} />
     );
-    const header = container.querySelector('span');
-    // m1=30 frames at 30fps (1s) + m2=24 frames at 24fps (1s) = 2s = 0:02
-    expect(header?.textContent).toContain('0:02');
+    const summary = container.querySelector('[data-testid="selection-summary"]');
+    // m1=30 frames at 30fps (1s) + m2=24 frames at 24fps (1s) = 2s → "0:02"
+    expect(summary?.textContent).toContain('0:02');
+  });
+
+  it('hides summary when selection is cleared after non-empty selection', () => {
+    const onPick = vi.fn();
+    const { container, rerender } = render(
+      <MediaBin media={mockMedia} selectedIds={new Set(['m1', 'm2'])} onPick={onPick} />
+    );
+
+    let summary = container.querySelector('[data-testid="selection-summary"]');
+    expect(summary).not.toBeNull();
+    expect(summary?.textContent).toContain('2 selected');
+
+    // Clear selection
+    rerender(
+      <MediaBin media={mockMedia} selectedIds={new Set()} onPick={onPick} />
+    );
+
+    summary = container.querySelector('[data-testid="selection-summary"]');
+    expect(summary).toBeNull();
+  });
+
+  it('has an accessible label on the selection summary', () => {
+    const onPick = vi.fn();
+    const { container } = render(
+      <MediaBin media={mockMedia} selectedIds={new Set(['m1'])} onPick={onPick} />
+    );
+    const summary = container.querySelector('[data-testid="selection-summary"]');
+    expect(summary?.getAttribute('role')).toBe('status');
+    expect(summary?.getAttribute('aria-label')).toContain('selected');
+    expect(summary?.getAttribute('aria-label')).toContain('duration');
   });
 });

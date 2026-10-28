@@ -53,10 +53,17 @@ export function MediaBin({ media, thumbnails = [], selectedIds, onPick, onAppend
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
       <div style={{ padding: 'var(--space-2)', borderBottom: '1px solid var(--color-border)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-          <span>
-            Media Bin
-            {selectedIds.size > 0 && ` (${selectedIds.size} selected · ${selectedDuration})`}
-          </span>
+          <span>Media Bin</span>
+          {selectedIds.size > 0 && (
+            <span
+              data-testid="selection-summary"
+              role="status"
+              aria-label={`${selectedIds.size} selected, duration ${selectedDuration}`}
+              style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}
+            >
+              ({selectedIds.size} selected · {selectedDuration})
+            </span>
+          )}
           {selectedIds.size > 0 && onAppendSelected && (
             <Button onClick={onAppendSelected} disabled={busy} style={{ fontSize: '11px', padding: '2px 6px' }}>
               Append to Timeline

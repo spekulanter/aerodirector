@@ -1,5 +1,5 @@
 import type { MediaDescriptor } from '../bindings.ts';
-import { FLICKS_PER_SECOND } from '../api/time.ts';
+import { FLICKS_PER_SECOND, gcd } from '../api/time.ts';
 
 export function computeSelectedDurationFlicks(
   selectedIds: Set<string>,
@@ -7,7 +7,13 @@ export function computeSelectedDurationFlicks(
 ): bigint {
   if (selectedIds.size === 0) return 0n;
 
-  let totalFlicks = 0n;
+  // Accumulate exact rational duration (totalNum/totalDen seconds) across all
+  // selected clips. Converting each clip to flicks individually would truncate
+  // fractional flick counts; by summing as a rational and converting once at
+  // the end, the total is exact even when per-clip flicks are non-integer.
+  let totalNum = 0n;
+  let totalDen = 1n;
+
   for (const m of media) {
     if (!selectedIds.has(m.id)) continue;
     const fpsNum = BigInt(m.frame_rate.num);
@@ -15,10 +21,18 @@ export function computeSelectedDurationFlicks(
     if (fpsNum === 0n || fpsDen === 0n) continue;
 
     const frames = BigInt(m.frame_count);
-    const flicks = (frames * FLICKS_PER_SECOND * fpsDen) / fpsNum;
-    totalFlicks += flicks;
+    // Clip duration in seconds = frames * fpsDen / fpsNum
+    // Add to running total: totalNum/totalDen + (frames*fpsDen)/fpsNum
+    const newNum = totalNum * fpsNum + frames * fpsDen * totalDen;
+    const newDen = totalDen * fpsNum;
+    const g = gcd(newNum < 0n ? -newNum : newNum, newDen);
+    totalNum = g > 0n ? newNum / g : 0n;
+    totalDen = g > 0n ? newDen / g : 1n;
   }
-  return totalFlicks;
+
+  if (totalNum === 0n) return 0n;
+  // Single conversion from rational seconds to flicks at the end
+  return (totalNum * FLICKS_PER_SECOND) / totalDen;
 }
 
 export function formatDurationFromFlicks(flicks: bigint): string {
