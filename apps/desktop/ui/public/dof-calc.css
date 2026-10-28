@@ -1,0 +1,181 @@
+/* Depth of Field Calculator utility window styles */
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: #121212;
+  color: #e0e0e0;
+  padding: 16px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+h1 {
+  font-size: 18px;
+  font-weight: 600;
+  margin-bottom: 16px;
+  color: #ffffff;
+}
+
+.input-group {
+  margin-bottom: 12px;
+}
+
+.input-group label {
+  display: block;
+  font-size: 12px;
+  color: #a0a0a0;
+  margin-bottom: 4px;
+  font-weight: 500;
+}
+
+.input-group input,
+.input-group select {
+  width: 100%;
+  padding: 8px 12px;
+  background: #1e1e1e;
+  color: #e0e0e0;
+  border: 1px solid #333;
+  border-radius: 6px;
+  font-size: 14px;
+  font-family: inherit;
+}
+
+.input-group input:focus,
+.input-group select:focus {
+  outline: none;
+  border-color: #2563eb;
+}
+
+.input-group input::placeholder {
+  color: #666;
+}
+
+.input-group input[readonly] {
+  background: #161616;
+  color: #888;
+}
+
+.sensor-dims {
+  display: flex;
+  gap: 8px;
+}
+
+.sensor-dims .input-group {
+  flex: 1;
+}
+
+.btn-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+  margin-bottom: 16px;
+}
+
+.btn-row button {
+  flex: 1;
+  padding: 10px 16px;
+  border: 1px solid #333;
+  border-radius: 6px;
+  font-size: 14px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+#calc-btn {
+  background: #2563eb;
+  color: #ffffff;
+  border-color: #2563eb;
+}
+
+#calc-btn:hover {
+  background: #1d4ed8;
+}
+
+#reset-btn {
+  background: #1e1e1e;
+  color: #b0b0b0;
+}
+
+#reset-btn:hover {
+  background: #252525;
+  border-color: #444;
+}
+
+.result {
+  padding: 16px;
+  background: #1a2332;
+  border: 1px solid #2563eb;
+  border-radius: 6px;
+  display: none;
+}
+
+.result-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #60a5fa;
+  margin-bottom: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.result-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(37, 99, 235, 0.15);
+}
+
+.result-row:last-child {
+  border-bottom: none;
+}
+
+.result-label {
+  font-size: 12px;
+  color: #a0a0a0;
+}
+
+.result-value {
+  font-size: 14px;
+  font-weight: 600;
+  color: #60a5fa;
+  font-family: "SF Mono", Monaco, monospace;
+}
+
+.result-row.highlight .result-value {
+  font-size: 16px;
+  color: #93c5fd;
+}
+
+.error {
+  margin-top: 16px;
+  padding: 12px;
+  background: #2d1b1b;
+  border: 1px solid #dc2626;
+  border-radius: 6px;
+  color: #fca5a5;
+  font-size: 13px;
+  display: none;
+}
+
+.hint {
+  margin-top: 16px;
+  padding: 12px;
+  background: #1e1e1e;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #888;
+  line-height: 1.6;
+}
+
+.hint strong {
+  color: #b0b0b0;
+  display: block;
+  margin-bottom: 4px;
+}
