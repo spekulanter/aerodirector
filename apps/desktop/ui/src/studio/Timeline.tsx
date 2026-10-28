@@ -263,6 +263,20 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         }
         setMessage(null);
         void edit(action.request);
+      } else if (e.altKey && !e.shiftKey && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+        e.preventDefault();
+        if (grid === null) {
+          setMessage(manual.notice);
+          return;
+        }
+        if (!selectedClip) {
+          setMessage('Select a clip first.');
+          return;
+        }
+        const delta = key === 'ArrowLeft' ? -Number(grid) : Number(grid);
+        const newPos = Math.max(0, selectedClip.sequence_start + delta);
+        setMessage(null);
+        void edit({ type: 'move', clip_id: selectedClip.clip_id, track_id: TRACK_V1, at: newPos });
       }
     };
     window.addEventListener('keydown', handler);
@@ -437,7 +451,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       <PinControls clips={clips} selectedId={selected} />
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
         keys: , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
-        Home/End timeline start/end ·
+        Alt+←/→ nudge clip ±1f · Home/End timeline start/end ·
         S split · [ ] trim ±1f (Shift extends) · M move to playhead · Del delete ·
         Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · Ctrl+Z/Y undo/redo
       </div>
