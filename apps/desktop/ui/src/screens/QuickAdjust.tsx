@@ -29,13 +29,20 @@ import {
 import type { QuickAdjustPresetDef } from './quickAdjustModel';
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
+import {
+  applyQuickAdjustTransition,
+  computeTransitionAction,
+  formatQuickAdjustTransitionLabel,
+  parseFrameRate,
+} from './quickAdjustTransitionIntegration';
+import type { QuickAdjustTransitionPreset, RationalRate } from './quickAdjustTransitionIntegration';
 
 interface QuickAdjustProps {
   setScreen: (s: Screen) => void;
 }
 
 export function QuickAdjust({ setScreen }: QuickAdjustProps) {
-  const { mode, state, sessionId } = useProject();
+  const { mode, state, sessionId, sequenceRate, edit } = useProject();
   const { jobs, reconcileJob, ownership, acknowledged, acknowledgeJob, refreshFailed, retryRefresh, submitting, anyJobActive, submitGeneration } = useJobs();
 
   const [scope, setScope] = useState<RegenScope>(DEFAULT_QUICK_ADJUST_SCOPE);
@@ -43,11 +50,35 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(DEFAULT_QUICK_ADJUST_DURATION_PRESET);
   const [customDuration, setCustomDuration] = useState<string>(DEFAULT_QUICK_ADJUST_CUSTOM_DURATION);
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
+  const [transitionPreset, setTransitionPreset] = useState<QuickAdjustTransitionPreset>('NONE');
 
   const [cancelling, setCancelling] = useState(false);
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
   const [staleNote, setStaleNote] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Transition auto-apply tracking: prevents double-application and tracks completion.
+  // Starts false so the effect fires when disposition becomes 'applied'; set true after
+  // the edit completes to prevent re-application. Reset to false when going back to options.
+  const transitionAppliedFor = useRef<number | null>(null);
+  const [transitionEditDone, setTransitionEditDone] = useState(false);
+  // In-flight guard: prevents re-entry while edit(requests) is pending.
+  // Only cleared by .finally(), NEVER by reset(). This prevents duplicates if
+  // the user resets while an edit is pending.
+  const transitionEditInFlight = useRef(false);
+  // Failed flag: set on rejection. The effect checks this and skips (no auto-retry).
+  // Only cleared by explicit retry button or reset.
+  const [transitionFailed, setTransitionFailed] = useState(false);
+  // Settled counter: incremented by .finally() after in-flight clears.
+  // Triggers a re-render so the effect re-evaluates for the latest applied job
+  // (e.g., after reset-during-pending, the new job gets its transition applied).
+  // Does NOT affect stale detection — that's the generation counter's job.
+  const [transitionSettledCount, setTransitionSettledCount] = useState(0);
+  // Generation counter: incremented ONLY by explicit user actions (reset, retry).
+  // The .then()/.catch() handlers capture the current generation before starting
+  // the edit. If the generation has changed by the time the edit resolves, the
+  // handlers skip state updates (stale edit).
+  const [transitionGeneration, setTransitionGeneration] = useState(0);
 
   // Quick Adjust shows only jobs owned by the current project session.
   // It always submits 'Regenerate' kind, never 'OneTap'.
@@ -68,6 +99,76 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     if (disposition === null && lastRunning.current) setStaleNote(true);
     lastRunning.current = disposition === 'running';
   }, [disposition]);
+
+  // Auto-apply transition preset after regeneration completes.
+  // Uses the same edit API (applyBatch with set_transition requests) so the result
+  // is editable and undoable. Runs once per job when disposition becomes 'applied'.
+  // Uses exact rational sequence rate to avoid floating-point drift for NTSC rates.
+  // Guard logic is delegated to computeTransitionAction (single source of truth).
+  const rate: RationalRate | null = parseFrameRate(sequenceRate);
+  const defaultRate: RationalRate = { num: 24, den: 1 };
+  const effectiveRate = rate ?? defaultRate;
+  useEffect(() => {
+    const action = computeTransitionAction({
+      disposition,
+      jobId,
+      transitionAppliedFor: transitionAppliedFor.current,
+      transitionEditDone,
+      transitionEditInFlight: transitionEditInFlight.current,
+      transitionFailed,
+      clips: state?.timeline.clips ?? null,
+      preset: transitionPreset,
+      rate: effectiveRate,
+    });
+
+    if (action.kind === 'skip') return;
+    if (action.kind === 'error') {
+      setErrorMsg(action.message);
+      setTransitionFailed(true);
+      return;
+    }
+    if (action.kind === 'mark-done') {
+      setTransitionEditDone(true);
+      return;
+    }
+
+    // action.kind === 'apply': submit the edit requests.
+    // Capture the current generation for stale detection.
+    const capturedGeneration = transitionGeneration;
+    const capturedJobId = jobId!;
+    transitionEditInFlight.current = true;
+
+    void edit(action.requests)
+      .then(() => {
+        // Only update state if the generation hasn't changed (not stale).
+        setTransitionGeneration((currentGen) => {
+          if (currentGen === capturedGeneration) {
+            transitionAppliedFor.current = capturedJobId;
+            setTransitionEditDone(true);
+          }
+          return currentGen;
+        });
+      })
+      .catch((err) => {
+        // Only update state if the generation hasn't changed (not stale).
+        setTransitionGeneration((currentGen) => {
+          if (currentGen === capturedGeneration) {
+            transitionAppliedFor.current = null;
+            setErrorMsg(err instanceof Error ? err.message : String(err));
+            // Set failed flag to prevent automatic retry.
+            // User must click "Retry transition" to re-attempt.
+            setTransitionFailed(true);
+          }
+          return currentGen;
+        });
+      })
+      .finally(() => {
+        transitionEditInFlight.current = false;
+        // Trigger a re-render so the effect re-evaluates for the latest applied job.
+        // Uses a separate counter (not generation) so rejection doesn't auto-retry.
+        setTransitionSettledCount((c) => c + 1);
+      });
+  }, [disposition, jobId, state, transitionPreset, effectiveRate, edit, transitionEditDone, transitionFailed, transitionGeneration, transitionSettledCount]);
 
   const clipCount = state?.timeline.clips.length ?? 0;
   const protectedCount = state ? countProtectedClips(state.timeline.clips) : 0;
@@ -133,6 +234,14 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     setStaleNote(false);
     setErrorMsg(null);
     setCancelRequested(null);
+    // Reset transition tracking for next job.
+    // Do NOT clear transitionEditInFlight — it's only cleared by .finally().
+    // Increment the generation so any pending edit's .then()/.catch() handlers
+    // see a stale generation and skip state updates (prevents duplicates).
+    transitionAppliedFor.current = null;
+    setTransitionEditDone(false);
+    setTransitionFailed(false);
+    setTransitionGeneration((g) => g + 1);
   };
 
   const handleResetDefaults = () => {
@@ -141,6 +250,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     setDurationPreset(DEFAULT_QUICK_ADJUST_DURATION_PRESET);
     setCustomDuration(DEFAULT_QUICK_ADJUST_CUSTOM_DURATION);
     setSelectedPresetId(null);
+    setTransitionPreset('NONE');
     setErrorMsg(null);
   };
 
@@ -184,7 +294,16 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
 
       {disposition === null && blockReason !== null && <ErrorBanner message={blockReason} />}
       {disposition === null && blockReason === null && <div role="note">{quickAdjustExplainer(scope)}</div>}
-      {errorMsg && <ErrorBanner message={errorMsg} />}
+      {errorMsg && (
+        <div>
+          <ErrorBanner message={errorMsg} />
+          {disposition === 'applied' && transitionFailed && (
+            <Button onClick={() => { setErrorMsg(null); setTransitionFailed(false); setTransitionGeneration((g) => g + 1); }}>
+              Retry transition
+            </Button>
+          )}
+        </div>
+      )}
       {disposition === 'failed' && activeJob?.error && (
         <ErrorBanner message={`${activeJob.error.code}: ${activeJob.error.message}`} />
       )}
@@ -293,6 +412,26 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
             <label>
               <input type="radio" checked={style === 'Cinematic'} onChange={() => setStyle('Cinematic')} />
               Cinematic
+            </label>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label><strong>Transition</strong></label>
+            <label>
+              <input type="radio" checked={transitionPreset === 'NONE'} onChange={() => setTransitionPreset('NONE')} />
+              {formatQuickAdjustTransitionLabel('NONE')}
+            </label>
+            <label>
+              <input type="radio" checked={transitionPreset === 'FADE_SHORT'} onChange={() => setTransitionPreset('FADE_SHORT')} />
+              {formatQuickAdjustTransitionLabel('FADE_SHORT')}
+            </label>
+            <label>
+              <input type="radio" checked={transitionPreset === 'FADE_MEDIUM'} onChange={() => setTransitionPreset('FADE_MEDIUM')} />
+              {formatQuickAdjustTransitionLabel('FADE_MEDIUM')}
+            </label>
+            <label>
+              <input type="radio" checked={transitionPreset === 'FADE_LONG'} onChange={() => setTransitionPreset('FADE_LONG')} />
+              {formatQuickAdjustTransitionLabel('FADE_LONG')}
             </label>
           </div>
 
