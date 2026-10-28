@@ -1,0 +1,153 @@
+// Self-asserting script for transitionModel.ts
+// Run with: node --experimental-strip-types transitionModel.test.ts
+
+import { strict as assert } from 'node:assert';
+import { transitionPresetAction } from './transitionModel.ts';
+import type { TimelineClip } from '../bindings.ts';
+
+function makeClip(clipId: string, transitionFrames = 0): TimelineClip {
+  return {
+    clip_id: clipId,
+    media_id: `media-${clipId}`,
+    sequence_start: 0,
+    duration: 30,
+    source_in: { num: '0', den: '1' },
+    source_out: { num: '30', den: '1' },
+    protected: false,
+    audio_gain_db: 0,
+    audio_fade_in: 0,
+    audio_fade_out: 0,
+    transition_in_frames: transitionFrames,
+  };
+}
+
+// Test 1: demo mode → disabled
+{
+  const result = transitionPresetAction({
+    clip: makeClip('c1'),
+    preset: 'FADE_MEDIUM',
+    fps: 24,
+    mode: 'demo',
+    busy: false,
+  });
+  assert.equal(result.kind, 'disabled');
+  assert.ok(result.reason.includes('native app'));
+  console.log('✓ Test 1 passed: demo mode returns disabled');
+}
+
+// Test 2: no clip → disabled
+{
+  const result = transitionPresetAction({
+    clip: null,
+    preset: 'FADE_SHORT',
+    fps: 24,
+    mode: 'native',
+    busy: false,
+  });
+  assert.equal(result.kind, 'disabled');
+  assert.ok(result.reason.includes('Select a clip'));
+  console.log('✓ Test 2 passed: no clip returns disabled');
+}
+
+// Test 3: busy → disabled
+{
+  const result = transitionPresetAction({
+    clip: makeClip('c1'),
+    preset: 'FADE_LONG',
+    fps: 30,
+    mode: 'native',
+    busy: true,
+  });
+  assert.equal(result.kind, 'disabled');
+  assert.ok(result.reason.includes('in progress'));
+  console.log('✓ Test 3 passed: busy returns disabled');
+}
+
+// Test 4: NONE preset → 0 frames at 24fps
+{
+  const result = transitionPresetAction({
+    clip: makeClip('c1'),
+    preset: 'NONE',
+    fps: 24,
+    mode: 'native',
+    busy: false,
+  });
+  assert.equal(result.kind, 'ready');
+  if (result.kind === 'ready') {
+    assert.equal(result.frames, 0);
+    assert.equal(result.request.type, 'set_transition');
+    assert.equal(result.request.clip_id, 'c1');
+    assert.equal(result.request.frames, 0);
+  }
+  console.log('✓ Test 4 passed: NONE preset generates 0 frames');
+}
+
+// Test 5: FADE_SHORT at 24fps → 12 frames
+{
+  const result = transitionPresetAction({
+    clip: makeClip('c2'),
+    preset: 'FADE_SHORT',
+    fps: 24,
+    mode: 'native',
+    busy: false,
+  });
+  assert.equal(result.kind, 'ready');
+  if (result.kind === 'ready') {
+    assert.equal(result.frames, 12);
+    assert.equal(result.request.frames, 12);
+  }
+  console.log('✓ Test 5 passed: FADE_SHORT at 24fps → 12 frames');
+}
+
+// Test 6: FADE_MEDIUM at 30fps → 30 frames
+{
+  const result = transitionPresetAction({
+    clip: makeClip('c3'),
+    preset: 'FADE_MEDIUM',
+    fps: 30,
+    mode: 'native',
+    busy: false,
+  });
+  assert.equal(result.kind, 'ready');
+  if (result.kind === 'ready') {
+    assert.equal(result.frames, 30);
+    assert.equal(result.request.frames, 30);
+  }
+  console.log('✓ Test 6 passed: FADE_MEDIUM at 30fps → 30 frames');
+}
+
+// Test 7: FADE_LONG at 24fps → 48 frames
+{
+  const result = transitionPresetAction({
+    clip: makeClip('c4'),
+    preset: 'FADE_LONG',
+    fps: 24,
+    mode: 'native',
+    busy: false,
+  });
+  assert.equal(result.kind, 'ready');
+  if (result.kind === 'ready') {
+    assert.equal(result.frames, 48);
+    assert.equal(result.request.frames, 48);
+  }
+  console.log('✓ Test 7 passed: FADE_LONG at 24fps → 48 frames');
+}
+
+// Test 8: labels and descriptions are present
+{
+  const result = transitionPresetAction({
+    clip: makeClip('c1'),
+    preset: 'FADE_MEDIUM',
+    fps: 24,
+    mode: 'native',
+    busy: false,
+  });
+  assert.equal(result.kind, 'ready');
+  if (result.kind === 'ready') {
+    assert.ok(result.label.length > 0, 'label should be non-empty');
+    assert.ok(result.description.length > 0, 'description should be non-empty');
+  }
+  console.log('✓ Test 8 passed: labels and descriptions present');
+}
+
+console.log('\n✅ All 8 tests passed');

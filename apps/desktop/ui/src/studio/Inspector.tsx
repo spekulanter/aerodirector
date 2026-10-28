@@ -4,6 +4,8 @@ import { useProject } from '../project/store';
 import type { EditRequest, TimelineClip } from '../bindings';
 import { prepareGain, prepareFade, dedupCommit, FLICKS_PER_SEC } from './inspectorAudioDedup';
 import { protectionToggle } from './protectionModel';
+import { transitionPresetAction } from './transitionModel';
+import type { TransitionPresetKey } from './transitionModel';
 import { formatSeqTime, parseFrameRate, exactTimeToFrame, formatFrameTimecode, frameFlicks } from '../api/time';
 import { parseId } from '../api/ids';
 
@@ -29,6 +31,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
             Clip {clip.clip_id.slice(-8)}
           </div>
           <ClipInfoSection clip={clip} sequenceRate={sequenceRate} edit={edit} busy={busy} mode={mode} />
+          <TransitionSection clip={clip} sequenceRate={sequenceRate} edit={edit} busy={busy} mode={mode} />
           <AudioSection key={clip.clip_id} clip={clip} edit={edit} />
         </>
       ) : (
@@ -173,6 +176,79 @@ function ClipInfoSection({ clip, sequenceRate, edit, busy, mode }: ClipInfoSecti
             {toggle.label}
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+interface TransitionSectionProps {
+  clip: TimelineClip;
+  sequenceRate: string | null;
+  edit: (request: EditRequest) => Promise<boolean>;
+  busy: boolean;
+  mode: 'native' | 'demo';
+}
+
+const TRANSITION_PRESET_KEYS: TransitionPresetKey[] = ['NONE', 'FADE_SHORT', 'FADE_MEDIUM', 'FADE_LONG'];
+
+function TransitionSection({ clip, sequenceRate, edit, busy, mode }: TransitionSectionProps) {
+  const fps = useMemo(() => {
+    const rate = sequenceRate ? parseFrameRate(sequenceRate) : null;
+    if (!rate) return 24;
+    const [num, den] = rate.split('/').map(Number);
+    return den > 0 ? Math.round(num / den) : 24;
+  }, [sequenceRate]);
+
+  const currentFrames = clip.transition_in_frames;
+  const currentSeconds = currentFrames / fps;
+
+  const [inFlight, setInFlight] = useState(false);
+
+  const applyPreset = async (preset: TransitionPresetKey) => {
+    const action = transitionPresetAction({ clip, preset, fps, mode, busy });
+    if (action.kind !== 'ready' || inFlight) return;
+    setInFlight(true);
+    try {
+      await edit(action.request);
+    } finally {
+      setInFlight(false);
+    }
+  };
+
+  return (
+    <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 'var(--space-2)', marginBottom: 'var(--space-2)' }}>
+      <h4 style={{ fontSize: '13px', marginBottom: 'var(--space-2)' }}>Transition</h4>
+      <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
+        Current: {currentFrames} frames ({currentSeconds.toFixed(2)}s)
+      </div>
+      <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+        {TRANSITION_PRESET_KEYS.map((preset) => {
+          const action = transitionPresetAction({ clip, preset, fps, mode, busy });
+          const isActive = action.kind === 'ready' && action.frames === currentFrames;
+          return (
+            <button
+              key={preset}
+              type="button"
+              onClick={() => void applyPreset(preset)}
+              disabled={action.kind === 'disabled' || inFlight}
+              aria-label={`${action.label} fade transition`}
+              aria-disabled={action.kind === 'disabled' || inFlight}
+              title={action.kind === 'ready' ? action.description : action.reason}
+              style={{
+                background: isActive ? 'var(--color-primary)' : 'none',
+                color: isActive ? 'white' : 'var(--color-text)',
+                border: '1px solid var(--color-border)',
+                borderRadius: '3px',
+                fontSize: '11px',
+                padding: '2px 8px',
+                cursor: action.kind === 'disabled' || inFlight ? 'not-allowed' : 'pointer',
+                opacity: action.kind === 'disabled' || inFlight ? 0.6 : 1,
+              }}
+            >
+              {action.label}
+            </button>
+          );
+        })}
       </div>
     </div>
   );
