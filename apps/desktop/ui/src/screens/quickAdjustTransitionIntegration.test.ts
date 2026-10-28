@@ -197,4 +197,126 @@ describe('edit API contract', () => {
       'effect MUST fire for a new job after reset',
     );
   });
+
+  it('derives frame counts from actual FPS for arbitrary rates (25, 48, 60, 29.97)', () => {
+    // FADE_MEDIUM = 1.0s → frames = Math.round(1.0 * fps)
+    const clips = [makeClip('c1', 0), makeClip('c2', 0)];
+
+    // 25fps: 1.0s = 25 frames
+    const r25 = applyQuickAdjustTransition(clips, 'FADE_MEDIUM', 25) as SetTransition[];
+    assert.equal(r25[0].frames, 25, '25fps: 1s = 25 frames');
+
+    // 48fps: 1.0s = 48 frames
+    const r48 = applyQuickAdjustTransition(clips, 'FADE_MEDIUM', 48) as SetTransition[];
+    assert.equal(r48[0].frames, 48, '48fps: 1s = 48 frames');
+
+    // 60fps: 1.0s = 60 frames
+    const r60 = applyQuickAdjustTransition(clips, 'FADE_MEDIUM', 60) as SetTransition[];
+    assert.equal(r60[0].frames, 60, '60fps: 1s = 60 frames');
+
+    // 29.97fps (30000/1001 ≈ 29.97): 1.0s → Math.round(29.97) = 30 frames
+    const r2997 = applyQuickAdjustTransition(clips, 'FADE_MEDIUM', 30000 / 1001) as SetTransition[];
+    assert.equal(r2997[0].frames, 30, '29.97fps: 1s ≈ 30 frames (rounded)');
+
+    // FADE_SHORT = 0.5s at 25fps → Math.round(0.5 * 25) = 13 frames (rounds 12.5 up)
+    const short25 = applyQuickAdjustTransition(clips, 'FADE_SHORT', 25) as SetTransition[];
+    assert.equal(short25[0].frames, 13, '25fps: 0.5s = 13 frames (rounded from 12.5)');
+
+    // FADE_LONG = 2.0s at 60fps → 120 frames
+    const long60 = applyQuickAdjustTransition(clips, 'FADE_LONG', 60) as SetTransition[];
+    assert.equal(long60[0].frames, 120, '60fps: 2s = 120 frames');
+  });
+
+  it('integration: edit flow — success marks done, failure resets for retry', () => {
+    // Simulates the QuickAdjust.tsx effect logic as a pure state machine.
+    // This tests the production contract: ref is set only on success,
+    // failure resets the ref so the user can retry.
+    type TransitionState = {
+      transitionAppliedFor: number | null;
+      transitionEditDone: boolean;
+      errorMsg: string | null;
+    };
+
+    function simulateEffect(
+      state: TransitionState,
+      opts: {
+        disposition: string | null;
+        jobId: number | null;
+        clips: TimelineClip[];
+        preset: QuickAdjustTransitionPreset;
+        fps: number;
+        editResult: 'success' | 'failure';
+      },
+    ): { requests: EditRequest[]; nextState: TransitionState } {
+      const shouldFire =
+        opts.disposition === 'applied' &&
+        opts.jobId !== null &&
+        state.transitionAppliedFor !== opts.jobId &&
+        opts.clips.length > 0 &&
+        !state.transitionEditDone;
+
+      if (!shouldFire) {
+        return { requests: [], nextState: { ...state } };
+      }
+
+      const requests = applyQuickAdjustTransition(opts.clips, opts.preset, opts.fps);
+      if (requests.length === 0) {
+        return { requests: [], nextState: { ...state, transitionEditDone: true } };
+      }
+
+      if (opts.editResult === 'success') {
+        return {
+          requests,
+          nextState: {
+            transitionAppliedFor: opts.jobId,
+            transitionEditDone: true,
+            errorMsg: null,
+          },
+        };
+      } else {
+        return {
+          requests,
+          nextState: {
+            transitionAppliedFor: null,
+            transitionEditDone: false,
+            errorMsg: 'Edit failed',
+          },
+        };
+      }
+    }
+
+    const clips = [makeClip('c1', 0), makeClip('c2', 0)];
+    let state: TransitionState = { transitionAppliedFor: null, transitionEditDone: false, errorMsg: null };
+
+    // 1. Effect fires, edit succeeds → done
+    const r1 = simulateEffect(state, { disposition: 'applied', jobId: 1, clips, preset: 'FADE_SHORT', fps: 24, editResult: 'success' });
+    assert.equal(r1.requests.length, 1, 'success: 1 request generated');
+    assert.equal((r1.requests[0] as SetTransition).type, 'set_transition');
+    assert.equal(r1.nextState.transitionAppliedFor, 1, 'success: ref set to jobId');
+    assert.equal(r1.nextState.transitionEditDone, true, 'success: done=true');
+    assert.equal(r1.nextState.errorMsg, null, 'success: no error');
+    state = r1.nextState;
+
+    // 2. Effect does NOT re-fire (already done for this job)
+    const r2 = simulateEffect(state, { disposition: 'applied', jobId: 1, clips, preset: 'FADE_SHORT', fps: 24, editResult: 'success' });
+    assert.equal(r2.requests.length, 0, 'no re-fire: already done');
+    assert.deepEqual(r2.nextState, state, 'no re-fire: state unchanged');
+
+    // 3. Reset for next job
+    state = { transitionAppliedFor: null, transitionEditDone: false, errorMsg: null };
+
+    // 4. Effect fires, edit FAILS → error reported, ref reset for retry
+    const r4 = simulateEffect(state, { disposition: 'applied', jobId: 2, clips, preset: 'FADE_MEDIUM', fps: 30, editResult: 'failure' });
+    assert.equal(r4.requests.length, 1, 'failure: request was generated');
+    assert.equal(r4.nextState.transitionAppliedFor, null, 'failure: ref NOT set (allows retry)');
+    assert.equal(r4.nextState.transitionEditDone, false, 'failure: done=false (allows retry)');
+    assert.equal(r4.nextState.errorMsg, 'Edit failed', 'failure: error reported');
+    state = r4.nextState;
+
+    // 5. Retry after failure: effect fires again (ref is null, done is false)
+    const r5 = simulateEffect(state, { disposition: 'applied', jobId: 2, clips, preset: 'FADE_MEDIUM', fps: 30, editResult: 'success' });
+    assert.equal(r5.requests.length, 1, 'retry: request generated');
+    assert.equal(r5.nextState.transitionAppliedFor, 2, 'retry: ref set on success');
+    assert.equal(r5.nextState.transitionEditDone, true, 'retry: done=true');
+  });
 });

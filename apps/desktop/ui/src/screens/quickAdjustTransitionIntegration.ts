@@ -14,35 +14,25 @@ import type { EditRequest, TimelineClip } from '../bindings';
 export type QuickAdjustTransitionPreset = 'NONE' | 'FADE_SHORT' | 'FADE_MEDIUM' | 'FADE_LONG';
 
 /**
- * Frame counts for each preset at 24fps and 30fps.
- * Matches TRANSITION_PRESETS from fadeTransitionTemplate.ts.
+ * Duration in seconds for each transition preset.
+ * Frame counts are derived from these durations and the actual sequence FPS.
  */
-const PRESET_FRAMES = {
+const PRESET_DURATIONS: Record<QuickAdjustTransitionPreset, number> = {
   NONE: 0,
-  FADE_SHORT_24: 12,
-  FADE_SHORT_30: 15,
-  FADE_MEDIUM_24: 24,
-  FADE_MEDIUM_30: 30,
-  FADE_LONG_24: 48,
-  FADE_LONG_30: 60,
-} as const;
+  FADE_SHORT: 0.5,
+  FADE_MEDIUM: 1.0,
+  FADE_LONG: 2.0,
+};
 
 /**
  * Compute the number of frames for a transition preset at the given FPS.
+ * Uses Math.round so the displayed duration is as close as representable.
+ * Works for any FPS: 24, 25, 30, 48, 60, 29.97, etc.
  * First clip never has a transition (no preceding clip to dissolve from).
  */
 function framesForPreset(preset: QuickAdjustTransitionPreset, fps: number): number {
-  const is24 = fps <= 24;
-  switch (preset) {
-    case 'NONE':
-      return PRESET_FRAMES.NONE;
-    case 'FADE_SHORT':
-      return is24 ? PRESET_FRAMES.FADE_SHORT_24 : PRESET_FRAMES.FADE_SHORT_30;
-    case 'FADE_MEDIUM':
-      return is24 ? PRESET_FRAMES.FADE_MEDIUM_24 : PRESET_FRAMES.FADE_MEDIUM_30;
-    case 'FADE_LONG':
-      return is24 ? PRESET_FRAMES.FADE_LONG_24 : PRESET_FRAMES.FADE_LONG_30;
-  }
+  if (fps <= 0) return 0;
+  return Math.round(PRESET_DURATIONS[preset] * fps);
 }
 
 /**

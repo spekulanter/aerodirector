@@ -96,8 +96,17 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
       const clips = state.timeline.clips;
       const requests = applyQuickAdjustTransition(clips, transitionPreset, fps);
       if (requests.length > 0) {
-        transitionAppliedFor.current = jobId;
-        void edit(requests).then(() => setTransitionEditDone(true));
+        // Don't mark as applied until the edit succeeds.
+        // If the edit fails, reset the ref so the user can retry.
+        void edit(requests)
+          .then(() => {
+            transitionAppliedFor.current = jobId;
+            setTransitionEditDone(true);
+          })
+          .catch((err) => {
+            transitionAppliedFor.current = null;
+            setErrorMsg(err instanceof Error ? err.message : String(err));
+          });
       } else {
         // No transition to apply (NONE preset or all clips already match).
         setTransitionEditDone(true);
