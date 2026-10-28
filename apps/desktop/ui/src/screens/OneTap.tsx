@@ -12,7 +12,7 @@ import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 import { initialOneTapStaleState, oneTapStaleReducer } from './oneTapSession';
 import { applyOneTapTransition, type OneTapTransitionPreset } from './oneTapTransitionIntegration';
-import { buildClosingTitleEditRequest, buildTitleEditRequest, hasVideoTitle } from './oneTapTitleIntegration';
+import { buildClosingTitleEditRequests, buildTitleEditRequests, hasVideoTitle, titleThemeLabel, type OneTapTitleTheme } from './oneTapTitleIntegration';
 import { deleteTemplate, exportTemplatesJson, importTemplatesJson, listTemplates, renameTemplate, saveTemplate, settingsMatch, templateSettings, type OneTapTemplate } from './oneTapTemplates';
 
 function formatTransitionLabel(preset: OneTapTransitionPreset): string {
@@ -44,6 +44,7 @@ export function OneTap({ setScreen }: OneTapProps) {
   const [customDuration, setCustomDuration] = useState<string>('15');
   const [videoTitle, setVideoTitle] = useState<string>('');
   const [closingText, setClosingText] = useState<string>('');
+  const [titleTheme, setTitleTheme] = useState<OneTapTitleTheme>('centered');
 
   const [cancelling, setCancelling] = useState(false);
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
@@ -118,33 +119,34 @@ export function OneTap({ setScreen }: OneTapProps) {
   }, [applied, refreshDone, jobId, state, transitionPreset, fps, edit, transitionEditDone]);
   // Title card auto-apply: runs after the transition edit completes. Only adds
   // a title card when the user entered a non-empty video title. The title card
-  // is editable later in Studio via TitleCardEditor.
+  // and its style are sent as a batch so the theme is applied atomically.
   useEffect(() => {
     if (applied && refreshDone && transitionEditDone && jobId !== null && titleAppliedFor.current !== jobId && !titleEditDone) {
-      const req = buildTitleEditRequest(videoTitle);
-      if (req !== null) {
+      const reqs = buildTitleEditRequests(videoTitle, titleTheme);
+      if (reqs.length > 0) {
         titleAppliedFor.current = jobId;
-        void edit(req).then(() => setTitleEditDone(true));
+        void edit(reqs).then(() => setTitleEditDone(true));
       } else {
         // No title to add (empty or whitespace-only).
         setTitleEditDone(true);
       }
     }
-  }, [applied, refreshDone, transitionEditDone, jobId, videoTitle, edit, titleEditDone]);
+  }, [applied, refreshDone, transitionEditDone, jobId, videoTitle, titleTheme, edit, titleEditDone]);
   // Closing title card auto-apply: runs after the intro title edit completes.
   // Derives the end position from the committed timeline clips so the card is
-  // placed exactly after the generated edit. Skipped when text is empty.
+  // placed exactly after the generated edit. The same theme is applied to both
+  // intro and closing cards for visual consistency.
   useEffect(() => {
     if (applied && refreshDone && titleEditDone && jobId !== null && closingAppliedFor.current !== jobId && !closingEditDone && state !== null) {
-      const req = buildClosingTitleEditRequest(state.timeline.clips, closingText);
-      if (req !== null) {
+      const reqs = buildClosingTitleEditRequests(state.timeline.clips, closingText, titleTheme);
+      if (reqs.length > 0) {
         closingAppliedFor.current = jobId;
-        void edit(req).then(() => setClosingEditDone(true));
+        void edit(reqs).then(() => setClosingEditDone(true));
       } else {
         setClosingEditDone(true);
       }
     }
-  }, [applied, refreshDone, titleEditDone, jobId, closingText, edit, closingEditDone, state]);
+  }, [applied, refreshDone, titleEditDone, jobId, closingText, titleTheme, edit, closingEditDone, state]);
   useEffect(() => {
     if (applied && jobId !== null && refreshDone && transitionEditDone && titleEditDone && closingEditDone && watched.current === jobId) {
       watched.current = null;
@@ -466,6 +468,22 @@ export function OneTap({ setScreen }: OneTapProps) {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label><strong>Title Style</strong> <span style={{ fontWeight: 'normal', opacity: 0.6 }}>(applied to title cards)</span></label>
+            <label>
+              <input type="radio" checked={titleTheme === 'centered'} onChange={() => setTitleTheme('centered')} />
+              Centered
+            </label>
+            <label>
+              <input type="radio" checked={titleTheme === 'lower_third'} onChange={() => setTitleTheme('lower_third')} />
+              Lower Third
+            </label>
+            <label>
+              <input type="radio" checked={titleTheme === 'bold'} onChange={() => setTitleTheme('bold')} />
+              Bold
+            </label>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Target Duration</strong></label>
             {[30, 60, 90].map((secs) => (
               <label key={secs}>
@@ -506,6 +524,7 @@ export function OneTap({ setScreen }: OneTapProps) {
                 <div>Sources: {pf.sourceLine} · Duration: {pf.durationLabel}</div>
                 {hasVideoTitle(videoTitle) && <div><strong>Title:</strong> {videoTitle.trim()}</div>}
                 {hasVideoTitle(closingText) && <div><strong>Closing:</strong> {closingText.trim()}</div>}
+                {(hasVideoTitle(videoTitle) || hasVideoTitle(closingText)) && <div><strong>Title Style:</strong> {titleThemeLabel(titleTheme)}</div>}
                 <div style={{ opacity: 0.7, fontSize: '0.9em' }}>{planContextSummary(formKind, style, pacing, targetSec, state?.media.length ?? 0, clipCount, formatTransitionLabel(transitionPreset))}</div>
               </div>
             );
