@@ -12,6 +12,7 @@ import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 import { initialOneTapStaleState, oneTapStaleReducer } from './oneTapSession';
 import { TRANSITION_KINDS, TRANSITION_KIND_LABELS, applyTransitionKind, needsTransitionKindUpdate, type TransitionKind } from './oneTapTransitionKind';
+import { VIDEO_LOOKS, VIDEO_LOOK_LABELS, applyVideoLook, needsVideoLookUpdate, type VideoLook } from './oneTapLookIntegration';
 
 interface OneTapProps {
   setScreen: (s: Screen) => void;
@@ -23,6 +24,7 @@ export function OneTap({ setScreen }: OneTapProps) {
 
   const [style, setStyle] = useState<OneTapStyle>('Highlight');
   const [transitionKind, setTransitionKind] = useState<TransitionKind>('cut');
+  const [videoLook, setVideoLook] = useState<VideoLook>('none');
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
 
@@ -30,9 +32,11 @@ export function OneTap({ setScreen }: OneTapProps) {
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Track whether transition kind has been applied after generation.
+  // Track whether transition kind and video look have been applied after generation.
   const [transitionKindApplied, setTransitionKindApplied] = useState(false);
   const transitionKindAppliedFor = useRef<number | null>(null);
+  const [videoLookApplied, setVideoLookApplied] = useState(false);
+  const videoLookAppliedFor = useRef<number | null>(null);
 
   // Only a job provably owned by the current project session is ever shown or
   // resumed; ownership was recorded at submission, not inferred from the path.
@@ -95,14 +99,38 @@ export function OneTap({ setScreen }: OneTapProps) {
       }
     }
   }, [applied, jobId, refreshDone, state, transitionKind, transitionKindApplied, nativeApi]);
-  
-  // Navigate to Studio after transition kind is applied (or if no application needed).
+
+  // Apply video look after generation completes and timeline is refreshed.
   useEffect(() => {
-    if (applied && jobId !== null && refreshDone && watched.current === jobId && (transitionKindApplied || transitionKindAppliedFor.current === jobId)) {
+    if (applied && jobId !== null && refreshDone && state !== null && !videoLookApplied && videoLookAppliedFor.current !== jobId) {
+      const clips = state.timeline.clips;
+      if (needsVideoLookUpdate(clips, videoLook)) {
+        const requests = applyVideoLook(clips, videoLook);
+        void nativeApi.applyBatch(state.revision.revision, requests).then((result) => {
+          if (result.status === 'ok') {
+            videoLookAppliedFor.current = jobId;
+            setVideoLookApplied(true);
+          } else {
+            setErrorMsg(`Failed to apply video look: ${result.error.message}`);
+          }
+        });
+      } else {
+        // Already has the correct video look, skip application.
+        videoLookAppliedFor.current = jobId;
+        setVideoLookApplied(true);
+      }
+    }
+  }, [applied, jobId, refreshDone, state, videoLook, videoLookApplied, nativeApi]);
+
+  // Navigate to Studio after both transition kind and video look are applied (or if no application needed).
+  useEffect(() => {
+    const transitionDone = transitionKindApplied || transitionKindAppliedFor.current === jobId;
+    const lookDone = videoLookApplied || videoLookAppliedFor.current === jobId;
+    if (applied && jobId !== null && refreshDone && watched.current === jobId && transitionDone && lookDone) {
       watched.current = null;
       setScreen('Studio');
     }
-  }, [applied, jobId, refreshDone, setScreen, transitionKindApplied]);
+  }, [applied, jobId, refreshDone, setScreen, transitionKindApplied, videoLookApplied]);
 
   const handleSubmit = async () => {
     if (blockReason !== null || state === null) return;
@@ -139,6 +167,8 @@ export function OneTap({ setScreen }: OneTapProps) {
     dispatchStale({ type: 'dismiss' });
     setTransitionKindApplied(false);
     transitionKindAppliedFor.current = null;
+    setVideoLookApplied(false);
+    videoLookAppliedFor.current = null;
   };
 
   const goToStudio = () => {
@@ -243,6 +273,16 @@ export function OneTap({ setScreen }: OneTapProps) {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label><strong>Video Look</strong></label>
+            {VIDEO_LOOKS.map((look) => (
+              <label key={look}>
+                <input type="radio" checked={videoLook === look} onChange={() => setVideoLook(look)} />
+                {VIDEO_LOOK_LABELS[look]}
+              </label>
+            ))}
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Target Duration</strong></label>
             {[30, 60, 90].map((secs) => (
               <label key={secs}>
@@ -267,7 +307,7 @@ export function OneTap({ setScreen }: OneTapProps) {
           </div>
 
           <div style={{ padding: '8px 12px', background: '#f5f5f5', borderRadius: '4px', fontSize: '0.9em' }} role="note">
-            {planContextSummary(formKind, style, durationPreset === 'custom' ? (Number(customDuration) || 0) : durationPreset, state?.media.length ?? 0, clipCount, TRANSITION_KIND_LABELS[transitionKind])}
+            {planContextSummary(formKind, style, durationPreset === 'custom' ? (Number(customDuration) || 0) : durationPreset, state?.media.length ?? 0, clipCount, TRANSITION_KIND_LABELS[transitionKind], VIDEO_LOOK_LABELS[videoLook])}
           </div>
 
           <div className="Home-actions" style={{ marginTop: '20px' }}>

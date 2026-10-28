@@ -75,14 +75,16 @@ export function planContextSummary(
   mediaCount: number,
   clipCount: number,
   transitionLabel?: string,
+  videoLookLabel?: string,
 ): string {
   const transitionSuffix = transitionLabel ? ` with ${transitionLabel} transition` : '';
+  const lookSuffix = videoLookLabel && videoLookLabel !== 'None' ? ` and ${videoLookLabel} look` : '';
   if (kind === 'OneTap') {
     const noun = mediaCount === 1 ? 'media item' : 'media items';
-    return `Create a ${durationSeconds}s ${style} from ${mediaCount} ${noun}${transitionSuffix}`;
+    return `Create a ${durationSeconds}s ${style} from ${mediaCount} ${noun}${transitionSuffix}${lookSuffix}`;
   }
   const clipNoun = clipCount === 1 ? 'clip' : 'clips';
-  return `Regenerate tail (${clipCount} ${clipNoun} on timeline) — ${durationSeconds}s ${style}${transitionSuffix}`;
+  return `Regenerate tail (${clipCount} ${clipNoun} on timeline) — ${durationSeconds}s ${style}${transitionSuffix}${lookSuffix}`;
 }
 
 export function classifyJob(job: JobStatus | undefined): JobDisposition {

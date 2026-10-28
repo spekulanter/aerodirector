@@ -90,6 +90,8 @@ pub enum Command {
     SetAudioFadeOut { clip: ClipId, duration: SeqTime },
     /// Set per-clip transition duration in frames (0 = hard cut).
     SetTransition { clip: ClipId, frames: u64, kind: String },
+    /// Set per-clip video look preset (color grading).
+    SetVideoLook { clip: ClipId, look: crate::model::VideoLook },
 }
 
 impl Command {
@@ -110,6 +112,7 @@ impl Command {
             Command::SetAudioFadeIn { .. } => "set_audio_fade_in",
             Command::SetAudioFadeOut { .. } => "set_audio_fade_out",
             Command::SetTransition { .. } => "set_transition",
+            Command::SetVideoLook { .. } => "set_video_look",
         }
     }
 }
@@ -507,6 +510,13 @@ impl Compiler {
                 let mut after = c.clone();
                 after.transition_in_frames = *frames;
                 after.transition_kind = kind.clone();
+                self.update(track, &c, after);
+                Ok(())
+            }
+            Command::SetVideoLook { clip, look } => {
+                let (track, _, c) = self.locate(*clip)?;
+                let mut after = c.clone();
+                after.video_look = *look;
                 self.update(track, &c, after);
                 Ok(())
             }

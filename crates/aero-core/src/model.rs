@@ -19,6 +19,18 @@ use crate::time::{
 /// Audio item boundaries are 48 kHz sample multiples (14,700 flicks).
 pub const AUDIO_GRID: SampleRate = SampleRate::Hz48000;
 
+/// Per-clip video look preset. `None` means no color grading.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoLook {
+    #[default]
+    None,
+    Natural,
+    WarmCinematic,
+    BlackAndWhite,
+    Vintage,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrackKind {
@@ -88,6 +100,12 @@ pub struct Clip {
     #[serde(default = "default_transition_kind")]
     #[serde(skip_serializing_if = "is_default_transition_kind")]
     pub transition_kind: String,
+
+    /// Per-clip video look preset (color grading).
+    /// Default None (no color grading). Applied during render via FFmpeg filters.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "is_look_none")]
+    pub video_look: VideoLook,
 }
 
 pub fn default_protected() -> bool {
@@ -116,6 +134,10 @@ pub fn default_transition_kind() -> String {
 
 pub fn is_default_transition_kind(v: &str) -> bool {
     v == "fade"
+}
+
+pub fn is_look_none(v: &VideoLook) -> bool {
+    *v == VideoLook::None
 }
 
 impl Clip {
