@@ -229,7 +229,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                   fontSize: '0.9em',
                   color: 'var(--color-text-secondary)',
                 }}>
-                  ℹ Vertical presets use project dimensions. For best results, set your project aspect ratio to 9:16 in New Project settings.
+                  ℹ Source clips are fit to the vertical frame without stretching. Landscape sources will appear with black bars on the sides.
                 </div>
               )}
 

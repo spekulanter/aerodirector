@@ -239,7 +239,7 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
  * zero is 0/1. Both components serialize as canonical decimal strings.
  */
 export type ExactTime = { num: string; den: string }
-export type ExportPreset = "Export1080p" | "Export4K30"
+export type ExportPreset = "Export720p" | "Export1080p" | "Export4K30" | "Export1080pVertical" | "Export4KVertical"
 /**
  * Supported sequence frame rates, all exact rationals (PROJECT_FORMAT).
  */

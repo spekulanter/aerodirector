@@ -164,8 +164,11 @@ pub struct JobStatus {
 }
 #[derive(Clone, Copy, Debug, Serialize, serde::Deserialize, Type)]
 pub enum ExportPreset {
+    Export720p,
     Export1080p,
     Export4K30,
+    Export1080pVertical,
+    Export4KVertical,
 }
 type Emit = Arc<dyn Fn(&JobStatus) + Send + Sync>;
 struct Entry {
@@ -507,21 +510,28 @@ fn start_render(
     let (rate, resolution) = p.session.sequence_settings();
     let settings = match export.as_ref().map(|e| e.0) {
         None => RenderSettings::Preview,
+        Some(ExportPreset::Export720p) => RenderSettings::Export720p,
         Some(ExportPreset::Export1080p) => RenderSettings::Export1080p,
         Some(ExportPreset::Export4K30) => RenderSettings::Export4K30,
+        Some(ExportPreset::Export1080pVertical) => RenderSettings::Export1080pVertical,
+        Some(ExportPreset::Export4KVertical) => RenderSettings::Export4KVertical,
     };
-    if settings == RenderSettings::Export4K30
+    if matches!(settings, RenderSettings::Export4K30 | RenderSettings::Export4KVertical)
         && !matches!(rate, FrameRate::Fps30 | FrameRate::Fps29_97)
     {
         return Err(ApiError {
             code: "unsupported_export_rate".into(),
-            message: "4K30 export requires a 30 or 30000/1001 sequence".into(),
+            message: "4K export requires a 30 or 30000/1001 sequence".into(),
         });
     }
     let resolution = match settings {
         RenderSettings::Preview => OutputResolution {
             width: resolution.width,
             height: resolution.height,
+        },
+        RenderSettings::Export720p => OutputResolution {
+            width: 1280,
+            height: 720,
         },
         RenderSettings::Export1080p => OutputResolution {
             width: 1920,
@@ -530,6 +540,14 @@ fn start_render(
         RenderSettings::Export4K30 => OutputResolution {
             width: 3840,
             height: 2160,
+        },
+        RenderSettings::Export1080pVertical => OutputResolution {
+            width: 1080,
+            height: 1920,
+        },
+        RenderSettings::Export4KVertical => OutputResolution {
+            width: 2160,
+            height: 3840,
         },
     };
     let graph = RenderGraph::from_session(&p.session, rate, resolution)
