@@ -15,8 +15,10 @@ import {
   resolutionPresetToBackend,
   isVerticalPreset,
   RESOLUTION_PRESETS,
+  DELIVERY_PRESETS,
+  applyDeliveryPreset,
 } from './exportModel';
-import type { ExportResolutionPreset } from './exportModel';
+import type { ExportResolutionPreset, DeliveryTarget } from './exportModel';
 import {
   getSavedPreset,
   getSavedOutputDir,
@@ -26,8 +28,12 @@ import {
   buildOutputPath,
   getSavedResolutionPreset,
   saveResolutionPreset,
+  getSavedQuality,
+  saveQuality,
+  getSavedDeliveryTarget,
+  saveDeliveryTarget,
 } from './exportPreferences';
-import type { ExportPreset } from '../bindings';
+import type { ExportPreset, ExportQuality } from '../bindings';
 
 function formatWallTime(ms: number): string {
   const totalSec = Math.floor(ms / 1000);
@@ -45,39 +51,61 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
   const { jobs, reconcileJob } = useJobs();
   const [demoProgress, setDemoProgress] = useState(-1);
 
+  // Delivery target: null means manual mode (no preset applied).
+  const [deliveryTarget, setDeliveryTarget] = useState<DeliveryTarget | null>(getSavedDeliveryTarget);
   // Resolution preset (UI-level) maps to backend ExportPreset for bitrate/profile.
   const [resolutionPreset, setResolutionPreset] = useState<ExportResolutionPreset>(getSavedResolutionPreset);
+  // Quality preset: adjusts bitrate multiplier independently from resolution.
+  const [quality, setQuality] = useState<ExportQuality>(getSavedQuality);
+  // Whether each setting is still linked to the delivery preset (true) or has
+  // been manually adjusted by the user (false). Manual changes unlink the
+  // setting so subsequent delivery preset changes do not overwrite it.
+  const [linkedResolution, setLinkedResolution] = useState(true);
+  const [linkedQuality, setLinkedQuality] = useState(true);
   // Backend preset derived from the selected resolution preset.
   const preset: ExportPreset = resolutionPresetToBackend(resolutionPreset);
   const [exportJobId, setExportJobId] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  // Consent to replace an existing file. The OS save dialog is not relied on to
-  // confirm overwrite, so the flag only ever becomes true through this explicit
-  // user action; left unchecked the backend reports a real error for an existing
-  // destination instead of silently replacing it.
   const [allowOverwrite, setAllowOverwrite] = useState(false);
-  // Opt-in to include source audio in the export. Default is silent (current behavior).
   const [includeAudio, setIncludeAudio] = useState(false);
-  // Destination chosen via Choose Output (or remembered from an inline pick).
-  // Restored from the persisted output directory + current preset's default
-  // name so the user sees a fresh filename in their last-used location.
   const [outputPath, setOutputPath] = useState<string | null>(() => {
     const savedPreset = getSavedPreset();
     return buildOutputPath(getSavedOutputDir(), defaultExportName(savedPreset));
   });
 
-  // Persist the resolution preset across dialog close/reopen and app restart.
+  // Persist settings across dialog close/reopen and app restart.
+  useEffect(() => { savePreset(preset); }, [preset]);
   useEffect(() => { saveResolutionPreset(resolutionPreset); }, [resolutionPreset]);
-
-  // Persist the output *directory* (not the full filename) whenever the
-  // destination changes. Extracting the directory avoids silently reusing a
-  // stale output filename across sessions.
+  useEffect(() => { saveQuality(quality); }, [quality]);
+  useEffect(() => { saveDeliveryTarget(deliveryTarget); }, [deliveryTarget]);
   useEffect(() => {
     if (outputPath) {
       const dir = directoryFromPath(outputPath);
       if (dir) saveOutputDir(dir);
     }
   }, [outputPath]);
+
+  // Apply a delivery target: updates linked settings, leaves manual ones alone.
+  const handleDeliveryTarget = (target: DeliveryTarget) => {
+    const result = applyDeliveryPreset(target, resolutionPreset, quality, linkedResolution, linkedQuality);
+    setDeliveryTarget(target);
+    setResolutionPreset(result.resolution);
+    setQuality(result.quality);
+    setLinkedResolution(true);
+    setLinkedQuality(true);
+  };
+
+  // Manual resolution change: unlinks resolution from the delivery preset.
+  const handleResolutionChange = (next: ExportResolutionPreset) => {
+    setResolutionPreset(next);
+    setLinkedResolution(false);
+  };
+
+  // Manual quality change: unlinks quality from the delivery preset.
+  const handleQualityChange = (next: ExportQuality) => {
+    setQuality(next);
+    setLinkedQuality(false);
+  };
 
   const activeJob = exportJobId !== null ? jobs[exportJobId] : null;
 
@@ -110,7 +138,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
 
       // Keep the visible destination in sync with what the export writes.
       setOutputPath(resolved.path);
-      const id = await nativeApi.exportPreset(preset, resolved.path, allowOverwrite, includeAudio);
+      const id = await nativeApi.exportPreset(preset, resolved.path, allowOverwrite, includeAudio, quality);
       setExportJobId(id);
       // Events may have preceded the returned id; reconcile against the host.
       await reconcileJob(id);
@@ -170,9 +198,37 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <div style={{ fontWeight: 500, marginBottom: '4px' }}>Output Resolution</div>
+              {/* Social delivery presets */}
+              <div style={{ fontWeight: 500, marginBottom: '4px' }}>Delivery Target</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginLeft: '8px' }}>
+                {(Object.entries(DELIVERY_PRESETS) as [DeliveryTarget, typeof DELIVERY_PRESETS[DeliveryTarget]][]).map(([key, info]) => (
+                  <label key={key} style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                    <input
+                      type="radio"
+                      name="delivery"
+                      checked={deliveryTarget === key}
+                      onChange={() => handleDeliveryTarget(key)}
+                      style={{ marginTop: '3px' }}
+                    />
+                    <span>
+                      <strong>{info.label}</strong>
+                      <div style={{ fontSize: '0.85em', color: 'var(--color-text-secondary)' }}>
+                        {info.description}
+                      </div>
+                    </span>
+                  </label>
+                ))}
+              </div>
 
-              {/* Standard landscape presets */}
+              {/* Resolution presets */}
+              <div style={{ fontWeight: 500, marginTop: '8px', marginBottom: '4px' }}>
+                Output Resolution
+                {linkedResolution && deliveryTarget && (
+                  <span style={{ fontSize: '0.85em', color: 'var(--color-text-secondary)', fontWeight: 400, marginLeft: '8px' }}>
+                    (linked to delivery target)
+                  </span>
+                )}
+              </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginLeft: '8px' }}>
                 {(['Source', '720p', '1080p', '4K'] as ExportResolutionPreset[]).map((key) => {
                   const info = RESOLUTION_PRESETS[key];
@@ -182,7 +238,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                         type="radio"
                         name="resolution"
                         checked={resolutionPreset === key}
-                        onChange={() => setResolutionPreset(key)}
+                        onChange={() => handleResolutionChange(key)}
                       />
                       <span>{info.label}</span>
                       {key !== 'Source' && (
@@ -194,11 +250,6 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                   );
                 })}
               </div>
-
-              {/* Vertical social-video presets */}
-              <div style={{ fontWeight: 500, marginTop: '8px', marginBottom: '4px' }}>
-                Vertical (Social Video)
-              </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginLeft: '8px' }}>
                 {(['1080pVertical', '4KVertical'] as ExportResolutionPreset[]).map((key) => {
                   const info = RESOLUTION_PRESETS[key];
@@ -208,7 +259,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                         type="radio"
                         name="resolution"
                         checked={resolutionPreset === key}
-                        onChange={() => setResolutionPreset(key)}
+                        onChange={() => handleResolutionChange(key)}
                       />
                       <span>{info.label}</span>
                       <span style={{ color: 'var(--color-text-secondary)', fontSize: '0.85em' }}>
@@ -219,7 +270,38 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                 })}
               </div>
 
-              {/* Aspect ratio note for vertical presets */}
+              {/* Quality presets */}
+              <div style={{ fontWeight: 500, marginTop: '8px', marginBottom: '4px' }}>
+                Quality
+                {linkedQuality && deliveryTarget && (
+                  <span style={{ fontSize: '0.85em', color: 'var(--color-text-secondary)', fontWeight: 400, marginLeft: '8px' }}>
+                    (linked to delivery target)
+                  </span>
+                )}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginLeft: '8px' }}>
+                {([
+                  { key: 'SmallerFile' as ExportQuality, label: 'Smaller File', desc: '0.5× bitrate — good for sharing' },
+                  { key: 'Balanced' as ExportQuality, label: 'Balanced', desc: 'Default quality — good for most uses' },
+                  { key: 'HigherQuality' as ExportQuality, label: 'Higher Quality', desc: '1.5× bitrate — best for archiving' },
+                ]).map(({ key, label, desc }) => (
+                  <label key={key} style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                    <input
+                      type="radio"
+                      name="quality"
+                      checked={quality === key}
+                      onChange={() => handleQualityChange(key)}
+                      style={{ marginTop: '3px' }}
+                    />
+                    <span>
+                      <strong>{label}</strong>
+                      <div style={{ fontSize: '0.85em', color: 'var(--color-text-secondary)' }}>{desc}</div>
+                    </span>
+                  </label>
+                ))}
+              </div>
+
+              {/* Vertical preset info */}
               {isVerticalPreset(resolutionPreset) && (
                 <div style={{
                   marginTop: '8px',

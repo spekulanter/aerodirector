@@ -8,11 +8,13 @@
 // across sessions risks silent overwrites. On restore the directory is
 // combined with the current preset's default name (supplied by the caller)
 // so the user sees a fresh filename in the same location.
-import type { ExportPreset } from '../bindings';
-import type { ExportResolutionPreset } from './exportModel';
+import type { ExportPreset, ExportQuality } from '../bindings';
+import type { ExportResolutionPreset, DeliveryTarget } from './exportModel';
 
 const PRESET_KEY = 'aerodirector:exportPreset';
 const RESOLUTION_PRESET_KEY = 'aerodirector:exportResolutionPreset';
+const QUALITY_KEY = 'aerodirector:exportQuality';
+const DELIVERY_TARGET_KEY = 'aerodirector:exportDeliveryTarget';
 const OUTPUT_DIR_KEY = 'aerodirector:exportOutputDir';
 
 const VALID_PRESETS: ReadonlySet<string> = new Set(['Export720p', 'Export1080p', 'Export4K30', 'Export1080pVertical', 'Export4KVertical']);
@@ -22,6 +24,13 @@ const VALID_RESOLUTION_PRESETS: ReadonlySet<string> = new Set([
   'Source', '720p', '1080p', '4K', '1080pVertical', '4KVertical',
 ]);
 const DEFAULT_RESOLUTION_PRESET: ExportResolutionPreset = 'Source';
+
+const VALID_QUALITIES: ReadonlySet<string> = new Set(['SmallerFile', 'Balanced', 'HigherQuality']);
+const DEFAULT_QUALITY: ExportQuality = 'Balanced';
+
+const VALID_DELIVERY_TARGETS: ReadonlySet<string> = new Set([
+  'YouTubeLandscape', 'YouTubeShorts', 'TikTokVertical', 'InstagramReels',
+]);
 
 // Extract the directory portion of a full file path. Returns null when the
 // path has no separable directory (bare filename, empty, or root-only).
@@ -113,6 +122,40 @@ export function getSavedResolutionPreset(): ExportResolutionPreset {
 export function saveResolutionPreset(preset: ExportResolutionPreset): void {
   if (!VALID_RESOLUTION_PRESETS.has(preset)) return;
   safeSetItem(RESOLUTION_PRESET_KEY, preset);
+}
+
+// Quality persistence: last-selected export quality.
+// Defaults to 'Balanced' for backward compatibility.
+export function getSavedQuality(): ExportQuality {
+  try {
+    const raw = safeGetItem(QUALITY_KEY);
+    if (raw !== null && VALID_QUALITIES.has(raw)) return raw as ExportQuality;
+  } catch { /* storage unavailable — fall through */ }
+  return DEFAULT_QUALITY;
+}
+
+export function saveQuality(quality: ExportQuality): void {
+  if (!VALID_QUALITIES.has(quality)) return;
+  safeSetItem(QUALITY_KEY, quality);
+}
+
+// Delivery target persistence: last-selected social delivery preset.
+// Returns null when none has been chosen (the user is in manual mode).
+export function getSavedDeliveryTarget(): DeliveryTarget | null {
+  try {
+    const raw = safeGetItem(DELIVERY_TARGET_KEY);
+    if (raw !== null && VALID_DELIVERY_TARGETS.has(raw)) return raw as DeliveryTarget;
+  } catch { /* storage unavailable — fall through */ }
+  return null;
+}
+
+export function saveDeliveryTarget(target: DeliveryTarget | null): void {
+  if (target === null) {
+    safeSetItem(DELIVERY_TARGET_KEY, '');
+    return;
+  }
+  if (!VALID_DELIVERY_TARGETS.has(target)) return;
+  safeSetItem(DELIVERY_TARGET_KEY, target);
 }
 
 // Absolute-looking directory: POSIX (/…) or Windows (C:\… or \\server\share).

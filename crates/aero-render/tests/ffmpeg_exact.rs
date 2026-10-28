@@ -6,7 +6,7 @@ use aero_core::{
 };
 use aero_media::runner::ProcessSpec;
 use aero_render::{
-    AudioMode, Encoder, MediaResolver, OutputResolution, RenderGraph, RenderSegment,
+    AudioMode, Encoder, ExportQuality, MediaResolver, OutputResolution, RenderGraph, RenderSegment,
     RenderSettings, build_spec,
 };
 use std::{
@@ -162,6 +162,7 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
         &output,
         Encoder::Libx264,
         AudioMode::Silent,
+        ExportQuality::Balanced,
     )
     .unwrap();
     force_software_decode(&mut spec);
@@ -263,6 +264,7 @@ fn ffmpeg_cut_reorder_is_frame_exact() {
         &output,
         Encoder::Libx264,
         AudioMode::Silent,
+        ExportQuality::Balanced,
     )
     .unwrap();
     force_software_decode(&mut spec);
@@ -386,6 +388,7 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
         &output,
         Encoder::Libx264,
         AudioMode::Silent,
+        ExportQuality::Balanced,
     )
     .unwrap();
     force_software_decode(&mut spec);
@@ -503,6 +506,7 @@ fn ffmpeg_deep_seek_is_frame_exact() {
         &output,
         Encoder::Libx264,
         AudioMode::Silent,
+        ExportQuality::Balanced,
     )
     .unwrap();
     force_software_decode(&mut spec);
