@@ -14,6 +14,7 @@ const APP_COMMANDS: &[&str] = &[
     "apply_batch",
     "undo",
     "redo",
+    "media_relink",
     "import_media",
     "render_preview",
     "export_preset",

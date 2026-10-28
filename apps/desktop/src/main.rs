@@ -1,10 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use aero_api::{
-    EditRequest, MediaDescriptor, ProjectSession, Resolution, RevisionState, SessionError,
-    TimelineView,
+    EditRequest, MediaDescriptor, ProjectSession, RelinkIdentity, Resolution, RevisionState,
+    SessionError, TimelineView,
 };
-use aero_core::{history::Rev, ids::ProjectId, time::FrameRate};
+use aero_core::{history::Rev, ids::MediaId, ids::ProjectId, time::FrameRate};
 use serde::Serialize;
 use specta::Type;
 use std::{
@@ -45,6 +45,7 @@ impl From<SessionError> for ApiError {
             | SessionError::Command(_)
             | SessionError::Protection(_)
             | SessionError::ManualOnly => "invalid_edit",
+            SessionError::RelinkMismatch { .. } => "relink_mismatch",
             SessionError::Json(_) => "invalid_project",
         };
         Self {
@@ -312,6 +313,48 @@ fn register_media_dev(
     Ok(())
 }
 
+/// Relink a moved source file: probe the candidate, validate its identity
+/// against the stored media descriptor, and update the project path.
+#[tauri::command]
+#[specta::specta]
+fn media_relink(
+    state: State<'_, AppState>,
+    media_id: MediaId,
+    new_path: String,
+) -> Result<(), ApiError> {
+    let new_path_buf = PathBuf::from(&new_path);
+    if !new_path_buf.exists() {
+        return Err(ApiError {
+            code: "not_found".into(),
+            message: format!("candidate file not found: {new_path}"),
+        });
+    }
+    let facts = aero_media::import::probe_file(&new_path_buf).map_err(|e| ApiError {
+        code: "probe_failed".into(),
+        message: format!("failed to probe candidate: {e}"),
+    })?;
+    let candidate = RelinkIdentity {
+        frame_rate: facts.frame_rate,
+        time_base: facts.time_base,
+        frame_count: facts.frame_count,
+        duration: facts.duration,
+        resolution: Resolution {
+            width: facts.width,
+            height: facts.height,
+        },
+        has_audio: facts.has_audio,
+    };
+    let mut guard = current_mut(&state)?;
+    let project = guard.as_mut().expect("checked above");
+    project
+        .session
+        .relink_media(media_id, new_path_buf, candidate)
+        .map_err(ApiError::from)?;
+    project.dirty = true;
+    autosave(project)?;
+    Ok(())
+}
+
 fn commands() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::new().commands(tauri_specta::collect_commands![
         project_new,
@@ -326,6 +369,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         undo,
         redo,
         register_media_dev,
+        media_relink,
         jobs::import_media,
         jobs::render_preview,
         jobs::export_preset,

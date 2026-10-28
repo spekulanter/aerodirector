@@ -101,6 +101,14 @@ async registerMediaDev(descriptor: MediaDescriptor) : Promise<Result<null, ApiEr
     else return { status: "error", error: e  as any };
 }
 },
+async mediaRelink(mediaId: string, newPath: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("media_relink", { mediaId, newPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async importMedia(paths: string[]) : Promise<Result<number, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("import_media", { paths }) };
@@ -294,6 +302,7 @@ export type RegenSummary = { style: OneTapStyle; scope: RegenScope; requested_se
  * False when the timeline already matched the plan: no revision was created.
  */
 changed: boolean; anchor_frames: number; target_frames: number; achieved_frames: number; shortfall_frames: number; anchor: ExactTime; target: ExactTime; achieved: ExactTime; shortfall: ExactTime; shortfall_reason: RegenShortfallReason | null; deleted_clips: number; added_clips: number; gaps_filled: number; analyzed_media: string[]; skipped_media: string[] }
+export type RelinkIdentity = { frame_rate: Rational32; time_base: Rational32; frame_count: number; duration: SrcTime; resolution: Resolution; has_audio: boolean }
 export type Resolution = { width: number; height: number }
 export type RevisionState = { revision: string; can_undo: boolean; can_redo: boolean }
 /**
