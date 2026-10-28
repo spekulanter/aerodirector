@@ -128,10 +128,12 @@ async exportPreset(preset: ExportPreset, outPath: string, overwrite: boolean) : 
 /**
  * Build and apply a One Tap initial timeline. The plan is applied by the
  * backend only (never replayed by the UI), as one revision on an empty timeline.
+ * Optional soundtrack_path: an audio file (WAV/MP3) to include as a soundtrack
+ * beneath the video, trimmed to the output duration.
  */
-async oneTap(expectedRevision: string, style: OneTapStyle, targetSeconds: number) : Promise<Result<number, ApiError>> {
+async oneTap(expectedRevision: string, style: OneTapStyle, targetSeconds: number, soundtrackPath?: string | null) : Promise<Result<number, ApiError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("one_tap", { expectedRevision, style, targetSeconds }) };
+    return { status: "ok", data: await TAURI_INVOKE("one_tap", { expectedRevision, style, targetSeconds, soundtrackPath }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

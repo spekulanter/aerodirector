@@ -191,6 +191,10 @@ fn error(code: &str) -> ApiError {
             "one_tap_no_media" => "No imported media has a proxy to analyze",
             "one_tap_no_candidates" => "Analysis found no usable shots for One Tap",
             "one_tap_failed" => "One Tap could not build a timeline",
+            "soundtrack_not_found" => "Soundtrack file not found",
+            "soundtrack_unsupported_format" => "Soundtrack must be WAV or MP3",
+            "soundtrack_import_failed" => "Soundtrack import failed; check the audio file",
+            "soundtrack_append_failed" => "Could not add soundtrack to timeline",
             "autosave_failed" => "The change was applied but the project could not be saved",
             "regen_no_candidates" => "No valid shots can fill the tail; the timeline is unchanged",
             "regen_target_too_short" => "The target ends before the protected or pinned clips",
@@ -671,6 +675,8 @@ fn ffmpeg_program() -> PathBuf {
 }
 /// Build and apply a One Tap initial timeline. The plan is applied by the
 /// backend only (never replayed by the UI), as one revision on an empty timeline.
+/// Optional `soundtrack_path`: a WAV/MP3 file to include as a soundtrack beneath
+/// the video clips, trimmed to the output duration.
 #[tauri::command]
 #[specta::specta]
 pub fn one_tap(
@@ -679,12 +685,14 @@ pub fn one_tap(
     expected_revision: Rev,
     style: OneTapStyle,
     target_seconds: u32,
+    soundtrack_path: Option<String>,
 ) -> Result<u32, ApiError> {
     start_one_tap(
         &state,
         expected_revision,
         style,
         target_seconds,
+        soundtrack_path,
         cache_root(&app)?,
         ffmpeg_program(),
         emitter(app),
@@ -808,6 +816,7 @@ fn start_one_tap(
     expected: Rev,
     style: OneTapStyle,
     target_seconds: u32,
+    soundtrack_path: Option<String>,
     root: PathBuf,
     ffmpeg: PathBuf,
     emit: Emit,
@@ -865,6 +874,95 @@ fn start_one_tap(
             }
             let revision = aero_planner::apply_initial_plan(&mut p.session, expected, &plan)
                 .map_err(apply_error)?;
+            // Soundtrack: import the audio file, register it as media, and
+            // append it as a clip trimmed to the achieved output duration.
+            // Fails the job if the file is missing or unsupported.
+            let revision = if let Some(ref st_path) = soundtrack_path {
+                let st_pathbuf = std::path::PathBuf::from(st_path);
+                if !st_pathbuf.is_file() {
+                    return Err(error("soundtrack_not_found"));
+                }
+                let ext = st_pathbuf
+                    .extension()
+                    .and_then(|x| x.to_str())
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_default();
+                if ext != "wav" && ext != "mp3" {
+                    return Err(error("soundtrack_unsupported_format"));
+                }
+                let cache = root.join("cache");
+                let audio = import::import_audio_one(&st_pathbuf, &cache)
+                    .map_err(|_| error("soundtrack_import_failed"))?;
+                let st_media_id = MediaId(
+                    p.session
+                        .media_list()
+                        .iter()
+                        .map(|m| m.id.0)
+                        .max()
+                        .unwrap_or(0)
+                        .checked_add(1)
+                        .ok_or_else(|| error("soundtrack_import_failed"))?,
+                );
+                p.session
+                    .register_media(MediaDescriptor {
+                        id: st_media_id,
+                        original_path: audio.original_path,
+                        proxy_path: audio.proxy_path,
+                        frame_rate: audio.frame_rate,
+                        time_base: audio.time_base,
+                        frame_count: audio.frame_count,
+                        duration: audio.duration,
+                        resolution: Resolution {
+                            width: audio.width,
+                            height: audio.height,
+                        },
+                        has_audio: audio.has_audio,
+                        dji_summary: audio.dji_summary,
+                        srt_path: audio.srt_path,
+                    })
+                    .map_err(|_| error("soundtrack_import_failed"))?;
+                // Trim soundtrack to the achieved output duration. The audio
+                // duration is in its own time_base; convert to ExactTime and
+                // cap at the achieved target.
+                let achieved_flicks = i64::try_from(plan.achieved_frames)
+                    .unwrap_or(i64::MAX)
+                    .checked_mul(aero_core::time::FLICKS_PER_SECOND)
+                    .and_then(|v| v.checked_div(plan.sequence_rate.fps().0))
+                    .unwrap_or(0);
+                let achieved_time = ExactTime::from_seq(aero_core::time::SeqTime(achieved_flicks));
+                let audio_duration_secs = ExactTime::new(
+                    i128::from(audio.duration.ticks.parse::<u64>().unwrap_or(0))
+                        * i128::from(audio.duration.time_base.num),
+                    i128::from(audio.duration.time_base.den),
+                )
+                .unwrap_or(ExactTime::ZERO);
+                let trimmed_out = match audio_duration_secs.cmp_exact(achieved_time) {
+                    Ok(std::cmp::Ordering::Greater) => achieved_time,
+                    _ => audio_duration_secs,
+                };
+                let st_clip_id = ClipId(
+                    p.session.timeline_view()
+                        .map_err(|_| error("soundtrack_import_failed"))?
+                        .clips
+                        .iter()
+                        .map(|c| c.clip_id.0)
+                        .max()
+                        .unwrap_or(0)
+                        .checked_add(1)
+                        .ok_or_else(|| error("soundtrack_import_failed"))?,
+                );
+                let st_request = EditRequest::Append {
+                    clip_id: st_clip_id,
+                    media_id: st_media_id,
+                    source_in: ExactTime::zero(),
+                    source_out: trimmed_out,
+                };
+                p.session
+                    .apply_batch(revision, vec![st_request])
+                    .map_err(|_| error("soundtrack_append_failed"))?
+            } else {
+                revision
+            };
             let count = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
             let skipped_candidates = plan
                 .outcomes

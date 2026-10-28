@@ -8,6 +8,25 @@ const MAX_TARGET_SECONDS = 4_294_967_295; // backend takes a u32
 
 export type TargetParse = { ok: true; seconds: number } | { ok: false; message: string };
 
+export const SUPPORTED_AUDIO_EXTENSIONS = ['wav', 'mp3'] as const;
+
+export type SoundtrackValidation = { ok: true; fileName: string } | { ok: false; message: string };
+
+// Pure validation of a soundtrack file path: checks extension only (the backend
+// re-validates existence and decodability). Null/empty means no soundtrack.
+export function validateSoundtrackPath(path: string | null): SoundtrackValidation | null {
+  if (path === null || path.trim() === '') return null;
+  const dot = path.lastIndexOf('.');
+  if (dot === -1) return { ok: false, message: 'Soundtrack file must have a .wav or .mp3 extension.' };
+  const ext = path.slice(dot + 1).toLowerCase();
+  if (!SUPPORTED_AUDIO_EXTENSIONS.includes(ext as (typeof SUPPORTED_AUDIO_EXTENSIONS)[number])) {
+    return { ok: false, message: `Unsupported audio format .${ext}. Use WAV or MP3.` };
+  }
+  const sep = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  const fileName = sep >= 0 ? path.slice(sep + 1) : path;
+  return { ok: true, fileName };
+}
+
 // Strict whole-number parsing: parseInt would silently accept "15abc" or "1.5".
 export function parseTargetSeconds(text: string): TargetParse {
   const trimmed = text.trim();
