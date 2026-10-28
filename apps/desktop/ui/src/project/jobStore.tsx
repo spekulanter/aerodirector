@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import type { ReactNode } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import type { JobStatus, OneTapStyle, RegenScope } from '../bindings';
+import type { JobStatus, OneTapStyle, OneTapBookendFade, RegenScope } from '../bindings';
 import { isTauriEnvironment } from '../env';
 import { nativeApi } from '../api/native';
 import { mergeJobStatus } from './jobReducer';
@@ -44,6 +44,7 @@ interface JobContextValue {
     expectedRevision: string,
     style: OneTapStyle,
     seconds: number,
+    bookendFade?: OneTapBookendFade,
     scope?: RegenScope,
   ) => Promise<string | null>;
   // Remove completed/failed export jobs from history (Done + Failed only; Cancelled preserved).
@@ -132,6 +133,7 @@ export function JobProvider({ children }: { children: ReactNode }) {
       expectedRevision: string,
       style: OneTapStyle,
       seconds: number,
+      bookendFade?: OneTapBookendFade,
       scope?: RegenScope,
     ): Promise<string | null> => {
       // Captured before the await: ownership is the submitting session even if
@@ -146,12 +148,13 @@ export function JobProvider({ children }: { children: ReactNode }) {
         } catch {
           return 'Job events are unavailable, so nothing was started.';
         }
+        const fade = bookendFade ?? 'Normal';
         const id =
           kind === 'Regenerate'
             ? scope === 'AllUnprotectedParts'
               ? await nativeApi.regenerateUnprotected(expectedRevision, style, seconds)
               : await nativeApi.regenerateTail(expectedRevision, style, seconds)
-            : await nativeApi.oneTap(expectedRevision, style, seconds);
+            : await nativeApi.oneTap(expectedRevision, style, seconds, fade);
         trackJob(id, ownerSession);
         // Events may have arrived before the id; pull the authoritative status.
         await reconcileJob(id);

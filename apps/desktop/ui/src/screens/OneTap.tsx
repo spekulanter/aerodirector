@@ -6,7 +6,7 @@ import { ErrorBanner } from '../components/ErrorBanner';
 import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { nativeApi } from '../api/native';
-import type { OneTapStyle } from '../bindings';
+import type { OneTapStyle, OneTapBookendFade } from '../bindings';
 import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, planContextSummary, REGENERATE_EXPLAINER, submitBlockReason } from './oneTapModel';
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
@@ -21,6 +21,7 @@ export function OneTap({ setScreen }: OneTapProps) {
   const { jobs, reconcileJob, ownership, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh, submitting, anyJobActive, submitGeneration } = useJobs();
 
   const [style, setStyle] = useState<OneTapStyle>('Highlight');
+  const [bookendFade, setBookendFade] = useState<OneTapBookendFade>('Normal');
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
 
@@ -85,7 +86,7 @@ export function OneTap({ setScreen }: OneTapProps) {
     dispatchStale({ type: 'dismiss' });
     // The job store captures the session before awaiting, deduplicates, and
     // keeps ownership correct even if this screen unmounts meanwhile.
-    const error = await submitGeneration(formKind, state.revision.revision, style, parsed.seconds);
+    const error = await submitGeneration(formKind, state.revision.revision, style, parsed.seconds, bookendFade);
     if (error !== null) setErrorMsg(error);
   };
 
@@ -201,6 +202,26 @@ export function OneTap({ setScreen }: OneTapProps) {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label><strong>Audio Fade</strong></label>
+            <label>
+              <input type="radio" checked={bookendFade === 'None'} onChange={() => setBookendFade('None')} />
+              None (cold open)
+            </label>
+            <label>
+              <input type="radio" checked={bookendFade === 'Short'} onChange={() => setBookendFade('Short')} />
+              Short (0.5s)
+            </label>
+            <label>
+              <input type="radio" checked={bookendFade === 'Normal'} onChange={() => setBookendFade('Normal')} />
+              Normal (1s)
+            </label>
+            <label>
+              <input type="radio" checked={bookendFade === 'Long'} onChange={() => setBookendFade('Long')} />
+              Long (2s)
+            </label>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Target Duration</strong></label>
             {[30, 60, 90].map((secs) => (
               <label key={secs}>
@@ -225,7 +246,7 @@ export function OneTap({ setScreen }: OneTapProps) {
           </div>
 
           <div style={{ padding: '8px 12px', background: '#f5f5f5', borderRadius: '4px', fontSize: '0.9em' }} role="note">
-            {planContextSummary(formKind, style, durationPreset === 'custom' ? (Number(customDuration) || 0) : durationPreset, state?.media.length ?? 0, clipCount)}
+            {planContextSummary(formKind, style, durationPreset === 'custom' ? (Number(customDuration) || 0) : durationPreset, state?.media.length ?? 0, clipCount, bookendFade)}
           </div>
 
           <div className="Home-actions" style={{ marginTop: '20px' }}>

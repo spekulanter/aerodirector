@@ -45,10 +45,37 @@ impl Style {
 /// The One Tap presets; any positive whole number of seconds is accepted.
 pub const PRESET_SECONDS: [u32; 3] = [30, 60, 90];
 
-/// Audio bookend fade duration: 1 second, grid-aligned to 48 kHz.
-/// Applied to the first clip (fade-in) and last clip (fade-out) of initial plans
-/// so generated timelines have smooth audio starts and ends.
-const BOOKEND_FADE: SeqTime = SeqTime(FLICKS_PER_SECOND);
+/// Audio bookend fade presets for generated timelines.
+/// Controls the fade-in duration on the first clip and fade-out on the last clip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BookendFade {
+    /// No fade (cold open/close)
+    None,
+    /// Short fade: 0.5 seconds
+    Short,
+    /// Normal fade: 1 second (default, backward compatible)
+    Normal,
+    /// Long fade: 2 seconds
+    Long,
+}
+
+impl BookendFade {
+    /// Returns the fade duration in seconds.
+    pub const fn seconds(self) -> i128 {
+        match self {
+            BookendFade::None => 0,
+            BookendFade::Short => FLICKS_PER_SECOND as i128 / 2,
+            BookendFade::Normal => FLICKS_PER_SECOND as i128,
+            BookendFade::Long => 2 * FLICKS_PER_SECOND as i128,
+        }
+    }
+}
+
+impl Default for BookendFade {
+    fn default() -> Self {
+        BookendFade::Normal
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlanRequest {
@@ -57,6 +84,8 @@ pub struct PlanRequest {
     pub sequence_rate: FrameRate,
     /// Clips get `first_clip_id`, `first_clip_id + 1`, ... in timeline order.
     pub first_clip_id: ClipId,
+    /// Audio bookend fade preset (default: Normal = 1s).
+    pub bookend_fade: BookendFade,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +182,8 @@ pub struct Plan {
     pub clips: Vec<PlannedClip>,
     /// Every supplied candidate, in evaluation order (score desc, media, frame).
     pub outcomes: Vec<CandidateOutcome>,
+    /// Audio bookend fade preset used for this plan.
+    pub bookend_fade: BookendFade,
 }
 
 impl Plan {
@@ -170,8 +201,11 @@ impl Plan {
         // Audio bookend fades: fade-in on the first clip, fade-out on the last
         // clip. The fade is capped at half the clip's duration (grid-aligned to
         // 48 kHz) so short clips are handled gracefully.
+        if self.bookend_fade == BookendFade::None {
+            return Some(reqs);
+        }
         if let Some(first) = self.clips.first()
-            && let Some(fade) = bookend_fade(first)
+            && let Some(fade) = compute_bookend_fade(first, self.bookend_fade)
         {
             reqs.push(EditRequest::SetAudioFadeIn {
                 clip_id: first.clip_id,
@@ -179,7 +213,7 @@ impl Plan {
             });
         }
         if let Some(last) = self.clips.last()
-            && let Some(fade) = bookend_fade(last)
+            && let Some(fade) = compute_bookend_fade(last, self.bookend_fade)
         {
             reqs.push(EditRequest::SetAudioFadeOut {
                 clip_id: last.clip_id,
@@ -190,11 +224,15 @@ impl Plan {
     }
 }
 
-/// Compute the bookend fade duration for a clip: the requested 1-second fade,
-/// capped at half the clip's duration and grid-aligned to 48 kHz. Returns None
-/// if the clip is too short for any fade (less than 2 audio samples).
-fn bookend_fade(clip: &PlannedClip) -> Option<SeqTime> {
+/// Compute the bookend fade duration for a clip: the requested fade duration
+/// (from the preset), capped at half the clip's duration and grid-aligned to
+/// 48 kHz. Returns None if the clip is too short for any fade (less than 2
+/// audio samples) or if the preset is None.
+fn compute_bookend_fade(clip: &PlannedClip, preset: BookendFade) -> Option<SeqTime> {
     use aero_core::model::AUDIO_GRID;
+    if preset == BookendFade::None {
+        return None;
+    }
     let grid = AUDIO_GRID.sample_flicks();
     // Source duration in flicks = source_frames * FLICKS_PER_SECOND * den / num.
     // Uses i128 intermediates to avoid overflow; pure integer arithmetic.
@@ -208,7 +246,7 @@ fn bookend_fade(clip: &PlannedClip) -> Option<SeqTime> {
     if max_aligned < grid {
         return None;
     }
-    let fade = BOOKEND_FADE.0.min(max_aligned);
+    let fade = i64::try_from(preset.seconds().min(i128::from(max_aligned))).ok()?;
     Some(SeqTime(fade))
 }
 
@@ -526,9 +564,23 @@ pub fn plan(
     // (N Append + (N-1) SetTransition + 2 SetAudioFade for bookend fades),
     // so max clips = 24. Highlight style generates N+2 commands (N Append +
     // 2 SetAudioFade), so max clips = 48.
+    // When bookend_fade is None, no audio fade commands are generated, so
+    // max clips is higher: Cinematic = 25, Highlight = 50.
     let max_clips = match request.style {
-        Style::Cinematic => (MAX_BATCH_COMMANDS - 1) / 2,
-        Style::Highlight => MAX_BATCH_COMMANDS - 2,
+        Style::Cinematic => {
+            if request.bookend_fade == BookendFade::None {
+                MAX_BATCH_COMMANDS / 2
+            } else {
+                (MAX_BATCH_COMMANDS - 1) / 2
+            }
+        }
+        Style::Highlight => {
+            if request.bookend_fade == BookendFade::None {
+                MAX_BATCH_COMMANDS
+            } else {
+                MAX_BATCH_COMMANDS - 2
+            }
+        }
     };
 
     let mut pool = build_pool(request.style, request.sequence_rate, media, reports)?;
@@ -562,6 +614,7 @@ pub fn plan(
         },
         clips,
         outcomes,
+        bookend_fade: request.bookend_fade,
     })
 }
 
@@ -589,7 +642,12 @@ pub fn apply_initial_plan(
     // Validate actual command count, not just clip count.
     // Cinematic style: N clips = 2N+1 commands (N Append + (N-1) SetTransition + 2 SetAudioFade).
     // Highlight style: N clips = N+2 commands (N Append + 2 SetAudioFade).
-    let audio_fades = if plan.clips.is_empty() { 0 } else { 2 };
+    // When bookend_fade is None, no audio fade commands are generated.
+    let audio_fades = if plan.clips.is_empty() || plan.bookend_fade == BookendFade::None {
+        0
+    } else {
+        2
+    };
     let command_count = plan.clips.len()
         + plan
             .clips

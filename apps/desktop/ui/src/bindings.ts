@@ -129,9 +129,9 @@ async exportPreset(preset: ExportPreset, outPath: string, overwrite: boolean, in
  * Build and apply a One Tap initial timeline. The plan is applied by the
  * backend only (never replayed by the UI), as one revision on an empty timeline.
  */
-async oneTap(expectedRevision: string, style: OneTapStyle, targetSeconds: number) : Promise<Result<number, ApiError>> {
+async oneTap(expectedRevision: string, style: OneTapStyle, targetSeconds: number, bookendFade: OneTapBookendFade) : Promise<Result<number, ApiError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("one_tap", { expectedRevision, style, targetSeconds }) };
+    return { status: "ok", data: await TAURI_INVOKE("one_tap", { expectedRevision, style, targetSeconds, bookendFade }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -249,6 +249,7 @@ export type JobState = "Queued" | "Running" | "Done" | "Failed" | "Cancelled"
 export type JobStatus = { id: number; kind: JobKind; state: JobState; percent: number | null; frames_done: number | null; total_frames: number | null; completion: Completion | null; error: ApiError | null }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
 export type MediaDescriptor = { id: string; original_path: string; proxy_path: string | null; frame_rate: Rational32; time_base: Rational32; frame_count: number; duration: SrcTime; resolution: Resolution; has_audio: boolean; dji_summary: JsonValue | null; srt_path: string | null }
+export type OneTapBookendFade = "None" | "Short" | "Normal" | "Long"
 export type OneTapShortfall = "InsufficientCandidates" | "BatchLimit"
 export type OneTapStyle = "Cinematic" | "Highlight"
 /**

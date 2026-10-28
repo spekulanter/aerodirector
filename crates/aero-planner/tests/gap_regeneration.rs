@@ -66,6 +66,7 @@ fn request(style: Style, target_seconds: u32, rate: FrameRate, first: u64) -> Pl
         target_seconds,
         sequence_rate: rate,
         first_clip_id: ClipId(first),
+        bookend_fade: Default::default(),
     }
 }
 

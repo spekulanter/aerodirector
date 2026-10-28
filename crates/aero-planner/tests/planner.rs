@@ -68,6 +68,7 @@ fn request(style: Style, target_seconds: u32, sequence_rate: FrameRate) -> PlanR
         target_seconds,
         sequence_rate,
         first_clip_id: ClipId(100),
+        bookend_fade: Default::default(),
     }
 }
 
@@ -697,4 +698,62 @@ fn applied_plan_sets_clip_audio_fades() {
             assert_eq!(clip.audio_fade_out, SeqTime::ZERO);
         }
     }
+}
+
+#[test]
+fn bookend_fade_none_produces_no_audio_fades() {
+    use aero_core::time::SeqTime;
+    use aero_planner::BookendFade;
+    let media = [media(1, (30, 1), 900)];
+    let reports = [(MediaId(1), report((30, 1), 900, &windows(3, 90)))];
+    let mut req = request(Style::Cinematic, 30, FrameRate::Fps30);
+    req.bookend_fade = BookendFade::None;
+    let p = plan(&req, &media, &reports).unwrap();
+    let mut s = session(FrameRate::Fps30, &media);
+    apply_initial_plan(&mut s, Rev(0), &p).unwrap();
+    let view = s.timeline_view().unwrap();
+    // No clip should have any audio fade
+    for clip in &view.clips {
+        assert_eq!(clip.audio_fade_in, SeqTime::ZERO);
+        assert_eq!(clip.audio_fade_out, SeqTime::ZERO);
+    }
+}
+
+#[test]
+fn bookend_fade_short_produces_half_second_fades() {
+    use aero_core::time::SeqTime;
+    use aero_planner::BookendFade;
+    let media = [media(1, (30, 1), 900)];
+    let reports = [(MediaId(1), report((30, 1), 900, &windows(3, 90)))];
+    let mut req = request(Style::Cinematic, 30, FrameRate::Fps30);
+    req.bookend_fade = BookendFade::Short;
+    let p = plan(&req, &media, &reports).unwrap();
+    let mut s = session(FrameRate::Fps30, &media);
+    apply_initial_plan(&mut s, Rev(0), &p).unwrap();
+    let view = s.timeline_view().unwrap();
+    let first = &view.clips[0];
+    let last = view.clips.last().unwrap();
+    // Short fade = 0.5 seconds = 352,800,000 flicks
+    assert_eq!(first.audio_fade_in, SeqTime(352_800_000));
+    assert_eq!(last.audio_fade_out, SeqTime(352_800_000));
+}
+
+#[test]
+fn bookend_fade_long_produces_two_second_fades() {
+    use aero_core::time::SeqTime;
+    use aero_planner::BookendFade;
+    // Use longer clips (10 seconds) so 2s fade is not capped by half-duration
+    let media = [media(1, (30, 1), 3000)];
+    let reports = [(MediaId(1), report((30, 1), 3000, &[(0, 300, 900), (300, 600, 800), (600, 900, 700)]))];
+    let mut req = request(Style::Cinematic, 30, FrameRate::Fps30);
+    req.bookend_fade = BookendFade::Long;
+    let p = plan(&req, &media, &reports).unwrap();
+    let mut s = session(FrameRate::Fps30, &media);
+    apply_initial_plan(&mut s, Rev(0), &p).unwrap();
+    let view = s.timeline_view().unwrap();
+    let first = &view.clips[0];
+    let last = view.clips.last().unwrap();
+    // Long fade = 2 seconds = 1,411,200,000 flicks (clips are 10s, so half is 5s, no cap)
+    assert_eq!(first.audio_fade_in, SeqTime(1_411_200_000));
+    assert_eq!(last.audio_fade_out, SeqTime(1_411_200_000));
 }
