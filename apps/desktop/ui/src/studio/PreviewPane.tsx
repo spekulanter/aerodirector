@@ -8,6 +8,7 @@ import { isFreshCompletion } from '../project/jobReducer';
 import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { formatPreviewError } from './previewModelError';
+import { feedbackForToggle, FEEDBACK_DURATION_MS, type FeedbackIcon } from './previewFeedback';
 
 const PLAYBACK_RATES = [0.5, 1, 1.5, 2] as const;
 
@@ -21,7 +22,9 @@ export function PreviewPane() {
   const [videoSrc, setVideoSrc] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [feedbackIcon, setFeedbackIcon] = useState<FeedbackIcon | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const revision = state?.revision.revision ?? '0';
   const clipsCount = state?.timeline.clips.length ?? 0;
@@ -133,6 +136,30 @@ export function PreviewPane() {
     });
   }, []);
 
+  const showFeedback = useCallback((icon: FeedbackIcon) => {
+    setFeedbackIcon(icon);
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = setTimeout(() => setFeedbackIcon(null), FEEDBACK_DURATION_MS);
+  }, []);
+
+  const handleDoubleClick = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const icon = feedbackForToggle(video.paused);
+    if (video.paused) {
+      void video.play().catch(() => {});
+    } else {
+      video.pause();
+    }
+    showFeedback(icon);
+  }, [showFeedback]);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    };
+  }, []);
+
   if (mode === 'native') {
     const isRendering = activeJob && (activeJob.state === 'Running' || activeJob.state === 'Queued');
     const framesDone = activeJob?.frames_done ?? 0;
@@ -155,14 +182,37 @@ export function PreviewPane() {
             <ProgressBar progress={progress} />
           </div>
         ) : videoSrc ? (
-          <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+          <div
+            style={{ position: 'relative', width: '100%', height: '100%', cursor: 'default' }}
+            data-testid="preview-video-container"
+          >
             <video
               ref={videoRef}
               src={videoSrc}
               controls
               data-main-preview
+              onDoubleClick={handleDoubleClick}
               style={{ width: '100%', height: '100%', background: '#111', objectFit: fitMode }}
             />
+            {feedbackIcon && (
+              <div
+                aria-hidden="true"
+                data-testid="preview-feedback-icon"
+                style={{
+                  position: 'absolute',
+                  top: '50%',
+                  left: '50%',
+                  transform: 'translate(-50%, -50%)',
+                  fontSize: '48px',
+                  color: 'rgba(255, 255, 255, 0.85)',
+                  textShadow: '0 2px 8px rgba(0, 0, 0, 0.6)',
+                  pointerEvents: 'none',
+                  animation: 'preview-fadeout 600ms ease-out forwards',
+                }}
+              >
+                {feedbackIcon === 'play' ? '▶' : '⏸'}
+              </div>
+            )}
             <button
               type="button"
               className="Button"
