@@ -6,6 +6,8 @@ import { prepareGain, prepareFade, dedupCommit, FLICKS_PER_SEC } from './inspect
 import { protectionToggle } from './protectionModel';
 import { transitionPresetAction } from './transitionModel';
 import type { TransitionPresetKey } from './transitionModel';
+import { lookPresetAction, isLookActive } from './lookModel';
+import type { LookPresetKey } from './lookModel';
 import { formatSeqTime, parseFrameRate, exactTimeToFrame, formatFrameTimecode, frameFlicks } from '../api/time';
 import { parseId } from '../api/ids';
 
@@ -32,6 +34,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
           </div>
           <ClipInfoSection clip={clip} sequenceRate={sequenceRate} edit={edit} busy={busy} mode={mode} />
           <TransitionSection clip={clip} sequenceRate={sequenceRate} edit={edit} busy={busy} mode={mode} />
+          <LookSection clip={clip} edit={edit} busy={busy} mode={mode} />
           <AudioSection key={clip.clip_id} clip={clip} edit={edit} />
         </>
       ) : (
@@ -232,6 +235,65 @@ function TransitionSection({ clip, sequenceRate, edit, busy, mode }: TransitionS
               onClick={() => void applyPreset(preset)}
               disabled={action.kind === 'disabled' || inFlight}
               aria-label={`${action.label} fade transition`}
+              aria-disabled={action.kind === 'disabled' || inFlight}
+              title={action.kind === 'ready' ? action.description : action.reason}
+              style={{
+                background: isActive ? 'var(--color-primary)' : 'none',
+                color: isActive ? 'white' : 'var(--color-text)',
+                border: '1px solid var(--color-border)',
+                borderRadius: '3px',
+                fontSize: '11px',
+                padding: '2px 8px',
+                cursor: action.kind === 'disabled' || inFlight ? 'not-allowed' : 'pointer',
+                opacity: action.kind === 'disabled' || inFlight ? 0.6 : 1,
+              }}
+            >
+              {action.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+interface LookSectionProps {
+  clip: TimelineClip;
+  edit: (request: EditRequest) => Promise<boolean>;
+  busy: boolean;
+  mode: 'native' | 'demo';
+}
+
+const LOOK_PRESET_KEYS: LookPresetKey[] = ['NONE', 'WARM_CINEMATIC'];
+
+function LookSection({ clip, edit, busy, mode }: LookSectionProps) {
+  const [inFlight, setInFlight] = useState(false);
+
+  const applyPreset = async (preset: LookPresetKey) => {
+    const action = lookPresetAction({ clip, preset, mode, busy });
+    if (action.kind !== 'ready' || inFlight) return;
+    setInFlight(true);
+    try {
+      await edit(action.request);
+    } finally {
+      setInFlight(false);
+    }
+  };
+
+  return (
+    <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 'var(--space-2)', marginBottom: 'var(--space-2)' }}>
+      <h4 style={{ fontSize: '13px', marginBottom: 'var(--space-2)' }}>Video Look</h4>
+      <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+        {LOOK_PRESET_KEYS.map((preset) => {
+          const action = lookPresetAction({ clip, preset, mode, busy });
+          const isActive = isLookActive(clip, preset);
+          return (
+            <button
+              key={preset}
+              type="button"
+              onClick={() => void applyPreset(preset)}
+              disabled={action.kind === 'disabled' || inFlight}
+              aria-label={`${action.label} video look`}
               aria-disabled={action.kind === 'disabled' || inFlight}
               title={action.kind === 'ready' ? action.description : action.reason}
               style={{

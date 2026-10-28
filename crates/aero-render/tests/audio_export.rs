@@ -498,6 +498,7 @@ fn default_export_is_silent() {
         audio_fade_in: SeqTime::ZERO,
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
+        video_look: aero_core::model::VideoLook::None,
     };
 
     let graph = RenderGraph {
@@ -596,6 +597,7 @@ fn source_audio_export_includes_audio_stream() {
         audio_fade_in: SeqTime::ZERO,
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
+        video_look: aero_core::model::VideoLook::None,
     };
 
     let graph = RenderGraph {
@@ -718,6 +720,7 @@ fn mixed_audio_timeline_synthesizes_silence() {
         audio_fade_in: SeqTime::ZERO,
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
+        video_look: aero_core::model::VideoLook::None,
     };
 
     let segment2 = RenderSegment {
@@ -734,6 +737,7 @@ fn mixed_audio_timeline_synthesizes_silence() {
         audio_fade_in: SeqTime::ZERO,
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
+        video_look: aero_core::model::VideoLook::None,
     };
 
     let graph = RenderGraph {
@@ -871,6 +875,7 @@ fn audio_trim_matches_video_trim() {
         audio_fade_in: SeqTime::ZERO,
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
+        video_look: aero_core::model::VideoLook::None,
     };
 
     let graph = RenderGraph {
@@ -990,6 +995,7 @@ fn audio_trim_with_offset_over_one_second() {
         audio_fade_in: SeqTime::ZERO,
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
+        video_look: aero_core::model::VideoLook::None,
     };
 
     let graph = RenderGraph {
@@ -1131,6 +1137,7 @@ fn render_with_audio_params(
         audio_fade_in: fade_in,
         audio_fade_out: fade_out,
         transition_in_frames: 0,
+        video_look: aero_core::model::VideoLook::None,
     };
 
     let graph = RenderGraph {
@@ -1374,6 +1381,7 @@ fn sub_millisecond_fade_preserved_in_filter_script() {
         audio_fade_in: fade_in_flicks,
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
+        video_look: aero_core::model::VideoLook::None,
     };
 
     let graph = RenderGraph {
