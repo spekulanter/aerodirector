@@ -217,6 +217,17 @@ pub enum RenderSettings {
     Export4K30,
 }
 
+/// Export quality preset — adjusts bitrate multiplier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportQuality {
+    /// 0.5x bitrate — smaller files, good for sharing.
+    SmallerFile,
+    /// 1.0x bitrate — default, balanced quality/size.
+    Balanced,
+    /// 1.5x bitrate — higher quality, larger files.
+    HigherQuality,
+}
+
 /// Audio inclusion mode for export.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioMode {
@@ -597,6 +608,7 @@ pub fn build_spec(
     media: &[MediaDescriptor],
     resolver: &dyn MediaResolver,
     settings: RenderSettings,
+    export_quality: ExportQuality,
     ffmpeg: impl Into<PathBuf>,
     script_path: &Path,
     output: &Path,
@@ -608,6 +620,7 @@ pub fn build_spec(
         media,
         resolver,
         settings,
+        export_quality,
         ffmpeg,
         script_path,
         output,
@@ -623,6 +636,7 @@ fn build_spec_with_decode(
     media: &[MediaDescriptor],
     resolver: &dyn MediaResolver,
     settings: RenderSettings,
+    export_quality: ExportQuality,
     ffmpeg: impl Into<PathBuf>,
     script_path: &Path,
     output: &Path,
@@ -709,7 +723,7 @@ fn build_spec_with_decode(
         "-movflags".into(),
         "+faststart".into(),
         "-b:v".into(),
-        bitrate(settings).into(),
+        bitrate(settings, export_quality).into(),
     ]);
     if encoder != Encoder::MediaFoundation {
         let preset = match (encoder, settings) {
@@ -729,11 +743,22 @@ fn build_spec_with_decode(
         capture_limit: 1024 * 1024,
     })
 }
-fn bitrate(s: RenderSettings) -> &'static str {
-    match s {
-        RenderSettings::Preview => "1500k",
-        RenderSettings::Export1080p => "16M",
-        RenderSettings::Export4K30 => "60M",
+fn bitrate(s: RenderSettings, q: ExportQuality) -> String {
+    let base_kbps: u64 = match s {
+        RenderSettings::Preview => 1500,
+        RenderSettings::Export1080p => 16000,
+        RenderSettings::Export4K30 => 60000,
+    };
+    let multiplier: f64 = match q {
+        ExportQuality::SmallerFile => 0.5,
+        ExportQuality::Balanced => 1.0,
+        ExportQuality::HigherQuality => 1.5,
+    };
+    let kbps = (base_kbps as f64 * multiplier) as u64;
+    if kbps >= 1000 {
+        format!("{}M", kbps / 1000)
+    } else {
+        format!("{}k", kbps)
     }
 }
 
@@ -744,6 +769,7 @@ pub fn export<R: ProcessRunner>(
     media: &[MediaDescriptor],
     resolver: &dyn MediaResolver,
     settings: RenderSettings,
+    export_quality: ExportQuality,
     ffmpeg: impl Into<PathBuf>,
     out_path: &Path,
     overwrite: bool,
@@ -798,6 +824,7 @@ pub fn export<R: ProcessRunner>(
                 media,
                 resolver,
                 settings,
+                export_quality,
                 ffmpeg.clone(),
                 &script,
                 &temp,
@@ -946,6 +973,7 @@ fn export_preview_inner<R: ProcessRunner>(
                 media,
                 resolver,
                 RenderSettings::Preview,
+                ExportQuality::Balanced,
                 ffmpeg.clone(),
                 &script,
                 &temp,

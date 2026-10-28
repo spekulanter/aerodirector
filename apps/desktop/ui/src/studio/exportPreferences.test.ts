@@ -1,13 +1,15 @@
 // Focused checks for export preferences persistence helpers: directory
-// extraction, path building, preset round-trip, output-dir round-trip,
-// storage-unavailable fallback, and corrupt/invalid storage recovery.
-// Self-asserting script, same convention as ./exportModel.test.ts.
+// extraction, path building, preset round-trip, quality round-trip,
+// output-dir round-trip, storage-unavailable fallback, and corrupt/invalid
+// storage recovery. Self-asserting script, same convention as ./exportModel.test.ts.
 // Run: node --experimental-strip-types src/studio/exportPreferences.test.ts
 import {
   directoryFromPath,
   buildOutputPath,
   getSavedPreset,
   savePreset,
+  getSavedQuality,
+  saveQuality,
   getSavedOutputDir,
   saveOutputDir,
 } from './exportPreferences.ts';
@@ -91,6 +93,37 @@ assert(buildOutputPath('C:\\Users\\test\\', 'export-1080p.mp4') === 'C:\\Users\\
   savePreset('Export1080p');
   savePreset('Export4K30');
   assert(getSavedPreset() === 'Export4K30', 'last save wins');
+}
+
+// --- Quality round-trip ---
+
+{
+  reset();
+  assert(getSavedQuality() === 'Balanced', 'default quality is Balanced');
+}
+
+{
+  reset();
+  saveQuality('SmallerFile');
+  assert(getSavedQuality() === 'SmallerFile', 'saved SmallerFile round-trips');
+}
+
+{
+  reset();
+  saveQuality('HigherQuality');
+  assert(getSavedQuality() === 'HigherQuality', 'saved HigherQuality round-trips');
+}
+
+{
+  reset();
+  saveQuality('Balanced');
+  assert(getSavedQuality() === 'Balanced', 'saved Balanced round-trips');
+}
+
+{
+  reset();
+  store.set('aerodirector:exportQuality', 'NotAValidQuality');
+  assert(getSavedQuality() === 'Balanced', 'invalid quality string falls back to default');
 }
 
 // --- Output directory round-trip ---
