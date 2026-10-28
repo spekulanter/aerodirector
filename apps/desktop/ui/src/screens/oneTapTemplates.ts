@@ -24,6 +24,8 @@ export interface OneTapTemplate extends OneTapTemplateSettings {
   id: string;
   name: string;
   builtin: boolean;
+  /** Optional one-line description of the use case — built-ins only. */
+  description?: string;
 }
 
 const STYLES: readonly OneTapStyle[] = ['Cinematic', 'Highlight'];
@@ -31,9 +33,22 @@ const PACINGS: readonly OneTapPacing[] = ['Relaxed', 'Balanced', 'Fast'];
 const TRANSITIONS: readonly OneTapTransitionPreset[] = ['NONE', 'FADE_SHORT', 'FADE_MEDIUM', 'FADE_LONG'];
 
 export const BUILTIN_TEMPLATES: readonly OneTapTemplate[] = [
-  { id: 'builtin:highlight-reel', name: 'Highlight reel', style: 'Highlight', pacing: 'Fast', transition: 'NONE', builtin: true },
-  { id: 'builtin:cinematic-slow', name: 'Cinematic slow', style: 'Cinematic', pacing: 'Relaxed', transition: 'FADE_LONG', builtin: true },
-  { id: 'builtin:balanced-fade', name: 'Balanced with fades', style: 'Highlight', pacing: 'Balanced', transition: 'FADE_SHORT', builtin: true },
+  { id: 'builtin:highlight-reel', name: 'Highlight reel', style: 'Highlight', pacing: 'Fast', transition: 'NONE', builtin: true,
+    description: 'Quick cuts, no transitions — sports, montages, energy reels.' },
+  { id: 'builtin:cinematic-slow', name: 'Cinematic slow', style: 'Cinematic', pacing: 'Relaxed', transition: 'FADE_LONG', builtin: true,
+    description: 'Long fades at relaxed pace — narrative, documentary, travel films.' },
+  { id: 'builtin:balanced-fade', name: 'Balanced with fades', style: 'Highlight', pacing: 'Balanced', transition: 'FADE_SHORT', builtin: true,
+    description: 'Moderate pace with short fades — a versatile all-rounder.' },
+  { id: 'builtin:travel-story', name: 'Travel story', style: 'Cinematic', pacing: 'Balanced', transition: 'FADE_MEDIUM', builtin: true,
+    description: 'Medium fades between scenic clips — vlogs, trip recaps.' },
+  { id: 'builtin:talking-head', name: 'Talking head', style: 'Highlight', pacing: 'Balanced', transition: 'NONE', builtin: true,
+    description: 'Clean hard cuts, no transitions — tutorials, presentations, podcasts.' },
+  { id: 'builtin:social-highlights', name: 'Social highlights', style: 'Highlight', pacing: 'Fast', transition: 'FADE_SHORT', builtin: true,
+    description: 'Fast cuts with short fades — reels, TikToks, stories.' },
+  { id: 'builtin:event-recap', name: 'Event recap', style: 'Highlight', pacing: 'Relaxed', transition: 'FADE_MEDIUM', builtin: true,
+    description: 'Relaxed pace with medium fades — weddings, conferences, parties.' },
+  { id: 'builtin:product-showcase', name: 'Product showcase', style: 'Cinematic', pacing: 'Relaxed', transition: 'FADE_SHORT', builtin: true,
+    description: 'Elegant cinematic look with subtle fades — demos, promos.' },
 ];
 
 export type TemplateResult<T = OneTapTemplate> = { ok: true; value: T } | { ok: false; message: string };
