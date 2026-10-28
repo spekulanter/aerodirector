@@ -298,7 +298,7 @@ pub fn plan_regeneration(
     );
     let prefer = rule_intervals(view, SourceRuleKind::Prefer);
     let mut pool = cut_pool(
-        build_pool(request.style, request.sequence_rate, media, reports)?,
+        build_pool(request.style, request.pacing, request.sequence_rate, media, reports)?,
         &exclude,
         &prefer,
     )?;
@@ -714,7 +714,7 @@ pub fn plan_gap_regeneration(
         }
 
         let gap_pool = cut_pool(
-            build_pool(request.style, request.sequence_rate, media, reports)?,
+            build_pool(request.style, request.pacing, request.sequence_rate, media, reports)?,
             &exclude,
             &prefer,
         )?;
@@ -799,7 +799,7 @@ pub fn plan_gap_regeneration(
     let tail = &clips[tail_start_idx..];
 
     let tail_pool = cut_pool(
-        build_pool(request.style, request.sequence_rate, media, reports)?,
+        build_pool(request.style, request.pacing, request.sequence_rate, media, reports)?,
         &exclude,
         &prefer,
     )?;

@@ -71,16 +71,17 @@ export type JobDisposition =
 export function planContextSummary(
   kind: 'OneTap' | 'Regenerate',
   style: 'Highlight' | 'Cinematic',
+  pacing: 'Relaxed' | 'Balanced' | 'Fast',
   durationSeconds: number,
   mediaCount: number,
   clipCount: number,
 ): string {
   if (kind === 'OneTap') {
     const noun = mediaCount === 1 ? 'media item' : 'media items';
-    return `Create a ${durationSeconds}s ${style} from ${mediaCount} ${noun}`;
+    return `Create a ${durationSeconds}s ${style} (${pacing}) from ${mediaCount} ${noun}`;
   }
   const clipNoun = clipCount === 1 ? 'clip' : 'clips';
-  return `Regenerate tail (${clipCount} ${clipNoun} on timeline) — ${durationSeconds}s ${style}`;
+  return `Regenerate tail (${clipCount} ${clipNoun} on timeline) — ${durationSeconds}s ${style} (${pacing})`;
 }
 
 export function classifyJob(job: JobStatus | undefined): JobDisposition {
