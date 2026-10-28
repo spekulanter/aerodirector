@@ -29,13 +29,18 @@ import {
 import type { QuickAdjustPresetDef } from './quickAdjustModel';
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
+import {
+  applyQuickAdjustTransition,
+  formatQuickAdjustTransitionLabel,
+} from './quickAdjustTransitionIntegration';
+import type { QuickAdjustTransitionPreset } from './quickAdjustTransitionIntegration';
 
 interface QuickAdjustProps {
   setScreen: (s: Screen) => void;
 }
 
 export function QuickAdjust({ setScreen }: QuickAdjustProps) {
-  const { mode, state, sessionId } = useProject();
+  const { mode, state, sessionId, sequenceRate, edit } = useProject();
   const { jobs, reconcileJob, ownership, acknowledged, acknowledgeJob, refreshFailed, retryRefresh, submitting, anyJobActive, submitGeneration } = useJobs();
 
   const [scope, setScope] = useState<RegenScope>(DEFAULT_QUICK_ADJUST_SCOPE);
@@ -43,11 +48,16 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(DEFAULT_QUICK_ADJUST_DURATION_PRESET);
   const [customDuration, setCustomDuration] = useState<string>(DEFAULT_QUICK_ADJUST_CUSTOM_DURATION);
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
+  const [transitionPreset, setTransitionPreset] = useState<QuickAdjustTransitionPreset>('NONE');
 
   const [cancelling, setCancelling] = useState(false);
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
   const [staleNote, setStaleNote] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Transition auto-apply tracking: prevents double-application and tracks completion.
+  const transitionAppliedFor = useRef<number | null>(null);
+  const [transitionEditDone, setTransitionEditDone] = useState(true);
 
   // Quick Adjust shows only jobs owned by the current project session.
   // It always submits 'Regenerate' kind, never 'OneTap'.
@@ -68,6 +78,30 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     if (disposition === null && lastRunning.current) setStaleNote(true);
     lastRunning.current = disposition === 'running';
   }, [disposition]);
+
+  // Auto-apply transition preset after regeneration completes.
+  // Uses the same edit API (applyBatch with set_transition requests) so the result
+  // is editable and undoable. Runs once per job when disposition becomes 'applied'.
+  const fps = sequenceRate ? Math.round(sequenceRate.num / sequenceRate.den) : 24;
+  useEffect(() => {
+    if (
+      disposition === 'applied' &&
+      jobId !== null &&
+      transitionAppliedFor.current !== jobId &&
+      state !== null &&
+      !transitionEditDone
+    ) {
+      const clips = state.timeline.clips;
+      const requests = applyQuickAdjustTransition(clips, transitionPreset, fps);
+      if (requests.length > 0) {
+        transitionAppliedFor.current = jobId;
+        void edit(requests).then(() => setTransitionEditDone(true));
+      } else {
+        // No transition to apply (NONE preset or all clips already match).
+        setTransitionEditDone(true);
+      }
+    }
+  }, [disposition, jobId, state, transitionPreset, fps, edit, transitionEditDone]);
 
   const clipCount = state?.timeline.clips.length ?? 0;
   const protectedCount = state ? countProtectedClips(state.timeline.clips) : 0;
@@ -133,6 +167,9 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     setStaleNote(false);
     setErrorMsg(null);
     setCancelRequested(null);
+    // Reset transition tracking for next job.
+    transitionAppliedFor.current = null;
+    setTransitionEditDone(true);
   };
 
   const handleResetDefaults = () => {
@@ -141,6 +178,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     setDurationPreset(DEFAULT_QUICK_ADJUST_DURATION_PRESET);
     setCustomDuration(DEFAULT_QUICK_ADJUST_CUSTOM_DURATION);
     setSelectedPresetId(null);
+    setTransitionPreset('NONE');
     setErrorMsg(null);
   };
 
@@ -293,6 +331,26 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
             <label>
               <input type="radio" checked={style === 'Cinematic'} onChange={() => setStyle('Cinematic')} />
               Cinematic
+            </label>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label><strong>Transition</strong></label>
+            <label>
+              <input type="radio" checked={transitionPreset === 'NONE'} onChange={() => setTransitionPreset('NONE')} />
+              {formatQuickAdjustTransitionLabel('NONE')}
+            </label>
+            <label>
+              <input type="radio" checked={transitionPreset === 'FADE_SHORT'} onChange={() => setTransitionPreset('FADE_SHORT')} />
+              {formatQuickAdjustTransitionLabel('FADE_SHORT')}
+            </label>
+            <label>
+              <input type="radio" checked={transitionPreset === 'FADE_MEDIUM'} onChange={() => setTransitionPreset('FADE_MEDIUM')} />
+              {formatQuickAdjustTransitionLabel('FADE_MEDIUM')}
+            </label>
+            <label>
+              <input type="radio" checked={transitionPreset === 'FADE_LONG'} onChange={() => setTransitionPreset('FADE_LONG')} />
+              {formatQuickAdjustTransitionLabel('FADE_LONG')}
             </label>
           </div>
 
