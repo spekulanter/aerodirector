@@ -73,6 +73,7 @@ interface ProjectContextValue {
   openProjectByPath: (path: string) => Promise<boolean>;
   save: () => Promise<boolean>;
   saveAs: () => Promise<boolean>;
+  renameProject: (newName: string) => Promise<boolean>;
   closeProject: () => Promise<boolean>;
   refresh: () => Promise<boolean>;
   edit: (requests: EditRequest | EditRequest[]) => Promise<boolean>;
@@ -341,6 +342,17 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     [api, run, saveAs],
   );
 
+  const renameProject = useCallback(
+    (newName: string) =>
+      run(async () => {
+        const newPath = await api.rename(newName);
+        setState(await api.getState());
+        recordRecentProject(newPath);
+        recordLastOpenedProject(newPath);
+      }),
+    [api, run],
+  );
+
   const closeProject = useCallback(
     () =>
       run(async () => {
@@ -416,13 +428,14 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       openProjectByPath,
       save,
       saveAs,
+      renameProject,
       closeProject,
       refresh,
       edit,
       undo,
       redo,
     }),
-    [api.mode, state, session.current, rate, retrySequenceRate, busy, failure, notice, newProject, openProject, openProjectByPath, save, saveAs, closeProject, refresh, edit, undo, redo],
+    [api.mode, state, session.current, rate, retrySequenceRate, busy, failure, notice, newProject, openProject, openProjectByPath, save, saveAs, renameProject, closeProject, refresh, edit, undo, redo],
   );
 
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;

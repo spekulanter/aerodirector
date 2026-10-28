@@ -181,6 +181,74 @@ fn project_save_as(state: State<'_, AppState>, path: String) -> Result<(), ApiEr
     project.dirty = false;
     Ok(())
 }
+/// Characters forbidden in file names on Windows (and mostly elsewhere).
+const INVALID_NAME_CHARS: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
+#[tauri::command]
+#[specta::specta]
+fn project_rename(state: State<'_, AppState>, new_name: String) -> Result<String, ApiError> {
+    let trimmed = new_name.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(ApiError {
+            code: "invalid_name".into(),
+            message: "project name must not be empty".into(),
+        });
+    }
+    if trimmed.len() > 200 {
+        return Err(ApiError {
+            code: "invalid_name".into(),
+            message: "project name is too long (max 200 characters)".into(),
+        });
+    }
+    if trimmed.contains(INVALID_NAME_CHARS) {
+        return Err(ApiError {
+            code: "invalid_name".into(),
+            message: "project name contains forbidden characters: < > : \" / \\ | ? *".into(),
+        });
+    }
+    if trimmed.ends_with('.') || trimmed.ends_with(' ') {
+        return Err(ApiError {
+            code: "invalid_name".into(),
+            message: "project name must not end with a dot or space".into(),
+        });
+    }
+    let name_with_ext = if trimmed.to_lowercase().ends_with(".json") {
+        trimmed.clone()
+    } else {
+        format!("{trimmed}.json")
+    };
+    let mut guard = current_mut(&state)?;
+    let project = guard.as_mut().expect("checked above");
+    let current_path = project.path.as_ref().ok_or_else(|| ApiError {
+        code: "path_required".into(),
+        message: "project has not been saved; use save_as first".into(),
+    })?;
+    let parent = current_path.parent().ok_or_else(|| ApiError {
+        code: "io".into(),
+        message: "cannot determine project directory".into(),
+    })?;
+    let new_path = parent.join(&name_with_ext);
+    if new_path.exists() {
+        return Err(ApiError {
+            code: "already_exists".into(),
+            message: format!("a file named '{name_with_ext}' already exists in this directory"),
+        });
+    }
+    std::fs::rename(current_path, &new_path).map_err(|e| {
+        let code = if e.kind() == std::io::ErrorKind::PermissionDenied {
+            "permission_denied"
+        } else {
+            "io"
+        };
+        ApiError {
+            code: code.into(),
+            message: e.to_string(),
+        }
+    })?;
+    let new_path_str = new_path.to_string_lossy().into_owned();
+    project.path = Some(new_path);
+    project.dirty = false;
+    Ok(new_path_str)
+}
 #[tauri::command]
 #[specta::specta]
 fn project_close(state: State<'_, AppState>) -> Result<(), ApiError> {
@@ -318,6 +386,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         project_open,
         project_save,
         project_save_as,
+        project_rename,
         project_close,
         get_state,
         project_settings,
@@ -610,5 +679,80 @@ mod tests {
             .err()
             .expect("open must fail");
         assert_ne!(err.code, "not_found");
+    }
+
+    #[test]
+    fn project_rename_fails_without_open_project() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        let state = app.state::<AppState>();
+        assert_eq!(project_rename(state, "new-name".into()).unwrap_err().code, "no_project");
+    }
+
+    #[test]
+    fn project_rename_fails_without_saved_path() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        let state = app.state::<AppState>();
+        project_new(state.clone(), FrameRate::Fps30, 1920, 1080).unwrap();
+        assert_eq!(project_rename(state, "new-name".into()).unwrap_err().code, "path_required");
+    }
+
+    #[test]
+    fn project_rename_rejects_invalid_names() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        let state = app.state::<AppState>();
+        for bad in ["", "   ", "my<project", "my:project", "my|project", "my?project", "my*.json", "ends."] {
+            assert_eq!(
+                project_rename(state.clone(), bad.into()).unwrap_err().code,
+                "invalid_name",
+                "should reject {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn project_rename_renames_file_and_updates_path() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        let state = app.state::<AppState>();
+        let dir = std::env::temp_dir().join(format!(
+            "aero-rename-{}",
+            PROJECT_IDS.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = dir.join("original.json");
+        project_new(state.clone(), FrameRate::Fps30, 1920, 1080).unwrap();
+        project_save_as(state.clone(), original.to_string_lossy().into_owned()).unwrap();
+        assert!(original.exists());
+        let new_path = project_rename(state.clone(), "renamed".into()).unwrap();
+        assert!(!original.exists(), "original file should be gone");
+        assert!(new_path.ends_with("renamed.json"), "new path: {new_path}");
+        assert!(std::path::Path::new(&new_path).exists(), "renamed file should exist");
+        let current = get_state(state.clone()).unwrap();
+        assert_eq!(current.project_path.as_deref(), Some(new_path.as_str()));
+        assert!(!current.dirty, "rename should not mark dirty");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn project_rename_rejects_when_target_exists() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        let state = app.state::<AppState>();
+        let dir = std::env::temp_dir().join(format!(
+            "aero-rename-collision-{}",
+            PROJECT_IDS.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = dir.join("source.json");
+        let blocker = dir.join("blocker.json");
+        std::fs::write(&blocker, b"{}").unwrap();
+        project_new(state.clone(), FrameRate::Fps30, 1920, 1080).unwrap();
+        project_save_as(state.clone(), original.to_string_lossy().into_owned()).unwrap();
+        let err = project_rename(state, "blocker".into()).unwrap_err();
+        assert_eq!(err.code, "already_exists");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

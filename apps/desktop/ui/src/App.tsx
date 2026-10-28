@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Screen } from './screens/types';
 import { Home } from './screens/Home';
 import { Import } from './screens/Import';
@@ -21,9 +21,12 @@ function Shell() {
   const [showNewProject, setShowNewProject] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
-  const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, closeProject, undo, redo } =
+  const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, renameProject, closeProject, undo, redo } =
     useProject();
   const { generationBusy } = useJobs();
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+  const renameInputRef = useRef<HTMLInputElement>(null);
 
   // Prompt the user before closing the browser tab or native window while the
   // open project has unsaved changes. The Tauri WebView2 forwards the native
@@ -51,10 +54,30 @@ function Shell() {
   }, []);
 
   const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
+  const projectBaseName = projectName ? projectName.replace(/\.json$/i, '') : '';
   const status = state
     ? `${projectName ?? 'project'} · ${state.dirty ? 'unsaved changes' : 'saved'} · rev ${state.revision.revision}` +
       ` · undo:${state.revision.can_undo ? 'yes' : 'no'} redo:${state.revision.can_redo ? 'yes' : 'no'}`
     : 'No project open';
+
+  function startRenaming() {
+    setRenameValue(projectBaseName);
+    setRenaming(true);
+    setTimeout(() => renameInputRef.current?.select(), 0);
+  }
+  function cancelRenaming() {
+    setRenaming(false);
+    setRenameValue('');
+  }
+  async function confirmRename() {
+    const trimmed = renameValue.trim();
+    if (!trimmed) {
+      cancelRenaming();
+      return;
+    }
+    const ok = await renameProject(trimmed);
+    if (ok) setRenaming(false);
+  }
 
   return (
     <div className="AppShell">
@@ -66,6 +89,26 @@ function Shell() {
           <Button onClick={() => void openProject()} disabled={busy}>Open</Button>
           <Button onClick={() => void save()} disabled={busy || state === null}>Save</Button>
           <Button onClick={() => void saveAs()} disabled={busy || state === null}>Save As</Button>
+          {renaming ? (
+            <input
+              ref={renameInputRef}
+              className="TopBar-renameInput"
+              type="text"
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { e.preventDefault(); void confirmRename(); }
+                if (e.key === 'Escape') { e.preventDefault(); cancelRenaming(); }
+              }}
+              aria-label="New project name"
+              maxLength={200}
+              disabled={busy}
+            />
+          ) : (
+            <Button onClick={startRenaming} disabled={busy || state === null || !state?.project_path}>Rename</Button>
+          )}
+          {renaming && <Button onClick={() => void confirmRename()} disabled={busy || !renameValue.trim()}>OK</Button>}
+          {renaming && <Button onClick={cancelRenaming}>Cancel</Button>}
           <Button onClick={() => void closeProject()} disabled={busy || state === null}>Close</Button>
           <Button onClick={() => void undo()} disabled={busy || generationBusy || !(state?.revision.can_undo ?? false)}>Undo</Button>
           <Button onClick={() => void redo()} disabled={busy || generationBusy || !(state?.revision.can_redo ?? false)}>Redo</Button>

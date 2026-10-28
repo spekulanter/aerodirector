@@ -92,6 +92,8 @@ body {
 .TopBar-actions { display: flex; gap: var(--space-1); align-items: center; }
 .TopBar-actions .Button { padding: 2px var(--space-2); font-size: 11px; }
 .TopBar-status { display: flex; gap: var(--space-2); align-items: center; }
+.TopBar-renameInput { width: 140px; padding: 2px var(--space-2); font-size: 11px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg); color: var(--color-text); outline: none; }
+.TopBar-renameInput:focus { border-color: var(--color-accent); box-shadow: 0 0 0 1px var(--color-accent); }
 .ModeChip { border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 1px 6px; font-size: 10px; letter-spacing: 0.08em; }
 .ModeChip--native { color: #81c8db; border-color: #81c8db; }
 .ModeChip--demo { color: var(--color-text-muted); }
