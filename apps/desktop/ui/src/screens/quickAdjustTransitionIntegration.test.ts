@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {
   applyQuickAdjustTransition,
   computeTransitionAction,
+  computeTransitionFrames,
   needsQuickAdjustTransitionUpdate,
   formatQuickAdjustTransitionLabel,
   parseFrameRate,
@@ -170,6 +171,7 @@ describe('edit API contract', () => {
     const bug = computeTransitionAction({
       disposition: 'applied', jobId: 1, transitionAppliedFor: null,
       transitionEditDone: true, transitionEditInFlight: false,
+      transitionFailed: false,
       clips, preset: 'FADE_SHORT', rate: r24,
     });
     assert.equal(bug.kind, 'skip', 'must NOT fire when transitionEditDone is true (the old bug)');
@@ -178,6 +180,7 @@ describe('edit API contract', () => {
     const fixed = computeTransitionAction({
       disposition: 'applied', jobId: 1, transitionAppliedFor: null,
       transitionEditDone: false, transitionEditInFlight: false,
+      transitionFailed: false,
       clips, preset: 'FADE_SHORT', rate: r24,
     });
     assert.equal(fixed.kind, 'apply', 'MUST fire when transitionEditDone is false and job is new');
@@ -186,6 +189,7 @@ describe('edit API contract', () => {
     const done = computeTransitionAction({
       disposition: 'applied', jobId: 1, transitionAppliedFor: 1,
       transitionEditDone: true, transitionEditInFlight: false,
+      transitionFailed: false,
       clips, preset: 'FADE_SHORT', rate: r24,
     });
     assert.equal(done.kind, 'skip', 'must NOT re-fire after edit completed');
@@ -194,6 +198,7 @@ describe('edit API contract', () => {
     const reset = computeTransitionAction({
       disposition: 'applied', jobId: 2, transitionAppliedFor: null,
       transitionEditDone: false, transitionEditInFlight: false,
+      transitionFailed: false,
       clips, preset: 'FADE_SHORT', rate: r24,
     });
     assert.equal(reset.kind, 'apply', 'MUST fire for a new job after reset');
@@ -239,6 +244,7 @@ describe('edit API contract', () => {
     const a1 = computeTransitionAction({
       disposition: 'applied', jobId: 1, transitionAppliedFor: null,
       transitionEditDone: false, transitionEditInFlight: false,
+      transitionFailed: false,
       clips, preset: 'FADE_SHORT', rate: r24,
     });
     assert.equal(a1.kind, 'apply', 'fresh state: should apply');
@@ -248,6 +254,7 @@ describe('edit API contract', () => {
     const a2 = computeTransitionAction({
       disposition: 'applied', jobId: 1, transitionAppliedFor: null,
       transitionEditDone: false, transitionEditInFlight: true,
+      transitionFailed: false,
       clips, preset: 'FADE_SHORT', rate: r24,
     });
     assert.equal(a2.kind, 'skip', 'in-flight: should skip');
@@ -256,6 +263,7 @@ describe('edit API contract', () => {
     const a3 = computeTransitionAction({
       disposition: 'applied', jobId: 1, transitionAppliedFor: 1,
       transitionEditDone: true, transitionEditInFlight: false,
+      transitionFailed: false,
       clips, preset: 'FADE_SHORT', rate: r24,
     });
     assert.equal(a3.kind, 'skip', 'after success: should skip');
@@ -264,6 +272,7 @@ describe('edit API contract', () => {
     const a4 = computeTransitionAction({
       disposition: 'applied', jobId: 1, transitionAppliedFor: null,
       transitionEditDone: false, transitionEditInFlight: false,
+      transitionFailed: false,
       clips, preset: 'FADE_SHORT', rate: r24,
     });
     assert.equal(a4.kind, 'apply', 'after failure: should apply (retry)');
@@ -273,6 +282,7 @@ describe('edit API contract', () => {
     const a5 = computeTransitionAction({
       disposition: 'applied', jobId: 2, transitionAppliedFor: null,
       transitionEditDone: false, transitionEditInFlight: false,
+      transitionFailed: false,
       clips: matchingClips, preset: 'NONE', rate: r24,
     });
     assert.equal(a5.kind, 'mark-done', 'NONE preset: mark-done');
@@ -281,6 +291,7 @@ describe('edit API contract', () => {
     const a6 = computeTransitionAction({
       disposition: 'running', jobId: 1, transitionAppliedFor: null,
       transitionEditDone: false, transitionEditInFlight: false,
+      transitionFailed: false,
       clips, preset: 'FADE_SHORT', rate: r24,
     });
     assert.equal(a6.kind, 'skip', 'not applied: skip');
@@ -289,6 +300,7 @@ describe('edit API contract', () => {
     const a7 = computeTransitionAction({
       disposition: 'applied', jobId: 1, transitionAppliedFor: null,
       transitionEditDone: false, transitionEditInFlight: false,
+      transitionFailed: false,
       clips: null, preset: 'FADE_SHORT', rate: r24,
     });
     assert.equal(a7.kind, 'skip', 'null clips: skip');
@@ -374,7 +386,9 @@ describe('edit API contract', () => {
     let appliedFor: number | null = null;
     let done = false;
     let inFlight = false;
+    let failed = false;
     let generation = 0;
+    let settledCount = 0;
     let error: string | null = null;
     let editCount = 0;
 
@@ -399,8 +413,8 @@ describe('edit API contract', () => {
         error = null;
       }
       inFlight = false;
-      // .finally() increments generation (triggers re-render).
-      generation++;
+      // .finally() increments settledCount (triggers re-render, NOT generation).
+      settledCount++;
       edit.resolve();
     }
 
@@ -408,15 +422,17 @@ describe('edit API contract', () => {
       if (edit.capturedGen === currentGen) {
         appliedFor = null;
         error = msg;
+        failed = true; // Prevents auto-retry.
       }
       inFlight = false;
-      generation++;
+      settledCount++;
       edit.resolve();
     }
 
     function reset(): void {
       appliedFor = null;
       done = false;
+      failed = false;
       error = null;
       // Do NOT clear inFlight — only .finally() does.
       generation++; // Increment generation to invalidate pending edits.
@@ -426,6 +442,7 @@ describe('edit API contract', () => {
       const action = computeTransitionAction({
         disposition, jobId, transitionAppliedFor: appliedFor,
         transitionEditDone: done, transitionEditInFlight: inFlight,
+        transitionFailed: failed,
         clips, preset: 'FADE_SHORT', rate: r24,
       });
       if (action.kind === 'apply') {
@@ -465,19 +482,20 @@ describe('edit API contract', () => {
     assert.equal(appliedFor, null, 'old settle: appliedFor still null (stale gen)');
     assert.equal(done, false, 'old settle: done still false (stale gen)');
     assert.equal(inFlight, false, 'old settle: in-flight cleared by .finally()');
-    assert.equal(generation, 2, 'old settle: gen incremented by .finally()');
+    assert.equal(settledCount, 1, 'old settle: settledCount incremented by .finally()');
+    assert.equal(generation, 1, 'old settle: generation NOT bumped (no auto-retry)');
 
-    // Step 5: Effect re-fires (gen changed) → in-flight=false → fires for job 2.
+    // Step 5: Effect re-fires (settledCount changed) → in-flight=false → fires for job 2.
     const reqs3 = tryFire(2, 'applied');
     assert.equal(reqs3.length, 1, 'job 2 after old settle: 1 request generated');
     assert.equal(editCount, 2, 'job 2 after old settle: 2nd edit started');
     assert.equal(inFlight, true, 'job 2: in-flight=true');
     const edit2 = pendingEdits[1];
-    assert.equal(edit2.capturedGen, 2, 'job 2: captured gen=2');
+    assert.equal(edit2.capturedGen, 1, 'job 2: captured gen=1 (generation not bumped by .finally())');
     assert.equal(edit2.jobId, 2, 'job 2: correct jobId');
 
     // Step 6: Job 2 edit succeeds → marks done.
-    settleSuccess(edit2, generation); // generation is 2, captured was 2 → fresh
+    settleSuccess(edit2, generation); // generation is 1, captured was 1 → fresh
     assert.equal(appliedFor, 2, 'job 2 success: appliedFor=2');
     assert.equal(done, true, 'job 2 success: done=true');
     assert.equal(error, null, 'job 2 success: no error');
@@ -488,47 +506,62 @@ describe('edit API contract', () => {
     assert.equal(editCount, 2, 'no duplicate: still only 2 edits total');
   });
 
-  it('async integration: rejection → user retry → success', () => {
+  it('async integration: rejection → no auto-retry → explicit retry → success', () => {
     const clips = [makeClip('c1', 0), makeClip('c2', 0)];
     const r24 = rate(24);
 
     let appliedFor: number | null = null;
     let done = false;
     let inFlight = false;
+    let failed = false;
     let generation = 0;
+    let settledCount = 0;
     let error: string | null = null;
 
     // Step 1: Job applied → effect fires → edit fails.
     const action1 = computeTransitionAction({
       disposition: 'applied', jobId: 1, transitionAppliedFor: appliedFor,
       transitionEditDone: done, transitionEditInFlight: inFlight,
+      transitionFailed: failed,
       clips, preset: 'FADE_SHORT', rate: r24,
     });
     assert.equal(action1.kind, 'apply', 'initial: should apply');
     inFlight = true;
     const capturedGen1 = generation;
 
-    // Edit fails → .catch() runs.
-    // Simulate .catch() with generation check.
+    // Edit fails → .catch() runs → sets failed=true.
     if (capturedGen1 === generation) {
       appliedFor = null;
       error = 'Edit failed';
+      failed = true; // Prevents auto-retry.
     }
     inFlight = false;
-    generation++; // .finally() increments
+    settledCount++; // .finally() increments settledCount (NOT generation).
 
     assert.equal(appliedFor, null, 'failure: appliedFor null');
     assert.equal(error, 'Edit failed', 'failure: error set');
+    assert.equal(failed, true, 'failure: failed=true');
     assert.equal(done, false, 'failure: done=false');
 
-    // Step 2: User clicks "Retry transition" → increments generation.
-    generation++;
-    error = null;
+    // Step 2: .finally() triggers re-render → effect re-fires → sees failed=true → SKIPS.
+    const actionRetry = computeTransitionAction({
+      disposition: 'applied', jobId: 1, transitionAppliedFor: appliedFor,
+      transitionEditDone: done, transitionEditInFlight: inFlight,
+      transitionFailed: failed,
+      clips, preset: 'FADE_SHORT', rate: r24,
+    });
+    assert.equal(actionRetry.kind, 'skip', 'after rejection: NO auto-retry (failed=true)');
 
-    // Step 3: Effect re-fires (gen changed) → fires again.
+    // Step 3: User clicks "Retry transition" → clears failed, bumps generation.
+    failed = false;
+    error = null;
+    generation++;
+
+    // Step 4: Effect re-fires (gen changed) → fires again.
     const action2 = computeTransitionAction({
       disposition: 'applied', jobId: 1, transitionAppliedFor: appliedFor,
       transitionEditDone: done, transitionEditInFlight: inFlight,
+      transitionFailed: failed,
       clips, preset: 'FADE_SHORT', rate: r24,
     });
     assert.equal(action2.kind, 'apply', 'retry: should apply again');
@@ -542,10 +575,35 @@ describe('edit API contract', () => {
       error = null;
     }
     inFlight = false;
-    generation++;
+    settledCount++;
 
     assert.equal(appliedFor, 1, 'retry success: appliedFor=1');
     assert.equal(done, true, 'retry success: done=true');
+    assert.equal(failed, false, 'retry success: failed=false');
     assert.equal(error, null, 'retry success: no error');
+  });
+
+  it('computeTransitionFrames: returns null for out-of-range results', () => {
+    // Normal rates should return valid numbers.
+    assert.equal(computeTransitionFrames('FADE_MEDIUM', { num: 24, den: 1 }), 24);
+    assert.equal(computeTransitionFrames('FADE_MEDIUM', { num: 30000, den: 1001 }), 30);
+
+    // Zero/negative rate → 0 (valid, not null).
+    assert.equal(computeTransitionFrames('FADE_MEDIUM', { num: 0, den: 1 }), 0);
+    assert.equal(computeTransitionFrames('FADE_MEDIUM', { num: -1, den: 1 }), 0);
+
+    // Extremely large rate that would overflow MAX_SAFE_INTEGER.
+    // FADE_LONG = 2/1s. rate = MAX_SAFE_INTEGER/1.
+    // frames = 2 * MAX_SAFE_INTEGER → exceeds MAX_SAFE_INTEGER → null.
+    const maxSafe = Number.MAX_SAFE_INTEGER;
+    const overflow = computeTransitionFrames('FADE_LONG', { num: maxSafe, den: 1 });
+    assert.equal(overflow, null, 'FADE_LONG at MAX_SAFE_INTEGER fps → null (overflow)');
+
+    // Just under the limit should still work.
+    // FADE_SHORT = 1/2s. rate = MAX_SAFE_INTEGER/1.
+    // BigInt half-up: floor((2 * 1 * MAX_SAFE + 2) / (2 * 2 * 1)) = floor((2*MAX_SAFE+2)/4)
+    // = 4503599627370496 (half-up rounds 0.5 up, unlike Math.floor on float).
+    const underLimit = computeTransitionFrames('FADE_SHORT', { num: maxSafe, den: 1 });
+    assert.equal(underLimit, 4503599627370496, 'FADE_SHORT at MAX_SAFE_INTEGER fps → within range (BigInt half-up)');
   });
 });

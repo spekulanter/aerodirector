@@ -66,9 +66,18 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   // Only cleared by .finally(), NEVER by reset(). This prevents duplicates if
   // the user resets while an edit is pending.
   const transitionEditInFlight = useRef(false);
-  // Generation counter: incremented on reset and retry. The .then()/.catch() handlers
-  // capture the current generation before starting the edit. If the generation has
-  // changed by the time the edit resolves, the handlers skip state updates (stale edit).
+  // Failed flag: set on rejection. The effect checks this and skips (no auto-retry).
+  // Only cleared by explicit retry button or reset.
+  const [transitionFailed, setTransitionFailed] = useState(false);
+  // Settled counter: incremented by .finally() after in-flight clears.
+  // Triggers a re-render so the effect re-evaluates for the latest applied job
+  // (e.g., after reset-during-pending, the new job gets its transition applied).
+  // Does NOT affect stale detection — that's the generation counter's job.
+  const [transitionSettledCount, setTransitionSettledCount] = useState(0);
+  // Generation counter: incremented ONLY by explicit user actions (reset, retry).
+  // The .then()/.catch() handlers capture the current generation before starting
+  // the edit. If the generation has changed by the time the edit resolves, the
+  // handlers skip state updates (stale edit).
   const [transitionGeneration, setTransitionGeneration] = useState(0);
 
   // Quick Adjust shows only jobs owned by the current project session.
@@ -106,12 +115,18 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
       transitionAppliedFor: transitionAppliedFor.current,
       transitionEditDone,
       transitionEditInFlight: transitionEditInFlight.current,
+      transitionFailed,
       clips: state?.timeline.clips ?? null,
       preset: transitionPreset,
       rate: effectiveRate,
     });
 
     if (action.kind === 'skip') return;
+    if (action.kind === 'error') {
+      setErrorMsg(action.message);
+      setTransitionFailed(true);
+      return;
+    }
     if (action.kind === 'mark-done') {
       setTransitionEditDone(true);
       return;
@@ -126,7 +141,6 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     void edit(action.requests)
       .then(() => {
         // Only update state if the generation hasn't changed (not stale).
-        // Use a callback to read the latest generation without adding it to deps.
         setTransitionGeneration((currentGen) => {
           if (currentGen === capturedGeneration) {
             transitionAppliedFor.current = capturedJobId;
@@ -136,10 +150,14 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
         });
       })
       .catch((err) => {
+        // Only update state if the generation hasn't changed (not stale).
         setTransitionGeneration((currentGen) => {
           if (currentGen === capturedGeneration) {
             transitionAppliedFor.current = null;
             setErrorMsg(err instanceof Error ? err.message : String(err));
+            // Set failed flag to prevent automatic retry.
+            // User must click "Retry transition" to re-attempt.
+            setTransitionFailed(true);
           }
           return currentGen;
         });
@@ -147,12 +165,10 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
       .finally(() => {
         transitionEditInFlight.current = false;
         // Trigger a re-render so the effect re-evaluates for the latest applied job.
-        // Without this, if the user reset while the edit was pending and a new job
-        // has since been applied, the effect would not re-fire because refs don't
-        // trigger re-renders. Incrementing generation causes the effect to re-run.
-        setTransitionGeneration((g) => g + 1);
+        // Uses a separate counter (not generation) so rejection doesn't auto-retry.
+        setTransitionSettledCount((c) => c + 1);
       });
-  }, [disposition, jobId, state, transitionPreset, effectiveRate, edit, transitionEditDone, transitionGeneration]);
+  }, [disposition, jobId, state, transitionPreset, effectiveRate, edit, transitionEditDone, transitionFailed, transitionGeneration, transitionSettledCount]);
 
   const clipCount = state?.timeline.clips.length ?? 0;
   const protectedCount = state ? countProtectedClips(state.timeline.clips) : 0;
@@ -224,6 +240,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     // see a stale generation and skip state updates (prevents duplicates).
     transitionAppliedFor.current = null;
     setTransitionEditDone(false);
+    setTransitionFailed(false);
     setTransitionGeneration((g) => g + 1);
   };
 
@@ -280,8 +297,8 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
       {errorMsg && (
         <div>
           <ErrorBanner message={errorMsg} />
-          {disposition === 'applied' && !transitionEditDone && (
-            <Button onClick={() => { setErrorMsg(null); setTransitionGeneration((g) => g + 1); }}>
+          {disposition === 'applied' && transitionFailed && (
+            <Button onClick={() => { setErrorMsg(null); setTransitionFailed(false); setTransitionGeneration((g) => g + 1); }}>
               Retry transition
             </Button>
           )}

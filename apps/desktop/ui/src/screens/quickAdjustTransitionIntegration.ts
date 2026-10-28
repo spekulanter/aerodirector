@@ -54,13 +54,25 @@ const PRESET_DURATION_RATIONALS: Record<QuickAdjustTransitionPreset, { num: numb
 };
 
 /**
+ * Maximum safe transition frame count.
+ * Must fit in Number.MAX_SAFE_INTEGER (2^53-1) for safe JS number representation.
+ * The backend uses u64 but we validate the safe JS range before converting.
+ */
+const MAX_SAFE_TRANSITION_FRAMES = BigInt(Number.MAX_SAFE_INTEGER);
+
+/**
  * Compute the number of frames for a transition preset at the given rational rate.
  * Uses BigInt integer arithmetic with explicit half-up rounding:
  *   frames = floor((2 * dur_num * rate_num + dur_den * rate_den) / (2 * dur_den * rate_den))
  * No JS floating-point division is performed before rounding.
- * Safe for rates up to Number.MAX_SAFE_INTEGER (2^53-1).
+ *
+ * Returns null if the result is out of safe representable range (> MAX_SAFE_INTEGER
+ * or negative). Callers should treat null as an error/disabled state.
  */
-function framesForPreset(preset: QuickAdjustTransitionPreset, rate: RationalRate): number {
+export function computeTransitionFrames(
+  preset: QuickAdjustTransitionPreset,
+  rate: RationalRate,
+): number | null {
   if (rate.num <= 0 || rate.den <= 0) return 0;
   const dur = PRESET_DURATION_RATIONALS[preset];
   // BigInt integer arithmetic: no floating-point at any stage.
@@ -69,7 +81,18 @@ function framesForPreset(preset: QuickAdjustTransitionPreset, rate: RationalRate
   // Half-up rounding: floor((2*num + den) / (2*den))
   const doubled = num * 2n + den;
   const divisor = den * 2n;
-  return Number(doubled / divisor); // BigInt division is integer division (floor)
+  const result = doubled / divisor; // BigInt division is integer division (floor)
+  // Validate safe range before converting to number.
+  if (result < 0n || result > MAX_SAFE_TRANSITION_FRAMES) return null;
+  return Number(result);
+}
+
+/**
+ * @deprecated Use computeTransitionFrames which returns null for out-of-range.
+ * Kept for backward compatibility; returns 0 for invalid/out-of-range.
+ */
+function framesForPreset(preset: QuickAdjustTransitionPreset, rate: RationalRate): number {
+  return computeTransitionFrames(preset, rate) ?? 0;
 }
 
 /**
@@ -128,7 +151,8 @@ export function formatQuickAdjustTransitionLabel(preset: QuickAdjustTransitionPr
 export type TransitionAction =
   | { kind: 'skip' }
   | { kind: 'apply'; requests: EditRequest[] }
-  | { kind: 'mark-done' };
+  | { kind: 'mark-done' }
+  | { kind: 'error'; message: string };
 
 /**
  * Pure decision function: given the current transition state, what should the
@@ -136,9 +160,10 @@ export type TransitionAction =
  * QuickAdjust.tsx and the test suite call this function.
  *
  * Returns:
- * - 'skip': conditions not met or in-flight; do nothing
+ * - 'skip': conditions not met, in-flight, or failed awaiting retry; do nothing
  * - 'apply': generate requests and submit via edit API
  * - 'mark-done': no requests needed (NONE preset or all clips match); mark done
+ * - 'error': frame count out of safe range; report error
  */
 export function computeTransitionAction(opts: {
   disposition: string | null;
@@ -146,6 +171,7 @@ export function computeTransitionAction(opts: {
   transitionAppliedFor: number | null;
   transitionEditDone: boolean;
   transitionEditInFlight: boolean;
+  transitionFailed: boolean;
   clips: TimelineClip[] | null;
   preset: QuickAdjustTransitionPreset;
   rate: RationalRate;
@@ -156,6 +182,14 @@ export function computeTransitionAction(opts: {
   if (opts.transitionAppliedFor === opts.jobId) return { kind: 'skip' };
   if (opts.clips === null) return { kind: 'skip' };
   if (opts.transitionEditDone) return { kind: 'skip' };
+  // After rejection, remain idle until explicit retry. Do NOT auto-retry.
+  if (opts.transitionFailed) return { kind: 'skip' };
+
+  // Validate frame count is within safe representable range.
+  const frames = computeTransitionFrames(opts.preset, opts.rate);
+  if (frames === null) {
+    return { kind: 'error', message: 'Transition frame count exceeds safe range' };
+  }
 
   const requests = applyQuickAdjustTransition(opts.clips, opts.preset, opts.rate);
   if (requests.length === 0) return { kind: 'mark-done' };
