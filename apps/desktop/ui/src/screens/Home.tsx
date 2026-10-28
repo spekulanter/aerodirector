@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import type { Screen } from './types';
 import { Button } from '../components/Button';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { useProject } from '../project/store';
 import { clearAllRecentProjects, getRecentProjects, removeRecentProject, toggleFavoriteProject } from '../project/recentProjects';
+import { actionForRecentKey, nextRecentIndex } from '../project/recentProjectsNav';
 
 interface HomeProps {
   setScreen: (s: Screen) => void;
@@ -54,16 +56,38 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
         : b.lastOpened - a.lastOpened,
     );
   const hasClearableRecents = recents.length > 0;
+  const [focusedPath, setFocusedPath] = useState<string | null>(null);
+  const rowRefs = useRef(new Map<string, HTMLButtonElement>());
 
   const handleRecentClick = async (path: string) => {
     const ok = await openProjectByPath(path);
     if (ok) {
       setScreen('Studio');
     } else {
-      // openProjectByPath already removed the stale entry; refresh the list.
       setRecentVersion((v) => v + 1);
     }
   };
+
+  useEffect(() => {
+    if (focusedPath) {
+      rowRefs.current.get(focusedPath)?.focus();
+    }
+  }, [focusedPath]);
+
+  const handleListKeyDown = useCallback(
+    (paths: string[]) => (e: KeyboardEvent<HTMLUListElement>) => {
+      const action = actionForRecentKey(e);
+      if (action.kind === 'ignore') return;
+      const currentIdx = focusedPath ? paths.indexOf(focusedPath) : -1;
+      if (action.kind === 'move') {
+        const nextIdx = nextRecentIndex(currentIdx, action.direction, paths.length);
+        if (nextIdx >= 0) setFocusedPath(paths[nextIdx]);
+      } else if (action.kind === 'activate' && focusedPath) {
+        void handleRecentClick(focusedPath);
+      }
+    },
+    [focusedPath],
+  );
 
   const handleToggleFavorite = (path: string) => {
     toggleFavoriteProject(path);
@@ -106,21 +130,28 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
           {favorites.length > 0 && (
             <div className="FavoriteProjects">
               <h2>Favorites</h2>
-              <ul className="RecentProjects-list">
+              <ul
+                className="RecentProjects-list"
+                role="listbox"
+                aria-label="Favorite projects"
+                onKeyDown={handleListKeyDown(favorites.map((e) => e.path))}
+              >
                 {favorites.map((entry) => (
-                  <li key={entry.path} className="RecentProjects-row">
+                  <li key={entry.path} className="RecentProjects-row" role="option" aria-selected={focusedPath === entry.path}>
                     <button
                       type="button"
                       className="RecentProjects-star"
                       onClick={() => handleToggleFavorite(entry.path)}
                       aria-label="Remove from favorites"
                       title="Remove from favorites"
+                      tabIndex={-1}
                     >★</button>
                     <button
                       type="button"
-                      className="RecentProjects-open"
+                      className={`RecentProjects-open${focusedPath === entry.path ? ' RecentProjects-focused' : ''}`}
                       disabled={busy}
                       onClick={() => void handleRecentClick(entry.path)}
+                      ref={(el) => { if (el) rowRefs.current.set(entry.path, el); else rowRefs.current.delete(entry.path); }}
                     >
                       <span className="RecentProjects-name">{displayName(entry.path)}</span>
                       {parentFolder(entry.path) && (
@@ -164,21 +195,28 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 aria-label="Search recent projects"
               />
-              <ul className="RecentProjects-list">
+              <ul
+                className="RecentProjects-list"
+                role="listbox"
+                aria-label="Recent projects"
+                onKeyDown={handleListKeyDown(recents.map((e) => e.path))}
+              >
                 {recents.map((entry) => (
-                  <li key={entry.path} className="RecentProjects-row">
+                  <li key={entry.path} className="RecentProjects-row" role="option" aria-selected={focusedPath === entry.path}>
                     <button
                       type="button"
                       className="RecentProjects-star"
                       onClick={() => handleToggleFavorite(entry.path)}
                       aria-label="Add to favorites"
                       title="Add to favorites"
+                      tabIndex={-1}
                     >☆</button>
                     <button
                       type="button"
-                      className="RecentProjects-open"
+                      className={`RecentProjects-open${focusedPath === entry.path ? ' RecentProjects-focused' : ''}`}
                       disabled={busy}
                       onClick={() => void handleRecentClick(entry.path)}
+                      ref={(el) => { if (el) rowRefs.current.set(entry.path, el); else rowRefs.current.delete(entry.path); }}
                     >
                       <span className="RecentProjects-name">{displayName(entry.path)}</span>
                       {parentFolder(entry.path) && (
@@ -193,6 +231,7 @@ export function Home({ setScreen, onNewProject }: HomeProps) {
                         onClick={() => handleRemove(entry.path)}
                         aria-label={`Remove ${displayName(entry.path)} from recent projects`}
                         title="Remove from recent projects"
+                        tabIndex={-1}
                       >✕</button>
                     )}
                   </li>
