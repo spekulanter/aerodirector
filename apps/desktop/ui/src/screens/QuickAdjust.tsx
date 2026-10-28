@@ -19,6 +19,8 @@ import {
   QUICK_ADJUST_SCOPE_OPTIONS,
   formatDurationLabel,
   suggestDurationPreset,
+  countProtectedClips,
+  formatProtectedClipLabel,
 } from './quickAdjustModel';
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
@@ -62,6 +64,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   }, [disposition]);
 
   const clipCount = state?.timeline.clips.length ?? 0;
+  const protectedCount = state ? countProtectedClips(state.timeline.clips) : 0;
 
   // Auto-select the duration preset closest to the current timeline duration.
   // Runs once when clips become available (initial load or project switch).
@@ -219,6 +222,11 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
                 {opt.label}
               </label>
             ))}
+            {clipCount > 0 && (
+              <small style={{ color: '#666' }}>
+                {formatProtectedClipLabel(protectedCount, clipCount)}
+              </small>
+            )}
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
