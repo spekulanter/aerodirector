@@ -23,3 +23,6 @@ pub mod time;
 
 #[cfg(test)]
 mod color_label_test;
+
+#[cfg(test)]
+mod clip_lock_test;

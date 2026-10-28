@@ -101,6 +101,12 @@ pub struct Clip {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color_label: Option<ColorLabel>,
+
+    /// Locked clips reject move, trim, split and delete until unlocked.
+    /// Default false (legacy clips without this field are unlocked).
+    #[serde(default)]
+    #[serde(skip_serializing_if = "is_false")]
+    pub locked: bool,
 }
 
 pub fn default_protected() -> bool {
@@ -121,6 +127,10 @@ pub fn is_zero_time(t: &SeqTime) -> bool {
 
 pub fn is_zero_u64(v: &u64) -> bool {
     *v == 0
+}
+
+pub fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 impl Clip {

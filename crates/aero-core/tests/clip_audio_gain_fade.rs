@@ -42,6 +42,7 @@ fn make_clip_with_audio(media_id: MediaId, duration_frames: i64) -> Clip {
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
             color_label: None,
+            locked: false,
     }
 }
 
@@ -277,6 +278,7 @@ fn audio_validation_is_unconditional_for_non_audio_clips() {
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
             color_label: None,
+            locked: false,
     };
     let project = make_project(clip);
     let err = aero_core::model::validate(&project, &media).unwrap_err();
@@ -311,6 +313,7 @@ fn make_branch_with_gain_and_fades(
         audio_fade_out: SeqTime(fade_out_flicks),
         transition_in_frames: 0,
             color_label: None,
+            locked: false,
     };
     let project = make_project(clip);
     let branch = Branch::new(project, &media).unwrap();
@@ -551,6 +554,7 @@ fn split_inside_fade_clamps_to_segment() {
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
             color_label: None,
+            locked: false,
     };
     let project = make_project(clip);
     let (media_reg, _) = make_media_with_audio();
@@ -687,6 +691,7 @@ fn make_branch_non_magnetic(
         audio_fade_out: SeqTime(fade_out_flicks),
         transition_in_frames: 0,
             color_label: None,
+            locked: false,
     };
     let project = make_project_with_magnetic(clip, false);
     let branch = Branch::new(project, &media).unwrap();

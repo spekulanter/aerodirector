@@ -166,6 +166,11 @@ pub enum EditRequest {
         clip_id: ClipId,
         color: Option<aero_core::model::ColorLabel>,
     },
+    /// Lock or unlock a clip. Locked clips reject move, trim, split and delete.
+    SetLocked {
+        clip_id: ClipId,
+        locked: bool,
+    },
 }
 
 impl EditRequest {
@@ -193,6 +198,7 @@ pub struct TimelineClip {
     pub audio_fade_out: SeqTime,
     pub transition_in_frames: u64,
     pub color_label: Option<aero_core::model::ColorLabel>,
+    pub locked: bool,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -561,6 +567,10 @@ impl ProjectSession {
                 clip: clip_id,
                 color,
             },
+            EditRequest::SetLocked { clip_id, locked } => Command::ToggleClipLock {
+                clip: clip_id,
+                locked,
+            },
         })
     }
     fn add(
@@ -671,6 +681,7 @@ impl ProjectSession {
                         audio_fade_out: clip.audio_fade_out,
                         transition_in_frames: clip.transition_in_frames,
                         color_label: clip.color_label,
+                        locked: clip.locked,
                     });
                 }
             }

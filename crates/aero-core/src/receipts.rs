@@ -486,6 +486,10 @@ enum ReceiptCommand {
         clip: ClipId,
         color: Option<crate::model::ColorLabel>,
     },
+    ToggleClipLock {
+        clip: ClipId,
+        locked: bool,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -550,6 +554,7 @@ impl From<Command> for ReceiptCommand {
             Command::SetAudioFadeOut { clip, duration } => Self::SetAudioFadeOut { clip, duration },
             Command::SetTransition { clip, frames } => Self::SetTransition { clip, frames },
             Command::SetColorLabel { clip, color } => Self::SetColorLabel { clip, color },
+            Command::ToggleClipLock { clip, locked } => Self::ToggleClipLock { clip, locked },
         }
     }
 }
@@ -613,6 +618,9 @@ impl From<ReceiptCommand> for Command {
             }
             ReceiptCommand::SetTransition { clip, frames } => Self::SetTransition { clip, frames },
             ReceiptCommand::SetColorLabel { clip, color } => Self::SetColorLabel { clip, color },
+            ReceiptCommand::ToggleClipLock { clip, locked } => {
+                Self::ToggleClipLock { clip, locked }
+            }
         }
     }
 }
