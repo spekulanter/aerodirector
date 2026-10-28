@@ -95,6 +95,8 @@ pub enum Command {
         clip: ClipId,
         color: Option<crate::model::ColorLabel>,
     },
+    /// Lock or unlock a clip. Locked clips reject move, trim, split and delete.
+    ToggleClipLock { clip: ClipId, locked: bool },
 }
 
 impl Command {
@@ -116,6 +118,7 @@ impl Command {
             Command::SetAudioFadeOut { .. } => "set_audio_fade_out",
             Command::SetTransition { .. } => "set_transition",
             Command::SetColorLabel { .. } => "set_color_label",
+            Command::ToggleClipLock { .. } => "toggle_clip_lock",
         }
     }
 }
@@ -158,6 +161,8 @@ pub enum CommandError {
     Overflow,
     #[error("command changes nothing")]
     NoChange,
+    #[error("{clip} is locked and cannot be modified")]
+    Locked { clip: ClipId },
     #[error(transparent)]
     Invalid(#[from] ValidationError),
 }
@@ -329,15 +334,22 @@ impl Compiler {
                     audio_fade_out: SeqTime::ZERO,
                     transition_in_frames: 0,
                     color_label: None,
+                    locked: false,
                 };
                 self.insert(*track, clip)
             }
             Command::RemoveClip { clip } => {
                 let (track, _, c) = self.locate(*clip)?;
+                if c.locked {
+                    return Err(CommandError::Locked { clip: *clip });
+                }
                 self.remove(track, &c)
             }
             Command::MoveClip { clip, track, start } => {
                 let (from, from_magnetic, c) = self.locate(*clip)?;
+                if c.locked {
+                    return Err(CommandError::Locked { clip: *clip });
+                }
                 let to_magnetic = self.track_info(*track)?;
                 let mut moved = c.clone();
                 moved.seq = SeqRange::from_start_duration(
@@ -353,13 +365,21 @@ impl Compiler {
                     self.insert(*track, moved)
                 }
             }
-            Command::TrimClip { clip, edge, delta } => self.trim(*clip, *edge, *delta),
+            Command::TrimClip { clip, edge, delta } => {
+                if self.locate(*clip)?.2.locked {
+                    return Err(CommandError::Locked { clip: *clip });
+                }
+                self.trim(*clip, *edge, *delta)
+            }
             Command::SplitClip {
                 clip,
                 at,
                 new_clip_id,
             } => {
                 let (track, _, c) = self.locate(*clip)?;
+                if c.locked {
+                    return Err(CommandError::Locked { clip: *clip });
+                }
                 if self.work.contains_clip(*new_clip_id) {
                     return Err(CommandError::ClipIdInUse(*new_clip_id));
                 }
@@ -404,6 +424,7 @@ impl Compiler {
                     audio_fade_out: right_fade_out,
                     transition_in_frames: 0,
                     color_label: c.color_label,
+                    locked: c.locked,
                 };
                 let mut left = c.clone();
                 left.seq.end = *at;
@@ -519,6 +540,13 @@ impl Compiler {
                 let (track, _, c) = self.locate(*clip)?;
                 let mut after = c.clone();
                 after.color_label = *color;
+                self.update(track, &c, after);
+                Ok(())
+            }
+            Command::ToggleClipLock { clip, locked } => {
+                let (track, _, c) = self.locate(*clip)?;
+                let mut after = c.clone();
+                after.locked = *locked;
                 self.update(track, &c, after);
                 Ok(())
             }
@@ -649,6 +677,9 @@ impl Compiler {
             if s.end <= range.start {
                 continue; // entirely before
             }
+            if c.locked {
+                return Err(CommandError::Locked { clip: c.id });
+            }
             changed = true;
             if s.start >= range.end {
                 let mut after = c.clone();
@@ -685,6 +716,7 @@ impl Compiler {
                     audio_fade_out: c.audio_fade_out,
                     transition_in_frames: c.transition_in_frames,
                     color_label: c.color_label,
+                    locked: c.locked,
                 };
                 // Reduce fade_in by the removed duration from the start.
                 let audio_grid = AUDIO_GRID.sample_flicks();

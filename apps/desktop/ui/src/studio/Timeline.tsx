@@ -185,6 +185,10 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           setMessage('Select a clip, then press S to split at the playhead.');
           return;
         }
+        if (selectedClip.locked) {
+          setMessage('Clip is locked. Unlock it first to split.');
+          return;
+        }
         const at = playhead;
         if (!(selectedClip.sequence_start < at && at < clipEnd(selectedClip))) {
           setMessage('Playhead is outside the selected clip.');
@@ -196,6 +200,10 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         e.preventDefault();
         if (!selectedClip) {
           setMessage('Select a clip first.');
+          return;
+        }
+        if (selectedClip.locked) {
+          setMessage('Clip is locked. Unlock it first to delete.');
           return;
         }
         setMessage(null);
@@ -219,6 +227,10 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           const trim = trimFromKeyEvent(e.shiftKey, e.key);
           if (trim) {
             e.preventDefault();
+            if (selectedClip?.locked) {
+              setMessage('Clip is locked. Unlock it first to trim.');
+              return;
+            }
             const action = trimAction({ clips, selectedId: selected, edge: trim.edge, extend: trim.extend, busy, grid });
             if (action.kind === 'disabled') {
               setMessage(action.reason);
@@ -236,6 +248,10 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         }
         if (!selectedClip) {
           setMessage('Select a clip, then press M to move it to the playhead.');
+          return;
+        }
+        if (selectedClip.locked) {
+          setMessage('Clip is locked. Unlock it first to move.');
           return;
         }
         setMessage(null);
@@ -478,6 +494,16 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
             ✕
           </button>
         </span>
+        <button
+          type="button"
+          className="Button"
+          disabled={busy || !selectedClip}
+          aria-label={selectedClip?.locked ? 'Unlock clip' : 'Lock clip'}
+          title={selectedClip?.locked ? 'Unlock clip (allow edits)' : 'Lock clip (prevent accidental edits)'}
+          onClick={() => void edit({ type: 'set_locked', clip_id: selectedClip!.clip_id, locked: !selectedClip!.locked })}
+        >
+          {selectedClip?.locked ? '🔒' : '🔓'} {selectedClip?.locked ? 'Locked' : 'Lock'}
+        </button>
         <span className="StatusMono">sel: {selected === null ? '—' : parseId(selected)?.value.toString(16) ?? selected}</span>
         <button
           type="button"
@@ -533,7 +559,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
               onClipSelect?.(c.clip_id);
               setPlayheadFromClientX(e.clientX);
             }}
-            title={`clip ${c.clip_id} · media ${c.media_id} · ${timecode(c.duration)}${c.protected ? ' · protected' : ''}${c.color_label ? ` · ${c.color_label} label` : ''}`}
+            title={`clip ${c.clip_id} · media ${c.media_id} · ${timecode(c.duration)}${c.protected ? ' · protected' : ''}${c.locked ? ' · locked' : ''}${c.color_label ? ` · ${c.color_label} label` : ''}`}
           >
             {c.color_label && (
               <div
@@ -549,6 +575,11 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
                 }}
                 aria-hidden="true"
               />
+            )}
+            {c.locked && (
+              <span className="TimelineClip-locked-indicator" role="img" aria-label="Locked clip" style={{ position: 'absolute', top: '2px', right: '2px', fontSize: '10px' }}>
+                🔒
+              </span>
             )}
             {c.protected && (
               <span className="TimelineClip-lock" role="img" aria-label="Protected clip">
