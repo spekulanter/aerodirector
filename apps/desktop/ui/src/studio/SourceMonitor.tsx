@@ -106,10 +106,42 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
     setPosition(frameFromVideoTime(video ? video.currentTime : 0, rate, frameCount));
   };
 
+  const handleMarkIn = () => {
+    if (busy || !media || !rate) return;
+    setMarkIn(position);
+    setMessage(null);
+  };
+
+  const handleMarkOut = () => {
+    if (busy || !media || !rate) return;
+    setMarkOut(position);
+    setMessage(null);
+  };
+
+  const handleAppend = () => {
+    if (busy || !media || !rate) return;
+    if (markIn > markOut) {
+      setMessage('Mark in is after mark out.');
+      return;
+    }
+    if (markOut + 1 > frameCount) {
+      setMessage('Mark out is past the last source frame.');
+      return;
+    }
+    setMessage(null);
+    const clipId = formatId('clp', nextId('clp', usedClipIds));
+    void edit(
+      sourceAppendRequest(clipId, media.id, markIn, markOut, rate),
+    );
+  };
+
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && /^(input|textarea|select)$/i.test(target.tagName)) return;
+      // Don't fire shortcuts when a modal dialog owns keyboard input
+      const modal = target?.closest('[role="dialog"][aria-modal="true"]');
+      if (modal) return;
       if (busy || !media || !rate) return;
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -118,11 +150,9 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
         e.preventDefault();
         stepBy(1);
       } else if (e.key === 'i' || e.key === 'I') {
-        setMarkIn(position);
-        setMessage(null);
+        handleMarkIn();
       } else if (e.key === 'o' || e.key === 'O') {
-        setMarkOut(position);
-        setMessage(null);
+        handleMarkOut();
       } else if (e.key === 'j' || e.key === 'J') {
         e.preventDefault();
         seekTo(markIn);
@@ -133,19 +163,7 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
         setMessage(null);
       } else if (e.key === 'e' || e.key === 'E') {
         e.preventDefault();
-        if (markIn > markOut) {
-          setMessage('Mark in is after mark out.');
-          return;
-        }
-        if (markOut + 1 > frameCount) {
-          setMessage('Mark out is past the last source frame.');
-          return;
-        }
-        setMessage(null);
-        const clipId = formatId('clp', nextId('clp', usedClipIds));
-        void edit(
-          sourceAppendRequest(clipId, media.id, markIn, markOut, rate),
-        );
+        handleAppend();
       }
     };
     window.addEventListener('keydown', handler);
@@ -249,6 +267,15 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
         </Button>
         <Button onClick={toggleMute} disabled={preview.kind !== 'video'} style={{ fontSize: 11 }} aria-label={muted ? 'Unmute preview audio' : 'Mute preview audio'}>
           {muted ? '🔇' : '🔊'}
+        </Button>
+        <Button onClick={handleMarkIn} disabled={busy || !rate} style={{ fontSize: 11 }} aria-label="Mark in (I)" title="Mark in (I)">
+          Mark In
+        </Button>
+        <Button onClick={handleMarkOut} disabled={busy || !rate} style={{ fontSize: 11 }} aria-label="Mark out (O)" title="Mark out (O)">
+          Mark Out
+        </Button>
+        <Button onClick={handleAppend} disabled={busy || !rate} style={{ fontSize: 11 }} aria-label="Append to timeline (E)" title="Append to timeline (E)">
+          Append
         </Button>
         <span className="SourceMonitor-hints">←/→ step frame · I mark in · O mark out · J jump to in · K jump to out · E append</span>
       </div>
