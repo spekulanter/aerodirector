@@ -306,8 +306,11 @@ export function OneTap({ setScreen }: OneTapProps) {
                 <option key={t.id} value={t.id}>{t.name}{t.builtin ? ' (built-in)' : ''}</option>
               ))}
             </select>
+            {selectedTemplate?.description && (
+              <small style={{ opacity: 0.7 }}>{selectedTemplate.description}</small>
+            )}
             {selectedTemplate && !settingsMatch(selectedTemplate, { style, pacing, transition: transitionPreset }) && (
-              <span role="note">Settings differ from “{selectedTemplate.name}”.</span>
+              <span role="note">Settings differ from "{selectedTemplate.name}".</span>
             )}
             <input
               type="text"

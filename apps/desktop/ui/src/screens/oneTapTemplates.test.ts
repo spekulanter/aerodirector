@@ -266,4 +266,35 @@ assert(BUILTIN_TEMPLATES.length >= 2 && listTemplates().every((t) => t.builtin),
   assert(back[0].style === 'Highlight' && back[1].pacing === 'Relaxed', 'settings preserved');
 }
 
+// --- Built-in use-case presets ---
+{
+  assert(BUILTIN_TEMPLATES.length === 8, `8 built-in presets (got ${BUILTIN_TEMPLATES.length})`);
+  const ids = new Set(BUILTIN_TEMPLATES.map((t) => t.id));
+  assert(ids.size === BUILTIN_TEMPLATES.length, 'all built-in ids unique');
+  for (const t of BUILTIN_TEMPLATES) {
+    assert(t.builtin === true, `${t.id} is builtin`);
+    assert(t.id.startsWith('builtin:'), `${t.id} has builtin: prefix`);
+    assert(typeof t.description === 'string' && t.description.length > 0, `${t.id} has description`);
+    assert(t.description!.length <= 100, `${t.id} description is concise`);
+  }
+  // New presets exist with expected ids
+  const expected = ['builtin:travel-story', 'builtin:talking-head', 'builtin:social-highlights', 'builtin:event-recap', 'builtin:product-showcase'];
+  for (const id of expected) assert(ids.has(id), `preset ${id} exists`);
+  // Differentiation: no two presets share the exact same (style, pacing, transition) triple
+  const triples = new Set(BUILTIN_TEMPLATES.map((t) => `${t.style}|${t.pacing}|${t.transition}`));
+  assert(triples.size === BUILTIN_TEMPLATES.length, 'all presets have distinct style/pacing/transition');
+  // Coverage: every pacing and transition value is used by at least one preset
+  const pacings = new Set(BUILTIN_TEMPLATES.map((t) => t.pacing));
+  const transitions = new Set(BUILTIN_TEMPLATES.map((t) => t.transition));
+  assert(pacings.has('Relaxed') && pacings.has('Balanced') && pacings.has('Fast'), 'all pacing values covered');
+  assert(transitions.has('NONE') && transitions.has('FADE_SHORT') && transitions.has('FADE_MEDIUM') && transitions.has('FADE_LONG'), 'all transition values covered');
+  // Description does not leak into storage — user templates remain id+name+settings only
+  reset();
+  const r = saveTemplate('Mine', { style: 'Cinematic', pacing: 'Fast', transition: 'FADE_MEDIUM' });
+  assert(r.ok, 'user save ok');
+  const stored = JSON.parse(store.get(KEY)!);
+  const entry = stored.templates[0];
+  assert(!('description' in entry), 'user template has no description in storage');
+}
+
 console.log('oneTapTemplates: all tests passed');
