@@ -9,6 +9,9 @@ import { nativeApi } from '../api/native';
 import { useJobs } from '../project/jobStore';
 import { applyPickerResult, canRetryExport, defaultExportName, resolveStartExport } from './exportModel';
 import { getSavedPreset, getSavedQuality, getSavedOutputDir, savePreset, saveQuality, saveOutputDir, directoryFromPath, buildOutputPath } from './exportPreferences';
+import { estimateExportFileSize } from './exportSizeEstimate';
+import { timelineContentDuration } from './exportDuration';
+import { formatFileSize } from '../api/time';
 import type { ExportPreset, ExportQuality } from '../bindings';
 
 function formatWallTime(ms: number): string {
@@ -23,7 +26,7 @@ interface ExportDialogProps {
 }
 
 export function ExportDialog({ onClose }: ExportDialogProps) {
-  const { mode } = useProject();
+  const { mode, state } = useProject();
   const { jobs, reconcileJob } = useJobs();
   const [demoProgress, setDemoProgress] = useState(-1);
 
@@ -45,6 +48,16 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
     const savedPreset = getSavedPreset();
     return buildOutputPath(getSavedOutputDir(), defaultExportName(savedPreset));
   });
+
+  // Calculate timeline duration in seconds for size estimation.
+  // Uses flicks (1/705600000s) from clips and converts to seconds.
+  const durationSeconds = state
+    ? timelineContentDuration(state.timeline.clips) / 705600000
+    : 0;
+
+  // Estimate output file size based on preset, quality, duration, and audio.
+  // Returns null if duration is missing/invalid.
+  const estimatedSize = estimateExportFileSize(preset, quality, durationSeconds, includeAudio);
 
   // Persist the preset across dialog close/reopen and app restart.
   useEffect(() => { savePreset(preset); }, [preset]);
@@ -211,6 +224,12 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                   <div style={{ fontSize: '0.85em', color: 'var(--color-text-secondary)', marginLeft: '0' }}>Higher bitrate, larger output — best for archiving</div>
                 </span>
               </label>
+              {estimatedSize !== null && (
+                <div style={{ marginTop: '8px', padding: '8px', backgroundColor: 'var(--color-bg-secondary)', borderRadius: '4px', fontSize: '0.9em' }}>
+                  <span style={{ color: 'var(--color-text-secondary)' }}>Approximate size: </span>
+                  <strong style={{ color: 'var(--color-text-primary)' }}>{formatFileSize(estimatedSize)}</strong>
+                </div>
+              )}
               <label>
                 <input
                   type="checkbox"
