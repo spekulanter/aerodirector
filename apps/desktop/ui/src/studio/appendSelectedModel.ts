@@ -1,6 +1,6 @@
-import type { EditRequest, MediaDescriptor } from '../bindings';
-import { formatId, nextId } from '../api/ids';
-import { frameToExactTime, parseFrameRate } from '../api/time';
+import type { EditRequest, MediaDescriptor } from '../bindings.ts';
+import { formatId, nextId } from '../api/ids.ts';
+import { frameToExactTime, parseFrameRate } from '../api/time.ts';
 
 export function buildAppendRequests(
   selectedIds: Set<string>,
@@ -17,12 +17,19 @@ export function buildAppendRequests(
     if (!rate) continue;
     const clipId = formatId('clp', counter);
     counter += 1n;
+    
+    // For audio files (frame_count=0), use duration instead of frame_count
+    const isAudio = m.frame_count === 0 && m.has_audio;
+    const sourceOut = isAudio
+      ? { num: m.duration.ticks, den: `${m.duration.time_base.den}` }
+      : frameToExactTime(BigInt(m.frame_count), rate);
+    
     requests.push({
       type: 'append',
       clip_id: clipId,
       media_id: m.id,
       source_in: frameToExactTime(0n, rate),
-      source_out: frameToExactTime(BigInt(m.frame_count), rate),
+      source_out: sourceOut,
     });
   }
   return requests;
