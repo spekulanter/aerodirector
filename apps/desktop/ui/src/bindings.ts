@@ -101,6 +101,22 @@ async registerMediaDev(descriptor: MediaDescriptor) : Promise<Result<null, ApiEr
     else return { status: "error", error: e  as any };
 }
 },
+async mediaRelink(mediaId: string, newPath: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("media_relink", { mediaId, newPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async mediaCheckExist() : Promise<Result<Record<string, boolean>, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("media_check_exist") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async importMedia(paths: string[]) : Promise<Result<number, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("import_media", { paths }) };
@@ -236,7 +252,19 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
 /**
  * Set per-clip transition duration in frames (0 = hard cut).
  */
-{ type: "set_transition"; clip_id: string; frames: number }
+{ type: "set_transition"; clip_id: string; frames: number } |
+/**
+ * Add a title overlay clip on the title track (T1).
+ */
+{ type: "add_title"; clip_id: string; text: string; at: number; duration: number } |
+/**
+ * Change the text of an existing title clip.
+ */
+{ type: "set_title_text"; clip_id: string; text: string } |
+/**
+ * Change the visual style of an existing title clip.
+ */
+{ type: "set_title_style"; clip_id: string; style: TitleStyle }
 /**
  * Exact seconds, used for offsets and mapped instants. Public fields permit
  * typed validation of untrusted input. Canonical form is reduced, den > 0;
@@ -299,6 +327,7 @@ export type RegenSummary = { style: OneTapStyle; scope: RegenScope; requested_se
  * False when the timeline already matched the plan: no revision was created.
  */
 changed: boolean; anchor_frames: number; target_frames: number; achieved_frames: number; shortfall_frames: number; anchor: ExactTime; target: ExactTime; achieved: ExactTime; shortfall: ExactTime; shortfall_reason: RegenShortfallReason | null; deleted_clips: number; added_clips: number; gaps_filled: number; analyzed_media: string[]; skipped_media: string[] }
+export type RelinkIdentity = { frame_rate: Rational32; time_base: Rational32; frame_count: number; duration: SrcTime; resolution: Resolution; has_audio: boolean }
 export type Resolution = { width: number; height: number }
 export type RevisionState = { revision: string; can_undo: boolean; can_redo: boolean }
 /**
@@ -325,8 +354,15 @@ export type SourceRuleKind =
  */
 export type SrcTime = { ticks: string; time_base: Rational32 }
 export type Thumbnail = { media_id: string; path: string }
+export type TitleAlignX = "left" | "center" | "right"
+export type TitleAlignY = "top" | "center" | "bottom"
+export type TitleStyle = { font_size: number; color: string; align_x: TitleAlignX; align_y: TitleAlignY }
 export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime; protected: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number }
-export type TimelineView = { clips: TimelineClip[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
+/**
+ * A title overlay clip on the title track (T1).
+ */
+export type TimelineTitleClip = { clip_id: string; text: string; sequence_start: number; duration: number; protected: boolean; style: TitleStyle }
+export type TimelineView = { clips: TimelineClip[]; title_clips: TimelineTitleClip[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
 
 /** tauri-specta globals **/
 

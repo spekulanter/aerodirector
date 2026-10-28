@@ -90,6 +90,13 @@ pub enum Command {
     SetAudioFadeOut { clip: ClipId, duration: SeqTime },
     /// Set per-clip transition duration in frames (0 = hard cut).
     SetTransition { clip: ClipId, frames: u64 },
+    /// Set the text of a title clip.
+    SetTitleText { clip: ClipId, text: String },
+    /// Set the visual style of a title clip (font_size, color, alignment).
+    SetTitleStyle {
+        clip: ClipId,
+        style: crate::model::TitleStyle,
+    },
 }
 
 impl Command {
@@ -110,6 +117,8 @@ impl Command {
             Command::SetAudioFadeIn { .. } => "set_audio_fade_in",
             Command::SetAudioFadeOut { .. } => "set_audio_fade_out",
             Command::SetTransition { .. } => "set_transition",
+            Command::SetTitleText { .. } => "set_title_text",
+            Command::SetTitleStyle { .. } => "set_title_style",
         }
     }
 }
@@ -504,6 +513,35 @@ impl Compiler {
                 let (track, _, c) = self.locate(*clip)?;
                 let mut after = c.clone();
                 after.transition_in_frames = *frames;
+                self.update(track, &c, after);
+                Ok(())
+            }
+            Command::SetTitleText { clip, text } => {
+                let (track, _, c) = self.locate(*clip)?;
+                let existing_style = match &c.content {
+                    ClipContent::Title { style, .. } => style.clone(),
+                    _ => return Err(CommandError::NoChange),
+                };
+                let mut after = c.clone();
+                after.content = ClipContent::Title {
+                    text: text.clone(),
+                    style: existing_style,
+                };
+                self.update(track, &c, after);
+                Ok(())
+            }
+            Command::SetTitleStyle { clip, style } => {
+                let (track, _, c) = self.locate(*clip)?;
+                let existing_text = match &c.content {
+                    ClipContent::Title { text, .. } => text.clone(),
+                    _ => return Err(CommandError::NoChange),
+                };
+                let validated = style.validate();
+                let mut after = c.clone();
+                after.content = ClipContent::Title {
+                    text: existing_text,
+                    style: validated,
+                };
                 self.update(track, &c, after);
                 Ok(())
             }

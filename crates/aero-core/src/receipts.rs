@@ -482,6 +482,14 @@ enum ReceiptCommand {
         clip: ClipId,
         frames: u64,
     },
+    SetTitleText {
+        clip: ClipId,
+        text: String,
+    },
+    SetTitleStyle {
+        clip: ClipId,
+        style: crate::model::TitleStyle,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -545,6 +553,8 @@ impl From<Command> for ReceiptCommand {
             Command::SetAudioFadeIn { clip, duration } => Self::SetAudioFadeIn { clip, duration },
             Command::SetAudioFadeOut { clip, duration } => Self::SetAudioFadeOut { clip, duration },
             Command::SetTransition { clip, frames } => Self::SetTransition { clip, frames },
+            Command::SetTitleText { clip, text } => Self::SetTitleText { clip, text },
+            Command::SetTitleStyle { clip, style } => Self::SetTitleStyle { clip, style },
         }
     }
 }
@@ -607,6 +617,8 @@ impl From<ReceiptCommand> for Command {
                 Self::SetAudioFadeOut { clip, duration }
             }
             ReceiptCommand::SetTransition { clip, frames } => Self::SetTransition { clip, frames },
+            ReceiptCommand::SetTitleText { clip, text } => Self::SetTitleText { clip, text },
+            ReceiptCommand::SetTitleStyle { clip, style } => Self::SetTitleStyle { clip, style },
         }
     }
 }
