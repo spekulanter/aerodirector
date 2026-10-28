@@ -22,6 +22,7 @@
     "allow-undo",
     "allow-redo",
     "allow-media-relink",
+    "allow-media-check-exist",
     "allow-import-media",
     "allow-render-preview",
     "allow-export-preset",
