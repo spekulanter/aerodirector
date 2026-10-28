@@ -9,17 +9,18 @@ import { Inspector } from '../studio/Inspector';
 import { ExportDialog } from '../studio/ExportDialog';
 import { EmptyState } from '../components/EmptyState';
 import { Button } from '../components/Button';
+import { buildAppendRequests } from '../studio/appendSelectedModel';
 
 interface StudioProps {
   setScreen: (s: Screen) => void;
 }
 
 export function Studio({ setScreen }: StudioProps) {
-  const { mode, state, openProject } = useProject();
+  const { mode, state, openProject, edit, busy } = useProject();
   const [showExport, setShowExport] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [lastClickedId, setLastClickedId] = useState<string | null>(null);
-  
+
   const media = useMemo(
     () => state?.media.find((m) => m.id === lastClickedId) ?? null,
     [state, lastClickedId],
@@ -40,6 +41,17 @@ export function Studio({ setScreen }: StudioProps) {
       setSelectedIds(new Set([id]));
     }
     setLastClickedId(id);
+  };
+
+  const handleAppendSelected = () => {
+    if (!state || selectedIds.size === 0) return;
+    const requests = buildAppendRequests(
+      selectedIds,
+      state.media,
+      state.timeline.clips.map((c) => c.clip_id),
+    );
+    if (requests.length === 0) return;
+    void edit(requests);
   };
 
   if (state === null) {
@@ -64,6 +76,8 @@ export function Studio({ setScreen }: StudioProps) {
             thumbnails={state.thumbnails}
             selectedIds={selectedIds}
             onPick={handleMediaPick}
+            onAppendSelected={handleAppendSelected}
+            busy={busy}
           />
         </div>
         <div className="Studio-center">

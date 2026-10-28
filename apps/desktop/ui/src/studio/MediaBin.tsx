@@ -2,15 +2,18 @@ import type { MediaDescriptor, Thumbnail } from '../bindings';
 import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import React, { useState } from 'react';
+import { Button } from '../components/Button';
 
 interface MediaBinProps {
   media: MediaDescriptor[];
   thumbnails?: Thumbnail[];
   selectedIds: Set<string>;
   onPick: (id: string, event: { shiftKey: boolean; ctrlKey: boolean; rangeIds?: string[] }) => void;
+  onAppendSelected?: () => void;
+  busy?: boolean;
 }
 
-export function MediaBin({ media, thumbnails = [], selectedIds, onPick }: MediaBinProps) {
+export function MediaBin({ media, thumbnails = [], selectedIds, onPick, onAppendSelected, busy }: MediaBinProps) {
   const [lastClickedId, setLastClickedId] = useState<string | null>(null);
   const getThumbnailSrc = (mediaId: string) => {
     const thumb = thumbnails.find(t => t.media_id === mediaId);
@@ -42,7 +45,14 @@ export function MediaBin({ media, thumbnails = [], selectedIds, onPick }: MediaB
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
       <div style={{ padding: 'var(--space-2)', borderBottom: '1px solid var(--color-border)' }}>
-        Media Bin{selectedIds.size > 0 ? ` (${selectedIds.size} selected)` : ''}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+          <span>Media Bin{selectedIds.size > 0 ? ` (${selectedIds.size} selected)` : ''}</span>
+          {selectedIds.size > 0 && onAppendSelected && (
+            <Button onClick={onAppendSelected} disabled={busy} style={{ fontSize: '11px', padding: '2px 6px' }}>
+              Append to Timeline
+            </Button>
+          )}
+        </div>
         {selectedIds.size > 0 && (
           <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '2px' }}>
             <kbd>Shift</kbd>+click range · <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+click toggle
