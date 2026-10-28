@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ND Filter Calculator</title>
+  <link rel="stylesheet" href="nd-filter-calc.css">
+</head>
+<body>
+  <h1>&#127916; ND Filter Calculator</h1>
+
+  <div class="calc-mode"></div>
+
+  <div id="inputs-container"></div>
+
+  <div id="result-container" class="result-container"></div>
+
+  <div class="hint">
+    <strong>180&deg; shutter rule:</strong> For cinematic motion blur, shutter = 1/(2&times;fps).<br>
+    <strong>Find ND Filter:</strong> Enter scene EV, fps, aperture, ISO &rarr; recommended ND strength.<br>
+    <strong>Check Exposure:</strong> Select an ND filter and see the resulting shutter speed.<br>
+    <strong>Examples:</strong> Sunny (EV 14) at 25fps, f/2.8, ISO 100 &rarr; ND8 (3 stops).
+  </div>
+
+  <script type="module" src="nd-filter-ui.js"></script>
+</body>
+</html>
