@@ -128,10 +128,11 @@ pub enum EditRequest {
         clip_id: ClipId,
         duration: SeqTime,
     },
-    /// Set per-clip transition duration in frames (0 = hard cut).
+    /// Set per-clip transition duration and kind (0 = hard cut).
     SetTransition {
         clip_id: ClipId,
         frames: u64,
+        kind: String,
     },
 }
 
@@ -159,6 +160,7 @@ pub struct TimelineClip {
     pub audio_fade_in: SeqTime,
     pub audio_fade_out: SeqTime,
     pub transition_in_frames: u64,
+    pub transition_kind: String,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -486,9 +488,10 @@ impl ProjectSession {
                 clip: clip_id,
                 duration,
             },
-            EditRequest::SetTransition { clip_id, frames } => Command::SetTransition {
+            EditRequest::SetTransition { clip_id, frames, kind } => Command::SetTransition {
                 clip: clip_id,
                 frames,
+                kind,
             },
         })
     }
@@ -599,6 +602,7 @@ impl ProjectSession {
                         audio_fade_in: clip.audio_fade_in,
                         audio_fade_out: clip.audio_fade_out,
                         transition_in_frames: clip.transition_in_frames,
+                        transition_kind: clip.transition_kind.clone(),
                     });
                 }
             }
