@@ -7,7 +7,7 @@ import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { nativeApi } from '../api/native';
 import type { OneTapStyle } from '../bindings';
-import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, REGENERATE_EXPLAINER, submitBlockReason, validateSoundtrackPath } from './oneTapModel';
+import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, REGENERATE_EXPLAINER, submitBlockReason, validateSoundtrackPath, type SoundtrackMix } from './oneTapModel';
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 
@@ -23,6 +23,7 @@ export function OneTap({ setScreen }: OneTapProps) {
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
   const [soundtrackPath, setSoundtrackPath] = useState<string | null>(null);
+  const [soundtrackMix, setSoundtrackMix] = useState<SoundtrackMix>('Balanced');
 
   const [cancelling, setCancelling] = useState(false);
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
@@ -89,7 +90,7 @@ export function OneTap({ setScreen }: OneTapProps) {
     setStaleNote(false);
     // The job store captures the session before awaiting, deduplicates, and
     // keeps ownership correct even if this screen unmounts meanwhile.
-    const error = await submitGeneration(formKind, state.revision.revision, style, parsed.seconds, formKind === 'OneTap' ? soundtrackPath : null);
+    const error = await submitGeneration(formKind, state.revision.revision, style, parsed.seconds, formKind === 'OneTap' ? soundtrackPath : null, formKind === 'OneTap' ? soundtrackMix : undefined);
     if (error !== null) setErrorMsg(error);
   };
 
@@ -257,6 +258,20 @@ export function OneTap({ setScreen }: OneTapProps) {
               {soundtrackPath === null && (
                 <div style={{ fontSize: '0.85em', color: '#666' }}>
                   No soundtrack — source clip audio will be used as-is.
+                </div>
+              )}
+              {soundtrackPath !== null && soundtrackValidation?.ok && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '8px' }}>
+                  <label style={{ fontSize: '0.9em' }}><strong>Soundtrack Level</strong></label>
+                  {(['Subtle', 'Balanced', 'Prominent'] as const).map((mix) => (
+                    <label key={mix} style={{ fontSize: '0.85em' }}>
+                      <input type="radio" checked={soundtrackMix === mix} onChange={() => setSoundtrackMix(mix)} />
+                      {mix}
+                      {mix === 'Subtle' && ' (−12 dB)'}
+                      {mix === 'Balanced' && ' (−6 dB)'}
+                      {mix === 'Prominent' && ' (0 dB)'}
+                    </label>
+                  ))}
                 </div>
               )}
             </div>
