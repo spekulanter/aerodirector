@@ -110,6 +110,24 @@ export function quickAdjustSubmitBlockReason({
   return null;
 }
 
+// Count clips the user has marked as protected. Both scope options preserve
+// protected clips, so showing this count helps the user understand how much
+// of the timeline is anchored before submitting a regeneration.
+export function countProtectedClips(clips: readonly { protected: boolean }[]): number {
+  let n = 0;
+  for (let i = 0; i < clips.length; i++) {
+    if (clips[i].protected) n++;
+  }
+  return n;
+}
+
+// Human-readable label for the protected clip context line.
+// "3 of 8 clips protected" or "No clips protected" when none are.
+export function formatProtectedClipLabel(protectedCount: number, totalClips: number): string {
+  if (protectedCount === 0) return 'No clips protected';
+  return `${protectedCount} of ${totalClips} clips protected`;
+}
+
 // Re-export classifyJob from oneTapModel since the dispositions are the same.
 // Quick Adjust uses the same job states: pending, running, applied, applied_unsaved, failed, cancelled.
 export { classifyJob } from './oneTapModel.ts';

@@ -106,4 +106,43 @@ const presets = [30, 60, 90];
   assert(r.preset === 90, 'exactly 90s suggests 90s preset');
 }
 
+// Protected clip count: count clips with protected === true.
+import { countProtectedClips, formatProtectedClipLabel } from './quickAdjustModel.ts';
+
+assert(countProtectedClips([]) === 0, 'empty timeline has 0 protected');
+assert(countProtectedClips([{ protected: false }]) === 0, 'single unprotected clip');
+assert(countProtectedClips([{ protected: true }]) === 1, 'single protected clip');
+assert(
+  countProtectedClips([
+    { protected: true },
+    { protected: false },
+    { protected: true },
+    { protected: false },
+    { protected: true },
+  ]) === 3,
+  '3 of 5 clips protected',
+);
+assert(
+  countProtectedClips([
+    { protected: false },
+    { protected: false },
+    { protected: false },
+  ]) === 0,
+  'no clips protected in all-unprotected timeline',
+);
+assert(
+  countProtectedClips([
+    { protected: true },
+    { protected: true },
+  ]) === 2,
+  'all clips protected',
+);
+
+// Protected clip label: human-readable context for scope selection.
+assert(formatProtectedClipLabel(0, 0) === 'No clips protected', 'no clips at all');
+assert(formatProtectedClipLabel(0, 5) === 'No clips protected', 'none protected out of 5');
+assert(formatProtectedClipLabel(1, 5) === '1 of 5 clips protected', '1 of 5');
+assert(formatProtectedClipLabel(3, 8) === '3 of 8 clips protected', '3 of 8');
+assert(formatProtectedClipLabel(5, 5) === '5 of 5 clips protected', 'all protected');
+
 console.log('quickAdjustModel: all checks passed');
