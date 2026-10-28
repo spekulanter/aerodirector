@@ -7,8 +7,8 @@ use aero_core::{
     time::{FrameRate, Rational32, SrcTime},
 };
 use aero_planner::{
-    ApplyError, Decision, PRESET_SECONDS, Plan, PlanError, PlanRequest, Shortfall, SkipReason,
-    Style, apply_initial_plan, plan,
+    ApplyError, Decision, Pacing, PRESET_SECONDS, Plan, PlanError, PlanRequest, Shortfall,
+    SkipReason, Style, apply_initial_plan, plan,
 };
 use aero_render::{OutputResolution, RenderGraph};
 
@@ -65,6 +65,17 @@ fn windows(count: u64, len: u64) -> Vec<(u64, u64, u16)> {
 fn request(style: Style, target_seconds: u32, sequence_rate: FrameRate) -> PlanRequest {
     PlanRequest {
         style,
+        pacing: Pacing::Balanced,
+        target_seconds,
+        sequence_rate,
+        first_clip_id: ClipId(100),
+    }
+}
+
+fn request_with_pacing(style: Style, pacing: Pacing, target_seconds: u32, sequence_rate: FrameRate) -> PlanRequest {
+    PlanRequest {
+        style,
+        pacing,
         target_seconds,
         sequence_rate,
         first_clip_id: ClipId(100),
@@ -774,4 +785,65 @@ fn single_media_plan_is_unaffected_by_per_media_cap() {
         Decision::Skipped(SkipReason::MediaCapReached { .. })
     )));
     assert_disjoint(&p);
+}
+
+// Pacing presets: Relaxed produces fewer, longer clips; Fast produces more, shorter clips.
+#[test]
+fn pacing_relaxed_produces_fewer_clips_than_balanced() {
+    let rate = FrameRate::Fps30;
+    let m1 = media(1, (30, 1), 300);
+    let m2 = media(2, (30, 1), 300);
+    let r1 = report((30, 1), 300, &windows(10, 30));
+    let r2 = report((30, 1), 300, &windows(10, 30));
+    let media = vec![m1, m2];
+    let reports = vec![(MediaId(1), r1), (MediaId(2), r2)];
+
+    let balanced = plan(&request_with_pacing(Style::Highlight, Pacing::Balanced, 30, rate), &media, &reports).unwrap();
+    let relaxed = plan(&request_with_pacing(Style::Highlight, Pacing::Relaxed, 30, rate), &media, &reports).unwrap();
+
+    // Relaxed allows longer clips (6s max for Highlight), so fewer clips needed.
+    assert!(relaxed.clips.len() <= balanced.clips.len(),
+        "relaxed ({}) should produce <= clips than balanced ({})", relaxed.clips.len(), balanced.clips.len());
+}
+
+#[test]
+fn pacing_fast_produces_more_clips_than_balanced() {
+    let rate = FrameRate::Fps30;
+    let m1 = media(1, (30, 1), 300);
+    let m2 = media(2, (30, 1), 300);
+    let r1 = report((30, 1), 300, &windows(20, 15));
+    let r2 = report((30, 1), 300, &windows(20, 15));
+    let media = vec![m1, m2];
+    let reports = vec![(MediaId(1), r1), (MediaId(2), r2)];
+
+    let balanced = plan(&request_with_pacing(Style::Highlight, Pacing::Balanced, 30, rate), &media, &reports).unwrap();
+    let fast = plan(&request_with_pacing(Style::Highlight, Pacing::Fast, 30, rate), &media, &reports).unwrap();
+
+    // Fast allows shorter clips (1-2s max for Highlight), so more clips fit.
+    assert!(fast.clips.len() >= balanced.clips.len(),
+        "fast ({}) should produce >= clips than balanced ({})", fast.clips.len(), balanced.clips.len());
+}
+
+#[test]
+fn pacing_cinematic_relaxed_allows_16_second_clips() {
+    let rate = FrameRate::Fps30;
+    let m = media(1, (30, 1), 480);
+    let r = report((30, 1), 480, &[(0, 480, 900)]);
+    let media = vec![m];
+    let reports = vec![(MediaId(1), r)];
+
+    // Relaxed Cinematic: max 16s → the full 480-frame (16s) candidate fits.
+    let relaxed = plan(&request_with_pacing(Style::Cinematic, Pacing::Relaxed, 30, rate), &media, &reports).unwrap();
+    assert_eq!(relaxed.clips.len(), 1);
+    assert_eq!(relaxed.clips[0].sequence_frames, 480);
+
+    // Balanced Cinematic: max 8s → candidate capped at 240 frames.
+    let balanced = plan(&request_with_pacing(Style::Cinematic, Pacing::Balanced, 30, rate), &media, &reports).unwrap();
+    assert_eq!(balanced.clips.len(), 1);
+    assert_eq!(balanced.clips[0].sequence_frames, 240);
+
+    // Fast Cinematic: max 4s → candidate capped at 120 frames.
+    let fast = plan(&request_with_pacing(Style::Cinematic, Pacing::Fast, 30, rate), &media, &reports).unwrap();
+    assert_eq!(fast.clips.len(), 1);
+    assert_eq!(fast.clips[0].sequence_frames, 120);
 }

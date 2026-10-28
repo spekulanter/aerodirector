@@ -55,23 +55,23 @@ assert(eligibilityMessage({ mode: 'native', project: { mediaCount: 2, clipCount:
 
 // Plan context summary: human-readable description of what a submission will do.
 assert(
-  planContextSummary('OneTap', 'Highlight', 30, 5, 0) === 'Create a 30s Highlight from 5 media items',
+  planContextSummary('OneTap', 'Highlight', 'Balanced', 30, 5, 0) === 'Create a 30s Highlight (Balanced) from 5 media items',
   'One Tap summary with multiple media',
 );
 assert(
-  planContextSummary('OneTap', 'Cinematic', 60, 1, 0) === 'Create a 60s Cinematic from 1 media item',
+  planContextSummary('OneTap', 'Cinematic', 'Relaxed', 60, 1, 0) === 'Create a 60s Cinematic (Relaxed) from 1 media item',
   'One Tap summary singular media',
 );
 assert(
-  planContextSummary('Regenerate', 'Highlight', 45, 3, 2) === 'Regenerate tail (2 clips on timeline) — 45s Highlight',
+  planContextSummary('Regenerate', 'Highlight', 'Fast', 45, 3, 2) === 'Regenerate tail (2 clips on timeline) — 45s Highlight (Fast)',
   'Regenerate summary with multiple clips',
 );
 assert(
-  planContextSummary('Regenerate', 'Cinematic', 90, 4, 1) === 'Regenerate tail (1 clip on timeline) — 90s Cinematic',
+  planContextSummary('Regenerate', 'Cinematic', 'Balanced', 90, 4, 1) === 'Regenerate tail (1 clip on timeline) — 90s Cinematic (Balanced)',
   'Regenerate summary singular clip',
 );
 assert(
-  planContextSummary('OneTap', 'Highlight', 15, 0, 0) === 'Create a 15s Highlight from 0 media items',
+  planContextSummary('OneTap', 'Highlight', 'Balanced', 15, 0, 0) === 'Create a 15s Highlight (Balanced) from 0 media items',
   'Zero media still renders (eligibility gate blocks submit separately)',
 );
 

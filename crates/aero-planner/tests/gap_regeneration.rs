@@ -63,6 +63,7 @@ fn windows(count: u64, len: u64) -> Vec<(u64, u64, u16)> {
 fn request(style: Style, target_seconds: u32, rate: FrameRate, first: u64) -> PlanRequest {
     PlanRequest {
         style,
+        pacing: aero_planner::Pacing::Balanced,
         target_seconds,
         sequence_rate: rate,
         first_clip_id: ClipId(first),

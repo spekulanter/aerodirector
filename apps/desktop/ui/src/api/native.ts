@@ -64,12 +64,12 @@ export const nativeApi = {
     unwrapResult(await commands.renderPreview(expectedRevision)),
   exportPreset: async (preset: ExportPreset, outPath: string, overwrite: boolean, includeAudio: boolean): Promise<number> =>
     unwrapResult(await commands.exportPreset(preset, outPath, overwrite, includeAudio)),
-  oneTap: async (expectedRevision: string, style: 'Cinematic' | 'Highlight', targetSeconds: number): Promise<number> =>
-    unwrapResult(await commands.oneTap(expectedRevision, style, targetSeconds)),
-  regenerateTail: async (expectedRevision: string, style: 'Cinematic' | 'Highlight', targetSeconds: number): Promise<number> =>
-    unwrapResult(await commands.regenerateTail(expectedRevision, style, targetSeconds)),
-  regenerateUnprotected: async (expectedRevision: string, style: 'Cinematic' | 'Highlight', targetSeconds: number): Promise<number> =>
-    unwrapResult(await commands.regenerateUnprotected(expectedRevision, style, targetSeconds)),
+  oneTap: async (expectedRevision: string, style: 'Cinematic' | 'Highlight', pacing: 'Relaxed' | 'Balanced' | 'Fast', targetSeconds: number): Promise<number> =>
+    unwrapResult(await commands.oneTap(expectedRevision, style, pacing, targetSeconds)),
+  regenerateTail: async (expectedRevision: string, style: 'Cinematic' | 'Highlight', pacing: 'Relaxed' | 'Balanced' | 'Fast', targetSeconds: number): Promise<number> =>
+    unwrapResult(await commands.regenerateTail(expectedRevision, style, pacing, targetSeconds)),
+  regenerateUnprotected: async (expectedRevision: string, style: 'Cinematic' | 'Highlight', pacing: 'Relaxed' | 'Balanced' | 'Fast', targetSeconds: number): Promise<number> =>
+    unwrapResult(await commands.regenerateUnprotected(expectedRevision, style, pacing, targetSeconds)),
   cancelJob: async (id: number): Promise<null> =>
     unwrapResult(await commands.cancelJob(id)),
   jobStatus: async (id: number): Promise<JobStatus> =>

@@ -3,7 +3,7 @@
 use aero_api::MediaDescriptor;
 use aero_core::ids::{ClipId, MediaId};
 use aero_core::time::{FrameRate, SrcTime};
-use aero_planner::{PlanRequest, Style, plan};
+use aero_planner::{Pacing, PlanRequest, Style, plan};
 
 const RATE: FrameRate = FrameRate::Fps29_97;
 
@@ -65,6 +65,7 @@ fn report() -> (MediaId, aero_analysis::AnalysisReport) {
 fn cinematic_style_sets_24_frame_transitions() {
     let request = PlanRequest {
         style: Style::Cinematic,
+        pacing: Pacing::Balanced,
         target_seconds: 6,
         sequence_rate: RATE,
         first_clip_id: ClipId(1),
@@ -96,6 +97,7 @@ fn cinematic_style_sets_24_frame_transitions() {
 fn highlight_style_uses_hard_cuts() {
     let request = PlanRequest {
         style: Style::Highlight,
+        pacing: Pacing::Balanced,
         target_seconds: 3,
         sequence_rate: RATE,
         first_clip_id: ClipId(1),
@@ -117,6 +119,7 @@ fn highlight_style_uses_hard_cuts() {
 fn plan_requests_include_set_transition_commands() {
     let request = PlanRequest {
         style: Style::Cinematic,
+        pacing: Pacing::Balanced,
         target_seconds: 3,
         sequence_rate: RATE,
         first_clip_id: ClipId(1),

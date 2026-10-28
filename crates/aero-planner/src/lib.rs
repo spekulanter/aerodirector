@@ -27,17 +27,38 @@ pub use regen::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
-    /// Longer cuts (up to 8 s) placed in chronological source order.
+    /// Longer cuts placed in chronological source order.
     Cinematic,
-    /// Short cuts (up to 3 s) placed best-score first.
+    /// Short cuts placed best-score first.
     Highlight,
 }
 
+/// Pacing preset: controls the maximum clip duration, affecting how fast the
+/// generated timeline cuts between shots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pacing {
+    /// Longer clips (2× balanced): slower, more contemplative editing rhythm.
+    Relaxed,
+    /// Default clip durations (Cinematic: 8s, Highlight: 3s).
+    Balanced,
+    /// Shorter clips (½× balanced): faster, more energetic editing rhythm.
+    Fast,
+}
+
 impl Style {
-    const fn max_clip_seconds(self) -> i128 {
-        match self {
+    /// Maximum clip duration in seconds, adjusted by the pacing preset.
+    const fn max_clip_seconds(self, pacing: Pacing) -> i128 {
+        let base = match self {
             Style::Cinematic => 8,
             Style::Highlight => 3,
+        };
+        match pacing {
+            Pacing::Relaxed => base * 2,
+            Pacing::Balanced => base,
+            Pacing::Fast => {
+                let half = base / 2;
+                if half < 1 { 1 } else { half }
+            }
         }
     }
 }
@@ -53,6 +74,7 @@ const BOOKEND_FADE: SeqTime = SeqTime(FLICKS_PER_SECOND);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlanRequest {
     pub style: Style,
+    pub pacing: Pacing,
     pub target_seconds: u32,
     pub sequence_rate: FrameRate,
     /// Clips get `first_clip_id`, `first_clip_id + 1`, ... in timeline order.
@@ -303,6 +325,7 @@ fn to_u64(v: i128) -> Result<u64, PlanError> {
 
 fn build_pool<'a>(
     style: Style,
+    pacing: Pacing,
     sequence_rate: FrameRate,
     media: &[MediaDescriptor],
     reports: &'a [(MediaId, AnalysisReport)],
@@ -356,7 +379,7 @@ fn build_pool<'a>(
         let duration_den = i128::from(tb.den);
         let (a, b) = (sd * qn, sn * qd);
         let g = gcd(a, b);
-        let cap = Style::max_clip_seconds(style) * sn / sd;
+        let cap = Style::max_clip_seconds(style, pacing) * sn / sd;
         for c in &report.candidates {
             let (i, o) = (c.source_in_frame, c.source_out_frame);
             if i >= o || o > d.frame_count || i128::from(o) * sd * duration_den > duration_num * sn
@@ -546,7 +569,7 @@ pub fn plan(
         Style::Highlight => MAX_BATCH_COMMANDS - 2,
     };
 
-    let mut pool = build_pool(request.style, request.sequence_rate, media, reports)?;
+    let mut pool = build_pool(request.style, request.pacing, request.sequence_rate, media, reports)?;
     sort_pool(&mut pool);
     // Per-media clip cap: divide the total clip budget evenly across all
     // media sources that contributed candidates, so the initial plan draws

@@ -78,6 +78,12 @@ pub enum OneTapStyle {
     Cinematic,
     Highlight,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
+pub enum OneTapPacing {
+    Relaxed,
+    Balanced,
+    Fast,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
 pub enum OneTapShortfall {
     InsufficientCandidates,
@@ -698,12 +704,14 @@ pub fn one_tap(
     state: State<'_, AppState>,
     expected_revision: Rev,
     style: OneTapStyle,
+    pacing: OneTapPacing,
     target_seconds: u32,
 ) -> Result<u32, ApiError> {
     start_one_tap(
         &state,
         expected_revision,
         style,
+        pacing,
         target_seconds,
         cache_root(&app)?,
         ffmpeg_program(),
@@ -827,6 +835,7 @@ fn start_one_tap(
     state: &AppState,
     expected: Rev,
     style: OneTapStyle,
+    pacing: OneTapPacing,
     target_seconds: u32,
     root: PathBuf,
     ffmpeg: PathBuf,
@@ -845,6 +854,11 @@ fn start_one_tap(
         style: match style {
             OneTapStyle::Cinematic => Style::Cinematic,
             OneTapStyle::Highlight => Style::Highlight,
+        },
+        pacing: match pacing {
+            OneTapPacing::Relaxed => aero_planner::Pacing::Relaxed,
+            OneTapPacing::Balanced => aero_planner::Pacing::Balanced,
+            OneTapPacing::Fast => aero_planner::Pacing::Fast,
         },
         target_seconds,
         sequence_rate: settings.0,
@@ -935,12 +949,14 @@ pub fn regenerate_tail(
     state: State<'_, AppState>,
     expected_revision: Rev,
     style: OneTapStyle,
+    pacing: OneTapPacing,
     target_seconds: u32,
 ) -> Result<u32, ApiError> {
     start_regeneration(
         &state,
         expected_revision,
         style,
+        pacing,
         target_seconds,
         RegenScope::EndOfTimeline,
         cache_root(&app)?,
@@ -956,12 +972,14 @@ pub fn regenerate_unprotected(
     state: State<'_, AppState>,
     expected_revision: Rev,
     style: OneTapStyle,
+    pacing: OneTapPacing,
     target_seconds: u32,
 ) -> Result<u32, ApiError> {
     start_regeneration(
         &state,
         expected_revision,
         style,
+        pacing,
         target_seconds,
         RegenScope::AllUnprotectedParts,
         cache_root(&app)?,
@@ -1003,6 +1021,7 @@ pub(crate) fn start_regeneration(
     state: &AppState,
     expected: Rev,
     style: OneTapStyle,
+    pacing: OneTapPacing,
     target_seconds: u32,
     scope: RegenScope,
     root: PathBuf,
@@ -1031,6 +1050,11 @@ pub(crate) fn start_regeneration(
         style: match style {
             OneTapStyle::Cinematic => Style::Cinematic,
             OneTapStyle::Highlight => Style::Highlight,
+        },
+        pacing: match pacing {
+            OneTapPacing::Relaxed => aero_planner::Pacing::Relaxed,
+            OneTapPacing::Balanced => aero_planner::Pacing::Balanced,
+            OneTapPacing::Fast => aero_planner::Pacing::Fast,
         },
         target_seconds,
         sequence_rate: settings.0,
