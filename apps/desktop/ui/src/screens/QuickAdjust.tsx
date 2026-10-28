@@ -146,6 +146,11 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
       })
       .finally(() => {
         transitionEditInFlight.current = false;
+        // Trigger a re-render so the effect re-evaluates for the latest applied job.
+        // Without this, if the user reset while the edit was pending and a new job
+        // has since been applied, the effect would not re-fire because refs don't
+        // trigger re-renders. Incrementing generation causes the effect to re-run.
+        setTransitionGeneration((g) => g + 1);
       });
   }, [disposition, jobId, state, transitionPreset, effectiveRate, edit, transitionEditDone, transitionGeneration]);
 

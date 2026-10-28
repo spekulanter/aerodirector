@@ -22,18 +22,23 @@ export interface RationalRate {
 
 /**
  * Parse a FrameRate string (e.g. "30000/1001", "24/1") into a rational {num, den}.
- * Strictly validates: each component must be all digits, no partial matches.
- * Returns null if the string is malformed.
+ * Strictly validates: each component must be all digits, no partial matches,
+ * must be safe integers, no leading zeros (except "0" itself).
+ * Returns null if the string is malformed or components are unsafe.
  */
 export function parseFrameRate(rate: FrameRate | null | undefined): RationalRate | null {
   if (!rate) return null;
   const parts = rate.split('/');
   if (parts.length !== 2) return null;
-  // Strict validation: each part must be non-empty digits only.
+  // Strict validation: each part must be non-empty digits only, no leading zeros.
   if (!/^\d+$/.test(parts[0]) || !/^\d+$/.test(parts[1])) return null;
+  if (parts[0].length > 1 && parts[0][0] === '0') return null; // no leading zeros
+  if (parts[1].length > 1 && parts[1][0] === '0') return null; // no leading zeros
   const num = Number(parts[0]);
   const den = Number(parts[1]);
-  if (!Number.isFinite(num) || !Number.isFinite(den) || den === 0 || num <= 0) return null;
+  // Must be safe integers (within 2^53-1) and positive.
+  if (!Number.isSafeInteger(num) || !Number.isSafeInteger(den)) return null;
+  if (den === 0 || num <= 0) return null;
   return { num, den };
 }
 
@@ -50,16 +55,21 @@ const PRESET_DURATION_RATIONALS: Record<QuickAdjustTransitionPreset, { num: numb
 
 /**
  * Compute the number of frames for a transition preset at the given rational rate.
- * Uses integer/rational arithmetic: frames = round(dur_num * rate_num / (dur_den * rate_den)).
- * All multiplications are integer × integer (safe for rates up to ~10^15).
- * This avoids floating-point drift for NTSC rates like 30000/1001.
+ * Uses BigInt integer arithmetic with explicit half-up rounding:
+ *   frames = floor((2 * dur_num * rate_num + dur_den * rate_den) / (2 * dur_den * rate_den))
+ * No JS floating-point division is performed before rounding.
+ * Safe for rates up to Number.MAX_SAFE_INTEGER (2^53-1).
  */
 function framesForPreset(preset: QuickAdjustTransitionPreset, rate: RationalRate): number {
   if (rate.num <= 0 || rate.den <= 0) return 0;
   const dur = PRESET_DURATION_RATIONALS[preset];
-  // Integer arithmetic: (dur.num * rate.num) / (dur.den * rate.den)
-  // All values are safe integers (max ~120 * 2 = 240 for numerator, ~2 * 1001 = 2002 for denominator).
-  return Math.round((dur.num * rate.num) / (dur.den * rate.den));
+  // BigInt integer arithmetic: no floating-point at any stage.
+  const num = BigInt(dur.num) * BigInt(rate.num);
+  const den = BigInt(dur.den) * BigInt(rate.den);
+  // Half-up rounding: floor((2*num + den) / (2*den))
+  const doubled = num * 2n + den;
+  const divisor = den * 2n;
+  return Number(doubled / divisor); // BigInt division is integer division (floor)
 }
 
 /**

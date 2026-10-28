@@ -321,5 +321,231 @@ describe('edit API contract', () => {
     assert.equal(parseFrameRate('/1' as any), null);
     assert.equal(parseFrameRate('0/1' as any), null);
     assert.equal(parseFrameRate('24/0' as any), null);
+
+    // Leading zeros rejected
+    assert.equal(parseFrameRate('024/1' as any), null);
+    assert.equal(parseFrameRate('24/01' as any), null);
+
+    // Unsafe integers rejected (> Number.MAX_SAFE_INTEGER = 2^53-1 = 9007199254740991)
+    assert.equal(parseFrameRate('9007199254740992/1' as any), null);
+    assert.equal(parseFrameRate('1/9007199254740992' as any), null);
+
+    // Non-integer (decimal point in string)
+    assert.equal(parseFrameRate('24.5/1' as any), null);
+    assert.equal(parseFrameRate('24/1.5' as any), null);
+
+    // Partial match with trailing chars
+    assert.equal(parseFrameRate('24x/1' as any), null);
+    assert.equal(parseFrameRate('24/1x' as any), null);
+    assert.equal(parseFrameRate('24 /1' as any), null);
+  });
+
+  it('BigInt half-up rounding at half-frame boundaries', () => {
+    // FADE_SHORT = 1/2s. At 25fps: 0.5 * 25 = 12.5 → half-up rounds to 13.
+    const clips = [makeClip('c1', 0), makeClip('c2', 0)];
+    const half25 = applyQuickAdjustTransition(clips, 'FADE_SHORT', rate(25)) as SetTransition[];
+    assert.equal(half25[0].frames, 13, '0.5s at 25fps = 12.5 → half-up = 13');
+
+    // FADE_SHORT at 3fps: 0.5 * 3 = 1.5 → half-up rounds to 2.
+    const half3 = applyQuickAdjustTransition(clips, 'FADE_SHORT', rate(3)) as SetTransition[];
+    assert.equal(half3[0].frames, 2, '0.5s at 3fps = 1.5 → half-up = 2');
+
+    // FADE_MEDIUM at 3fps: 1.0 * 3 = 3.0 → exact, no rounding needed.
+    const exact3 = applyQuickAdjustTransition(clips, 'FADE_MEDIUM', rate(3)) as SetTransition[];
+    assert.equal(exact3[0].frames, 3, '1.0s at 3fps = 3 (exact)');
+
+    // NTSC 30000/1001 at FADE_MEDIUM: (1 * 30000) / (1 * 1001) = 29.970... → rounds to 30.
+    const ntsc = applyQuickAdjustTransition(clips, 'FADE_MEDIUM', NTSC) as SetTransition[];
+    assert.equal(ntsc[0].frames, 30, 'NTSC 30000/1001 at 1s = 29.97 → rounds to 30');
+
+    // Large safe integer rate: 1000000/1 at FADE_SHORT: 0.5 * 1000000 = 500000 (exact).
+    const large = applyQuickAdjustTransition(clips, 'FADE_SHORT', { num: 1000000, den: 1 }) as SetTransition[];
+    assert.equal(large[0].frames, 500000, 'large safe rate: 0.5s at 1000000fps = 500000 (exact)');
+  });
+
+  it('async integration: pending → reset → new job → old settles → exactly one new request', () => {
+    // Simulates the full async lifecycle using computeTransitionAction (production fn).
+    // Tests: pending request → reset → new applied job → old request settles →
+    // exactly one new request generated, no duplicates, stale completion ignored.
+    const clips = [makeClip('c1', 0), makeClip('c2', 0)];
+    const r24 = rate(24);
+
+    // Track state as the component would.
+    let appliedFor: number | null = null;
+    let done = false;
+    let inFlight = false;
+    let generation = 0;
+    let error: string | null = null;
+    let editCount = 0;
+
+    // Simulates the component's edit call with async resolution.
+    function startEdit(jobId: number, capturedGen: number): Promise<void> {
+      inFlight = true;
+      editCount++;
+      return new Promise<void>((resolve) => {
+        // Store the resolver so we can settle it later.
+        pendingEdits.push({ jobId, capturedGen, resolve });
+      });
+    }
+
+    type PendingEdit = { jobId: number; capturedGen: number; resolve: () => void };
+    const pendingEdits: PendingEdit[] = [];
+
+    // Simulates the .then() handler with generation check.
+    function settleSuccess(edit: PendingEdit, currentGen: number): void {
+      if (edit.capturedGen === currentGen) {
+        appliedFor = edit.jobId;
+        done = true;
+        error = null;
+      }
+      inFlight = false;
+      // .finally() increments generation (triggers re-render).
+      generation++;
+      edit.resolve();
+    }
+
+    function settleFailure(edit: PendingEdit, currentGen: number, msg: string): void {
+      if (edit.capturedGen === currentGen) {
+        appliedFor = null;
+        error = msg;
+      }
+      inFlight = false;
+      generation++;
+      edit.resolve();
+    }
+
+    function reset(): void {
+      appliedFor = null;
+      done = false;
+      error = null;
+      // Do NOT clear inFlight — only .finally() does.
+      generation++; // Increment generation to invalidate pending edits.
+    }
+
+    function tryFire(jobId: number | null, disposition: string | null): EditRequest[] {
+      const action = computeTransitionAction({
+        disposition, jobId, transitionAppliedFor: appliedFor,
+        transitionEditDone: done, transitionEditInFlight: inFlight,
+        clips, preset: 'FADE_SHORT', rate: r24,
+      });
+      if (action.kind === 'apply') {
+        void startEdit(jobId!, generation);
+        return (action as any).requests;
+      }
+      if (action.kind === 'mark-done') {
+        done = true;
+      }
+      return [];
+    }
+
+    // === Scenario: pending → reset → new job → old settles → one new request ===
+
+    // Step 1: Job 1 applied → effect fires → edit starts (pending).
+    const reqs1 = tryFire(1, 'applied');
+    assert.equal(reqs1.length, 1, 'job 1: 1 request generated');
+    assert.equal(inFlight, true, 'job 1: in-flight=true');
+    assert.equal(editCount, 1, 'job 1: 1 edit started');
+    const edit1 = pendingEdits[0];
+    assert.equal(edit1.capturedGen, 0, 'job 1: captured gen=0');
+
+    // Step 2: User resets while edit is pending.
+    reset();
+    assert.equal(inFlight, true, 'reset: in-flight still true (not cleared by reset)');
+    assert.equal(generation, 1, 'reset: gen incremented to 1');
+    assert.equal(appliedFor, null, 'reset: appliedFor cleared');
+    assert.equal(done, false, 'reset: done cleared');
+
+    // Step 3: New job 2 applied → effect tries to fire → in-flight=true → skips.
+    const reqs2 = tryFire(2, 'applied');
+    assert.equal(reqs2.length, 0, 'job 2 while pending: no request (in-flight guard)');
+    assert.equal(editCount, 1, 'job 2 while pending: no new edit started');
+
+    // Step 4: Old edit settles (success) → .then() sees stale gen → skips.
+    settleSuccess(edit1, generation); // generation is 1, captured was 0 → stale
+    assert.equal(appliedFor, null, 'old settle: appliedFor still null (stale gen)');
+    assert.equal(done, false, 'old settle: done still false (stale gen)');
+    assert.equal(inFlight, false, 'old settle: in-flight cleared by .finally()');
+    assert.equal(generation, 2, 'old settle: gen incremented by .finally()');
+
+    // Step 5: Effect re-fires (gen changed) → in-flight=false → fires for job 2.
+    const reqs3 = tryFire(2, 'applied');
+    assert.equal(reqs3.length, 1, 'job 2 after old settle: 1 request generated');
+    assert.equal(editCount, 2, 'job 2 after old settle: 2nd edit started');
+    assert.equal(inFlight, true, 'job 2: in-flight=true');
+    const edit2 = pendingEdits[1];
+    assert.equal(edit2.capturedGen, 2, 'job 2: captured gen=2');
+    assert.equal(edit2.jobId, 2, 'job 2: correct jobId');
+
+    // Step 6: Job 2 edit succeeds → marks done.
+    settleSuccess(edit2, generation); // generation is 2, captured was 2 → fresh
+    assert.equal(appliedFor, 2, 'job 2 success: appliedFor=2');
+    assert.equal(done, true, 'job 2 success: done=true');
+    assert.equal(error, null, 'job 2 success: no error');
+
+    // Step 7: No duplicate — effect skips because done=true.
+    const reqs4 = tryFire(2, 'applied');
+    assert.equal(reqs4.length, 0, 'no duplicate: done=true prevents re-fire');
+    assert.equal(editCount, 2, 'no duplicate: still only 2 edits total');
+  });
+
+  it('async integration: rejection → user retry → success', () => {
+    const clips = [makeClip('c1', 0), makeClip('c2', 0)];
+    const r24 = rate(24);
+
+    let appliedFor: number | null = null;
+    let done = false;
+    let inFlight = false;
+    let generation = 0;
+    let error: string | null = null;
+
+    // Step 1: Job applied → effect fires → edit fails.
+    const action1 = computeTransitionAction({
+      disposition: 'applied', jobId: 1, transitionAppliedFor: appliedFor,
+      transitionEditDone: done, transitionEditInFlight: inFlight,
+      clips, preset: 'FADE_SHORT', rate: r24,
+    });
+    assert.equal(action1.kind, 'apply', 'initial: should apply');
+    inFlight = true;
+    const capturedGen1 = generation;
+
+    // Edit fails → .catch() runs.
+    // Simulate .catch() with generation check.
+    if (capturedGen1 === generation) {
+      appliedFor = null;
+      error = 'Edit failed';
+    }
+    inFlight = false;
+    generation++; // .finally() increments
+
+    assert.equal(appliedFor, null, 'failure: appliedFor null');
+    assert.equal(error, 'Edit failed', 'failure: error set');
+    assert.equal(done, false, 'failure: done=false');
+
+    // Step 2: User clicks "Retry transition" → increments generation.
+    generation++;
+    error = null;
+
+    // Step 3: Effect re-fires (gen changed) → fires again.
+    const action2 = computeTransitionAction({
+      disposition: 'applied', jobId: 1, transitionAppliedFor: appliedFor,
+      transitionEditDone: done, transitionEditInFlight: inFlight,
+      clips, preset: 'FADE_SHORT', rate: r24,
+    });
+    assert.equal(action2.kind, 'apply', 'retry: should apply again');
+    inFlight = true;
+    const capturedGen2 = generation;
+
+    // Edit succeeds → .then() runs.
+    if (capturedGen2 === generation) {
+      appliedFor = 1;
+      done = true;
+      error = null;
+    }
+    inFlight = false;
+    generation++;
+
+    assert.equal(appliedFor, 1, 'retry success: appliedFor=1');
+    assert.equal(done, true, 'retry success: done=true');
+    assert.equal(error, null, 'retry success: no error');
   });
 });
