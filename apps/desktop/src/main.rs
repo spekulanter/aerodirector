@@ -374,8 +374,52 @@ fn media_check_exist(
     Ok(result)
 }
 
+/// Collect all files matching `filename` under `dir`, searching nested folders.
+/// Returns paths sorted by selection priority: immediate children first (depth 0),
+/// then shallowest-first, then lexicographic by full path for determinism.
+fn find_relink_candidates(dir: &std::path::Path, filename: &str) -> Vec<PathBuf> {
+    let mut candidates: Vec<(usize, PathBuf)> = Vec::new();
+
+    let top = dir.join(filename);
+    if top.is_file() {
+        candidates.push((0, top));
+    }
+
+    fn walk(dir: &std::path::Path, filename: &str, depth: usize, out: &mut Vec<(usize, PathBuf)>) {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(e) => e,
+            Err(_) => return,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Ok(child) = std::fs::read_dir(&path) {
+                    for ce in child.flatten() {
+                        let cp = ce.path();
+                        if cp.is_file() {
+                            if let Some(name) = cp.file_name().and_then(|n| n.to_str()) {
+                                if name == filename {
+                                    out.push((depth + 1, cp));
+                                }
+                            }
+                        }
+                    }
+                }
+                walk(&path, filename, depth + 1, out);
+            }
+        }
+    }
+
+    walk(dir, filename, 0, &mut candidates);
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    candidates.into_iter().map(|(_, p)| p).collect()
+}
+
 /// Batch relink multiple missing media files by searching a directory for matching filenames.
-/// Returns a map of media_id -> result ("success", "not_found_in_dir", "probe_failed", "mismatch", "error").
+/// Searches nested folders recursively; immediate children take priority. When duplicate
+/// filenames exist, the shallowest match (then lexicographic by path) is chosen deterministically.
+/// Returns a map of media_id -> result:
+///   "success" | "success:duplicates:N" | "not_found_in_dir" | "probe_failed" | "mismatch" | "error"
 #[tauri::command]
 #[specta::specta]
 fn media_batch_relink(
@@ -424,13 +468,16 @@ fn media_batch_relink(
             continue;
         }
 
-        let candidate_path = dir_path.join(original_filename);
-        if !candidate_path.exists() {
+        let candidates = find_relink_candidates(&dir_path, original_filename);
+        if candidates.is_empty() {
             results.insert(media_id_str.clone(), "not_found_in_dir".to_string());
             continue;
         }
 
-        let facts = match aero_media::import::probe_file(&candidate_path) {
+        let candidate_path = &candidates[0];
+        let duplicate_count = candidates.len();
+
+        let facts = match aero_media::import::probe_file(candidate_path) {
             Ok(f) => f,
             Err(_) => {
                 results.insert(media_id_str.clone(), "probe_failed".to_string());
@@ -452,10 +499,15 @@ fn media_batch_relink(
 
         match project
             .session
-            .relink_media(media_id, candidate_path, candidate)
+            .relink_media(media_id, candidate_path.clone(), candidate)
         {
             Ok(()) => {
-                results.insert(media_id_str.clone(), "success".to_string());
+                let status = if duplicate_count > 1 {
+                    format!("success:duplicates:{duplicate_count}")
+                } else {
+                    "success".to_string()
+                };
+                results.insert(media_id_str.clone(), status);
             }
             Err(aero_api::SessionError::RelinkMismatch { .. }) => {
                 results.insert(media_id_str.clone(), "mismatch".to_string());
@@ -772,5 +824,79 @@ mod tests {
             .err()
             .expect("open must fail");
         assert_ne!(err.code, "not_found");
+    }
+
+    #[test]
+    fn find_relink_candidates_immediate_child_only() {
+        let tmp = std::env::temp_dir().join("aero_relink_test_imm");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("clip.mp4"), b"").unwrap();
+
+        let cands = find_relink_candidates(&tmp, "clip.mp4");
+        assert_eq!(cands.len(), 1);
+        assert_eq!(cands[0].file_name().unwrap(), "clip.mp4");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn find_relink_candidates_nested_discovery() {
+        let tmp = std::env::temp_dir().join("aero_relink_test_nested");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("sub")).unwrap();
+        std::fs::write(tmp.join("sub").join("clip.mp4"), b"").unwrap();
+
+        let cands = find_relink_candidates(&tmp, "clip.mp4");
+        assert_eq!(cands.len(), 1);
+        assert!(cands[0].ends_with("sub/clip.mp4") || cands[0].ends_with("sub\\clip.mp4"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn find_relink_candidates_top_level_takes_priority_over_nested() {
+        let tmp = std::env::temp_dir().join("aero_relink_test_priority");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("sub")).unwrap();
+        std::fs::write(tmp.join("clip.mp4"), b"top").unwrap();
+        std::fs::write(tmp.join("sub").join("clip.mp4"), b"nested").unwrap();
+
+        let cands = find_relink_candidates(&tmp, "clip.mp4");
+        assert_eq!(cands.len(), 2);
+        assert_eq!(cands[0], tmp.join("clip.mp4"));
+        assert_eq!(cands[1], tmp.join("sub").join("clip.mp4"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn find_relink_candidates_duplicates_sorted_deterministically() {
+        let tmp = std::env::temp_dir().join("aero_relink_test_dedup");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("beta")).unwrap();
+        std::fs::create_dir_all(tmp.join("alpha")).unwrap();
+        std::fs::write(tmp.join("beta").join("clip.mp4"), b"").unwrap();
+        std::fs::write(tmp.join("alpha").join("clip.mp4"), b"").unwrap();
+
+        let cands = find_relink_candidates(&tmp, "clip.mp4");
+        assert_eq!(cands.len(), 2);
+        assert_eq!(cands[0], tmp.join("alpha").join("clip.mp4"));
+        assert_eq!(cands[1], tmp.join("beta").join("clip.mp4"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn find_relink_candidates_no_match_returns_empty() {
+        let tmp = std::env::temp_dir().join("aero_relink_test_empty");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("sub")).unwrap();
+        std::fs::write(tmp.join("other.mp4"), b"").unwrap();
+
+        let cands = find_relink_candidates(&tmp, "clip.mp4");
+        assert!(cands.is_empty());
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
