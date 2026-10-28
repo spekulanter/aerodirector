@@ -256,7 +256,11 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
 /**
  * Change the text of an existing title clip.
  */
-{ type: "set_title_text"; clip_id: string; text: string }
+{ type: "set_title_text"; clip_id: string; text: string } |
+/**
+ * Change the visual style of an existing title clip.
+ */
+{ type: "set_title_style"; clip_id: string; style: TitleStyle }
 /**
  * Exact seconds, used for offsets and mapped instants. Public fields permit
  * typed validation of untrusted input. Canonical form is reduced, den > 0;
@@ -345,11 +349,14 @@ export type SourceRuleKind =
  */
 export type SrcTime = { ticks: string; time_base: Rational32 }
 export type Thumbnail = { media_id: string; path: string }
+export type TitleAlignX = "left" | "center" | "right"
+export type TitleAlignY = "top" | "center" | "bottom"
+export type TitleStyle = { font_size: number; color: string; align_x: TitleAlignX; align_y: TitleAlignY }
 export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime; protected: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number }
 /**
  * A title overlay clip on the title track (T1).
  */
-export type TimelineTitleClip = { clip_id: string; text: string; sequence_start: number; duration: number; protected: boolean }
+export type TimelineTitleClip = { clip_id: string; text: string; sequence_start: number; duration: number; protected: boolean; style: TitleStyle }
 export type TimelineView = { clips: TimelineClip[]; title_clips: TimelineTitleClip[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
 
 /** tauri-specta globals **/

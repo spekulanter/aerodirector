@@ -173,6 +173,11 @@ pub enum EditRequest {
         clip_id: ClipId,
         text: String,
     },
+    /// Change the visual style of an existing title clip.
+    SetTitleStyle {
+        clip_id: ClipId,
+        style: aero_core::model::TitleStyle,
+    },
 }
 
 impl EditRequest {
@@ -210,6 +215,8 @@ pub struct TimelineTitleClip {
     pub sequence_start: SeqTime,
     pub duration: SeqTime,
     pub protected: bool,
+    #[serde(default)]
+    pub style: aero_core::model::TitleStyle,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -584,7 +591,10 @@ impl ProjectSession {
             } => Command::AddClip {
                 track: T1,
                 clip_id,
-                content: ClipContent::Title { text },
+                content: ClipContent::Title {
+                    text,
+                    style: Default::default(),
+                },
                 start: at,
                 duration,
                 protected: true,
@@ -592,6 +602,10 @@ impl ProjectSession {
             EditRequest::SetTitleText { clip_id, text } => Command::SetTitleText {
                 clip: clip_id,
                 text,
+            },
+            EditRequest::SetTitleStyle { clip_id, style } => Command::SetTitleStyle {
+                clip: clip_id,
+                style,
             },
         })
     }
@@ -706,13 +720,14 @@ impl ProjectSession {
                             transition_in_frames: clip.transition_in_frames,
                         });
                     }
-                    ClipContent::Title { text } => {
+                    ClipContent::Title { text, style } => {
                         title_clips.push(TimelineTitleClip {
                             clip_id: clip.id,
                             text: text.clone(),
                             sequence_start: clip.seq.start,
                             duration: clip.duration(),
                             protected: clip.protected,
+                            style: style.clone(),
                         });
                     }
                 }

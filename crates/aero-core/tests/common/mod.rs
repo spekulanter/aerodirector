@@ -276,6 +276,7 @@ pub fn resolve(act: &Act, p: &Project, reg: &MediaRegistry, ids: &mut Minter) ->
             let content = if t.kind == TrackKind::Title {
                 ClipContent::Title {
                     text: format!("Title {pos}"),
+                    style: Default::default(),
                 }
             } else {
                 let candidates: Vec<&MediaInfo> = reg
@@ -372,6 +373,7 @@ pub fn resolve(act: &Act, p: &Project, reg: &MediaRegistry, ids: &mut Minter) ->
                     let content = if t.kind == TrackKind::Title {
                         ClipContent::Title {
                             text: String::new(),
+                            style: Default::default(),
                         }
                     } else {
                         // Any registry row, including malformed and extreme ones.
