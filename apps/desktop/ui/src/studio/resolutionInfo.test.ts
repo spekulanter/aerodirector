@@ -114,4 +114,12 @@ assert(classifyResolution(719) === 'sd', 'height 719 → SD (just below HD)');
 assert(classifyResolution(720) === 'hd', 'height 720 → HD (exact threshold)');
 assert(classifyResolution(1e10) === 'uhd_8k', 'huge height → 8K UHD (above 4320)');
 
-console.log('resolutionInfo.test.ts passed (49/49)');
+// Fractional values that truncate to zero must not produce invalid labels.
+assert(formatResolutionLabel(0.5, 1080) === 'Unknown resolution', '0.5×1080 truncates to 0×1080 → Unknown');
+assert(formatResolutionLabel(0.5, 0.5) === 'Unknown resolution', '0.5×0.5 truncates to 0×0 → Unknown');
+assert(formatResolutionLabel(0.9, 0.9) === 'Unknown resolution', '0.9×0.9 truncates to 0×0 → Unknown');
+assert(formatResolutionLabel(1, 0.5) === 'Unknown resolution', '1×0.5 truncates to 1×0 → Unknown');
+// Sanity: fractional values that truncate to ≥1 still work.
+assert(formatResolutionLabel(1.5, 1.5) === '1\u00D71 (SD)', '1.5×1.5 truncates to 1×1 → SD');
+
+console.log('resolutionInfo.test.ts passed (54/54)');

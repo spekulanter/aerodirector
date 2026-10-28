@@ -68,7 +68,8 @@ const CLASSIFICATION_LABEL: Record<ResolutionClass, string> = {
 //
 // Non-standard positive dimensions are classified by the closest lower tier
 // (e.g. 960×540 → "960×540 (SD)"). Only invalid dims (non-finite, zero, or
-// negative) produce the "Unknown resolution" fallback.
+// negative) and fractional values that truncate to zero (e.g. 0.5) produce
+// the "Unknown resolution" fallback.
 export function formatResolutionLabel(
   width: number,
   height: number,
@@ -79,6 +80,9 @@ export function formatResolutionLabel(
   }
   const w = Math.trunc(width);
   const h = Math.trunc(height);
+  if (w <= 0 || h <= 0) {
+    return 'Unknown resolution';
+  }
   const cls = classifyResolution(h);
   const clsLabel = CLASSIFICATION_LABEL[cls];
   const parts: string[] = [`${w}\u00D7${h} (${clsLabel})`];
