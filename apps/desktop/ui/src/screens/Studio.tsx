@@ -77,6 +77,7 @@ export function Studio({ setScreen }: StudioProps) {
             thumbnails={state.thumbnails}
             selectedId={selectedMediaId}
             onPick={(id) => setSelectedMediaId(id)}
+            onClearSelection={() => setSelectedMediaId(null)}
           />
         </div>
         <div className="Studio-center">

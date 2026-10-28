@@ -206,4 +206,50 @@ describe('MediaBin DOM behavior', () => {
     expect(durationLine).toContain('00:00:01:00');
     expect(durationLine).toContain('1920×1080');
   });
+
+  it('calls onClearSelection when Escape is pressed', async () => {
+    let clearCalled = false;
+    const { container } = render(
+      <MediaBin
+        media={ITEMS}
+        selectedId="m1"
+        onPick={() => {}}
+        onClearSelection={() => { clearCalled = true; }}
+      />,
+    );
+
+    const listbox = container.querySelector('[role="listbox"]') as HTMLElement;
+    const firstItem = container.querySelector('[role="option"]') as HTMLElement;
+    firstItem.focus();
+
+    await act(async () => {
+      fireKey(listbox, 'Escape');
+      await flushEffects();
+    });
+
+    expect(clearCalled).toBe(true);
+  });
+
+  it('does not call onClearSelection when no item is selected', async () => {
+    let clearCalled = false;
+    const { container } = render(
+      <MediaBin
+        media={ITEMS}
+        selectedId={null}
+        onPick={() => {}}
+        onClearSelection={() => { clearCalled = true; }}
+      />,
+    );
+
+    const listbox = container.querySelector('[role="listbox"]') as HTMLElement;
+    const firstItem = container.querySelector('[role="option"]') as HTMLElement;
+    firstItem.focus();
+
+    await act(async () => {
+      fireKey(listbox, 'Escape');
+      await flushEffects();
+    });
+
+    expect(clearCalled).toBe(false);
+  });
 });
