@@ -1,8 +1,9 @@
-import type { MediaDescriptor, Thumbnail } from '../bindings';
-import { isTauriEnvironment } from '../env';
+import type { MediaDescriptor, Thumbnail } from '../bindings.ts';
+import { isTauriEnvironment } from '../env.ts';
 import { convertFileSrc } from '@tauri-apps/api/core';
-import React, { useState } from 'react';
-import { Button } from '../components/Button';
+import React, { useState, useMemo } from 'react';
+import { Button } from '../components/Button.tsx';
+import { computeSelectedDurationFlicks, formatDurationFromFlicks } from './selectedDurationModel.ts';
 
 interface MediaBinProps {
   media: MediaDescriptor[];
@@ -15,6 +16,12 @@ interface MediaBinProps {
 
 export function MediaBin({ media, thumbnails = [], selectedIds, onPick, onAppendSelected, busy }: MediaBinProps) {
   const [lastClickedId, setLastClickedId] = useState<string | null>(null);
+
+  const selectedDuration = useMemo(() => {
+    const flicks = computeSelectedDurationFlicks(selectedIds, media);
+    return formatDurationFromFlicks(flicks);
+  }, [selectedIds, media]);
+
   const getThumbnailSrc = (mediaId: string) => {
     const thumb = thumbnails.find(t => t.media_id === mediaId);
     if (!thumb) return undefined;
@@ -46,7 +53,17 @@ export function MediaBin({ media, thumbnails = [], selectedIds, onPick, onAppend
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
       <div style={{ padding: 'var(--space-2)', borderBottom: '1px solid var(--color-border)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-          <span>Media Bin{selectedIds.size > 0 ? ` (${selectedIds.size} selected)` : ''}</span>
+          <span>Media Bin</span>
+          {selectedIds.size > 0 && (
+            <span
+              data-testid="selection-summary"
+              role="status"
+              aria-label={`${selectedIds.size} selected, duration ${selectedDuration}`}
+              style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}
+            >
+              ({selectedIds.size} selected · {selectedDuration})
+            </span>
+          )}
           {selectedIds.size > 0 && onAppendSelected && (
             <Button onClick={onAppendSelected} disabled={busy} style={{ fontSize: '11px', padding: '2px 6px' }}>
               Append to Timeline
