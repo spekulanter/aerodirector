@@ -10,7 +10,7 @@ function assert(cond: boolean, what: string) {
 
 const exact = { ticks: '0', time_base: { num: 1, den: 24 } } as unknown as TimelineClip['source_in'];
 function clip(id: string, prot: boolean): TimelineClip {
-  return { clip_id: id, media_id: 'med_0000000000000001', sequence_start: 0, duration: 1, source_in: exact, source_out: exact, protected: prot };
+  return { clip_id: id, media_id: 'med_0000000000000001', sequence_start: 0, duration: 1, source_in: exact, source_out: exact, protected: prot, audio_gain_db: 0, audio_fade_in: 0, audio_fade_out: 0, transition_in_frames: 0, video_look: 'none' as const };
 }
 const A = 'clp_000000000000000a';
 const B = 'clp_000000000000000b';
