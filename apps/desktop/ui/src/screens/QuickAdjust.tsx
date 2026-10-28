@@ -32,8 +32,9 @@ import { selectGenerationJob } from '../project/jobSession';
 import {
   applyQuickAdjustTransition,
   formatQuickAdjustTransitionLabel,
+  parseFrameRate,
 } from './quickAdjustTransitionIntegration';
-import type { QuickAdjustTransitionPreset } from './quickAdjustTransitionIntegration';
+import type { QuickAdjustTransitionPreset, RationalRate } from './quickAdjustTransitionIntegration';
 
 interface QuickAdjustProps {
   setScreen: (s: Screen) => void;
@@ -60,6 +61,11 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   // the edit completes to prevent re-application. Reset to false when going back to options.
   const transitionAppliedFor = useRef<number | null>(null);
   const [transitionEditDone, setTransitionEditDone] = useState(false);
+  // In-flight guard: prevents re-entry while edit(requests) is pending.
+  // If dependencies change during the async edit, the effect skips until the edit resolves.
+  const transitionEditInFlight = useRef(false);
+  // Retry token: incremented by the user to re-trigger the effect after a failure.
+  const [transitionRetryToken, setTransitionRetryToken] = useState(0);
 
   // Quick Adjust shows only jobs owned by the current project session.
   // It always submits 'Regenerate' kind, never 'OneTap'.
@@ -84,8 +90,13 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   // Auto-apply transition preset after regeneration completes.
   // Uses the same edit API (applyBatch with set_transition requests) so the result
   // is editable and undoable. Runs once per job when disposition becomes 'applied'.
-  const fps = sequenceRate ? Math.round(sequenceRate.num / sequenceRate.den) : 24;
+  // Uses exact rational sequence rate to avoid floating-point drift for NTSC rates.
+  const rate: RationalRate | null = parseFrameRate(sequenceRate);
+  const defaultRate: RationalRate = { num: 24, den: 1 };
+  const effectiveRate = rate ?? defaultRate;
   useEffect(() => {
+    // In-flight guard: skip if an edit is already pending.
+    if (transitionEditInFlight.current) return;
     if (
       disposition === 'applied' &&
       jobId !== null &&
@@ -94,8 +105,10 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
       !transitionEditDone
     ) {
       const clips = state.timeline.clips;
-      const requests = applyQuickAdjustTransition(clips, transitionPreset, fps);
+      const requests = applyQuickAdjustTransition(clips, transitionPreset, effectiveRate);
       if (requests.length > 0) {
+        // Mark in-flight BEFORE the async edit to prevent re-entry.
+        transitionEditInFlight.current = true;
         // Don't mark as applied until the edit succeeds.
         // If the edit fails, reset the ref so the user can retry.
         void edit(requests)
@@ -106,13 +119,16 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
           .catch((err) => {
             transitionAppliedFor.current = null;
             setErrorMsg(err instanceof Error ? err.message : String(err));
+          })
+          .finally(() => {
+            transitionEditInFlight.current = false;
           });
       } else {
         // No transition to apply (NONE preset or all clips already match).
         setTransitionEditDone(true);
       }
     }
-  }, [disposition, jobId, state, transitionPreset, fps, edit, transitionEditDone]);
+  }, [disposition, jobId, state, transitionPreset, effectiveRate, edit, transitionEditDone, transitionRetryToken]);
 
   const clipCount = state?.timeline.clips.length ?? 0;
   const protectedCount = state ? countProtectedClips(state.timeline.clips) : 0;
@@ -180,7 +196,9 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     setCancelRequested(null);
     // Reset transition tracking for next job.
     transitionAppliedFor.current = null;
+    transitionEditInFlight.current = false;
     setTransitionEditDone(false);
+    setTransitionRetryToken(0);
   };
 
   const handleResetDefaults = () => {
@@ -233,7 +251,16 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
 
       {disposition === null && blockReason !== null && <ErrorBanner message={blockReason} />}
       {disposition === null && blockReason === null && <div role="note">{quickAdjustExplainer(scope)}</div>}
-      {errorMsg && <ErrorBanner message={errorMsg} />}
+      {errorMsg && (
+        <div>
+          <ErrorBanner message={errorMsg} />
+          {disposition === 'applied' && !transitionEditDone && (
+            <Button onClick={() => { setErrorMsg(null); setTransitionRetryToken((t) => t + 1); }}>
+              Retry transition
+            </Button>
+          )}
+        </div>
+      )}
       {disposition === 'failed' && activeJob?.error && (
         <ErrorBanner message={`${activeJob.error.code}: ${activeJob.error.message}`} />
       )}

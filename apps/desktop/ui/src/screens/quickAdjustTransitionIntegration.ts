@@ -5,7 +5,7 @@
 // The backend already applies transitions during planning (Cinematic = 24 frames,
 // Highlight = 0 frames), but this allows users to override with a different preset
 // after regeneration if desired.
-import type { EditRequest, TimelineClip } from '../bindings';
+import type { EditRequest, FrameRate, TimelineClip } from '../bindings';
 
 /**
  * Transition preset keys for Quick Adjust integration.
@@ -14,8 +14,30 @@ import type { EditRequest, TimelineClip } from '../bindings';
 export type QuickAdjustTransitionPreset = 'NONE' | 'FADE_SHORT' | 'FADE_MEDIUM' | 'FADE_LONG';
 
 /**
+ * Rational frame rate: { num, den } e.g. { num: 30000, den: 1001 } for 29.97fps.
+ */
+export interface RationalRate {
+  num: number;
+  den: number;
+}
+
+/**
+ * Parse a FrameRate string (e.g. "30000/1001", "24/1") into a rational {num, den}.
+ * Returns null if the string is malformed.
+ */
+export function parseFrameRate(rate: FrameRate | null | undefined): RationalRate | null {
+  if (!rate) return null;
+  const parts = rate.split('/');
+  if (parts.length !== 2) return null;
+  const num = parseInt(parts[0], 10);
+  const den = parseInt(parts[1], 10);
+  if (!Number.isFinite(num) || !Number.isFinite(den) || den === 0 || num <= 0) return null;
+  return { num, den };
+}
+
+/**
  * Duration in seconds for each transition preset.
- * Frame counts are derived from these durations and the actual sequence FPS.
+ * Frame counts are derived from these durations and the exact rational sequence rate.
  */
 const PRESET_DURATIONS: Record<QuickAdjustTransitionPreset, number> = {
   NONE: 0,
@@ -25,14 +47,14 @@ const PRESET_DURATIONS: Record<QuickAdjustTransitionPreset, number> = {
 };
 
 /**
- * Compute the number of frames for a transition preset at the given FPS.
- * Uses Math.round so the displayed duration is as close as representable.
- * Works for any FPS: 24, 25, 30, 48, 60, 29.97, etc.
+ * Compute the number of frames for a transition preset at the given rational rate.
+ * Uses exact rational arithmetic: frames = round(duration * num / den).
+ * This avoids floating-point drift for NTSC rates like 30000/1001.
  * First clip never has a transition (no preceding clip to dissolve from).
  */
-function framesForPreset(preset: QuickAdjustTransitionPreset, fps: number): number {
-  if (fps <= 0) return 0;
-  return Math.round(PRESET_DURATIONS[preset] * fps);
+function framesForPreset(preset: QuickAdjustTransitionPreset, rate: RationalRate): number {
+  if (rate.num <= 0 || rate.den <= 0) return 0;
+  return Math.round((PRESET_DURATIONS[preset] * rate.num) / rate.den);
 }
 
 /**
@@ -41,16 +63,16 @@ function framesForPreset(preset: QuickAdjustTransitionPreset, fps: number): numb
  *
  * @param clips - Timeline clips from the regenerated plan
  * @param preset - Chosen transition preset
- * @param fps - Sequence frame rate (24, 30, etc.)
+ * @param rate - Exact rational sequence rate (e.g. {num:30000,den:1001} for 29.97fps)
  * @returns Array of set_transition EditRequests to apply via applyBatch
  */
 export function applyQuickAdjustTransition(
   clips: TimelineClip[],
   preset: QuickAdjustTransitionPreset,
-  fps: number,
+  rate: RationalRate,
 ): EditRequest[] {
   if (clips.length === 0) return [];
-  const frames = framesForPreset(preset, fps);
+  const frames = framesForPreset(preset, rate);
   // Skip the first clip (no preceding clip to dissolve from).
   // Only generate requests for clips whose transition_in_frames differs from the target.
   return clips
@@ -70,10 +92,10 @@ export function applyQuickAdjustTransition(
 export function needsQuickAdjustTransitionUpdate(
   clips: TimelineClip[],
   preset: QuickAdjustTransitionPreset,
-  fps: number,
+  rate: RationalRate,
 ): boolean {
   if (clips.length <= 1) return false;
-  const frames = framesForPreset(preset, fps);
+  const frames = framesForPreset(preset, rate);
   return clips.slice(1).some((clip) => clip.transition_in_frames !== frames);
 }
 
