@@ -74,6 +74,23 @@ assert(
   planContextSummary('OneTap', 'Highlight', 15, 0, 0) === 'Create a 15s Highlight from 0 media items',
   'Zero media still renders (eligibility gate blocks submit separately)',
 );
+// Transition label: included when present and not 'None', omitted otherwise.
+assert(
+  planContextSummary('OneTap', 'Highlight', 30, 5, 0, 'Medium') === 'Create a 30s Highlight from 5 media items with Medium transition',
+  'One Tap summary with transition label',
+);
+assert(
+  planContextSummary('Regenerate', 'Cinematic', 45, 3, 2, 'Short') === 'Regenerate tail (2 clips on timeline) — 45s Cinematic with Short transition',
+  'Regenerate summary with transition label',
+);
+assert(
+  planContextSummary('OneTap', 'Highlight', 30, 5, 0, 'None') === 'Create a 30s Highlight from 5 media items',
+  'None transition label omitted',
+);
+assert(
+  planContextSummary('OneTap', 'Highlight', 30, 5, 0, '') === 'Create a 30s Highlight from 5 media items',
+  'Empty transition label omitted',
+);
 
 // Dispositions.
 assert(classifyJob(undefined) === 'pending', 'no status yet is pending, not success');
