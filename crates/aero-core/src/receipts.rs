@@ -481,6 +481,7 @@ enum ReceiptCommand {
     SetTransition {
         clip: ClipId,
         frames: u64,
+        kind: String,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -544,7 +545,7 @@ impl From<Command> for ReceiptCommand {
             Command::SetAudioGain { clip, gain_db } => Self::SetAudioGain { clip, gain_db },
             Command::SetAudioFadeIn { clip, duration } => Self::SetAudioFadeIn { clip, duration },
             Command::SetAudioFadeOut { clip, duration } => Self::SetAudioFadeOut { clip, duration },
-            Command::SetTransition { clip, frames } => Self::SetTransition { clip, frames },
+            Command::SetTransition { clip, frames, kind } => Self::SetTransition { clip, frames, kind: kind.clone() },
         }
     }
 }
@@ -606,7 +607,7 @@ impl From<ReceiptCommand> for Command {
             ReceiptCommand::SetAudioFadeOut { clip, duration } => {
                 Self::SetAudioFadeOut { clip, duration }
             }
-            ReceiptCommand::SetTransition { clip, frames } => Self::SetTransition { clip, frames },
+            ReceiptCommand::SetTransition { clip, frames, kind } => Self::SetTransition { clip, frames, kind },
         }
     }
 }
