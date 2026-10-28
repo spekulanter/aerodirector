@@ -22,6 +22,7 @@ export function PreviewPane() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(1);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const revision = state?.revision.revision ?? '0';
@@ -132,6 +133,11 @@ export function PreviewPane() {
     if (el) el.muted = muted;
   }, [muted, videoSrc]);
 
+  useEffect(() => {
+    const el = videoRef.current;
+    if (el) el.volume = volume;
+  }, [volume, videoSrc]);
+
   const cyclePlaybackRate = useCallback(() => {
     setPlaybackRate((r) => {
       const idx = PLAYBACK_RATES.indexOf(r as typeof PLAYBACK_RATES[number]);
@@ -141,6 +147,10 @@ export function PreviewPane() {
 
   const toggleMute = useCallback(() => {
     setMuted((m) => !m);
+  }, []);
+
+  const handleVolumeChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    setVolume(Number(e.target.value));
   }, []);
 
   if (mode === 'native') {
@@ -207,23 +217,49 @@ export function PreviewPane() {
             >
               {playbackRate}x
             </button>
-            <button
-              type="button"
-              className="Button"
-              aria-label={muted ? 'Unmute preview audio' : 'Mute preview audio'}
-              title={muted ? 'Unmute' : 'Mute'}
-              onClick={toggleMute}
+            <div
               style={{
                 position: 'absolute',
                 bottom: 'var(--space-1)',
                 left: 'var(--space-1)',
-                padding: '2px 6px',
-                fontSize: '12px',
-                opacity: 0.85,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
               }}
             >
-              {muted ? '🔇' : '🔊'}
-            </button>
+              <button
+                type="button"
+                className="Button"
+                aria-label={muted ? 'Unmute preview audio' : 'Mute preview audio'}
+                title={muted ? 'Unmute' : 'Mute'}
+                onClick={toggleMute}
+                style={{
+                  padding: '2px 6px',
+                  fontSize: '12px',
+                  opacity: 0.85,
+                }}
+              >
+                {muted ? '🔇' : '🔊'}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={muted ? 0 : volume}
+                onChange={handleVolumeChange}
+                aria-label="Preview volume"
+                title={`Volume: ${Math.round(volume * 100)}%`}
+                disabled={muted}
+                style={{
+                  width: '60px',
+                  height: '16px',
+                  accentColor: 'var(--color-accent, #4a9eff)',
+                  opacity: muted ? 0.4 : 0.85,
+                  cursor: muted ? 'not-allowed' : 'pointer',
+                }}
+              />
+            </div>
           </div>
         ) : (
           <div style={{ color: 'var(--color-text-muted)' }}>Preparing...</div>
