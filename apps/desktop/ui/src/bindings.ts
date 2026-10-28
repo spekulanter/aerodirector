@@ -117,6 +117,14 @@ async mediaCheckExist() : Promise<Result<Record<string, boolean>, ApiError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async mediaBatchRelink(directory: string, mediaIds: string[]) : Promise<Result<Record<string, string>, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("media_batch_relink", { directory, mediaIds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async importMedia(paths: string[]) : Promise<Result<number, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("import_media", { paths }) };

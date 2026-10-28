@@ -16,6 +16,7 @@ const APP_COMMANDS: &[&str] = &[
     "redo",
     "media_relink",
     "media_check_exist",
+    "media_batch_relink",
     "import_media",
     "render_preview",
     "export_preset",

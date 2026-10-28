@@ -43,6 +43,8 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onRelinkS
   const [missingMap, setMissingMap] = useState<Record<string, boolean>>({});
   const [relinkError, setRelinkError] = useState<string | null>(null);
   const [relinkingId, setRelinkingId] = useState<string | null>(null);
+  const [batchRelinking, setBatchRelinking] = useState(false);
+  const [batchResult, setBatchResult] = useState<{ success: number; failed: number } | null>(null);
 
   useEffect(() => {
     if (media.length === 0) {
@@ -86,6 +88,52 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onRelinkS
     }
   };
 
+  const handleBatchRelink = async () => {
+    const missingIds = Object.entries(missingMap)
+      .filter(([_, exists]) => !exists)
+      .map(([id]) => id);
+
+    if (missingIds.length === 0) {
+      setBatchResult(null);
+      return;
+    }
+
+    setBatchRelinking(true);
+    setRelinkError(null);
+    setBatchResult(null);
+
+    try {
+      const directory = await nativeApi.pickDirectory();
+      if (!directory) {
+        setBatchRelinking(false);
+        return;
+      }
+
+      const results = await nativeApi.mediaBatchRelink(directory, missingIds);
+      let success = 0;
+      let failed = 0;
+      for (const result of Object.values(results)) {
+        if (result === 'success') {
+          success++;
+        } else {
+          failed++;
+        }
+      }
+
+      setBatchResult({ success, failed });
+      const updatedMap = await nativeApi.mediaCheckExist();
+      setMissingMap(updatedMap);
+      onRelinkSuccess?.();
+
+      setTimeout(() => setBatchResult(null), 5000);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      setRelinkError(`Batch relink failed: ${message}`);
+    } finally {
+      setBatchRelinking(false);
+    }
+  };
+
   const sortedMedia = useMemo(() => {
     return [...media].sort((a, b) => {
       const aName = a.original_path.split(/[\\/]/).pop() || '';
@@ -104,6 +152,7 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onRelinkS
 
   const selectedMedia = selectedId ? media.find(m => m.id === selectedId) : null;
   const selectedFilename = selectedMedia ? selectedMedia.original_path.split(/[\\/]/).pop() ?? '' : '';
+  const missingCount = Object.values(missingMap).filter(exists => !exists).length;
 
   const handleCopyFilename = async () => {
     if (!selectedFilename) return;
@@ -188,6 +237,37 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onRelinkS
             >
               {copyStatus === 'copied' ? '✓ Copied' : copyStatus === 'failed' ? '✗ Failed' : 'Copy name'}
             </button>
+          )}
+          {missingCount > 0 && (
+            <button
+              onClick={handleBatchRelink}
+              disabled={batchRelinking}
+              aria-label={`Relink all ${missingCount} missing media files`}
+              style={{
+                padding: '2px 6px',
+                fontSize: '11px',
+                borderRadius: '3px',
+                border: '1px solid var(--color-border, #ccc)',
+                background: batchRelinking ? 'var(--color-bg-secondary, #e0e0e0)' : 'transparent',
+                cursor: batchRelinking ? 'not-allowed' : 'pointer',
+                color: 'var(--color-text)',
+              }}
+            >
+              {batchRelinking ? 'Relinking...' : `Relink All (${missingCount})`}
+            </button>
+          )}
+          {batchResult && (
+            <span
+              aria-live="polite"
+              style={{
+                fontSize: '10px',
+                color: batchResult.failed === 0 ? 'var(--color-text-success, #4caf50)' : 'var(--color-text-warning, #ff9800)',
+              }}
+            >
+              {batchResult.success > 0 ? `✓ ${batchResult.success}` : ''}
+              {batchResult.success > 0 && batchResult.failed > 0 ? ' / ' : ''}
+              {batchResult.failed > 0 ? `✗ ${batchResult.failed}` : ''}
+            </span>
           )}
         </div>
       </div>
