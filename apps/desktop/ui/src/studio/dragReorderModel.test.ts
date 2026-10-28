@@ -19,7 +19,7 @@ function clip(id: string, start: number, duration: number, prot: boolean): Timel
     source_in: exact,
     source_out: exact,
     protected: prot,
-    audio_gain_db: 0,
+    audio_gain_db: 0, speed: 1,
     audio_fade_in: 0,
     audio_fade_out: 0,
   };

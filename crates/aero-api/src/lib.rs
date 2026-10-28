@@ -171,6 +171,11 @@ pub enum EditRequest {
         clip_id: ClipId,
         locked: bool,
     },
+    /// Set per-clip playback speed (0.25 to 8.0). Adjusts sequence duration.
+    SetClipSpeed {
+        clip_id: ClipId,
+        speed: f64,
+    },
 }
 
 impl EditRequest {
@@ -199,6 +204,7 @@ pub struct TimelineClip {
     pub transition_in_frames: u64,
     pub color_label: Option<aero_core::model::ColorLabel>,
     pub locked: bool,
+    pub speed: f64,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -571,6 +577,10 @@ impl ProjectSession {
                 clip: clip_id,
                 locked,
             },
+            EditRequest::SetClipSpeed { clip_id, speed } => Command::SetClipSpeed {
+                clip: clip_id,
+                speed,
+            },
         })
     }
     fn add(
@@ -682,6 +692,7 @@ impl ProjectSession {
                         transition_in_frames: clip.transition_in_frames,
                         color_label: clip.color_label,
                         locked: clip.locked,
+                        speed: clip.speed,
                     });
                 }
             }
