@@ -574,36 +574,93 @@ fn filter_script_for_decode(
             final_video_label,
         ));
     }
-    // Title overlay drawtext filters.
+    // Title overlay drawtext filters. Each text line is its own filter,
+    // stacked around the vertical centre, and gated by output frame number
+    // (half-open, so back-to-back captions never overlap on a boundary frame).
     if has_titles {
-        #[allow(clippy::float_arithmetic)]
-        let fps = graph.frame_rate.num as f64 / graph.frame_rate.den as f64;
+        // The preceding statement may be the last one of its branch, which
+        // carries no terminator of its own.
+        script.truncate(script.trim_end().len());
+        if !script.ends_with(';') {
+            script.push(';');
+        }
+        script.push('\n');
+        let font = drawtext_font_option();
+        let lines: Vec<(&TitleOverlay, &str, i64)> = graph
+            .title_overlays
+            .iter()
+            .flat_map(|overlay| {
+                let n = overlay.text.lines().count() as i64;
+                overlay.text.lines().enumerate().map(move |(i, line)| {
+                    (
+                        overlay,
+                        line,
+                        (2 * i as i64 - (n - 1)) * TITLE_LINE_STEP / 2,
+                    )
+                })
+            })
+            .filter(|(_, line, _)| !line.is_empty())
+            .collect();
+        if lines.is_empty() {
+            script.push_str("[vbase]null[outv];\n");
+        }
         let mut current = "[vbase]".to_string();
-        let overlay_count = graph.title_overlays.len();
-        for (idx, overlay) in graph.title_overlays.iter().enumerate() {
-            let is_last = idx == overlay_count - 1;
-            let out_label = if is_last { "[outv]" } else { &format!("[vtxt{idx}]") };
-            #[allow(clippy::float_arithmetic)]
-            let start_secs = overlay.sequence_first_frame as f64 / fps;
-            #[allow(clippy::float_arithmetic)]
-            let end_secs = (overlay.sequence_first_frame + overlay.frame_count as i64) as f64 / fps;
-            let escaped_text = overlay
-                .text
-                .replace('\\', "\\\\")
-                .replace('\'', "\\'")
-                .replace(':', "\\:");
+        for (idx, (overlay, line, offset)) in lines.iter().enumerate() {
+            let out_label = if idx + 1 == lines.len() {
+                "[outv]".to_string()
+            } else {
+                format!("[vtxt{idx}]")
+            };
             script.push_str(&format!(
-                "{}drawtext=text='{}':fontsize=48:fontcolor=white:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t,{:.3},{:.3})'{};\n",
-                current,
-                escaped_text,
-                start_secs,
-                end_secs,
-                out_label,
+                "{current}drawtext={font}text='{}':fontsize=48:fontcolor=white:x=(w-text_w)/2:y=(h-text_h)/2+({offset}):enable='gte(n,{})*lt(n,{})'{out_label};\n",
+                escape_drawtext(line),
+                overlay.sequence_first_frame,
+                overlay.sequence_first_frame + overlay.frame_count as i64,
             ));
-            current = if is_last { "[outv]".to_string() } else { format!("[vtxt{idx}]") };
+            current = out_label;
         }
     }
     Ok(script)
+}
+
+/// Pixel distance between stacked caption lines (fontsize 48).
+const TITLE_LINE_STEP: i64 = 60;
+
+/// Encode user text for a single-quoted drawtext `text='…'` value. The text
+/// is unescaped three times (filtergraph quotes, option value, drawtext text
+/// expansion), so a literal `\` `%` `:` or `'` needs the matching depth;
+/// anything else, including `,` `;` `[` `]`, is safe inside the quotes.
+fn escape_drawtext(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\\\\\"),
+            '%' => out.push_str("\\\\%"),
+            ':' => out.push_str("\\:"),
+            '\'' => out.push_str("\\'\\''"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// `fontfile=…:` for drawtext. Windows FFmpeg builds have no fontconfig
+/// default and fail without an explicit font file; elsewhere the default
+/// font lookup works.
+fn drawtext_font_option() -> String {
+    if !cfg!(windows) {
+        return String::new();
+    }
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    let font = std::path::Path::new(&root).join("Fonts").join("arial.ttf");
+    if !font.is_file() {
+        return String::new();
+    }
+    let escaped = font
+        .to_string_lossy()
+        .replace('\\', "/")
+        .replace(':', "\\:");
+    format!("fontfile='{escaped}':")
 }
 
 /// Compute the total effective transition overlap for frame accounting.
@@ -2011,5 +2068,105 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn caption_overlays_are_frame_gated_stacked_and_escaped() {
+        let rate = Rational32::new(25, 1);
+        let g = RenderGraph {
+            frame_rate: rate,
+            resolution: OutputResolution {
+                width: 64,
+                height: 64,
+            },
+            segments: vec![RenderSegment {
+                media_id: MediaId(1),
+                source_in: ExactTime::ZERO,
+                source_out: ExactTime::new(4, 1).unwrap(),
+                seq_start: SeqTime::ZERO,
+                duration: SeqTime(100 * FrameRate::Fps25.frame_flicks()),
+                source_first_frame: 0,
+                source_end_frame: 100,
+                sequence_first_frame: 0,
+                frame_count: 100,
+                audio_gain_db: 0.0,
+                audio_fade_in: SeqTime::ZERO,
+                audio_fade_out: SeqTime::ZERO,
+                transition_in_frames: 0,
+            }],
+            title_overlays: vec![
+                TitleOverlay {
+                    text: "100% it's: a\\b\nsecond".into(),
+                    sequence_first_frame: 25,
+                    frame_count: 25,
+                },
+                TitleOverlay {
+                    text: "next".into(),
+                    sequence_first_frame: 50,
+                    frame_count: 10,
+                },
+            ],
+            total_frames: 100,
+        };
+        let media = vec![MediaDescriptor {
+            id: MediaId(1),
+            original_path: "test.mp4".into(),
+            proxy_path: None,
+            frame_rate: rate,
+            time_base: Rational32::new(1, 25),
+            frame_count: 100,
+            duration: SrcTime::new(100, Rational32::new(1, 25)),
+            resolution: Resolution {
+                width: 64,
+                height: 64,
+            },
+            has_audio: false,
+            dji_summary: None,
+            srt_path: None,
+        }];
+        struct R;
+        impl MediaResolver for R {
+            fn resolve(&self, _: &MediaDescriptor, _: MediaQuality) -> Option<PathBuf> {
+                Some("test.mp4".into())
+            }
+        }
+        let script = filter_script(
+            &g,
+            &media,
+            &R,
+            RenderSettings::Export1080p,
+            AudioMode::Silent,
+        )
+        .unwrap();
+        // Three lines in total, chained, ending on [outv].
+        assert_eq!(script.matches("drawtext=").count(), 3, "{script}");
+        assert!(script.contains("[vtxt0]drawtext="), "{script}");
+        assert!(script.trim_end().ends_with("[outv];"), "{script}");
+        // Half-open frame gating; no float seconds.
+        assert!(script.contains("enable='gte(n,25)*lt(n,50)'"), "{script}");
+        assert!(script.contains("enable='gte(n,50)*lt(n,60)'"), "{script}");
+        // Two stacked lines straddle the centre; a single line sits on it.
+        assert!(script.contains("y=(h-text_h)/2+(-30)"), "{script}");
+        assert!(script.contains("y=(h-text_h)/2+(30)"), "{script}");
+        assert!(
+            script.contains(
+                "text='next':fontsize=48:fontcolor=white:x=(w-text_w)/2:y=(h-text_h)/2+(0)"
+            ),
+            "{script}"
+        );
+        // `%`, `'`, `:` and `\` survive all three unescape levels.
+        assert!(
+            script.contains(r"text='100\\% it\'\''s\: a\\\\b'"),
+            "{script}"
+        );
+    }
+
+    #[test]
+    fn drawtext_escape_depths() {
+        assert_eq!(escape_drawtext("a:b"), r"a\:b");
+        assert_eq!(escape_drawtext("50%"), r"50\\%");
+        assert_eq!(escape_drawtext(r"x\y"), r"x\\\\y");
+        assert_eq!(escape_drawtext("it's"), r"it\'\''s");
+        assert_eq!(escape_drawtext("a,b;[c]"), "a,b;[c]");
     }
 }

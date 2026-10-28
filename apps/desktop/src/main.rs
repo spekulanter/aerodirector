@@ -45,6 +45,7 @@ impl From<SessionError> for ApiError {
             | SessionError::Command(_)
             | SessionError::Protection(_)
             | SessionError::ManualOnly => "invalid_edit",
+            SessionError::Srt(_) => "invalid_srt",
             SessionError::RelinkMismatch { .. } => "relink_mismatch",
             SessionError::Json(_) => "invalid_project",
         };
@@ -355,6 +356,46 @@ fn media_relink(
     Ok(())
 }
 
+/// Result of a subtitle import: the new revision and what was done.
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct SrtImportResult {
+    pub revision: Rev,
+    pub report: aero_api::SrtImportReport,
+}
+
+/// Import a user-chosen `.srt` file as timed captions on the title track.
+/// The file is only read; the import is one atomic, undoable edit.
+#[tauri::command]
+#[specta::specta]
+fn import_srt(
+    state: State<'_, AppState>,
+    expected_revision: Rev,
+    path: String,
+) -> Result<SrtImportResult, ApiError> {
+    let size = std::fs::metadata(&path)
+        .map_err(|e| ApiError::from(SessionError::Io(e)))?
+        .len();
+    if size > aero_api::MAX_SRT_BYTES {
+        return Err(ApiError::from(SessionError::from(
+            aero_api::SrtError::FileTooLarge {
+                size,
+                max: aero_api::MAX_SRT_BYTES,
+            },
+        )));
+    }
+    let bytes = std::fs::read(&path).map_err(|e| ApiError::from(SessionError::Io(e)))?;
+    let text = aero_api::decode_srt_bytes(&bytes).map_err(|e| ApiError::from(SessionError::from(e)))?;
+    let mut guard = current_mut(&state)?;
+    let project = guard.as_mut().expect("checked above");
+    let report = project
+        .session
+        .import_srt(expected_revision, &text)
+        .map_err(ApiError::from)?;
+    let revision = project.session.revision_state().revision;
+    autosave(project)?;
+    Ok(SrtImportResult { revision, report })
+}
+
 /// Check which media files exist on disk. Returns a map of media_id -> exists.
 #[tauri::command]
 #[specta::specta]
@@ -389,6 +430,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         redo,
         register_media_dev,
         media_relink,
+        import_srt,
         media_check_exist,
         jobs::import_media,
         jobs::render_preview,
