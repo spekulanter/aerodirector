@@ -23,3 +23,8 @@ h2 { font-size: 16px; margin: 0 0 20px; }
 .RecentProjects-search:focus { outline: none; border-color: #81c8db; }
 .RecentProjects-remove { background: none; border: none; color: #6b7a8d; font-size: 14px; cursor: pointer; padding: 4px 6px; line-height: 1; flex-shrink: 0; margin-left: auto; }
 .RecentProjects-remove:hover { color: #e07070; }
+
+@keyframes preview-fadeout {
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.3); }
+}
