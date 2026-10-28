@@ -26,6 +26,7 @@ function matchesFilter(state: JobStatus['state'], filter: StatusFilter): boolean
 
 interface ExportHistoryDialogProps {
   onClose: () => void;
+  onRetry?: () => void;
 }
 
 function formatWallTime(ms: number): string {
@@ -55,7 +56,7 @@ function stateColor(state: JobStatus['state']): string {
   }
 }
 
-function ExportJobRow({ job }: { job: JobStatus }) {
+function ExportJobRow({ job, onRetry }: { job: JobStatus; onRetry?: () => void }) {
   const progress = useMemo(() => {
     if (job.percent !== null) return job.percent;
     if (job.frames_done !== null && job.total_frames !== null && job.total_frames > 0) {
@@ -66,6 +67,7 @@ function ExportJobRow({ job }: { job: JobStatus }) {
 
   const revealPath = job.state === 'Done' && job.completion?.path ? job.completion.path : null;
   const [revealStatus, setRevealStatus] = useState<'idle' | 'revealed' | 'failed'>('idle');
+  const canRetry = job.state === 'Failed' || job.state === 'Cancelled';
 
   const handleReveal = async () => {
     if (!revealPath) return;
@@ -163,14 +165,41 @@ function ExportJobRow({ job }: { job: JobStatus }) {
           Waiting to start...
         </div>
       )}
+
+      {canRetry && onRetry && (
+        <button
+          onClick={onRetry}
+          aria-label={`Retry export #${job.id}`}
+          style={{
+            marginTop: '6px',
+            padding: '4px 12px',
+            fontSize: '11px',
+            fontWeight: 500,
+            borderRadius: '4px',
+            border: '1px solid var(--color-border, #ccc)',
+            background: 'var(--color-bg-active, #e0e7ff)',
+            color: 'var(--color-text, #111)',
+            cursor: 'pointer',
+          }}
+        >
+          Retry
+        </button>
+      )}
     </div>
   );
 }
 
-export function ExportHistoryDialog({ onClose }: ExportHistoryDialogProps) {
+export function ExportHistoryDialog({ onClose, onRetry }: ExportHistoryDialogProps) {
   const { jobs, clearCompletedExports } = useJobs();
   const [filter, setFilter] = useState<StatusFilter>('All');
   const [confirmingClear, setConfirmingClear] = useState(false);
+
+  const handleRetry = () => {
+    if (onRetry) {
+      onClose();
+      onRetry();
+    }
+  };
 
   const exportJobs = useMemo(
     () => Object.values(jobs)
@@ -282,7 +311,7 @@ export function ExportHistoryDialog({ onClose }: ExportHistoryDialogProps) {
       ) : (
         <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
           {filteredJobs.map((job) => (
-            <ExportJobRow key={job.id} job={job} />
+            <ExportJobRow key={job.id} job={job} onRetry={handleRetry} />
           ))}
         </div>
       )}

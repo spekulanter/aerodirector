@@ -105,7 +105,15 @@ export function Studio({ setScreen }: StudioProps) {
         />
       </div>
       {showExport && <ExportDialog onClose={() => setShowExport(false)} />}
-      {showExportHistory && <ExportHistoryDialog onClose={() => setShowExportHistory(false)} />}
+      {showExportHistory && (
+        <ExportHistoryDialog
+          onClose={() => setShowExportHistory(false)}
+          onRetry={() => {
+            setShowExportHistory(false);
+            setShowExport(true);
+          }}
+        />
+      )}
     </div>
   );
 }
