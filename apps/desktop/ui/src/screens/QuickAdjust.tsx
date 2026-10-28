@@ -56,8 +56,10 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Transition auto-apply tracking: prevents double-application and tracks completion.
+  // Starts false so the effect fires when disposition becomes 'applied'; set true after
+  // the edit completes to prevent re-application. Reset to false when going back to options.
   const transitionAppliedFor = useRef<number | null>(null);
-  const [transitionEditDone, setTransitionEditDone] = useState(true);
+  const [transitionEditDone, setTransitionEditDone] = useState(false);
 
   // Quick Adjust shows only jobs owned by the current project session.
   // It always submits 'Regenerate' kind, never 'OneTap'.
@@ -169,7 +171,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     setCancelRequested(null);
     // Reset transition tracking for next job.
     transitionAppliedFor.current = null;
-    setTransitionEditDone(true);
+    setTransitionEditDone(false);
   };
 
   const handleResetDefaults = () => {

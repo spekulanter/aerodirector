@@ -135,3 +135,66 @@ describe('formatQuickAdjustTransitionLabel', () => {
     assert.equal(formatQuickAdjustTransitionLabel('FADE_LONG'), 'Long fade (2s)');
   });
 });
+
+describe('edit API contract', () => {
+  it('generates set_transition requests with correct shape {type, clip_id, frames}', () => {
+    const clips = [makeClip('c1', 0), makeClip('c2', 0), makeClip('c3', 0)];
+    const result = applyQuickAdjustTransition(clips, 'FADE_MEDIUM', 24) as SetTransition[];
+    assert.equal(result.length, 2);
+    for (const req of result) {
+      assert.equal(req.type, 'set_transition');
+      assert.equal(typeof req.clip_id, 'string');
+      assert.equal(typeof req.frames, 'number');
+      assert.equal(req.frames, 24);
+    }
+    assert.equal(result[0].clip_id, 'c2');
+    assert.equal(result[1].clip_id, 'c3');
+  });
+
+  it('effect decision: fires only when transitionEditDone is false and job not yet tracked', () => {
+    // Simulates the QuickAdjust.tsx effect guard conditions.
+    // The effect should fire when:
+    //   disposition === 'applied' && jobId !== null && transitionAppliedFor !== jobId
+    //   && state !== null && !transitionEditDone
+    const shouldFire = (opts: {
+      disposition: string | null;
+      jobId: number | null;
+      transitionAppliedFor: number | null;
+      hasState: boolean;
+      transitionEditDone: boolean;
+    }) =>
+      opts.disposition === 'applied' &&
+      opts.jobId !== null &&
+      opts.transitionAppliedFor !== opts.jobId &&
+      opts.hasState &&
+      !opts.transitionEditDone;
+
+    // Bug scenario (before fix): transitionEditDone starts true → effect never fires.
+    assert.equal(
+      shouldFire({ disposition: 'applied', jobId: 1, transitionAppliedFor: null, hasState: true, transitionEditDone: true }),
+      false,
+      'effect must NOT fire when transitionEditDone is true (the old bug)',
+    );
+
+    // Fixed scenario: transitionEditDone starts false → effect fires.
+    assert.equal(
+      shouldFire({ disposition: 'applied', jobId: 1, transitionAppliedFor: null, hasState: true, transitionEditDone: false }),
+      true,
+      'effect MUST fire when transitionEditDone is false and job is new',
+    );
+
+    // After applying: transitionEditDone becomes true → effect does not re-fire.
+    assert.equal(
+      shouldFire({ disposition: 'applied', jobId: 1, transitionAppliedFor: 1, hasState: true, transitionEditDone: true }),
+      false,
+      'effect must NOT re-fire after edit completed',
+    );
+
+    // After reset: transitionEditDone goes back to false, transitionAppliedFor cleared.
+    assert.equal(
+      shouldFire({ disposition: 'applied', jobId: 2, transitionAppliedFor: null, hasState: true, transitionEditDone: false }),
+      true,
+      'effect MUST fire for a new job after reset',
+    );
+  });
+});
