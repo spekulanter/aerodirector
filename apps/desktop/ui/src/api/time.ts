@@ -150,3 +150,31 @@ export function formatFrameTimecode(frames: bigint, rate: Rational): string {
   const ff = frames % fps;
   return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}:${ff.toString().padStart(2, '0')}`;
 }
+
+// Format byte count as human-readable string using binary prefixes (1 KB = 1024 bytes).
+// Handles edge cases: negative, NaN, Infinity all return '0 B'.
+// Smart decimal precision: 2 decimals for <10, 1 for <100, 0 otherwise.
+// Drops trailing zeros for cleaner output.
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  if (bytes === 0) return '0 B';
+
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
+  let value = bytes;
+  let unitIndex = 0;
+
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex++;
+  }
+
+  // Smart decimal precision based on magnitude
+  let decimals: number;
+  if (value < 10) decimals = 2;
+  else if (value < 100) decimals = 1;
+  else decimals = 0;
+
+  // Format with appropriate precision and drop trailing zeros
+  const formatted = value.toFixed(decimals).replace(/\.?0+$/, '');
+  return `${formatted} ${units[unitIndex]}`;
+}
