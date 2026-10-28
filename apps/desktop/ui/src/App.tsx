@@ -59,6 +59,13 @@ function Shell() {
     }
   };
 
+  const handleOpenNdFilterCalculator = async () => {
+    const error = await openUtilityWindow('nd-filter');
+    if (error) {
+      setUtilityWindowError(error);
+    }
+  };
+
   const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
   const status = state
     ? `${projectName ?? 'project'} · ${state.dirty ? 'unsaved changes' : 'saved'} · rev ${state.revision.revision}` +
@@ -79,6 +86,7 @@ function Shell() {
           <Button onClick={() => void undo()} disabled={busy || generationBusy || !(state?.revision.can_undo ?? false)}>Undo</Button>
           <Button onClick={() => void redo()} disabled={busy || generationBusy || !(state?.revision.can_redo ?? false)}>Redo</Button>
           <Button onClick={handleOpenDofCalculator}>DoF Calc</Button>
+          <Button onClick={handleOpenNdFilterCalculator}>ND Filter</Button>
           <Button onClick={() => setShowAbout(true)}>About</Button>
           <Button onClick={() => setShowShortcuts(true)}>?</Button>
         </div>

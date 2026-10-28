@@ -39,6 +39,19 @@
         "alwaysOnTop": true,
         "backgroundColor": "#121212",
         "devtools": false
+      },
+      {
+        "label": "nd-filter",
+        "title": "ND Filter Calculator",
+        "url": "/nd-filter.html",
+        "width": 400,
+        "height": 520,
+        "minWidth": 320,
+        "minHeight": 400,
+        "resizable": true,
+        "alwaysOnTop": true,
+        "backgroundColor": "#121212",
+        "devtools": false
       }
     ],
     "security": {
