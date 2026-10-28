@@ -3,7 +3,7 @@
 // and the stale-session note transition. Self-asserting script, same convention
 // as ../project/jobReducer.test.ts.
 // Run: node --experimental-strip-types src/screens/oneTapModel.test.ts
-import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, planContextSummary, submitBlockReason } from './oneTapModel.ts';
+import { classifyJob, eligibilityMessage, formatPreflightDuration, generationKind, parseTargetSeconds, planContextSummary, preflightSummary, submitBlockReason } from './oneTapModel.ts';
 import type { JobDisposition } from './oneTapModel.ts';
 import { initialOneTapStaleState, oneTapStaleReducer } from './oneTapSession.ts';
 import type { OneTapStaleState } from './oneTapSession.ts';
@@ -91,6 +91,55 @@ assert(
   planContextSummary('OneTap', 'Highlight', 'Fast', 30, 5, 0, '') === 'Create a 30s Highlight (Fast) from 5 media items',
   'Empty transition label omitted',
 );
+
+// Preflight duration formatting: seconds, minutes, mixed.
+assert(formatPreflightDuration(0) === '~0s', 'zero seconds');
+assert(formatPreflightDuration(30) === '~30s', 'under a minute');
+assert(formatPreflightDuration(60) === '~1m', 'exact minute');
+assert(formatPreflightDuration(90) === '~1m 30s', 'minute and seconds');
+assert(formatPreflightDuration(120) === '~2m', 'multiple exact minutes');
+
+// Preflight summary: structured fields from form state.
+{
+  const pf = preflightSummary({
+    templateName: 'Travel story',
+    style: 'Cinematic',
+    pacing: 'Balanced',
+    transitionLabel: 'Medium',
+    mediaCount: 5,
+    targetSeconds: 30,
+  });
+  assert(pf.templateLabel === 'Travel story', 'template name from selected template');
+  assert(pf.settingsLine === 'Cinematic · Balanced · Transition: Medium', 'settings line with transition');
+  assert(pf.sourceLine === '5 media items', 'source count plural');
+  assert(pf.durationLabel === '~30s', 'duration label under a minute');
+}
+{
+  const pf = preflightSummary({
+    templateName: null,
+    style: 'Highlight',
+    pacing: 'Fast',
+    transitionLabel: 'None',
+    mediaCount: 1,
+    targetSeconds: 90,
+  });
+  assert(pf.templateLabel === 'Custom', 'null template name becomes Custom');
+  assert(pf.settingsLine === 'Highlight · Fast', 'settings line without transition');
+  assert(pf.sourceLine === '1 media item', 'source count singular');
+  assert(pf.durationLabel === '~1m 30s', 'duration label mixed');
+}
+{
+  const pf = preflightSummary({
+    templateName: 'Custom',
+    style: 'Cinematic',
+    pacing: 'Relaxed',
+    transitionLabel: 'Long',
+    mediaCount: 0,
+    targetSeconds: 120,
+  });
+  assert(pf.sourceLine === '0 media items', 'zero media items plural');
+  assert(pf.durationLabel === '~2m', 'duration label exact minutes');
+}
 
 // Dispositions.
 assert(classifyJob(undefined) === 'pending', 'no status yet is pending, not success');
