@@ -835,6 +835,7 @@ mod tests {
             clip_id: ClipId(1),
             content: ClipContent::Title {
                 text: "test".into(),
+                style: Default::default(),
             },
             start: SeqTime::ZERO,
             duration: SeqTime(FrameRate::Fps25.frame_flicks()),

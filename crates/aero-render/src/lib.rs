@@ -2,6 +2,7 @@
 use aero_api::{MediaDescriptor, ProjectSession, TimelineView};
 use aero_core::{
     ids::MediaId,
+    model::{TitleAlignX, TitleAlignY, TitleStyle},
     source::ExactTime,
     time::{FLICKS_PER_SECOND, FrameRate, Rational32, SeqTime},
 };
@@ -41,11 +42,21 @@ pub struct RenderSegment {
     pub transition_in_frames: u64,
 }
 
+/// A title overlay to render on top of the video.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TitleOverlay {
+    pub text: String,
+    pub sequence_first_frame: i64,
+    pub frame_count: u64,
+    pub style: TitleStyle,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderGraph {
     pub frame_rate: Rational32,
     pub resolution: OutputResolution,
     pub segments: Vec<RenderSegment>,
+    pub title_overlays: Vec<TitleOverlay>,
     pub total_frames: u64,
 }
 
@@ -161,6 +172,29 @@ impl RenderGraph {
         if segments.is_empty() {
             return Err(RenderError::NonContiguous);
         }
+        // Extract title overlays from the title track.
+        let mut title_overlays = Vec::new();
+        for tc in &timeline.title_clips {
+            let seq_first = frame_rate
+                .seq_to_frame_exact(tc.sequence_start)
+                .ok_or(RenderError::InexactBoundary)?;
+            let seq_end = frame_rate
+                .seq_to_frame_exact(
+                    tc.sequence_start
+                        .checked_add(tc.duration)
+                        .ok_or(RenderError::InexactBoundary)?,
+                )
+                .ok_or(RenderError::InexactBoundary)?;
+            if seq_end > seq_first {
+                title_overlays.push(TitleOverlay {
+                    text: tc.text.clone(),
+                    sequence_first_frame: seq_first,
+                    frame_count: u64::try_from(seq_end - seq_first)
+                        .map_err(|_| RenderError::NonContiguous)?,
+                    style: tc.style.clone(),
+                });
+            }
+        }
         // total_frames is the timeline extent: the sum of all segment frame
         // counts.  Transition overlaps (xfade dissolves) are accounted for in
         // the filter script but do NOT reduce the timeline extent — the same
@@ -171,6 +205,7 @@ impl RenderGraph {
             frame_rate: Rational32::new(num as i32, den as i32),
             resolution,
             segments,
+            title_overlays,
             total_frames,
         })
     }
@@ -443,6 +478,8 @@ fn filter_script_for_decode(
         .skip(1)
         .any(|s| s.transition_in_frames > 0);
     let last = graph.segments.len() - 1;
+    let has_titles = !graph.title_overlays.is_empty();
+    let final_video_label = if has_titles { "[vbase]" } else { "[outv]" };
 
     if has_transitions {
         // Use xfade for transitions. The xfade offset is set so the transition
@@ -455,7 +492,7 @@ fn filter_script_for_decode(
         let mut cumulative_frames = graph.segments[0].frame_count;
         for (i, s) in graph.segments.iter().enumerate().skip(1) {
             let out_label = if i == last {
-                "[outv]".to_string()
+                final_video_label.to_string()
             } else {
                 format!("[vfx{}]", i)
             };
@@ -527,16 +564,62 @@ fn filter_script_for_decode(
             inputs.push_str(a);
         }
         script.push_str(&format!(
-            "{}concat=n={}:v=1:a=1[outv][outa]\n",
+            "{}concat=n={}:v=1:a=1{}[outa]\n",
             inputs,
-            video_labels.len()
+            video_labels.len(),
+            final_video_label,
         ));
     } else {
         script.push_str(&format!(
-            "{}concat=n={}:v=1:a=0[outv]\n",
+            "{}concat=n={}:v=1:a=0{}\n",
             video_labels.join(""),
-            video_labels.len()
+            video_labels.len(),
+            final_video_label,
         ));
+    }
+    // Title overlay drawtext filters.
+    if has_titles {
+        #[allow(clippy::float_arithmetic)]
+        let fps = graph.frame_rate.num as f64 / graph.frame_rate.den as f64;
+        let mut current = "[vbase]".to_string();
+        let overlay_count = graph.title_overlays.len();
+        for (idx, overlay) in graph.title_overlays.iter().enumerate() {
+            let is_last = idx == overlay_count - 1;
+            let out_label = if is_last { "[outv]" } else { &format!("[vtxt{idx}]") };
+            #[allow(clippy::float_arithmetic)]
+            let start_secs = overlay.sequence_first_frame as f64 / fps;
+            #[allow(clippy::float_arithmetic)]
+            let end_secs = (overlay.sequence_first_frame + overlay.frame_count as i64) as f64 / fps;
+            let escaped_text = overlay
+                .text
+                .replace('\\', "\\\\")
+                .replace('\'', "\\'")
+                .replace(':', "\\:");
+            let s = &overlay.style;
+            let x_expr = match s.align_x {
+                TitleAlignX::Left => "40".to_string(),
+                TitleAlignX::Center => "(w-text_w)/2".to_string(),
+                TitleAlignX::Right => "w-text_w-40".to_string(),
+            };
+            let y_expr = match s.align_y {
+                TitleAlignY::Top => "40".to_string(),
+                TitleAlignY::Center => "(h-text_h)/2".to_string(),
+                TitleAlignY::Bottom => "h-text_h-40".to_string(),
+            };
+            script.push_str(&format!(
+                "{}drawtext=text='{}':fontsize={}:fontcolor={}:x={}:y={}:enable='between(t,{:.3},{:.3})'{};\n",
+                current,
+                escaped_text,
+                s.font_size,
+                s.color,
+                x_expr,
+                y_expr,
+                start_secs,
+                end_secs,
+                out_label,
+            ));
+            current = if is_last { "[outv]".to_string() } else { format!("[vtxt{idx}]") };
+        }
     }
     Ok(script)
 }
@@ -1300,6 +1383,7 @@ mod tests {
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
             }],
+            title_overlays: Vec::new(),
             total_frames: 30,
         };
 
@@ -1471,6 +1555,7 @@ mod tests {
                 height: 64,
             },
             segments: vec![segment(0, 30, 0), segment(30, 30, 24)],
+            title_overlays: Vec::new(),
             total_frames: 36,
         };
         let media = vec![MediaDescriptor {
@@ -1544,6 +1629,7 @@ mod tests {
                 height: 64,
             },
             segments: vec![segment(0, 30, 10), segment(30, 30, 24)],
+            title_overlays: Vec::new(),
             total_frames: 0, // Will be computed by from_read_models logic
         };
         // Manually compute expected: sum(frame_counts) - effective_transitions(1..n)
@@ -1573,6 +1659,7 @@ mod tests {
                 height: 64,
             },
             segments: vec![segment(0, 30, 10), segment(30, 30, 0)],
+            title_overlays: Vec::new(),
             total_frames: 0,
         };
         let has_transitions_first_only = graph_first_only
@@ -1631,6 +1718,7 @@ mod tests {
                 height: 64,
             },
             segments: segments.clone(),
+            title_overlays: Vec::new(),
             total_frames: 30 + 20 - effective_overlap, // 30 frames expected
         };
         let media = vec![MediaDescriptor {
@@ -1790,6 +1878,7 @@ mod tests {
                 height: 64,
             },
             segments: segments.clone(),
+            title_overlays: Vec::new(),
             total_frames: 60,
         };
         let media = vec![
@@ -1900,6 +1989,7 @@ mod tests {
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
             }],
+            title_overlays: Vec::new(),
             total_frames: 30,
         };
         let media = vec![MediaDescriptor {
@@ -1939,5 +2029,162 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn title_style_drawtext_uses_custom_font_size_color_and_alignment() {
+        let dir = std::env::temp_dir().join(format!(
+            "aero-title-style-test-{}-{}",
+            std::process::id(),
+            std::sync::atomic::AtomicU64::new(0).fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("clip.mp4");
+        std::fs::File::create(&source).unwrap();
+
+        let styled_overlay = TitleOverlay {
+            text: "Hello".into(),
+            sequence_first_frame: 0,
+            frame_count: 30,
+            style: TitleStyle {
+                font_size: 72,
+                color: "FF0000".into(),
+                align_x: TitleAlignX::Right,
+                align_y: TitleAlignY::Bottom,
+            },
+        };
+
+        let graph = RenderGraph {
+            frame_rate: Rational32::new(30, 1),
+            resolution: OutputResolution { width: 1920, height: 1080 },
+            segments: vec![RenderSegment {
+                media_id: MediaId(1),
+                source_in: ExactTime::new(0, 30).unwrap(),
+                source_out: ExactTime::new(30, 30).unwrap(),
+                seq_start: SeqTime::ZERO,
+                duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
+                source_first_frame: 0,
+                source_end_frame: 30,
+                sequence_first_frame: 0,
+                frame_count: 30,
+                audio_gain_db: 0.0,
+                audio_fade_in: SeqTime::ZERO,
+                audio_fade_out: SeqTime::ZERO,
+                transition_in_frames: 0,
+            }],
+            title_overlays: vec![styled_overlay],
+            total_frames: 30,
+        };
+        let media = vec![MediaDescriptor {
+            id: MediaId(1),
+            original_path: source.clone(),
+            proxy_path: None,
+            frame_rate: Rational32::new(30, 1),
+            time_base: Rational32::new(1, 30),
+            frame_count: 30,
+            duration: SrcTime::new(30, Rational32::new(1, 30)),
+            resolution: Resolution { width: 1920, height: 1080 },
+            has_audio: false,
+            dji_summary: None,
+            srt_path: None,
+        }];
+
+        let script = filter_script(
+            &graph,
+            &media,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+            AudioMode::Silent,
+        )
+        .expect("filter_script should succeed");
+
+        assert!(
+            script.contains("fontsize=72"),
+            "drawtext should use custom font_size. Script: {script}"
+        );
+        assert!(
+            script.contains("fontcolor=FF0000"),
+            "drawtext should use custom color. Script: {script}"
+        );
+        assert!(
+            script.contains("x=w-text_w-40"),
+            "drawtext should use right-aligned x. Script: {script}"
+        );
+        assert!(
+            script.contains("y=h-text_h-40"),
+            "drawtext should use bottom-aligned y. Script: {script}"
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn title_style_default_drawtext_matches_original() {
+        let dir = std::env::temp_dir().join(format!(
+            "aero-title-default-style-test-{}-{}",
+            std::process::id(),
+            std::sync::atomic::AtomicU64::new(0).fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("clip.mp4");
+        std::fs::File::create(&source).unwrap();
+
+        let default_overlay = TitleOverlay {
+            text: "Default".into(),
+            sequence_first_frame: 0,
+            frame_count: 30,
+            style: TitleStyle::default(),
+        };
+
+        let graph = RenderGraph {
+            frame_rate: Rational32::new(30, 1),
+            resolution: OutputResolution { width: 1920, height: 1080 },
+            segments: vec![RenderSegment {
+                media_id: MediaId(1),
+                source_in: ExactTime::new(0, 30).unwrap(),
+                source_out: ExactTime::new(30, 30).unwrap(),
+                seq_start: SeqTime::ZERO,
+                duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
+                source_first_frame: 0,
+                source_end_frame: 30,
+                sequence_first_frame: 0,
+                frame_count: 30,
+                audio_gain_db: 0.0,
+                audio_fade_in: SeqTime::ZERO,
+                audio_fade_out: SeqTime::ZERO,
+                transition_in_frames: 0,
+            }],
+            title_overlays: vec![default_overlay],
+            total_frames: 30,
+        };
+        let media = vec![MediaDescriptor {
+            id: MediaId(1),
+            original_path: source.clone(),
+            proxy_path: None,
+            frame_rate: Rational32::new(30, 1),
+            time_base: Rational32::new(1, 30),
+            frame_count: 30,
+            duration: SrcTime::new(30, Rational32::new(1, 30)),
+            resolution: Resolution { width: 1920, height: 1080 },
+            has_audio: false,
+            dji_summary: None,
+            srt_path: None,
+        }];
+
+        let script = filter_script(
+            &graph,
+            &media,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+            AudioMode::Silent,
+        )
+        .expect("filter_script should succeed");
+
+        assert!(script.contains("fontsize=48"));
+        assert!(script.contains("fontcolor=white"));
+        assert!(script.contains("x=(w-text_w)/2"));
+        assert!(script.contains("y=(h-text_h)/2"));
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

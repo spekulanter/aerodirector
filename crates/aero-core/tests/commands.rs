@@ -272,6 +272,7 @@ fn track_kind_compatibility() {
     let mut b = Branch::new(new_project(RATE), &reg).unwrap();
     let title = ClipContent::Title {
         text: "Hello".into(),
+        style: Default::default(),
     };
     let err = b
         .execute(
@@ -925,6 +926,7 @@ fn clips_may_end_at_but_not_past_the_24h_cap() {
     assert_eq!(cap % f, 0);
     let title = |id| ClipContent::Title {
         text: format!("{id}"),
+        style: Default::default(),
     };
     let ok = Command::AddClip {
         track: T1,

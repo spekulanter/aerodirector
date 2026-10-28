@@ -9,6 +9,7 @@ import { Timeline } from '../studio/Timeline';
 import { Inspector } from '../studio/Inspector';
 import { ExportDialog } from '../studio/ExportDialog';
 import { ExportHistoryDialog } from '../studio/ExportHistoryDialog';
+import { TitleCardEditor } from '../studio/TitleCardEditor';
 import { EmptyState } from '../components/EmptyState';
 import { Button } from '../components/Button';
 
@@ -17,7 +18,7 @@ interface StudioProps {
 }
 
 export function Studio({ setScreen }: StudioProps) {
-  const { mode, state, busy, openProject } = useProject();
+  const { mode, state, busy, openProject, refresh } = useProject();
   const { generationBusy } = useJobs();
   const [showExport, setShowExport] = useState(false);
   const [showExportHistory, setShowExportHistory] = useState(false);
@@ -77,6 +78,7 @@ export function Studio({ setScreen }: StudioProps) {
             thumbnails={state.thumbnails}
             selectedId={selectedMediaId}
             onPick={(id) => setSelectedMediaId(id)}
+            onRelinkSuccess={() => void refresh()}
           />
         </div>
         <div className="Studio-center">
@@ -89,6 +91,10 @@ export function Studio({ setScreen }: StudioProps) {
             onExport={() => setShowExport(true)}
             onQuickAdjust={() => setScreen('QuickAdjust')}
             onImport={handleImport}
+            disabled={busy || generationBusy}
+          />
+          <TitleCardEditor
+            titleClips={state.timeline.title_clips}
             disabled={busy || generationBusy}
           />
         </div>

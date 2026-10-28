@@ -12,6 +12,7 @@ import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 import { initialOneTapStaleState, oneTapStaleReducer } from './oneTapSession';
 import { applyOneTapTransition, type OneTapTransitionPreset } from './oneTapTransitionIntegration';
+import { buildTitleEditRequest, hasVideoTitle } from './oneTapTitleIntegration';
 import { deleteTemplate, exportTemplatesJson, importTemplatesJson, listTemplates, renameTemplate, saveTemplate, settingsMatch, templateSettings, type OneTapTemplate } from './oneTapTemplates';
 
 function formatTransitionLabel(preset: OneTapTransitionPreset): string {
@@ -41,6 +42,7 @@ export function OneTap({ setScreen }: OneTapProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
+  const [videoTitle, setVideoTitle] = useState<string>('');
 
   const [cancelling, setCancelling] = useState(false);
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
@@ -91,6 +93,10 @@ export function OneTap({ setScreen }: OneTapProps) {
   // transition edit completes so the user sees the final result.
   const transitionAppliedFor = useRef<number | null>(null);
   const [transitionEditDone, setTransitionEditDone] = useState(false);
+  // Add the optional video title as an intro title card after the transition
+  // edit completes. Uses the same once-per-job guard pattern as transitions.
+  const titleAppliedFor = useRef<number | null>(null);
+  const [titleEditDone, setTitleEditDone] = useState(false);
   const fps = sequenceRate ? Number(sequenceRate.split('/')[0]) / Number(sequenceRate.split('/')[1]) : 24;
   useEffect(() => {
     if (applied && refreshDone && jobId !== null && transitionAppliedFor.current !== jobId && state !== null && !transitionEditDone) {
@@ -105,12 +111,27 @@ export function OneTap({ setScreen }: OneTapProps) {
       }
     }
   }, [applied, refreshDone, jobId, state, transitionPreset, fps, edit, transitionEditDone]);
+  // Title card auto-apply: runs after the transition edit completes. Only adds
+  // a title card when the user entered a non-empty video title. The title card
+  // is editable later in Studio via TitleCardEditor.
   useEffect(() => {
-    if (applied && jobId !== null && refreshDone && transitionEditDone && watched.current === jobId) {
+    if (applied && refreshDone && transitionEditDone && jobId !== null && titleAppliedFor.current !== jobId && !titleEditDone) {
+      const req = buildTitleEditRequest(videoTitle);
+      if (req !== null) {
+        titleAppliedFor.current = jobId;
+        void edit(req).then(() => setTitleEditDone(true));
+      } else {
+        // No title to add (empty or whitespace-only).
+        setTitleEditDone(true);
+      }
+    }
+  }, [applied, refreshDone, transitionEditDone, jobId, videoTitle, edit, titleEditDone]);
+  useEffect(() => {
+    if (applied && jobId !== null && refreshDone && transitionEditDone && titleEditDone && watched.current === jobId) {
       watched.current = null;
       setScreen('Studio');
     }
-  }, [applied, jobId, refreshDone, transitionEditDone, setScreen]);
+  }, [applied, jobId, refreshDone, transitionEditDone, titleEditDone, setScreen]);
 
   const handleSubmit = async () => {
     if (blockReason !== null || state === null) return;
@@ -213,6 +234,8 @@ export function OneTap({ setScreen }: OneTapProps) {
     dispatchStale({ type: 'dismiss' });
     transitionAppliedFor.current = null;
     setTransitionEditDone(false);
+    titleAppliedFor.current = null;
+    setTitleEditDone(false);
   };
 
   const goToStudio = () => {
@@ -392,6 +415,21 @@ export function OneTap({ setScreen }: OneTapProps) {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label htmlFor="onetap-video-title"><strong>Video Title</strong> <span style={{ fontWeight: 'normal', opacity: 0.6 }}>(optional)</span></label>
+            <input
+              id="onetap-video-title"
+              type="text"
+              value={videoTitle}
+              onChange={(e) => setVideoTitle(e.target.value)}
+              placeholder="e.g. My Vacation Highlights"
+              maxLength={80}
+              style={{ padding: '6px 8px', fontSize: '14px' }}
+              aria-label="Video title (optional)"
+            />
+            <small style={{ opacity: 0.7 }}>Added as an intro title card after generation</small>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Target Duration</strong></label>
             {[30, 60, 90].map((secs) => (
               <label key={secs}>
@@ -430,6 +468,7 @@ export function OneTap({ setScreen }: OneTapProps) {
                 <div><strong>Template:</strong> {pf.templateLabel}</div>
                 <div>{pf.settingsLine}</div>
                 <div>Sources: {pf.sourceLine} · Duration: {pf.durationLabel}</div>
+                {hasVideoTitle(videoTitle) && <div><strong>Title:</strong> {videoTitle.trim()}</div>}
                 <div style={{ opacity: 0.7, fontSize: '0.9em' }}>{planContextSummary(formKind, style, pacing, targetSec, state?.media.length ?? 0, clipCount, formatTransitionLabel(transitionPreset))}</div>
               </div>
             );

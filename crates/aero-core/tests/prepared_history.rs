@@ -18,6 +18,7 @@ fn add(id: u64) -> Command {
         clip_id: ClipId(id),
         content: ClipContent::Title {
             text: format!("title {id}"),
+            style: Default::default(),
         },
         start: SeqTime(FrameRate::Fps25.frame_flicks() * (id as i64) * 3),
         duration: SeqTime(FrameRate::Fps25.frame_flicks()),
