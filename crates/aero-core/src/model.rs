@@ -81,6 +81,13 @@ pub struct Clip {
     #[serde(default)]
     #[serde(skip_serializing_if = "is_zero_u64")]
     pub transition_in_frames: u64,
+
+    /// Transition kind (fade, wipeleft, wiperight, slideleft, slideright).
+    /// Default "fade". Maps to FFmpeg xfade transition= values.
+    /// Only applies when transition_in_frames > 0.
+    #[serde(default = "default_transition_kind")]
+    #[serde(skip_serializing_if = "is_default_transition_kind")]
+    pub transition_kind: String,
 }
 
 pub fn default_protected() -> bool {
@@ -101,6 +108,14 @@ pub fn is_zero_time(t: &SeqTime) -> bool {
 
 pub fn is_zero_u64(v: &u64) -> bool {
     *v == 0
+}
+
+pub fn default_transition_kind() -> String {
+    "fade".to_string()
+}
+
+pub fn is_default_transition_kind(v: &str) -> bool {
+    v == "fade"
 }
 
 impl Clip {

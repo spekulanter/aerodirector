@@ -11,6 +11,7 @@ import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, pl
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 import { initialOneTapStaleState, oneTapStaleReducer } from './oneTapSession';
+import { TRANSITION_KINDS, TRANSITION_KIND_LABELS, applyTransitionKind, needsTransitionKindUpdate, type TransitionKind } from './oneTapTransitionKind';
 
 interface OneTapProps {
   setScreen: (s: Screen) => void;
@@ -21,12 +22,17 @@ export function OneTap({ setScreen }: OneTapProps) {
   const { jobs, reconcileJob, ownership, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh, submitting, anyJobActive, submitGeneration } = useJobs();
 
   const [style, setStyle] = useState<OneTapStyle>('Highlight');
+  const [transitionKind, setTransitionKind] = useState<TransitionKind>('cut');
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
 
   const [cancelling, setCancelling] = useState(false);
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Track whether transition kind has been applied after generation.
+  const [transitionKindApplied, setTransitionKindApplied] = useState(false);
+  const transitionKindAppliedFor = useRef<number | null>(null);
 
   // Only a job provably owned by the current project session is ever shown or
   // resumed; ownership was recorded at submission, not inferred from the path.
@@ -67,12 +73,36 @@ export function OneTap({ setScreen }: OneTapProps) {
 
   const applied = disposition === 'applied';
   const refreshDone = jobId !== null && refreshed.has(jobId);
+  
+  // Apply transition kind after generation completes and timeline is refreshed.
   useEffect(() => {
-    if (applied && jobId !== null && refreshDone && watched.current === jobId) {
+    if (applied && jobId !== null && refreshDone && state !== null && !transitionKindApplied && transitionKindAppliedFor.current !== jobId) {
+      const clips = state.timeline.clips;
+      if (needsTransitionKindUpdate(clips, transitionKind)) {
+        const requests = applyTransitionKind(clips, transitionKind);
+        void nativeApi.applyEdit(state.revision.revision, requests).then((result) => {
+          if (result.status === 'ok') {
+            transitionKindAppliedFor.current = jobId;
+            setTransitionKindApplied(true);
+          } else {
+            setErrorMsg(`Failed to apply transition: ${result.error.message}`);
+          }
+        });
+      } else {
+        // Already has the correct transition kind, skip application.
+        transitionKindAppliedFor.current = jobId;
+        setTransitionKindApplied(true);
+      }
+    }
+  }, [applied, jobId, refreshDone, state, transitionKind, transitionKindApplied, nativeApi]);
+  
+  // Navigate to Studio after transition kind is applied (or if no application needed).
+  useEffect(() => {
+    if (applied && jobId !== null && refreshDone && watched.current === jobId && (transitionKindApplied || transitionKindAppliedFor.current === jobId)) {
       watched.current = null;
       setScreen('Studio');
     }
-  }, [applied, jobId, refreshDone, setScreen]);
+  }, [applied, jobId, refreshDone, setScreen, transitionKindApplied]);
 
   const handleSubmit = async () => {
     if (blockReason !== null || state === null) return;
@@ -107,6 +137,8 @@ export function OneTap({ setScreen }: OneTapProps) {
     if (jobId !== null) acknowledgeJob(jobId);
     setErrorMsg(null);
     dispatchStale({ type: 'dismiss' });
+    setTransitionKindApplied(false);
+    transitionKindAppliedFor.current = null;
   };
 
   const goToStudio = () => {
@@ -201,6 +233,16 @@ export function OneTap({ setScreen }: OneTapProps) {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label><strong>Transition</strong></label>
+            {TRANSITION_KINDS.map((kind) => (
+              <label key={kind}>
+                <input type="radio" checked={transitionKind === kind} onChange={() => setTransitionKind(kind)} />
+                {TRANSITION_KIND_LABELS[kind]}
+              </label>
+            ))}
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Target Duration</strong></label>
             {[30, 60, 90].map((secs) => (
               <label key={secs}>
@@ -225,7 +267,7 @@ export function OneTap({ setScreen }: OneTapProps) {
           </div>
 
           <div style={{ padding: '8px 12px', background: '#f5f5f5', borderRadius: '4px', fontSize: '0.9em' }} role="note">
-            {planContextSummary(formKind, style, durationPreset === 'custom' ? (Number(customDuration) || 0) : durationPreset, state?.media.length ?? 0, clipCount)}
+            {planContextSummary(formKind, style, durationPreset === 'custom' ? (Number(customDuration) || 0) : durationPreset, state?.media.length ?? 0, clipCount, TRANSITION_KIND_LABELS[transitionKind])}
           </div>
 
           <div className="Home-actions" style={{ marginTop: '20px' }}>

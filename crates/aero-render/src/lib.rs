@@ -39,6 +39,7 @@ pub struct RenderSegment {
     pub audio_fade_in: SeqTime,
     pub audio_fade_out: SeqTime,
     pub transition_in_frames: u64,
+    pub transition_kind: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -155,6 +156,7 @@ impl RenderGraph {
                 audio_fade_in: clip.audio_fade_in,
                 audio_fade_out: clip.audio_fade_out,
                 transition_in_frames: clip.transition_in_frames,
+                transition_kind: clip.transition_kind.clone(),
             });
             expected_seq = sequence_end;
         }
@@ -474,9 +476,15 @@ fn filter_script_for_decode(
                 let offset_secs = offset_frames as f64 / fps;
                 #[allow(clippy::float_arithmetic)]
                 let duration_secs = transition_frames as f64 / fps;
+                // Use the transition_kind from the segment (fade, wipeleft, wiperight, slideleft, slideright).
+                let transition_type = if s.transition_kind.is_empty() || s.transition_kind == "fade" {
+                    "fade".to_string()
+                } else {
+                    s.transition_kind.clone()
+                };
                 script.push_str(&format!(
-                    "{}{}xfade=transition=fade:duration={}:offset={}{};\n",
-                    current_label, video_labels[i], duration_secs, offset_secs, out_label
+                    "{}{}xfade=transition={}:duration={}:offset={}{};\n",
+                    current_label, video_labels[i], transition_type, duration_secs, offset_secs, out_label
                 ));
                 cumulative_frames += s.frame_count - transition_frames;
             } else {
@@ -1299,6 +1307,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
+                transition_kind: "fade".to_string(),
             }],
             total_frames: 30,
         };
@@ -1463,6 +1472,7 @@ mod tests {
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
+            transition_kind: "fade".to_string(),
         };
         let graph = RenderGraph {
             frame_rate: rate,
@@ -1534,6 +1544,7 @@ mod tests {
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
+            transition_kind: "fade".to_string(),
         };
 
         // Test 1: First segment has nonzero transition (should be ignored).
@@ -1610,6 +1621,7 @@ mod tests {
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
+            transition_kind: "fade".to_string(),
         };
 
         // Test: Transition (50 frames) exceeds both preceding clip (30 frames) and current clip (20 frames).
@@ -1708,6 +1720,7 @@ mod tests {
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
+            transition_kind: "fade".to_string(),
         };
 
         // 4 segments of 150 frames each with 24-frame dissolves (Cinematic).
@@ -1766,6 +1779,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
+                transition_kind: "fade".to_string(),
             },
             RenderSegment {
                 media_id: MediaId(2),
@@ -1781,6 +1795,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 24,
+                transition_kind: "fade".to_string(),
             },
         ];
         let graph = RenderGraph {
@@ -1899,6 +1914,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
+                transition_kind: "fade".to_string(),
             }],
             total_frames: 30,
         };
