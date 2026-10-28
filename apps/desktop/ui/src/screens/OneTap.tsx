@@ -12,6 +12,7 @@ import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 import { initialOneTapStaleState, oneTapStaleReducer } from './oneTapSession';
 import { applyOneTapTransition, type OneTapTransitionPreset } from './oneTapTransitionIntegration';
+import { deleteTemplate, listTemplates, renameTemplate, saveTemplate, settingsMatch, templateSettings, type OneTapTemplate } from './oneTapTemplates';
 
 function formatTransitionLabel(preset: OneTapTransitionPreset): string {
   switch (preset) {
@@ -33,6 +34,10 @@ export function OneTap({ setScreen }: OneTapProps) {
   const [style, setStyle] = useState<OneTapStyle>('Highlight');
   const [pacing, setPacing] = useState<OneTapPacing>('Balanced');
   const [transitionPreset, setTransitionPreset] = useState<OneTapTransitionPreset>('NONE');
+  const [templates, setTemplates] = useState<OneTapTemplate[]>(() => listTemplates());
+  const [templateId, setTemplateId] = useState<string>('');
+  const [templateName, setTemplateName] = useState('');
+  const [templateMsg, setTemplateMsg] = useState<string | null>(null);
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
 
@@ -135,6 +140,27 @@ export function OneTap({ setScreen }: OneTapProps) {
     }
   };
 
+  // Applying a template only sets the same form state the radios set, so the
+  // planner arguments and the post-plan transition edit are unchanged.
+  const selectedTemplate = templates.find((t) => t.id === templateId);
+  const applyTemplate = (t: OneTapTemplate) => {
+    const settings = templateSettings(t);
+    setStyle(settings.style);
+    setPacing(settings.pacing);
+    setTransitionPreset(settings.transition);
+    setTemplateMsg(null);
+  };
+  const finishTemplateOp = (r: { ok: true; value: OneTapTemplate | null } | { ok: false; message: string }) => {
+    if (!r.ok) {
+      setTemplateMsg(r.message);
+      return;
+    }
+    setTemplates(listTemplates());
+    setTemplateMsg(null);
+    setTemplateId(r.value?.id ?? '');
+    setTemplateName('');
+  };
+
   const reset = () => {
     if (jobId !== null) acknowledgeJob(jobId);
     setErrorMsg(null);
@@ -222,6 +248,40 @@ export function OneTap({ setScreen }: OneTapProps) {
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: '400px', margin: '0 auto' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label htmlFor="onetap-template"><strong>Template</strong></label>
+            <select id="onetap-template" value={templateId} onChange={(e) => {
+              setTemplateId(e.target.value);
+              const t = templates.find((x) => x.id === e.target.value);
+              if (t) applyTemplate(t);
+            }}>
+              <option value="">Custom</option>
+              {templates.map((t) => (
+                <option key={t.id} value={t.id}>{t.name}{t.builtin ? ' (built-in)' : ''}</option>
+              ))}
+            </select>
+            {selectedTemplate && !settingsMatch(selectedTemplate, { style, pacing, transition: transitionPreset }) && (
+              <span role="note">Settings differ from “{selectedTemplate.name}”.</span>
+            )}
+            <input
+              type="text"
+              aria-label="Template name"
+              placeholder="Template name"
+              maxLength={40}
+              value={templateName}
+              onChange={(e) => setTemplateName(e.target.value)}
+            />
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <Button onClick={() => finishTemplateOp(saveTemplate(templateName, { style, pacing, transition: transitionPreset }))}>Save current as template</Button>
+              <Button disabled={!selectedTemplate || selectedTemplate.builtin} onClick={() => finishTemplateOp(renameTemplate(templateId, templateName))}>Rename</Button>
+              <Button disabled={!selectedTemplate || selectedTemplate.builtin} onClick={() => {
+                const r = deleteTemplate(templateId);
+                finishTemplateOp(r.ok ? { ok: true, value: null } : r);
+              }}>Delete</Button>
+            </div>
+            {templateMsg && <span role="alert">{templateMsg}</span>}
+          </div>
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Style</strong></label>
             <label>
