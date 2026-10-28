@@ -28,6 +28,13 @@ function isVideoFile(path: string): boolean {
   return VIDEO_EXTENSIONS.includes(ext);
 }
 
+export function parsePastedPaths(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0 && isVideoFile(p));
+}
+
 export function Import({ setScreen }: ImportProps) {
   const { mode, busy, failure, refresh, state } = useProject();
   const { jobs, reconcileJob, generationBusy } = useJobs();
@@ -38,6 +45,7 @@ export function Import({ setScreen }: ImportProps) {
 
   const [importJobId, setImportJobId] = useState<number | null>(null);
   const [lastImportPaths, setLastImportPaths] = useState<string[] | null>(null);
+  const [pastedPath, setPastedPath] = useState('');
   const importJob = importJobId !== null ? jobs[importJobId] : null;
 
   useEffect(() => {
@@ -136,6 +144,26 @@ export function Import({ setScreen }: ImportProps) {
     setImportJobId(null);
     setLastImportPaths(null);
     setError(null);
+    setPastedPath('');
+  };
+
+  const handlePasteImport = async () => {
+    if (!pastedPath.trim()) return;
+    const paths = parsePastedPaths(pastedPath);
+    if (paths.length === 0) {
+      setError('No supported video files in pasted paths. Supported formats: MP4, MOV, MKV, AVI, MXV.');
+      return;
+    }
+    setError(null);
+    try {
+      setLastImportPaths(paths);
+      const id = await nativeApi.importMedia(paths);
+      setImportJobId(id);
+      setPastedPath('');
+      await reconcileJob(id);
+    } catch (e) {
+      setError(String(e));
+    }
   };
 
   const handleImportMock = () => {
@@ -197,6 +225,37 @@ export function Import({ setScreen }: ImportProps) {
                 Supported: MP4, MOV, MKV, AVI, MXF
               </div>
             </div>
+          )}
+
+          {!importJob && (
+            <details style={{ marginBottom: '16px' }}>
+              <summary style={{ cursor: 'pointer', fontSize: '14px', color: 'var(--color-text-muted, #666)', marginBottom: '8px' }}>
+                Paste file path
+              </summary>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <textarea
+                  value={pastedPath}
+                  onChange={(e) => setPastedPath(e.target.value)}
+                  placeholder="Paste one or more file paths (one per line)&#10;e.g. /home/user/video.mp4"
+                  rows={3}
+                  style={{
+                    width: '100%',
+                    padding: '8px',
+                    borderRadius: '4px',
+                    border: '1px solid var(--color-border, #ccc)',
+                    backgroundColor: 'var(--color-bg, #fff)',
+                    color: 'var(--color-text, #000)',
+                    fontSize: '13px',
+                    fontFamily: 'monospace',
+                    resize: 'vertical',
+                  }}
+                  aria-label="File paths to import"
+                />
+                <Button onClick={() => void handlePasteImport()} disabled={busy || generationBusy || !pastedPath.trim()}>
+                  Import pasted path
+                </Button>
+              </div>
+            </details>
           )}
 
           {importJob && (
