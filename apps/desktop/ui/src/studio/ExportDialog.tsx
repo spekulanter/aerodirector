@@ -8,8 +8,8 @@ import { useProject } from '../project/store';
 import { nativeApi } from '../api/native';
 import { useJobs } from '../project/jobStore';
 import { applyPickerResult, canRetryExport, defaultExportName, resolveStartExport } from './exportModel';
-import { getSavedPreset, getSavedOutputDir, savePreset, saveOutputDir, directoryFromPath, buildOutputPath } from './exportPreferences';
-import type { ExportPreset } from '../bindings';
+import { getSavedPreset, getSavedQuality, getSavedOutputDir, savePreset, saveQuality, saveOutputDir, directoryFromPath, buildOutputPath } from './exportPreferences';
+import type { ExportPreset, ExportQuality } from '../bindings';
 
 function formatWallTime(ms: number): string {
   const totalSec = Math.floor(ms / 1000);
@@ -28,6 +28,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
   const [demoProgress, setDemoProgress] = useState(-1);
 
   const [preset, setPreset] = useState<ExportPreset>(getSavedPreset);
+  const [quality, setQuality] = useState<ExportQuality>(getSavedQuality);
   const [exportJobId, setExportJobId] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   // Consent to replace an existing file. The OS save dialog is not relied on to
@@ -47,6 +48,9 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
 
   // Persist the preset across dialog close/reopen and app restart.
   useEffect(() => { savePreset(preset); }, [preset]);
+
+  // Persist the quality choice across dialog close/reopen and app restart.
+  useEffect(() => { saveQuality(quality); }, [quality]);
 
   // Persist the output *directory* (not the full filename) whenever the
   // destination changes. Extracting the directory avoids silently reusing a
@@ -89,7 +93,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
 
       // Keep the visible destination in sync with what the export writes.
       setOutputPath(resolved.path);
-      const id = await nativeApi.exportPreset(preset, resolved.path, allowOverwrite, includeAudio);
+      const id = await nativeApi.exportPreset(preset, resolved.path, allowOverwrite, includeAudio, quality);
       setExportJobId(id);
       // Events may have preceded the returned id; reconcile against the host.
       await reconcileJob(id);
@@ -166,6 +170,46 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                   onChange={() => setPreset('Export4K30')}
                 />
                 4K30 (H.264)
+              </label>
+              <div style={{ marginTop: '8px', marginBottom: '4px', fontWeight: 500 }}>Quality:</div>
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                <input
+                  type="radio"
+                  name="quality"
+                  checked={quality === 'SmallerFile'}
+                  onChange={() => setQuality('SmallerFile')}
+                  style={{ marginTop: '3px' }}
+                />
+                <span>
+                  <strong>Smaller File</strong>
+                  <div style={{ fontSize: '0.85em', color: 'var(--color-text-secondary)', marginLeft: '0' }}>Lower bitrate, smaller output — good for sharing</div>
+                </span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                <input
+                  type="radio"
+                  name="quality"
+                  checked={quality === 'Balanced'}
+                  onChange={() => setQuality('Balanced')}
+                  style={{ marginTop: '3px' }}
+                />
+                <span>
+                  <strong>Balanced</strong>
+                  <div style={{ fontSize: '0.85em', color: 'var(--color-text-secondary)', marginLeft: '0' }}>Default quality — good for most uses</div>
+                </span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                <input
+                  type="radio"
+                  name="quality"
+                  checked={quality === 'HigherQuality'}
+                  onChange={() => setQuality('HigherQuality')}
+                  style={{ marginTop: '3px' }}
+                />
+                <span>
+                  <strong>Higher Quality</strong>
+                  <div style={{ fontSize: '0.85em', color: 'var(--color-text-secondary)', marginLeft: '0' }}>Higher bitrate, larger output — best for archiving</div>
+                </span>
               </label>
               <label>
                 <input

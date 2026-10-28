@@ -537,6 +537,7 @@ fn default_export_is_silent() {
         &media,
         &Resolver,
         RenderSettings::Export1080p,
+        aero_render::ExportQuality::Balanced,
         &ff,
         &script,
         &output,

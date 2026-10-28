@@ -151,7 +151,7 @@ fn native_synthetic_import_preview_export_and_session_cancellation() {
         let job = start_render(
             &state,
             None,
-            Some((preset, destination.clone(), false, false)),
+            Some((preset, destination.clone(), false, false, ExportQuality::Balanced)),
             cache.clone(),
             emit.clone(),
         )
@@ -167,7 +167,7 @@ fn native_synthetic_import_preview_export_and_session_cancellation() {
         let refused = start_render(
             &state,
             None,
-            Some((preset, destination.clone(), false, false)),
+            Some((preset, destination.clone(), false, false, ExportQuality::Balanced)),
             cache.clone(),
             emit.clone(),
         )

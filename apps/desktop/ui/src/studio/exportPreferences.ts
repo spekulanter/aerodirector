@@ -1,5 +1,5 @@
-// localStorage-backed export preferences: last-selected preset and last
-// output directory. Pure functions over two storage keys — no React
+// localStorage-backed export preferences: last-selected preset, quality, and
+// last output directory. Pure functions over storage keys — no React
 // dependency, same convention as ./exportModel.ts and ../project/recentProjects.ts.
 //
 // The output *directory* is persisted, never the full file path. The OS save
@@ -7,13 +7,17 @@
 // across sessions risks silent overwrites. On restore the directory is
 // combined with the current preset's default name (supplied by the caller)
 // so the user sees a fresh filename in the same location.
-import type { ExportPreset } from '../bindings';
+import type { ExportPreset, ExportQuality } from '../bindings';
 
 const PRESET_KEY = 'aerodirector:exportPreset';
+const QUALITY_KEY = 'aerodirector:exportQuality';
 const OUTPUT_DIR_KEY = 'aerodirector:exportOutputDir';
 
 const VALID_PRESETS: ReadonlySet<string> = new Set(['Export1080p', 'Export4K30']);
 const DEFAULT_PRESET: ExportPreset = 'Export1080p';
+
+const VALID_QUALITIES: ReadonlySet<string> = new Set(['SmallerFile', 'Balanced', 'HigherQuality']);
+const DEFAULT_QUALITY: ExportQuality = 'Balanced';
 
 // Extract the directory portion of a full file path. Returns null when the
 // path has no separable directory (bare filename, empty, or root-only).
@@ -77,6 +81,19 @@ export function getSavedPreset(): ExportPreset {
 export function savePreset(preset: ExportPreset): void {
   if (!VALID_PRESETS.has(preset)) return;
   safeSetItem(PRESET_KEY, preset);
+}
+
+export function getSavedQuality(): ExportQuality {
+  try {
+    const raw = safeGetItem(QUALITY_KEY);
+    if (raw !== null && VALID_QUALITIES.has(raw)) return raw as ExportQuality;
+  } catch { /* storage unavailable — fall through */ }
+  return DEFAULT_QUALITY;
+}
+
+export function saveQuality(quality: ExportQuality): void {
+  if (!VALID_QUALITIES.has(quality)) return;
+  safeSetItem(QUALITY_KEY, quality);
 }
 
 export function getSavedOutputDir(): string | null {

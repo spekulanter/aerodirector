@@ -136,6 +136,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &descriptors,
             &DescriptorResolver,
             settings,
+            aero_render::ExportQuality::Balanced,
             "ffmpeg",
             &out,
             false,

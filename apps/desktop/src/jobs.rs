@@ -167,6 +167,12 @@ pub enum ExportPreset {
     Export1080p,
     Export4K30,
 }
+#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize, Type)]
+pub enum ExportQuality {
+    SmallerFile,
+    Balanced,
+    HigherQuality,
+}
 type Emit = Arc<dyn Fn(&JobStatus) + Send + Sync>;
 struct Entry {
     status: JobStatus,
@@ -481,11 +487,12 @@ pub fn export_preset(
     out_path: String,
     overwrite: bool,
     include_audio: bool,
+    quality: ExportQuality,
 ) -> Result<u32, ApiError> {
     start_render(
         &state,
         None,
-        Some((preset, PathBuf::from(out_path), overwrite, include_audio)),
+        Some((preset, PathBuf::from(out_path), overwrite, include_audio, quality)),
         cache_root(&app)?,
         emitter(app),
     )
@@ -493,7 +500,7 @@ pub fn export_preset(
 fn start_render(
     state: &AppState,
     expected: Option<Rev>,
-    export: Option<(ExportPreset, PathBuf, bool, bool)>,
+    export: Option<(ExportPreset, PathBuf, bool, bool, ExportQuality)>,
     root: PathBuf,
     emit: Emit,
 ) -> Result<u32, ApiError> {
@@ -566,7 +573,7 @@ fn start_render(
                     s.total_frames = Some(r.total_frames);
                 })
             };
-            let (path, elapsed) = if let Some((_, path, overwrite, include_audio)) = export {
+            let (path, elapsed) = if let Some((_, path, overwrite, include_audio, quality)) = export {
                 let parent = path
                     .parent()
                     .filter(|p| !p.as_os_str().is_empty())
@@ -605,6 +612,11 @@ fn start_render(
                     &media,
                     &DescriptorResolver,
                     settings,
+                    match quality {
+                        ExportQuality::SmallerFile => aero_render::ExportQuality::SmallerFile,
+                        ExportQuality::Balanced => aero_render::ExportQuality::Balanced,
+                        ExportQuality::HigherQuality => aero_render::ExportQuality::HigherQuality,
+                    },
                     ffmpeg.clone(),
                     &stage.path,
                     false,
