@@ -39,6 +39,7 @@ pub struct RenderSegment {
     pub audio_fade_in: SeqTime,
     pub audio_fade_out: SeqTime,
     pub transition_in_frames: u64,
+    pub video_look: aero_core::model::VideoLook,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -155,6 +156,7 @@ impl RenderGraph {
                 audio_fade_in: clip.audio_fade_in,
                 audio_fade_out: clip.audio_fade_out,
                 transition_in_frames: clip.transition_in_frames,
+                video_look: clip.video_look,
             });
             expected_seq = sequence_end;
         }
@@ -356,7 +358,13 @@ fn filter_script_for_decode(
                 s.source_end_frame - s.source_first_frame
             ));
         } else {
-            script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p[v{i}];\n",s.source_end_frame-s.source_first_frame));
+            let look_filter = match s.video_look {
+                aero_core::model::VideoLook::None => String::new(),
+                aero_core::model::VideoLook::WarmCinematic => {
+                    ",eq=brightness=0.03:saturation=0.9:gamma=0.95".into()
+                }
+            };
+            script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p{look_filter}[v{i}];\n",s.source_end_frame-s.source_first_frame));
         }
         video_labels.push(format!("[v{i}]"));
 
@@ -1299,6 +1307,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
+                video_look: aero_core::model::VideoLook::None,
             }],
             total_frames: 30,
         };
@@ -1463,6 +1472,7 @@ mod tests {
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
+            video_look: aero_core::model::VideoLook::None,
         };
         let graph = RenderGraph {
             frame_rate: rate,
@@ -1534,6 +1544,7 @@ mod tests {
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
+            video_look: aero_core::model::VideoLook::None,
         };
 
         // Test 1: First segment has nonzero transition (should be ignored).
@@ -1610,6 +1621,7 @@ mod tests {
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
+            video_look: aero_core::model::VideoLook::None,
         };
 
         // Test: Transition (50 frames) exceeds both preceding clip (30 frames) and current clip (20 frames).
@@ -1708,6 +1720,7 @@ mod tests {
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
+            video_look: aero_core::model::VideoLook::None,
         };
 
         // 4 segments of 150 frames each with 24-frame dissolves (Cinematic).
@@ -1766,6 +1779,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
+                video_look: aero_core::model::VideoLook::None,
             },
             RenderSegment {
                 media_id: MediaId(2),
@@ -1781,6 +1795,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 24,
+                video_look: aero_core::model::VideoLook::None,
             },
         ];
         let graph = RenderGraph {
@@ -1899,6 +1914,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
+                video_look: aero_core::model::VideoLook::None,
             }],
             total_frames: 30,
         };

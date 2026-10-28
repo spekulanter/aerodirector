@@ -133,6 +133,11 @@ pub enum EditRequest {
         clip_id: ClipId,
         frames: u64,
     },
+    /// Set per-clip video look preset (color grading).
+    SetVideoLook {
+        clip_id: ClipId,
+        look: aero_core::model::VideoLook,
+    },
 }
 
 impl EditRequest {
@@ -159,6 +164,7 @@ pub struct TimelineClip {
     pub audio_fade_in: SeqTime,
     pub audio_fade_out: SeqTime,
     pub transition_in_frames: u64,
+    pub video_look: aero_core::model::VideoLook,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -490,6 +496,10 @@ impl ProjectSession {
                 clip: clip_id,
                 frames,
             },
+            EditRequest::SetVideoLook { clip_id, look } => Command::SetVideoLook {
+                clip: clip_id,
+                look,
+            },
         })
     }
     fn add(
@@ -599,6 +609,7 @@ impl ProjectSession {
                         audio_fade_in: clip.audio_fade_in,
                         audio_fade_out: clip.audio_fade_out,
                         transition_in_frames: clip.transition_in_frames,
+                        video_look: clip.video_look,
                     });
                 }
             }

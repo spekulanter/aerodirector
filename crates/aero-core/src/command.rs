@@ -90,6 +90,11 @@ pub enum Command {
     SetAudioFadeOut { clip: ClipId, duration: SeqTime },
     /// Set per-clip transition duration in frames (0 = hard cut).
     SetTransition { clip: ClipId, frames: u64 },
+    /// Set per-clip video look preset (color grading).
+    SetVideoLook {
+        clip: ClipId,
+        look: crate::model::VideoLook,
+    },
 }
 
 impl Command {
@@ -110,6 +115,7 @@ impl Command {
             Command::SetAudioFadeIn { .. } => "set_audio_fade_in",
             Command::SetAudioFadeOut { .. } => "set_audio_fade_out",
             Command::SetTransition { .. } => "set_transition",
+            Command::SetVideoLook { .. } => "set_video_look",
         }
     }
 }
@@ -322,6 +328,7 @@ impl Compiler {
                     audio_fade_in: SeqTime::ZERO,
                     audio_fade_out: SeqTime::ZERO,
                     transition_in_frames: 0,
+                    video_look: crate::model::VideoLook::None,
                 };
                 self.insert(*track, clip)
             }
@@ -396,6 +403,7 @@ impl Compiler {
                     audio_fade_in: SeqTime::ZERO,
                     audio_fade_out: right_fade_out,
                     transition_in_frames: 0,
+                    video_look: c.video_look,
                 };
                 let mut left = c.clone();
                 left.seq.end = *at;
@@ -504,6 +512,13 @@ impl Compiler {
                 let (track, _, c) = self.locate(*clip)?;
                 let mut after = c.clone();
                 after.transition_in_frames = *frames;
+                self.update(track, &c, after);
+                Ok(())
+            }
+            Command::SetVideoLook { clip, look } => {
+                let (track, _, c) = self.locate(*clip)?;
+                let mut after = c.clone();
+                after.video_look = *look;
                 self.update(track, &c, after);
                 Ok(())
             }
@@ -669,6 +684,7 @@ impl Compiler {
                     audio_fade_in: c.audio_fade_in,
                     audio_fade_out: c.audio_fade_out,
                     transition_in_frames: c.transition_in_frames,
+                    video_look: c.video_look,
                 };
                 // Reduce fade_in by the removed duration from the start.
                 let audio_grid = AUDIO_GRID.sample_flicks();

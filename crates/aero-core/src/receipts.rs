@@ -482,6 +482,10 @@ enum ReceiptCommand {
         clip: ClipId,
         frames: u64,
     },
+    SetVideoLook {
+        clip: ClipId,
+        look: crate::model::VideoLook,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -545,6 +549,7 @@ impl From<Command> for ReceiptCommand {
             Command::SetAudioFadeIn { clip, duration } => Self::SetAudioFadeIn { clip, duration },
             Command::SetAudioFadeOut { clip, duration } => Self::SetAudioFadeOut { clip, duration },
             Command::SetTransition { clip, frames } => Self::SetTransition { clip, frames },
+            Command::SetVideoLook { clip, look } => Self::SetVideoLook { clip, look },
         }
     }
 }
@@ -607,6 +612,7 @@ impl From<ReceiptCommand> for Command {
                 Self::SetAudioFadeOut { clip, duration }
             }
             ReceiptCommand::SetTransition { clip, frames } => Self::SetTransition { clip, frames },
+            ReceiptCommand::SetVideoLook { clip, look } => Self::SetVideoLook { clip, look },
         }
     }
 }
