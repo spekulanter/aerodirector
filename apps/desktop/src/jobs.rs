@@ -699,12 +699,15 @@ pub fn one_tap(
     expected_revision: Rev,
     style: OneTapStyle,
     target_seconds: u32,
+    min_clip_seconds: u32,
+    min_clip_seconds: u32,
 ) -> Result<u32, ApiError> {
     start_one_tap(
         &state,
         expected_revision,
         style,
         target_seconds,
+        min_clip_seconds,
         cache_root(&app)?,
         ffmpeg_program(),
         emitter(app),
@@ -828,6 +831,7 @@ fn start_one_tap(
     expected: Rev,
     style: OneTapStyle,
     target_seconds: u32,
+    min_clip_seconds: u32,
     root: PathBuf,
     ffmpeg: PathBuf,
     emit: Emit,
@@ -850,6 +854,7 @@ fn start_one_tap(
         sequence_rate: settings.0,
         // The timeline is empty, so ids start where the UI's `nextId` would.
         first_clip_id: ClipId(1),
+        min_clip_seconds,
     };
     // Validates the target (positive, representable) before queueing.
     aero_planner::plan(&request, &[], &[]).map_err(|_| error("invalid_target"))?;
@@ -936,6 +941,7 @@ pub fn regenerate_tail(
     expected_revision: Rev,
     style: OneTapStyle,
     target_seconds: u32,
+    min_clip_seconds: u32,
 ) -> Result<u32, ApiError> {
     start_regeneration(
         &state,
@@ -957,6 +963,7 @@ pub fn regenerate_unprotected(
     expected_revision: Rev,
     style: OneTapStyle,
     target_seconds: u32,
+    min_clip_seconds: u32,
 ) -> Result<u32, ApiError> {
     start_regeneration(
         &state,
@@ -1004,6 +1011,7 @@ pub(crate) fn start_regeneration(
     expected: Rev,
     style: OneTapStyle,
     target_seconds: u32,
+    min_clip_seconds: u32,
     scope: RegenScope,
     root: PathBuf,
     ffmpeg: PathBuf,

@@ -25,6 +25,7 @@ export function OneTap({ setScreen }: OneTapProps) {
   const [transitionKind, setTransitionKind] = useState<TransitionKind>('cut');
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
+  const [minClipPreset, setMinClipPreset] = useState<number | 'none'>(0);
 
   const [cancelling, setCancelling] = useState(false);
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
@@ -115,7 +116,8 @@ export function OneTap({ setScreen }: OneTapProps) {
     dispatchStale({ type: 'dismiss' });
     // The job store captures the session before awaiting, deduplicates, and
     // keeps ownership correct even if this screen unmounts meanwhile.
-    const error = await submitGeneration(formKind, state.revision.revision, style, parsed.seconds);
+    const minClipSeconds = minClipPreset === 'none' ? 0 : minClipPreset;
+    const error = await submitGeneration(formKind, state.revision.revision, style, parsed.seconds, undefined, minClipSeconds);
     if (error !== null) setErrorMsg(error);
   };
 
@@ -264,6 +266,20 @@ export function OneTap({ setScreen }: OneTapProps) {
                 />
               )}
             </label>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label><strong>Minimum Clip Duration</strong></label>
+            <label>
+              <input type="radio" checked={minClipPreset === 'none'} onChange={() => setMinClipPreset('none')} />
+              No minimum (default)
+            </label>
+            {[2, 3, 5].map((secs) => (
+              <label key={secs}>
+                <input type="radio" checked={minClipPreset === secs} onChange={() => setMinClipPreset(secs)} />
+                {secs} seconds
+              </label>
+            ))}
           </div>
 
           <div style={{ padding: '8px 12px', background: '#f5f5f5', borderRadius: '4px', fontSize: '0.9em' }} role="note">

@@ -129,9 +129,9 @@ async exportPreset(preset: ExportPreset, outPath: string, overwrite: boolean, in
  * Build and apply a One Tap initial timeline. The plan is applied by the
  * backend only (never replayed by the UI), as one revision on an empty timeline.
  */
-async oneTap(expectedRevision: string, style: OneTapStyle, targetSeconds: number) : Promise<Result<number, ApiError>> {
+async oneTap(expectedRevision: string, style: OneTapStyle, targetSeconds: number, minClipSeconds: number) : Promise<Result<number, ApiError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("one_tap", { expectedRevision, style, targetSeconds }) };
+    return { status: "ok", data: await TAURI_INVOKE("one_tap", { expectedRevision, style, targetSeconds, minClipSeconds }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
