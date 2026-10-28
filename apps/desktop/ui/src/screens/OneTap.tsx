@@ -12,7 +12,7 @@ import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 import { initialOneTapStaleState, oneTapStaleReducer } from './oneTapSession';
 import { applyOneTapTransition, type OneTapTransitionPreset } from './oneTapTransitionIntegration';
-import { buildTitleEditRequest, hasVideoTitle } from './oneTapTitleIntegration';
+import { buildClosingTitleEditRequest, buildTitleEditRequest, hasVideoTitle } from './oneTapTitleIntegration';
 import { deleteTemplate, exportTemplatesJson, importTemplatesJson, listTemplates, renameTemplate, saveTemplate, settingsMatch, templateSettings, type OneTapTemplate } from './oneTapTemplates';
 
 function formatTransitionLabel(preset: OneTapTransitionPreset): string {
@@ -43,6 +43,7 @@ export function OneTap({ setScreen }: OneTapProps) {
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
   const [videoTitle, setVideoTitle] = useState<string>('');
+  const [closingText, setClosingText] = useState<string>('');
 
   const [cancelling, setCancelling] = useState(false);
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
@@ -97,6 +98,10 @@ export function OneTap({ setScreen }: OneTapProps) {
   // edit completes. Uses the same once-per-job guard pattern as transitions.
   const titleAppliedFor = useRef<number | null>(null);
   const [titleEditDone, setTitleEditDone] = useState(false);
+  // Add the optional closing text as an outro title card after the intro title
+  // edit completes. Position is derived from committed timeline data.
+  const closingAppliedFor = useRef<number | null>(null);
+  const [closingEditDone, setClosingEditDone] = useState(false);
   const fps = sequenceRate ? Number(sequenceRate.split('/')[0]) / Number(sequenceRate.split('/')[1]) : 24;
   useEffect(() => {
     if (applied && refreshDone && jobId !== null && transitionAppliedFor.current !== jobId && state !== null && !transitionEditDone) {
@@ -126,12 +131,26 @@ export function OneTap({ setScreen }: OneTapProps) {
       }
     }
   }, [applied, refreshDone, transitionEditDone, jobId, videoTitle, edit, titleEditDone]);
+  // Closing title card auto-apply: runs after the intro title edit completes.
+  // Derives the end position from the committed timeline clips so the card is
+  // placed exactly after the generated edit. Skipped when text is empty.
   useEffect(() => {
-    if (applied && jobId !== null && refreshDone && transitionEditDone && titleEditDone && watched.current === jobId) {
+    if (applied && refreshDone && titleEditDone && jobId !== null && closingAppliedFor.current !== jobId && !closingEditDone && state !== null) {
+      const req = buildClosingTitleEditRequest(state.timeline.clips, closingText);
+      if (req !== null) {
+        closingAppliedFor.current = jobId;
+        void edit(req).then(() => setClosingEditDone(true));
+      } else {
+        setClosingEditDone(true);
+      }
+    }
+  }, [applied, refreshDone, titleEditDone, jobId, closingText, edit, closingEditDone, state]);
+  useEffect(() => {
+    if (applied && jobId !== null && refreshDone && transitionEditDone && titleEditDone && closingEditDone && watched.current === jobId) {
       watched.current = null;
       setScreen('Studio');
     }
-  }, [applied, jobId, refreshDone, transitionEditDone, titleEditDone, setScreen]);
+  }, [applied, jobId, refreshDone, transitionEditDone, titleEditDone, closingEditDone, setScreen]);
 
   const handleSubmit = async () => {
     if (blockReason !== null || state === null) return;
@@ -236,6 +255,8 @@ export function OneTap({ setScreen }: OneTapProps) {
     setTransitionEditDone(false);
     titleAppliedFor.current = null;
     setTitleEditDone(false);
+    closingAppliedFor.current = null;
+    setClosingEditDone(false);
   };
 
   const goToStudio = () => {
@@ -430,6 +451,21 @@ export function OneTap({ setScreen }: OneTapProps) {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label htmlFor="onetap-closing-text"><strong>Closing Text</strong> <span style={{ fontWeight: 'normal', opacity: 0.6 }}>(optional)</span></label>
+            <input
+              id="onetap-closing-text"
+              type="text"
+              value={closingText}
+              onChange={(e) => setClosingText(e.target.value)}
+              placeholder="e.g. Thanks for watching!"
+              maxLength={80}
+              style={{ padding: '6px 8px', fontSize: '14px' }}
+              aria-label="Closing text (optional)"
+            />
+            <small style={{ opacity: 0.7 }}>Added as a closing title card after the generated edit</small>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Target Duration</strong></label>
             {[30, 60, 90].map((secs) => (
               <label key={secs}>
@@ -469,6 +505,7 @@ export function OneTap({ setScreen }: OneTapProps) {
                 <div>{pf.settingsLine}</div>
                 <div>Sources: {pf.sourceLine} · Duration: {pf.durationLabel}</div>
                 {hasVideoTitle(videoTitle) && <div><strong>Title:</strong> {videoTitle.trim()}</div>}
+                {hasVideoTitle(closingText) && <div><strong>Closing:</strong> {closingText.trim()}</div>}
                 <div style={{ opacity: 0.7, fontSize: '0.9em' }}>{planContextSummary(formKind, style, pacing, targetSec, state?.media.length ?? 0, clipCount, formatTransitionLabel(transitionPreset))}</div>
               </div>
             );
