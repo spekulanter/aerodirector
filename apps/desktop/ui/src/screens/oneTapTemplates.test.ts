@@ -5,7 +5,9 @@ import {
   MAX_NAME_LENGTH,
   MAX_USER_TEMPLATES,
   deleteTemplate,
+  exportTemplatesJson,
   getTemplate,
+  importTemplatesJson,
   listTemplates,
   renameTemplate,
   saveTemplate,
@@ -149,6 +151,119 @@ assert(BUILTIN_TEMPLATES.length >= 2 && listTemplates().every((t) => t.builtin),
   assert(applyOneTapTransition(clips, a.transition, 24).length === 0, 'NONE template leaves clips untouched');
   const reqs = applyOneTapTransition(clips, b.transition, 24);
   assert(reqs.length === 2 && reqs.every((r) => r.type === 'set_transition' && r.frames === 48), 'Long fade template yields set_transition edits on clips 2..n');
+}
+
+// --- Export ---
+{
+  reset();
+  const empty = JSON.parse(exportTemplatesJson());
+  assert(empty.version === 1 && Array.isArray(empty.exportedAt) === false && empty.templates.length === 0, 'empty export has version, timestamp, empty array');
+  saveTemplate('My Look', fast);
+  saveTemplate('Cine Slow', { style: 'Cinematic', pacing: 'Relaxed', transition: 'FADE_LONG' });
+  const doc = JSON.parse(exportTemplatesJson());
+  assert(doc.version === 1 && doc.templates.length === 2, 'export has 2 templates');
+  assert(doc.templates[0].name === 'My Look' && doc.templates[0].style === 'Highlight', 'export preserves settings');
+  assert(!('id' in doc.templates[0]) && !('builtin' in doc.templates[0]), 'export strips id and builtin');
+}
+
+// --- Import: basic merge ---
+{
+  reset();
+  saveTemplate('Existing', fast);
+  const file = JSON.stringify({
+    version: 1,
+    exportedAt: '2026-01-01T00:00:00.000Z',
+    templates: [
+      { name: 'New One', style: 'Cinematic', pacing: 'Fast', transition: 'FADE_SHORT' },
+      { name: 'New Two', style: 'Highlight', pacing: 'Relaxed', transition: 'FADE_MEDIUM' },
+    ],
+  });
+  const r = importTemplatesJson(file);
+  assert(r.ok && r.value.imported === 2 && r.value.skipped === 0, 'import 2 new templates');
+  assert(listTemplates().filter((t) => !t.builtin).length === 3, 'total 3 user templates after import');
+}
+
+// --- Import: duplicates skipped ---
+{
+  reset();
+  saveTemplate('My Look', fast);
+  const file = JSON.stringify({
+    version: 1,
+    templates: [
+      { name: 'My Look', style: 'Highlight', pacing: 'Fast', transition: 'NONE' },
+      { name: 'Fresh', style: 'Cinematic', pacing: 'Balanced', transition: 'FADE_SHORT' },
+    ],
+  });
+  const r = importTemplatesJson(file);
+  assert(r.ok && r.value.imported === 1 && r.value.skipped === 1, 'duplicate skipped, new one imported');
+}
+
+// --- Import: invalid files ---
+{
+  reset();
+  assert(!importTemplatesJson('not json').ok, 'invalid JSON rejected');
+  assert(!importTemplatesJson('null').ok, 'null rejected');
+  assert(!importTemplatesJson('[]').ok, 'array rejected');
+  assert(!importTemplatesJson('{}').ok, 'empty object rejected');
+  assert(!importTemplatesJson('{"version":1}').ok, 'missing templates array rejected');
+  assert(!importTemplatesJson('{"version":2,"templates":[]}').ok, 'future version rejected');
+  assert(!importTemplatesJson('{"version":0,"templates":[]}').ok, 'old version rejected');
+}
+
+// --- Import: bad entries skipped gracefully ---
+{
+  reset();
+  const file = JSON.stringify({
+    version: 1,
+    templates: [
+      { name: 'Good', style: 'Highlight', pacing: 'Fast', transition: 'NONE' },
+      { name: 'Bad style', style: 'Nope', pacing: 'Fast', transition: 'NONE' },
+      { name: '', style: 'Highlight', pacing: 'Fast', transition: 'NONE' },
+      7,
+      null,
+      { style: 'Highlight', pacing: 'Fast', transition: 'NONE' },
+    ],
+  });
+  const r = importTemplatesJson(file);
+  assert(r.ok && r.value.imported === 1 && r.value.skipped === 5, 'only valid entry imported');
+}
+
+// --- Import: all duplicates → failure ---
+{
+  reset();
+  saveTemplate('A', fast);
+  const file = JSON.stringify({ version: 1, templates: [{ name: 'A', ...fast }] });
+  const r = importTemplatesJson(file);
+  assert(!r.ok, 'all-duplicate import fails');
+}
+
+// --- Import: respects cap ---
+{
+  reset();
+  for (let i = 0; i < MAX_USER_TEMPLATES - 1; i++) assert(saveTemplate(`t${i}`, fast).ok, `setup ${i}`);
+  const file = JSON.stringify({
+    version: 1,
+    templates: [
+      { name: 'OK', style: 'Highlight', pacing: 'Fast', transition: 'NONE' },
+      { name: 'Overflow', style: 'Cinematic', pacing: 'Fast', transition: 'NONE' },
+    ],
+  });
+  const r = importTemplatesJson(file);
+  assert(r.ok && r.value.imported === 1 && r.value.skipped === 1, 'cap respected: one imported, one skipped');
+}
+
+// --- Export → Import round-trip ---
+{
+  reset();
+  saveTemplate('Alpha', { style: 'Highlight', pacing: 'Fast', transition: 'FADE_SHORT' });
+  saveTemplate('Beta', { style: 'Cinematic', pacing: 'Relaxed', transition: 'FADE_LONG' });
+  const exported = exportTemplatesJson();
+  reset();
+  const r = importTemplatesJson(exported);
+  assert(r.ok && r.value.imported === 2, 'round-trip imports both');
+  const back = listTemplates().filter((t) => !t.builtin);
+  assert(back.length === 2 && back[0].name === 'Alpha' && back[1].name === 'Beta', 'names preserved');
+  assert(back[0].style === 'Highlight' && back[1].pacing === 'Relaxed', 'settings preserved');
 }
 
 console.log('oneTapTemplates: all tests passed');
