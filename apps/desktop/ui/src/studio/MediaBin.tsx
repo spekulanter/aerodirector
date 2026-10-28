@@ -23,6 +23,7 @@ interface MediaBinProps {
   thumbnails?: Thumbnail[];
   selectedId: string | null;
   onPick: (id: string) => void;
+  onClearSelection?: () => void;
 }
 
 function formatDuration(frameCount: number, rateNum: number, rateDen: number): string {
@@ -31,7 +32,7 @@ function formatDuration(frameCount: number, rateNum: number, rateDen: number): s
   return formatFrameTimecode(BigInt(Math.max(0, frameCount)), rate);
 }
 
-export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBinProps) {
+export function MediaBin({ media, thumbnails = [], selectedId, onPick, onClearSelection }: MediaBinProps) {
   const itemRefs = useRef(new Map<string, HTMLDivElement>());
   const [focusedId, setFocusedId] = useState<string | null>(selectedId ?? (media.length > 0 ? media[0].id : null));
   const prevFocusedId = useRef(focusedId);
@@ -81,6 +82,13 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
 
     if (action.kind === 'activate') {
       if (selectedId) onPick(selectedId);
+      return;
+    }
+
+    if (action.kind === 'clear') {
+      if (selectedId && onClearSelection) {
+        onClearSelection();
+      }
       return;
     }
 

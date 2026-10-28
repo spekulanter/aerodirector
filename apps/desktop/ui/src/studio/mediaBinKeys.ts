@@ -1,6 +1,7 @@
 export type MediaBinKeyAction =
   | { kind: 'move'; direction: -1 | 1 }
   | { kind: 'activate' }
+  | { kind: 'clear' }
   | { kind: 'ignore' };
 
 export function actionForKey(e: { key: string; preventDefault: () => void }): MediaBinKeyAction {
@@ -15,6 +16,9 @@ export function actionForKey(e: { key: string; preventDefault: () => void }): Me
     case ' ':
       e.preventDefault();
       return { kind: 'activate' };
+    case 'Escape':
+      e.preventDefault();
+      return { kind: 'clear' };
     default:
       return { kind: 'ignore' };
   }
