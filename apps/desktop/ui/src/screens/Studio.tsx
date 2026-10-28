@@ -9,6 +9,7 @@ import { Timeline } from '../studio/Timeline';
 import { Inspector } from '../studio/Inspector';
 import { ExportDialog } from '../studio/ExportDialog';
 import { ExportHistoryDialog } from '../studio/ExportHistoryDialog';
+import { TitleCardEditor } from '../studio/TitleCardEditor';
 import { EmptyState } from '../components/EmptyState';
 import { Button } from '../components/Button';
 
@@ -90,6 +91,10 @@ export function Studio({ setScreen }: StudioProps) {
             onExport={() => setShowExport(true)}
             onQuickAdjust={() => setScreen('QuickAdjust')}
             onImport={handleImport}
+            disabled={busy || generationBusy}
+          />
+          <TitleCardEditor
+            titleClips={state.timeline.title_clips}
             disabled={busy || generationBusy}
           />
         </div>

@@ -147,6 +147,7 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
         // output = offset + transition = 6 + 24 = 30 from first xfade step,
         // plus remaining second-clip frames: 30 - 24 = 6.
         // Total = 30 + 6 = 36 = sum(frame_counts) - sum(transitions) = 60 - 24.
+        title_overlays: Vec::new(),
         total_frames: 36,
     };
     let media = vec![descriptor(&source, rate, Rational32::new(1, 30))];
@@ -244,6 +245,7 @@ fn ffmpeg_cut_reorder_is_frame_exact() {
             height: 64,
         },
         segments: segs,
+        title_overlays: Vec::new(),
         total_frames: 30,
     };
     let media = vec![descriptor(
@@ -367,6 +369,7 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
             height: 64,
         },
         segments: vec![segment],
+        title_overlays: Vec::new(),
         total_frames: 30,
     };
     let media = vec![descriptor(
@@ -483,6 +486,7 @@ fn ffmpeg_deep_seek_is_frame_exact() {
             height: 32,
         },
         segments: vec![segment],
+        title_overlays: Vec::new(),
         total_frames: count as u64,
     };
     let mut media = vec![descriptor(

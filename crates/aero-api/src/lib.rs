@@ -5,7 +5,7 @@ use aero_core::{
     ids::{ClipId, DraftId, MediaId, ProjectId, TrackId},
     model::{
         ClipContent, MediaInfo, MediaRegistry, PinnedRange, Project, SourceRule, SourceRuleKind,
-        V1, validate,
+        T1, V1, validate,
     },
     protection::{ProtectionViolation, check_automatic_result},
     snapshot::{SnapshotHash, snapshot_hash},
@@ -161,6 +161,18 @@ pub enum EditRequest {
         clip_id: ClipId,
         frames: u64,
     },
+    /// Add a title overlay clip on the title track (T1).
+    AddTitle {
+        clip_id: ClipId,
+        text: String,
+        at: SeqTime,
+        duration: SeqTime,
+    },
+    /// Change the text of an existing title clip.
+    SetTitleText {
+        clip_id: ClipId,
+        text: String,
+    },
 }
 
 impl EditRequest {
@@ -188,10 +200,23 @@ pub struct TimelineClip {
     pub audio_fade_out: SeqTime,
     pub transition_in_frames: u64,
 }
+
+/// A title overlay clip on the title track (T1).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct TimelineTitleClip {
+    pub clip_id: ClipId,
+    pub text: String,
+    pub sequence_start: SeqTime,
+    pub duration: SeqTime,
+    pub protected: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TimelineView {
     pub clips: Vec<TimelineClip>,
+    pub title_clips: Vec<TimelineTitleClip>,
     pub pinned_ranges: Vec<PinnedRange>,
     pub source_rules: Vec<SourceRule>,
 }
@@ -551,6 +576,23 @@ impl ProjectSession {
                 clip: clip_id,
                 frames,
             },
+            EditRequest::AddTitle {
+                clip_id,
+                text,
+                at,
+                duration,
+            } => Command::AddClip {
+                track: T1,
+                clip_id,
+                content: ClipContent::Title { text },
+                start: at,
+                duration,
+                protected: true,
+            },
+            EditRequest::SetTitleText { clip_id, text } => Command::SetTitleText {
+                clip: clip_id,
+                text,
+            },
         })
     }
     fn add(
@@ -639,34 +681,47 @@ impl ProjectSession {
     }
     pub fn timeline_view(&self) -> Result<TimelineView, SessionError> {
         let mut clips = Vec::new();
+        let mut title_clips = Vec::new();
         for track in &self.branch.project().tracks {
             for clip in track.ordered() {
-                if let ClipContent::Media { media, source } = &clip.content {
-                    let source_in = source
-                        .mapped_time(SeqTime::ZERO)
-                        .map_err(|e| SessionError::InvalidProject(e.to_string()))?;
-                    let source_out = source
-                        .mapped_time(clip.duration())
-                        .map_err(|e| SessionError::InvalidProject(e.to_string()))?;
-                    clips.push(TimelineClip {
-                        clip_id: clip.id,
-                        media_id: *media,
-                        sequence_start: clip.seq.start,
-                        duration: clip.duration(),
-                        source_in,
-                        source_out,
-                        protected: clip.protected,
-                        audio_gain_db: clip.audio_gain_db,
-                        audio_fade_in: clip.audio_fade_in,
-                        audio_fade_out: clip.audio_fade_out,
-                        transition_in_frames: clip.transition_in_frames,
-                    });
+                match &clip.content {
+                    ClipContent::Media { media, source } => {
+                        let source_in = source
+                            .mapped_time(SeqTime::ZERO)
+                            .map_err(|e| SessionError::InvalidProject(e.to_string()))?;
+                        let source_out = source
+                            .mapped_time(clip.duration())
+                            .map_err(|e| SessionError::InvalidProject(e.to_string()))?;
+                        clips.push(TimelineClip {
+                            clip_id: clip.id,
+                            media_id: *media,
+                            sequence_start: clip.seq.start,
+                            duration: clip.duration(),
+                            source_in,
+                            source_out,
+                            protected: clip.protected,
+                            audio_gain_db: clip.audio_gain_db,
+                            audio_fade_in: clip.audio_fade_in,
+                            audio_fade_out: clip.audio_fade_out,
+                            transition_in_frames: clip.transition_in_frames,
+                        });
+                    }
+                    ClipContent::Title { text } => {
+                        title_clips.push(TimelineTitleClip {
+                            clip_id: clip.id,
+                            text: text.clone(),
+                            sequence_start: clip.seq.start,
+                            duration: clip.duration(),
+                            protected: clip.protected,
+                        });
+                    }
                 }
             }
         }
         let project = self.branch.project();
         Ok(TimelineView {
             clips,
+            title_clips,
             pinned_ranges: project.pinned_ranges.clone(),
             source_rules: project.source_rules.clone(),
         })

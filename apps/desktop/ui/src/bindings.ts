@@ -248,7 +248,15 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
 /**
  * Set per-clip audio fade-out duration (sequence time, grid-aligned to 48kHz).
  */
-{ type: "set_audio_fade_out"; clip_id: string; duration: number }
+{ type: "set_audio_fade_out"; clip_id: string; duration: number } |
+/**
+ * Add a title overlay clip on the title track (T1).
+ */
+{ type: "add_title"; clip_id: string; text: string; at: number; duration: number } |
+/**
+ * Change the text of an existing title clip.
+ */
+{ type: "set_title_text"; clip_id: string; text: string }
 /**
  * Exact seconds, used for offsets and mapped instants. Public fields permit
  * typed validation of untrusted input. Canonical form is reduced, den > 0;
@@ -338,7 +346,11 @@ export type SourceRuleKind =
 export type SrcTime = { ticks: string; time_base: Rational32 }
 export type Thumbnail = { media_id: string; path: string }
 export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime; protected: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number }
-export type TimelineView = { clips: TimelineClip[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
+/**
+ * A title overlay clip on the title track (T1).
+ */
+export type TimelineTitleClip = { clip_id: string; text: string; sequence_start: number; duration: number; protected: boolean }
+export type TimelineView = { clips: TimelineClip[]; title_clips: TimelineTitleClip[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
 
 /** tauri-specta globals **/
 

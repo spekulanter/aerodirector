@@ -507,6 +507,7 @@ fn default_export_is_silent() {
             height: 64,
         },
         segments: vec![segment],
+        title_overlays: Vec::new(),
         total_frames: 30,
     };
 
@@ -605,6 +606,7 @@ fn source_audio_export_includes_audio_stream() {
             height: 64,
         },
         segments: vec![segment],
+        title_overlays: Vec::new(),
         total_frames: 30,
     };
 
@@ -743,6 +745,7 @@ fn mixed_audio_timeline_synthesizes_silence() {
             height: 64,
         },
         segments: vec![segment1, segment2],
+        title_overlays: Vec::new(),
         total_frames: 60,
     };
 
@@ -880,6 +883,7 @@ fn audio_trim_matches_video_trim() {
             height: 64,
         },
         segments: vec![segment],
+        title_overlays: Vec::new(),
         total_frames: 30,
     };
 
@@ -999,6 +1003,7 @@ fn audio_trim_with_offset_over_one_second() {
             height: 64,
         },
         segments: vec![segment],
+        title_overlays: Vec::new(),
         total_frames: 30,
     };
 
@@ -1140,6 +1145,7 @@ fn render_with_audio_params(
             height: 64,
         },
         segments: vec![segment],
+        title_overlays: Vec::new(),
         total_frames: frames as u64,
     };
 
@@ -1383,6 +1389,7 @@ fn sub_millisecond_fade_preserved_in_filter_script() {
             height: 64,
         },
         segments: vec![segment],
+        title_overlays: Vec::new(),
         total_frames: frames as u64,
     };
 
