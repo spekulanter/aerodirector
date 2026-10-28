@@ -44,7 +44,7 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onRelinkS
   const [relinkError, setRelinkError] = useState<string | null>(null);
   const [relinkingId, setRelinkingId] = useState<string | null>(null);
   const [batchRelinking, setBatchRelinking] = useState(false);
-  const [batchResult, setBatchResult] = useState<{ success: number; failed: number } | null>(null);
+  const [batchResult, setBatchResult] = useState<{ success: number; failed: number; duplicates: number } | null>(null);
 
   useEffect(() => {
     if (media.length === 0) {
@@ -112,15 +112,18 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onRelinkS
       const results = await nativeApi.mediaBatchRelink(directory, missingIds);
       let success = 0;
       let failed = 0;
+      let duplicates = 0;
       for (const result of Object.values(results)) {
-        if (result === 'success') {
+        if (result === 'success' || result.startsWith('success:duplicates:')) {
           success++;
+          const m = result.match(/^success:duplicates:(\d+)$/);
+          if (m) duplicates += Number(m[1]);
         } else {
           failed++;
         }
       }
 
-      setBatchResult({ success, failed });
+      setBatchResult({ success, failed, duplicates });
       const updatedMap = await nativeApi.mediaCheckExist();
       setMissingMap(updatedMap);
       onRelinkSuccess?.();
@@ -267,6 +270,7 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onRelinkS
               {batchResult.success > 0 ? `✓ ${batchResult.success}` : ''}
               {batchResult.success > 0 && batchResult.failed > 0 ? ' / ' : ''}
               {batchResult.failed > 0 ? `✗ ${batchResult.failed}` : ''}
+              {batchResult.duplicates > 0 ? ` (${batchResult.duplicates} duplicates resolved)` : ''}
             </span>
           )}
         </div>
