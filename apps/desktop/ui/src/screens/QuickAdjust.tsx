@@ -17,13 +17,16 @@ import {
   DEFAULT_QUICK_ADJUST_DURATION_PRESET,
   DEFAULT_QUICK_ADJUST_CUSTOM_DURATION,
   QUICK_ADJUST_SCOPE_OPTIONS,
+  QUICK_ADJUST_STARTER_PRESETS,
   formatDurationLabel,
+  formatPresetTargetSummary,
   suggestDurationPreset,
   countProtectedClips,
   formatProtectedClipLabel,
   computeAdjustmentSummary,
   formatAdjustmentSummary,
 } from './quickAdjustModel';
+import type { QuickAdjustPresetDef } from './quickAdjustModel';
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 
@@ -39,6 +42,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   const [style, setStyle] = useState<OneTapStyle>(DEFAULT_QUICK_ADJUST_STYLE);
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(DEFAULT_QUICK_ADJUST_DURATION_PRESET);
   const [customDuration, setCustomDuration] = useState<string>(DEFAULT_QUICK_ADJUST_CUSTOM_DURATION);
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
 
   const [cancelling, setCancelling] = useState(false);
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
@@ -136,6 +140,16 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     setStyle(DEFAULT_QUICK_ADJUST_STYLE);
     setDurationPreset(DEFAULT_QUICK_ADJUST_DURATION_PRESET);
     setCustomDuration(DEFAULT_QUICK_ADJUST_CUSTOM_DURATION);
+    setSelectedPresetId(null);
+    setErrorMsg(null);
+  };
+
+  const handleSelectPreset = (preset: QuickAdjustPresetDef) => {
+    setStyle(preset.style);
+    setDurationPreset(preset.durationPreset);
+    setCustomDuration(preset.customDuration);
+    setScope(preset.scope);
+    setSelectedPresetId(preset.id);
     setErrorMsg(null);
   };
 
@@ -152,6 +166,9 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     ? computeAdjustmentSummary({ clips: state.timeline.clips, targetSeconds })
     : null;
   const adjustmentLabels = adjustmentSummary ? formatAdjustmentSummary(adjustmentSummary) : null;
+  const selectedPreset = selectedPresetId
+    ? QUICK_ADJUST_STARTER_PRESETS.find((p) => p.id === selectedPresetId) ?? null
+    : null;
 
   const regenSummary = activeJob?.completion?.regeneration ?? null;
   const regenView = regenSummary ? describeRegeneration(regenSummary) : null;
@@ -219,6 +236,34 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: '400px', margin: '0 auto' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label><strong>Starter presets</strong></label>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              {QUICK_ADJUST_STARTER_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => handleSelectPreset(preset)}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: '4px',
+                    border: selectedPresetId === preset.id ? '2px solid #0066cc' : '1px solid #ccc',
+                    background: selectedPresetId === preset.id ? '#e6f0ff' : '#fff',
+                    cursor: 'pointer',
+                    fontWeight: selectedPresetId === preset.id ? 600 : 400,
+                  }}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            {selectedPreset && (
+              <small style={{ color: '#555' }}>
+                {formatPresetTargetSummary(selectedPreset)}
+              </small>
+            )}
+          </div>
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Scope</strong></label>
             {QUICK_ADJUST_SCOPE_OPTIONS.map((opt) => (
