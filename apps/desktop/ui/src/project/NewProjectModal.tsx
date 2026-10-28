@@ -51,10 +51,21 @@ interface ResolutionPreset {
 }
 
 const RESOLUTION_PRESETS: ResolutionPreset[] = [
+  { label: '8K (7680×4320)', width: 7680, height: 4320 },
+  { label: '5K (5120×2880)', width: 5120, height: 2880 },
   { label: '4K (3840×2160)', width: 3840, height: 2160 },
+  { label: '2K (2560×1440)', width: 2560, height: 1440 },
   { label: '1080p (1920×1080)', width: 1920, height: 1080 },
   { label: '720p (1280×720)', width: 1280, height: 720 },
+  { label: '4K Vertical (2160×3840)', width: 2160, height: 3840 },
+  { label: '1080p Vertical (1080×1920)', width: 1080, height: 1920 },
+  { label: '720p Vertical (720×1280)', width: 720, height: 1280 },
 ];
+
+function findResolutionLabel(w: number, h: number): string | null {
+  const match = RESOLUTION_PRESETS.find((p) => p.width === w && p.height === h);
+  return match ? match.label : null;
+}
 
 interface AspectRatioPreset {
   label: string;
@@ -112,6 +123,18 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
             </button>
           ))}
         </div>
+        {(() => {
+          const label = findResolutionLabel(width, height);
+          return label ? (
+            <div style={{ fontSize: '0.85em', color: 'var(--color-text-muted)', marginTop: '4px' }}>
+              Selected: {label}
+            </div>
+          ) : (
+            <div style={{ fontSize: '0.85em', color: 'var(--color-text-muted)', marginTop: '4px' }}>
+              Custom: {width}×{height}
+            </div>
+          );
+        })()}
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
         <span style={{ fontSize: '0.9em', color: 'var(--color-text-muted)' }}>Aspect ratio</span>
