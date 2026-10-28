@@ -20,7 +20,7 @@ use aero_core::{
     source::ExactTime,
     time::{FLICKS_PER_SECOND, FrameRate, MAX_SEQUENCE_FLICKS, Rational32, SeqTime},
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod regen;
 pub use regen::*;
@@ -76,6 +76,11 @@ pub enum SkipReason {
     TargetReached,
     /// The style-specific clip cap was reached (Cinematic: 25, Highlight: 50).
     BatchLimit,
+    /// Per-media clip cap was reached; further candidates from this source are
+    /// skipped so the plan draws from all available media (source diversity).
+    MediaCapReached {
+        per_media_cap: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -397,26 +402,35 @@ fn sort_pool(pool: &mut [Pending]) {
 type Chosen = Vec<(usize, i128, i128)>;
 
 /// Greedy selection over a sorted pool into `budget` sequence frames using at
-/// most `max_clips` clips. Returns the chosen entries, a per-candidate skip
-/// reason (`None` = selected) and the unfilled frames.
+/// most `max_clips` clips. `per_media_cap` limits how many clips any single
+/// media source may contribute (source diversity); pass `usize::MAX` to disable.
+/// Returns the chosen entries, a per-candidate skip reason (`None` = selected)
+/// and the unfilled frames.
 fn select(
     pool: &[Pending],
     budget: i128,
     max_clips: usize,
+    per_media_cap: usize,
 ) -> Result<(Chosen, Vec<Option<Decision>>, i128), PlanError> {
     let mut remaining = budget;
     let mut chosen: Chosen = Vec::new();
     let mut decisions = Vec::with_capacity(pool.len());
+    let mut media_counts: BTreeMap<MediaId, usize> = BTreeMap::new();
     for (index, c) in pool.iter().enumerate() {
         let same_media = || {
             chosen
                 .iter()
                 .filter(|(j, ..)| pool[*j].media_id == c.media_id)
         };
+        let count_for_media = *media_counts.get(&c.media_id).unwrap_or(&0);
         let skip = if remaining == 0 {
             Some(SkipReason::TargetReached)
         } else if chosen.len() == max_clips {
             Some(SkipReason::BatchLimit)
+        } else if count_for_media >= per_media_cap {
+            Some(SkipReason::MediaCapReached {
+                per_media_cap: u32::try_from(per_media_cap).unwrap_or(u32::MAX),
+            })
         } else if same_media()
             .any(|(j, ..)| pool[*j].source_in == c.source_in && pool[*j].source_out == c.source_out)
         {
@@ -441,6 +455,7 @@ fn select(
             } else {
                 chosen.push((index, c.source_in + units * c.lattice, units * c.step));
                 remaining -= units * c.step;
+                *media_counts.entry(c.media_id).or_insert(0) += 1;
                 None
             }
         };
@@ -533,7 +548,22 @@ pub fn plan(
 
     let mut pool = build_pool(request.style, request.sequence_rate, media, reports)?;
     sort_pool(&mut pool);
-    let (chosen, decisions, remaining) = select(&pool, target_frames, max_clips)?;
+    // Per-media clip cap: divide the total clip budget evenly across all
+    // media sources that contributed candidates, so the initial plan draws
+    // from every available source instead of over-representing one.
+    // Only applies when there are multiple media sources.
+    let media_with_candidates = pool
+        .iter()
+        .map(|p| p.media_id)
+        .collect::<BTreeSet<_>>()
+        .len();
+    let per_media_cap = if media_with_candidates > 1 {
+        (max_clips + media_with_candidates - 1) / media_with_candidates
+    } else {
+        usize::MAX
+    };
+    let (chosen, decisions, remaining) =
+        select(&pool, target_frames, max_clips, per_media_cap)?;
     let selected = chosen.len();
     let (clips, outcomes) = materialize(
         request.style,
