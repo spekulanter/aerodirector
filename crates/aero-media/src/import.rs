@@ -371,6 +371,13 @@ fn probe(path: &Path) -> Result<(ProbeFacts, Vec<u8>), ImportError> {
     }
 }
 
+/// Probe a media file and return its stream facts.
+/// Public entry point for callers (e.g. relink) that need to validate a
+/// candidate file against stored identity data without running a full import.
+pub fn probe_file(path: &Path) -> Result<ProbeFacts, ImportError> {
+    probe(path).map(|(facts, _)| facts)
+}
+
 fn dji_summary(path: &Path, probe_json: &[u8], srt_path: Option<&Path>) -> Option<Value> {
     let mut file = fs::File::open(path).ok()?;
     let file_len = file.metadata().ok()?.len();

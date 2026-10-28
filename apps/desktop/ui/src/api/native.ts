@@ -60,6 +60,9 @@ export const nativeApi = {
   },
   importMedia: async (paths: string[]): Promise<number> =>
     unwrapResult(await commands.importMedia(paths)),
+  mediaRelink: async (mediaId: string, newPath: string): Promise<void> => {
+    unwrapResult(await commands.mediaRelink(mediaId, newPath));
+  },
   renderPreview: async (expectedRevision: string): Promise<number> =>
     unwrapResult(await commands.renderPreview(expectedRevision)),
   exportPreset: async (preset: ExportPreset, outPath: string, overwrite: boolean, includeAudio: boolean): Promise<number> =>
