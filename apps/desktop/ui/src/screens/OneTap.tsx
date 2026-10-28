@@ -7,7 +7,7 @@ import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { nativeApi } from '../api/native';
 import type { OneTapPacing, OneTapStyle } from '../bindings';
-import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, planContextSummary, REGENERATE_EXPLAINER, submitBlockReason } from './oneTapModel';
+import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, planContextSummary, preflightSummary, REGENERATE_EXPLAINER, submitBlockReason } from './oneTapModel';
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 import { initialOneTapStaleState, oneTapStaleReducer } from './oneTapSession';
@@ -415,9 +415,25 @@ export function OneTap({ setScreen }: OneTapProps) {
             </label>
           </div>
 
-          <div style={{ padding: '8px 12px', background: '#f5f5f5', borderRadius: '4px', fontSize: '0.9em' }} role="note">
-            {planContextSummary(formKind, style, pacing, durationPreset === 'custom' ? (Number(customDuration) || 0) : durationPreset, state?.media.length ?? 0, clipCount, formatTransitionLabel(transitionPreset))}
-          </div>
+          {(() => {
+            const targetSec = durationPreset === 'custom' ? (Number(customDuration) || 0) : durationPreset;
+            const pf = preflightSummary({
+              templateName: selectedTemplate?.name ?? null,
+              style,
+              pacing,
+              transitionLabel: formatTransitionLabel(transitionPreset),
+              mediaCount: state?.media.length ?? 0,
+              targetSeconds: targetSec,
+            });
+            return (
+              <div style={{ padding: '8px 12px', background: '#f5f5f5', borderRadius: '4px', fontSize: '0.9em', display: 'flex', flexDirection: 'column', gap: '2px' }} role="note" aria-label="Generation preflight summary">
+                <div><strong>Template:</strong> {pf.templateLabel}</div>
+                <div>{pf.settingsLine}</div>
+                <div>Sources: {pf.sourceLine} · Duration: {pf.durationLabel}</div>
+                <div style={{ opacity: 0.7, fontSize: '0.9em' }}>{planContextSummary(formKind, style, pacing, targetSec, state?.media.length ?? 0, clipCount, formatTransitionLabel(transitionPreset))}</div>
+              </div>
+            );
+          })()}
 
           <div className="Home-actions" style={{ marginTop: '20px' }}>
             <Button onClick={() => setScreen('Home')}>Back</Button>

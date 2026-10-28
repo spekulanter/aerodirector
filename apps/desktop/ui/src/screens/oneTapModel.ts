@@ -86,6 +86,40 @@ export function planContextSummary(
   return `Regenerate tail (${clipCount} ${clipNoun} on timeline) — ${durationSeconds}s ${style} (${pacing})${transitionSuffix}`;
 }
 
+// Structured preflight data for the compact summary shown above the Generate
+// button. Pure on purpose — OneTap.tsx feeds live form state in, the UI renders
+// the returned fields, and tests can assert each line independently.
+export interface PreflightSummary {
+  templateLabel: string;
+  settingsLine: string;
+  sourceLine: string;
+  durationLabel: string;
+}
+
+export function formatPreflightDuration(seconds: number): string {
+  if (seconds < 60) return `~${seconds}s`;
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return s === 0 ? `~${m}m` : `~${m}m ${s}s`;
+}
+
+export function preflightSummary(opts: {
+  templateName: string | null;
+  style: string;
+  pacing: string;
+  transitionLabel: string;
+  mediaCount: number;
+  targetSeconds: number;
+}): PreflightSummary {
+  const templateLabel = opts.templateName ?? 'Custom';
+  const transitionPart = opts.transitionLabel !== 'None' ? ` · Transition: ${opts.transitionLabel}` : '';
+  const settingsLine = `${opts.style} · ${opts.pacing}${transitionPart}`;
+  const noun = opts.mediaCount === 1 ? 'media item' : 'media items';
+  const sourceLine = `${opts.mediaCount} ${noun}`;
+  const durationLabel = formatPreflightDuration(opts.targetSeconds);
+  return { templateLabel, settingsLine, sourceLine, durationLabel };
+}
+
 export function classifyJob(job: JobStatus | undefined): JobDisposition {
   if (job === undefined) return 'pending';
   switch (job.state) {
