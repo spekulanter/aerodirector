@@ -15,6 +15,7 @@ import { dragReorderAction } from './dragReorderModel';
 import type { ClipBox } from './dragReorderModel';
 import { trimAction, trimFromKeyEvent } from './trimModel';
 import { resolveManualGrid } from './timelineGrid';
+import { transitionCueRatio } from './transitionCueModel';
 
 interface Box {
   left: number;
@@ -477,12 +478,20 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
               onClipSelect?.(c.clip_id);
               setPlayheadFromClientX(e.clientX);
             }}
-            title={`clip ${c.clip_id} · media ${c.media_id} · ${timecode(c.duration)}${c.protected ? ' · protected' : ''}`}
+            title={`clip ${c.clip_id} · media ${c.media_id} · ${timecode(c.duration)}${c.protected ? ' · protected' : ''}${c.transition_in_frames > 0 ? ` · fade ${c.transition_in_frames}f` : ''}`}
           >
             {c.protected && (
               <span className="TimelineClip-lock" role="img" aria-label="Protected clip">
                 🔒
               </span>
+            )}
+            {grid !== null && c.transition_in_frames > 0 && (
+              <span
+                className="TimelineClip-transitionCue"
+                style={{ width: `${transitionCueRatio(c, Number(grid)) * 100}%` }}
+                role="img"
+                aria-label={`Fade transition: ${c.transition_in_frames} frames`}
+              />
             )}
             Clip {parseId(c.clip_id)?.value.toString(16) ?? c.clip_id}
           </div>
