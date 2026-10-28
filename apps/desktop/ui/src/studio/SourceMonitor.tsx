@@ -100,6 +100,15 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
     setMuted(video.muted);
   };
 
+  const resetMarks = () => {
+    if (!media) return;
+    setMarkIn(0);
+    setMarkOut(Math.max(0, frameCount - 1));
+    setMessage(null);
+  };
+
+  const marksAtDefault = markIn === 0 && markOut === Math.max(0, frameCount - 1);
+
   const onTimeUpdate = () => {
     if (!rate) return;
     const video = videoRef.current;
@@ -249,6 +258,9 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
         </Button>
         <Button onClick={toggleMute} disabled={preview.kind !== 'video'} style={{ fontSize: 11 }} aria-label={muted ? 'Unmute preview audio' : 'Mute preview audio'}>
           {muted ? '🔇' : '🔊'}
+        </Button>
+        <Button onClick={resetMarks} disabled={busy || !media || marksAtDefault} style={{ fontSize: 11 }} aria-label="Reset mark in and mark out to full clip range">
+          ↺ Reset
         </Button>
         <span className="SourceMonitor-hints">←/→ step frame · I mark in · O mark out · J jump to in · K jump to out · E append</span>
       </div>
