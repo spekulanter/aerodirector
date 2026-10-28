@@ -2,10 +2,10 @@
 // Run with: node --experimental-strip-types transitionModel.test.ts
 
 import { strict as assert } from 'node:assert';
-import { transitionDurationAction, transitionPresetAction } from './transitionModel.ts';
+import { transitionDurationAction, transitionPresetAction, transitionKindAction, resolveTransitionKind } from './transitionModel.ts';
 import type { TimelineClip } from '../bindings.ts';
 
-function makeClip(clipId: string, transitionFrames = 0): TimelineClip {
+function makeClip(clipId: string, transitionFrames = 0, kind = 'fade'): TimelineClip {
   return {
     clip_id: clipId,
     media_id: `media-${clipId}`,
@@ -18,6 +18,7 @@ function makeClip(clipId: string, transitionFrames = 0): TimelineClip {
     audio_fade_in: 0,
     audio_fade_out: 0,
     transition_in_frames: transitionFrames,
+    transition_kind: kind,
   };
 }
 
@@ -76,8 +77,11 @@ function makeClip(clipId: string, transitionFrames = 0): TimelineClip {
   if (result.kind === 'ready') {
     assert.equal(result.frames, 0);
     assert.equal(result.request.type, 'set_transition');
-    assert.equal(result.request.clip_id, 'c1');
-    assert.equal(result.request.frames, 0);
+    if (result.request.type === 'set_transition') {
+      assert.equal(result.request.clip_id, 'c1');
+      assert.equal(result.request.frames, 0);
+      assert.equal(result.request.kind, 'fade');
+    }
   }
   console.log('✓ Test 4 passed: NONE preset generates 0 frames');
 }
@@ -165,6 +169,7 @@ function makeClip(clipId: string, transitionFrames = 0): TimelineClip {
     if (result.request.type === 'set_transition') {
       assert.equal(result.request.clip_id, 'selected-clip');
       assert.equal(result.request.frames, 30);
+      assert.equal(result.request.kind, 'fade');
     }
   }
   console.log('✓ Custom duration selection creates set_transition for the selected clip');
@@ -185,6 +190,52 @@ function makeClip(clipId: string, transitionFrames = 0): TimelineClip {
     if (result.request.type === 'set_transition') assert.equal(result.request.frames, 16);
   }
   console.log('✓ Custom duration rounds seconds to frames at sequence fps');
+}
+
+// Transition kind action preserves current duration and changes the kind.
+{
+  const result = transitionKindAction({
+    clip: makeClip('c6', 24, 'fade'),
+    kind: 'wipeleft',
+    fps: 24,
+    mode: 'native',
+    busy: false,
+  });
+  assert.equal(result.kind, 'ready');
+  if (result.kind === 'ready') {
+    assert.equal(result.request.type, 'set_transition');
+    if (result.request.type === 'set_transition') {
+      assert.equal(result.request.clip_id, 'c6');
+      assert.equal(result.request.frames, 24);
+      assert.equal(result.request.kind, 'wipeleft');
+    }
+  }
+  console.log('✓ Transition kind action preserves frames and sets kind');
+}
+
+// resolveTransitionKind defaults to "fade" for unknown kinds.
+{
+  assert.equal(resolveTransitionKind(makeClip('c7', 0, 'fade')), 'fade');
+  assert.equal(resolveTransitionKind(makeClip('c8', 0, 'wipeleft')), 'wipeleft');
+  assert.equal(resolveTransitionKind(makeClip('c9', 0, 'unknown')), 'fade');
+  assert.equal(resolveTransitionKind(makeClip('c10', 0, '')), 'fade');
+  console.log('✓ resolveTransitionKind handles known and unknown kinds');
+}
+
+// Duration description includes the transition kind label.
+{
+  const result = transitionDurationAction({
+    clip: makeClip('c11', 0, 'slideleft'),
+    seconds: 1.0,
+    fps: 24,
+    mode: 'native',
+    busy: false,
+  });
+  assert.equal(result.kind, 'ready');
+  if (result.kind === 'ready') {
+    assert.ok(result.description.includes('slide left'), `description should mention kind: ${result.description}`);
+  }
+  console.log('✓ Duration description includes transition kind label');
 }
 
 console.log('\n✅ All transition model tests passed');

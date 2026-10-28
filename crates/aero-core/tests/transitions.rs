@@ -75,6 +75,7 @@ fn set_transition_command_updates_clip() {
 
     // Set transition
     let cmd = Command::SetTransition {
+        kind: "fade".to_string(),
         clip: ClipId(1),
         frames: 24,
     };
@@ -104,6 +105,7 @@ fn set_transition_undo_restores_zero() {
 
     // Set transition
     let cmd = Command::SetTransition {
+        kind: "fade".to_string(),
         clip: ClipId(1),
         frames: 24,
     };
@@ -129,6 +131,7 @@ fn backward_compatible_serialization_omits_zero_transition() {
         audio_fade_in: SeqTime::ZERO,
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
+        transition_kind: "fade".to_string(),
     };
 
     let json = serde_json::to_string(&clip).unwrap();
@@ -148,6 +151,7 @@ fn backward_compatible_deserialization_defaults_to_zero() {
         audio_fade_in: SeqTime::ZERO,
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
+        transition_kind: "fade".to_string(),
     };
 
     let mut json_value = serde_json::to_value(&clip).unwrap();
@@ -171,6 +175,7 @@ fn serialization_includes_nonzero_transition() {
         audio_fade_in: SeqTime::ZERO,
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 24,
+        transition_kind: "fade".to_string(),
     };
 
     let json = serde_json::to_string(&clip).unwrap();

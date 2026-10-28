@@ -88,8 +88,12 @@ pub enum Command {
     SetAudioFadeIn { clip: ClipId, duration: SeqTime },
     /// Set per-clip audio fade-out duration.
     SetAudioFadeOut { clip: ClipId, duration: SeqTime },
-    /// Set per-clip transition duration in frames (0 = hard cut).
-    SetTransition { clip: ClipId, frames: u64 },
+    /// Set per-clip transition duration and kind (0 = hard cut).
+    SetTransition {
+        clip: ClipId,
+        frames: u64,
+        kind: String,
+    },
 }
 
 impl Command {
@@ -322,6 +326,7 @@ impl Compiler {
                     audio_fade_in: SeqTime::ZERO,
                     audio_fade_out: SeqTime::ZERO,
                     transition_in_frames: 0,
+                    transition_kind: crate::model::default_transition_kind(),
                 };
                 self.insert(*track, clip)
             }
@@ -396,6 +401,7 @@ impl Compiler {
                     audio_fade_in: SeqTime::ZERO,
                     audio_fade_out: right_fade_out,
                     transition_in_frames: 0,
+                    transition_kind: crate::model::default_transition_kind(),
                 };
                 let mut left = c.clone();
                 left.seq.end = *at;
@@ -500,10 +506,11 @@ impl Compiler {
                 self.update(track, &c, after);
                 Ok(())
             }
-            Command::SetTransition { clip, frames } => {
+            Command::SetTransition { clip, frames, kind } => {
                 let (track, _, c) = self.locate(*clip)?;
                 let mut after = c.clone();
                 after.transition_in_frames = *frames;
+                after.transition_kind = kind.clone();
                 self.update(track, &c, after);
                 Ok(())
             }
@@ -669,6 +676,7 @@ impl Compiler {
                     audio_fade_in: c.audio_fade_in,
                     audio_fade_out: c.audio_fade_out,
                     transition_in_frames: c.transition_in_frames,
+                    transition_kind: c.transition_kind.clone(),
                 };
                 // Reduce fade_in by the removed duration from the start.
                 let audio_grid = AUDIO_GRID.sample_flicks();

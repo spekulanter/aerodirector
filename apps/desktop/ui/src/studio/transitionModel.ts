@@ -6,6 +6,19 @@ import { TRANSITION_PRESETS } from './fadeTransitionTemplate.ts';
 
 export type TransitionPresetKey = 'NONE' | 'FADE_SHORT' | 'FADE_MEDIUM' | 'FADE_LONG';
 
+/** Supported transition kinds matching FFmpeg xfade transition= values. */
+export type TransitionKind = 'fade' | 'wipeleft' | 'wiperight' | 'slideleft' | 'slideright';
+
+export const TRANSITION_KINDS: readonly TransitionKind[] = ['fade', 'wipeleft', 'wiperight', 'slideleft', 'slideright'];
+
+export const TRANSITION_KIND_LABELS: Record<TransitionKind, string> = {
+  fade: 'Dissolve',
+  wipeleft: 'Wipe Left',
+  wiperight: 'Wipe Right',
+  slideleft: 'Slide Left',
+  slideright: 'Slide Right',
+};
+
 export type TransitionPresetAction =
   | { kind: 'disabled'; label: string; reason: string }
   | { kind: 'ready'; label: string; description: string; frames: number; request: EditRequest };
@@ -34,10 +47,10 @@ const PRESET_LABELS: Record<TransitionPresetKey, string> = {
 };
 
 const PRESET_DESCRIPTIONS: Record<TransitionPresetKey, string> = {
-  NONE: 'Remove the fade transition — hard cut between clips.',
-  FADE_SHORT: 'Apply a 0.5-second crossfade between the previous clip and this one.',
-  FADE_MEDIUM: 'Apply a 1-second crossfade between the previous clip and this one.',
-  FADE_LONG: 'Apply a 2-second crossfade between the previous clip and this one.',
+  NONE: 'Remove the transition — hard cut between clips.',
+  FADE_SHORT: 'Apply a 0.5-second transition between the previous clip and this one.',
+  FADE_MEDIUM: 'Apply a 1-second transition between the previous clip and this one.',
+  FADE_LONG: 'Apply a 2-second transition between the previous clip and this one.',
 };
 
 function framesForPreset(preset: TransitionPresetKey, fps: number): number {
@@ -53,6 +66,15 @@ function framesForPreset(preset: TransitionPresetKey, fps: number): number {
   }
 }
 
+/** Resolve the transition kind from the clip, defaulting to "fade" for legacy clips. */
+export function resolveTransitionKind(clip: TimelineClip): TransitionKind {
+  const k = clip.transition_kind;
+  if (k === 'fade' || k === 'wipeleft' || k === 'wiperight' || k === 'slideleft' || k === 'slideright') {
+    return k;
+  }
+  return 'fade';
+}
+
 export function transitionPresetAction({ clip, preset, fps, mode, busy }: TransitionPresetInput): TransitionPresetAction {
   const label = PRESET_LABELS[preset];
   if (mode === 'demo') {
@@ -65,12 +87,13 @@ export function transitionPresetAction({ clip, preset, fps, mode, busy }: Transi
     return { kind: 'disabled', label, reason: 'Another edit is in progress.' };
   }
   const frames = framesForPreset(preset, fps);
+  const transitionKind = resolveTransitionKind(clip);
   return {
     kind: 'ready',
     label,
     description: PRESET_DESCRIPTIONS[preset],
     frames,
-    request: { type: 'set_transition', clip_id: clip.clip_id, frames },
+    request: { type: 'set_transition', clip_id: clip.clip_id, frames, kind: transitionKind },
   };
 }
 
@@ -93,13 +116,45 @@ export function transitionDurationAction({ clip, seconds, fps, mode, busy }: Tra
   if (!Number.isSafeInteger(frames)) {
     return { kind: 'disabled', label, reason: 'Duration is too large to convert to renderer frames.' };
   }
+  const transitionKind = resolveTransitionKind(clip);
+  const kindLabel = TRANSITION_KIND_LABELS[transitionKind];
   return {
     kind: 'ready',
     label,
     description: frames === 0
-      ? 'Remove the dissolve — hard cut between clips.'
-      : `Apply a ${frames / fps}-second dissolve between the previous clip and this one.`,
+      ? 'Remove the transition — hard cut between clips.'
+      : `Apply a ${frames / fps}-second ${kindLabel.toLowerCase()} between the previous clip and this one.`,
     frames,
-    request: { type: 'set_transition', clip_id: clip.clip_id, frames },
+    request: { type: 'set_transition', clip_id: clip.clip_id, frames, kind: transitionKind },
+  };
+}
+
+/** Build a set_transition request for a kind change, preserving current duration. */
+export function transitionKindAction({ clip, kind, fps, mode, busy }: {
+  clip: TimelineClip | null;
+  kind: TransitionKind;
+  fps: number;
+  mode: 'native' | 'demo';
+  busy: boolean;
+}): TransitionPresetAction {
+  const label = TRANSITION_KIND_LABELS[kind];
+  if (mode === 'demo') {
+    return { kind: 'disabled', label, reason: 'Transitions need the native app; the browser demo cannot render them.' };
+  }
+  if (!clip) {
+    return { kind: 'disabled', label, reason: 'Select a clip to apply a transition.' };
+  }
+  if (busy) {
+    return { kind: 'disabled', label, reason: 'Another edit is in progress.' };
+  }
+  const frames = clip.transition_in_frames;
+  return {
+    kind: 'ready',
+    label,
+    description: frames === 0
+      ? `Set ${label.toLowerCase()} style (takes effect when a duration is applied).`
+      : `Apply a ${frames / fps}-second ${label.toLowerCase()} between the previous clip and this one.`,
+    frames,
+    request: { type: 'set_transition', clip_id: clip.clip_id, frames, kind },
   };
 }

@@ -81,6 +81,21 @@ pub struct Clip {
     #[serde(default)]
     #[serde(skip_serializing_if = "is_zero_u64")]
     pub transition_in_frames: u64,
+
+    /// Transition kind: "fade", "wipeleft", "wiperight", "slideleft", "slideright".
+    /// Default "fade". Maps to FFmpeg xfade transition= parameter.
+    /// Only applies when transition_in_frames > 0.
+    #[serde(default = "default_transition_kind")]
+    #[serde(skip_serializing_if = "is_default_transition_kind")]
+    pub transition_kind: String,
+}
+
+pub fn default_transition_kind() -> String {
+    "fade".to_string()
+}
+
+pub fn is_default_transition_kind(v: &str) -> bool {
+    v == "fade"
 }
 
 pub fn default_protected() -> bool {
