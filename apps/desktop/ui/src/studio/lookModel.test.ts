@@ -120,6 +120,26 @@ describe('lookPresetAction', () => {
       });
     }
   });
+
+  it('returns ready with set_video_look request for VINTAGE', () => {
+    const clip = makeClip();
+    const result = lookPresetAction({
+      clip,
+      preset: 'VINTAGE',
+      mode: 'native',
+      busy: false,
+    });
+    assert.equal(result.kind, 'ready');
+    if (result.kind === 'ready') {
+      assert.equal(result.look, 'vintage');
+      assert.equal(result.label, 'Vintage');
+      assert.deepEqual(result.request, {
+        type: 'set_video_look',
+        clip_id: 'clip-1',
+        look: 'vintage',
+      });
+    }
+  });
 });
 
 describe('isLookActive', () => {
@@ -145,5 +165,10 @@ describe('isLookActive', () => {
   it('returns true for NONE when clip has no look', () => {
     const clip = makeClip({ video_look: 'none' });
     assert.equal(isLookActive(clip, 'NONE'), true);
+  });
+
+  it('returns true when clip has vintage look', () => {
+    const clip = makeClip({ video_look: 'vintage' });
+    assert.equal(isLookActive(clip, 'VINTAGE'), true);
   });
 });
