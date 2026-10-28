@@ -73,6 +73,7 @@ interface ProjectContextValue {
   openProjectByPath: (path: string) => Promise<boolean>;
   save: () => Promise<boolean>;
   saveAs: () => Promise<boolean>;
+  saveCopy: () => Promise<boolean>;
   closeProject: () => Promise<boolean>;
   refresh: () => Promise<boolean>;
   edit: (requests: EditRequest | EditRequest[]) => Promise<boolean>;
@@ -324,6 +325,30 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     [api, run],
   );
 
+  const saveCopy = useCallback(
+    () =>
+      run(async () => {
+        if (api.mode === 'native') {
+          const currentPath = stateRef.current?.project_path ?? null;
+          if (!currentPath) {
+            throw new CommandError('path_required', 'Project has not been saved; use Save As first.');
+          }
+          const baseName = fileName(currentPath).replace(/\.json$/i, '');
+          const defaultName = `${baseName} - Copy.json`;
+          const path = await nativeApi.pickSavePath(defaultName);
+          if (path === null) {
+            setNotice('Save a Copy cancelled.');
+            return;
+          }
+          await nativeApi.saveCopy(path);
+          setNotice(`Copy saved to ${fileName(path)}`);
+        } else {
+          await api.saveCopy(fileName(stateRef.current?.project_path ?? null));
+        }
+      }),
+    [api, run],
+  );
+
   const save = useCallback(
     () =>
       run(async () => {
@@ -416,13 +441,14 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       openProjectByPath,
       save,
       saveAs,
+      saveCopy,
       closeProject,
       refresh,
       edit,
       undo,
       redo,
     }),
-    [api.mode, state, session.current, rate, retrySequenceRate, busy, failure, notice, newProject, openProject, openProjectByPath, save, saveAs, closeProject, refresh, edit, undo, redo],
+    [api.mode, state, session.current, rate, retrySequenceRate, busy, failure, notice, newProject, openProject, openProjectByPath, save, saveAs, saveCopy, closeProject, refresh, edit, undo, redo],
   );
 
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;

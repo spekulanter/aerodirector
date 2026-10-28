@@ -53,6 +53,7 @@ export const demoApi = {
   openProject: (): Promise<ProjectState | null> => notSimulated('open project'),
   save: (): Promise<void> => notSimulated('save'),
   saveAs: (_defaultName: string): Promise<void> => notSimulated('save as'),
+  saveCopy: (_defaultName: string): Promise<void> => notSimulated('save a copy'),
   closeProject: async (): Promise<void> => {},
   getState: async (): Promise<ProjectState> => ({
     ...demoState(),

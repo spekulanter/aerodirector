@@ -21,7 +21,7 @@ function Shell() {
   const [showNewProject, setShowNewProject] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
-  const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, closeProject, undo, redo } =
+  const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, saveCopy, closeProject, undo, redo } =
     useProject();
   const { generationBusy } = useJobs();
 
@@ -66,6 +66,7 @@ function Shell() {
           <Button onClick={() => void openProject()} disabled={busy}>Open</Button>
           <Button onClick={() => void save()} disabled={busy || state === null}>Save</Button>
           <Button onClick={() => void saveAs()} disabled={busy || state === null}>Save As</Button>
+          <Button onClick={() => void saveCopy()} disabled={busy || state === null || !state.project_path}>Save a Copy</Button>
           <Button onClick={() => void closeProject()} disabled={busy || state === null}>Close</Button>
           <Button onClick={() => void undo()} disabled={busy || generationBusy || !(state?.revision.can_undo ?? false)}>Undo</Button>
           <Button onClick={() => void redo()} disabled={busy || generationBusy || !(state?.revision.can_redo ?? false)}>Redo</Button>

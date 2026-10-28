@@ -183,6 +183,25 @@ fn project_save_as(state: State<'_, AppState>, path: String) -> Result<(), ApiEr
 }
 #[tauri::command]
 #[specta::specta]
+fn project_save_copy(state: State<'_, AppState>, path: String) -> Result<(), ApiError> {
+    let guard = current_mut(&state)?;
+    let project = guard.as_ref().expect("checked above");
+    let original_path = project.path.as_ref().ok_or_else(|| ApiError {
+        code: "path_required".into(),
+        message: "project has not been saved; use save_as first".into(),
+    })?;
+    let dest = std::path::PathBuf::from(&path);
+    if dest == *original_path {
+        return Err(ApiError {
+            code: "same_path".into(),
+            message: "copy target is the same as the current project file".into(),
+        });
+    }
+    project.session.save(&path).map_err(ApiError::from)?;
+    Ok(())
+}
+#[tauri::command]
+#[specta::specta]
 fn project_close(state: State<'_, AppState>) -> Result<(), ApiError> {
     let mut guard = lock(&state)?;
     state.jobs.cancel_all();
@@ -318,6 +337,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         project_open,
         project_save,
         project_save_as,
+        project_save_copy,
         project_close,
         get_state,
         project_settings,
@@ -610,5 +630,70 @@ mod tests {
             .err()
             .expect("open must fail");
         assert_ne!(err.code, "not_found");
+    }
+
+    #[test]
+    fn project_save_copy_fails_without_open_project() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        let state = app.state::<AppState>();
+        assert_eq!(
+            project_save_copy(state, "/tmp/copy.json".into()).unwrap_err().code,
+            "no_project"
+        );
+    }
+
+    #[test]
+    fn project_save_copy_fails_without_saved_path() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        let state = app.state::<AppState>();
+        project_new(state.clone(), FrameRate::Fps24, 1920, 1080).unwrap();
+        assert_eq!(
+            project_save_copy(state, "/tmp/copy.json".into()).unwrap_err().code,
+            "path_required"
+        );
+    }
+
+    #[test]
+    fn project_save_copy_writes_file_without_changing_session() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        let state = app.state::<AppState>();
+        let dir = std::env::temp_dir().join(format!(
+            "aero-save-copy-{}",
+            PROJECT_IDS.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = dir.join("original.json");
+        let copy = dir.join("copy.json");
+        project_new(state.clone(), FrameRate::Fps24, 1920, 1080).unwrap();
+        project_save_as(state.clone(), original.to_string_lossy().into()).unwrap();
+        let before = get_state(state.clone()).unwrap();
+        assert_eq!(before.project_path.as_deref(), Some(original.to_str().unwrap()));
+        project_save_copy(state.clone(), copy.to_string_lossy().into()).unwrap();
+        assert!(copy.exists(), "copy file must exist");
+        let after = get_state(state.clone()).unwrap();
+        assert_eq!(after.project_path, before.project_path, "session path unchanged");
+        assert_eq!(after.dirty, before.dirty, "dirty flag unchanged");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn project_save_copy_rejects_same_path() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        let state = app.state::<AppState>();
+        let dir = std::env::temp_dir().join(format!(
+            "aero-save-copy-same-{}",
+            PROJECT_IDS.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("project.json");
+        project_new(state.clone(), FrameRate::Fps24, 1920, 1080).unwrap();
+        project_save_as(state.clone(), path.to_string_lossy().into()).unwrap();
+        let err = project_save_copy(state, path.to_string_lossy().into()).unwrap_err();
+        assert_eq!(err.code, "same_path");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
