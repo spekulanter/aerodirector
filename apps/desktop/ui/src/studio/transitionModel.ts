@@ -18,11 +18,19 @@ export interface TransitionPresetInput {
   busy: boolean;
 }
 
+export interface TransitionDurationInput {
+  clip: TimelineClip | null;
+  seconds: number;
+  fps: number;
+  mode: 'native' | 'demo';
+  busy: boolean;
+}
+
 const PRESET_LABELS: Record<TransitionPresetKey, string> = {
   NONE: 'None',
-  FADE_SHORT: 'Short (0.5s)',
-  FADE_MEDIUM: 'Medium (1s)',
-  FADE_LONG: 'Long (2s)',
+  FADE_SHORT: 'Dissolve (0.5s)',
+  FADE_MEDIUM: 'Dissolve (1s)',
+  FADE_LONG: 'Dissolve (2s)',
 };
 
 const PRESET_DESCRIPTIONS: Record<TransitionPresetKey, string> = {
@@ -61,6 +69,36 @@ export function transitionPresetAction({ clip, preset, fps, mode, busy }: Transi
     kind: 'ready',
     label,
     description: PRESET_DESCRIPTIONS[preset],
+    frames,
+    request: { type: 'set_transition', clip_id: clip.clip_id, frames },
+  };
+}
+
+/** Convert a seconds value from the Inspector into the renderer's frame-based edit. */
+export function transitionDurationAction({ clip, seconds, fps, mode, busy }: TransitionDurationInput): TransitionPresetAction {
+  const label = 'Custom duration';
+  if (mode === 'demo') {
+    return { kind: 'disabled', label, reason: 'Transitions need the native app; the browser demo cannot render them.' };
+  }
+  if (!clip) {
+    return { kind: 'disabled', label, reason: 'Select a clip to apply a transition.' };
+  }
+  if (busy) {
+    return { kind: 'disabled', label, reason: 'Another edit is in progress.' };
+  }
+  if (!Number.isFinite(seconds) || seconds < 0 || !Number.isFinite(fps) || fps <= 0) {
+    return { kind: 'disabled', label, reason: 'Enter a valid duration of zero seconds or more.' };
+  }
+  const frames = Math.round(seconds * fps);
+  if (!Number.isSafeInteger(frames)) {
+    return { kind: 'disabled', label, reason: 'Duration is too large to convert to renderer frames.' };
+  }
+  return {
+    kind: 'ready',
+    label,
+    description: frames === 0
+      ? 'Remove the dissolve — hard cut between clips.'
+      : `Apply a ${frames / fps}-second dissolve between the previous clip and this one.`,
     frames,
     request: { type: 'set_transition', clip_id: clip.clip_id, frames },
   };
