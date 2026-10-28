@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { FrameRate } from '../bindings';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
+import { computeAspectRatio } from './aspectRatio';
 
 export const FRAME_RATES: FrameRate[] = [
   '24000/1001',
@@ -55,6 +56,18 @@ const RESOLUTION_PRESETS: ResolutionPreset[] = [
   { label: '720p (1280×720)', width: 1280, height: 720 },
 ];
 
+interface AspectRatioPreset {
+  label: string;
+  width: number;
+  height: number;
+}
+
+const ASPECT_RATIO_PRESETS: AspectRatioPreset[] = [
+  { label: '16:9 Landscape', width: 1920, height: 1080 },
+  { label: '9:16 Vertical', width: 1080, height: 1920 },
+  { label: '1:1 Square', width: 1080, height: 1080 },
+];
+
 export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalProps) {
   const [frameRate, setFrameRate] = useState<FrameRate>('30000/1001');
   const [width, setWidth] = useState(3840);
@@ -78,6 +91,32 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
         <span style={{ fontSize: '0.9em', color: 'var(--color-text-muted)' }}>Resolution preset</span>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           {RESOLUTION_PRESETS.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => {
+                setWidth(preset.width);
+                setHeight(preset.height);
+              }}
+              style={{
+                padding: '6px 12px',
+                border: '1px solid var(--color-border)',
+                borderRadius: '4px',
+                background: width === preset.width && height === preset.height ? 'var(--color-primary)' : 'var(--color-bg-secondary)',
+                color: width === preset.width && height === preset.height ? 'white' : 'var(--color-text)',
+                cursor: 'pointer',
+                fontSize: '0.85em',
+              }}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+        <span style={{ fontSize: '0.9em', color: 'var(--color-text-muted)' }}>Aspect ratio</span>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {ASPECT_RATIO_PRESETS.map((preset) => (
             <button
               key={preset.label}
               type="button"
@@ -134,6 +173,14 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
         </label>
       </div>
       {invalid && <div style={{ color: 'var(--color-danger)' }}>Width and height must be positive integers.</div>}
+      {!invalid && (() => {
+        const ratio = computeAspectRatio(width, height);
+        return ratio ? (
+          <div style={{ fontSize: '0.85em', color: 'var(--color-text-muted)' }}>
+            Aspect ratio: {ratio}
+          </div>
+        ) : null;
+      })()}
       <div className="Modal-actions">
         <Button onClick={onCancel} disabled={busy}>Cancel</Button>
         <Button primary disabled={busy || invalid} onClick={() => onCreate(frameRate, width, height)}>
