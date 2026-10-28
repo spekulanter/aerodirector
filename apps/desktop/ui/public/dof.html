@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Depth of Field Calculator</title>
+  <link rel="stylesheet" href="dof-calc.css">
+</head>
+<body>
+  <h1>Depth of Field Calculator</h1>
+
+  <div class="input-group">
+    <label for="sensor-select">Sensor format</label>
+    <select id="sensor-select"></select>
+  </div>
+
+  <div class="sensor-dims">
+    <div class="input-group">
+      <label for="sensor-width">Width (mm)</label>
+      <input type="text" id="sensor-width" readonly placeholder="36">
+    </div>
+    <div class="input-group">
+      <label for="sensor-height">Height (mm)</label>
+      <input type="text" id="sensor-height" readonly placeholder="24">
+    </div>
+  </div>
+
+  <div class="input-group">
+    <label for="focal-length">Focal length (mm)</label>
+    <input type="text" id="focal-length" placeholder="50">
+  </div>
+
+  <div class="input-group">
+    <label for="f-number">F-number (aperture)</label>
+    <input type="text" id="f-number" placeholder="2.8">
+  </div>
+
+  <div class="input-group">
+    <label for="focus-distance">Focus distance (mm)</label>
+    <input type="text" id="focus-distance" placeholder="2000">
+  </div>
+
+  <div class="input-group">
+    <label for="resolution">Resolution lines (CoC divisor, default 1500)</label>
+    <input type="text" id="resolution" placeholder="1500">
+  </div>
+
+  <div class="btn-row">
+    <button type="button" id="calc-btn">Calculate</button>
+    <button type="button" id="reset-btn">Reset</button>
+  </div>
+
+  <div class="result" id="result-box">
+    <div class="result-title">Results</div>
+    <div class="result-row">
+      <span class="result-label">Near limit</span>
+      <span class="result-value" id="near-val">—</span>
+    </div>
+    <div class="result-row">
+      <span class="result-label">Far limit</span>
+      <span class="result-value" id="far-val">—</span>
+    </div>
+    <div class="result-row highlight">
+      <span class="result-label">Total DoF</span>
+      <span class="result-value" id="total-val">—</span>
+    </div>
+    <div class="result-row">
+      <span class="result-label">Hyperfocal distance</span>
+      <span class="result-value" id="hyperfocal-val">—</span>
+    </div>
+    <div class="result-row">
+      <span class="result-label">Circle of confusion</span>
+      <span class="result-value" id="coc-val">—</span>
+    </div>
+  </div>
+
+  <div class="error" id="error-box"></div>
+
+  <div class="hint">
+    <strong>How it works</strong>
+    CoC = sensor diagonal &divide; resolution lines. Hyperfocal H = f&sup2;/(N&times;c) + f.
+    Near = H&times;s/(H+s&minus;f), Far = H&times;s/(H&minus;s+f).
+    Far is &infin; when focus distance &ge; hyperfocal.
+  </div>
+
+  <script type="module" src="dof-ui.js"></script>
+</body>
+</html>
