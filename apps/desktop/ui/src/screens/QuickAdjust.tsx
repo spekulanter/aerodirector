@@ -21,6 +21,8 @@ import {
   suggestDurationPreset,
   countProtectedClips,
   formatProtectedClipLabel,
+  computeAdjustmentSummary,
+  formatAdjustmentSummary,
 } from './quickAdjustModel';
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
@@ -143,6 +145,14 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     setScreen('Studio');
   };
 
+  const targetSeconds = durationPreset === 'custom'
+    ? (parseTargetSeconds(customDuration).ok ? parseTargetSeconds(customDuration).seconds : null)
+    : durationPreset;
+  const adjustmentSummary = state && clipCount > 0
+    ? computeAdjustmentSummary({ clips: state.timeline.clips, targetSeconds })
+    : null;
+  const adjustmentLabels = adjustmentSummary ? formatAdjustmentSummary(adjustmentSummary) : null;
+
   const regenSummary = activeJob?.completion?.regeneration ?? null;
   const regenView = regenSummary ? describeRegeneration(regenSummary) : null;
   const progress =
@@ -264,6 +274,14 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
               )}
             </label>
           </div>
+
+          {adjustmentLabels && (
+            <div role="status" aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: '4px', padding: '8px', background: '#f5f5f5', borderRadius: '4px' }}>
+              <div>{adjustmentLabels.currentLabel}</div>
+              <div>{adjustmentLabels.targetLabel}</div>
+              <div><strong>{adjustmentLabels.deltaLabel}</strong></div>
+            </div>
+          )}
 
           <div className="Home-actions" style={{ marginTop: '20px' }}>
             <Button onClick={() => setScreen('Studio')}>Back</Button>

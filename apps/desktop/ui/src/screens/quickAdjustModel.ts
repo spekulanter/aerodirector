@@ -128,6 +128,52 @@ export function formatProtectedClipLabel(protectedCount: number, totalClips: num
   return `${protectedCount} of ${totalClips} clips protected`;
 }
 
+// Adjustment summary: shows the user how the target duration compares to the
+// current timeline duration and how much time will be added or removed.
+// Returns null when the summary cannot be computed (no clips, invalid target).
+export interface AdjustmentSummary {
+  currentSec: number;
+  targetSec: number;
+  deltaSec: number;
+}
+
+export function computeAdjustmentSummary({
+  clips,
+  targetSeconds,
+}: {
+  clips: readonly { sequence_start: number; duration: number }[];
+  targetSeconds: number | null;
+}): AdjustmentSummary | null {
+  if (clips.length === 0 || targetSeconds === null || targetSeconds <= 0) return null;
+  let maxEnd = 0;
+  for (let i = 0; i < clips.length; i++) {
+    const end = clips[i].sequence_start + clips[i].duration;
+    if (end > maxEnd) maxEnd = end;
+  }
+  if (maxEnd <= 0) return null;
+  return { currentSec: maxEnd, targetSec: targetSeconds, deltaSec: targetSeconds - maxEnd };
+}
+
+// Format the adjustment summary into human-readable labels.
+// deltaLabel: "Add 30s", "Remove 1m", "No change".
+export function formatAdjustmentSummary(summary: AdjustmentSummary): {
+  currentLabel: string;
+  targetLabel: string;
+  deltaLabel: string;
+} {
+  const currentLabel = `Current: ${formatDurationLabel(summary.currentSec)}`;
+  const targetLabel = `Target: ${formatDurationLabel(summary.targetSec)}`;
+  let deltaLabel: string;
+  if (summary.deltaSec > 0) {
+    deltaLabel = `Add ${formatDurationLabel(summary.deltaSec)}`;
+  } else if (summary.deltaSec < 0) {
+    deltaLabel = `Remove ${formatDurationLabel(-summary.deltaSec)}`;
+  } else {
+    deltaLabel = 'No change';
+  }
+  return { currentLabel, targetLabel, deltaLabel };
+}
+
 // Re-export classifyJob from oneTapModel since the dispositions are the same.
 // Quick Adjust uses the same job states: pending, running, applied, applied_unsaved, failed, cancelled.
 export { classifyJob } from './oneTapModel.ts';
