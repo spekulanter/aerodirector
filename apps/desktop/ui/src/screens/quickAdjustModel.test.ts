@@ -210,4 +210,64 @@ assert(computeAdjustmentSummary({ clips: [{ sequence_start: 0, duration: 10 }], 
   assert(labels.deltaLabel === 'No change', 'no change label');
 }
 
+// Starter presets: each preset sets real planner parameters (style, duration, scope).
+import { QUICK_ADJUST_STARTER_PRESETS, formatPresetTargetSummary } from './quickAdjustModel.ts';
+import type { QuickAdjustPresetDef } from './quickAdjustModel.ts';
+
+assert(QUICK_ADJUST_STARTER_PRESETS.length === 4, 'four starter presets');
+assert(QUICK_ADJUST_STARTER_PRESETS.every((p) => p.id && p.label), 'every preset has id and label');
+assert(QUICK_ADJUST_STARTER_PRESETS.every((p) => p.style === 'Highlight' || p.style === 'Cinematic'), 'every preset uses a valid style');
+assert(QUICK_ADJUST_STARTER_PRESETS.every((p) => p.scope === 'EndOfTimeline' || p.scope === 'AllUnprotectedParts'), 'every preset uses a valid scope');
+
+// Unique IDs — no duplicates.
+{
+  const ids = QUICK_ADJUST_STARTER_PRESETS.map((p) => p.id);
+  assert(new Set(ids).size === ids.length, 'preset IDs are unique');
+}
+
+// Cinematic preset: longer duration, Cinematic style, tail scope.
+{
+  const p = QUICK_ADJUST_STARTER_PRESETS.find((p) => p.id === 'cinematic')!;
+  assert(p.style === 'Cinematic', 'cinematic preset style');
+  assert(p.durationPreset === 90, 'cinematic preset duration 90s');
+  assert(p.scope === 'EndOfTimeline', 'cinematic preset scope tail');
+}
+
+// Highlight preset: shorter duration, Highlight style, tail scope.
+{
+  const p = QUICK_ADJUST_STARTER_PRESETS.find((p) => p.id === 'highlight')!;
+  assert(p.style === 'Highlight', 'highlight preset style');
+  assert(p.durationPreset === 30, 'highlight preset duration 30s');
+  assert(p.scope === 'EndOfTimeline', 'highlight preset scope tail');
+}
+
+// Full review preset: Cinematic style, all-unprotected scope.
+{
+  const p = QUICK_ADJUST_STARTER_PRESETS.find((p) => p.id === 'full-review')!;
+  assert(p.scope === 'AllUnprotectedParts', 'full-review preset scope all-unprotected');
+  assert(p.style === 'Cinematic', 'full-review preset style');
+}
+
+// Quick trim preset: Highlight style, all-unprotected scope.
+{
+  const p = QUICK_ADJUST_STARTER_PRESETS.find((p) => p.id === 'quick-trim')!;
+  assert(p.scope === 'AllUnprotectedParts', 'quick-trim preset scope all-unprotected');
+  assert(p.style === 'Highlight', 'quick-trim preset style');
+}
+
+// formatPresetTargetSummary: one-line summary of preset parameters.
+{
+  const p: QuickAdjustPresetDef = { id: 'x', label: 'Test', style: 'Cinematic', durationPreset: 90, customDuration: '90', scope: 'EndOfTimeline' };
+  const s = formatPresetTargetSummary(p);
+  assert(s.includes('Cinematic'), 'summary includes style');
+  assert(s.includes('1m 30s'), 'summary includes formatted duration');
+  assert(s.includes('End of timeline'), 'summary includes scope label');
+}
+{
+  const p: QuickAdjustPresetDef = { id: 'y', label: 'Test', style: 'Highlight', durationPreset: 30, customDuration: '30', scope: 'AllUnprotectedParts' };
+  const s = formatPresetTargetSummary(p);
+  assert(s.includes('All unprotected parts'), 'summary includes all-unprotected scope label');
+  assert(s.includes('30s'), 'summary includes 30s duration');
+}
+
 console.log('quickAdjustModel: all checks passed');

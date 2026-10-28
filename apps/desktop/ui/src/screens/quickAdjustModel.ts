@@ -174,6 +174,63 @@ export function formatAdjustmentSummary(summary: AdjustmentSummary): {
   return { currentLabel, targetLabel, deltaLabel };
 }
 
+// Starter presets: curated parameter combinations that set style, duration,
+// and scope in one click. Each preset maps to real planner parameters — not
+// decorative labels. The user can still edit individual controls after choosing.
+export interface QuickAdjustPresetDef {
+  id: string;
+  label: string;
+  style: OneTapStyle;
+  durationPreset: number | 'custom';
+  customDuration: string;
+  scope: RegenScope;
+}
+
+export const QUICK_ADJUST_STARTER_PRESETS: QuickAdjustPresetDef[] = [
+  {
+    id: 'cinematic',
+    label: 'Cinematic',
+    style: 'Cinematic',
+    durationPreset: 90,
+    customDuration: '90',
+    scope: 'EndOfTimeline',
+  },
+  {
+    id: 'highlight',
+    label: 'Highlight',
+    style: 'Highlight',
+    durationPreset: 30,
+    customDuration: '30',
+    scope: 'EndOfTimeline',
+  },
+  {
+    id: 'full-review',
+    label: 'Full review',
+    style: 'Cinematic',
+    durationPreset: 60,
+    customDuration: '60',
+    scope: 'AllUnprotectedParts',
+  },
+  {
+    id: 'quick-trim',
+    label: 'Quick trim',
+    style: 'Highlight',
+    durationPreset: 30,
+    customDuration: '30',
+    scope: 'AllUnprotectedParts',
+  },
+];
+
+// Format a one-line summary of what a preset will produce, e.g.
+// "Cinematic · 1m 30s · End of timeline".
+export function formatPresetTargetSummary(preset: QuickAdjustPresetDef): string {
+  const dur = preset.durationPreset === 'custom'
+    ? `${preset.customDuration}s`
+    : formatDurationLabel(preset.durationPreset);
+  const scopeLabel = preset.scope === 'EndOfTimeline' ? 'End of timeline' : 'All unprotected parts';
+  return `${preset.label} · ${preset.style} · ${dur} · ${scopeLabel}`;
+}
+
 // Re-export classifyJob from oneTapModel since the dispositions are the same.
 // Quick Adjust uses the same job states: pending, running, applied, applied_unsaved, failed, cancelled.
 export { classifyJob } from './oneTapModel.ts';
