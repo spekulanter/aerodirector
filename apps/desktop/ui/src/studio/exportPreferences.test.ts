@@ -10,6 +10,8 @@ import {
   savePreset,
   getSavedOutputDir,
   saveOutputDir,
+  getSavedResolutionPreset,
+  saveResolutionPreset,
 } from './exportPreferences.ts';
 
 function assert(cond: boolean, what: string) {
@@ -224,6 +226,76 @@ assert(buildOutputPath('C:\\Users\\test\\', 'export-1080p.mp4') === 'C:\\Users\\
   const dir = directoryFromPath(fullPath);
   assert(dir === '\\\\nas\\exports\\sub', 'round-trip: deep UNC directory extracted');
   assert(buildOutputPath(dir, 'export-4k.mp4') === fullPath, 'round-trip: deep UNC path rebuilt identically');
+}
+
+// --- Resolution preset round-trip ---
+
+{
+  reset();
+  assert(getSavedResolutionPreset() === 'Source', 'default resolution preset is Source');
+}
+
+{
+  reset();
+  saveResolutionPreset('1080p');
+  assert(getSavedResolutionPreset() === '1080p', 'saved resolution preset round-trips');
+}
+
+{
+  reset();
+  saveResolutionPreset('4K');
+  assert(getSavedResolutionPreset() === '4K', '4K resolution preset round-trips');
+}
+
+{
+  reset();
+  saveResolutionPreset('1080pVertical');
+  assert(getSavedResolutionPreset() === '1080pVertical', '1080pVertical resolution preset round-trips');
+}
+
+{
+  reset();
+  saveResolutionPreset('4KVertical');
+  assert(getSavedResolutionPreset() === '4KVertical', '4KVertical resolution preset round-trips');
+}
+
+{
+  reset();
+  saveResolutionPreset('720p');
+  saveResolutionPreset('1080p');
+  assert(getSavedResolutionPreset() === '1080p', 'last save wins for resolution preset');
+}
+
+// --- Resolution preset validation ---
+
+{
+  reset();
+  store.set('aerodirector:exportResolutionPreset', 'NotAValidPreset');
+  assert(getSavedResolutionPreset() === 'Source', 'invalid resolution preset falls back to Source');
+}
+
+{
+  reset();
+  store.set('aerodirector:exportResolutionPreset', '{not json');
+  assert(getSavedResolutionPreset() === 'Source', 'corrupt resolution preset storage falls back to Source');
+}
+
+// --- Resolution preset storage unavailable ---
+
+{
+  reset();
+  const origGet = fakeLocalStorage.getItem;
+  const origSet = fakeLocalStorage.setItem;
+  fakeLocalStorage.getItem = () => { throw new Error('blocked'); };
+  fakeLocalStorage.setItem = () => { throw new Error('blocked'); };
+  try {
+    assert(getSavedResolutionPreset() === 'Source', 'getSavedResolutionPreset falls back on storage error');
+    saveResolutionPreset('4K');
+    assert(true, 'saveResolutionPreset does not throw on storage error');
+  } finally {
+    fakeLocalStorage.getItem = origGet;
+    fakeLocalStorage.setItem = origSet;
+  }
 }
 
 console.log('exportPreferences.test.ts: all checks passed');

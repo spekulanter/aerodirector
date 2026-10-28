@@ -1,6 +1,7 @@
-// localStorage-backed export preferences: last-selected preset and last
-// output directory. Pure functions over two storage keys — no React
-// dependency, same convention as ./exportModel.ts and ../project/recentProjects.ts.
+// localStorage-backed export preferences: last-selected preset, last-selected
+// resolution preset, and last output directory. Pure functions over storage
+// keys — no React dependency, same convention as ./exportModel.ts and
+// ../project/recentProjects.ts.
 //
 // The output *directory* is persisted, never the full file path. The OS save
 // dialog returns a full path (dir + filename), but reusing a stale filename
@@ -8,12 +9,19 @@
 // combined with the current preset's default name (supplied by the caller)
 // so the user sees a fresh filename in the same location.
 import type { ExportPreset } from '../bindings';
+import type { ExportResolutionPreset } from './exportModel';
 
 const PRESET_KEY = 'aerodirector:exportPreset';
+const RESOLUTION_PRESET_KEY = 'aerodirector:exportResolutionPreset';
 const OUTPUT_DIR_KEY = 'aerodirector:exportOutputDir';
 
 const VALID_PRESETS: ReadonlySet<string> = new Set(['Export1080p', 'Export4K30']);
 const DEFAULT_PRESET: ExportPreset = 'Export1080p';
+
+const VALID_RESOLUTION_PRESETS: ReadonlySet<string> = new Set([
+  'Source', '720p', '1080p', '4K', '1080pVertical', '4KVertical',
+]);
+const DEFAULT_RESOLUTION_PRESET: ExportResolutionPreset = 'Source';
 
 // Extract the directory portion of a full file path. Returns null when the
 // path has no separable directory (bare filename, empty, or root-only).
@@ -90,6 +98,21 @@ export function getSavedOutputDir(): string | null {
 export function saveOutputDir(dir: string): void {
   if (!isValidDir(dir)) return;
   safeSetItem(OUTPUT_DIR_KEY, dir);
+}
+
+// Resolution preset persistence: last-selected output resolution preset.
+// Defaults to 'Source' (project resolution) for backward compatibility.
+export function getSavedResolutionPreset(): ExportResolutionPreset {
+  try {
+    const raw = safeGetItem(RESOLUTION_PRESET_KEY);
+    if (raw !== null && VALID_RESOLUTION_PRESETS.has(raw)) return raw as ExportResolutionPreset;
+  } catch { /* storage unavailable — fall through */ }
+  return DEFAULT_RESOLUTION_PRESET;
+}
+
+export function saveResolutionPreset(preset: ExportResolutionPreset): void {
+  if (!VALID_RESOLUTION_PRESETS.has(preset)) return;
+  safeSetItem(RESOLUTION_PRESET_KEY, preset);
 }
 
 // Absolute-looking directory: POSIX (/…) or Windows (C:\… or \\server\share).

@@ -7,6 +7,10 @@ import {
   applyPickerResult,
   resolveStartExport,
   canRetryExport,
+  resolutionPresetToBackend,
+  isVerticalPreset,
+  formatResolutionDimensions,
+  RESOLUTION_PRESETS,
 } from './exportModel.ts';
 
 function assert(cond: boolean, what: string) {
@@ -51,5 +55,49 @@ assert(canRetryExport('Running') === false, 'Running is not retryable');
 assert(canRetryExport('Queued') === false, 'Queued is not retryable');
 assert(canRetryExport(null) === false, 'null state is not retryable');
 assert(canRetryExport(undefined) === false, 'undefined state is not retryable');
+
+// --- Resolution preset helpers ---
+
+// RESOLUTION_PRESETS has all expected keys with correct dimensions.
+assert(RESOLUTION_PRESETS.Source.width === 0, 'Source preset has 0 width (project resolution)');
+assert(RESOLUTION_PRESETS['720p'].width === 1280, '720p preset width is 1280');
+assert(RESOLUTION_PRESETS['720p'].height === 720, '720p preset height is 720');
+assert(RESOLUTION_PRESETS['1080p'].width === 1920, '1080p preset width is 1920');
+assert(RESOLUTION_PRESETS['4K'].width === 3840, '4K preset width is 3840');
+assert(RESOLUTION_PRESETS['1080pVertical'].width === 1080, '1080pVertical preset width is 1080');
+assert(RESOLUTION_PRESETS['1080pVertical'].height === 1920, '1080pVertical preset height is 1920');
+assert(RESOLUTION_PRESETS['4KVertical'].width === 2160, '4KVertical preset width is 2160');
+assert(RESOLUTION_PRESETS['4KVertical'].height === 3840, '4KVertical preset height is 3840');
+
+// Aspect ratios are correct for each preset.
+assert(RESOLUTION_PRESETS['720p'].aspectRatio === '16:9', '720p aspect ratio is 16:9');
+assert(RESOLUTION_PRESETS['1080p'].aspectRatio === '16:9', '1080p aspect ratio is 16:9');
+assert(RESOLUTION_PRESETS['4K'].aspectRatio === '16:9', '4K aspect ratio is 16:9');
+assert(RESOLUTION_PRESETS['1080pVertical'].aspectRatio === '9:16', '1080pVertical aspect ratio is 9:16');
+assert(RESOLUTION_PRESETS['4KVertical'].aspectRatio === '9:16', '4KVertical aspect ratio is 9:16');
+
+// resolutionPresetToBackend maps to correct backend ExportPreset.
+assert(resolutionPresetToBackend('Source') === 'Export1080p', 'Source maps to Export1080p');
+assert(resolutionPresetToBackend('720p') === 'Export1080p', '720p maps to Export1080p');
+assert(resolutionPresetToBackend('1080p') === 'Export1080p', '1080p maps to Export1080p');
+assert(resolutionPresetToBackend('4K') === 'Export4K30', '4K maps to Export4K30');
+assert(resolutionPresetToBackend('1080pVertical') === 'Export1080p', '1080pVertical maps to Export1080p');
+assert(resolutionPresetToBackend('4KVertical') === 'Export4K30', '4KVertical maps to Export4K30');
+
+// isVerticalPreset correctly identifies vertical formats.
+assert(isVerticalPreset('Source') === false, 'Source is not vertical');
+assert(isVerticalPreset('720p') === false, '720p is not vertical');
+assert(isVerticalPreset('1080p') === false, '1080p is not vertical');
+assert(isVerticalPreset('4K') === false, '4K is not vertical');
+assert(isVerticalPreset('1080pVertical') === true, '1080pVertical is vertical');
+assert(isVerticalPreset('4KVertical') === true, '4KVertical is vertical');
+
+// formatResolutionDimensions returns correct strings.
+assert(formatResolutionDimensions('Source') === 'Source', 'Source formats as "Source"');
+assert(formatResolutionDimensions('720p') === '1280×720', '720p formats as "1280×720"');
+assert(formatResolutionDimensions('1080p') === '1920×1080', '1080p formats as "1920×1080"');
+assert(formatResolutionDimensions('4K') === '3840×2160', '4K formats as "3840×2160"');
+assert(formatResolutionDimensions('1080pVertical') === '1080×1920', '1080pVertical formats as "1080×1920"');
+assert(formatResolutionDimensions('4KVertical') === '2160×3840', '4KVertical formats as "2160×3840"');
 
 console.log('exportModel.test.ts: all checks passed');

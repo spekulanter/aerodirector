@@ -43,3 +43,88 @@ export function resolveStartExport(
 export function canRetryExport(state: JobState | null | undefined): boolean {
   return state === 'Failed' || state === 'Cancelled';
 }
+
+// --- Output resolution presets (frontend display layer) ---
+// The backend export always uses the project's resolution (graph.resolution).
+// These presets are a UI-level grouping that maps to existing backend
+// ExportPreset variants (Export1080p, Export4K30) for bitrate/profile selection.
+// "Source" preserves the current behavior: export at project resolution.
+
+export type ExportResolutionPreset =
+  | 'Source'
+  | '720p'
+  | '1080p'
+  | '4K'
+  | '1080pVertical'
+  | '4KVertical';
+
+export interface ResolutionPresetInfo {
+  readonly label: string;
+  readonly width: number;
+  readonly height: number;
+  readonly aspectRatio: string;
+  readonly backendPreset: ExportPreset;
+}
+
+export const RESOLUTION_PRESETS: Readonly<Record<ExportResolutionPreset, ResolutionPresetInfo>> = {
+  Source: {
+    label: 'Source (Project Resolution)',
+    width: 0,
+    height: 0,
+    aspectRatio: '—',
+    backendPreset: 'Export1080p',
+  },
+  '720p': {
+    label: '720p (1280×720)',
+    width: 1280,
+    height: 720,
+    aspectRatio: '16:9',
+    backendPreset: 'Export1080p',
+  },
+  '1080p': {
+    label: '1080p (1920×1080)',
+    width: 1920,
+    height: 1080,
+    aspectRatio: '16:9',
+    backendPreset: 'Export1080p',
+  },
+  '4K': {
+    label: '4K (3840×2160)',
+    width: 3840,
+    height: 2160,
+    aspectRatio: '16:9',
+    backendPreset: 'Export4K30',
+  },
+  '1080pVertical': {
+    label: '1080p Vertical (1080×1920)',
+    width: 1080,
+    height: 1920,
+    aspectRatio: '9:16',
+    backendPreset: 'Export1080p',
+  },
+  '4KVertical': {
+    label: '4K Vertical (2160×3840)',
+    width: 2160,
+    height: 3840,
+    aspectRatio: '9:16',
+    backendPreset: 'Export4K30',
+  },
+};
+
+// Map a UI resolution preset to the backend ExportPreset it uses for
+// bitrate/profile selection. "Source" defaults to Export1080p.
+export function resolutionPresetToBackend(preset: ExportResolutionPreset): ExportPreset {
+  return RESOLUTION_PRESETS[preset].backendPreset;
+}
+
+// Whether a resolution preset is a vertical (portrait) format.
+export function isVerticalPreset(preset: ExportResolutionPreset): boolean {
+  return preset === '1080pVertical' || preset === '4KVertical';
+}
+
+// Format a resolution preset's dimensions as "W×H" or "Source" for project resolution.
+export function formatResolutionDimensions(preset: ExportResolutionPreset): string {
+  if (preset === 'Source') return 'Source';
+  const info = RESOLUTION_PRESETS[preset];
+  return `${info.width}×${info.height}`;
+}
