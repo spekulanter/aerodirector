@@ -90,6 +90,8 @@ pub enum Command {
     SetAudioFadeOut { clip: ClipId, duration: SeqTime },
     /// Set per-clip transition duration in frames (0 = hard cut).
     SetTransition { clip: ClipId, frames: u64 },
+    /// Set the text of a title clip.
+    SetTitleText { clip: ClipId, text: String },
 }
 
 impl Command {
@@ -110,6 +112,7 @@ impl Command {
             Command::SetAudioFadeIn { .. } => "set_audio_fade_in",
             Command::SetAudioFadeOut { .. } => "set_audio_fade_out",
             Command::SetTransition { .. } => "set_transition",
+            Command::SetTitleText { .. } => "set_title_text",
         }
     }
 }
@@ -504,6 +507,19 @@ impl Compiler {
                 let (track, _, c) = self.locate(*clip)?;
                 let mut after = c.clone();
                 after.transition_in_frames = *frames;
+                self.update(track, &c, after);
+                Ok(())
+            }
+            Command::SetTitleText { clip, text } => {
+                let (track, _, c) = self.locate(*clip)?;
+                match &c.content {
+                    ClipContent::Title { .. } => {}
+                    _ => return Err(CommandError::NoChange),
+                }
+                let mut after = c.clone();
+                after.content = ClipContent::Title {
+                    text: text.clone(),
+                };
                 self.update(track, &c, after);
                 Ok(())
             }
