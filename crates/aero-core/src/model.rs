@@ -27,6 +27,20 @@ pub enum TrackKind {
     Title,
 }
 
+/// Per-clip color label for visual organization (does not affect rendering).
+/// Absent in serialized form means no label (legacy clips had no labels).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ColorLabel {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+}
+
 /// What a timeline item shows.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -81,6 +95,12 @@ pub struct Clip {
     #[serde(default)]
     #[serde(skip_serializing_if = "is_zero_u64")]
     pub transition_in_frames: u64,
+
+    /// Visual color label for organization (does not affect rendering).
+    /// Default None (no label). User-selectable from a small accessible palette.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_label: Option<ColorLabel>,
 }
 
 pub fn default_protected() -> bool {

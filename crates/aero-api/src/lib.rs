@@ -161,6 +161,11 @@ pub enum EditRequest {
         clip_id: ClipId,
         frames: u64,
     },
+    /// Set per-clip color label for visual organization (None = clear label).
+    SetColorLabel {
+        clip_id: ClipId,
+        color: Option<aero_core::model::ColorLabel>,
+    },
 }
 
 impl EditRequest {
@@ -187,6 +192,7 @@ pub struct TimelineClip {
     pub audio_fade_in: SeqTime,
     pub audio_fade_out: SeqTime,
     pub transition_in_frames: u64,
+    pub color_label: Option<aero_core::model::ColorLabel>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -551,6 +557,10 @@ impl ProjectSession {
                 clip: clip_id,
                 frames,
             },
+            EditRequest::SetColorLabel { clip_id, color } => Command::SetColorLabel {
+                clip: clip_id,
+                color,
+            },
         })
     }
     fn add(
@@ -660,6 +670,7 @@ impl ProjectSession {
                         audio_fade_in: clip.audio_fade_in,
                         audio_fade_out: clip.audio_fade_out,
                         transition_in_frames: clip.transition_in_frames,
+                        color_label: clip.color_label,
                     });
                 }
             }

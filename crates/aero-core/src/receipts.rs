@@ -482,6 +482,10 @@ enum ReceiptCommand {
         clip: ClipId,
         frames: u64,
     },
+    SetColorLabel {
+        clip: ClipId,
+        color: Option<crate::model::ColorLabel>,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -545,6 +549,7 @@ impl From<Command> for ReceiptCommand {
             Command::SetAudioFadeIn { clip, duration } => Self::SetAudioFadeIn { clip, duration },
             Command::SetAudioFadeOut { clip, duration } => Self::SetAudioFadeOut { clip, duration },
             Command::SetTransition { clip, frames } => Self::SetTransition { clip, frames },
+            Command::SetColorLabel { clip, color } => Self::SetColorLabel { clip, color },
         }
     }
 }
@@ -607,6 +612,7 @@ impl From<ReceiptCommand> for Command {
                 Self::SetAudioFadeOut { clip, duration }
             }
             ReceiptCommand::SetTransition { clip, frames } => Self::SetTransition { clip, frames },
+            ReceiptCommand::SetColorLabel { clip, color } => Self::SetColorLabel { clip, color },
         }
     }
 }
