@@ -3,7 +3,7 @@
 // (including applied-but-unsaved). Self-asserting script, same convention as
 // ../project/jobReducer.test.ts.
 // Run: node --experimental-strip-types src/screens/oneTapModel.test.ts
-import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, submitBlockReason } from './oneTapModel.ts';
+import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, submitBlockReason, validateSoundtrackPath } from './oneTapModel.ts';
 import { mergeJobStatus } from '../project/jobReducer.ts';
 import type { Completion, JobStatus } from '../bindings.ts';
 
@@ -86,6 +86,21 @@ assert(
     job({ id: 9, state: 'Failed', completion, error: { code: 'autosave_failed', message: 'x' } }),
   );
   assert(classifyJob(unsaved) === 'applied_unsaved', 'terminal autosave failure preserved by merge');
+}
+
+// Soundtrack validation: null/empty means no soundtrack, extension check only.
+assert(validateSoundtrackPath(null) === null, 'null path means no soundtrack');
+assert(validateSoundtrackPath('') === null, 'empty path means no soundtrack');
+assert(validateSoundtrackPath('  ') === null, 'whitespace path means no soundtrack');
+{
+  const wav = validateSoundtrackPath('/home/user/music.wav');
+  assert(wav !== null && wav.ok && wav.fileName === 'music.wav', 'WAV accepted with filename');
+  const mp3 = validateSoundtrackPath('C:\\Users\\user\\song.mp3');
+  assert(mp3 !== null && mp3.ok && mp3.fileName === 'song.mp3', 'MP3 accepted with Windows path');
+  const bad = validateSoundtrackPath('/home/user/file.flac');
+  assert(bad !== null && !bad.ok && bad.message.includes('.flac'), 'unsupported extension rejected');
+  const noExt = validateSoundtrackPath('/home/user/noext');
+  assert(noExt !== null && !noExt.ok, 'missing extension rejected');
 }
 
 console.log('oneTapModel: all checks passed');

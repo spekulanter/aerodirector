@@ -7,7 +7,7 @@ import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { nativeApi } from '../api/native';
 import type { OneTapStyle } from '../bindings';
-import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, REGENERATE_EXPLAINER, submitBlockReason } from './oneTapModel';
+import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, REGENERATE_EXPLAINER, submitBlockReason, validateSoundtrackPath } from './oneTapModel';
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 
@@ -22,6 +22,7 @@ export function OneTap({ setScreen }: OneTapProps) {
   const [style, setStyle] = useState<OneTapStyle>('Highlight');
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
+  const [soundtrackPath, setSoundtrackPath] = useState<string | null>(null);
 
   const [cancelling, setCancelling] = useState(false);
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
@@ -79,11 +80,16 @@ export function OneTap({ setScreen }: OneTapProps) {
       setErrorMsg(parsed.message);
       return;
     }
+    const sv = validateSoundtrackPath(soundtrackPath);
+    if (sv !== null && !sv.ok) {
+      setErrorMsg(sv.message);
+      return;
+    }
     setErrorMsg(null);
     setStaleNote(false);
     // The job store captures the session before awaiting, deduplicates, and
     // keeps ownership correct even if this screen unmounts meanwhile.
-    const error = await submitGeneration(formKind, state.revision.revision, style, parsed.seconds);
+    const error = await submitGeneration(formKind, state.revision.revision, style, parsed.seconds, formKind === 'OneTap' ? soundtrackPath : null);
     if (error !== null) setErrorMsg(error);
   };
 
@@ -106,6 +112,13 @@ export function OneTap({ setScreen }: OneTapProps) {
     setStaleNote(false);
     setErrorMsg(null);
   };
+
+  const handlePickSoundtrack = async () => {
+    const picked = await nativeApi.pickAudioFilePath();
+    if (picked !== null) setSoundtrackPath(picked);
+  };
+
+  const soundtrackValidation = validateSoundtrackPath(soundtrackPath);
 
   const goToStudio = () => {
     if (jobId !== null && disposition !== 'running' && disposition !== 'pending') acknowledgeJob(jobId);
@@ -221,6 +234,33 @@ export function OneTap({ setScreen }: OneTapProps) {
               )}
             </label>
           </div>
+
+          {formKind === 'OneTap' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <label><strong>Soundtrack</strong> (optional)</label>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <Button onClick={() => void handlePickSoundtrack()}>Choose file</Button>
+                {soundtrackPath !== null && (
+                  <Button onClick={() => setSoundtrackPath(null)}>Clear</Button>
+                )}
+              </div>
+              {soundtrackValidation !== null && soundtrackValidation.ok && (
+                <div style={{ fontSize: '0.85em', color: '#2e7d32' }} role="status">
+                  Soundtrack: {soundtrackValidation.fileName}
+                </div>
+              )}
+              {soundtrackValidation !== null && !soundtrackValidation.ok && (
+                <div style={{ fontSize: '0.85em', color: '#c62828' }} role="alert">
+                  {soundtrackValidation.message}
+                </div>
+              )}
+              {soundtrackPath === null && (
+                <div style={{ fontSize: '0.85em', color: '#666' }}>
+                  No soundtrack — source clip audio will be used as-is.
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="Home-actions" style={{ marginTop: '20px' }}>
             <Button onClick={() => setScreen('Home')}>Back</Button>
