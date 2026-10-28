@@ -76,19 +76,19 @@ assert(
 );
 // Transition label: included when present and not 'None', omitted otherwise.
 assert(
-  planContextSummary('OneTap', 'Highlight', 30, 5, 0, 'Medium') === 'Create a 30s Highlight from 5 media items with Medium transition',
+  planContextSummary('OneTap', 'Highlight', 'Balanced', 30, 5, 0, 'Medium') === 'Create a 30s Highlight (Balanced) from 5 media items with Medium transition',
   'One Tap summary with transition label',
 );
 assert(
-  planContextSummary('Regenerate', 'Cinematic', 45, 3, 2, 'Short') === 'Regenerate tail (2 clips on timeline) — 45s Cinematic with Short transition',
+  planContextSummary('Regenerate', 'Cinematic', 'Relaxed', 45, 3, 2, 'Short') === 'Regenerate tail (2 clips on timeline) — 45s Cinematic (Relaxed) with Short transition',
   'Regenerate summary with transition label',
 );
 assert(
-  planContextSummary('OneTap', 'Highlight', 30, 5, 0, 'None') === 'Create a 30s Highlight from 5 media items',
+  planContextSummary('OneTap', 'Highlight', 'Fast', 30, 5, 0, 'None') === 'Create a 30s Highlight (Fast) from 5 media items',
   'None transition label omitted',
 );
 assert(
-  planContextSummary('OneTap', 'Highlight', 30, 5, 0, '') === 'Create a 30s Highlight from 5 media items',
+  planContextSummary('OneTap', 'Highlight', 'Fast', 30, 5, 0, '') === 'Create a 30s Highlight (Fast) from 5 media items',
   'Empty transition label omitted',
 );
 

@@ -100,7 +100,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     // Quick Adjust ALWAYS submits 'Regenerate' kind, never 'OneTap'.
     // The job store captures the session before awaiting, deduplicates, and
     // keeps ownership correct even if this screen unmounts meanwhile.
-    const error = await submitGeneration('Regenerate', state.revision.revision, style, parsed.seconds, scope);
+    const error = await submitGeneration('Regenerate', state.revision.revision, style, 'Balanced', parsed.seconds, scope);
     if (error !== null) setErrorMsg(error);
   };
 
