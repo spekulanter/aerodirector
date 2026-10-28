@@ -145,4 +145,69 @@ assert(formatProtectedClipLabel(1, 5) === '1 of 5 clips protected', '1 of 5');
 assert(formatProtectedClipLabel(3, 8) === '3 of 8 clips protected', '3 of 8');
 assert(formatProtectedClipLabel(5, 5) === '5 of 5 clips protected', 'all protected');
 
+// Adjustment summary: compute current/target/delta from clips and target seconds.
+import { computeAdjustmentSummary, formatAdjustmentSummary } from './quickAdjustModel.ts';
+
+// Returns null for empty clips, null/zero target.
+assert(computeAdjustmentSummary({ clips: [], targetSeconds: 30 }) === null, 'empty clips returns null');
+assert(computeAdjustmentSummary({ clips: [{ sequence_start: 0, duration: 10 }], targetSeconds: null }) === null, 'null target returns null');
+assert(computeAdjustmentSummary({ clips: [{ sequence_start: 0, duration: 10 }], targetSeconds: 0 }) === null, 'zero target returns null');
+assert(computeAdjustmentSummary({ clips: [{ sequence_start: 0, duration: 10 }], targetSeconds: -5 }) === null, 'negative target returns null');
+
+// Computes currentSec as max(sequence_start + duration).
+{
+  const clips = [
+    { sequence_start: 0, duration: 10 },
+    { sequence_start: 10, duration: 15 },
+    { sequence_start: 25, duration: 5 },
+  ];
+  const s = computeAdjustmentSummary({ clips, targetSeconds: 60 });
+  assert(s !== null, 'summary computed');
+  assert(s!.currentSec === 30, 'current is 30s (max end)');
+  assert(s!.targetSec === 60, 'target is 60s');
+  assert(s!.deltaSec === 30, 'delta is +30s (add)');
+}
+
+// Delta negative: target shorter than current.
+{
+  const clips = [{ sequence_start: 0, duration: 90 }];
+  const s = computeAdjustmentSummary({ clips, targetSeconds: 30 });
+  assert(s !== null, 'summary computed');
+  assert(s!.currentSec === 90, 'current is 90s');
+  assert(s!.targetSec === 30, 'target is 30s');
+  assert(s!.deltaSec === -60, 'delta is -60s (remove)');
+}
+
+// Delta zero: target equals current.
+{
+  const clips = [{ sequence_start: 0, duration: 60 }];
+  const s = computeAdjustmentSummary({ clips, targetSeconds: 60 });
+  assert(s !== null, 'summary computed');
+  assert(s!.deltaSec === 0, 'delta is 0 (no change)');
+}
+
+// Clips with zero total duration return null.
+{
+  const clips = [{ sequence_start: 0, duration: 0 }];
+  assert(computeAdjustmentSummary({ clips, targetSeconds: 30 }) === null, 'zero-duration clip returns null');
+}
+
+// Format adjustment summary labels.
+{
+  const labels = formatAdjustmentSummary({ currentSec: 30, targetSec: 60, deltaSec: 30 });
+  assert(labels.currentLabel === 'Current: 30s', 'current label 30s');
+  assert(labels.targetLabel === 'Target: 1m', 'target label 1m');
+  assert(labels.deltaLabel === 'Add 30s', 'add 30s label');
+}
+{
+  const labels = formatAdjustmentSummary({ currentSec: 90, targetSec: 30, deltaSec: -60 });
+  assert(labels.currentLabel === 'Current: 1m 30s', 'current label 1m 30s');
+  assert(labels.targetLabel === 'Target: 30s', 'target label 30s');
+  assert(labels.deltaLabel === 'Remove 1m', 'remove 1m label');
+}
+{
+  const labels = formatAdjustmentSummary({ currentSec: 60, targetSec: 60, deltaSec: 0 });
+  assert(labels.deltaLabel === 'No change', 'no change label');
+}
+
 console.log('quickAdjustModel: all checks passed');
