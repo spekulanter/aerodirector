@@ -264,7 +264,7 @@ interface LookSectionProps {
   mode: 'native' | 'demo';
 }
 
-const LOOK_PRESET_KEYS: LookPresetKey[] = ['NONE', 'WARM_CINEMATIC'];
+const LOOK_PRESET_KEYS: LookPresetKey[] = ['NONE', 'WARM_CINEMATIC', 'BLACK_AND_WHITE'];
 
 function LookSection({ clip, edit, busy, mode }: LookSectionProps) {
   const [inFlight, setInFlight] = useState(false);
