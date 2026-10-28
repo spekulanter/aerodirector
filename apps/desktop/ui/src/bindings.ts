@@ -330,7 +330,7 @@ export type SrcTime = { ticks: string; time_base: Rational32 }
 export type Thumbnail = { media_id: string; path: string }
 export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime; protected: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number; video_look: VideoLook }
 export type TimelineView = { clips: TimelineClip[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
-export type VideoLook = "none" | "warm_cinematic" | "black_and_white"
+export type VideoLook = "none" | "warm_cinematic" | "black_and_white" | "vintage"
 
 /** tauri-specta globals **/
 

@@ -27,6 +27,7 @@ pub enum VideoLook {
     None,
     WarmCinematic,
     BlackAndWhite,
+    Vintage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
