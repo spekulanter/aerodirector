@@ -25,6 +25,7 @@ pub fn title(id: u64, at: i64) -> Command {
         clip_id: ClipId(id),
         content: ClipContent::Title {
             text: format!("title {id}"),
+            style: Default::default(),
         },
         start: SeqTime(f() * at),
         duration: SeqTime(f() * 5),
@@ -227,7 +228,7 @@ fn per_command_no_change_and_checked_arithmetic_fail_with_their_index() {
     let overflow = Command::AddClip {
         track: T1,
         clip_id: ClipId(2),
-        content: ClipContent::Title { text: "x".into() },
+        content: ClipContent::Title { text: "x".into(), style: Default::default() },
         start: SeqTime(i64::MAX),
         duration: SeqTime(1),
         protected: true,

@@ -27,14 +27,103 @@ pub enum TrackKind {
     Title,
 }
 
-/// What a timeline item shows.
+/// Horizontal alignment for title overlays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleAlignX {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+/// Vertical alignment for title overlays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleAlignY {
+    Top,
+    #[default]
+    Center,
+    Bottom,
+}
+
+/// Visual style for a title overlay.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TitleStyle {
+    /// Font size in pixels (12..=200).
+    #[serde(default = "default_font_size")]
+    pub font_size: u32,
+    /// Font color — FFmpeg named color or 6-digit hex without '#'.
+    #[serde(default = "default_color")]
+    pub color: String,
+    /// Horizontal alignment.
+    #[serde(default)]
+    pub align_x: TitleAlignX,
+    /// Vertical alignment.
+    #[serde(default)]
+    pub align_y: TitleAlignY,
+}
+
+fn default_font_size() -> u32 {
+    48
+}
+
+fn default_color() -> String {
+    "white".into()
+}
+
+impl Default for TitleStyle {
+    fn default() -> Self {
+        Self {
+            font_size: default_font_size(),
+            color: default_color(),
+            align_x: TitleAlignX::Center,
+            align_y: TitleAlignY::Center,
+        }
+    }
+}
+
+impl TitleStyle {
+    /// Clamp font_size to 12..=200 and sanitize color to safe characters.
+    pub fn validate(&self) -> Self {
+        let font_size = self.font_size.clamp(12, 200);
+        let color = sanitize_color(&self.color);
+        Self {
+            font_size,
+            color,
+            align_x: self.align_x,
+            align_y: self.align_y,
+        }
+    }
+}
+
+/// Strip '#' prefix and keep only safe hex/named color characters.
+fn sanitize_color(raw: &str) -> String {
+    let stripped = raw.trim_start_matches('#');
+    let safe: String = stripped
+        .chars()
+        .take(32)
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    if safe.is_empty() {
+        "white".into()
+    } else {
+        safe
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ClipContent {
     /// Source map is relative to local clip zero, independent of placement.
     Media { media: MediaId, source: SourceMap },
-    /// A minimal title on a title track.
-    Title { text: String },
+    /// A title overlay on a title track.
+    Title {
+        text: String,
+        #[serde(default, skip_serializing_if = "is_default_style")]
+        style: TitleStyle,
+    },
 }
 
 /// A timeline item with a half-open sequence range.
@@ -101,6 +190,10 @@ pub fn is_zero_time(t: &SeqTime) -> bool {
 
 pub fn is_zero_u64(v: &u64) -> bool {
     *v == 0
+}
+
+pub fn is_default_style(s: &TitleStyle) -> bool {
+    *s == TitleStyle::default()
 }
 
 impl Clip {

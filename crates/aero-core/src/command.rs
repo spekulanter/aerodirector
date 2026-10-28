@@ -92,6 +92,11 @@ pub enum Command {
     SetTransition { clip: ClipId, frames: u64 },
     /// Set the text of a title clip.
     SetTitleText { clip: ClipId, text: String },
+    /// Set the visual style of a title clip (font_size, color, alignment).
+    SetTitleStyle {
+        clip: ClipId,
+        style: crate::model::TitleStyle,
+    },
 }
 
 impl Command {
@@ -113,6 +118,7 @@ impl Command {
             Command::SetAudioFadeOut { .. } => "set_audio_fade_out",
             Command::SetTransition { .. } => "set_transition",
             Command::SetTitleText { .. } => "set_title_text",
+            Command::SetTitleStyle { .. } => "set_title_style",
         }
     }
 }
@@ -512,13 +518,29 @@ impl Compiler {
             }
             Command::SetTitleText { clip, text } => {
                 let (track, _, c) = self.locate(*clip)?;
-                match &c.content {
-                    ClipContent::Title { .. } => {}
+                let existing_style = match &c.content {
+                    ClipContent::Title { style, .. } => style.clone(),
                     _ => return Err(CommandError::NoChange),
-                }
+                };
                 let mut after = c.clone();
                 after.content = ClipContent::Title {
                     text: text.clone(),
+                    style: existing_style,
+                };
+                self.update(track, &c, after);
+                Ok(())
+            }
+            Command::SetTitleStyle { clip, style } => {
+                let (track, _, c) = self.locate(*clip)?;
+                let existing_text = match &c.content {
+                    ClipContent::Title { text, .. } => text.clone(),
+                    _ => return Err(CommandError::NoChange),
+                };
+                let validated = style.validate();
+                let mut after = c.clone();
+                after.content = ClipContent::Title {
+                    text: existing_text,
+                    style: validated,
                 };
                 self.update(track, &c, after);
                 Ok(())
