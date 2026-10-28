@@ -18,8 +18,11 @@ function assert(cond: boolean, what: string) {
 }
 
 // Default save-dialog names follow the preset.
+assert(defaultExportName('Export720p') === 'export-720p.mp4', '720p default name');
 assert(defaultExportName('Export1080p') === 'export-1080p.mp4', '1080p default name');
 assert(defaultExportName('Export4K30') === 'export-4k.mp4', '4K default name');
+assert(defaultExportName('Export1080pVertical') === 'export-1080p-vertical.mp4', '1080p vertical default name');
+assert(defaultExportName('Export4KVertical') === 'export-4k-vertical.mp4', '4K vertical default name');
 
 // Choose Output: a picked path becomes the visible destination.
 assert(applyPickerResult(null, '/videos/out.mp4') === '/videos/out.mp4', 'first pick adopts the path');
@@ -77,12 +80,14 @@ assert(RESOLUTION_PRESETS['1080pVertical'].aspectRatio === '9:16', '1080pVertica
 assert(RESOLUTION_PRESETS['4KVertical'].aspectRatio === '9:16', '4KVertical aspect ratio is 9:16');
 
 // resolutionPresetToBackend maps to correct backend ExportPreset.
+// Each preset maps to its own dedicated backend variant that controls
+// output dimensions, bitrate, and profile.
 assert(resolutionPresetToBackend('Source') === 'Export1080p', 'Source maps to Export1080p');
-assert(resolutionPresetToBackend('720p') === 'Export1080p', '720p maps to Export1080p');
+assert(resolutionPresetToBackend('720p') === 'Export720p', '720p maps to Export720p');
 assert(resolutionPresetToBackend('1080p') === 'Export1080p', '1080p maps to Export1080p');
 assert(resolutionPresetToBackend('4K') === 'Export4K30', '4K maps to Export4K30');
-assert(resolutionPresetToBackend('1080pVertical') === 'Export1080p', '1080pVertical maps to Export1080p');
-assert(resolutionPresetToBackend('4KVertical') === 'Export4K30', '4KVertical maps to Export4K30');
+assert(resolutionPresetToBackend('1080pVertical') === 'Export1080pVertical', '1080pVertical maps to Export1080pVertical');
+assert(resolutionPresetToBackend('4KVertical') === 'Export4KVertical', '4KVertical maps to Export4KVertical');
 
 // isVerticalPreset correctly identifies vertical formats.
 assert(isVerticalPreset('Source') === false, 'Source is not vertical');

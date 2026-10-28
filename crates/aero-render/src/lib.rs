@@ -213,8 +213,11 @@ fn midpoint_seek(frame: i64, fps_num: i32, fps_den: i32) -> Result<String, Rende
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderSettings {
     Preview,
+    Export720p,
     Export1080p,
     Export4K30,
+    Export1080pVertical,
+    Export4KVertical,
 }
 
 /// Audio inclusion mode for export.
@@ -732,8 +735,11 @@ fn build_spec_with_decode(
 fn bitrate(s: RenderSettings) -> &'static str {
     match s {
         RenderSettings::Preview => "1500k",
+        RenderSettings::Export720p => "8M",
         RenderSettings::Export1080p => "16M",
         RenderSettings::Export4K30 => "60M",
+        RenderSettings::Export1080pVertical => "16M",
+        RenderSettings::Export4KVertical => "60M",
     }
 }
 
@@ -1937,6 +1943,93 @@ mod tests {
             !script.contains("atrim=end="),
             "no audio trim when no transitions. Script: {script}"
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_presets_produce_correct_output_dimensions_in_filter_script() {
+        // Each export preset must produce a filter script that scales/pads to
+        // the correct output dimensions. This verifies the renderer never
+        // stretches: scale uses force_original_aspect_ratio=decrease, pad fills
+        // to the exact target.
+        let dir = std::env::temp_dir().join(format!(
+            "aero-preset-dims-{}-{}",
+            std::process::id(),
+            std::sync::atomic::AtomicU64::new(0)
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("src.mp4");
+        std::fs::File::create(&source).unwrap();
+
+        let media = vec![MediaDescriptor {
+            id: MediaId(1),
+            original_path: source,
+            proxy_path: None,
+            frame_rate: Rational32::new(30, 1),
+            time_base: Rational32::new(1, 30),
+            frame_count: 30,
+            duration: SrcTime::new(30, Rational32::new(1, 30)),
+            resolution: Resolution {
+                width: 1920,
+                height: 1080,
+            },
+            has_audio: false,
+            dji_summary: None,
+            srt_path: None,
+        }];
+        let graph = RenderGraph {
+            frame_rate: Rational32::new(30, 1),
+            resolution: OutputResolution {
+                width: 1920,
+                height: 1080,
+            },
+            segments: vec![RenderSegment {
+                media_id: MediaId(1),
+                source_in: ExactTime::ZERO,
+                source_out: ExactTime::new(1, 1).unwrap(),
+                seq_start: SeqTime::ZERO,
+                duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
+                source_first_frame: 0,
+                source_end_frame: 30,
+                sequence_first_frame: 0,
+                frame_count: 30,
+                audio_gain_db: 0.0,
+                audio_fade_in: SeqTime::ZERO,
+                audio_fade_out: SeqTime::ZERO,
+                transition_in_frames: 0,
+            }],
+            total_frames: 30,
+        };
+
+        // (settings, expected_width, expected_height)
+        let cases = [
+            (RenderSettings::Export720p, 1280, 720),
+            (RenderSettings::Export1080p, 1920, 1080),
+            (RenderSettings::Export4K30, 3840, 2160),
+            (RenderSettings::Export1080pVertical, 1080, 1920),
+            (RenderSettings::Export4KVertical, 2160, 3840),
+        ];
+        for &(settings, w, h) in &cases {
+            let mut g = graph.clone();
+            g.resolution = OutputResolution {
+                width: w,
+                height: h,
+            };
+            let script = filter_script(&g, &media, &DescriptorResolver, settings, AudioMode::Silent)
+                .expect("filter_script should succeed");
+            let expected_scale = format!("scale={w}:{h}:force_original_aspect_ratio=decrease");
+            let expected_pad = format!("pad={w}:{h}:(ow-iw)/2:(oh-ih)/2");
+            assert!(
+                script.contains(&expected_scale),
+                "preset {settings:?} missing scale={w}:{h}. Script: {script}"
+            );
+            assert!(
+                script.contains(&expected_pad),
+                "preset {settings:?} missing pad={w}:{h}. Script: {script}"
+            );
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

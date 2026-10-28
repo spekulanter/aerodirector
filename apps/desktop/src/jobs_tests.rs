@@ -144,8 +144,11 @@ fn native_synthetic_import_preview_export_and_session_cancellation() {
     let hidden_proxy = proxy.with_extension("hidden");
     std::fs::rename(&proxy, &hidden_proxy).unwrap();
     for (preset, width, height) in [
+        (ExportPreset::Export720p, 1280, 720),
         (ExportPreset::Export1080p, 1920, 1080),
         (ExportPreset::Export4K30, 3840, 2160),
+        (ExportPreset::Export1080pVertical, 1080, 1920),
+        (ExportPreset::Export4KVertical, 2160, 3840),
     ] {
         let destination = root.join(format!("exports/{width}.mp4"));
         let job = start_render(

@@ -15,7 +15,7 @@ const PRESET_KEY = 'aerodirector:exportPreset';
 const RESOLUTION_PRESET_KEY = 'aerodirector:exportResolutionPreset';
 const OUTPUT_DIR_KEY = 'aerodirector:exportOutputDir';
 
-const VALID_PRESETS: ReadonlySet<string> = new Set(['Export1080p', 'Export4K30']);
+const VALID_PRESETS: ReadonlySet<string> = new Set(['Export720p', 'Export1080p', 'Export4K30', 'Export1080pVertical', 'Export4KVertical']);
 const DEFAULT_PRESET: ExportPreset = 'Export1080p';
 
 const VALID_RESOLUTION_PRESETS: ReadonlySet<string> = new Set([
