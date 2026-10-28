@@ -21,6 +21,9 @@ export const nativeApi = {
   saveAs: async (path: string): Promise<void> => {
     unwrapResult(await commands.projectSaveAs(path));
   },
+  rename: async (newName: string): Promise<string> => {
+    return unwrapResult(await commands.projectRename(newName));
+  },
   closeProject: async (): Promise<void> => {
     unwrapResult(await commands.projectClose());
   },
