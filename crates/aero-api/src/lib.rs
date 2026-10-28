@@ -50,6 +50,34 @@ pub struct MediaDescriptor {
     pub srt_path: Option<PathBuf>,
 }
 
+/// Identity fields extracted from probing a relink candidate file.
+/// All fields must match the stored `MediaDescriptor` for the relink to succeed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct RelinkIdentity {
+    pub frame_rate: Rational32,
+    pub time_base: Rational32,
+    #[cfg_attr(feature = "specta", specta(type = f64))]
+    pub frame_count: u64,
+    pub duration: SrcTime,
+    pub resolution: Resolution,
+    pub has_audio: bool,
+}
+
+impl RelinkIdentity {
+    /// Extract identity fields from a `MediaDescriptor`.
+    pub fn from_descriptor(d: &MediaDescriptor) -> Self {
+        Self {
+            frame_rate: d.frame_rate,
+            time_base: d.time_base,
+            frame_count: d.frame_count,
+            duration: d.duration,
+            resolution: d.resolution,
+            has_audio: d.has_audio,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -219,6 +247,8 @@ pub enum SessionError {
     UnknownFormatVersion(u32),
     #[error("project file has invalid core/media state: {0}")]
     InvalidProject(String),
+    #[error("relink candidate does not match stored media identity for {media_id}")]
+    RelinkMismatch { media_id: MediaId },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -267,6 +297,37 @@ impl ProjectSession {
             self.media.push(descriptor);
             self.media.sort_by_key(|m| m.id);
         }
+        Ok(())
+    }
+    /// Replace the `original_path` of an existing media entry after the caller
+    /// has verified the candidate file matches the stored identity facts.
+    /// Returns `RelinkMismatch` if any identity field differs.
+    pub fn relink_media(
+        &mut self,
+        media_id: MediaId,
+        new_path: PathBuf,
+        candidate: RelinkIdentity,
+    ) -> Result<(), SessionError> {
+        let descriptor = self
+            .media
+            .iter()
+            .find(|m| m.id == media_id)
+            .ok_or(SessionError::UnknownMedia(media_id))?;
+        if candidate.frame_rate != descriptor.frame_rate
+            || candidate.time_base != descriptor.time_base
+            || candidate.frame_count != descriptor.frame_count
+            || candidate.duration != descriptor.duration
+            || candidate.resolution != descriptor.resolution
+            || candidate.has_audio != descriptor.has_audio
+        {
+            return Err(SessionError::RelinkMismatch { media_id });
+        }
+        let entry = self
+            .media
+            .iter_mut()
+            .find(|m| m.id == media_id)
+            .expect("found above");
+        entry.original_path = new_path;
         Ok(())
     }
     pub fn apply(
@@ -1367,5 +1428,100 @@ mod tests {
         ));
         assert_eq!(s.revision_state().revision, Rev(1));
         assert_eq!(s.timeline_view().unwrap().clips.len(), 1);
+    }
+
+    fn matching_identity() -> RelinkIdentity {
+        RelinkIdentity {
+            frame_rate: Rational32::new(30_000, 1001),
+            time_base: Rational32::new(1, 30_000),
+            frame_count: 300,
+            duration: SrcTime::new(300_000, Rational32::new(1, 30_000)),
+            resolution: Resolution {
+                width: 3840,
+                height: 2160,
+            },
+            has_audio: true,
+        }
+    }
+
+    #[test]
+    fn relink_updates_path_when_identity_matches() {
+        let mut s = session();
+        assert_eq!(s.media_list()[0].original_path, PathBuf::from("original.mp4"));
+        s.relink_media(MediaId(2), "/new/path/original.mp4".into(), matching_identity())
+            .unwrap();
+        assert_eq!(
+            s.media_list()[0].original_path,
+            PathBuf::from("/new/path/original.mp4")
+        );
+    }
+
+    #[test]
+    fn relink_rejects_unknown_media_id() {
+        let mut s = session();
+        let err = s
+            .relink_media(MediaId(99), "/x.mp4".into(), matching_identity())
+            .unwrap_err();
+        assert!(matches!(err, SessionError::UnknownMedia(MediaId(99))));
+    }
+
+    #[test]
+    fn relink_rejects_frame_rate_mismatch() {
+        let mut s = session();
+        let mut bad = matching_identity();
+        bad.frame_rate = Rational32::new(25, 1);
+        let err = s
+            .relink_media(MediaId(2), "/x.mp4".into(), bad)
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            SessionError::RelinkMismatch {
+                media_id: MediaId(2)
+            }
+        ));
+        assert_eq!(s.media_list()[0].original_path, PathBuf::from("original.mp4"));
+    }
+
+    #[test]
+    fn relink_rejects_resolution_mismatch() {
+        let mut s = session();
+        let mut bad = matching_identity();
+        bad.resolution = Resolution {
+            width: 1920,
+            height: 1080,
+        };
+        let err = s
+            .relink_media(MediaId(2), "/x.mp4".into(), bad)
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            SessionError::RelinkMismatch {
+                media_id: MediaId(2)
+            }
+        ));
+    }
+
+    #[test]
+    fn relink_rejects_has_audio_mismatch() {
+        let mut s = session();
+        let mut bad = matching_identity();
+        bad.has_audio = false;
+        assert!(matches!(
+            s.relink_media(MediaId(2), "/x.mp4".into(), bad),
+            Err(SessionError::RelinkMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn relink_identity_from_descriptor_round_trips() {
+        let s = session();
+        let d = &s.media_list()[0];
+        let identity = RelinkIdentity::from_descriptor(d);
+        assert_eq!(identity.frame_rate, d.frame_rate);
+        assert_eq!(identity.time_base, d.time_base);
+        assert_eq!(identity.frame_count, d.frame_count);
+        assert_eq!(identity.duration, d.duration);
+        assert_eq!(identity.resolution, d.resolution);
+        assert_eq!(identity.has_audio, d.has_audio);
     }
 }
