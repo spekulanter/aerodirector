@@ -40,6 +40,7 @@ pub struct RenderSegment {
     pub audio_fade_out: SeqTime,
     pub transition_in_frames: u64,
     pub transition_kind: String,
+    pub video_look: aero_core::model::VideoLook,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -157,6 +158,7 @@ impl RenderGraph {
                 audio_fade_out: clip.audio_fade_out,
                 transition_in_frames: clip.transition_in_frames,
                 transition_kind: clip.transition_kind.clone(),
+                video_look: clip.video_look,
             });
             expected_seq = sequence_end;
         }
@@ -353,12 +355,42 @@ fn filter_script_for_decode(
                     ",scale_cuda={width}:{height}:force_original_aspect_ratio=decrease,pad_cuda={width}:{height}:(ow-iw)/2:(oh-ih)/2"
                 )
             };
+            let look_filter = match s.video_look {
+                aero_core::model::VideoLook::None => String::new(),
+                aero_core::model::VideoLook::Natural => {
+                    ",eq=brightness=0.02:saturation=1.05:gamma=1.02".into()
+                }
+                aero_core::model::VideoLook::WarmCinematic => {
+                    ",eq=brightness=0.03:saturation=0.9:gamma=0.95".into()
+                }
+                aero_core::model::VideoLook::BlackAndWhite => {
+                    ",eq=saturation=0.0".into()
+                }
+                aero_core::model::VideoLook::Vintage => {
+                    ",eq=saturation=0.4:brightness=0.02:gamma=0.9".into()
+                }
+            };
             script.push_str(&format!(
-                "[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS{resize}[v{i}];\n",
+                "[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS{resize}{look_filter}[v{i}];\n",
                 s.source_end_frame - s.source_first_frame
             ));
         } else {
-            script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p[v{i}];\n",s.source_end_frame-s.source_first_frame));
+            let look_filter = match s.video_look {
+                aero_core::model::VideoLook::None => String::new(),
+                aero_core::model::VideoLook::Natural => {
+                    ",eq=brightness=0.02:saturation=1.05:gamma=1.02".into()
+                }
+                aero_core::model::VideoLook::WarmCinematic => {
+                    ",eq=brightness=0.03:saturation=0.9:gamma=0.95".into()
+                }
+                aero_core::model::VideoLook::BlackAndWhite => {
+                    ",eq=saturation=0.0".into()
+                }
+                aero_core::model::VideoLook::Vintage => {
+                    ",eq=saturation=0.4:brightness=0.02:gamma=0.9".into()
+                }
+            };
+            script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p{look_filter}[v{i}];\n",s.source_end_frame-s.source_first_frame));
         }
         video_labels.push(format!("[v{i}]"));
 
