@@ -384,7 +384,8 @@ fn import_srt(
         )));
     }
     let bytes = std::fs::read(&path).map_err(|e| ApiError::from(SessionError::Io(e)))?;
-    let text = aero_api::decode_srt_bytes(&bytes).map_err(|e| ApiError::from(SessionError::from(e)))?;
+    let text =
+        aero_api::decode_srt_bytes(&bytes).map_err(|e| ApiError::from(SessionError::from(e)))?;
     let mut guard = current_mut(&state)?;
     let project = guard.as_mut().expect("checked above");
     let report = project
@@ -658,6 +659,17 @@ mod tests {
             let api_err = ApiError::from(SessionError::Io(io_err));
             assert_eq!(api_err.code, "io", "kind {kind:?} should map to io");
         }
+    }
+
+    #[test]
+    fn srt_errors_map_to_invalid_srt_with_line_number_message() {
+        let error = SessionError::from(aero_api::SrtError::Malformed {
+            line: 6,
+            message: "expected a timing line".into(),
+        });
+        let api_err = ApiError::from(error);
+        assert_eq!(api_err.code, "invalid_srt");
+        assert!(api_err.message.contains("line 6"), "{}", api_err.message);
     }
 
     #[test]
