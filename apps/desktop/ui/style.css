@@ -101,6 +101,7 @@ body {
 .StatusMono { font-family: monospace; font-size: 11px; color: var(--color-text-muted); }
 .TimelinePlayhead { position: absolute; top: 0; bottom: 0; width: 2px; background: #ffb900; pointer-events: none; z-index: 5; }
 .TimelineClip.dragging { opacity: 0.5; }
+.TimelineClip-transitionCue { position: absolute; top: 0; bottom: 0; left: 0; background: linear-gradient(90deg, rgba(135,206,250,0.35) 0%, rgba(135,206,250,0.08) 100%); border-right: 1px solid rgba(135,206,250,0.5); border-radius: var(--radius-sm) 0 0 var(--radius-sm); pointer-events: none; z-index: 1; }
 .TimelineDropIndicator { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--color-focus); pointer-events: none; z-index: 4; border-radius: 1px; }
 .MediaItem.selected { border-color: var(--color-focus); border-width: 2px; }
 .MediaItem:focus { outline: 2px solid var(--color-focus); outline-offset: 2px; }
