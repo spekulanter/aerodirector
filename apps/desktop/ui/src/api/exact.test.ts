@@ -60,7 +60,7 @@ const clip = (start: number, duration: number) => ({
   source_in: { num: '0', den: '1' },
   source_out: { num: '1', den: '1' },
   protected: false,
-  audio_gain_db: 0,
+  audio_gain_db: 0, speed: 1,
   audio_fade_in: 0,
   audio_fade_out: 0,
 });

@@ -107,6 +107,14 @@ pub struct Clip {
     #[serde(default)]
     #[serde(skip_serializing_if = "is_false")]
     pub locked: bool,
+
+    /// Playback speed multiplier (0.25 to 8.0). Default 1.0 (normal speed).
+    /// Affects rendered output duration: sequence_duration = source_duration / speed.
+    /// Video uses setpts filter; audio uses atempo (pitch-preserving).
+    /// Absent in serialized form means 1.0 (legacy clips play at normal speed).
+    #[serde(default = "default_speed")]
+    #[serde(skip_serializing_if = "is_normal_speed")]
+    pub speed: f64,
 }
 
 pub fn default_protected() -> bool {
@@ -133,9 +141,41 @@ pub fn is_false(v: &bool) -> bool {
     !*v
 }
 
+pub fn default_speed() -> f64 {
+    1.0
+}
+
+pub fn is_normal_speed(v: &f64) -> bool {
+    (v - 1.0).abs() < f64::EPSILON
+}
+
+/// Minimum allowed playback speed (0.25×).
+pub const MIN_CLIP_SPEED: f64 = 0.25;
+/// Maximum allowed playback speed (8.0×).
+pub const MAX_CLIP_SPEED: f64 = 8.0;
+
 impl Clip {
     pub fn duration(&self) -> SeqTime {
         self.seq.saturating_duration()
+    }
+
+    /// Compute sequence duration for a given source duration and speed.
+    /// `source_duration_flicks` is the duration in the source's own time.
+    /// Returns the sequence-space duration in flicks at the given speed.
+    pub fn compute_seq_duration_at_speed(source_duration_flicks: i64, speed: f64) -> Option<i64> {
+        if speed <= 0.0 || source_duration_flicks < 0 {
+            return None;
+        }
+        if (speed - 1.0).abs() < f64::EPSILON {
+            return Some(source_duration_flicks);
+        }
+        let result = source_duration_flicks as f64 / speed;
+        let rounded = result.round() as i64;
+        if rounded <= 0 && source_duration_flicks > 0 {
+            None
+        } else {
+            Some(rounded)
+        }
     }
 }
 

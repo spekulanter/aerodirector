@@ -39,6 +39,7 @@ pub struct RenderSegment {
     pub audio_fade_in: SeqTime,
     pub audio_fade_out: SeqTime,
     pub transition_in_frames: u64,
+    pub speed: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -133,7 +134,18 @@ impl RenderGraph {
             let sequence_duration = i128::from(clip.duration.0)
                 .checked_mul(source_rate_num)
                 .ok_or(RenderError::InexactBoundary)?;
-            if source_duration != sequence_duration {
+            // With speed, sequence_duration * speed should equal source_duration.
+            // At speed 1.0 (default), this reduces to the original check.
+            let speed = if clip.speed > 0.0 { clip.speed } else { 1.0 };
+            let scaled_sequence = if (speed - 1.0).abs() < f64::EPSILON {
+                sequence_duration
+            } else {
+                sequence_duration
+                    .checked_mul(i128::from((speed * 1_000_000.0) as i64))
+                    .and_then(|v| v.checked_div(1_000_000))
+                    .ok_or(RenderError::InexactBoundary)?
+            };
+            if source_duration != scaled_sequence {
                 return Err(RenderError::InexactBoundary);
             }
             let count =
@@ -155,6 +167,7 @@ impl RenderGraph {
                 audio_fade_in: clip.audio_fade_in,
                 audio_fade_out: clip.audio_fade_out,
                 transition_in_frames: clip.transition_in_frames,
+                speed,
             });
             expected_seq = sequence_end;
         }
@@ -208,6 +221,40 @@ fn midpoint_seek(frame: i64, fps_num: i32, fps_den: i32) -> Result<String, Rende
         nanos / 1_000_000_000,
         nanos % 1_000_000_000
     ))
+}
+
+/// Build an FFmpeg atempo filter chain for the given speed.
+/// atempo accepts values in [0.5, 2.0]; for speeds outside that range,
+/// chain multiple filters (e.g. 4x = atempo=2.0,atempo=2.0).
+/// Audio pitch is preserved (unlike setpts which only affects video).
+fn atempo_chain(speed: f64) -> String {
+    if (speed - 1.0).abs() < f64::EPSILON || speed <= 0.0 {
+        return String::new();
+    }
+    let mut filters: Vec<String> = Vec::new();
+    let mut remaining = speed;
+    while remaining > 2.0 {
+        filters.push("atempo=2.0".into());
+        remaining /= 2.0;
+    }
+    while remaining < 0.5 {
+        filters.push("atempo=0.5".into());
+        remaining /= 0.5;
+    }
+    if (remaining - 1.0).abs() > f64::EPSILON {
+        filters.push(format!("atempo={:.6}", remaining));
+    }
+    filters.join(",")
+}
+
+/// Compute the setpts factor for video speed change.
+/// At speed 2x, factor is 0.5 (frames play twice as fast).
+fn setpts_factor(speed: f64) -> f64 {
+    if (speed - 1.0).abs() < f64::EPSILON || speed <= 0.0 {
+        1.0
+    } else {
+        1.0 / speed
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -352,11 +399,21 @@ fn filter_script_for_decode(
                 )
             };
             script.push_str(&format!(
-                "[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS{resize}[v{i}];\n",
-                s.source_end_frame - s.source_first_frame
+                "[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS{resize}{speed_filter}[v{i}];\n",
+                s.source_end_frame - s.source_first_frame,
+                speed_filter = if (s.speed - 1.0).abs() > f64::EPSILON && s.speed > 0.0 {
+                    format!(",setpts={:.6}*PTS", setpts_factor(s.speed))
+                } else {
+                    String::new()
+                }
             ));
         } else {
-            script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p[v{i}];\n",s.source_end_frame-s.source_first_frame));
+            let speed_filter = if (s.speed - 1.0).abs() > f64::EPSILON && s.speed > 0.0 {
+                format!(",setpts={:.6}*PTS", setpts_factor(s.speed))
+            } else {
+                String::new()
+            };
+            script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS{speed_filter},scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p[v{i}];\n",s.source_end_frame-s.source_first_frame));
         }
         video_labels.push(format!("[v{i}]"));
 
@@ -413,6 +470,11 @@ fn filter_script_for_decode(
                         ",afade=t=out:st={:.6}:d={:.6}",
                         fade_start, fade_duration_secs
                     ));
+                }
+
+                // Apply speed change (pitch-preserving via atempo chain).
+                if (s.speed - 1.0).abs() > f64::EPSILON && s.speed > 0.0 {
+                    audio_filters.push_str(&format!(",{}", atempo_chain(s.speed)));
                 }
 
                 script.push_str(&format!("[{i}:a:0]{audio_filters}[a{i}];\n"));
@@ -1299,6 +1361,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
+                speed: 1.0,
             }],
             total_frames: 30,
         };
@@ -1463,6 +1526,7 @@ mod tests {
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
+            speed: 1.0,
         };
         let graph = RenderGraph {
             frame_rate: rate,
@@ -1534,6 +1598,7 @@ mod tests {
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
+            speed: 1.0,
         };
 
         // Test 1: First segment has nonzero transition (should be ignored).
@@ -1610,6 +1675,7 @@ mod tests {
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
+            speed: 1.0,
         };
 
         // Test: Transition (50 frames) exceeds both preceding clip (30 frames) and current clip (20 frames).
@@ -1708,6 +1774,7 @@ mod tests {
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
+            speed: 1.0,
         };
 
         // 4 segments of 150 frames each with 24-frame dissolves (Cinematic).
@@ -1766,6 +1833,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
+                speed: 1.0,
             },
             RenderSegment {
                 media_id: MediaId(2),
@@ -1781,6 +1849,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 24,
+                speed: 1.0,
             },
         ];
         let graph = RenderGraph {
@@ -1899,6 +1968,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
+                speed: 1.0,
             }],
             total_frames: 30,
         };

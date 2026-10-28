@@ -27,7 +27,7 @@ function clip(start: number, duration: number): TimelineClip {
     source_in: EXACT,
     source_out: EXACT,
     protected: false,
-    audio_gain_db: 0,
+    audio_gain_db: 0, speed: 1,
     audio_fade_in: 0,
     audio_fade_out: 0,
   };

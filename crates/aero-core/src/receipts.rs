@@ -15,9 +15,9 @@ use crate::time::{SeqRange, SeqTime};
 use serde::{Deserialize, Serialize};
 
 pub const RECEIPT_VERSION: u32 = 1;
-/// Bumped to 2 for SetAudioGain/SetAudioFadeIn/SetAudioFadeOut command
-/// variants. Older rows with version 1 cannot represent audio commands.
-pub const DIGEST_VERSION: u32 = 2;
+/// Bumped to 3 for SetClipSpeed command variant. Older rows with version 2
+/// cannot represent speed commands.
+pub const DIGEST_VERSION: u32 = 3;
 const DIGEST_DOMAIN: &[u8] = b"aerodirector/mutation-input/v1\n";
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -490,6 +490,10 @@ enum ReceiptCommand {
         clip: ClipId,
         locked: bool,
     },
+    SetClipSpeed {
+        clip: ClipId,
+        speed: f64,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -555,6 +559,7 @@ impl From<Command> for ReceiptCommand {
             Command::SetTransition { clip, frames } => Self::SetTransition { clip, frames },
             Command::SetColorLabel { clip, color } => Self::SetColorLabel { clip, color },
             Command::ToggleClipLock { clip, locked } => Self::ToggleClipLock { clip, locked },
+            Command::SetClipSpeed { clip, speed } => Self::SetClipSpeed { clip, speed },
         }
     }
 }
@@ -620,6 +625,9 @@ impl From<ReceiptCommand> for Command {
             ReceiptCommand::SetColorLabel { clip, color } => Self::SetColorLabel { clip, color },
             ReceiptCommand::ToggleClipLock { clip, locked } => {
                 Self::ToggleClipLock { clip, locked }
+            }
+            ReceiptCommand::SetClipSpeed { clip, speed } => {
+                Self::SetClipSpeed { clip, speed }
             }
         }
     }

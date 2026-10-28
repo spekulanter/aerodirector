@@ -26,3 +26,6 @@ mod color_label_test;
 
 #[cfg(test)]
 mod clip_lock_test;
+
+#[cfg(test)]
+mod clip_speed_test;

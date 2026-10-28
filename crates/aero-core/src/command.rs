@@ -97,6 +97,9 @@ pub enum Command {
     },
     /// Lock or unlock a clip. Locked clips reject move, trim, split and delete.
     ToggleClipLock { clip: ClipId, locked: bool },
+    /// Set per-clip playback speed (0.25 to 8.0). Adjusts sequence duration
+    /// proportionally: seq_duration = source_duration / speed.
+    SetClipSpeed { clip: ClipId, speed: f64 },
 }
 
 impl Command {
@@ -119,6 +122,7 @@ impl Command {
             Command::SetTransition { .. } => "set_transition",
             Command::SetColorLabel { .. } => "set_color_label",
             Command::ToggleClipLock { .. } => "toggle_clip_lock",
+            Command::SetClipSpeed { .. } => "set_clip_speed",
         }
     }
 }
@@ -163,6 +167,8 @@ pub enum CommandError {
     NoChange,
     #[error("{clip} is locked and cannot be modified")]
     Locked { clip: ClipId },
+    #[error("speed {speed} is out of range [{min}, {max}]")]
+    InvalidSpeed { speed: f64, min: f64, max: f64 },
     #[error(transparent)]
     Invalid(#[from] ValidationError),
 }
@@ -335,6 +341,7 @@ impl Compiler {
                     transition_in_frames: 0,
                     color_label: None,
                     locked: false,
+                    speed: 1.0,
                 };
                 self.insert(*track, clip)
             }
@@ -425,6 +432,7 @@ impl Compiler {
                     transition_in_frames: 0,
                     color_label: c.color_label,
                     locked: c.locked,
+                    speed: c.speed,
                 };
                 let mut left = c.clone();
                 left.seq.end = *at;
@@ -548,6 +556,35 @@ impl Compiler {
                 let mut after = c.clone();
                 after.locked = *locked;
                 self.update(track, &c, after);
+                Ok(())
+            }
+            Command::SetClipSpeed { clip, speed } => {
+                use crate::model::{MAX_CLIP_SPEED, MIN_CLIP_SPEED};
+                if *speed < MIN_CLIP_SPEED || *speed > MAX_CLIP_SPEED {
+                    return Err(CommandError::InvalidSpeed {
+                        speed: *speed,
+                        min: MIN_CLIP_SPEED,
+                        max: MAX_CLIP_SPEED,
+                    });
+                }
+                let (track, magnetic, c) = self.locate(*clip)?;
+                if (c.speed - *speed).abs() < f64::EPSILON {
+                    return Err(CommandError::NoChange);
+                }
+                let old_speed = c.speed;
+                let old_dur = c.seq.saturating_duration().0;
+                let new_dur_flicks = crate::model::Clip::compute_seq_duration_at_speed(old_dur, *speed)
+                    .ok_or(CommandError::Overflow)?;
+                let new_dur = SeqTime(new_dur_flicks);
+                let mut after = c.clone();
+                after.speed = *speed;
+                after.seq.end = c.seq.start.checked_add(new_dur).ok_or(CommandError::Overflow)?;
+                let delta = new_dur.0 - old_dur;
+                if magnetic && delta != 0 {
+                    self.shift_from(track, c.seq.end, SeqTime(delta), Some(*clip))?;
+                }
+                self.update(track, &c, after);
+                let _ = old_speed;
                 Ok(())
             }
         }
@@ -717,6 +754,7 @@ impl Compiler {
                     transition_in_frames: c.transition_in_frames,
                     color_label: c.color_label,
                     locked: c.locked,
+                    speed: c.speed,
                 };
                 // Reduce fade_in by the removed duration from the start.
                 let audio_grid = AUDIO_GRID.sample_flicks();

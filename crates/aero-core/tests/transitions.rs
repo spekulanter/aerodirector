@@ -131,6 +131,7 @@ fn backward_compatible_serialization_omits_zero_transition() {
         transition_in_frames: 0,
             color_label: None,
             locked: false,
+            speed: 1.0,
     };
 
     let json = serde_json::to_string(&clip).unwrap();
@@ -152,6 +153,7 @@ fn backward_compatible_deserialization_defaults_to_zero() {
         transition_in_frames: 0,
             color_label: None,
             locked: false,
+            speed: 1.0,
     };
 
     let mut json_value = serde_json::to_value(&clip).unwrap();
@@ -177,6 +179,7 @@ fn serialization_includes_nonzero_transition() {
         transition_in_frames: 24,
             color_label: None,
             locked: false,
+            speed: 1.0,
     };
 
     let json = serde_json::to_string(&clip).unwrap();

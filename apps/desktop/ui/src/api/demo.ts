@@ -57,7 +57,7 @@ export const demoApi = {
   getState: async (): Promise<ProjectState> => ({
     ...demoState(),
     timeline: {
-      clips: (await getTimeline()).clips.map((c) => ({ ...c, protected: false, audio_gain_db: 0, audio_fade_in: 0, audio_fade_out: 0 })),
+      clips: (await getTimeline()).clips.map((c) => ({ ...c, protected: false, audio_gain_db: 0, audio_fade_in: 0, audio_fade_out: 0, speed: 1 })),
       pinned_ranges: [],
       source_rules: [],
     },
@@ -73,7 +73,8 @@ export const demoApi = {
       request.type === 'set_source_rule' ||
       request.type === 'set_audio_gain' ||
       request.type === 'set_audio_fade_in' ||
-      request.type === 'set_audio_fade_out'
+      request.type === 'set_audio_fade_out' ||
+      request.type === 'set_clip_speed'
     ) {
       notSimulated(`${request.type} edit`);
     }
