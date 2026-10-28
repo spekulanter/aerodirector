@@ -2,7 +2,7 @@
 // Run with: node --experimental-strip-types transitionModel.test.ts
 
 import { strict as assert } from 'node:assert';
-import { transitionPresetAction } from './transitionModel.ts';
+import { transitionDurationAction, transitionPresetAction } from './transitionModel.ts';
 import type { TimelineClip } from '../bindings.ts';
 
 function makeClip(clipId: string, transitionFrames = 0): TimelineClip {
@@ -150,4 +150,41 @@ function makeClip(clipId: string, transitionFrames = 0): TimelineClip {
   console.log('✓ Test 8 passed: labels and descriptions present');
 }
 
-console.log('\n✅ All 8 tests passed');
+// Custom duration selection targets the selected clip and creates the native edit request.
+{
+  const result = transitionDurationAction({
+    clip: makeClip('selected-clip'),
+    seconds: 1.25,
+    fps: 24,
+    mode: 'native',
+    busy: false,
+  });
+  assert.equal(result.kind, 'ready');
+  if (result.kind === 'ready') {
+    assert.equal(result.request.type, 'set_transition');
+    if (result.request.type === 'set_transition') {
+      assert.equal(result.request.clip_id, 'selected-clip');
+      assert.equal(result.request.frames, 30);
+    }
+  }
+  console.log('✓ Custom duration selection creates set_transition for the selected clip');
+}
+
+// Durations map to the nearest renderer frame at the sequence frame rate.
+{
+  const result = transitionDurationAction({
+    clip: makeClip('c5'),
+    seconds: 0.52,
+    fps: 30,
+    mode: 'native',
+    busy: false,
+  });
+  assert.equal(result.kind, 'ready');
+  if (result.kind === 'ready') {
+    assert.equal(result.frames, 16);
+    if (result.request.type === 'set_transition') assert.equal(result.request.frames, 16);
+  }
+  console.log('✓ Custom duration rounds seconds to frames at sequence fps');
+}
+
+console.log('\n✅ All transition model tests passed');
