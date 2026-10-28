@@ -17,7 +17,7 @@ interface StudioProps {
 }
 
 export function Studio({ setScreen }: StudioProps) {
-  const { mode, state, busy, openProject } = useProject();
+  const { mode, state, busy, openProject, refresh } = useProject();
   const { generationBusy } = useJobs();
   const [showExport, setShowExport] = useState(false);
   const [showExportHistory, setShowExportHistory] = useState(false);
@@ -77,6 +77,7 @@ export function Studio({ setScreen }: StudioProps) {
             thumbnails={state.thumbnails}
             selectedId={selectedMediaId}
             onPick={(id) => setSelectedMediaId(id)}
+            onRelinkSuccess={() => void refresh()}
           />
         </div>
         <div className="Studio-center">

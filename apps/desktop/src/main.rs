@@ -355,6 +355,25 @@ fn media_relink(
     Ok(())
 }
 
+/// Check which media files exist on disk. Returns a map of media_id -> exists.
+#[tauri::command]
+#[specta::specta]
+fn media_check_exist(
+    state: State<'_, AppState>,
+) -> Result<std::collections::HashMap<String, bool>, ApiError> {
+    let guard = lock(&state)?;
+    let project = guard.as_ref().ok_or_else(|| ApiError {
+        code: "no_project".into(),
+        message: "no project is open".into(),
+    })?;
+    let mut result = std::collections::HashMap::new();
+    for descriptor in project.session.media_list() {
+        let exists = descriptor.original_path.exists();
+        result.insert(descriptor.id.to_string(), exists);
+    }
+    Ok(result)
+}
+
 fn commands() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::new().commands(tauri_specta::collect_commands![
         project_new,
@@ -370,6 +389,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         redo,
         register_media_dev,
         media_relink,
+        media_check_exist,
         jobs::import_media,
         jobs::render_preview,
         jobs::export_preset,
