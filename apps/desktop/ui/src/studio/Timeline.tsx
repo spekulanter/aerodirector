@@ -9,6 +9,8 @@ import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { PinControls } from './PinControls';
 import { protectionToggle } from './protectionModel';
+import { isAudioOnlyClip } from './waveformModel';
+import { AudioWaveform } from './AudioWaveform';
 
 interface Box {
   left: number;
@@ -70,6 +72,7 @@ export function Timeline() {
   const { generationBusy } = useJobs();
   const busy = projectBusy || generationBusy;
   const clips = state?.timeline.clips ?? [];
+  const media = state?.media ?? [];
   const revision = state?.revision.revision ?? '0';
   const [selected, setSelected] = useState<string | null>(null);
   const [playhead, setPlayhead] = useState(0);
@@ -233,15 +236,19 @@ export function Timeline() {
       </div>
       {message && <div style={{ color: 'var(--color-danger)', fontSize: '12px', marginBottom: '4px' }}>{message}</div>}
       <div className="Timeline" onClick={onTimelineClick}>
-        {clips.map((c) => (
+        {clips.map((c) => {
+          const isAudio = isAudioOnlyClip(c, media);
+          const mediaDesc = isAudio ? media.find((m) => m.id === c.media_id) : null;
+          const clipWidth = Math.max(100, c.duration / 10000000);
+          return (
           <div
             key={c.clip_id}
             ref={(el) => {
               if (el) clipRefs.current.set(c.clip_id, el);
               else clipRefs.current.delete(c.clip_id);
             }}
-            className={`TimelineClip ${selected === c.clip_id ? 'selected' : ''}`}
-            style={{ width: `${Math.max(100, c.duration / 10000000)}px` }}
+            className={`TimelineClip ${isAudio ? 'TimelineClip--audio' : ''} ${selected === c.clip_id ? 'selected' : ''}`}
+            style={{ width: `${clipWidth}px` }}
             onClick={(e) => {
               e.stopPropagation();
               setSelected(c.clip_id);
@@ -254,9 +261,19 @@ export function Timeline() {
                 🔒
               </span>
             )}
-            Clip {parseId(c.clip_id)?.value.toString(16) ?? c.clip_id}
+            {isAudio && mediaDesc ? (
+              <AudioWaveform
+                mediaId={mediaDesc.id}
+                proxyPath={mediaDesc.proxy_path}
+                width={clipWidth}
+                height={58}
+              />
+            ) : (
+              <>Clip {parseId(c.clip_id)?.value.toString(16) ?? c.clip_id}</>
+            )}
           </div>
-        ))}
+          );
+        })}
         {clips.length === 0 && (
           <div style={{ color: 'var(--color-text-muted)', fontSize: '12px', padding: 'var(--space-2)' }}>
             No clips — mark source in/out and press E in the Source Monitor.
