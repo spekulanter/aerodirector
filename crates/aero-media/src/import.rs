@@ -204,11 +204,11 @@ pub fn discover(inputs: &[PathBuf]) -> Result<Vec<PathBuf>, ImportError> {
         if input.is_dir() {
             for entry in fs::read_dir(input)? {
                 let path = entry?.path();
-                if is_video(&path) {
+                if is_video(&path) || is_audio(&path) {
                     paths.push(path);
                 }
             }
-        } else if is_video(input) {
+        } else if is_video(input) || is_audio(input) {
             paths.push(input.clone());
         }
     }
@@ -223,6 +223,15 @@ fn is_video(p: &Path) -> bool {
             .map(str::to_ascii_lowercase)
             .as_deref(),
         Some("mp4" | "mov")
+    )
+}
+fn is_audio(p: &Path) -> bool {
+    matches!(
+        p.extension()
+            .and_then(|x| x.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("wav" | "mp3")
     )
 }
 
@@ -716,6 +725,146 @@ fn report_progress(line: &str, total_frames: u64, progress: Option<&(dyn Fn(u8) 
             .unwrap_or(0);
         report(u8::try_from(pct).unwrap_or(100).min(99));
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioProbeFacts {
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub duration: SrcTime,
+    pub codec: String,
+}
+
+fn probe_audio(path: &Path) -> Result<AudioProbeFacts, ImportError> {
+    let ffprobe = tool("AERO_FFPROBE", "ffprobe");
+    let args: Vec<OsString> = [
+        "-v", "error",
+        "-show_streams",
+        "-show_format",
+        "-of", "json",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    let mut full_args = args;
+    full_args.push(path.as_os_str().into());
+    let out = SystemRunner
+        .run(
+            &ProcessSpec::new(&ffprobe, Duration::from_secs(3600))
+                .capture_limit(ReadBudget::default().max_bytes)
+                .args(full_args),
+        )
+        .map_err(|e| ImportError::Probe(e.to_string()))?;
+    if !out.success() {
+        return Err(ImportError::Probe(out.stderr.text()));
+    }
+    if out.stdout.truncated {
+        return Err(ImportError::Probe(
+            "ffprobe output exceeds bounded JSON capture".into(),
+        ));
+    }
+    parse_audio_probe_json(&out.stdout.bytes)
+}
+
+fn parse_audio_probe_json(bytes: &[u8]) -> Result<AudioProbeFacts, ImportError> {
+    let root: ProbeRoot = serde_json::from_slice(bytes)
+        .map_err(|error| ImportError::Probe(format!("invalid ffprobe JSON shape: {error}")))?;
+    let audio = root
+        .streams
+        .iter()
+        .find(|s| s.codec_type.as_deref() == Some("audio"))
+        .ok_or_else(|| ImportError::Probe("no audio stream".into()))?;
+    let codec = audio
+        .codec_name
+        .clone()
+        .unwrap_or_else(|| "unknown".into());
+    let sample_rate = audio
+        .r_frame_rate
+        .as_deref()
+        .and_then(|r| r.split('/').next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(48000);
+    let channels = 2u16;
+    let duration_secs = root
+        .streams
+        .iter()
+        .find(|s| s.codec_type.as_deref() == Some("audio"))
+        .and_then(|s| s.duration_ts.as_deref())
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0);
+    let time_base = audio
+        .time_base
+        .as_deref()
+        .and_then(rational)
+        .unwrap_or_else(|| Rational32::new(1, sample_rate as i32));
+    Ok(AudioProbeFacts {
+        sample_rate,
+        channels,
+        duration: SrcTime::new(duration_secs, time_base),
+        codec,
+    })
+}
+
+pub fn import_audio_one(
+    path: &Path,
+    cache: &Path,
+) -> Result<ImportedMedia, ImportError> {
+    let started = Instant::now();
+    fs::create_dir_all(cache.join("proxies"))?;
+    let facts = probe_audio(path)?;
+    let id = format!(
+        "{:x}-{:x}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos(),
+        NEXT_ID.fetch_add(1, Ordering::Relaxed)
+    );
+    let proxy = cache.join("proxies").join(format!("{id}.wav"));
+    let ffmpeg = tool("AERO_FFMPEG", "ffmpeg");
+    let args: Vec<OsString> = [
+        "-hide_banner", "-y", "-i",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .chain([path.as_os_str().to_owned()])
+    .chain(
+        ["-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le"]
+            .into_iter()
+            .map(Into::into),
+    )
+    .chain([proxy.as_os_str().to_owned()])
+    .collect();
+    let _ = run(&ffmpeg, &args)?;
+    Ok(ImportedMedia {
+        original_path: path.into(),
+        proxy_path: Some(proxy),
+        frame_rate: Rational32::new(0, 1),
+        time_base: Rational32::new(1, facts.sample_rate as i32),
+        frame_count: 0,
+        duration: facts.duration,
+        width: 0,
+        height: 0,
+        has_audio: true,
+        dji_summary: None,
+        srt_path: None,
+        thumbnail_path: None,
+        encoder: Some("pcm_s16le".into()),
+        proxy_verified: false,
+        proxy_facts: ProbeFacts {
+            frame_rate: Rational32::new(0, 1),
+            time_base: Rational32::new(1, facts.sample_rate as i32),
+            frame_count: 0,
+            duration: facts.duration,
+            width: 0,
+            height: 0,
+            has_audio: true,
+            start_pts: Some(0),
+        },
+        start_pts: Some(0),
+        elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        embedded_subtitle_is_dji_telemetry: None,
+    })
 }
 
 #[cfg(test)]

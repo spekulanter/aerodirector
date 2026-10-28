@@ -391,18 +391,26 @@ fn start_import(
                 if cancel.load(Ordering::Acquire) {
                     return Err(error("job_cancelled"));
                 }
-                let media = import::import_one_cancellable(
-                    &path,
-                    &cache,
-                    &[
-                        "h264_nvenc".into(),
-                        "h264_mf".into(),
-                        "h264_qsv".into(),
-                        "libx264".into(),
-                    ],
-                    &cancel,
-                    &|percent| jobs.update(id, |s| s.percent = Some(percent)),
-                )
+                let is_audio = path.extension()
+                    .and_then(|x| x.to_str())
+                    .map(|ext| matches!(ext.to_ascii_lowercase().as_str(), "wav" | "mp3"))
+                    .unwrap_or(false);
+                let media = if is_audio {
+                    import::import_audio_one(&path, &cache)
+                } else {
+                    import::import_one_cancellable(
+                        &path,
+                        &cache,
+                        &[
+                            "h264_nvenc".into(),
+                            "h264_mf".into(),
+                            "h264_qsv".into(),
+                            "libx264".into(),
+                        ],
+                        &cancel,
+                        &|percent| jobs.update(id, |s| s.percent = Some(percent)),
+                    )
+                }
                 .map_err(|_| {
                     if cancel.load(Ordering::Acquire) {
                         error("job_cancelled")
