@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { MediaDescriptor, Thumbnail } from '../bindings';
+import type { MediaDescriptor, SrcTime, Thumbnail } from '../bindings';
 import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { actionForKey } from './mediaBinKeys';
@@ -29,6 +29,22 @@ function formatDuration(frameCount: number, rateNum: number, rateDen: number): s
   const rate = parseFrameRate(`${rateNum}/${rateDen}`);
   if (!rate) return '—';
   return formatFrameTimecode(BigInt(Math.max(0, frameCount)), rate);
+}
+
+export function isAudioOnly(m: Pick<MediaDescriptor, 'resolution' | 'has_audio'>): boolean {
+  return m.resolution.width === 0 && m.resolution.height === 0 && m.has_audio;
+}
+
+export function formatSrcDuration(duration: SrcTime): string {
+  const ticks = Number(duration.ticks);
+  if (!Number.isFinite(ticks) || ticks <= 0) return '00:00:00';
+  const { num, den } = duration.time_base;
+  if (den === 0) return '00:00:00';
+  const totalSeconds = Math.floor(ticks * num / den);
+  const h = Math.floor(totalSeconds / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  const s = totalSeconds % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBinProps) {
@@ -150,7 +166,10 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
           </div>
         )}
         {sortedMedia.map((m) => {
-          const duration = formatDuration(m.frame_count, m.frame_rate.num, m.frame_rate.den);
+          const audio = isAudioOnly(m);
+          const duration = audio
+            ? formatSrcDuration(m.duration)
+            : formatDuration(m.frame_count, m.frame_rate.num, m.frame_rate.den);
           const resolution = `${m.resolution.width}\u00D7${m.resolution.height}`;
           return (
             <div
@@ -159,25 +178,40 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
                 if (el) itemRefs.current.set(m.id, el);
                 else itemRefs.current.delete(m.id);
               }}
-              className={`MediaItem${selectedId === m.id ? ' selected' : ''}`}
+              className={`MediaItem${selectedId === m.id ? ' selected' : ''}${audio ? ' audio' : ''}`}
               role="option"
               aria-selected={selectedId === m.id}
               tabIndex={focusedId === m.id ? 0 : -1}
               onClick={() => { setFocusedId(m.id); onPick(m.id); }}
               title={m.original_path}
             >
-              <div className="MediaItem-thumb" style={{
-                backgroundImage: getThumbnailSrc(m.id) ? `url("${getThumbnailSrc(m.id)}")` : 'none',
-                backgroundSize: 'cover',
-                backgroundPosition: 'center'
-              }} />
-              <div className="MediaItem-title">{m.original_path.split(/[\\/]/).pop()}</div>
-              <div className="MediaItem-sub">
-                {duration} · {resolution}{m.has_audio ? ' · 🔊' : ''}
+              {audio ? (
+                <div className="MediaItem-audio-icon" aria-hidden="true">🎵</div>
+              ) : (
+                <div className="MediaItem-thumb" style={{
+                  backgroundImage: getThumbnailSrc(m.id) ? `url("${getThumbnailSrc(m.id)}")` : 'none',
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center'
+                }} />
+              )}
+              <div className="MediaItem-title">
+                {m.original_path.split(/[\\/]/).pop()}
+                {audio && <span className="MediaItem-audio-badge">Audio</span>}
               </div>
-              <div className="MediaItem-sub">
-                {m.frame_count} frames · {m.frame_rate.num}/{m.frame_rate.den} fps
-              </div>
+              {audio ? (
+                <div className="MediaItem-sub">
+                  {duration} · 🔊 Audio
+                </div>
+              ) : (
+                <>
+                  <div className="MediaItem-sub">
+                    {duration} · {resolution}{m.has_audio ? ' · 🔊' : ''}
+                  </div>
+                  <div className="MediaItem-sub">
+                    {m.frame_count} frames · {m.frame_rate.num}/{m.frame_rate.den} fps
+                  </div>
+                </>
+              )}
             </div>
           );
         })}
