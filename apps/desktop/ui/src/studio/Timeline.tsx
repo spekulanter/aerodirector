@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import type { TimelineClip } from '../bindings';
 import { formatId, nextId, parseId, TRACK_V1 } from '../api/ids';
-import { formatSeqTime, snapToFlicks } from '../api/time';
+import { formatSeqTime, snapToFlicks, computeFitZoom } from '../api/time';
 import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { timelineViewIsStale } from '../project/jobSession';
@@ -379,14 +379,10 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const onFit = () => {
     const container = containerRef.current;
     if (!container || clips.length === 0) return;
-    const containerWidth = container.clientWidth;
-    const totalDuration = clips.reduce((sum, c) => sum + c.duration, 0);
-    if (totalDuration <= 0) return;
-    const naturalWidth = totalDuration / 10000000;
     const padding = 16;
-    const available = containerWidth - 2 * padding;
-    if (available <= 0) return;
-    setZoom(available / naturalWidth);
+    const fitZoom = computeFitZoom(clips, container.clientWidth, padding);
+    if (fitZoom === null) return;
+    setZoom(fitZoom);
     container.scrollLeft = 0;
   };
 
