@@ -304,7 +304,7 @@ pub fn plan_regeneration(
     )?;
     sort_pool(&mut pool);
     let (chosen, decisions, left) = if budget > 0 {
-        select(&pool, budget, max_adds)?
+        select(&pool, budget, max_adds, usize::MAX)?
     } else {
         (
             Vec::new(),
@@ -816,7 +816,7 @@ pub fn plan_gap_regeneration(
         })?;
 
     let (chosen, decisions, left) = if effective_tail_budget > 0 {
-        select(&tail_pool_sorted, effective_tail_budget, max_adds)?
+        select(&tail_pool_sorted, effective_tail_budget, max_adds, usize::MAX)?
     } else {
         (
             Vec::new(),

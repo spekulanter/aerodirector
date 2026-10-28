@@ -698,3 +698,80 @@ fn applied_plan_sets_clip_audio_fades() {
         }
     }
 }
+
+#[test]
+fn per_media_cap_ensures_source_diversity() {
+    // 2 media sources: media 1 has many high-scoring candidates, media 2 has
+    // fewer. Without a per-media cap, the greedy selector would fill the
+    // entire batch limit from media 1 alone. With the cap, media 2 is used.
+    let media = [
+        media(1, (30, 1), 30_000),
+        media(2, (30, 1), 30_000),
+    ];
+    // Media 1: 40 disjoint 30-frame windows with scores 900..861.
+    // Media 2: 5 disjoint 30-frame windows with scores 800..796.
+    let reports = [
+        (MediaId(1), report((30, 1), 30_000, &windows(40, 30))),
+        (
+            MediaId(2),
+            report(
+                (30, 1),
+                30_000,
+                &(0..5)
+                    .map(|k| (k * 30 + 10_000, (k + 1) * 30 + 10_000, 800 - k as u16))
+                    .collect::<Vec<_>>(),
+            ),
+        ),
+    ];
+    // Highlight: max 48 clips, 2 media → cap = ceil(48/2) = 24 per media.
+    // Target 90s = 2700 frames. Each candidate is 30 frames (1s).
+    // Without cap: media 1 fills all 48 slots (scores 900..853).
+    // With cap: media 1 gets 24, media 2 gets 5 (all its candidates), total 29.
+    let p = plan(
+        &request(Style::Highlight, 90, FrameRate::Fps30),
+        &media,
+        &reports,
+    )
+    .unwrap();
+    let clips_per_media: std::collections::BTreeMap<u64, usize> = p
+        .clips
+        .iter()
+        .fold(std::collections::BTreeMap::new(), |mut acc, c| {
+            *acc.entry(c.media_id.0).or_insert(0) += 1;
+            acc
+        });
+    // Both media are represented in the plan.
+    assert_eq!(clips_per_media.len(), 2, "both media used");
+    // Media 1 is capped at 24.
+    assert_eq!(clips_per_media[&1], 24, "media 1 capped at 24");
+    // Media 2 contributes all 5 of its candidates.
+    assert_eq!(clips_per_media[&2], 5, "media 2 contributes all 5");
+    // Verify MediaCapReached skip reason appears in outcomes.
+    assert!(p.outcomes.iter().any(|o| matches!(
+        o.decision,
+        Decision::Skipped(SkipReason::MediaCapReached { per_media_cap: 24 })
+    )));
+    assert_disjoint(&p);
+}
+
+#[test]
+fn single_media_plan_is_unaffected_by_per_media_cap() {
+    // With only one media source, the per-media cap is disabled (usize::MAX),
+    // so the plan is identical to the pre-cap behavior.
+    let media = [media(1, (30, 1), 9000)];
+    let reports = [(MediaId(1), report((30, 1), 9000, &windows(20, 90)))];
+    let p = plan(
+        &request(Style::Highlight, 60, FrameRate::Fps30),
+        &media,
+        &reports,
+    )
+    .unwrap();
+    // All clips come from the single media source.
+    assert!(p.clips.iter().all(|c| c.media_id == MediaId(1)));
+    // No MediaCapReached skip reasons.
+    assert!(!p.outcomes.iter().any(|o| matches!(
+        o.decision,
+        Decision::Skipped(SkipReason::MediaCapReached { .. })
+    )));
+    assert_disjoint(&p);
+}
