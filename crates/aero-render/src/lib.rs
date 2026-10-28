@@ -363,6 +363,9 @@ fn filter_script_for_decode(
                 aero_core::model::VideoLook::WarmCinematic => {
                     ",eq=brightness=0.03:saturation=0.9:gamma=0.95".into()
                 }
+                aero_core::model::VideoLook::BlackAndWhite => {
+                    ",eq=saturation=0.0".into()
+                }
             };
             script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p{look_filter}[v{i}];\n",s.source_end_frame-s.source_first_frame));
         }

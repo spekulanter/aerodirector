@@ -82,6 +82,26 @@ describe('lookPresetAction', () => {
     }
   });
 
+  it('returns ready with set_video_look request for BLACK_AND_WHITE', () => {
+    const clip = makeClip();
+    const result = lookPresetAction({
+      clip,
+      preset: 'BLACK_AND_WHITE',
+      mode: 'native',
+      busy: false,
+    });
+    assert.equal(result.kind, 'ready');
+    if (result.kind === 'ready') {
+      assert.equal(result.look, 'black_and_white');
+      assert.equal(result.label, 'Black & White');
+      assert.deepEqual(result.request, {
+        type: 'set_video_look',
+        clip_id: 'clip-1',
+        look: 'black_and_white',
+      });
+    }
+  });
+
   it('returns ready with none look for NONE preset', () => {
     const clip = makeClip({ video_look: 'warm_cinematic' });
     const result = lookPresetAction({
@@ -110,6 +130,11 @@ describe('isLookActive', () => {
   it('returns true when clip has matching look', () => {
     const clip = makeClip({ video_look: 'warm_cinematic' });
     assert.equal(isLookActive(clip, 'WARM_CINEMATIC'), true);
+  });
+
+  it('returns true when clip has black_and_white look', () => {
+    const clip = makeClip({ video_look: 'black_and_white' });
+    assert.equal(isLookActive(clip, 'BLACK_AND_WHITE'), true);
   });
 
   it('returns false when clip has different look', () => {

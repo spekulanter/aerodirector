@@ -3,7 +3,7 @@
 // reported it; nothing is mutated here.
 import type { EditRequest, TimelineClip, VideoLook } from '../bindings.ts';
 
-export type LookPresetKey = 'NONE' | 'WARM_CINEMATIC';
+export type LookPresetKey = 'NONE' | 'WARM_CINEMATIC' | 'BLACK_AND_WHITE';
 
 export type LookPresetAction =
   | { kind: 'disabled'; label: string; reason: string }
@@ -19,16 +19,19 @@ export interface LookPresetInput {
 const PRESET_LABELS: Record<LookPresetKey, string> = {
   NONE: 'None',
   WARM_CINEMATIC: 'Warm Cinematic',
+  BLACK_AND_WHITE: 'Black & White',
 };
 
 const PRESET_DESCRIPTIONS: Record<LookPresetKey, string> = {
   NONE: 'No color grading — use the original source look.',
   WARM_CINEMATIC: 'Restrained warm grade: lifted blacks, soft saturation, warm gamma.',
+  BLACK_AND_WHITE: 'Classic monochrome — full desaturation to black and white.',
 };
 
 const PRESET_LOOKS: Record<LookPresetKey, VideoLook> = {
   NONE: 'none',
   WARM_CINEMATIC: 'warm_cinematic',
+  BLACK_AND_WHITE: 'black_and_white',
 };
 
 export function lookPresetAction({ clip, preset, mode, busy }: LookPresetInput): LookPresetAction {
