@@ -109,6 +109,14 @@ async mediaRelink(mediaId: string, newPath: string) : Promise<Result<null, ApiEr
     else return { status: "error", error: e  as any };
 }
 },
+async importSrt(expectedRevision: string, path: string) : Promise<Result<SrtImportResult, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("import_srt", { expectedRevision, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async mediaCheckExist() : Promise<Result<Record<string, boolean>, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("media_check_exist") };
@@ -344,6 +352,27 @@ export type SourceRuleKind =
  * Ticks may exceed 2^53, so they serialize as a decimal string.
  */
 export type SrcTime = { ticks: string; time_base: Rational32 }
+/**
+ * What an import did, for user feedback.
+ */
+export type SrtImportReport = { imported: number; 
+/**
+ * Cues with no visible text, left out.
+ */
+skipped_empty: number; 
+/**
+ * Cues cut short because the next caption starts before they end.
+ */
+trimmed_overlaps: number; 
+/**
+ * Cues that share a start frame with the previous one and were merged
+ * into it as extra lines.
+ */
+merged: number }
+/**
+ * Result of a subtitle import: the new revision and what was done.
+ */
+export type SrtImportResult = { revision: string; report: SrtImportReport }
 export type Thumbnail = { media_id: string; path: string }
 export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime; protected: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number }
 /**

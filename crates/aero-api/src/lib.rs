@@ -12,6 +12,9 @@ use aero_core::{
     source::{ExactTime, SourceMap},
     time::{FLICKS_PER_SECOND, FrameRate, Rational32, SeqRange, SeqTime, SrcTime},
 };
+pub mod srt;
+pub use srt::{MAX_SRT_BYTES, SrtError, SrtImportReport, decode_srt_bytes};
+
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -272,6 +275,8 @@ pub enum SessionError {
     UnknownFormatVersion(u32),
     #[error("project file has invalid core/media state: {0}")]
     InvalidProject(String),
+    #[error("invalid subtitle file: {0}")]
+    Srt(#[from] SrtError),
     #[error("relink candidate does not match stored media identity for {media_id}")]
     RelinkMismatch { media_id: MediaId },
 }
@@ -369,7 +374,7 @@ impl ProjectSession {
         expected_revision: Rev,
         requests: Vec<EditRequest>,
     ) -> Result<Rev, SessionError> {
-        self.apply_batch_internal(expected_revision, requests, false)
+        self.apply_batch_internal(expected_revision, requests, false, MAX_BATCH_COMMANDS)
     }
 
     /// Automatic (planner/AI) edits. New clips are unprotected generated
@@ -381,7 +386,54 @@ impl ProjectSession {
         expected_revision: Rev,
         requests: Vec<EditRequest>,
     ) -> Result<Rev, SessionError> {
-        self.apply_batch_internal(expected_revision, requests, true)
+        self.apply_batch_internal(expected_revision, requests, true, MAX_BATCH_COMMANDS)
+    }
+
+    /// Import a SubRip file as one title clip per caption on the title track.
+    /// Atomic and a single undo step; nothing changes if the file is invalid
+    /// or the title track is already occupied in the captions' time range.
+    pub fn import_srt(
+        &mut self,
+        expected_revision: Rev,
+        text: &str,
+    ) -> Result<SrtImportReport, SessionError> {
+        self.check_revision(expected_revision)?;
+        let project = self.branch.project();
+        let frame_rate = project.frame_rate;
+        let (placed, report) = srt::place_cues(&srt::parse_srt(text)?, frame_rate)?;
+        let frame = frame_rate.frame_flicks();
+        let first = placed.first().map_or(0, |c| c.start_frame);
+        let last = placed.last().map_or(0, |c| c.end_frame);
+        let occupied = project.track(T1).is_some_and(|t| {
+            t.clips
+                .values()
+                .any(|c| c.seq.start.flicks() < last * frame && c.seq.end.flicks() > first * frame)
+        });
+        if occupied {
+            return Err(SrtError::TitleTrackOccupied.into());
+        }
+        let mut next_id = project
+            .tracks
+            .iter()
+            .flat_map(|t| t.clips.keys())
+            .map(|id| id.0)
+            .max()
+            .map_or(1, |max| max + 1);
+        let requests = placed
+            .into_iter()
+            .map(|cue| {
+                let clip_id = ClipId(next_id);
+                next_id += 1;
+                EditRequest::AddTitle {
+                    clip_id,
+                    text: cue.text,
+                    at: SeqTime::from_flicks(cue.start_frame * frame),
+                    duration: SeqTime::from_flicks((cue.end_frame - cue.start_frame) * frame),
+                }
+            })
+            .collect();
+        self.apply_batch_internal(expected_revision, requests, false, srt::MAX_SRT_CUES)?;
+        Ok(report)
     }
 
     fn apply_batch_internal(
@@ -389,14 +441,15 @@ impl ProjectSession {
         expected_revision: Rev,
         requests: Vec<EditRequest>,
         automatic: bool,
+        max_commands: usize,
     ) -> Result<Rev, SessionError> {
         self.check_revision(expected_revision)?;
         match requests.len() {
             0 => return Err(SessionError::Batch(BatchError::Empty)),
-            n if n > MAX_BATCH_COMMANDS => {
+            n if n > max_commands => {
                 return Err(SessionError::Batch(BatchError::TooMany {
                     count: n,
-                    max: MAX_BATCH_COMMANDS,
+                    max: max_commands,
                 }));
             }
             _ => {}
@@ -1502,9 +1555,16 @@ mod tests {
     #[test]
     fn relink_updates_path_when_identity_matches() {
         let mut s = session();
-        assert_eq!(s.media_list()[0].original_path, PathBuf::from("original.mp4"));
-        s.relink_media(MediaId(2), "/new/path/original.mp4".into(), matching_identity())
-            .unwrap();
+        assert_eq!(
+            s.media_list()[0].original_path,
+            PathBuf::from("original.mp4")
+        );
+        s.relink_media(
+            MediaId(2),
+            "/new/path/original.mp4".into(),
+            matching_identity(),
+        )
+        .unwrap();
         assert_eq!(
             s.media_list()[0].original_path,
             PathBuf::from("/new/path/original.mp4")
@@ -1534,7 +1594,10 @@ mod tests {
                 media_id: MediaId(2)
             }
         ));
-        assert_eq!(s.media_list()[0].original_path, PathBuf::from("original.mp4"));
+        assert_eq!(
+            s.media_list()[0].original_path,
+            PathBuf::from("original.mp4")
+        );
     }
 
     #[test]

@@ -7,7 +7,7 @@ use aero_core::{
 use aero_media::runner::ProcessSpec;
 use aero_render::{
     AudioMode, Encoder, MediaResolver, OutputResolution, RenderGraph, RenderSegment,
-    RenderSettings, build_spec,
+    RenderSettings, TitleOverlay, build_spec,
 };
 use std::{
     path::{Path, PathBuf},
@@ -556,5 +556,110 @@ fn ffmpeg_deep_seek_is_frame_exact() {
     let expected = frame_md5(&ff, &oracle);
     assert_eq!(actual.len(), count as usize);
     assert_eq!(actual, expected);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Captions (including characters FFmpeg treats specially and a second line)
+/// draw only inside their frame range and leave every other frame untouched.
+#[test]
+fn ffmpeg_captions_change_only_their_frames() {
+    let Some(ff) = ffmpeg() else { return };
+    if Command::new(&ff).arg("-version").output().is_err() {
+        return;
+    }
+    let dir = tmp();
+    let source = dir.join("caption-source.mkv");
+    run(
+        &ff,
+        &[
+            "-v".into(),
+            "error".into(),
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            "testsrc2=size=64x64:rate=25".into(),
+            "-frames:v".into(),
+            "50".into(),
+            "-c:v".into(),
+            "ffv1".into(),
+            source.to_string_lossy().into_owned(),
+        ],
+    );
+    let rate = Rational32::new(25, 1);
+    let graph = |title_overlays| RenderGraph {
+        frame_rate: rate,
+        resolution: OutputResolution {
+            width: 64,
+            height: 64,
+        },
+        segments: vec![RenderSegment {
+            media_id: MediaId(1),
+            source_in: ExactTime::ZERO,
+            source_out: ExactTime::new(50, 25).unwrap(),
+            seq_start: SeqTime::ZERO,
+            duration: SeqTime(50 * FrameRate::Fps25.frame_flicks()),
+            source_first_frame: 0,
+            source_end_frame: 50,
+            sequence_first_frame: 0,
+            frame_count: 50,
+            audio_gain_db: 0.0,
+            audio_fade_in: SeqTime::ZERO,
+            audio_fade_out: SeqTime::ZERO,
+            transition_in_frames: 0,
+        }],
+        title_overlays,
+        total_frames: 50,
+    };
+    let media = vec![descriptor(&source, rate, Rational32::new(1, 25))];
+    let render = |name: &str, overlays: Vec<TitleOverlay>| {
+        let script = dir.join(format!("{name}.filter"));
+        let output = dir.join(format!("{name}.mkv"));
+        let mut spec = build_spec(
+            &graph(overlays),
+            &media,
+            &Resolver,
+            RenderSettings::Export1080p,
+            ff.clone(),
+            &script,
+            &output,
+            Encoder::Libx264,
+            AudioMode::Silent,
+        )
+        .unwrap();
+        force_software_decode(&mut spec);
+        for arg in &mut spec.args {
+            if arg == "libx264" {
+                *arg = "ffv1".into();
+            }
+            if arg == "mp4" {
+                *arg = "matroska".into();
+            }
+        }
+        let child = Command::new(&spec.program)
+            .args(&spec.args)
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        frame_md5(&ff, &output)
+    };
+    let plain = render("plain", Vec::new());
+    let captioned = render(
+        "captioned",
+        vec![TitleOverlay {
+            text: "100% it's: a\\b\n%{n}".into(),
+            sequence_first_frame: 10,
+            frame_count: 10,
+        }],
+    );
+    assert_eq!(plain.len(), 50);
+    assert_eq!(captioned.len(), 50);
+    for n in 0..50 {
+        let inside = (10..20).contains(&n);
+        assert_eq!(plain[n] != captioned[n], inside, "frame {n}");
+    }
     let _ = std::fs::remove_dir_all(dir);
 }

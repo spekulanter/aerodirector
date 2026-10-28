@@ -2,7 +2,7 @@
 // generated bindings plus Tauri 2 dialog plugin file pickers.
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { commands } from '../bindings';
-import type { EditRequest, FrameRate, ProjectSettings, ProjectState, ExportPreset, JobStatus } from '../bindings';
+import type { EditRequest, FrameRate, ProjectSettings, ProjectState, ExportPreset, JobStatus, SrtImportResult } from '../bindings';
 import { unwrapResult } from './adapter';
 
 export { CommandError } from './adapter';
@@ -50,6 +50,13 @@ export const nativeApi = {
     });
     return typeof picked === 'string' ? picked : null;
   },
+  pickSrtPath: async (): Promise<string | null> => {
+    const picked = await open({
+      multiple: false,
+      filters: [{ name: 'SubRip subtitles', extensions: ['srt'] }],
+    });
+    return typeof picked === 'string' ? picked : null;
+  },
   pickMediaPaths: async (): Promise<string[]> => {
     const picked = await open({
       multiple: true,
@@ -63,6 +70,8 @@ export const nativeApi = {
   mediaRelink: async (mediaId: string, newPath: string): Promise<void> => {
     unwrapResult(await commands.mediaRelink(mediaId, newPath));
   },
+  importSrt: async (expectedRevision: string, path: string): Promise<SrtImportResult> =>
+    unwrapResult(await commands.importSrt(expectedRevision, path)),
   mediaCheckExist: async (): Promise<Record<string, boolean>> => {
     return unwrapResult(await commands.mediaCheckExist());
   },
