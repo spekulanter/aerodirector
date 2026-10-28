@@ -11,6 +11,8 @@ import {
   isVerticalPreset,
   formatResolutionDimensions,
   RESOLUTION_PRESETS,
+  DELIVERY_PRESETS,
+  applyDeliveryPreset,
 } from './exportModel.ts';
 
 function assert(cond: boolean, what: string) {
@@ -104,5 +106,57 @@ assert(formatResolutionDimensions('1080p') === '1920×1080', '1080p formats as "
 assert(formatResolutionDimensions('4K') === '3840×2160', '4K formats as "3840×2160"');
 assert(formatResolutionDimensions('1080pVertical') === '1080×1920', '1080pVertical formats as "1080×1920"');
 assert(formatResolutionDimensions('4KVertical') === '2160×3840', '4KVertical formats as "2160×3840"');
+
+// --- Delivery preset helpers ---
+
+// DELIVERY_PRESETS has all expected targets with correct resolution/quality.
+assert(DELIVERY_PRESETS.YouTubeLandscape.resolution === '1080p', 'YouTube Landscape uses 1080p');
+assert(DELIVERY_PRESETS.YouTubeLandscape.quality === 'Balanced', 'YouTube Landscape uses Balanced quality');
+assert(DELIVERY_PRESETS.YouTubeShorts.resolution === '1080pVertical', 'YouTube Shorts uses 1080pVertical');
+assert(DELIVERY_PRESETS.YouTubeShorts.quality === 'Balanced', 'YouTube Shorts uses Balanced quality');
+assert(DELIVERY_PRESETS.TikTokVertical.resolution === '720p', 'TikTok uses 720p');
+assert(DELIVERY_PRESETS.TikTokVertical.quality === 'SmallerFile', 'TikTok uses SmallerFile quality');
+assert(DELIVERY_PRESETS.InstagramReels.resolution === '1080pVertical', 'Instagram Reels uses 1080pVertical');
+assert(DELIVERY_PRESETS.InstagramReels.quality === 'HigherQuality', 'Instagram Reels uses HigherQuality quality');
+
+// Each delivery preset has a non-empty label and description.
+for (const [key, info] of Object.entries(DELIVERY_PRESETS)) {
+  assert(info.label.length > 0, `${key} has a label`);
+  assert(info.description.length > 0, `${key} has a description`);
+}
+
+// applyDeliveryPreset: when both settings are linked, both get updated.
+{
+  const result = applyDeliveryPreset('TikTokVertical', 'Source', 'Balanced', true, true);
+  assert(result.resolution === '720p', 'linked: resolution updated to TikTok target');
+  assert(result.quality === 'SmallerFile', 'linked: quality updated to TikTok target');
+  assert(result.linkedResolution === true, 'linked: resolution stays linked');
+  assert(result.linkedQuality === true, 'linked: quality stays linked');
+}
+
+// applyDeliveryPreset: when resolution is independent (manually changed), only quality updates.
+{
+  const result = applyDeliveryPreset('YouTubeLandscape', '4K', 'Balanced', false, true);
+  assert(result.resolution === '4K', 'independent resolution: not overwritten');
+  assert(result.quality === 'Balanced', 'linked quality: updated to target');
+  assert(result.linkedResolution === true, 're-linked after preset apply');
+  assert(result.linkedQuality === true, 'quality stays linked');
+}
+
+// applyDeliveryPreset: when quality is independent, only resolution updates.
+{
+  const result = applyDeliveryPreset('TikTokVertical', 'Source', 'HigherQuality', true, false);
+  assert(result.resolution === '720p', 'linked resolution: updated to target');
+  assert(result.quality === 'HigherQuality', 'independent quality: not overwritten');
+}
+
+// applyDeliveryPreset: when both are independent, neither updates.
+{
+  const result = applyDeliveryPreset('InstagramReels', '4K', 'SmallerFile', false, false);
+  assert(result.resolution === '4K', 'both independent: resolution unchanged');
+  assert(result.quality === 'SmallerFile', 'both independent: quality unchanged');
+  assert(result.linkedResolution === true, 're-linked after preset apply');
+  assert(result.linkedQuality === true, 're-linked after preset apply');
+}
 
 console.log('exportModel.test.ts: all checks passed');

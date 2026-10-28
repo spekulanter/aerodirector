@@ -15,7 +15,7 @@ use aero_core::{
     time::{FrameRate, Rational32, SeqTime, SrcTime},
 };
 use aero_render::{
-    AudioMode, CancellationToken, Encoder, OutputResolution, RenderGraph, RenderSegment,
+    AudioMode, CancellationToken, Encoder, ExportQuality, OutputResolution, RenderGraph, RenderSegment,
     RenderSettings, build_spec,
 };
 use std::{
@@ -542,6 +542,7 @@ fn default_export_is_silent() {
         &output,
         Encoder::Libx264,
         AudioMode::Silent,
+        ExportQuality::Balanced,
     )
     .unwrap();
 
@@ -640,6 +641,7 @@ fn source_audio_export_includes_audio_stream() {
         &output,
         Encoder::Libx264,
         AudioMode::SourceAudio,
+        ExportQuality::Balanced,
     )
     .unwrap();
 
@@ -795,6 +797,7 @@ fn mixed_audio_timeline_synthesizes_silence() {
         &output,
         Encoder::Libx264,
         AudioMode::SourceAudio,
+        ExportQuality::Balanced,
     )
     .unwrap();
 
@@ -913,6 +916,7 @@ fn audio_trim_matches_video_trim() {
         &output,
         Encoder::Libx264,
         AudioMode::SourceAudio,
+        ExportQuality::Balanced,
     )
     .unwrap();
 
@@ -1032,6 +1036,7 @@ fn audio_trim_with_offset_over_one_second() {
         &output,
         Encoder::Libx264,
         AudioMode::SourceAudio,
+        ExportQuality::Balanced,
     )
     .unwrap();
 
@@ -1174,6 +1179,7 @@ fn render_with_audio_params(
         &output,
         Encoder::Libx264,
         AudioMode::SourceAudio,
+        ExportQuality::Balanced,
     )
     .unwrap();
 
@@ -1417,6 +1423,7 @@ fn sub_millisecond_fade_preserved_in_filter_script() {
         &output,
         Encoder::Libx264,
         AudioMode::SourceAudio,
+        ExportQuality::Balanced,
     )
     .unwrap();
 

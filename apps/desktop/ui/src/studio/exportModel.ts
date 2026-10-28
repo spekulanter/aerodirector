@@ -3,7 +3,7 @@
 // ./pinModel.ts). The backend stays the authority on overwrite and job outcome;
 // this only decides which path the dialog shows and which path Start Export
 // hands to the existing export command.
-import type { ExportPreset, JobState } from '../bindings';
+import type { ExportPreset, ExportQuality, JobState } from '../bindings';
 
 // The OS save dialog's suggested file name for a preset.
 export function defaultExportName(preset: ExportPreset): string {
@@ -133,4 +133,76 @@ export function formatResolutionDimensions(preset: ExportResolutionPreset): stri
   if (preset === 'Source') return 'Source';
   const info = RESOLUTION_PRESETS[preset];
   return `${info.width}×${info.height}`;
+}
+
+// --- Social delivery presets ---
+// Each delivery target bundles a resolution preset, quality, and platform
+// description into a single choice. Applying a delivery preset sets both
+// resolution and quality; once the user manually adjusts either control, that
+// setting becomes independent and is no longer overwritten by subsequent
+// delivery preset changes.
+
+export type DeliveryTarget =
+  | 'YouTubeLandscape'
+  | 'YouTubeShorts'
+  | 'TikTokVertical'
+  | 'InstagramReels';
+
+export interface DeliveryPresetInfo {
+  readonly label: string;
+  readonly description: string;
+  readonly resolution: ExportResolutionPreset;
+  readonly quality: ExportQuality;
+}
+
+export const DELIVERY_PRESETS: Readonly<Record<DeliveryTarget, DeliveryPresetInfo>> = {
+  YouTubeLandscape: {
+    label: 'YouTube Landscape',
+    description: 'Standard 16:9 landscape for YouTube. 1080p at balanced quality — suitable for most YouTube uploads.',
+    resolution: '1080p',
+    quality: 'Balanced',
+  },
+  YouTubeShorts: {
+    label: 'YouTube Shorts',
+    description: 'Vertical 9:16 for YouTube Shorts. 1080×1920 at balanced quality — fits the Shorts feed without letterboxing.',
+    resolution: '1080pVertical',
+    quality: 'Balanced',
+  },
+  TikTokVertical: {
+    label: 'TikTok / Reels',
+    description: 'Vertical 9:16 for TikTok and Instagram Reels. 720p vertical at smaller file size — optimized for mobile sharing.',
+    resolution: '720p',
+    quality: 'SmallerFile',
+  },
+  InstagramReels: {
+    label: 'Instagram Reels (High Quality)',
+    description: 'Vertical 9:16 for Instagram Reels at higher quality. 1080×1920 at elevated bitrate — best for archival or high-production content.',
+    resolution: '1080pVertical',
+    quality: 'HigherQuality',
+  },
+};
+
+// Apply a delivery preset to the current resolution and quality, respecting
+// which settings the user has manually adjusted since the last preset.
+// A setting that is still "linked" (not independently changed) gets updated;
+// a setting the user has already touched stays as-is.
+export function applyDeliveryPreset(
+  target: DeliveryTarget,
+  currentResolution: ExportResolutionPreset,
+  currentQuality: ExportQuality,
+  linkedResolution: boolean,
+  linkedQuality: boolean,
+): {
+  resolution: ExportResolutionPreset;
+  quality: ExportQuality;
+  linkedResolution: boolean;
+  linkedQuality: boolean;
+} {
+  const info = DELIVERY_PRESETS[target];
+  return {
+    resolution: linkedResolution ? info.resolution : currentResolution,
+    quality: linkedQuality ? info.quality : currentQuality,
+    linkedResolution: true,
+    linkedQuality: true,
+  };
 }

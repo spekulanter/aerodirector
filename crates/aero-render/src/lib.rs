@@ -220,6 +220,27 @@ pub enum RenderSettings {
     Export4KVertical,
 }
 
+/// Export quality preset — adjusts bitrate multiplier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportQuality {
+    /// 0.5x bitrate — smaller files, good for sharing.
+    SmallerFile,
+    /// 1.0x bitrate — default, balanced quality/size.
+    Balanced,
+    /// 1.5x bitrate — higher quality, larger files.
+    HigherQuality,
+}
+
+impl ExportQuality {
+    pub fn bitrate_multiplier(self) -> f64 {
+        match self {
+            Self::SmallerFile => 0.5,
+            Self::Balanced => 1.0,
+            Self::HigherQuality => 1.5,
+        }
+    }
+}
+
 /// Audio inclusion mode for export.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioMode {
@@ -605,6 +626,7 @@ pub fn build_spec(
     output: &Path,
     encoder: Encoder,
     audio: AudioMode,
+    export_quality: ExportQuality,
 ) -> Result<ProcessSpec, RenderError> {
     build_spec_with_decode(
         graph,
@@ -617,6 +639,7 @@ pub fn build_spec(
         encoder,
         DecodeMode::Software,
         audio,
+        export_quality,
     )
 }
 
@@ -632,6 +655,7 @@ fn build_spec_with_decode(
     encoder: Encoder,
     decode_mode: DecodeMode,
     audio: AudioMode,
+    export_quality: ExportQuality,
 ) -> Result<ProcessSpec, RenderError> {
     let quality = if settings == RenderSettings::Preview {
         MediaQuality::Proxy
@@ -712,7 +736,7 @@ fn build_spec_with_decode(
         "-movflags".into(),
         "+faststart".into(),
         "-b:v".into(),
-        bitrate(settings).into(),
+        bitrate(settings, export_quality).into(),
     ]);
     if encoder != Encoder::MediaFoundation {
         let preset = match (encoder, settings) {
@@ -732,14 +756,20 @@ fn build_spec_with_decode(
         capture_limit: 1024 * 1024,
     })
 }
-fn bitrate(s: RenderSettings) -> &'static str {
-    match s {
-        RenderSettings::Preview => "1500k",
-        RenderSettings::Export720p => "8M",
-        RenderSettings::Export1080p => "16M",
-        RenderSettings::Export4K30 => "60M",
-        RenderSettings::Export1080pVertical => "16M",
-        RenderSettings::Export4KVertical => "60M",
+fn bitrate(s: RenderSettings, q: ExportQuality) -> String {
+    let base_mbps: f64 = match s {
+        RenderSettings::Preview => 1.5,
+        RenderSettings::Export720p => 8.0,
+        RenderSettings::Export1080p => 16.0,
+        RenderSettings::Export4K30 => 60.0,
+        RenderSettings::Export1080pVertical => 16.0,
+        RenderSettings::Export4KVertical => 60.0,
+    };
+    let adjusted = base_mbps * q.bitrate_multiplier();
+    if adjusted >= 1.0 {
+        format!("{}M", adjusted.round() as u64)
+    } else {
+        format!("{}k", (adjusted * 1000.0).round() as u64)
     }
 }
 
@@ -755,6 +785,7 @@ pub fn export<R: ProcessRunner>(
     overwrite: bool,
     cancel: &CancellationToken,
     audio: AudioMode,
+    export_quality: ExportQuality,
     mut progress: impl FnMut(RenderProgress),
 ) -> Result<(Encoder, DecodeMode, Duration), RenderError> {
     let ffmpeg = ffmpeg.into();
@@ -810,6 +841,7 @@ pub fn export<R: ProcessRunner>(
                 encoder,
                 decode_mode,
                 audio,
+                export_quality,
             ) {
                 Ok(spec) => spec,
                 Err(RenderError::IncompatibleDecodeMode(_)) => continue,
@@ -958,6 +990,7 @@ fn export_preview_inner<R: ProcessRunner>(
                 encoder,
                 decode_mode,
                 audio,
+                ExportQuality::Balanced,
             ) {
                 Ok(spec) => spec,
                 Err(RenderError::IncompatibleDecodeMode(_)) => continue,
@@ -1247,6 +1280,7 @@ mod tests {
             &dir.join("o.mp4"),
             Encoder::Nvenc,
             AudioMode::Silent,
+            ExportQuality::Balanced,
         )
         .unwrap();
         assert!(spec.args.iter().any(|v| v == "-map"));

@@ -10,8 +10,9 @@ use aero_media::runner::{
     Captured, ProcessOutput, ProcessRunner, ProcessSpec, RunError, Termination,
 };
 use aero_render::{
-    AudioMode, CancellationToken, DecodeMode, DescriptorResolver, Encoder, OutputResolution,
-    PreviewCoordinator, RenderError, RenderGraph, RenderSettings, export, render_preview,
+    AudioMode, CancellationToken, DecodeMode, DescriptorResolver, Encoder, ExportQuality,
+    OutputResolution, PreviewCoordinator, RenderError, RenderGraph, RenderSettings, export,
+    render_preview,
 };
 use std::{
     cell::RefCell,
@@ -213,6 +214,7 @@ fn exercise_fallback(source_rate: Rational32, source_frames: i128) {
                     false,
                     &cancel,
                     AudioMode::Silent,
+                    ExportQuality::Balanced,
                     |_| {},
                 )
                 .unwrap();

@@ -117,9 +117,9 @@ async renderPreview(expectedRevision: string) : Promise<Result<number, ApiError>
     else return { status: "error", error: e  as any };
 }
 },
-async exportPreset(preset: ExportPreset, outPath: string, overwrite: boolean, includeAudio: boolean) : Promise<Result<number, ApiError>> {
+async exportPreset(preset: ExportPreset, outPath: string, overwrite: boolean, includeAudio: boolean, quality: ExportQuality) : Promise<Result<number, ApiError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("export_preset", { preset, outPath, overwrite, includeAudio }) };
+    return { status: "ok", data: await TAURI_INVOKE("export_preset", { preset, outPath, overwrite, includeAudio, quality }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -240,6 +240,7 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
  */
 export type ExactTime = { num: string; den: string }
 export type ExportPreset = "Export720p" | "Export1080p" | "Export4K30" | "Export1080pVertical" | "Export4KVertical"
+export type ExportQuality = "SmallerFile" | "Balanced" | "HigherQuality"
 /**
  * Supported sequence frame rates, all exact rationals (PROJECT_FORMAT).
  */
