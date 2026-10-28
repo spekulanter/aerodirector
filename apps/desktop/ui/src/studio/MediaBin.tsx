@@ -45,6 +45,7 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onRelinkS
   const [relinkingId, setRelinkingId] = useState<string | null>(null);
   const [batchRelinking, setBatchRelinking] = useState(false);
   const [batchResult, setBatchResult] = useState<{ success: number; failed: number; duplicates: number } | null>(null);
+  const [showOnlyMissing, setShowOnlyMissing] = useState(false);
 
   useEffect(() => {
     if (media.length === 0) {
@@ -146,6 +147,11 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onRelinkS
     });
   }, [media, sortAsc]);
 
+  const displayedMedia = useMemo(() => {
+    if (!showOnlyMissing) return sortedMedia;
+    return sortedMedia.filter((m) => missingMap[m.id] === false);
+  }, [sortedMedia, missingMap, showOnlyMissing]);
+
   useEffect(() => {
     if (focusedId && focusedId !== prevFocusedId.current) {
       itemRefs.current.get(focusedId)?.focus();
@@ -184,10 +190,10 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onRelinkS
       return;
     }
 
-    const currentIndex = selectedId ? sortedMedia.findIndex(m => m.id === selectedId) : -1;
-    const next = nextMediaIndex(currentIndex, action.direction === -1 ? 'up' : 'down', sortedMedia.length);
-    if (next >= 0 && next < sortedMedia.length) {
-      const nextId = sortedMedia[next].id;
+    const currentIndex = selectedId ? displayedMedia.findIndex(m => m.id === selectedId) : -1;
+    const next = nextMediaIndex(currentIndex, action.direction === -1 ? 'up' : 'down', displayedMedia.length);
+    if (next >= 0 && next < displayedMedia.length) {
+      const nextId = displayedMedia[next].id;
       setFocusedId(nextId);
       onPick(nextId);
     }
@@ -197,7 +203,16 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onRelinkS
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
       <div style={{ padding: 'var(--space-2)', borderBottom: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <span>Media Bin
-          {sortedMedia.length > 0 && (
+          {showOnlyMissing ? (
+            <span style={{ color: 'var(--color-error, #c00)', fontSize: '10px', marginLeft: 'var(--space-2)' }}>
+              ({displayedMedia.length} missing)
+            </span>
+          ) : sortedMedia.length > 0 && (
+            <span style={{ color: 'var(--color-text-muted)', fontSize: '10px', marginLeft: 'var(--space-2)' }}>
+              ({sortedMedia.length})
+            </span>
+          )}
+          {sortedMedia.length > 0 && !showOnlyMissing && (
             <span style={{ color: 'var(--color-text-muted)', fontSize: '10px', marginLeft: 'var(--space-2)' }}>
               ↑↓ navigate
             </span>
@@ -219,6 +234,24 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onRelinkS
               title={sortAsc ? 'Zoradené vzostupne (A→Z)' : 'Zoradené zostupne (Z→A)'}
             >
               {sortAsc ? '↑ A-Z' : '↓ Z-A'}
+            </button>
+          )}
+          {missingCount > 0 && (
+            <button
+              onClick={() => setShowOnlyMissing(!showOnlyMissing)}
+              style={{
+                fontSize: '10px',
+                padding: '2px 6px',
+                background: showOnlyMissing ? 'var(--color-error-bg, #fee)' : 'var(--color-bg-secondary, #f0f0f0)',
+                border: `1px solid ${showOnlyMissing ? 'var(--color-error, #c00)' : 'var(--color-border)'}`,
+                borderRadius: '3px',
+                cursor: 'pointer',
+                color: showOnlyMissing ? 'var(--color-error, #c00)' : 'var(--color-text)'
+              }}
+              title={showOnlyMissing ? 'Zobraziť všetky médiá' : 'Zobraziť iba chýbajúce médiá'}
+              aria-pressed={showOnlyMissing}
+            >
+              ⚠ Missing {showOnlyMissing ? '✓' : ''}
             </button>
           )}
           {selectedFilename && (
@@ -292,7 +325,12 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onRelinkS
             No media registered. Use "Import Media" to add footage.
           </div>
         )}
-        {sortedMedia.map((m) => {
+        {sortedMedia.length > 0 && displayedMedia.length === 0 && showOnlyMissing && (
+          <div style={{ color: 'var(--color-text-muted)', fontSize: '12px', padding: 'var(--space-2)', textAlign: 'center' }}>
+            ✓ No missing media — all files are available.
+          </div>
+        )}
+        {displayedMedia.map((m) => {
           const duration = formatDuration(m.frame_count, m.frame_rate.num, m.frame_rate.den);
           const resolution = `${m.resolution.width}\u00D7${m.resolution.height}`;
           const isMissing = missingMap[m.id] === false;
@@ -329,8 +367,7 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onRelinkS
               </div>
               {isMissing && (
                 <Button
-                  onClick={(e) => {
-                    e.stopPropagation();
+                  onClick={() => {
                     void handleRelink(m.id);
                   }}
                   disabled={isRelinking}
