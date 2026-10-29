@@ -1,4 +1,4 @@
-import { formatSeqTime, computeFitZoom } from './time.ts';
+import { formatSeqTime, computeFitZoom, formatFileSize } from './time.ts';
 
 // 30000/1001 fps
 const fpsNum = 30000;
@@ -98,5 +98,69 @@ assertClose(
   computeFitZoom([{ sequence_start: 1000, duration: 500 }], 1000),
   2.0,
 );
+
+// formatFileSize — zero bytes
+assertEqual(formatFileSize(0), '0 B');
+
+// formatFileSize — bytes
+assertEqual(formatFileSize(500), '500 B');
+
+// formatFileSize — kilobytes
+assertEqual(formatFileSize(1024), '1 KB');
+assertEqual(formatFileSize(1536), '1.5 KB');
+assertEqual(formatFileSize(320 * 1024), '320 KB');
+
+// formatFileSize — megabytes
+assertEqual(formatFileSize(1024 * 1024), '1 MB');
+assertEqual(formatFileSize(1.5 * 1024 * 1024), '1.5 MB');
+assertEqual(formatFileSize(10 * 1024 * 1024), '10 MB');
+
+// formatFileSize — gigabytes
+assertEqual(formatFileSize(1024 * 1024 * 1024), '1 GB');
+assertEqual(formatFileSize(2.5 * 1024 * 1024 * 1024), '2.5 GB');
+
+// formatFileSize — negative values treated as 0
+assertEqual(formatFileSize(-100), '0 B');
+
+// formatFileSize — non-finite values
+assertEqual(formatFileSize(NaN), '0 B');
+assertEqual(formatFileSize(Infinity), '0 B');
+
+// formatFileSize — boundary: 1023.99 bytes should promote to 1 KB, not display 1024 B
+assertEqual(formatFileSize(1023.99), '1 KB');
+
+// formatFileSize — boundary: exactly 1024 bytes
+assertEqual(formatFileSize(1024), '1 KB');
+
+// formatFileSize — boundary: just below 10 KB (10239 bytes rounds to 10 KB)
+assertEqual(formatFileSize(10239), '10 KB');
+
+// formatFileSize — boundary: 10239.9 bytes should promote correctly
+assertEqual(formatFileSize(10239.9), '10 KB');
+
+// formatFileSize — boundary: just below 1 MB (1048575 bytes) rounds to 1024 KB then promotes to 1 MB
+assertEqual(formatFileSize(1048575), '1 MB');
+
+// formatFileSize — boundary: exactly 1 MB
+assertEqual(formatFileSize(1048576), '1 MB');
+
+// formatFileSize — beyond TB: petabytes
+assertEqual(formatFileSize(1024 * 1024 * 1024 * 1024 * 1024), '1 PB');
+assertEqual(formatFileSize(2.5 * 1024 * 1024 * 1024 * 1024 * 1024), '2.5 PB');
+
+// formatFileSize — extreme finite values (exabytes)
+assertEqual(formatFileSize(1024 * 1024 * 1024 * 1024 * 1024 * 1024), '1 EB');
+
+// formatFileSize — extreme finite values (zettabytes)
+assertEqual(formatFileSize(1024 * 1024 * 1024 * 1024 * 1024 * 1024 * 1024), '1 ZB');
+
+// formatFileSize — extreme finite values (yottabytes)
+assertEqual(formatFileSize(1024 * 1024 * 1024 * 1024 * 1024 * 1024 * 1024 * 1024), '1 YB');
+
+// formatFileSize — beyond YB should cap at YB without undefined
+assertEqual(formatFileSize(1024 * 1024 * 1024 * 1024 * 1024 * 1024 * 1024 * 1024 * 1024), '1024 YB');
+
+// formatFileSize — Number.MAX_SAFE_INTEGER (about 8 PB)
+assertEqual(formatFileSize(Number.MAX_SAFE_INTEGER), '8 PB');
 
 console.log('time.test.ts passed');
