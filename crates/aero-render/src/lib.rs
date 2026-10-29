@@ -1488,7 +1488,10 @@ mod tests {
         let multi_filter = fs::read_to_string(bgm_script).unwrap();
         assert!(multi_filter.contains("[2:a:0]"));
         assert!(multi_filter.contains("xfade=transition=fade"));
-        assert!(multi_filter.contains("concat=n=2:v=0:a=1[outa]"));
+        // Transitions overlap video, so concatenated source audio is trimmed to the
+        // effective video length (timeline extent 54 - 6 overlap = 48 frames).
+        assert!(multi_filter.contains("concat=n=2:v=0:a=1[aconc]"));
+        assert!(multi_filter.contains("[aconc]atrim=end=1.601600,asetpts=PTS-STARTPTS[outa]"));
         assert!(multi_filter.contains("amix=inputs=2:duration=first:normalize=0"));
         let _ = fs::remove_dir_all(dir);
     }
