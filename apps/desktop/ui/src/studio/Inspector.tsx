@@ -5,6 +5,7 @@ import { nativeApi } from '../api/native';
 import type { EditRequest, TimelineClip } from '../bindings';
 import { prepareGain, prepareFade, dedupCommit, FLICKS_PER_SEC } from './inspectorAudioDedup';
 import { protectionToggle } from './protectionModel';
+import { prepareTransitionFrames, dedupTransitionCommit } from './transitionModel';
 import { formatSeqTime, parseFrameRate, exactTimeToFrame, formatFrameTimecode, frameFlicks } from '../api/time';
 import { parseId } from '../api/ids';
 
@@ -39,6 +40,12 @@ export function Inspector({ clip, onExport, onQuickAdjust, onOneTap, onImport, d
 
       <BackgroundMusicSection
         bgm={state?.background_music ?? null}
+        edit={edit}
+      />
+
+      <TransitionSection
+        key={`transition-${clip.clip_id}`}
+        clip={clip}
         edit={edit}
       />
 
@@ -181,6 +188,11 @@ function ClipInfoSection({ clip, sequenceRate, edit, busy, mode }: ClipInfoSecti
             {toggle.kind === 'ready' && toggle.request.type === 'set_protected' && toggle.request.protected ? '🔒 ' : '🔓 '}
             {toggle.label}
           </button>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <span style={{ color: 'var(--color-text-muted)' }}>Transition:</span>
+          <span>{clip.transition_in_frames === 0 ? 'Hard cut' : `${clip.transition_in_frames} frames`}</span>
         </div>
       </div>
     </div>
@@ -586,6 +598,75 @@ function BackgroundMusicSection({ bgm, edit }: BackgroundMusicSectionProps) {
           Choose audio file…
         </Button>
       )}
+    </div>
+  );
+}
+
+interface TransitionSectionProps {
+  clip: TimelineClip;
+  edit: (request: EditRequest) => Promise<boolean>;
+}
+
+function TransitionSection({ clip, edit }: TransitionSectionProps) {
+  const [framesText, setFramesText] = useState(String(clip.transition_in_frames));
+  const framesFocused = useRef(false);
+  const editing = useRef(false);
+  const lastCommitted = useRef(clip.transition_in_frames);
+
+  // Sync when the clip's authoritative value changes externally.
+  useEffect(() => {
+    if (editing.current) return;
+    lastCommitted.current = clip.transition_in_frames;
+    if (!framesFocused.current) setFramesText(String(clip.transition_in_frames));
+  }, [clip.clip_id, clip.transition_in_frames]);
+
+  const commit = () => {
+    const parsed = parseInt(framesText, 10);
+    const prepared = prepareTransitionFrames(Number.isNaN(parsed) ? NaN : parsed);
+    editing.current = false;
+    if (prepared === null) {
+      // Invalid input — revert display to authoritative value, do not mutate.
+      setFramesText(String(clip.transition_in_frames));
+      return;
+    }
+    setFramesText(String(prepared));
+    const value = dedupTransitionCommit(prepared, lastCommitted.current);
+    if (value !== null) {
+      lastCommitted.current = value;
+      void edit({ type: 'set_transition', clip_id: clip.clip_id, frames: value });
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      (e.target as HTMLInputElement).blur();
+      commit();
+    }
+  };
+
+  return (
+    <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 'var(--space-2)' }}>
+      <h4 style={{ fontSize: '13px', marginBottom: 'var(--space-2)' }}>Transition</h4>
+
+      <div style={{ marginBottom: 'var(--space-2)' }}>
+        <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: '2px' }}>
+          Duration (frames)
+        </label>
+        <input
+          type="text"
+          inputMode="numeric"
+          value={framesText}
+          onChange={(e) => setFramesText(e.target.value)}
+          onFocus={() => { framesFocused.current = true; }}
+          onBlur={() => { framesFocused.current = false; commit(); }}
+          onKeyDown={handleKeyDown}
+          style={{ width: '80px', fontSize: '11px' }}
+        />
+        <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
+          {clip.transition_in_frames === 0 ? 'Hard cut (0 = no transition)' : `Current: ${clip.transition_in_frames} frames`}
+        </div>
+      </div>
     </div>
   );
 }

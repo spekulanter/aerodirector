@@ -198,29 +198,29 @@ async revealInExplorer(path: string) : Promise<Result<null, ApiError>> {
 /** user-defined types **/
 
 export type ApiError = { code: string; message: string }
-export type Completion = { path: string | null; revision: string | null; wall_time_ms: number; imported: string[]; thumbnails: Thumbnail[]; 
+export type Completion = { path: string | null; revision: string | null; wall_time_ms: number; imported: string[]; thumbnails: Thumbnail[];
 /**
  * Present only for One Tap; other job completions are unchanged.
  */
-one_tap?: OneTapSummary | null; 
+one_tap?: OneTapSummary | null;
 /**
  * Present only for tail regeneration; other job completions are unchanged.
  */
 regeneration?: RegenSummary | null; warning?: string | null }
 export type Edge = "in" | "out"
-export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange } | 
+export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange } |
 /**
  * Human-only: protect or unprotect one clip.
  */
-{ type: "set_protected"; clip_id: string; protected: boolean } | 
+{ type: "set_protected"; clip_id: string; protected: boolean } |
 /**
  * Human-only: pin (or unpin) an exact sequence range on a track.
  */
-{ type: "set_pinned_range"; track_id: string; range: SeqRange; pinned: boolean } | 
+{ type: "set_pinned_range"; track_id: string; range: SeqRange; pinned: boolean } |
 /**
  * Human-only: add or remove a never-use/prefer exact source interval.
  */
-{ type: "set_source_rule"; kind: SourceRuleKind; media_id: string; source_in: ExactTime; source_out: ExactTime; enabled: boolean } | 
+{ type: "set_source_rule"; kind: SourceRuleKind; media_id: string; source_in: ExactTime; source_out: ExactTime; enabled: boolean } |
 /**
  * Set per-clip audio gain in dB (-60.0 to +12.0). Only applies when media has audio.
  */
@@ -236,7 +236,11 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
 /**
  * Set or clear the project-level background music track.
  */
-{ type: "set_background_music"; file_path: string | null; volume_db: number }
+{ type: "set_background_music"; file_path: string | null; volume_db: number } |
+/**
+ * Set per-clip transition duration in frames (0 = hard cut).
+ */
+{ type: "set_transition"; clip_id: string; frames: number }
 /**
  * Exact seconds, used for offsets and mapped instants. Public fields permit
  * typed validation of untrusted input. Canonical form is reduced, den > 0;
@@ -259,11 +263,11 @@ export type OneTapStyle = "Cinematic" | "Highlight"
  * Authoritative result of an applied One Tap plan. Frame counts are sequence
  * frames; durations are exact rational seconds, so the UI never recomputes time.
  */
-export type OneTapSummary = { style: OneTapStyle; requested_seconds: number; sequence_rate: FrameRate; target_frames: number; achieved_frames: number; shortfall_frames: number; target: ExactTime; achieved: ExactTime; shortfall: ExactTime; shortfall_reason: OneTapShortfall | null; clips: number; 
+export type OneTapSummary = { style: OneTapStyle; requested_seconds: number; sequence_rate: FrameRate; target_frames: number; achieved_frames: number; shortfall_frames: number; target: ExactTime; achieved: ExactTime; shortfall: ExactTime; shortfall_reason: OneTapShortfall | null; clips: number;
 /**
  * Media whose proxy was analyzed (from cache or fresh).
  */
-analyzed_media: string[]; 
+analyzed_media: string[];
 /**
  * Media without a usable proxy in the app cache; not analyzed.
  */
@@ -276,7 +280,7 @@ export type PinnedRange = { track: string; seq: SeqRange }
 /**
  * Read-only project settings, straight from the open session.
  */
-export type ProjectSettings = { 
+export type ProjectSettings = {
 /**
  * The sequence's exact rational frame rate (e.g. `"30000/1001"`).
  */
@@ -294,7 +298,7 @@ export type RegenShortfallReason = "InsufficientCandidates" | "BatchLimit" | "Pi
  * The plan, rules and batch never reach the UI. Durations are exact rational
  * seconds, so the UI never recomputes time.
  */
-export type RegenSummary = { style: OneTapStyle; scope: RegenScope; requested_seconds: number; sequence_rate: FrameRate; 
+export type RegenSummary = { style: OneTapStyle; scope: RegenScope; requested_seconds: number; sequence_rate: FrameRate;
 /**
  * False when the timeline already matched the plan: no revision was created.
  */
@@ -309,23 +313,23 @@ export type SeqRange = { start: number; end: number }
  * Exact half-open rational source interval `[start, end)` in seconds.
  */
 export type SourceRule = { kind: SourceRuleKind; media: string; start: ExactTime; end: ExactTime }
-export type SourceRuleKind = 
+export type SourceRuleKind =
 /**
  * Automatic edits must not place this source interval on the timeline.
  */
-"never_use" | 
+"never_use" |
 /**
  * Stored preference; consumed by later planner work, not enforced here.
  */
 "prefer"
 /**
  * A native source timestamp: `ticks * time_base` seconds.
- * 
+ *
  * Ticks may exceed 2^53, so they serialize as a decimal string.
  */
 export type SrcTime = { ticks: string; time_base: Rational32 }
 export type Thumbnail = { media_id: string; path: string }
-export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime; protected: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number }
+export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime; protected: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number }
 export type TimelineView = { clips: TimelineClip[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
 
 /** tauri-specta globals **/

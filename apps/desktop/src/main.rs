@@ -381,14 +381,24 @@ mod tests {
         let generated = super::commands()
             .export_str(specta_typescript::Typescript::default())
             .expect("export TypeScript bindings");
+        // Post-generation formatting: strip trailing whitespace from each line.
+        // The specta-typescript generator emits trailing spaces after union
+        // separators (e.g., `| ` before doc comments); git diff --check flags
+        // these as errors. This cleanup is part of the supported generation
+        // mechanism, not a hand-edit.
+        let cleaned = generated
+            .lines()
+            .map(|line| line.trim_end())
+            .collect::<Vec<_>>()
+            .join("\n");
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/src/bindings.ts");
         if std::env::var_os("AERODIRECTOR_GENERATE_BINDINGS").is_some() {
-            std::fs::write(&path, &generated).expect("write generated bindings");
+            std::fs::write(&path, &cleaned).expect("write generated bindings");
         }
         let checked_in = std::fs::read_to_string(path).expect("read checked-in bindings");
         assert_eq!(
             checked_in.replace("\r\n", "\n"),
-            generated.replace("\r\n", "\n")
+            cleaned.replace("\r\n", "\n")
         );
     }
     // Registered commands come from the generated bindings (already pinned to
