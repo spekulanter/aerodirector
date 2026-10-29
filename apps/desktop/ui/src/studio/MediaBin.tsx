@@ -99,7 +99,9 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport,
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
       <div style={{ padding: 'var(--space-2)', borderBottom: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        {onImport && <Button onClick={onImport} disabled={importDisabled}>Import</Button>}
+        {onImport && (
+          <Button onClick={onImport} disabled={importDisabled}>Import</Button>
+        )}
         <span>Media Bin
           {sortedMedia.length > 0 && (
             <span style={{ color: 'var(--color-text-muted)', fontSize: '10px', marginLeft: 'var(--space-2)' }}>
@@ -151,7 +153,9 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport,
         {sortedMedia.length === 0 && (
           <div style={{ color: 'var(--color-text-muted)', fontSize: '12px', padding: 'var(--space-2)' }}>
             <p>No media registered.</p>
-            {onImport && <Button onClick={onImport} disabled={importDisabled}>Import Media</Button>}
+            {onImport && (
+              <Button onClick={onImport} disabled={importDisabled}>Import Media</Button>
+            )}
           </div>
         )}
         {sortedMedia.map((m) => {

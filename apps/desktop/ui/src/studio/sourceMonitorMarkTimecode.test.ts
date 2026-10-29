@@ -21,7 +21,6 @@ const RATE_24: Rational = { num: 24n, den: 1n };
 const RATE_25: Rational = { num: 25n, den: 1n };
 const RATE_30: Rational = { num: 30n, den: 1n };
 const RATE_2997: Rational = { num: 30000n, den: 1001n };
-const RATE_50: Rational = { num: 50n, den: 1n };
 const RATE_5994: Rational = { num: 60000n, den: 1001n };
 const RATE_60: Rational = { num: 60n, den: 1n };
 

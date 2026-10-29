@@ -33,6 +33,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onOneTap, onImport, d
           </div>
           <ClipInfoSection clip={clip} sequenceRate={sequenceRate} edit={edit} busy={busy} mode={mode} />
           <AudioSection key={clip.clip_id} clip={clip} edit={edit} />
+          <TransitionSection key={`transition-${clip.clip_id}`} clip={clip} edit={edit} />
         </>
       ) : (
         <p style={{ color: 'var(--color-text-muted)' }}>Select a clip</p>
@@ -40,12 +41,6 @@ export function Inspector({ clip, onExport, onQuickAdjust, onOneTap, onImport, d
 
       <BackgroundMusicSection
         bgm={state?.background_music ?? null}
-        edit={edit}
-      />
-
-      <TransitionSection
-        key={`transition-${clip.clip_id}`}
-        clip={clip}
         edit={edit}
       />
 

@@ -20,7 +20,6 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { resolveSaveShortcutAction } from './saveShortcut';
 import { computeWindowTitle } from './windowTitle';
 import { isTauriEnvironment } from './env';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 
 export type { Screen };
 
@@ -30,12 +29,15 @@ function Shell() {
   const [showAbout, setShowAbout] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [pendingAction, setPendingAction] = useState<LifecycleAction | null>(null);
-  const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, closeProject, undo, redo } =
+  const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, openProjectByPath, save, saveAs, closeProject, undo, redo } =
     useProject();
   const { generationBusy } = useJobs();
   const pendingRef = useRef<LifecycleAction | null>(null);
   pendingRef.current = pendingAction;
   const nativeCloseRef = useRef(false);
+  // Recent-project path awaiting the unsaved-changes decision; null means the
+  // pending 'open' is the file-picker flow.
+  const pendingOpenPathRef = useRef<string | null>(null);
 
   // Prompt the user before closing the browser tab or native window while the
   // open project has unsaved changes. The Tauri WebView2 forwards the native
@@ -78,7 +80,7 @@ function Shell() {
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [busy, state, save, saveAs]);
 
-  const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
+  const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() ?? null : null;
 
   useEffect(() => {
     if (!isTauriEnvironment()) return;
@@ -98,14 +100,19 @@ function Shell() {
       case 'new':
         setShowNewProject(true);
         break;
-      case 'open':
-        void openProject();
+      case 'open': {
+        const path = pendingOpenPathRef.current;
+        pendingOpenPathRef.current = null;
+        void (path === null ? openProject() : openProjectByPath(path)).then((ok) => {
+          if (ok) setScreen('Studio');
+        });
         break;
+      }
       case 'close':
         void closeProject();
         break;
     }
-  }, [openProject, closeProject]);
+  }, [openProject, openProjectByPath, closeProject]);
 
   const guardAction = useCallback(
     (action: LifecycleAction) => {
@@ -148,19 +155,10 @@ function Shell() {
   }, [executePending, mode]);
 
   const handleCancel = useCallback(() => {
+    pendingOpenPathRef.current = null;
     setPendingAction(null);
     nativeCloseRef.current = false;
   }, []);
-
-  useEffect(() => {
-    const handler = (e: BeforeUnloadEvent) => {
-      if (state?.dirty) {
-        e.preventDefault();
-      }
-    };
-    window.addEventListener('beforeunload', handler);
-    return () => window.removeEventListener('beforeunload', handler);
-  }, [state?.dirty]);
 
   useEffect(() => {
     if (mode !== 'native') return;
@@ -214,7 +212,10 @@ function Shell() {
       {failure && <ErrorBanner message={`${failure.code}: ${failure.message}`} onDismiss={dismissFailure} />}
       {notice && <div className="Notice">{notice}</div>}
       <div className="Screen">
-        {screen === 'Home' && <Home setScreen={setScreen} onNewProject={() => guardAction('new')} onOpenProject={() => guardAction('open')} />}
+        {screen === 'Home' && <Home setScreen={setScreen} onNewProject={() => guardAction('new')} onOpenProject={() => guardAction('open')} onOpenRecent={(path) => {
+          pendingOpenPathRef.current = path;
+          guardAction('open');
+        }} />}
         {screen === 'Import' && <Import setScreen={setScreen} />}
         {screen === 'Studio' && <Studio setScreen={setScreen} />}
         {screen === 'OneTap' && <OneTap setScreen={setScreen} />}
