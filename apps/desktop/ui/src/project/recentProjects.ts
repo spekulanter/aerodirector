@@ -137,6 +137,40 @@ export function shouldRemoveRecentOnOpenFailure(error: unknown, path?: string): 
   return code === 'not_found';
 }
 
+// Display helpers for Recent Projects UI. Pure functions, no React dependency.
+// These helpers are used by the Home screen to format recent project entries
+// for display. Extracted here so they can be unit tested and reused.
+
+// Extract the project display name from a full path. Takes the basename and
+// strips the .json extension (case-insensitive). Falls back to the full path
+// if no basename can be extracted.
+export function displayName(path: string): string {
+  const base = path.split(/[\\/]/).pop() ?? path;
+  return base.replace(/\.json$/i, '');
+}
+
+// Extract the parent folder name from a full path. Returns the immediate
+// parent directory name, or empty string if the path has fewer than 2 segments.
+export function parentFolder(path: string): string {
+  const segments = path.split(/[\\/]/);
+  if (segments.length < 2) return '';
+  return segments[segments.length - 2];
+}
+
+// Format an epoch-ms timestamp as a human-readable relative time string.
+// Returns "just now" for <1 min, "Nm ago" for <1 hour, "Nh ago" for <1 day,
+// or "Nd ago" for older timestamps.
+export function relativeTime(epochMs: number): string {
+  const diff = Date.now() - epochMs;
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
+
 function safeGetItem(key: string): string | null {
   try {
     return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;

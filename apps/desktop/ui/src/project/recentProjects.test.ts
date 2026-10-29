@@ -9,6 +9,9 @@ import {
   shouldRemoveRecentOnOpenFailure,
   isNetworkPath,
   toggleFavoriteProject,
+  displayName,
+  parentFolder,
+  relativeTime,
 } from './recentProjects.ts';
 
 function assert(cond: boolean, what: string) {
@@ -419,12 +422,6 @@ function reset() {
 // non-favorite entries based on user selection. These tests verify the
 // sorting logic that the component applies.
 
-// Helper: simulate the component's displayName extraction.
-function displayName(path: string): string {
-  const base = path.split(/[\\/]/).pop() ?? path;
-  return base.replace(/\.json$/i, '');
-}
-
 // Sort by name: alphabetical by displayName, case-insensitive.
 {
   reset();
@@ -580,6 +577,46 @@ function matchesSearch(path: string, query: string): boolean {
   assert(favorites[0].path === '/b/Beta.json', 'favorite still shown');
   assert(filteredRecents.length === 1, 'search filters recents only');
   assert(filteredRecents[0].path === '/a/Alpha.json', 'search matches Alpha in recents');
+}
+
+// --- Display helpers: displayName, parentFolder, relativeTime ---
+// These pure helpers extract display information from recent project paths
+// and timestamps. They are used by the Home screen to format entries.
+
+// displayName extracts basename and strips .json extension.
+{
+  assert(displayName('/home/user/project.json') === 'project', 'displayName strips .json');
+  assert(displayName('/home/user/Project.JSON') === 'Project', 'displayName strips .JSON case-insensitive');
+  assert(displayName('C:\\Users\\test\\my-video.json') === 'my-video', 'displayName handles Windows paths');
+  assert(displayName('/home/user/project') === 'project', 'displayName handles no extension');
+  assert(displayName('project.json') === 'project', 'displayName handles relative path');
+  assert(displayName('') === '', 'displayName handles empty path');
+  assert(displayName('/path/to/.json') === '', 'displayName handles hidden file');
+}
+
+// parentFolder extracts immediate parent directory name.
+{
+  assert(parentFolder('/home/user/project.json') === 'user', 'parentFolder extracts parent');
+  assert(parentFolder('C:\\Users\\test\\my-video.json') === 'test', 'parentFolder handles Windows paths');
+  assert(parentFolder('/project.json') === '', 'parentFolder returns empty for root-level file');
+  assert(parentFolder('project.json') === '', 'parentFolder returns empty for relative path');
+  assert(parentFolder('/a/b/c/d.json') === 'c', 'parentFolder extracts immediate parent');
+  assert(parentFolder('') === '', 'parentFolder handles empty path');
+}
+
+// relativeTime formats epoch-ms as human-readable relative time.
+{
+  const now = Date.now();
+  assert(relativeTime(now) === 'just now', 'relativeTime: just now');
+  assert(relativeTime(now - 30_000) === 'just now', 'relativeTime: 30s ago is just now');
+  assert(relativeTime(now - 60_000) === '1m ago', 'relativeTime: 1m ago');
+  assert(relativeTime(now - 5 * 60_000) === '5m ago', 'relativeTime: 5m ago');
+  assert(relativeTime(now - 59 * 60_000) === '59m ago', 'relativeTime: 59m ago');
+  assert(relativeTime(now - 60 * 60_000) === '1h ago', 'relativeTime: 1h ago');
+  assert(relativeTime(now - 3 * 60 * 60_000) === '3h ago', 'relativeTime: 3h ago');
+  assert(relativeTime(now - 23 * 60 * 60_000) === '23h ago', 'relativeTime: 23h ago');
+  assert(relativeTime(now - 24 * 60 * 60_000) === '1d ago', 'relativeTime: 1d ago');
+  assert(relativeTime(now - 7 * 24 * 60 * 60_000) === '7d ago', 'relativeTime: 7d ago');
 }
 
 console.log('recentProjects.test.ts: ok');
