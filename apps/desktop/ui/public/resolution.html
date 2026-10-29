@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Resolution Calculator</title>
+  <link rel="stylesheet" href="resolution-calc.css">
+</head>
+<body>
+  <h1>📐 Resolution Calculator</h1>
+
+  <div class="calc-mode">
+    <button id="mode-scale" class="active" aria-pressed="true">Scale</button>
+    <button id="mode-ratio" aria-pressed="false">Aspect Ratio</button>
+    <button id="mode-info" aria-pressed="false">Info</button>
+  </div>
+
+  <div id="inputs-container">
+    <!-- Inputs will be rendered by JS based on mode -->
+  </div>
+
+  <div id="result-container"></div>
+
+  <div id="presets-container"></div>
+
+  <div class="hint">
+    <strong>Examples:</strong>
+    Resolution: "1920x1080" or "3840×2160"<br>
+    Aspect ratio: "16:9" or "4:3" or "1.78"<br>
+    Scale: enter target width, height, or percentage
+  </div>
+
+  <script type="module" src="resolution-ui.js"></script>
+</body>
+</html>
