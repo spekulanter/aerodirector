@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { Button } from '../components/Button';
 import { useProject } from '../project/store';
 import { nativeApi } from '../api/native';
-import type { EditRequest, TimelineClip } from '../bindings';
+import type { EditRequest, MediaDescriptor, TimelineClip } from '../bindings';
 import { prepareGain, prepareFade, dedupCommit, FLICKS_PER_SEC } from './inspectorAudioDedup';
 import { protectionToggle } from './protectionModel';
 import { prepareTransitionFrames, dedupTransitionCommit, transitionRecoveryValue } from './transitionModel';
 import { formatSeqTime, parseFrameRate, exactTimeToFrame, formatFrameTimecode, frameFlicks } from '../api/time';
 import { parseId } from '../api/ids';
+import { extractFilename, findMediaById } from './inspectorSourceLookup';
 
 interface InspectorProps {
   clip: TimelineClip | null;
@@ -31,7 +32,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onOneTap, onImport, d
           <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
             Clip {clip.clip_id.slice(-8)}
           </div>
-          <ClipInfoSection clip={clip} sequenceRate={sequenceRate} edit={edit} busy={busy} mode={mode} />
+          <ClipInfoSection clip={clip} media={state?.media ?? []} sequenceRate={sequenceRate} edit={edit} busy={busy} mode={mode} />
           <AudioSection key={clip.clip_id} clip={clip} edit={edit} />
         </>
       ) : (
@@ -92,13 +93,14 @@ function TimelineSummary({ clips, sequenceRate }: TimelineSummaryProps) {
 
 interface ClipInfoSectionProps {
   clip: TimelineClip;
+  media: readonly MediaDescriptor[];
   sequenceRate: string | null;
   edit: (request: EditRequest) => Promise<boolean>;
   busy: boolean;
   mode: 'native' | 'demo';
 }
 
-function ClipInfoSection({ clip, sequenceRate, edit, busy, mode }: ClipInfoSectionProps) {
+function ClipInfoSection({ clip, media, sequenceRate, edit, busy, mode }: ClipInfoSectionProps) {
   const rate = useMemo(() => (sequenceRate ? parseFrameRate(sequenceRate) : null), [sequenceRate]);
   const grid = useMemo(() => (rate ? frameFlicks(rate) : null), [rate]);
   const toggle = useMemo(() => protectionToggle({ clips: [clip], selectedId: clip.clip_id, mode, busy }), [clip, mode, busy]);
@@ -135,6 +137,11 @@ function ClipInfoSection({ clip, sequenceRate, edit, busy, mode }: ClipInfoSecti
     return parsed ? `${parsed.prefix}_${parsed.value.toString(16).padStart(16, '0')}` : clip.media_id;
   }, [clip.media_id]);
 
+  const sourceFilename = useMemo(() => {
+    const media = findMediaById(media, clip.media_id);
+    return media ? extractFilename(media.original_path) : null;
+  }, [media, clip.media_id]);
+
   return (
     <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 'var(--space-2)', marginBottom: 'var(--space-2)' }}>
       <h4 style={{ fontSize: '13px', marginBottom: 'var(--space-2)' }}>Clip Info</h4>
@@ -164,6 +171,13 @@ function ClipInfoSection({ clip, sequenceRate, edit, busy, mode }: ClipInfoSecti
           <span style={{ color: 'var(--color-text-muted)' }}>Media ID:</span>
           <span style={{ fontFamily: 'monospace', fontSize: '10px' }}>{mediaIdDisplay}</span>
         </div>
+
+        {sourceFilename && (
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span style={{ color: 'var(--color-text-muted)' }}>Source:</span>
+            <span style={{ fontSize: '10px' }} title={sourceFilename}>{sourceFilename}</span>
+          </div>
+        )}
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span style={{ color: 'var(--color-text-muted)' }}>Protected:</span>
