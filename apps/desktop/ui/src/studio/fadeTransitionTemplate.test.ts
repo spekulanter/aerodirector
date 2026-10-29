@@ -1,13 +1,40 @@
 // Self-asserting script for fadeTransitionTemplate.ts
 // Run with: node --experimental-strip-types fadeTransitionTemplate.test.ts
 
-import { strict as assert } from 'node:assert';
 import {
   applyFadeTransition,
   clearFadeTransitions,
   TRANSITION_PRESETS,
 } from './fadeTransitionTemplate.ts';
 import type { TimelineClip } from '../bindings.ts';
+
+type TestAssert = {
+  equal<Actual, Expected extends Actual>(actual: Actual, expected: Expected, message?: string): asserts actual is Expected;
+  ok(value: unknown, message?: string): asserts value;
+  deepEqual(actual: unknown, expected: unknown, message?: string): void;
+  throws(callback: () => unknown, expected: RegExp, message?: string): void;
+};
+
+const assert: TestAssert = {
+  equal(actual, expected, message = 'values should match') {
+    if (actual !== expected) throw new Error(`${message}: expected ${String(expected)}, got ${String(actual)}`);
+  },
+  ok(value, message = 'expected a truthy value') {
+    if (!value) throw new Error(message);
+  },
+  deepEqual(actual: unknown, expected: unknown, message = 'values should deeply match') {
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(message);
+  },
+  throws(callback: () => unknown, expected: RegExp, message = 'expected callback to throw') {
+    try {
+      callback();
+    } catch (error) {
+      if (expected.test(String(error))) return;
+      throw new Error(`${message}: ${String(error)}`);
+    }
+    throw new Error(message);
+  },
+};
 
 // Test helpers
 function makeClip(clipId: string): TimelineClip {
@@ -48,6 +75,7 @@ function makeClip(clipId: string): TimelineClip {
   const requests = applyFadeTransition(clips, 0);
 
   assert.equal(requests.length, 1);
+  assert.equal(requests[0].type, 'set_transition');
   assert.equal(requests[0].frames, 0);
   console.log('✓ Test 2 passed: applyFadeTransition with 0 frames clears transitions');
 }

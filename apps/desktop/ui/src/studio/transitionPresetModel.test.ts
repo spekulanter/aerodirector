@@ -1,9 +1,22 @@
 // Self-asserting script for transitionPresetModel.ts
 // Run with: node --experimental-strip-types transitionPresetModel.test.ts
 
-import { strict as assert } from 'node:assert';
-import { transitionPresetAction } from './transitionPresetModel.ts';
+import { transitionDurationAction, transitionPresetAction } from './transitionPresetModel.ts';
 import type { TimelineClip } from '../bindings.ts';
+
+type TestAssert = {
+  equal<Actual, Expected extends Actual>(actual: Actual, expected: Expected, message?: string): asserts actual is Expected;
+  ok(value: unknown, message?: string): asserts value;
+};
+
+const assert: TestAssert = {
+  equal(actual, expected, message = 'values should match') {
+    if (actual !== expected) throw new Error(`${message}: expected ${String(expected)}, got ${String(actual)}`);
+  },
+  ok(value, message = 'expected a truthy value') {
+    if (!value) throw new Error(message);
+  },
+};
 
 function makeClip(clipId: string, transitionFrames = 0): TimelineClip {
   return {
@@ -95,6 +108,7 @@ function makeClip(clipId: string, transitionFrames = 0): TimelineClip {
   assert.equal(result.kind, 'ready');
   if (result.kind === 'ready') {
     assert.equal(result.frames, 12);
+    assert.equal(result.request.type, 'set_transition');
     assert.equal(result.request.frames, 12);
   }
   console.log('✓ Test 5 passed: FADE_SHORT at 24fps → 12 frames');
@@ -112,6 +126,7 @@ function makeClip(clipId: string, transitionFrames = 0): TimelineClip {
   assert.equal(result.kind, 'ready');
   if (result.kind === 'ready') {
     assert.equal(result.frames, 30);
+    assert.equal(result.request.type, 'set_transition');
     assert.equal(result.request.frames, 30);
   }
   console.log('✓ Test 6 passed: FADE_MEDIUM at 30fps → 30 frames');
@@ -129,6 +144,7 @@ function makeClip(clipId: string, transitionFrames = 0): TimelineClip {
   assert.equal(result.kind, 'ready');
   if (result.kind === 'ready') {
     assert.equal(result.frames, 48);
+    assert.equal(result.request.type, 'set_transition');
     assert.equal(result.request.frames, 48);
   }
   console.log('✓ Test 7 passed: FADE_LONG at 24fps → 48 frames');
@@ -151,4 +167,41 @@ function makeClip(clipId: string, transitionFrames = 0): TimelineClip {
   console.log('✓ Test 8 passed: labels and descriptions present');
 }
 
-console.log('\n✅ All 8 tests passed');
+// Custom duration selection targets the selected clip and creates the native edit request.
+{
+  const result = transitionDurationAction({
+    clip: makeClip('selected-clip'),
+    seconds: 1.25,
+    fps: 24,
+    mode: 'native',
+    busy: false,
+  });
+  assert.equal(result.kind, 'ready');
+  if (result.kind === 'ready') {
+    assert.equal(result.request.type, 'set_transition');
+    if (result.request.type === 'set_transition') {
+      assert.equal(result.request.clip_id, 'selected-clip');
+      assert.equal(result.request.frames, 30);
+    }
+  }
+  console.log('✓ Custom duration selection creates set_transition for the selected clip');
+}
+
+// Durations map to the nearest renderer frame at the sequence frame rate.
+{
+  const result = transitionDurationAction({
+    clip: makeClip('c5'),
+    seconds: 0.52,
+    fps: 30,
+    mode: 'native',
+    busy: false,
+  });
+  assert.equal(result.kind, 'ready');
+  if (result.kind === 'ready') {
+    assert.equal(result.frames, 16);
+    if (result.request.type === 'set_transition') assert.equal(result.request.frames, 16);
+  }
+  console.log('✓ Custom duration rounds seconds to frames at sequence fps');
+}
+
+console.log('\n✅ All transition model tests passed');
