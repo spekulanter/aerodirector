@@ -16,6 +16,9 @@ export interface TrimInput {
   extend: boolean;
   busy: boolean;
   grid: bigint | null;
+  /// Number of frames to trim per keystroke. Defaults to 1.
+  /// Ctrl+bracket shortcuts use 5 for efficient rough-cut trimming.
+  stepCount?: number;
 }
 
 /// Map a keyboard event to a trim edge + extend flag.
@@ -43,11 +46,12 @@ export function trimFromKeyEvent(shiftKey: boolean, key: string): { edge: TrimEd
   return { edge, extend };
 }
 
-/// Compute the trim request for ±1 frame at the selected clip's edge.
-/// Shift (extend) reverses the direction: instead of trimming 1 frame away,
-/// it adds 1 frame back. The delta is clamped so the clip never shrinks
+/// Compute the trim request for ±N frames at the selected clip's edge.
+/// Shift (extend) reverses the direction: instead of trimming frames away,
+/// it adds frames back. The delta is clamped so the clip never shrinks
 /// below one frame. Grow bounds are validated by the backend (source media).
-export function trimAction({ clips, selectedId, edge, extend, busy, grid }: TrimInput): TrimAction {
+/// stepCount (default 1) allows multi-frame trims — e.g. Ctrl+bracket for 5 frames.
+export function trimAction({ clips, selectedId, edge, extend, busy, grid, stepCount = 1 }: TrimInput): TrimAction {
   const label = edge === 'in' ? 'Trim in' : 'Trim out';
 
   if (grid === null) {
@@ -68,11 +72,11 @@ export function trimAction({ clips, selectedId, edge, extend, busy, grid }: Trim
     return { kind: 'disabled', label, reason: 'Clip is protected.' };
   }
 
-  // ±1 frame in sequence flicks.
-  const step = Number(grid);
+  // ±N frames in sequence flicks (default 1, Ctrl+bracket uses 5).
+  const step = Number(grid) * stepCount;
 
-  // Plain: trim 1 frame away at that edge.
-  // Shift (extend): reverse — add 1 frame back.
+  // Plain: trim N frames away at that edge.
+  // Shift (extend): reverse — add N frames back.
   //
   // Delta sign convention (matches the Rust Command::TrimClip handler):
   //   Edge::In  positive delta → shrink (advance in-point)
@@ -83,7 +87,9 @@ export function trimAction({ clips, selectedId, edge, extend, busy, grid }: Trim
   let delta = extend ? -shrink : shrink;
 
   // Clamp shrink so the clip never goes below one frame (grid) duration.
-  const minDuration = step;
+  // minDuration is always 1 frame regardless of stepCount — it's the minimum
+  // clip length, not the step size.
+  const minDuration = Number(grid);
   if (delta > 0 && edge === 'in') {
     // In-edge shrink: new duration = duration - delta
     const maxDelta = selectedClip.duration - minDuration;

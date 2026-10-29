@@ -15,6 +15,7 @@ import { recordRecentProject, removeRecentProject, shouldRemoveRecentOnOpenFailu
 import { attemptNativeProjectOpen } from './attemptNativeProjectOpen';
 import { enterOperation, leaveOperation } from './operationGate';
 import type { OperationGate } from './operationGate';
+import { getAutoReopenPreference } from '../components/settingsModel';
 
 type Adapter = typeof nativeApi | typeof demoApi;
 
@@ -307,6 +308,9 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     if (autoOpenAttempted.current) return;
     autoOpenAttempted.current = true;
     if (startEpoch !== lifecycleEpoch.current) return;
+    // Check the auto-reopen preference before opening the last project.
+    // Defaults to true when no preference is stored (preserves existing behavior).
+    if (!getAutoReopenPreference()) return;
     const lastPath = getLastOpenedProject();
     if (lastPath) void openProjectByPath(lastPath);
   };

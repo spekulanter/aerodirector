@@ -29,6 +29,25 @@ function rateOf(media: MediaDescriptor): Rational | null {
   return parseFrameRate(`${media.frame_rate.num}/${media.frame_rate.den}`);
 }
 
+function computeRangeDurationFrames(markIn: number, markOut: number): number {
+  return Math.max(0, markOut - markIn + 1);
+}
+
+function formatFrameDuration(frames: number, rate: Rational | null): string {
+  if (!rate || frames <= 0) return '0f';
+  const fps = Number(rate.num) / Number(rate.den);
+  const totalSeconds = frames / fps;
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = Math.floor(totalSeconds % 60);
+  const remainingFrames = frames % Math.round(fps);
+
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}:${String(remainingFrames).padStart(2, '0')}`;
+  }
+  return `${minutes}:${String(seconds).padStart(2, '0')}:${String(remainingFrames).padStart(2, '0')}`;
+}
+
 export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
   const { busy: projectBusy, edit, mode } = useProject();
   const { generationBusy } = useJobs();
@@ -177,11 +196,15 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
     return <div className="Monitor" style={{ flex: 1, flexDirection: 'column' }}>Source Monitor — select media in the Media Bin</div>;
   }
 
+  const rangeDurationFrames = computeRangeDurationFrames(markIn, markOut);
+  const rangeDurationDisplay = formatFrameDuration(rangeDurationFrames, rate);
+
   return (
     <div className="Monitor SourceMonitor">
       <div className="SourceMonitor-header">
         Source Monitor — {media.original_path.split(/[\\/]/).pop()}
         {' · '}frame {position} / {Math.max(0, frameCount - 1)} · in {rate ? formatFrameTimecode(BigInt(markIn), rate) : markIn} · out {rate ? formatFrameTimecode(BigInt(markOut), rate) : markOut}
+        {' · '}<span className="StatusMono" title="Selection duration">{rangeDurationDisplay}</span>
         {message && <span style={{ color: 'var(--color-danger)' }}> · {message}</span>}
       </div>
       <div className="SourceMonitor-stage">

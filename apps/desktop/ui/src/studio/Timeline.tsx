@@ -10,6 +10,7 @@ import { useJobs } from '../project/jobStore';
 import { timelineViewIsStale } from '../project/jobSession';
 import { PinControls } from './PinControls';
 import { protectionToggle } from './protectionModel';
+import { canSplitAtPlayhead } from './splitModel';
 import { reorderAction } from './reorderModel';
 import { dragReorderAction } from './dragReorderModel';
 import type { ClipBox } from './dragReorderModel';
@@ -266,6 +267,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const selectedClip = clips.find((c) => c.clip_id === selected) ?? null;
 
   const toggle = protectionToggle({ clips, selectedId: selected, mode, busy });
+  const splitEnablement = canSplitAtPlayhead(clips, selected, playhead);
 
   // Explicit manual toggle through the one revision-checked, undoable edit
   // path. The lock is never flipped locally: the host state is re-read by edit().
@@ -327,22 +329,18 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           setSelected(null);
         }
       } else if (key === '[' || key === ']' || key === '{' || key === '}') {
-        // Skip trim if Ctrl/Meta is held without Alt (browser/OS shortcuts).
-        // Allow AltGr (Ctrl+Alt on Windows/Linux) for international bracket input.
-        if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-          // Ctrl/Meta without Alt → skip (browser shortcut like Ctrl+Z).
-        } else {
-          const trim = trimFromKeyEvent(e.shiftKey, e.key);
-          if (trim) {
-            e.preventDefault();
-            const action = trimAction({ clips, selectedId: selected, edge: trim.edge, extend: trim.extend, busy, grid });
-            if (action.kind === 'disabled') {
-              setMessage(action.reason);
-              return;
-            }
-            setMessage(null);
-            void edit(action.request);
+        const trim = trimFromKeyEvent(e.shiftKey, e.key);
+        if (trim) {
+          e.preventDefault();
+          // Ctrl/Meta+bracket → ±5 frames (rough-cut trim). Allow AltGr (Ctrl+Alt) for international layouts.
+          const isMulti = (e.ctrlKey || e.metaKey) && !e.altKey;
+          const action = trimAction({ clips, selectedId: selected, edge: trim.edge, extend: trim.extend, busy, grid, stepCount: isMulti ? 5 : 1 });
+          if (action.kind === 'disabled') {
+            setMessage(action.reason);
+            return;
           }
+          setMessage(null);
+          void edit(action.request);
         }
       } else if (key === 'm' || key === 'M') {
         e.preventDefault();
@@ -640,6 +638,20 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         >
           Fit
         </button>
+        <button
+          type="button"
+          className="Button"
+          disabled={!splitEnablement.enabled}
+          aria-label="Split selected clip at playhead"
+          title={splitEnablement.enabled ? 'Split selected clip at playhead (S)' : splitEnablement.reason}
+          onClick={() => {
+            if (!splitEnablement.enabled || !selectedClip) return;
+            setMessage(null);
+            void edit({ type: 'split', clip_id: selectedClip.clip_id, at: playhead, right_clip_id: mintClipId() });
+          }}
+        >
+          ✂ Split
+        </button>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1)' }}>
           <button
             type="button"
@@ -672,7 +684,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
         keys: ←/→ select clip · , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
         Home/End timeline start/end ·
-        S split · [ ] trim ±1f (Shift extends) · M move to playhead · Del delete ·
+        S split · [ ] trim ±1f (Shift extends) · Ctrl+[ ] trim ±5f · M move to playhead · Del delete ·
         Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · drag clip edge to trim · Ctrl+Z/Y undo/redo
       </div>
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>

@@ -11,8 +11,16 @@ import { formatPreviewError } from './previewModelError';
 import { PREVIEW_IDLE_INITIAL, PREVIEW_IDLE_MS, reducePreviewIdle, type PreviewIdleState } from './previewIdleSchedule';
 import { parseFrameRate } from '../api/time';
 import { timeToFrame, frameToTime, frameTimecode, clampFrame } from './previewTransport';
+import { formatResolution } from './previewResolution';
 
 const PLAYBACK_RATES = [0.5, 1, 1.5, 2] as const;
+
+function formatTime(seconds: number): string {
+  if (!isFinite(seconds) || seconds < 0) return '0:00';
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
 
 export function PreviewPane() {
   const { mode, state, sequenceRate } = useProject();
@@ -24,10 +32,15 @@ export function PreviewPane() {
   const [videoSrc, setVideoSrc] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [resolution, setResolution] = useState<string | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const revision = state?.revision.revision ?? '0';
   const clipsCount = state?.timeline.clips.length ?? 0;
+  const monitorRef = useRef<HTMLDivElement>(null);
 
   // The id of the preview job we currently consider authoritative for the
   // shown revision. A ref (not state) so a superseded effect's cleanup can read
@@ -103,6 +116,37 @@ export function PreviewPane() {
       video.removeEventListener('pause', onPause);
     };
   }, [rate, videoSrc]);
+
+  // Fullscreen toggle
+  const toggleFullscreen = useCallback(() => {
+    const el = monitorRef.current;
+    if (!el) return;
+    if (!document.fullscreenElement) {
+      el.requestFullscreen().catch(() => {});
+    } else {
+      document.exitFullscreen().catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsFullscreen(document.fullscreenElement === monitorRef.current);
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'f' || e.key === 'F') {
+        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        toggleFullscreen();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [toggleFullscreen]);
 
   // Keyboard shortcuts scoped to PreviewPane container focus.
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
@@ -229,6 +273,25 @@ export function PreviewPane() {
     if (el) el.playbackRate = playbackRate;
   }, [playbackRate, videoSrc]);
 
+  useEffect(() => {
+    setResolution(null);
+    const el = videoRef.current;
+    if (!el) return;
+    const onLoaded = () => {
+      const label = formatResolution(el.videoWidth, el.videoHeight);
+      setResolution(label);
+      setDuration(el.duration);
+    };
+    const onTime = () => setCurrentTime(el.currentTime);
+    el.addEventListener('timeupdate', onTime);
+    el.addEventListener('loadedmetadata', onLoaded);
+    if (el.readyState >= 1) onLoaded();
+    return () => {
+      el.removeEventListener('timeupdate', onTime);
+      el.removeEventListener('loadedmetadata', onLoaded);
+    };
+  }, [videoSrc]);
+
   const cyclePlaybackRate = useCallback(() => {
     setPlaybackRate((r) => {
       const idx = PLAYBACK_RATES.indexOf(r as typeof PLAYBACK_RATES[number]);
@@ -244,6 +307,7 @@ export function PreviewPane() {
 
     return (
       <div
+        ref={monitorRef}
         className="Monitor"
         style={{ flexDirection: 'column', flex: 1, position: 'relative' }}
         tabIndex={0}
@@ -251,6 +315,35 @@ export function PreviewPane() {
         role="region"
         aria-label="Preview"
       >
+        {videoSrc && (
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            title={isFullscreen ? 'Exit fullscreen (F)' : 'Enter fullscreen (F)'}
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            style={{
+              position: 'absolute',
+              top: 'var(--space-2, 8px)',
+              right: 'var(--space-2, 8px)',
+              zIndex: 2,
+              width: 28,
+              height: 28,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'rgba(0,0,0,0.55)',
+              color: '#fff',
+              border: '1px solid rgba(255,255,255,0.2)',
+              borderRadius: 4,
+              cursor: 'pointer',
+              fontSize: 14,
+              lineHeight: 1,
+              padding: 0,
+            }}
+          >
+            {isFullscreen ? '⛶' : '⛶'}
+          </button>
+        )}
         {clipsCount === 0 ? (
           <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
             <span style={{ fontSize: '32px', opacity: 0.5 }} aria-hidden="true">🎬</span>
@@ -273,6 +366,27 @@ export function PreviewPane() {
               data-main-preview
               style={{ width: '100%', flex: 1, minHeight: 0, background: '#111', objectFit: fitMode }}
             />
+            {resolution && (
+              <span
+                aria-label={`Video resolution ${resolution}`}
+                title={`Resolution: ${resolution}`}
+                style={{
+                  position: 'absolute',
+                  top: 'var(--space-1)',
+                  left: 'var(--space-1)',
+                  padding: '2px 6px',
+                  fontSize: '10px',
+                  opacity: 0.85,
+                  background: 'rgba(0, 0, 0, 0.6)',
+                  color: '#fff',
+                  borderRadius: '3px',
+                  pointerEvents: 'none',
+                  fontFamily: 'ui-monospace, monospace',
+                }}
+              >
+                {resolution}
+              </span>
+            )}
             <button
               type="button"
               className="Button"
@@ -307,6 +421,24 @@ export function PreviewPane() {
             >
               {playbackRate}x
             </button>
+            <span
+              aria-label={`Elapsed time ${formatTime(currentTime)} of ${formatTime(duration)}`}
+              title={`${formatTime(currentTime)} / ${formatTime(duration)}`}
+              style={{
+                position: 'absolute',
+                bottom: 'var(--space-1)',
+                left: 'var(--space-1)',
+                padding: '2px 6px',
+                fontSize: '10px',
+                opacity: 0.85,
+                background: 'rgba(0,0,0,0.5)',
+                color: '#fff',
+                borderRadius: '2px',
+                pointerEvents: 'none',
+              }}
+            >
+              {formatTime(currentTime)} / {formatTime(duration)}
+            </span>
             <div
               role="toolbar"
               aria-label="Preview transport"
@@ -358,7 +490,7 @@ export function PreviewPane() {
   }
 
   return (
-    <div className="Monitor" style={{ flex: 1 }}>
+    <div ref={monitorRef} className="Monitor" style={{ flex: 1 }}>
       {renderingDemo ? (
         <div style={{ width: '80%' }}>Rendering preview (demo)…<ProgressBar progress={50} /></div>
       ) : (

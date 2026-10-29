@@ -48,7 +48,11 @@ export function Home({ setScreen, onNewProject, onOpenProject, onOpenRecent }: H
     .filter((e) => !e.favorite)
     .filter((e) => {
       if (!searchQuery) return true;
-      return displayName(e.path).toLowerCase().includes(searchQuery.toLowerCase());
+      const query = searchQuery.toLowerCase();
+      return (
+        displayName(e.path).toLowerCase().includes(query) ||
+        parentFolder(e.path).toLowerCase().includes(query)
+      );
     })
     .sort((a, b) =>
       sortMode === 'name'
@@ -71,6 +75,14 @@ export function Home({ setScreen, onNewProject, onOpenProject, onOpenRecent }: H
     if (recent.some((e) => e.path === path && e.favorite)) return;
     removeRecentProject(path);
     setRecentVersion((v) => v + 1);
+  };
+
+  const handleCopyPath = async (path: string) => {
+    try {
+      await navigator.clipboard.writeText(path);
+    } catch {
+      // Clipboard write is best-effort; do not surface or log the path.
+    }
   };
 
   // recentVersion is read to force re-render after a stale-entry removal.
@@ -120,6 +132,13 @@ export function Home({ setScreen, onNewProject, onOpenProject, onOpenRecent }: H
                       )}
                       <span className="RecentProjects-time">{relativeTime(entry.lastOpened)}</span>
                     </button>
+                    <button
+                      type="button"
+                      className="RecentProjects-copy"
+                      onClick={() => void handleCopyPath(entry.path)}
+                      aria-label={`Copy path for ${displayName(entry.path)}`}
+                      title="Copy path"
+                    >⧉</button>
                   </li>
                 ))}
               </ul>
@@ -148,14 +167,43 @@ export function Home({ setScreen, onNewProject, onOpenProject, onOpenRecent }: H
                   onClick={handleClearRecent}
                 >Clear All</button>
               </div>
-              <input
-                type="search"
-                className="RecentProjects-search"
-                placeholder="Search projects…"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                aria-label="Search recent projects"
-              />
+              <div style={{ position: 'relative' }}>
+                <input
+                  type="search"
+                  className="RecentProjects-search"
+                  placeholder="Search projects…"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  aria-label="Search recent projects"
+                  style={{ paddingRight: searchQuery ? '24px' : undefined }}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    title="Clear search"
+                    style={{
+                      position: 'absolute',
+                      right: '4px',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                      padding: '2px 4px',
+                      fontSize: '14px',
+                      lineHeight: 1,
+                      color: 'var(--color-text-muted)',
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+              {searchQuery && recents.length === 0 ? (
+                <p className="RecentProjects-empty">No matches for "{searchQuery}"</p>
+              ) : (
               <ul className="RecentProjects-list">
                 {recents.map((entry) => (
                   <li key={entry.path} className="RecentProjects-row">
@@ -178,6 +226,13 @@ export function Home({ setScreen, onNewProject, onOpenProject, onOpenRecent }: H
                       )}
                       <span className="RecentProjects-time">{relativeTime(entry.lastOpened)}</span>
                     </button>
+                    <button
+                      type="button"
+                      className="RecentProjects-copy"
+                      onClick={() => void handleCopyPath(entry.path)}
+                      aria-label={`Copy path for ${displayName(entry.path)}`}
+                      title="Copy path"
+                    >⧉</button>
                     {!entry.favorite && (
                       <button
                         type="button"
@@ -190,6 +245,7 @@ export function Home({ setScreen, onNewProject, onOpenProject, onOpenRecent }: H
                   </li>
                 ))}
               </ul>
+              )}
             </div>
           )}
         </>

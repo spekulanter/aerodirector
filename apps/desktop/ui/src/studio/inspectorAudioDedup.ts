@@ -44,3 +44,36 @@ export function dedupCommit(
   if (prepared === lastCommitted) return null;
   return prepared;
 }
+
+/**
+ * Format a fade duration (in flicks) for display with 6 decimal places.
+ * This preserves sub-millisecond precision (e.g., 48kHz one-sample fade ≈ 0.000021s).
+ * Using fewer decimals (e.g., 3) would round sub-millisecond fades to "0.000",
+ * causing data loss on blur-commit.
+ */
+export function formatFadeForDisplay(flicks: number): string {
+  const safe = Number.isFinite(flicks) ? Math.max(0, flicks) : 0;
+  return (safe / FLICKS_PER_SEC).toFixed(6);
+}
+
+/**
+ * Format audio gain (in dB) for display with 1 decimal place.
+ * Matches the precision used in the UI slider and text input.
+ */
+export function formatGainForDisplay(db: number): string {
+  // Handle NaN as 0, but preserve Infinity for clamping
+  const safe = Number.isNaN(db) ? 0 : db;
+  const clamped = Math.max(GAIN_MIN, Math.min(GAIN_MAX, safe));
+  return clamped.toFixed(1);
+}
+
+/**
+ * Compute the half-duration cap (in seconds) from a clip's duration in flicks.
+ * This is the maximum valid fade duration for a clip, used to constrain fade sliders.
+ * The result is not grid-aligned; callers should use prepareFade() with this as maxSeconds
+ * to get a grid-aligned value.
+ */
+export function computeHalfDurationSec(clipDurationFlicks: number): number {
+  const safe = Number.isFinite(clipDurationFlicks) ? Math.max(0, clipDurationFlicks) : 0;
+  return (safe / FLICKS_PER_SEC) / 2;
+}

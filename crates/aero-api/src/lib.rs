@@ -99,6 +99,11 @@ pub enum EditRequest {
         clip_id: ClipId,
         protected: bool,
     },
+    /// Human-only: mute or unmute one clip's audio.
+    SetMuted {
+        clip_id: ClipId,
+        muted: bool,
+    },
     /// Human-only: pin (or unpin) an exact sequence range on a track.
     SetPinnedRange {
         track_id: TrackId,
@@ -161,6 +166,7 @@ pub struct TimelineClip {
     pub source_in: ExactTime,
     pub source_out: ExactTime,
     pub protected: bool,
+    pub muted: bool,
     pub audio_gain_db: f64,
     pub audio_fade_in: SeqTime,
     pub audio_fade_out: SeqTime,

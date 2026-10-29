@@ -1,7 +1,7 @@
 // Focused tests for Inspector audio-slider commit deduplication and clamping.
 // Self-asserting script, same convention as ./pinModel.test.ts.
 // Run: node --experimental-strip-types src/studio/inspectorAudioDedup.test.ts
-import { prepareGain, prepareFade, dedupCommit, AUDIO_GRID_FLICKS, FLICKS_PER_SEC } from './inspectorAudioDedup.ts';
+import { prepareGain, prepareFade, dedupCommit, AUDIO_GRID_FLICKS, FLICKS_PER_SEC, formatFadeForDisplay, formatGainForDisplay, computeHalfDurationSec } from './inspectorAudioDedup.ts';
 
 function assert(cond: boolean, what: string) {
   if (!cond) throw new Error(`FAILED: ${what}`);
@@ -222,3 +222,73 @@ const tenReprepared = prepareFade(tenParsed);
 assert(tenReprepared === tenSamplesFlicks, `10-sample round-trip: ${tenReprepared} === ${tenSamplesFlicks}`);
 
 console.log('All inspectorAudioDedup tests passed.');
+
+// --- formatFadeForDisplay ---
+// Zero fade
+assert(formatFadeForDisplay(0) === '0.000000', 'formatFadeForDisplay(0) === "0.000000"');
+// One second
+assert(formatFadeForDisplay(FLICKS_PER_SEC) === '1.000000', 'formatFadeForDisplay(1s) === "1.000000"');
+// Half second
+assert(formatFadeForDisplay(FLICKS_PER_SEC / 2) === '0.500000', 'formatFadeForDisplay(0.5s) === "0.500000"');
+// Sub-millisecond: one 48kHz sample = 14,700 flicks ≈ 0.0000208s
+const fmtOneSampleFlicks = AUDIO_GRID_FLICKS;
+const oneSampleDisplay = formatFadeForDisplay(fmtOneSampleFlicks);
+assert(oneSampleDisplay === '0.000021', `formatFadeForDisplay(one sample) === "0.000021", got "${oneSampleDisplay}"`);
+// Ten samples
+const tenSamplesDisplay = formatFadeForDisplay(10 * AUDIO_GRID_FLICKS);
+assert(tenSamplesDisplay === '0.000208', `formatFadeForDisplay(10 samples) === "0.000208", got "${tenSamplesDisplay}"`);
+// Negative input clamped to 0
+assert(formatFadeForDisplay(-1000) === '0.000000', 'formatFadeForDisplay negative clamped to 0');
+// NaN treated as 0
+assert(formatFadeForDisplay(NaN) === '0.000000', 'formatFadeForDisplay(NaN) === "0.000000"');
+// Infinity treated as 0
+assert(formatFadeForDisplay(Infinity) === '0.000000', 'formatFadeForDisplay(Infinity) === "0.000000"');
+// Round-trip: format then parse should preserve value
+const fmtOriginalFlicks = 12345 * AUDIO_GRID_FLICKS;
+const fmtDisplay = formatFadeForDisplay(fmtOriginalFlicks);
+const fmtParsed = parseFloat(fmtDisplay);
+const fmtReprepared = prepareFade(fmtParsed);
+assert(fmtReprepared === fmtOriginalFlicks, `formatFadeForDisplay round-trip preserves value: ${fmtReprepared} === ${fmtOriginalFlicks}`);
+
+// --- formatGainForDisplay ---
+// Zero gain
+assert(formatGainForDisplay(0) === '0.0', 'formatGainForDisplay(0) === "0.0"');
+// Positive gain
+assert(formatGainForDisplay(6) === '6.0', 'formatGainForDisplay(6) === "6.0"');
+// Negative gain
+assert(formatGainForDisplay(-12) === '-12.0', 'formatGainForDisplay(-12) === "-12.0"');
+// Fractional gain rounded to 1 decimal
+assert(formatGainForDisplay(3.456) === '3.5', 'formatGainForDisplay(3.456) === "3.5"');
+assert(formatGainForDisplay(-7.89) === '-7.9', 'formatGainForDisplay(-7.89) === "-7.9"');
+// Clamping: below -60
+assert(formatGainForDisplay(-61) === '-60.0', 'formatGainForDisplay(-61) clamped to "-60.0"');
+// Clamping: above +12
+assert(formatGainForDisplay(13) === '12.0', 'formatGainForDisplay(13) clamped to "12.0"');
+// NaN treated as 0
+assert(formatGainForDisplay(NaN) === '0.0', 'formatGainForDisplay(NaN) === "0.0"');
+// Infinity clamped to max
+assert(formatGainForDisplay(Infinity) === '12.0', 'formatGainForDisplay(Infinity) clamped to "12.0"');
+assert(formatGainForDisplay(-Infinity) === '-60.0', 'formatGainForDisplay(-Infinity) clamped to "-60.0"');
+
+// --- computeHalfDurationSec ---
+// Zero duration
+assert(computeHalfDurationSec(0) === 0, 'computeHalfDurationSec(0) === 0');
+// 10 seconds = 10 * FLICKS_PER_SEC; half = 5 seconds
+const tenSecFlicks = 10 * FLICKS_PER_SEC;
+assert(computeHalfDurationSec(tenSecFlicks) === 5, 'computeHalfDurationSec(10s) === 5');
+// 1 second; half = 0.5 seconds
+assert(computeHalfDurationSec(FLICKS_PER_SEC) === 0.5, 'computeHalfDurationSec(1s) === 0.5');
+// Negative duration clamped to 0
+assert(computeHalfDurationSec(-1000) === 0, 'computeHalfDurationSec negative clamped to 0');
+// NaN treated as 0
+assert(computeHalfDurationSec(NaN) === 0, 'computeHalfDurationSec(NaN) === 0');
+// Infinity treated as 0
+assert(computeHalfDurationSec(Infinity) === 0, 'computeHalfDurationSec(Infinity) === 0');
+// Integration: computeHalfDurationSec + prepareFade should respect the cap
+const clipDurationFlicks = 4 * FLICKS_PER_SEC; // 4 seconds
+const halfDur = computeHalfDurationSec(clipDurationFlicks); // 2 seconds
+const fadeValue = prepareFade(3.0, halfDur); // try 3s fade, capped to 2s
+const expectedMaxFade = prepareFade(2.0); // 2s aligned
+assert(fadeValue === expectedMaxFade, `computeHalfDurationSec + prepareFade integration: ${fadeValue} === ${expectedMaxFade}`);
+
+console.log('All new audio display helper tests passed.');

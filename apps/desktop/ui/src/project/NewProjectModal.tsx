@@ -5,6 +5,7 @@ import type { FrameRate } from '../bindings';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
 import { isValidDimension } from './dimensionValidation.ts';
+import { computeAspectRatio } from './aspectRatio';
 
 export const FRAME_RATES: FrameRate[] = [
   '24000/1001',
@@ -136,6 +137,11 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
       {invalid && (
         <div id="dimension-error" style={{ color: 'var(--color-danger)' }}>
           Width and height must be positive integers.
+        </div>
+      )}
+      {!invalid && (
+        <div style={{ fontSize: '0.85em', color: 'var(--color-text-muted)' }}>
+          Aspect ratio: {computeAspectRatio(width, height)}
         </div>
       )}
       <div className="Modal-actions">

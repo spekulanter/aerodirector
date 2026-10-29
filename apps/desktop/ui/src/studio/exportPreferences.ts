@@ -92,6 +92,21 @@ export function saveOutputDir(dir: string): void {
   safeSetItem(OUTPUT_DIR_KEY, dir);
 }
 
+// Clear the persisted output directory preference. Returns true if a value
+// was removed, false if no preference was stored. Silently degrades when
+// localStorage is unavailable or throws.
+export function clearOutputDir(): boolean {
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage.getItem(OUTPUT_DIR_KEY) !== null) {
+      localStorage.removeItem(OUTPUT_DIR_KEY);
+      return true;
+    }
+  } catch {
+    // Storage unavailable — silently degrade
+  }
+  return false;
+}
+
 // Absolute-looking directory: POSIX (/…) or Windows (C:\… or \\server\share).
 // Rejects empty strings and relative paths.
 function isValidDir(dir: string): boolean {

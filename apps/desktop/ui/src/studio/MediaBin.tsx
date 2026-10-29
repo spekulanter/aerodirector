@@ -5,6 +5,7 @@ import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { actionForKey } from './mediaBinKeys';
 import { nextMediaIndex } from './mediaBinNav';
+import { formatMediaCount } from './mediaBinCount';
 import { formatFrameTimecode, parseFrameRate } from '../api/time';
 
 export async function copyFilenameToClipboard(filename: string): Promise<{ ok: boolean }> {
@@ -87,6 +88,15 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport,
       return;
     }
 
+    if (action.kind === 'jump') {
+      if (sortedMedia.length === 0) return;
+      const targetIndex = action.target === 'start' ? 0 : sortedMedia.length - 1;
+      const targetId = sortedMedia[targetIndex].id;
+      setFocusedId(targetId);
+      onPick(targetId);
+      return;
+    }
+
     const currentIndex = selectedId ? sortedMedia.findIndex(m => m.id === selectedId) : -1;
     const next = nextMediaIndex(currentIndex, action.direction === -1 ? 'up' : 'down', sortedMedia.length);
     if (next >= 0 && next < sortedMedia.length) {
@@ -102,7 +112,7 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport,
         {onImport && (
           <Button onClick={onImport} disabled={importDisabled}>Import</Button>
         )}
-        <span>Media Bin
+        <span>Media Bin {formatMediaCount(sortedMedia.length)}
           {sortedMedia.length > 0 && (
             <span style={{ color: 'var(--color-text-muted)', fontSize: '10px', marginLeft: 'var(--space-2)' }}>
               ↑↓ navigate
