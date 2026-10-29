@@ -8,6 +8,7 @@ import { useProject } from '../project/store';
 import { nativeApi } from '../api/native';
 import { useJobs } from '../project/jobStore';
 import { isTerminal } from '../project/jobReducer';
+import { chooseFilesDisabled } from './importModel';
 
 type ImportStage = 'probing' | 'thumbnail' | 'proxy' | 'ready' | 'error';
 
@@ -226,7 +227,7 @@ export function Import({ setScreen }: ImportProps) {
           )}
 
           <div className="Home-actions">
-            <Button onClick={() => void handlePickNative()} disabled={busy || generationBusy || (importJob !== null && !isTerminal(importJob.state))}>Choose Files</Button>
+            <Button onClick={() => void handlePickNative()} disabled={chooseFilesDisabled(busy, generationBusy, importJob !== null ? importJob.state : null)}>Choose Files</Button>
             {importJob && !isTerminal(importJob.state) && (
               <Button onClick={() => void handleCancelNative()}>Cancel Import</Button>
             )}
