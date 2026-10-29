@@ -88,3 +88,25 @@ export function Studio({ setScreen }: StudioProps) {
             clip={selectedClipId ? state.timeline.clips.find((c) => c.clip_id === selectedClipId) ?? null : null}
             onExport={() => setShowExport(true)}
             onQuickAdjust={() => setScreen('QuickAdjust')}
+            onOneTap={() => setScreen('OneTap')}
+            onImport={handleImport}
+            disabled={busy || generationBusy}
+          />
+        </div>
+      </div>
+      <div className="Studio-bottom">
+        <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 8px' }}>
+          <Button onClick={() => setShowExportHistory(true)} style={{ fontSize: '11px' }}>
+            Export History
+          </Button>
+        </div>
+        <Timeline
+          selectedClipId={selectedClipId}
+          onClipSelect={(id) => setSelectedClipId(id)}
+        />
+      </div>
+      {showExport && <ExportDialog onClose={() => setShowExport(false)} />}
+      {showExportHistory && <ExportHistoryDialog onClose={() => setShowExportHistory(false)} />}
+    </div>
+  );
+}
