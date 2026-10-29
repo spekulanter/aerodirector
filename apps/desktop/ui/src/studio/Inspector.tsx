@@ -6,6 +6,8 @@ import type { EditRequest, MediaDescriptor, TimelineClip } from '../bindings';
 import { prepareGain, prepareFade, dedupCommit, FLICKS_PER_SEC } from './inspectorAudioDedup';
 import { protectionToggle } from './protectionModel';
 import { prepareTransitionFrames, dedupTransitionCommit, transitionRecoveryValue } from './transitionModel';
+import { transitionPresetAction } from './transitionPresetModel';
+import type { TransitionPresetKey } from './transitionPresetModel';
 import { formatSeqTime, parseFrameRate, exactTimeToFrame, formatFrameTimecode, frameFlicks } from '../api/time';
 import { parseId } from '../api/ids';
 import { formatSequenceRateDisplay, formatTotalDuration, computeTimelineDurationFlicks } from './timelineSummary.ts';
@@ -153,6 +155,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onOneTap, onImport, d
           </div>
           <ClipInfoSection clip={clip} media={state?.media ?? []} sequenceRate={sequenceRate} edit={edit} busy={busy} mode={mode} />
           <AudioSection key={clip.clip_id} clip={clip} edit={edit} />
+          <TransitionPresetSection key={`transition-preset-${clip.clip_id}`} clip={clip} sequenceRate={sequenceRate} edit={edit} busy={busy} mode={mode} />
           <TransitionSection key={`transition-${clip.clip_id}`} clip={clip} edit={edit} />
           <div style={{ marginTop: 'var(--space-3)', padding: 'var(--space-3)', backgroundColor: 'var(--color-bg-secondary)', borderRadius: '4px' }}>
             <div style={{ fontSize: '12px', fontWeight: 500, marginBottom: 'var(--space-2)' }}>Clip Audio</div>
@@ -836,6 +839,79 @@ function TransitionSection({ clip, edit }: TransitionSectionProps) {
         <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
           {clip.transition_in_frames === 0 ? 'Hard cut (0 = no transition)' : `Current: ${clip.transition_in_frames} frames`}
         </div>
+      </div>
+    </div>
+  );
+}
+
+interface TransitionPresetSectionProps {
+  clip: TimelineClip;
+  sequenceRate: string | null;
+  edit: (request: EditRequest) => Promise<boolean>;
+  busy: boolean;
+  mode: 'native' | 'demo';
+}
+
+const TRANSITION_PRESET_KEYS: TransitionPresetKey[] = ['NONE', 'FADE_SHORT', 'FADE_MEDIUM', 'FADE_LONG'];
+
+function TransitionPresetSection({ clip, sequenceRate, edit, busy, mode }: TransitionPresetSectionProps) {
+  const fps = useMemo(() => {
+    const rate = sequenceRate ? parseFrameRate(sequenceRate) : null;
+    if (!rate) return 24;
+    // Only used to pick the 24- vs 30-based preset frame counts, never for edit times.
+    return Math.round(Number(rate.num) / Number(rate.den));
+  }, [sequenceRate]);
+
+  const currentFrames = clip.transition_in_frames;
+  const currentSeconds = currentFrames / fps;
+
+  const [inFlight, setInFlight] = useState(false);
+
+  const applyPreset = async (preset: TransitionPresetKey) => {
+    const action = transitionPresetAction({ clip, preset, fps, mode, busy });
+    if (action.kind !== 'ready' || inFlight) return;
+    setInFlight(true);
+    try {
+      await edit(action.request);
+    } finally {
+      setInFlight(false);
+    }
+  };
+
+  return (
+    <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 'var(--space-2)', marginBottom: 'var(--space-2)' }}>
+      <h4 style={{ fontSize: '13px', marginBottom: 'var(--space-2)' }}>Transition presets</h4>
+      <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
+        Current: {currentFrames} frames ({currentSeconds.toFixed(2)}s)
+      </div>
+      <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+        {TRANSITION_PRESET_KEYS.map((preset) => {
+          const action = transitionPresetAction({ clip, preset, fps, mode, busy });
+          const isActive = action.kind === 'ready' && action.frames === currentFrames;
+          return (
+            <button
+              key={preset}
+              type="button"
+              onClick={() => void applyPreset(preset)}
+              disabled={action.kind === 'disabled' || inFlight}
+              aria-label={`${action.label} fade transition`}
+              aria-disabled={action.kind === 'disabled' || inFlight}
+              title={action.kind === 'ready' ? action.description : action.reason}
+              style={{
+                background: isActive ? 'var(--color-primary)' : 'none',
+                color: isActive ? 'white' : 'var(--color-text)',
+                border: '1px solid var(--color-border)',
+                borderRadius: '3px',
+                fontSize: '11px',
+                padding: '2px 8px',
+                cursor: action.kind === 'disabled' || inFlight ? 'not-allowed' : 'pointer',
+                opacity: action.kind === 'disabled' || inFlight ? 0.6 : 1,
+              }}
+            >
+              {action.label}
+            </button>
+          );
+        })}
       </div>
     </div>
   );
