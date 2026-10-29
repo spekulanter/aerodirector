@@ -11,6 +11,7 @@ import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, pl
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 import { initialOneTapStaleState, oneTapStaleReducer } from './oneTapSession';
+import { useStylePreference } from './useStylePreference';
 
 interface OneTapProps {
   setScreen: (s: Screen) => void;
@@ -20,7 +21,7 @@ export function OneTap({ setScreen }: OneTapProps) {
   const { mode, state, sessionId } = useProject();
   const { jobs, reconcileJob, ownership, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh, submitting, anyJobActive, submitGeneration } = useJobs();
 
-  const [style, setStyle] = useState<OneTapStyle>('Highlight');
+  const [style, setStyle] = useStylePreference();
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
 

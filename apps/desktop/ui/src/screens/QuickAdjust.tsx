@@ -22,6 +22,7 @@ import {
 } from './quickAdjustModel';
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
+import { useStylePreference } from './useStylePreference';
 
 interface QuickAdjustProps {
   setScreen: (s: Screen) => void;
@@ -32,7 +33,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   const { jobs, reconcileJob, ownership, acknowledged, acknowledgeJob, refreshFailed, retryRefresh, submitting, anyJobActive, submitGeneration } = useJobs();
 
   const [scope, setScope] = useState<RegenScope>(DEFAULT_QUICK_ADJUST_SCOPE);
-  const [style, setStyle] = useState<OneTapStyle>(DEFAULT_QUICK_ADJUST_STYLE);
+  const [style, setStyle] = useStylePreference();
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(DEFAULT_QUICK_ADJUST_DURATION_PRESET);
   const [customDuration, setCustomDuration] = useState<string>(DEFAULT_QUICK_ADJUST_CUSTOM_DURATION);
 
