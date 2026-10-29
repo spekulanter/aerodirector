@@ -11,11 +11,12 @@ interface InspectorProps {
   clip: TimelineClip | null;
   onExport: () => void;
   onQuickAdjust: () => void;
+  onOneTap: () => void;
   onImport: () => void;
   disabled: boolean;
 }
 
-export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }: InspectorProps) {
+export function Inspector({ clip, onExport, onQuickAdjust, onOneTap, onImport, disabled }: InspectorProps) {
   const { edit, sequenceRate, state, busy, mode } = useProject();
   const clips = state?.timeline.clips ?? [];
 
@@ -37,6 +38,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onImport, disabled }:
       <div style={{ flex: 1 }} />
       <Button primary onClick={onExport} style={{ marginTop: 'var(--space-4)', width: '100%' }}>Export</Button>
       <Button onClick={onQuickAdjust} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Quick Adjust</Button>
+      <Button onClick={onOneTap} disabled={disabled} style={{ marginTop: 'var(--space-2)', width: '100%' }}>One Tap / Regenerate</Button>
       <Button onClick={onImport} disabled={disabled} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Import Media</Button>
     </div>
   );

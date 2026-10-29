@@ -88,6 +88,7 @@ export function Studio({ setScreen }: StudioProps) {
             clip={selectedClipId ? state.timeline.clips.find((c) => c.clip_id === selectedClipId) ?? null : null}
             onExport={() => setShowExport(true)}
             onQuickAdjust={() => setScreen('QuickAdjust')}
+            onOneTap={() => setScreen('OneTap')}
             onImport={handleImport}
             disabled={busy || generationBusy}
           />
