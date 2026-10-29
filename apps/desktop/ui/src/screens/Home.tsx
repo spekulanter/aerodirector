@@ -169,6 +169,9 @@ export function Home({ setScreen, onNewProject, onOpenProject }: HomeProps) {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 aria-label="Search recent projects"
               />
+              {searchQuery && recents.length === 0 ? (
+                <p className="RecentProjects-empty">No matches for "{searchQuery}"</p>
+              ) : (
               <ul className="RecentProjects-list">
                 {recents.map((entry) => (
                   <li key={entry.path} className="RecentProjects-row">
@@ -203,6 +206,7 @@ export function Home({ setScreen, onNewProject, onOpenProject }: HomeProps) {
                   </li>
                 ))}
               </ul>
+              )}
             </div>
           )}
         </>
