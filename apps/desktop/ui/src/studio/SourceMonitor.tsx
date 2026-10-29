@@ -16,6 +16,7 @@ import {
   frameFromVideoTime,
   frameToVideoTime,
   resolveSourcePreview,
+  shouldLoopByVideoTime,
   sourceAppendRequest,
   stepFrame,
 } from './sourceMonitorPreview';
@@ -59,6 +60,7 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
   const [markOut, setMarkOut] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [looping, setLooping] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -74,6 +76,7 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
     setMessage(null);
     setPlaying(false);
     setMuted(false);
+    setLooping(false);
     const video = videoRef.current;
     if (video) {
       video.pause();
@@ -119,16 +122,59 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
     setMuted(video.muted);
   };
 
+  const toggleLoop = () => {
+    setLooping((prev) => {
+      const willLoop = !prev;
+      if (willLoop && rate && markIn < markOut) {
+        const video = videoRef.current;
+        if (video && !video.paused) {
+          const currentFrame = frameFromVideoTime(video.currentTime, rate, frameCount);
+          if (currentFrame >= markOut) {
+            video.currentTime = frameToVideoTime(markIn, rate);
+            setPosition(markIn);
+          }
+        }
+      }
+      return willLoop;
+    });
+  };
+
   const onTimeUpdate = () => {
     if (!rate) return;
     const video = videoRef.current;
-    setPosition(frameFromVideoTime(video ? video.currentTime : 0, rate, frameCount));
+    const currentFrame = frameFromVideoTime(video ? video.currentTime : 0, rate, frameCount);
+    setPosition(currentFrame);
   };
+
+  // Boundary-accurate loop scheduling: rAF polls video.currentTime at display
+  // refresh rate (~60Hz) instead of relying on throttled timeupdate (~4Hz).
+  // When the playhead crosses the markOut boundary, seek back to markIn immediately.
+  useEffect(() => {
+    if (!looping || !playing || !rate) return;
+    const video = videoRef.current;
+    if (!video) return;
+    let rafId: number;
+    const check = () => {
+      if (video.paused) return;
+      if (shouldLoopByVideoTime(looping, markIn, markOut, rate, video.currentTime)) {
+        video.currentTime = frameToVideoTime(markIn, rate);
+        setPosition(markIn);
+      }
+      rafId = requestAnimationFrame(check);
+    };
+    rafId = requestAnimationFrame(check);
+    return () => cancelAnimationFrame(rafId);
+  }, [looping, playing, markIn, markOut, rate]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && /^(input|textarea|select)$/i.test(target.tagName)) return;
+      if (target) {
+        if (/^(input|textarea|select)$/i.test(target.tagName)) return;
+        if (target.isContentEditable) return;
+        const role = target.getAttribute('role');
+        if (role === 'textbox' || role === 'combobox' || role === 'spinbutton') return;
+      }
       if (busy || !media || !rate) return;
       // ArrowLeft/ArrowRight step frames only when the Timeline does NOT own
       // focus — Timeline uses plain arrows for clip selection navigation.
@@ -171,6 +217,10 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
         ).then((ok) => {
           if (ok) window.dispatchEvent(new CustomEvent('aero:clip-appended', { detail: { clipId } }));
         });
+      } else if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault();
+        toggleLoop();
+        setMessage(null);
       }
     };
     window.addEventListener('keydown', handler);
@@ -279,7 +329,16 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
         <Button onClick={toggleMute} disabled={preview.kind !== 'video'} style={{ fontSize: 11 }} aria-label={muted ? 'Unmute preview audio' : 'Mute preview audio'}>
           {muted ? '🔇' : '🔊'}
         </Button>
-        <span className="SourceMonitor-hints">←/→ step frame · I mark in · O mark out · J jump to in · K jump to out · E append</span>
+        <Button
+          onClick={toggleLoop}
+          disabled={preview.kind !== 'video'}
+          style={{ fontSize: 11, color: looping ? 'var(--color-primary, #6af)' : undefined }}
+          aria-label={looping ? 'Disable loop playback between In/Out points (L)' : 'Enable loop playback between In/Out points (L)'}
+          aria-pressed={looping}
+        >
+          🔁
+        </Button>
+        <span className="SourceMonitor-hints">←/→ step · I/O marks · J/K jump · E append · L loop</span>
       </div>
     </div>
   );

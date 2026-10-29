@@ -4,35 +4,21 @@ import { Button } from '../components/Button';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { useProject } from '../project/store';
-import { clearAllRecentProjects, getRecentProjects, removeRecentProject, toggleFavoriteProject } from '../project/recentProjects';
+import {
+  clearAllRecentProjects,
+  displayName,
+  getRecentProjects,
+  parentFolder,
+  relativeTime,
+  removeRecentProject,
+  toggleFavoriteProject,
+} from '../project/recentProjects';
 
 interface HomeProps {
   setScreen: (s: Screen) => void;
   onNewProject: () => void;
   onOpenProject: () => void;
   onOpenRecent: (path: string) => void;
-}
-
-function displayName(path: string): string {
-  const base = path.split(/[\\/]/).pop() ?? path;
-  return base.replace(/\.json$/i, '');
-}
-
-function parentFolder(path: string): string {
-  const segments = path.split(/[\\/]/);
-  if (segments.length < 2) return '';
-  return segments[segments.length - 2];
-}
-
-function relativeTime(epochMs: number): string {
-  const diff = Date.now() - epochMs;
-  const mins = Math.floor(diff / 60_000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
 }
 
 type SortMode = 'recent' | 'name';
@@ -103,7 +89,11 @@ export function Home({ setScreen, onNewProject, onOpenProject, onOpenRecent }: H
       {recent.length === 0 ? (
         <div className="RecentProjects">
           <h2>Recent Projects</h2>
-          <EmptyState message="No recent projects yet. Open or create a project to see it here." />
+          <EmptyState
+            message="No recent projects yet. Open or create a project to see it here."
+            actionLabel="Create Project"
+            onAction={onNewProject}
+          />
         </div>
       ) : (
         <>

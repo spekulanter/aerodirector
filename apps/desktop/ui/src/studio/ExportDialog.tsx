@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
@@ -7,8 +7,10 @@ import { exportVideo } from '../api/mock';
 import { useProject } from '../project/store';
 import { nativeApi } from '../api/native';
 import { useJobs } from '../project/jobStore';
-import { applyPickerResult, canEditExportSettings, canRetryExport, canShowInFolder, defaultExportName, resolveStartExport } from './exportModel';
+import { applyPickerResult, canEditExportSettings, canRetryExport, canShowInFolder, computeExportProgress, defaultExportName, resolveStartExport } from './exportModel';
 import { getSavedPreset, getSavedOutputDir, savePreset, saveOutputDir, directoryFromPath, buildOutputPath } from './exportPreferences';
+import { timelineContentDuration } from './exportDuration';
+import { formatSeqTime } from '../api/time';
 import type { ExportPreset } from '../bindings';
 
 function formatWallTime(ms: number): string {
@@ -23,7 +25,7 @@ interface ExportDialogProps {
 }
 
 export function ExportDialog({ onClose }: ExportDialogProps) {
-  const { mode } = useProject();
+  const { mode, state, sequenceRate } = useProject();
   const { jobs, reconcileJob } = useJobs();
   const [demoProgress, setDemoProgress] = useState(-1);
 
@@ -48,6 +50,16 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
     const savedPreset = getSavedPreset();
     return buildOutputPath(getSavedOutputDir(), defaultExportName(savedPreset));
   });
+
+  // Compute timeline content duration for display.
+  const contentDuration = useMemo(
+    () => (state ? timelineContentDuration(state.timeline.clips) : 0),
+    [state],
+  );
+  const contentDurationText = useMemo(() => {
+    if (!state || contentDuration === 0) return null;
+    return formatSeqTime(contentDuration, sequenceRate.num, sequenceRate.den);
+  }, [state, contentDuration, sequenceRate]);
 
   // Persist the preset across dialog close/reopen and app restart.
   useEffect(() => { savePreset(preset); }, [preset]);
@@ -163,13 +175,9 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                 )}
               </div>
               {(() => {
-                // Prefer the backend's overall percent; fall back to the frame
-                // ratio it reports (frame numbers stay authoritative).
-                if (activeJob.percent !== null) return <ProgressBar progress={activeJob.percent} />;
-                if (activeJob.frames_done !== null && activeJob.total_frames !== null && activeJob.total_frames > 0) {
-                  return <ProgressBar progress={(activeJob.frames_done / activeJob.total_frames) * 100} />;
-                }
-                return null;
+                const progress = computeExportProgress(activeJob);
+                if (progress === null) return null;
+                return <ProgressBar progress={progress} />;
               })()}
               {activeJob.error && (
                 <ErrorBanner message={`${activeJob.error.code}: ${activeJob.error.message}`} />
@@ -252,6 +260,11 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                   : '⚠ No destination chosen — Start Export will ask where to save.'}
               </div>
               <Button onClick={handleResetDefaults}>Reset to Defaults</Button>
+              {contentDurationText && (
+                <div style={{ color: 'var(--color-text-muted, #666)', fontSize: '0.9em' }}>
+                  Timeline duration: {contentDurationText}
+                </div>
+              )}
             </div>
           )}
         </>

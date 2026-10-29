@@ -11,6 +11,8 @@ import { ExportDialog } from '../studio/ExportDialog';
 import { ExportHistoryDialog } from '../studio/ExportHistoryDialog';
 import { EmptyState } from '../components/EmptyState';
 import { Button } from '../components/Button';
+import { computeProjectStats, formatProjectSummary } from '../studio/projectStats';
+import { formatSeqTime, parseFrameRate } from '../api/time';
 
 interface StudioProps {
   setScreen: (s: Screen) => void;
@@ -27,7 +29,7 @@ const kbdStyle: React.CSSProperties = {
 };
 
 export function Studio({ setScreen }: StudioProps) {
-  const { mode, state, busy, openProject } = useProject();
+  const { mode, state, busy, openProject, sequenceRate } = useProject();
   const { generationBusy } = useJobs();
   const [showExport, setShowExport] = useState(false);
   const [showExportHistory, setShowExportHistory] = useState(false);
@@ -38,6 +40,14 @@ export function Studio({ setScreen }: StudioProps) {
     () => state?.media.find((m) => m.id === selectedMediaId) ?? null,
     [state, selectedMediaId],
   );
+  const stats = useMemo(() => computeProjectStats(state), [state]);
+  const formatDuration = useMemo(() => {
+    const rate = sequenceRate ? parseFrameRate(sequenceRate) : null;
+    const fpsNum = rate ? Number(rate.num) : 30;
+    const fpsDen = rate ? Number(rate.den) : 1;
+    return (flicks: number) => formatSeqTime(flicks, fpsNum, fpsDen);
+  }, [sequenceRate]);
+  const summary = useMemo(() => formatProjectSummary(stats, formatDuration), [stats, formatDuration]);
 
   // Space bar toggles preview playback — standard NLE transport control.
   useEffect(() => {
@@ -108,7 +118,19 @@ export function Studio({ setScreen }: StudioProps) {
         </div>
       </div>
       <div className="Studio-bottom">
-        <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 8px', gap: '8px', alignItems: 'center' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 8px' }}>
+          {summary ? (
+            <span className="StatusMono" style={{ fontSize: '11px' }} aria-label="Project statistics">
+              {summary}
+              {stats.protectedClipCount > 0 && <> · 🔒 {stats.protectedClipCount}</>}
+              {stats.hasAudio && <> · 🔊</>}
+            </span>
+          ) : (
+            <span className="StatusMono" style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
+              No clips on timeline
+            </span>
+          )}
+
           <Button 
             onClick={() => setShowShortcuts(!showShortcuts)} 
             style={{ fontSize: '11px' }}

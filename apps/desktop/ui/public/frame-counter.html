@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Frame Counter</title>
+  <link rel="stylesheet" href="frame-counter-calc.css">
+</head>
+<body>
+  <h1>🎞️ Frame Counter</h1>
+
+  <div class="calc-mode">
+    <button id="mode-frames" class="active" aria-pressed="true">Find Frames</button>
+    <button id="mode-duration" aria-pressed="false">Find Duration</button>
+    <button id="mode-fps" aria-pressed="false">Find Frame Rate</button>
+  </div>
+
+  <div id="fps-presets" class="fps-presets"></div>
+
+  <div id="inputs-container"></div>
+
+  <div id="result-container"></div>
+
+  <div class="hint">
+    <strong>Examples:</strong>
+    Duration: "01:30:00" or "90:00" or "5400"<br>
+    Frame rate: "29.97" or "30" or "24000/1001"<br>
+    Frame count: "129600" or "129,600"
+  </div>
+
+  <script type="module" src="frame-counter-ui.js"></script>
+</body>
+</html>

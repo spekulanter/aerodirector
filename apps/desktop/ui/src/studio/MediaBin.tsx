@@ -7,6 +7,7 @@ import { actionForKey } from './mediaBinKeys';
 import { nextMediaIndex } from './mediaBinNav';
 import { formatMediaCount } from './mediaBinCount';
 import { formatFrameTimecode, parseFrameRate } from '../api/time';
+import { computeTotalDuration } from './mediaBinTotalDuration';
 
 export async function copyFilenameToClipboard(filename: string): Promise<{ ok: boolean }> {
   if (typeof navigator === 'undefined' || !navigator.clipboard) {
@@ -50,6 +51,8 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport,
       return sortAsc ? cmp : -cmp;
     });
   }, [media, sortAsc]);
+
+  const totalDuration = useMemo(() => computeTotalDuration(media), [media]);
 
   useEffect(() => {
     if (focusedId && focusedId !== prevFocusedId.current) {
@@ -116,6 +119,11 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport,
           {sortedMedia.length > 0 && (
             <span style={{ color: 'var(--color-text-muted)', fontSize: '10px', marginLeft: 'var(--space-2)' }}>
               ↑↓ navigate
+            </span>
+          )}
+          {sortedMedia.length > 0 && totalDuration !== '—' && (
+            <span style={{ color: 'var(--color-text-muted)', fontSize: '10px', marginLeft: 'var(--space-2)' }}>
+              · Total elapsed: {totalDuration}
             </span>
           )}
         </span>

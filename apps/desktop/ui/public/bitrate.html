@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bitrate Calculator</title>
+  <link rel="stylesheet" href="bitrate-calc.css">
+</head>
+<body>
+  <h1>📊 Bitrate Calculator</h1>
+
+  <div class="calc-mode">
+    <button id="mode-bitrate" class="active" aria-pressed="true">Find Bitrate</button>
+    <button id="mode-filesize" aria-pressed="false">Find File Size</button>
+    <button id="mode-duration" aria-pressed="false">Find Duration</button>
+  </div>
+
+  <div id="inputs-container">
+    <!-- Inputs will be rendered by JS based on mode -->
+  </div>
+
+  <div id="result-container"></div>
+
+  <div class="hint">
+    <strong>Examples:</strong>
+    Duration: "01:30:00" or "90:00" or "5400"<br>
+    File size: "1.5 GB" or "500 MB"<br>
+    Bitrate: "10 Mbps" or "5000 kbps"
+  </div>
+
+  <script type="module" src="bitrate-ui.js"></script>
+</body>
+</html>

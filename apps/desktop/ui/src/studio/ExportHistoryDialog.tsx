@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
 import { useJobs, isClearableExport } from '../project/jobStore';
 import { nativeApi } from '../api/native';
 import type { JobStatus } from '../bindings';
+import { computeExportProgress } from './exportModel';
 
 type StatusFilter = 'All' | 'Active' | 'Completed' | 'Failed';
 
@@ -56,26 +57,68 @@ function stateColor(state: JobStatus['state']): string {
 }
 
 function ExportJobRow({ job }: { job: JobStatus }) {
-  const progress = useMemo(() => {
-    if (job.percent !== null) return job.percent;
-    if (job.frames_done !== null && job.total_frames !== null && job.total_frames > 0) {
-      return (job.frames_done / job.total_frames) * 100;
-    }
-    return null;
-  }, [job.percent, job.frames_done, job.total_frames]);
+  const progress = useMemo(() => computeExportProgress(job), [job.percent, job.frames_done, job.total_frames]);
 
   const revealPath = job.state === 'Done' && job.completion?.path ? job.completion.path : null;
   const [revealStatus, setRevealStatus] = useState<'idle' | 'revealed' | 'failed'>('idle');
+  const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const revealGenRef = useRef(0);
+
+  const errorMessage = job.state === 'Failed' && job.error ? `${job.error.code}: ${job.error.message}` : null;
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyGenRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (revealTimerRef.current !== null) clearTimeout(revealTimerRef.current);
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const handleReveal = async () => {
     if (!revealPath) return;
+    if (revealTimerRef.current !== null) {
+      clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+    const thisGen = ++revealGenRef.current;
     try {
       await nativeApi.revealInExplorer(revealPath);
-      setRevealStatus('revealed');
+      if (mountedRef.current && revealGenRef.current === thisGen) setRevealStatus('revealed');
     } catch {
-      setRevealStatus('failed');
+      if (mountedRef.current && revealGenRef.current === thisGen) setRevealStatus('failed');
     }
-    setTimeout(() => setRevealStatus('idle'), 2000);
+    if (mountedRef.current && revealGenRef.current === thisGen) {
+      revealTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setRevealStatus('idle');
+        revealTimerRef.current = null;
+      }, 2000);
+    }
+  };
+
+  const handleCopyError = async () => {
+    if (!errorMessage) return;
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    const thisGen = ++copyGenRef.current;
+    try {
+      await navigator.clipboard.writeText(errorMessage);
+      if (mountedRef.current && copyGenRef.current === thisGen) setCopyStatus('copied');
+    } catch {
+      if (mountedRef.current && copyGenRef.current === thisGen) setCopyStatus('failed');
+    }
+    if (mountedRef.current && copyGenRef.current === thisGen) {
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopyStatus('idle');
+        copyTimerRef.current = null;
+      }, 2000);
+    }
   };
 
   return (
@@ -147,9 +190,51 @@ function ExportJobRow({ job }: { job: JobStatus }) {
       )}
 
       {job.state === 'Failed' && job.error && (
-        <div style={{ color: 'var(--color-text-error, #f44336)' }}>
-          {job.error.code}: {job.error.message}
-        </div>
+        <>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+            <div style={{ color: 'var(--color-text-error, #f44336)', flex: 1, wordBreak: 'break-word' }}>
+              {job.error.code}: {job.error.message}
+            </div>
+            {errorMessage && (
+              <button
+                onClick={handleCopyError}
+                aria-label={
+                  copyStatus === 'copied' ? 'Error copied to clipboard' :
+                  copyStatus === 'failed' ? 'Could not copy error' :
+                  'Copy error message'
+                }
+                title="Copy error"
+                style={{
+                  padding: '2px 8px',
+                  fontSize: '11px',
+                  fontWeight: 500,
+                  borderRadius: '4px',
+                  border: `1px solid ${
+                    copyStatus === 'failed' ? 'var(--color-text-error, #f44336)' :
+                    copyStatus === 'copied' ? 'var(--color-text-success, #4caf50)' :
+                    'var(--color-border, #ccc)'
+                  }`,
+                  background: copyStatus === 'failed' ? 'var(--color-bg-error, #ffebee)' :
+                    copyStatus === 'copied' ? 'var(--color-bg-success, #e8f5e9)' : 'transparent',
+                  color: copyStatus === 'failed' ? 'var(--color-text-error, #f44336)' :
+                    copyStatus === 'copied' ? 'var(--color-text-success, #4caf50)' :
+                    'var(--color-text, #111)',
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                }}
+              >
+                {copyStatus === 'copied' ? '✓ Copied' :
+                 copyStatus === 'failed' ? '✗ Failed' :
+                 'Copy'}
+              </button>
+            )}
+          </div>
+          <div aria-live="polite" style={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0,0,0,0)' }}>
+            {copyStatus === 'copied' ? 'Error copied to clipboard' :
+             copyStatus === 'failed' ? 'Could not copy error' : ''}
+          </div>
+        </>
       )}
 
       {job.state === 'Cancelled' && (

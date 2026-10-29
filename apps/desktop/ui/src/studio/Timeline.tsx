@@ -99,6 +99,10 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const [trimSession, setTrimSession] = useState<{ clipId: string; edge: DragTrimEdge; action: DragTrimAction } | null>(null);
   const [hoverEdge, setHoverEdge] = useState<{ clipId: string; edge: DragTrimEdge } | null>(null);
   const [zoom, setZoom] = useState(ZOOM_DEFAULT);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyGenRef = useRef(0);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyMountedRef = useRef(true);
   const toggleInFlight = useRef(false);
   const clipRefs = useRef(new Map<string, HTMLDivElement>());
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -263,6 +267,61 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     const el = clipRefs.current.get(appendedClipId);
     if (el) el.scrollIntoView({ behavior: 'smooth', inline: 'nearest' });
   }, [appendedClipId, clips]);
+
+  // Invalidate stale copy feedback in commit phase when playhead changes.
+  // useLayoutEffect runs synchronously after DOM commit but before paint, and
+  // only for committed renders — abandoned concurrent renders never mutate
+  // copyGenRef/copyTimerRef, so a pending promise from the committed playhead
+  // cannot be incorrectly invalidated by a speculative render.
+  useLayoutEffect(() => {
+    ++copyGenRef.current;
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    if (copyStatus !== 'idle') setCopyStatus('idle');
+  }, [playhead]);
+
+  // Mark mounted and clear pending timer on unmount (commit-phase cleanup).
+  useLayoutEffect(() => {
+    copyMountedRef.current = true;
+    return () => {
+      copyMountedRef.current = false;
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const onCopyPlayhead = async () => {
+    const tc = timecode(playhead);
+    if (tc === '—') return;
+    const thisGen = ++copyGenRef.current;
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        throw new Error('clipboard unavailable');
+      }
+      await navigator.clipboard.writeText(tc);
+      if (!copyMountedRef.current || copyGenRef.current !== thisGen) return;
+      setCopyStatus('copied');
+    } catch {
+      if (!copyMountedRef.current || copyGenRef.current !== thisGen) return;
+      setCopyStatus('failed');
+    }
+    if (copyMountedRef.current && copyGenRef.current === thisGen) {
+      copyTimerRef.current = window.setTimeout(() => {
+        if (copyMountedRef.current && copyGenRef.current === thisGen) {
+          setCopyStatus('idle');
+          copyTimerRef.current = null;
+        }
+      }, 2000);
+    }
+  };
 
   const selectedClip = clips.find((c) => c.clip_id === selected) ?? null;
 
@@ -606,6 +665,20 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       <div style={{ marginBottom: 'var(--space-2)', display: 'flex', gap: 'var(--space-3)', alignItems: 'center' }}>
         <span>Timeline — click to set playhead, click clip to select</span>
         <span className="StatusMono">playhead {timecode(playhead)}</span>
+        <button
+          type="button"
+          className="Button"
+          onClick={() => void onCopyPlayhead()}
+          disabled={grid === null}
+          aria-label="Copy playhead timecode to clipboard"
+          title="Copy playhead timecode"
+          style={{ padding: '2px 6px', fontSize: '11px' }}
+        >
+          {copyStatus === 'copied' ? '✓ Copied' : copyStatus === 'failed' ? '✗ Failed' : '⧉ Copy'}
+        </button>
+        <span aria-live="polite" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0,0,0,0)', whiteSpace: 'nowrap' }}>
+          {copyStatus === 'copied' ? 'Copied' : copyStatus === 'failed' ? 'Failed' : '\u00A0'}
+        </span>
         {playheadClip && (
           <span className="StatusMono" title={`clip start ${timecode(playheadClip.sequence_start)}`}>
             in {parseId(playheadClip.clip_id)?.value.toString(16) ?? playheadClip.clip_id} · {timecode(playheadLocal)} / {timecode(playheadClip.duration)}

@@ -110,6 +110,13 @@ export function OneTap({ setScreen }: OneTapProps) {
     dispatchStale({ type: 'dismiss' });
   };
 
+  const resetToDefaults = () => {
+    setStyle('Highlight');
+    setDurationPreset(30);
+    setCustomDuration('15');
+    setErrorMsg(null);
+  };
+
   const goToStudio = () => {
     if (jobId !== null && disposition !== 'running' && disposition !== 'pending') acknowledgeJob(jobId);
     setScreen('Studio');
@@ -233,6 +240,7 @@ export function OneTap({ setScreen }: OneTapProps) {
 
           <div className="Home-actions" style={{ marginTop: '20px' }}>
             <Button onClick={() => setScreen('Home')}>Back</Button>
+            <Button onClick={resetToDefaults}>Reset to defaults</Button>
             <Button primary onClick={() => void handleSubmit()} disabled={blockReason !== null}>
               {formKind === 'Regenerate' ? 'Regenerate tail' : 'Generate'}
             </Button>
