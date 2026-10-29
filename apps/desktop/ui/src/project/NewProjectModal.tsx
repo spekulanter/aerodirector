@@ -55,12 +55,25 @@ const RESOLUTION_PRESETS: ResolutionPreset[] = [
   { label: '720p (1280×720)', width: 1280, height: 720 },
 ];
 
+const DEFAULT_FRAME_RATE: FrameRate = '30000/1001';
+const DEFAULT_WIDTH = 3840;
+const DEFAULT_HEIGHT = 2160;
+
 export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalProps) {
-  const [frameRate, setFrameRate] = useState<FrameRate>('30000/1001');
-  const [width, setWidth] = useState(3840);
-  const [height, setHeight] = useState(2160);
+  const [frameRate, setFrameRate] = useState<FrameRate>(DEFAULT_FRAME_RATE);
+  const [width, setWidth] = useState(DEFAULT_WIDTH);
+  const [height, setHeight] = useState(DEFAULT_HEIGHT);
   const invalid =
     !Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 4294967295 || height > 4294967295;
+  
+  const isDirty = frameRate !== DEFAULT_FRAME_RATE || width !== DEFAULT_WIDTH || height !== DEFAULT_HEIGHT;
+  
+  const handleReset = () => {
+    setFrameRate(DEFAULT_FRAME_RATE);
+    setWidth(DEFAULT_WIDTH);
+    setHeight(DEFAULT_HEIGHT);
+  };
+  
   return (
     <Modal>
       <h2>New Project</h2>
@@ -135,6 +148,7 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
       </div>
       {invalid && <div style={{ color: 'var(--color-danger)' }}>Width and height must be positive integers.</div>}
       <div className="Modal-actions">
+        <Button onClick={handleReset} disabled={busy || !isDirty}>Reset to defaults</Button>
         <Button onClick={onCancel} disabled={busy}>Cancel</Button>
         <Button primary disabled={busy || invalid} onClick={() => onCreate(frameRate, width, height)}>
           Create
