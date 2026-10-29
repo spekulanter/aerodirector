@@ -18,6 +18,9 @@ import { ProjectProvider, useProject } from './project/store';
 import { JobProvider, useJobs } from './project/jobStore';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { resolveSaveShortcutAction } from './saveShortcut';
+import { computeWindowTitle } from './windowTitle';
+import { isTauriEnvironment } from './env';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 
 export type { Screen };
 
@@ -76,6 +79,15 @@ function Shell() {
   }, [busy, state, save, saveAs]);
 
   const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
+
+  useEffect(() => {
+    if (!isTauriEnvironment()) return;
+    const title = computeWindowTitle(projectName ?? null, state?.dirty ?? false);
+    getCurrentWindow().setTitle(title).catch(() => {
+      // Title update is best-effort; never block the UI on a window-manager failure.
+    });
+  }, [projectName, state?.dirty]);
+
   const status = state
     ? `${projectName ?? 'project'} · ${state.dirty ? 'unsaved changes' : 'saved'} · rev ${state.revision.revision}` +
       ` · undo:${state.revision.can_undo ? 'yes' : 'no'} redo:${state.revision.can_redo ? 'yes' : 'no'}`
