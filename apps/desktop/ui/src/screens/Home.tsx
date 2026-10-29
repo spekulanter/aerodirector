@@ -86,7 +86,11 @@ export function Home({ setScreen, onNewProject, onOpenProject }: HomeProps) {
       {recent.length === 0 ? (
         <div className="RecentProjects">
           <h2>Recent Projects</h2>
-          <EmptyState message="No recent projects yet. Open or create a project to see it here." />
+          <EmptyState
+            message="No recent projects yet. Open or create a project to see it here."
+            actionLabel="Create Project"
+            onAction={onNewProject}
+          />
         </div>
       ) : (
         <>
