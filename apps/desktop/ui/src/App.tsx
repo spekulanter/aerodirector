@@ -9,6 +9,7 @@ import { Button } from './components/Button';
 import { ErrorBanner } from './components/ErrorBanner';
 import { AboutDialog } from './components/AboutDialog';
 import { KeyboardShortcutsDialog } from './components/KeyboardShortcutsDialog';
+import { SettingsDialog } from './components/SettingsDialog';
 import { NewProjectModal } from './project/NewProjectModal';
 import { ProjectStatusDot } from './components/ProjectStatusDot';
 import { UnsavedChangesDialog } from './components/UnsavedChangesDialog';
@@ -20,7 +21,6 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { resolveSaveShortcutAction } from './saveShortcut';
 import { computeWindowTitle } from './windowTitle';
 import { isTauriEnvironment } from './env';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 
 export type { Screen };
 
@@ -30,6 +30,7 @@ function Shell() {
   const [showAbout, setShowAbout] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [pendingAction, setPendingAction] = useState<LifecycleAction | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
   const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, closeProject, undo, redo } =
     useProject();
   const { generationBusy } = useJobs();
@@ -203,6 +204,7 @@ function Shell() {
           <Button onClick={() => guardAction('close')} disabled={busy || state === null}>Close</Button>
           <Button onClick={() => void undo()} disabled={busy || generationBusy || !(state?.revision.can_undo ?? false)}>Undo</Button>
           <Button onClick={() => void redo()} disabled={busy || generationBusy || !(state?.revision.can_redo ?? false)}>Redo</Button>
+          <Button onClick={() => setShowSettings(true)}>Settings</Button>
           <Button onClick={() => setShowAbout(true)}>About</Button>
           <Button onClick={() => setShowShortcuts(true)}>?</Button>
         </div>
@@ -245,6 +247,7 @@ function Shell() {
           onCancel={handleCancel}
         />
       )}
+      {showSettings && <SettingsDialog onClose={() => setShowSettings(false)} />}
     </div>
   );
 }
