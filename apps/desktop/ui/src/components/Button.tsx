@@ -1,22 +1,15 @@
-import type { CSSProperties, ReactNode } from 'react';
+import type { ButtonHTMLAttributes } from 'react';
 
-interface ButtonProps {
-  children?: ReactNode;
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   primary?: boolean;
-  disabled?: boolean;
-  onClick?: () => void;
-  style?: CSSProperties;
-  'aria-label'?: string;
 }
 
-export function Button({ children, primary, disabled, onClick, style, 'aria-label': ariaLabel }: ButtonProps) {
+export function Button({ primary, className, type = 'button', ...props }: ButtonProps) {
   return (
     <button
-      className={`Button ${primary ? 'Button--primary' : ''}`}
-      disabled={disabled}
-      onClick={onClick}
-      style={style}
-      aria-label={ariaLabel}
-    >{children}</button>
+      {...props}
+      type={type}
+      className={['Button', primary ? 'Button--primary' : '', className].filter(Boolean).join(' ')}
+    />
   );
 }

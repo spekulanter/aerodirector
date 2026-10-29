@@ -194,8 +194,8 @@ function ClipInfoSection({ clip, media, sequenceRate, edit, busy, mode }: ClipIn
   }, [clip.media_id]);
 
   const sourceFilename = useMemo(() => {
-    const media = findMediaById(media, clip.media_id);
-    return media ? extractFilename(media.original_path) : null;
+    const sourceMedia = findMediaById(media, clip.media_id);
+    return sourceMedia ? extractFilename(sourceMedia.original_path) : null;
   }, [media, clip.media_id]);
 
   return (
