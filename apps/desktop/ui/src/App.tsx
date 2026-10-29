@@ -23,6 +23,7 @@ import { isTauriEnvironment } from './env';
 import { nativeApi } from './api/native';
 import { revealStatusLabel, revealStatusAriaLabel } from './topbarShowInFolder';
 import type { RevealStatus } from './topbarShowInFolder';
+import { openUtilityWindow } from './utils/openUtilityWindow';
 
 export type { Screen };
 
@@ -35,6 +36,7 @@ function Shell() {
   const [revealStatus, setRevealStatus] = useState<'idle' | 'revealed' | 'failed'>('idle');
   const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const revealGenerationRef = useRef(0);
+  const [utilityWindowError, setUtilityWindowError] = useState<string | null>(null);
   const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, closeProject, undo, redo } =
     useProject();
   const { generationBusy } = useJobs();
@@ -121,6 +123,13 @@ function Shell() {
           revealTimerRef.current = null;
         }
       }, 2000);
+    }
+  };
+
+  const handleOpenBitrateCalculator = async () => {
+    const error = await openUtilityWindow('bitrate');
+    if (error) {
+      setUtilityWindowError(error);
     }
   };
 
@@ -257,6 +266,7 @@ function Shell() {
           </Button>
           <Button onClick={() => void undo()} disabled={busy || generationBusy || !(state?.revision.can_undo ?? false)}>Undo</Button>
           <Button onClick={() => void redo()} disabled={busy || generationBusy || !(state?.revision.can_redo ?? false)}>Redo</Button>
+          <Button onClick={handleOpenBitrateCalculator}>Bitrate Calc</Button>
           <Button onClick={() => setShowAbout(true)}>About</Button>
           <Button onClick={() => setShowShortcuts(true)}>?</Button>
         </div>
@@ -266,6 +276,7 @@ function Shell() {
         </div>
       </div>
       {failure && <ErrorBanner message={`${failure.code}: ${failure.message}`} onDismiss={dismissFailure} />}
+      {utilityWindowError && <ErrorBanner message={utilityWindowError} onDismiss={() => setUtilityWindowError(null)} />}
       {notice && <div className="Notice">{notice}</div>}
       <div className="Screen">
         {screen === 'Home' && <Home setScreen={setScreen} onNewProject={() => guardAction('new')} onOpenProject={() => guardAction('open')} />}
