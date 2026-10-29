@@ -349,7 +349,10 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
     let graph_script = std::fs::read_to_string(dir.join("mix.filter")).unwrap();
     assert!(graph_script.contains("[3:a:0]"));
     assert_eq!(graph_script.matches("xfade=transition=fade").count(), 2);
-    assert!(graph_script.contains("concat=n=3:v=0:a=1[outa]"));
+    // Transition overlaps shorten the video, so the audio concat is trimmed to
+    // the video timeline extent before the BGM mix.
+    assert!(graph_script.contains("concat=n=3:v=0:a=1[aconc]"));
+    assert!(graph_script.contains("[aconc]atrim=end="));
     let probe = ffmpeg_command(
         &ff,
         ["-v", "error", "-i"]

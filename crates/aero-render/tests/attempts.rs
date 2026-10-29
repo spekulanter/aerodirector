@@ -318,7 +318,9 @@ fn unrelated_render_error_does_not_retry_without_music_or_warn_about_music() {
         }
     }
 
-    let fixture = Fixture::new(Rational32::new(60_000, 1001), 60);
+    // Uniform 29.97 sources: CUDA decode is not skipped, so the full 9-attempt
+    // chain (3 NVENC + 2 + 2 + 2) runs. Mixed rates skip CUDA (8 attempts).
+    let fixture = Fixture::new(Rational32::new(30_000, 1001), 30);
     let soundtrack = fixture.dir.join("valid-soundtrack.wav");
     // Minimal mono PCM WAV, enough for ffprobe to establish an audio stream.
     let data_len = 48_000u32 * 2;

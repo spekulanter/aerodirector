@@ -606,11 +606,11 @@ impl Compiler {
         let removed = delta.0.abs();
         match edge {
             Edge::In if delta.0 > 0 && after.audio_fade_in.0 > 0 => {
-                let reduced = after.audio_fade_in.0.saturating_sub(removed);
+                let reduced = after.audio_fade_in.0.saturating_sub(removed).max(0);
                 after.audio_fade_in = SeqTime((reduced / grid) * grid);
             }
             Edge::Out if delta.0 < 0 && after.audio_fade_out.0 > 0 => {
-                let reduced = after.audio_fade_out.0.saturating_sub(removed);
+                let reduced = after.audio_fade_out.0.saturating_sub(removed).max(0);
                 after.audio_fade_out = SeqTime((reduced / grid) * grid);
             }
             _ => {}
@@ -673,7 +673,7 @@ impl Compiler {
                 // Reduce fade_out by the removed duration from the end.
                 let audio_grid = AUDIO_GRID.sample_flicks();
                 if after.audio_fade_out.0 > 0 {
-                    let reduced = after.audio_fade_out.0.saturating_sub(removed_dur);
+                    let reduced = after.audio_fade_out.0.saturating_sub(removed_dur).max(0);
                     after.audio_fade_out = SeqTime((reduced / audio_grid) * audio_grid);
                 }
                 clamp_fades(&mut after);
@@ -695,7 +695,7 @@ impl Compiler {
                 // Reduce fade_in by the removed duration from the start.
                 let audio_grid = AUDIO_GRID.sample_flicks();
                 if after.audio_fade_in.0 > 0 {
-                    let reduced = after.audio_fade_in.0.saturating_sub(removed_dur);
+                    let reduced = after.audio_fade_in.0.saturating_sub(removed_dur).max(0);
                     after.audio_fade_in = SeqTime((reduced / audio_grid) * audio_grid);
                 }
                 clamp_fades(&mut after);

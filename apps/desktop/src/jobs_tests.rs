@@ -1848,7 +1848,7 @@ fn real_flight_import_edit_reopen_preview_and_exports() {
         let job = start_render(
             &state,
             None,
-            Some((preset, destination.clone(), false)),
+            Some((preset, destination.clone(), false, false)),
             cache.clone(),
             emit.clone(),
         )

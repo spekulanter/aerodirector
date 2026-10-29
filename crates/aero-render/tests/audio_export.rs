@@ -51,7 +51,8 @@ fn ffprobe() -> Option<PathBuf> {
 /// Tests should call this at the start when FFmpeg is required.
 fn require_ffmpeg() -> PathBuf {
     let ff = ffmpeg().expect("AERO_FFMPEG must be set for audio export tests");
-    if !ff.exists() {
+    // A bare name (the default) is resolved through PATH by the spawn below.
+    if ff.components().count() > 1 && !ff.exists() {
         panic!(
             "FFmpeg not found at {:?}. Set AERO_FFMPEG to a valid FFmpeg binary path.",
             ff
@@ -75,7 +76,7 @@ fn require_ffmpeg() -> PathBuf {
 /// Verify ffprobe is available and working. Panics if required but unavailable.
 fn require_ffprobe() -> PathBuf {
     let probe = ffprobe().expect("AERO_FFPROBE must be set for audio export tests");
-    if !probe.exists() {
+    if probe.components().count() > 1 && !probe.exists() {
         panic!(
             "FFprobe not found at {:?}. Set AERO_FFPROBE to a valid FFprobe binary path.",
             probe
