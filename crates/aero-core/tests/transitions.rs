@@ -2,7 +2,7 @@
 
 use aero_core::command::{Command, compile};
 use aero_core::ids::{ClipId, MediaId};
-use aero_core::model::{ClipContent, MediaRegistry, Project, V1};
+use aero_core::model::{ClipContent, MediaRegistry, Project, TransitionKind, V1};
 use aero_core::source::SourceMap;
 use aero_core::time::{FrameRate, Rational32, SeqTime, SrcTime};
 
@@ -54,6 +54,10 @@ fn transition_field_defaults_to_zero() {
 
     let clip = project_after.find_clip(ClipId(1)).unwrap().1;
     assert_eq!(clip.transition_in_frames, 0);
+    let legacy_json = serde_json::to_value(clip).unwrap();
+    assert!(legacy_json.get("transition_kind").is_none());
+    let restored: aero_core::model::Clip = serde_json::from_value(legacy_json).unwrap();
+    assert_eq!(restored.transition_kind, TransitionKind::Fade);
 }
 
 #[test]
@@ -75,6 +79,7 @@ fn set_transition_command_updates_clip() {
 
     // Set transition
     let cmd = Command::SetTransition {
+        kind: TransitionKind::WipeLeft,
         clip: ClipId(1),
         frames: 24,
     };
@@ -83,6 +88,7 @@ fn set_transition_command_updates_clip() {
 
     let clip = project.find_clip(ClipId(1)).unwrap().1;
     assert_eq!(clip.transition_in_frames, 24);
+    assert_eq!(clip.transition_kind, TransitionKind::WipeLeft);
 }
 
 #[test]
@@ -104,6 +110,7 @@ fn set_transition_undo_restores_zero() {
 
     // Set transition
     let cmd = Command::SetTransition {
+        kind: TransitionKind::Fade,
         clip: ClipId(1),
         frames: 24,
     };
@@ -116,6 +123,30 @@ fn set_transition_undo_restores_zero() {
 
     let clip = project.find_clip(ClipId(1)).unwrap().1;
     assert_eq!(clip.transition_in_frames, 0);
+    assert_eq!(clip.transition_kind, TransitionKind::Fade);
+}
+
+#[test]
+fn transition_kinds_are_closed_and_serialize_legacy_fade_by_default() {
+    let names = [
+        (TransitionKind::Fade, "fade"),
+        (TransitionKind::WipeLeft, "wipeleft"),
+        (TransitionKind::WipeRight, "wiperight"),
+        (TransitionKind::WipeUp, "wipeup"),
+        (TransitionKind::WipeDown, "wipedown"),
+        (TransitionKind::SlideLeft, "slideleft"),
+        (TransitionKind::SlideRight, "slideright"),
+        (TransitionKind::SlideUp, "slideup"),
+        (TransitionKind::SlideDown, "slidedown"),
+    ];
+    for (kind, filter_name) in names {
+        assert_eq!(kind.xfade_name(), filter_name);
+        assert_eq!(
+            serde_json::to_string(&kind).unwrap(),
+            format!("\"{filter_name}\"")
+        );
+    }
+    assert!(serde_json::from_str::<TransitionKind>("\"arbitrary_filter\"").is_err());
 }
 
 #[test]
@@ -125,10 +156,12 @@ fn backward_compatible_serialization_omits_zero_transition() {
         seq: aero_core::time::SeqRange::new(SeqTime(0), SeqTime(10 * F)),
         content: media_content(),
         protected: true,
+        muted: false,
         audio_gain_db: 0.0,
         audio_fade_in: SeqTime::ZERO,
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
+        transition_kind: aero_core::model::TransitionKind::Fade,
     };
 
     let json = serde_json::to_string(&clip).unwrap();
@@ -144,10 +177,12 @@ fn backward_compatible_deserialization_defaults_to_zero() {
         seq: aero_core::time::SeqRange::new(SeqTime(0), SeqTime(10 * F)),
         content: media_content(),
         protected: true,
+        muted: false,
         audio_gain_db: 0.0,
         audio_fade_in: SeqTime::ZERO,
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
+        transition_kind: aero_core::model::TransitionKind::Fade,
     };
 
     let mut json_value = serde_json::to_value(&clip).unwrap();
@@ -167,10 +202,12 @@ fn serialization_includes_nonzero_transition() {
         seq: aero_core::time::SeqRange::new(SeqTime(0), SeqTime(10 * F)),
         content: media_content(),
         protected: true,
+        muted: false,
         audio_gain_db: 0.0,
         audio_fade_in: SeqTime::ZERO,
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 24,
+        transition_kind: aero_core::model::TransitionKind::Fade,
     };
 
     let json = serde_json::to_string(&clip).unwrap();

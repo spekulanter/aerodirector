@@ -39,6 +39,7 @@ pub struct RenderSegment {
     pub audio_fade_in: SeqTime,
     pub audio_fade_out: SeqTime,
     pub transition_in_frames: u64,
+    pub transition_kind: aero_core::model::TransitionKind,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -155,6 +156,7 @@ impl RenderGraph {
                 audio_fade_in: clip.audio_fade_in,
                 audio_fade_out: clip.audio_fade_out,
                 transition_in_frames: clip.transition_in_frames,
+                transition_kind: clip.transition_kind,
             });
             expected_seq = sequence_end;
         }
@@ -494,9 +496,16 @@ fn filter_script_for_decode(
                 let offset_secs = offset_frames as f64 / fps;
                 #[allow(clippy::float_arithmetic)]
                 let duration_secs = transition_frames as f64 / fps;
+                // The closed enum maps to a fixed filter name; no free-form text reaches FFmpeg.
+                let xfade_type = s.transition_kind.xfade_name();
                 script.push_str(&format!(
-                    "{}{}xfade=transition=fade:duration={}:offset={}{};\n",
-                    current_label, video_labels[i], duration_secs, offset_secs, out_label
+                    "{}{}xfade=transition={}:duration={}:offset={}{};\n",
+                    current_label,
+                    video_labels[i],
+                    xfade_type,
+                    duration_secs,
+                    offset_secs,
+                    out_label
                 ));
                 cumulative_frames += s.frame_count - transition_frames;
             } else {
@@ -1541,6 +1550,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
+                transition_kind: aero_core::model::TransitionKind::Fade,
             }],
             total_frames: 30,
         };
@@ -1705,6 +1715,7 @@ mod tests {
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
+            transition_kind: aero_core::model::TransitionKind::Fade,
         };
         let graph = RenderGraph {
             frame_rate: rate,
@@ -1777,6 +1788,7 @@ mod tests {
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
+            transition_kind: aero_core::model::TransitionKind::Fade,
         };
 
         // Test 1: First segment has nonzero transition (should be ignored).
@@ -1853,11 +1865,13 @@ mod tests {
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
+            transition_kind: aero_core::model::TransitionKind::Fade,
         };
 
         // Test: Transition (50 frames) exceeds both preceding clip (30 frames) and current clip (20 frames).
         // Must be clamped to min(30, 20) = 20 to prevent underflow.
-        let segments = vec![segment(0, 30, 0), segment(30, 20, 50)];
+        let mut segments = vec![segment(0, 30, 0), segment(30, 20, 50)];
+        segments[1].transition_kind = aero_core::model::TransitionKind::WipeLeft;
         let effective_overlap = compute_effective_transition_overlap(&segments);
 
         // The effective overlap must be the clamped value (20), not the requested value (50).
@@ -1920,6 +1934,10 @@ mod tests {
             script.contains("duration=0.666"),
             "Duration must be clamped. Script: {script}"
         );
+        assert!(
+            script.contains("xfade=transition=wipeleft"),
+            "Only the selected fixed transition filter is emitted. Script: {script}"
+        );
         // Verify no negative values or invalid offsets.
         assert!(
             !script.contains("offset=-"),
@@ -1952,6 +1970,7 @@ mod tests {
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
+            transition_kind: aero_core::model::TransitionKind::Fade,
         };
 
         // 4 segments of 150 frames each with 24-frame dissolves (Cinematic).
@@ -2010,6 +2029,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
+                transition_kind: aero_core::model::TransitionKind::Fade,
             },
             RenderSegment {
                 media_id: MediaId(2),
@@ -2025,6 +2045,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 24,
+                transition_kind: aero_core::model::TransitionKind::Fade,
             },
         ];
         let graph = RenderGraph {
@@ -2143,6 +2164,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
+                transition_kind: aero_core::model::TransitionKind::Fade,
             }],
             total_frames: 30,
         };
@@ -2208,6 +2230,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
+                transition_kind: aero_core::model::TransitionKind::Fade,
             }],
             total_frames: 30,
         };
@@ -2462,6 +2485,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
+                transition_kind: aero_core::model::TransitionKind::Fade,
             },
             RenderSegment {
                 media_id: MediaId(2),
@@ -2477,6 +2501,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 24,
+                transition_kind: aero_core::model::TransitionKind::Fade,
             },
             RenderSegment {
                 media_id: MediaId(3),
@@ -2492,6 +2517,7 @@ mod tests {
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 24,
+                transition_kind: aero_core::model::TransitionKind::Fade,
             },
         ];
         let graph = RenderGraph {

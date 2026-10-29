@@ -6,8 +6,15 @@ import type { EditRequest, MediaDescriptor, TimelineClip } from '../bindings';
 import { prepareGain, prepareFade, dedupCommit, FLICKS_PER_SEC } from './inspectorAudioDedup';
 import { protectionToggle } from './protectionModel';
 import { prepareTransitionFrames, dedupTransitionCommit, transitionRecoveryValue } from './transitionModel';
-import { transitionDurationAction, transitionPresetAction } from './transitionPresetModel';
-import type { TransitionPresetKey } from './transitionPresetModel';
+import {
+  transitionDurationAction,
+  transitionPresetAction,
+  transitionKindAction,
+  resolveTransitionKind,
+  TRANSITION_KINDS,
+  TRANSITION_KIND_LABELS,
+} from './transitionPresetModel';
+import type { TransitionPresetKey, TransitionKind } from './transitionPresetModel';
 import { formatSeqTime, parseFrameRate, exactTimeToFrame, formatFrameTimecode, frameFlicks } from '../api/time';
 import { parseId } from '../api/ids';
 import { formatSequenceRateDisplay, formatTotalDuration, computeTimelineDurationFlicks } from './timelineSummary.ts';
@@ -798,7 +805,7 @@ function TransitionSection({ clip, edit }: TransitionSectionProps) {
     const value = dedupTransitionCommit(prepared, lastCommitted.current);
     if (value !== null) {
       lastCommitted.current = value;
-      void edit({ type: 'set_transition', clip_id: clip.clip_id, frames: value }).then((ok) => {
+      void edit({ type: 'set_transition', clip_id: clip.clip_id, frames: value, kind: clip.transition_kind }).then((ok) => {
         if (!ok) {
           // Rejected — restore the actual persisted value so the input
           // does not display a value that was not persisted.
@@ -866,6 +873,7 @@ function TransitionPresetSection({ clip, sequenceRate, edit, busy, mode }: Trans
   const currentFrames = clip.transition_in_frames;
   const currentSeconds = currentFrames / fps;
 
+  const currentKind = resolveTransitionKind(clip);
   const [inFlight, setInFlight] = useState(false);
   const [durationSeconds, setDurationSeconds] = useState(currentSeconds.toFixed(3));
 
@@ -875,6 +883,17 @@ function TransitionPresetSection({ clip, sequenceRate, edit, busy, mode }: Trans
 
   const parsedDuration = durationSeconds.trim() === '' ? Number.NaN : Number(durationSeconds);
   const durationAction = transitionDurationAction({ clip, seconds: parsedDuration, fps, mode, busy });
+
+  const applyKind = async (kind: TransitionKind) => {
+    const action = transitionKindAction({ clip, kind, fps, mode, busy });
+    if (action.kind !== 'ready' || inFlight) return;
+    setInFlight(true);
+    try {
+      await edit(action.request);
+    } finally {
+      setInFlight(false);
+    }
+  };
 
   const applyDuration = async () => {
     if (durationAction.kind !== 'ready' || inFlight) return;
@@ -901,7 +920,35 @@ function TransitionPresetSection({ clip, sequenceRate, edit, busy, mode }: Trans
     <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 'var(--space-2)', marginBottom: 'var(--space-2)' }}>
       <h4 style={{ fontSize: '13px', marginBottom: 'var(--space-2)' }}>Transition presets</h4>
       <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
-        Dissolve · Current: {currentFrames} frames ({currentSeconds.toFixed(2)}s)
+        {TRANSITION_KIND_LABELS[currentKind]} · Current: {currentFrames} frames ({currentSeconds.toFixed(2)}s)
+      </div>
+      <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginBottom: 'var(--space-2)' }}>
+        {TRANSITION_KINDS.map((kind) => {
+          const isActive = kind === currentKind;
+          return (
+            <button
+              key={kind}
+              type="button"
+              onClick={() => void applyKind(kind)}
+              disabled={mode === 'demo' || busy || inFlight}
+              aria-label={`${TRANSITION_KIND_LABELS[kind]} transition style`}
+              aria-disabled={mode === 'demo' || busy || inFlight}
+              title={`Apply ${TRANSITION_KIND_LABELS[kind].toLowerCase()} transition style`}
+              style={{
+                background: isActive ? 'var(--color-primary)' : 'none',
+                color: isActive ? 'white' : 'var(--color-text)',
+                border: '1px solid var(--color-border)',
+                borderRadius: '3px',
+                fontSize: '11px',
+                padding: '2px 8px',
+                cursor: mode === 'demo' || busy || inFlight ? 'not-allowed' : 'pointer',
+                opacity: mode === 'demo' || busy || inFlight ? 0.6 : 1,
+              }}
+            >
+              {TRANSITION_KIND_LABELS[kind]}
+            </button>
+          );
+        })}
       </div>
       <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
         {TRANSITION_PRESET_KEYS.map((preset) => {
@@ -913,7 +960,7 @@ function TransitionPresetSection({ clip, sequenceRate, edit, busy, mode }: Trans
               type="button"
               onClick={() => void applyPreset(preset)}
               disabled={action.kind === 'disabled' || inFlight}
-              aria-label={`${action.label} dissolve transition`}
+              aria-label={`${action.label} transition duration`}
               aria-disabled={action.kind === 'disabled' || inFlight}
               title={action.kind === 'ready' ? action.description : action.reason}
               style={{
@@ -942,7 +989,7 @@ function TransitionPresetSection({ clip, sequenceRate, edit, busy, mode }: Trans
           value={durationSeconds}
           onChange={(event) => setDurationSeconds(event.target.value)}
           disabled={mode === 'demo' || busy || inFlight}
-          aria-label="Custom dissolve duration in seconds"
+          aria-label="Custom transition duration in seconds"
           style={{ width: '72px', fontSize: '11px' }}
         />
         <button
@@ -956,7 +1003,7 @@ function TransitionPresetSection({ clip, sequenceRate, edit, busy, mode }: Trans
         </button>
       </div>
       <div style={{ fontSize: '10px', color: 'var(--color-text-muted)', marginTop: '4px' }}>
-        Duration rounds to frames and may be shortened to fit the clips. Native preview and export use the same dissolve; browser demo preview is unavailable.
+        Duration rounds to frames and may be shortened to fit the clips. Native preview and export use the same transition; browser demo preview is unavailable.
       </div>
     </div>
   );

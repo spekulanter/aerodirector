@@ -32,6 +32,7 @@ export function applyFadeTransition(
     type: 'set_transition' as const,
     clip_id: clip.clip_id,
     frames: transitionFrames,
+    kind: 'fade',
   }));
 }
 

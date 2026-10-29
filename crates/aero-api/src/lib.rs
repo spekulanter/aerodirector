@@ -133,11 +133,12 @@ pub enum EditRequest {
         clip_id: ClipId,
         duration: SeqTime,
     },
-    /// Set per-clip transition duration in frames (0 = hard cut).
+    /// Set per-clip transition duration and kind (0 = hard cut).
     SetTransition {
         clip_id: ClipId,
         #[cfg_attr(feature = "specta", specta(type = u32))]
         frames: u64,
+        kind: aero_core::model::TransitionKind,
     },
     /// Set or clear the project-level background music track.
     SetBackgroundMusic {
@@ -172,6 +173,7 @@ pub struct TimelineClip {
     pub audio_fade_out: SeqTime,
     #[cfg_attr(feature = "specta", specta(type = u32))]
     pub transition_in_frames: u64,
+    pub transition_kind: aero_core::model::TransitionKind,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -461,6 +463,10 @@ impl ProjectSession {
                 clip: clip_id,
                 protected,
             },
+            EditRequest::SetMuted { clip_id, muted } => Command::ToggleMute {
+                clip: clip_id,
+                muted,
+            },
             EditRequest::SetPinnedRange {
                 track_id,
                 range,
@@ -499,9 +505,14 @@ impl ProjectSession {
                 clip: clip_id,
                 duration,
             },
-            EditRequest::SetTransition { clip_id, frames } => Command::SetTransition {
+            EditRequest::SetTransition {
+                clip_id,
+                frames,
+                kind,
+            } => Command::SetTransition {
                 clip: clip_id,
                 frames,
+                kind,
             },
             EditRequest::SetBackgroundMusic {
                 file_path,
@@ -618,10 +629,12 @@ impl ProjectSession {
                         source_in,
                         source_out,
                         protected: clip.protected,
+                        muted: clip.muted,
                         audio_gain_db: clip.audio_gain_db,
                         audio_fade_in: clip.audio_fade_in,
                         audio_fade_out: clip.audio_fade_out,
                         transition_in_frames: clip.transition_in_frames,
+                        transition_kind: clip.transition_kind,
                     });
                 }
             }

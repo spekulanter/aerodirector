@@ -256,7 +256,7 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
 /**
  * Set per-clip transition duration in frames (0 = hard cut).
  */
-{ type: "set_transition"; clip_id: string; frames: number }
+{ type: "set_transition"; clip_id: string; frames: number; kind: TransitionKind }
 /**
  * Exact seconds, used for offsets and mapped instants. Public fields permit
  * typed validation of untrusted input. Canonical form is reduced, den > 0;
@@ -345,8 +345,10 @@ export type SourceRuleKind =
  */
 export type SrcTime = { ticks: string; time_base: Rational32 }
 export type Thumbnail = { media_id: string; path: string }
-export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime; protected: boolean; muted: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number }
+export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime; protected: boolean; muted: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number; transition_kind: TransitionKind }
 export type TimelineView = { clips: TimelineClip[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
+/** Fixed transition styles; each maps to a renderer filter allowlisted in Rust. */
+export type TransitionKind = "fade" | "wipeleft" | "wiperight" | "wipeup" | "wipedown" | "slideleft" | "slideright" | "slideup" | "slidedown"
 
 /** tauri-specta globals **/
 

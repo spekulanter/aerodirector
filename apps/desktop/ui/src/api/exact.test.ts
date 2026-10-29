@@ -60,10 +60,12 @@ const clip = (start: number, duration: number) => ({
   source_in: { num: '0', den: '1' },
   source_out: { num: '1', den: '1' },
   protected: false,
+  muted: false,
   audio_gain_db: 0,
   audio_fade_in: 0,
   audio_fade_out: 0,
   transition_in_frames: 0,
+  transition_kind: 'fade' as const,
 });
 assertEqual(deriveGridFlicks([clip(0, 23543520), clip(23543520, 47087040)]), 23543520n, 'grid from starts+durations');
 assertEqual(deriveGridFlicks([]), null, 'empty timeline has no derivable grid');

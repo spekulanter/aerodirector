@@ -1,8 +1,9 @@
 // Self-asserting script for transitionPresetModel.ts
 // Run with: node --experimental-strip-types transitionPresetModel.test.ts
 
-import { transitionDurationAction, transitionPresetAction } from './transitionPresetModel.ts';
+import { resolveTransitionKind, transitionDurationAction, transitionKindAction, transitionPresetAction } from './transitionPresetModel.ts';
 import type { TimelineClip } from '../bindings.ts';
+import type { TransitionKind } from './transitionPresetModel.ts';
 
 type TestAssert = {
   equal<Actual, Expected extends Actual>(actual: Actual, expected: Expected, message?: string): asserts actual is Expected;
@@ -18,7 +19,7 @@ const assert: TestAssert = {
   },
 };
 
-function makeClip(clipId: string, transitionFrames = 0): TimelineClip {
+function makeClip(clipId: string, transitionFrames = 0, transitionKind: TransitionKind = 'fade'): TimelineClip {
   return {
     clip_id: clipId,
     media_id: `media-${clipId}`,
@@ -32,6 +33,7 @@ function makeClip(clipId: string, transitionFrames = 0): TimelineClip {
     audio_fade_in: 0,
     audio_fade_out: 0,
     transition_in_frames: transitionFrames,
+    transition_kind: transitionKind,
   };
 }
 
@@ -202,6 +204,40 @@ function makeClip(clipId: string, transitionFrames = 0): TimelineClip {
     if (result.request.type === 'set_transition') assert.equal(result.request.frames, 16);
   }
   console.log('✓ Custom duration rounds seconds to frames at sequence fps');
+}
+
+// Changing the kind preserves the existing duration and targets the selected clip.
+{
+  const result = transitionKindAction({
+    clip: makeClip('kind-clip', 24, 'fade'),
+    kind: 'wipeleft',
+    fps: 24,
+    mode: 'native',
+    busy: false,
+  });
+  assert.equal(result.kind, 'ready');
+  if (result.kind === 'ready') {
+    assert.equal(result.request.type, 'set_transition');
+    if (result.request.type === 'set_transition') {
+      assert.equal(result.request.clip_id, 'kind-clip');
+      assert.equal(result.request.frames, 24);
+      assert.equal(result.request.kind, 'wipeleft');
+    }
+  }
+  console.log('✓ Transition kind change preserves duration');
+}
+
+// Existing clips keep their selected fixed kind when duration presets are applied.
+{
+  const clip = makeClip('preset-clip', 24, 'slideup');
+  assert.equal(resolveTransitionKind(clip), 'slideup');
+  const result = transitionPresetAction({ clip, preset: 'FADE_SHORT', fps: 24, mode: 'native', busy: false });
+  assert.equal(result.kind, 'ready');
+  if (result.kind === 'ready' && result.request.type === 'set_transition') {
+    assert.equal(result.request.kind, 'slideup');
+    assert.equal(result.request.frames, 12);
+  }
+  console.log('✓ Duration preset preserves selected transition kind');
 }
 
 console.log('\n✅ All transition model tests passed');

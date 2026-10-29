@@ -39,9 +39,12 @@ function makeClip(clipId: string, mediaId: string, start: number, duration: numb
     source_in: { num: '0', den: '1' },
     source_out: { num: String(duration), den: '1' },
     protected: protected_,
+    muted: false,
     audio_gain_db: 0,
     audio_fade_in: 0,
     audio_fade_out: 0,
+    transition_in_frames: 0,
+    transition_kind: 'fade',
   };
 }
 

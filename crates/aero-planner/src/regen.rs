@@ -1141,6 +1141,7 @@ fn materialize_gap(
             score: c.score,
             reasons: c.reasons.to_vec(),
             transition_in_frames: 0,
+            transition_kind: aero_core::model::TransitionKind::Fade,
         });
     }
     Ok((clips, index_to_clip_id))

@@ -20,10 +20,12 @@ function clip(id: string, start: number, duration: number, sourceIn: ExactTime, 
     source_in: sourceIn,
     source_out: sourceOut,
     protected: prot,
+    muted: false,
     audio_gain_db: 0,
     audio_fade_in: 0,
     audio_fade_out: 0,
     transition_in_frames: 0,
+    transition_kind: 'fade',
   };
 }
 

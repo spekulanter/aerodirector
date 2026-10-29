@@ -113,6 +113,7 @@ pub struct PlannedClip {
     pub reasons: Vec<String>,
     /// Transition duration in frames (0 = hard cut). Cinematic uses 24-frame dissolve.
     pub transition_in_frames: u64,
+    pub transition_kind: aero_core::model::TransitionKind,
 }
 
 impl PlannedClip {
@@ -164,6 +165,7 @@ impl Plan {
                 reqs.push(EditRequest::SetTransition {
                     clip_id: clip.clip_id,
                     frames: clip.transition_in_frames,
+                    kind: clip.transition_kind,
                 });
             }
         }
@@ -489,6 +491,7 @@ fn materialize(
             score: c.score,
             reasons: c.reasons.to_vec(),
             transition_in_frames,
+            transition_kind: aero_core::model::TransitionKind::Fade,
         });
     }
     let outcomes = pool

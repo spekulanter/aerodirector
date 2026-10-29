@@ -15,9 +15,9 @@ use crate::time::{SeqRange, SeqTime};
 use serde::{Deserialize, Serialize};
 
 pub const RECEIPT_VERSION: u32 = 1;
-/// Bumped to 2 for SetAudioGain/SetAudioFadeIn/SetAudioFadeOut command
-/// variants. Older rows with version 1 cannot represent audio commands.
-pub const DIGEST_VERSION: u32 = 2;
+/// Bumped to 3 for typed per-clip transition kinds. Version-1 and version-2
+/// rows retain their previous serialized meaning (fade is the default).
+pub const DIGEST_VERSION: u32 = 3;
 const DIGEST_DOMAIN: &[u8] = b"aerodirector/mutation-input/v1\n";
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -455,6 +455,10 @@ enum ReceiptCommand {
         clip: ClipId,
         protected: bool,
     },
+    ToggleMute {
+        clip: ClipId,
+        muted: bool,
+    },
     TogglePinnedRange {
         track: TrackId,
         seq: ReceiptRange,
@@ -481,6 +485,8 @@ enum ReceiptCommand {
     SetTransition {
         clip: ClipId,
         frames: u64,
+        #[serde(default)]
+        kind: crate::model::TransitionKind,
     },
     SetBackgroundMusic {
         file_path: Option<std::path::PathBuf>,
@@ -536,6 +542,7 @@ impl From<Command> for ReceiptCommand {
             Command::ToggleProtection { clip, protected } => {
                 Self::ToggleProtection { clip, protected }
             }
+            Command::ToggleMute { clip, muted } => Self::ToggleMute { clip, muted },
             Command::TogglePinnedRange { pinned, add } => Self::TogglePinnedRange {
                 track: pinned.track,
                 seq: ReceiptRange {
@@ -548,7 +555,9 @@ impl From<Command> for ReceiptCommand {
             Command::SetAudioGain { clip, gain_db } => Self::SetAudioGain { clip, gain_db },
             Command::SetAudioFadeIn { clip, duration } => Self::SetAudioFadeIn { clip, duration },
             Command::SetAudioFadeOut { clip, duration } => Self::SetAudioFadeOut { clip, duration },
-            Command::SetTransition { clip, frames } => Self::SetTransition { clip, frames },
+            Command::SetTransition { clip, frames, kind } => {
+                Self::SetTransition { clip, frames, kind }
+            }
             Command::SetBackgroundMusic {
                 file_path,
                 volume_db,
@@ -602,6 +611,7 @@ impl From<ReceiptCommand> for Command {
             ReceiptCommand::ToggleProtection { clip, protected } => {
                 Self::ToggleProtection { clip, protected }
             }
+            ReceiptCommand::ToggleMute { clip, muted } => Self::ToggleMute { clip, muted },
             ReceiptCommand::TogglePinnedRange { track, seq, add } => Self::TogglePinnedRange {
                 pinned: crate::model::PinnedRange {
                     track,
@@ -617,7 +627,9 @@ impl From<ReceiptCommand> for Command {
             ReceiptCommand::SetAudioFadeOut { clip, duration } => {
                 Self::SetAudioFadeOut { clip, duration }
             }
-            ReceiptCommand::SetTransition { clip, frames } => Self::SetTransition { clip, frames },
+            ReceiptCommand::SetTransition { clip, frames, kind } => {
+                Self::SetTransition { clip, frames, kind }
+            }
             ReceiptCommand::SetBackgroundMusic {
                 file_path,
                 volume_db,

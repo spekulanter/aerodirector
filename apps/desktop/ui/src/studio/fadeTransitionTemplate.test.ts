@@ -51,6 +51,7 @@ function makeClip(clipId: string): TimelineClip {
     audio_fade_in: 0,
     audio_fade_out: 0,
     transition_in_frames: 0,
+    transition_kind: 'fade',
   };
 }
 

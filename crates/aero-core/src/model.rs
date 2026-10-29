@@ -20,6 +20,44 @@ use crate::time::{
 /// Audio item boundaries are 48 kHz sample multiples (14,700 flicks).
 pub const AUDIO_GRID: SampleRate = SampleRate::Hz48000;
 
+/// Per-clip transition style. Every variant maps to a fixed renderer filter name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "lowercase")]
+pub enum TransitionKind {
+    #[default]
+    Fade,
+    WipeLeft,
+    WipeRight,
+    WipeUp,
+    WipeDown,
+    SlideLeft,
+    SlideRight,
+    SlideUp,
+    SlideDown,
+}
+
+impl TransitionKind {
+    /// Fixed FFmpeg `xfade` filter name; callers cannot supply arbitrary text.
+    pub const fn xfade_name(self) -> &'static str {
+        match self {
+            Self::Fade => "fade",
+            Self::WipeLeft => "wipeleft",
+            Self::WipeRight => "wiperight",
+            Self::WipeUp => "wipeup",
+            Self::WipeDown => "wipedown",
+            Self::SlideLeft => "slideleft",
+            Self::SlideRight => "slideright",
+            Self::SlideUp => "slideup",
+            Self::SlideDown => "slidedown",
+        }
+    }
+}
+
+pub fn is_default_transition_kind(value: &TransitionKind) -> bool {
+    *value == TransitionKind::Fade
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrackKind {
@@ -51,6 +89,10 @@ pub struct Clip {
     #[serde(default = "default_protected")]
     #[serde(skip_serializing_if = "is_true")]
     pub protected: bool,
+    /// Muted clips produce no audio in preview and export. Absent means unmuted.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "is_false")]
+    pub muted: bool,
 
     /// Audio gain in dB (0.0 = unity, -6.0 = half amplitude, +6.0 = double).
     /// Default 0.0 (no change). Range: -60.0 to +12.0 dB.
@@ -82,6 +124,11 @@ pub struct Clip {
     #[serde(default)]
     #[serde(skip_serializing_if = "is_zero_u64")]
     pub transition_in_frames: u64,
+
+    /// Fixed transition style. Only applies when transition_in_frames > 0.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "is_default_transition_kind")]
+    pub transition_kind: TransitionKind,
 }
 
 pub fn default_protected() -> bool {
@@ -90,6 +137,10 @@ pub fn default_protected() -> bool {
 
 pub fn is_true(b: &bool) -> bool {
     *b
+}
+
+pub fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 pub fn is_zero_db(v: &f64) -> bool {

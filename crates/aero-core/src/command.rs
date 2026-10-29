@@ -75,6 +75,8 @@ pub enum Command {
     Reorder { clip: ClipId, to_index: usize },
     /// Explicitly toggle protection on a clip.
     ToggleProtection { clip: ClipId, protected: bool },
+    /// Explicitly toggle mute on a clip's audio.
+    ToggleMute { clip: ClipId, muted: bool },
     TogglePinnedRange {
         pinned: crate::model::PinnedRange,
         add: bool,
@@ -89,8 +91,12 @@ pub enum Command {
     SetAudioFadeIn { clip: ClipId, duration: SeqTime },
     /// Set per-clip audio fade-out duration.
     SetAudioFadeOut { clip: ClipId, duration: SeqTime },
-    /// Set per-clip transition duration in frames (0 = hard cut).
-    SetTransition { clip: ClipId, frames: u64 },
+    /// Set per-clip transition duration in frames (0 = hard cut) and style.
+    SetTransition {
+        clip: ClipId,
+        frames: u64,
+        kind: crate::model::TransitionKind,
+    },
     /// Set or clear the project-level background music track.
     SetBackgroundMusic {
         file_path: Option<std::path::PathBuf>,
@@ -110,6 +116,7 @@ impl Command {
             Command::RippleDelete { .. } => "ripple_delete",
             Command::Reorder { .. } => "reorder",
             Command::ToggleProtection { .. } => "toggle_protection",
+            Command::ToggleMute { .. } => "toggle_mute",
             Command::TogglePinnedRange { .. } => "toggle_pinned_range",
             Command::ToggleSourceRule { .. } => "toggle_source_rule",
             Command::SetAudioGain { .. } => "set_audio_gain",
@@ -325,10 +332,12 @@ impl Compiler {
                         .ok_or(CommandError::Overflow)?,
                     content: content.clone(),
                     protected: *protected,
+                    muted: false,
                     audio_gain_db: 0.0,
                     audio_fade_in: SeqTime::ZERO,
                     audio_fade_out: SeqTime::ZERO,
                     transition_in_frames: 0,
+                    transition_kind: crate::model::TransitionKind::default(),
                 };
                 self.insert(*track, clip)
             }
@@ -399,10 +408,12 @@ impl Compiler {
                     seq: SeqRange::new(*at, c.seq.end),
                     content: shift_source(&c.content, c.id, offset)?,
                     protected: c.protected,
+                    muted: c.muted,
                     audio_gain_db: c.audio_gain_db,
                     audio_fade_in: SeqTime::ZERO,
                     audio_fade_out: right_fade_out,
                     transition_in_frames: 0,
+                    transition_kind: crate::model::TransitionKind::default(),
                 };
                 let mut left = c.clone();
                 left.seq.end = *at;
@@ -449,6 +460,13 @@ impl Compiler {
                 let (track, _, c) = self.locate(*clip)?;
                 let mut after = c.clone();
                 after.protected = *protected;
+                self.update(track, &c, after);
+                Ok(())
+            }
+            Command::ToggleMute { clip, muted } => {
+                let (track, _, c) = self.locate(*clip)?;
+                let mut after = c.clone();
+                after.muted = *muted;
                 self.update(track, &c, after);
                 Ok(())
             }
@@ -507,10 +525,11 @@ impl Compiler {
                 self.update(track, &c, after);
                 Ok(())
             }
-            Command::SetTransition { clip, frames } => {
+            Command::SetTransition { clip, frames, kind } => {
                 let (track, _, c) = self.locate(*clip)?;
                 let mut after = c.clone();
                 after.transition_in_frames = *frames;
+                after.transition_kind = *kind;
                 self.update(track, &c, after);
                 Ok(())
             }
@@ -687,10 +706,12 @@ impl Compiler {
                     seq: SeqRange::new(range.start, sub(s.end, len)?),
                     content: shift_source(&c.content, c.id, cut)?,
                     protected: c.protected,
+                    muted: c.muted,
                     audio_gain_db: c.audio_gain_db,
                     audio_fade_in: c.audio_fade_in,
                     audio_fade_out: c.audio_fade_out,
                     transition_in_frames: c.transition_in_frames,
+                    transition_kind: c.transition_kind,
                 };
                 // Reduce fade_in by the removed duration from the start.
                 let audio_grid = AUDIO_GRID.sample_flicks();
