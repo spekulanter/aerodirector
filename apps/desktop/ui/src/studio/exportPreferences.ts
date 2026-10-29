@@ -79,6 +79,18 @@ export function savePreset(preset: ExportPreset): void {
   safeSetItem(PRESET_KEY, preset);
 }
 
+// Human-readable label for an export preset, shown in the Export dialog and
+// anywhere the preset is displayed to the user. Covers every ExportPreset
+// variant; unknown values fall back to the raw enum so a future backend
+// addition is visible rather than silently blank.
+export function formatPresetLabel(preset: ExportPreset): string {
+  switch (preset) {
+    case 'Export1080p': return '1080p Full HD';
+    case 'Export4K30': return '4K Ultra HD (30 fps)';
+    default: return preset;
+  }
+}
+
 export function getSavedOutputDir(): string | null {
   try {
     const raw = safeGetItem(OUTPUT_DIR_KEY);
