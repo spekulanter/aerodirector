@@ -2,9 +2,10 @@ import { clampProgress } from './clampProgress';
 
 interface ProgressBarProps {
   progress: number;
+  label?: string;
 }
 
-export function ProgressBar({ progress }: ProgressBarProps) {
+export function ProgressBar({ progress, label }: ProgressBarProps) {
   const clamped = clampProgress(progress);
   const rounded = Math.round(clamped);
   return (
@@ -13,7 +14,7 @@ export function ProgressBar({ progress }: ProgressBarProps) {
       aria-valuenow={rounded}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-label={`Progress: ${rounded}%`}
+      aria-label={label ?? `Progress: ${rounded}%`}
       title={`${rounded}%`}
       style={{ width: '100%', background: '#333', height: '10px', borderRadius: 'var(--radius-sm)' }}
     >
