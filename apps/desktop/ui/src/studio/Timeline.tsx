@@ -318,22 +318,18 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           setSelected(null);
         }
       } else if (key === '[' || key === ']' || key === '{' || key === '}') {
-        // Skip trim if Ctrl/Meta is held without Alt (browser/OS shortcuts).
-        // Allow AltGr (Ctrl+Alt on Windows/Linux) for international bracket input.
-        if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-          // Ctrl/Meta without Alt → skip (browser shortcut like Ctrl+Z).
-        } else {
-          const trim = trimFromKeyEvent(e.shiftKey, e.key);
-          if (trim) {
-            e.preventDefault();
-            const action = trimAction({ clips, selectedId: selected, edge: trim.edge, extend: trim.extend, busy, grid });
-            if (action.kind === 'disabled') {
-              setMessage(action.reason);
-              return;
-            }
-            setMessage(null);
-            void edit(action.request);
+        const trim = trimFromKeyEvent(e.shiftKey, e.key);
+        if (trim) {
+          e.preventDefault();
+          // Ctrl/Meta+bracket → ±5 frames (rough-cut trim). Allow AltGr (Ctrl+Alt) for international layouts.
+          const isMulti = (e.ctrlKey || e.metaKey) && !e.altKey;
+          const action = trimAction({ clips, selectedId: selected, edge: trim.edge, extend: trim.extend, busy, grid, stepCount: isMulti ? 5 : 1 });
+          if (action.kind === 'disabled') {
+            setMessage(action.reason);
+            return;
           }
+          setMessage(null);
+          void edit(action.request);
         }
       } else if (key === 'm' || key === 'M') {
         e.preventDefault();
@@ -663,7 +659,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
         keys: ←/→ select clip · , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
         Home/End timeline start/end ·
-        S split · [ ] trim ±1f (Shift extends) · M move to playhead · Del delete ·
+        S split · [ ] trim ±1f (Shift extends) · Ctrl+[ ] trim ±5f · M move to playhead · Del delete ·
         Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · drag clip edge to trim · Ctrl+Z/Y undo/redo
       </div>
       <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>

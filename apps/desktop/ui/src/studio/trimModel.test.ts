@@ -341,3 +341,121 @@ if (e2eGerman) {
 }
 
 console.log('trimModel.test.ts: trimFromKeyEvent checks passed');
+
+// ─── Multi-frame trim (stepCount) ──────────────────────────────────────
+// Ctrl+bracket shortcuts trim ±5 frames instead of ±1.
+
+// Ctrl+[ → trim In edge by 5 frames (shrink).
+const multiIn = trimAction({ ...base, selectedId: A, edge: 'in', extend: false, stepCount: 5 });
+assert(multiIn.kind === 'ready', 'multi-frame in is ready');
+if (multiIn.kind === 'ready' && multiIn.request.type === 'trim') {
+  assert(multiIn.request.edge === 'in', 'multi in edge is in');
+  assert(multiIn.request.delta === FRAME * 5, `multi in delta is +5 frames, got ${multiIn.request.delta}`);
+} else {
+  throw new Error('FAILED: multiIn should be ready with trim request');
+}
+
+// Ctrl+] → trim Out edge by 5 frames (shrink).
+const multiOut = trimAction({ ...base, selectedId: A, edge: 'out', extend: false, stepCount: 5 });
+assert(multiOut.kind === 'ready', 'multi-frame out is ready');
+if (multiOut.kind === 'ready' && multiOut.request.type === 'trim') {
+  assert(multiOut.request.edge === 'out', 'multi out edge is out');
+  assert(multiOut.request.delta === -FRAME * 5, `multi out delta is -5 frames, got ${multiOut.request.delta}`);
+} else {
+  throw new Error('FAILED: multiOut should be ready with trim request');
+}
+
+// Ctrl+Shift+[ → extend In by 5 frames (grow).
+const multiExtendIn = trimAction({ ...base, selectedId: A, edge: 'in', extend: true, stepCount: 5 });
+assert(multiExtendIn.kind === 'ready', 'multi-frame extend in is ready');
+if (multiExtendIn.kind === 'ready' && multiExtendIn.request.type === 'trim') {
+  assert(multiExtendIn.request.delta === -FRAME * 5, `multi extend in delta is -5 frames (grow), got ${multiExtendIn.request.delta}`);
+} else {
+  throw new Error('FAILED: multiExtendIn should be ready with trim request');
+}
+
+// Ctrl+Shift+] → extend Out by 5 frames (grow).
+const multiExtendOut = trimAction({ ...base, selectedId: A, edge: 'out', extend: true, stepCount: 5 });
+assert(multiExtendOut.kind === 'ready', 'multi-frame extend out is ready');
+if (multiExtendOut.kind === 'ready' && multiExtendOut.request.type === 'trim') {
+  assert(multiExtendOut.request.delta === FRAME * 5, `multi extend out delta is +5 frames (grow), got ${multiExtendOut.request.delta}`);
+} else {
+  throw new Error('FAILED: multiExtendOut should be ready with trim request');
+}
+
+// ─── Multi-frame clamp: stepCount larger than available frames ─────────
+
+// Clip with 3 frames, stepCount=5 → clamp to 2 frames (leave minimum 1).
+const threeFrame = [clip(A, 0, FRAME * 3, false)];
+const clampedIn = trimAction({ clips: threeFrame, selectedId: A, edge: 'in', extend: false, busy: false, grid: GRID, stepCount: 5 });
+assert(clampedIn.kind === 'ready', 'clamped multi in is ready');
+if (clampedIn.kind === 'ready' && clampedIn.request.type === 'trim') {
+  assert(clampedIn.request.delta === FRAME * 2, `clamped multi in delta is 2 frames (not 5), got ${clampedIn.request.delta}`);
+} else {
+  throw new Error('FAILED: clampedIn should be ready with trim request');
+}
+
+const clampedOut = trimAction({ clips: threeFrame, selectedId: A, edge: 'out', extend: false, busy: false, grid: GRID, stepCount: 5 });
+assert(clampedOut.kind === 'ready', 'clamped multi out is ready');
+if (clampedOut.kind === 'ready' && clampedOut.request.type === 'trim') {
+  assert(clampedOut.request.delta === -FRAME * 2, `clamped multi out delta is -2 frames (not -5), got ${clampedOut.request.delta}`);
+} else {
+  throw new Error('FAILED: clampedOut should be ready with trim request');
+}
+
+// Clip with 1 frame, stepCount=5 → disabled (already at minimum).
+const oneFrameMulti = trimAction({ clips: [clip(A, 0, FRAME, false)], selectedId: A, edge: 'in', extend: false, busy: false, grid: GRID, stepCount: 5 });
+assert(oneFrameMulti.kind === 'disabled', '1-frame clip cannot multi-shrink');
+if (oneFrameMulti.kind === 'disabled') {
+  assert(/minimum duration/.test(oneFrameMulti.reason), `multi min reason, got: ${oneFrameMulti.reason}`);
+}
+
+// ─── Multi-frame: default stepCount is 1 (backward compatible) ─────────
+
+const defaultStep = trimAction({ ...base, selectedId: A, edge: 'in', extend: false });
+assert(defaultStep.kind === 'ready', 'default step is ready');
+if (defaultStep.kind === 'ready' && defaultStep.request.type === 'trim') {
+  assert(defaultStep.request.delta === FRAME, `default step delta is 1 frame, got ${defaultStep.request.delta}`);
+}
+
+// ─── Multi-frame: protected clip blocks multi-trim ─────────────────────
+
+const protMulti = trimAction({ clips: protClips, selectedId: A, edge: 'in', extend: false, busy: false, grid: GRID, stepCount: 5 });
+assert(protMulti.kind === 'disabled', 'protected clip cannot multi-trim');
+if (protMulti.kind === 'disabled') {
+  assert(/protected/i.test(protMulti.reason), `protected multi reason, got: ${protMulti.reason}`);
+}
+
+// ─── Multi-frame: various step counts ──────────────────────────────────
+
+// stepCount=10 → trim 10 frames.
+const tenFrameTrim = trimAction({ ...base, selectedId: A, edge: 'in', extend: false, stepCount: 10 });
+assert(tenFrameTrim.kind === 'ready', '10-frame trim is ready');
+if (tenFrameTrim.kind === 'ready' && tenFrameTrim.request.type === 'trim') {
+  // Clip A is 10 frames, minDuration is 1 frame → clamped to 9 frames.
+  assert(tenFrameTrim.request.delta === FRAME * 9, `10-frame delta clamped to 9 frames, got ${tenFrameTrim.request.delta}`);
+} else {
+  throw new Error('FAILED: tenFrameTrim should be ready');
+}
+
+// stepCount=10 on a 10-frame clip → clamped to 9 frames (leaves minimum 1 frame).
+const tenFrameClip = [clip(A, 0, FRAME * 10, false)];
+const tenOnTen = trimAction({ clips: tenFrameClip, selectedId: A, edge: 'in', extend: false, busy: false, grid: GRID, stepCount: 10 });
+assert(tenOnTen.kind === 'ready', '10-frame trim on 10-frame clip is ready (clamped to 9)');
+if (tenOnTen.kind === 'ready' && tenOnTen.request.type === 'trim') {
+  assert(tenOnTen.request.delta === FRAME * 9, `10-on-10 clamped to 9 frames, got ${tenOnTen.request.delta}`);
+} else {
+  throw new Error('FAILED: tenOnTen should be ready');
+}
+
+// stepCount=10 on an 11-frame clip → clamped to 10 (leaves 1 frame minimum).
+const elevenFrameClip = [clip(A, 0, FRAME * 11, false)];
+const tenOnEleven = trimAction({ clips: elevenFrameClip, selectedId: A, edge: 'in', extend: false, busy: false, grid: GRID, stepCount: 10 });
+assert(tenOnEleven.kind === 'ready', '10-frame trim on 11-frame clip is ready');
+if (tenOnEleven.kind === 'ready' && tenOnEleven.request.type === 'trim') {
+  assert(tenOnEleven.request.delta === FRAME * 10, `10-on-11 delta is 10 frames, got ${tenOnEleven.request.delta}`);
+} else {
+  throw new Error('FAILED: tenOnEleven should be ready');
+}
+
+console.log('trimModel.test.ts: multi-frame trim checks passed');
