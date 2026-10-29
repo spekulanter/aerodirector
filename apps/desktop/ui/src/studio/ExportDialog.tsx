@@ -7,7 +7,7 @@ import { exportVideo } from '../api/mock';
 import { useProject } from '../project/store';
 import { nativeApi } from '../api/native';
 import { useJobs } from '../project/jobStore';
-import { applyPickerResult, canEditExportSettings, canRetryExport, defaultExportName, resolveStartExport } from './exportModel';
+import { applyPickerResult, canEditExportSettings, canRetryExport, canShowInFolder, defaultExportName, resolveStartExport } from './exportModel';
 import { getSavedPreset, getSavedOutputDir, savePreset, saveOutputDir, directoryFromPath, buildOutputPath } from './exportPreferences';
 import type { ExportPreset } from '../bindings';
 
@@ -148,6 +148,20 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
               )}
               {activeJob.completion?.warning && (
                 <ErrorBanner message={activeJob.completion.warning} />
+              )}
+              {canShowInFolder(activeJob) && (
+                <Button
+                  onClick={() => {
+                    if (activeJob.completion?.path) {
+                      void nativeApi.showInFolder(activeJob.completion.path).catch((e: unknown) => {
+                        setErrorMsg(String(e));
+                      });
+                    }
+                  }}
+                  aria-label="Show exported file in folder"
+                >
+                  Show in folder
+                </Button>
               )}
             </div>
           )}

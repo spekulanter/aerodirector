@@ -23,6 +23,7 @@ const APP_COMMANDS: &[&str] = &[
     "cancel_job",
     "job_status",
     "reveal_in_explorer",
+    "show_in_folder",
 ];
 
 fn main() {

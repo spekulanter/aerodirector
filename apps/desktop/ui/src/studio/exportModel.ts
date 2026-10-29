@@ -3,7 +3,7 @@
 // ./pinModel.ts). The backend stays the authority on overwrite and job outcome;
 // this only decides which path the dialog shows and which path Start Export
 // hands to the existing export command.
-import type { ExportPreset, JobState } from '../bindings';
+import type { ExportPreset, JobState, JobStatus } from '../bindings';
 
 // The OS save dialog's suggested file name for a preset.
 export function defaultExportName(preset: ExportPreset): string {
@@ -55,4 +55,19 @@ export function canRetryExport(state: JobState | null | undefined): boolean {
 // shows both, matching the dialog's !activeJob button branch).
 export function canEditExportSettings(state: JobState | null | undefined): boolean {
   return state === null || state === undefined || canRetryExport(state);
+}
+
+// The "Show in folder" action is visible only when the export has completed
+// and the backend reported a non-empty output path. Running, queued, failed
+// and cancelled jobs never show the action.
+export function canShowInFolder(job: JobStatus | null | undefined): boolean {
+  return (
+    job !== null &&
+    job !== undefined &&
+    job.state === 'Done' &&
+    job.completion !== null &&
+    job.completion !== undefined &&
+    typeof job.completion.path === 'string' &&
+    job.completion.path.length > 0
+  );
 }
