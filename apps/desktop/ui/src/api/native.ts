@@ -84,4 +84,7 @@ export const nativeApi = {
   revealInExplorer: async (path: string): Promise<void> => {
     unwrapResult(await commands.revealInExplorer(path));
   },
+  showInFolder: async (path: string): Promise<void> => {
+    unwrapResult(await commands.showInFolder(path));
+  },
 };

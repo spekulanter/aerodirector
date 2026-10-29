@@ -30,6 +30,7 @@
     "allow-cancel-job",
     "allow-job-status",
     "allow-reveal-in-explorer",
+    "allow-show-in-folder",
     "dialog:allow-open",
     "dialog:allow-save"
   ]

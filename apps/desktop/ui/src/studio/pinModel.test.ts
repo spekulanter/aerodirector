@@ -4,7 +4,7 @@
 import {
   clipPinAction, describePin, frameRangeToFlicks, overlappingPins, partialPinClips,
   gridForRate, pinBlockedReason, pinAllClipsAction, buildPinAllRequests,
-  rangePinAction, setPinnedRangeRequest, unpinAction,
+  pinEditMessage, rangePinAction, setPinnedRangeRequest, unpinAction,
 } from './pinModel.ts';
 import type { PinnedRange, TimelineClip } from '../bindings.ts';
 
@@ -129,5 +129,13 @@ const reqsPartial = buildPinAllRequests(clips, [pin(0, 30)]);
 assert(reqsPartial.length === 1 && reqsPartial[0].range.start === 30 * GN, 'batch requests skips pinned');
 const reqsNone = buildPinAllRequests(clips, [pin(0, 30), pin(30, 60)]);
 assert(reqsNone.length === 0, 'batch requests empty when all pinned');
+
+// Pin edit message lifecycle: success clears stale error, failure sets it.
+assert(pinEditMessage(true) === null, 'success clears stale error');
+assert(pinEditMessage(false) === 'Pin change was not applied; the list shows the current state.', 'failure sets error');
+// Regression: fail -> success -> error must be cleared.
+const STALE = 'Pin change was not applied; the list shows the current state.';
+assert(pinEditMessage(false) === STALE, 'regression setup: failure produces error');
+assert(pinEditMessage(true) === null, 'regression: success after failure clears stale error immediately');
 
 console.log('pinModel ok');

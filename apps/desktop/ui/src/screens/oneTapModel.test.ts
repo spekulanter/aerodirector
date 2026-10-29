@@ -3,7 +3,7 @@
 // and the stale-session note transition. Self-asserting script, same convention
 // as ../project/jobReducer.test.ts.
 // Run: node --experimental-strip-types src/screens/oneTapModel.test.ts
-import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, planContextSummary, submitBlockReason } from './oneTapModel.ts';
+import { classifyJob, eligibilityMessage, generationKind, ONETAP_EXPLAINER, parseTargetSeconds, planContextSummary, REGENERATE_EXPLAINER, submitBlockReason, timelineExplainer } from './oneTapModel.ts';
 import type { JobDisposition } from './oneTapModel.ts';
 import { initialOneTapStaleState, oneTapStaleReducer } from './oneTapSession.ts';
 import type { OneTapStaleState } from './oneTapSession.ts';
@@ -308,5 +308,18 @@ assert(
   fresh = observe(fresh, 1, 'applied');
   assert(!fresh.stale && !fresh.hadRunning, 'terminal outcome disarms detection without stale');
 }
+
+// Timeline explainer: the production predicate/rendering seam.
+// Empty timeline (initial One Tap) shows the ONETAP_EXPLAINER; non-empty
+// timeline (Regenerate) shows REGENERATE_EXPLAINER; no explainer while a job
+// is active (disposition !== null) or a block reason exists.
+assert(typeof ONETAP_EXPLAINER === 'string' && ONETAP_EXPLAINER.length > 0, 'ONETAP_EXPLAINER is a non-empty string');
+// TypeScript already proves ONETAP_EXPLAINER !== REGENERATE_EXPLAINER (distinct literal types).
+assert(timelineExplainer(0, null, null) === ONETAP_EXPLAINER, 'empty timeline initial generation shows One Tap explainer');
+assert(timelineExplainer(5, null, null) === REGENERATE_EXPLAINER, 'existing clips regeneration shows Regenerate explainer');
+assert(timelineExplainer(0, 'running', null) === null, 'no explainer while job is active');
+assert(timelineExplainer(0, 'applied', null) === null, 'no explainer while job outcome is shown');
+assert(timelineExplainer(0, null, 'blocked') === null, 'no explainer when block reason exists');
+assert(timelineExplainer(5, 'running', 'blocked') === null, 'no explainer when both job active and blocked');
 
 console.log('oneTapModel: all checks passed');

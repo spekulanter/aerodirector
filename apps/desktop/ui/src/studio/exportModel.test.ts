@@ -8,7 +8,9 @@ import {
   resolveStartExport,
   canRetryExport,
   canEditExportSettings,
+  canShowInFolder,
 } from './exportModel.ts';
+import type { JobStatus } from '../bindings.ts';
 
 function assert(cond: boolean, what: string) {
   if (!cond) throw new Error(`FAILED: ${what}`);
@@ -86,5 +88,30 @@ assert(
   canRetryExport('Done') === false && canEditExportSettings('Done') === false,
   'Done remains non-retryable with settings hidden',
 );
+
+// canShowInFolder: visible only for Done jobs with a non-empty completion path.
+function makeJob(overrides: Partial<JobStatus>): JobStatus {
+  return {
+    id: 1,
+    kind: 'Export',
+    state: 'Done',
+    percent: 100,
+    frames_done: 300,
+    total_frames: 300,
+    completion: { path: '/videos/out.mp4', revision: 'abc', wall_time_ms: 1000, imported: [], thumbnails: [], one_tap: null, regeneration: null },
+    error: null,
+    ...overrides,
+  } as JobStatus;
+}
+
+assert(canShowInFolder(null) === false, 'null job hides the action');
+assert(canShowInFolder(undefined) === false, 'undefined job hides the action');
+assert(canShowInFolder(makeJob({ state: 'Running' })) === false, 'Running hides the action');
+assert(canShowInFolder(makeJob({ state: 'Failed' })) === false, 'Failed hides the action');
+assert(canShowInFolder(makeJob({ state: 'Cancelled' })) === false, 'Cancelled hides the action');
+assert(canShowInFolder(makeJob({ state: 'Queued' })) === false, 'Queued hides the action');
+assert(canShowInFolder(makeJob({ completion: null })) === false, 'null completion hides the action');
+assert(canShowInFolder(makeJob({ completion: { path: '', revision: null, wall_time_ms: 0, imported: [], thumbnails: [], one_tap: null, regeneration: null } })) === false, 'empty path hides the action');
+assert(canShowInFolder(makeJob({ state: 'Done' })) === true, 'Done with path shows the action');
 
 console.log('exportModel.test.ts: all checks passed');

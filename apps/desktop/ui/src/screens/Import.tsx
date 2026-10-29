@@ -226,7 +226,7 @@ export function Import({ setScreen }: ImportProps) {
           )}
 
           <div className="Home-actions">
-            <Button onClick={() => void handlePickNative()} disabled={busy || generationBusy}>Choose Files</Button>
+            <Button onClick={() => void handlePickNative()} disabled={busy || generationBusy || (importJob !== null && !isTerminal(importJob.state))}>Choose Files</Button>
             {importJob && !isTerminal(importJob.state) && (
               <Button onClick={() => void handleCancelNative()}>Cancel Import</Button>
             )}
@@ -236,6 +236,7 @@ export function Import({ setScreen }: ImportProps) {
             {importJob && isTerminal(importJob.state) && (
               <Button onClick={handleClearImport}>Import More</Button>
             )}
+            <Button onClick={() => setScreen('Home')}>Back</Button>
             <Button onClick={() => setScreen('Studio')}>Done</Button>
           </div>
         </>
@@ -248,6 +249,7 @@ export function Import({ setScreen }: ImportProps) {
           ))}
           <div className="Home-actions">
             <Button onClick={handleImportMock}>Choose Files (demo)</Button>
+            <Button onClick={() => setScreen('Home')}>Back</Button>
             <Button onClick={() => setScreen('Studio')}>Done</Button>
           </div>
         </>

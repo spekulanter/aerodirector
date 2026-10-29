@@ -180,7 +180,19 @@ async jobStatus(id: number) : Promise<Result<JobStatus, ApiError>> {
 async revealInExplorer(path: string) : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("reveal_in_explorer", { path }) };
-} catch (e) {
+    } catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Open the containing directory of `path` in the platform file manager,
+ * selecting the file where the OS supports it.
+ */
+async showInFolder(path: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("show_in_folder", { path }) };
+    } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
