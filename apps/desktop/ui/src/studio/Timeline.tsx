@@ -688,6 +688,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         ref={containerRef}
         className="Timeline"
         tabIndex={0}
+        data-playhead-flicks={playhead}
         onClick={onTimelineClick}
         onDragOver={onTimelineDragOver}
         onDrop={onTimelineDrop}
@@ -701,6 +702,8 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
             }}
             className={`TimelineClip ${selected === c.clip_id ? 'selected' : ''} ${dragClipId === c.clip_id ? 'dragging' : ''} ${trimSession?.clipId === c.clip_id ? 'trimming' : ''} ${hoverEdge !== null && hoverEdge.clipId === c.clip_id ? (hoverEdge.edge === 'in' ? 'trim-in' : 'trim-out') : ''}`}
             style={{ width: `${clipWidthPx(c.duration, zoom)}px`, minWidth: `${MIN_CLIP_PX}px` }}
+            data-clip-start-flicks={c.sequence_start}
+            data-clip-end-flicks={clipEnd(c)}
             draggable={!busy && grid !== null}
             onDragStart={(e) => onClipDragStart(e, c.clip_id)}
             onDragEnd={onDragEnd}
