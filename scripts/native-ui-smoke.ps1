@@ -1110,7 +1110,7 @@ function Main-Flow {
     $script:obs['synthetic_media'] = @('synthetic-a.mp4', 'synthetic-b.mp4')
     $script:obs['synthetic_rate'] = $srcGenRate
     $script:obs['synthetic_source_frames'] = $srcGenFrames
-    if ($synthetic60) { Say ('SYNTHETIC 60FPS MODE: mixed-rate stress test (60fps sources in 30fps project, ' + $srcGenFrames + ' frames/source, expected 37 timeline frames at project rate -- NOT ' + (2 * $srcGenFrames) + ')') }
+    if ($synthetic60) { Say ('SYNTHETIC 60FPS MODE: mixed-rate stress test (60fps sources in 30fps project, ' + $srcGenFrames + ' frames/source, expected 36 timeline frames at project rate -- NOT ' + (2 * $srcGenFrames) + ')') }
 
     Say 'launching app with runtime-only WebView2 debug port'
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ('--remote-debugging-port=' + $CdpPort)
@@ -1348,27 +1348,35 @@ function Main-Flow {
     if ($synthetic60) {
         Stage '8b synthetic-60fps-pipeline'
         Say 'STAGE 8b: supplemental synthetic 60fps pipeline validation (does NOT satisfy criterion 7)'
-        # 8b-pre. Mixed-rate frame-count regression test (exact rational arithmetic).
-        # Two 37-frame sources at 60000/1001 in a 30000/1001 project must yield 37
-        # timeline frames, never 74 (which would be the raw source-frame sum with
-        # no rate conversion). This is the core regression for the smoke expectation
-        # bug that previously summed source frames at the source rate.
-        # Math: 74 frames * (1001/60000) seconds/frame * (30000/1001) frames/second = 37
-        $totalSrcFrames60 = $script:srcFrames60 * $clipCount
-        $mixedRateExpected = [math]::Round($totalSrcFrames60 * $script:srcRateDen60 * $script:seqRateNum / ($script:srcRateNum60 * $script:seqRateDen))
-        Say ('mixed-rate pre-flight: ' + $clipCount + ' sources x ' + $script:srcFrames60 + ' frames at ' + $script:srcRateStr60 + ' = ' + $totalSrcFrames60 + ' source frames; at project rate ' + $script:seqRateStr + ' expected=' + $mixedRateExpected)
-        $script:obs['synthetic60_total_source_frames'] = $totalSrcFrames60
+        # 8b-pre. Mixed-rate frame-count regression test (per-clip lattice alignment).
+        # The app's align_duration (aero-api lib.rs:717) truncates each clip independently
+        # to the project frame lattice via integer division (units = duration / step).
+        # Two 37-frame sources at 60000/1001 in a 30000/1001 project:
+        #   Per-clip: 37 * (1001/60000) s * (30000/1001) fps = 18.5 -> truncated to 18
+        #   Two clips: 18 + 18 = 36 timeline frames total.
+        # The previous formula converted the aggregate source duration (74 frames) as a
+        # single block, yielding 37 -- missing the per-clip truncation invariant.
+        $perClipExpected = [int]([long]$script:srcFrames60 * $script:srcRateDen60 * $script:seqRateNum / ($script:srcRateNum60 * $script:seqRateDen))
+        $mixedRateExpected = $perClipExpected * $clipCount
+        Say ('mixed-rate pre-flight: ' + $clipCount + ' sources x ' + $script:srcFrames60 + ' frames at ' + $script:srcRateStr60 + '; per-clip lattice-aligned=' + $perClipExpected + '; total expected=' + $mixedRateExpected)
+        $script:obs['synthetic60_total_source_frames'] = ($script:srcFrames60 * $clipCount)
+        $script:obs['synthetic60_per_clip_expected'] = $perClipExpected
         $script:obs['synthetic60_mixed_rate_expected'] = $mixedRateExpected
-        [void](Assert ($mixedRateExpected -eq 37) ('mixed-rate 60fps-source to 30fps-project expects 37 frames (got ' + $mixedRateExpected + ')'))
-        [void](Assert ($mixedRateExpected -ne $totalSrcFrames60) ('mixed-rate expected (' + $mixedRateExpected + ') must differ from raw source sum (' + $totalSrcFrames60 + ') -- rate conversion is load-bearing'))
-        # 8b-pre-regression. Explicit mathematical derivation to prevent future assertion drift.
-        # Duration = totalSrcFrames / sourceRate = 74 / (60000/1001) = 74 * 1001/60000 seconds
-        # Timeline frames = duration * projectRate = (74 * 1001/60000) * (30000/1001) = 74 * 0.5 = 37
-        $durationSeconds = $totalSrcFrames60 * $script:srcRateDen60 / $script:srcRateNum60
-        $derivedTimelineFrames = [math]::Round($durationSeconds * $script:seqRateNum / $script:seqRateDen)
+        [void](Assert ($perClipExpected -eq 18) ('per-clip lattice alignment: 37 frames at 60000/1001 must truncate to 18 at 30000/1001 (got ' + $perClipExpected + ')'))
+        [void](Assert ($mixedRateExpected -eq 36) ('mixed-rate 60fps-source to 30fps-project expects 36 frames (got ' + $mixedRateExpected + ')'))
+        [void](Assert ($mixedRateExpected -ne ($script:srcFrames60 * $clipCount)) ('mixed-rate expected (' + $mixedRateExpected + ') must differ from raw source sum (' + ($script:srcFrames60 * $clipCount) + ') -- rate conversion is load-bearing'))
+        # 8b-pre-regression. Explicit per-clip derivation to prevent future assertion drift.
+        # align_duration uses integer division per clip: units = duration / step.
+        # Per clip: 37 frames at 60000/1001 fps = 37 * 1001/60000 s; at 30000/1001 project = 18.5 -> 18 (truncated).
+        # Two clips: 18 + 18 = 36. NOT 74 * 0.5 = 37 (aggregate formula misses per-clip truncation).
+        $durationSeconds = $script:srcFrames60 * $script:srcRateDen60 / $script:srcRateNum60
+        $derivedPerClip = [int]($durationSeconds * $script:seqRateNum / $script:seqRateDen)
+        $derivedTimelineFrames = $derivedPerClip * $clipCount
         $script:obs['synthetic60_duration_seconds'] = $durationSeconds
+        $script:obs['synthetic60_derived_per_clip'] = $derivedPerClip
         $script:obs['synthetic60_derived_timeline_frames'] = $derivedTimelineFrames
-        [void](Assert ($derivedTimelineFrames -eq 37) ('mathematical derivation: 74 frames at 60000/1001 fps = ' + $durationSeconds + 's = 37 frames at 30000/1001 fps (got ' + $derivedTimelineFrames + ')'))
+        [void](Assert ($derivedPerClip -eq 18) ('per-clip derivation: ' + $script:srcFrames60 + ' frames at ' + $script:srcRateStr60 + ' fps = ' + $durationSeconds + 's = 18 frames at ' + $script:seqRateStr + ' fps (got ' + $derivedPerClip + ')'))
+        [void](Assert ($derivedTimelineFrames -eq 36) ('derived timeline frames: ' + $clipCount + ' clips x ' + $derivedPerClip + ' per-clip = ' + $derivedTimelineFrames + ' (expected 36)'))
         [void](Assert ($derivedTimelineFrames -eq $mixedRateExpected) ('derived timeline frames (' + $derivedTimelineFrames + ') must equal formula result (' + $mixedRateExpected + ')'))
         # 8b-i. Media bin rate detection: each source must report 60000/1001
         # (the source rate, NOT the project rate — this is a mixed-rate scenario).
