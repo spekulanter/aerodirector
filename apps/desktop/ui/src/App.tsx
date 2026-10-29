@@ -17,6 +17,7 @@ import type { LifecycleAction } from './project/unsavedChangesGuard';
 import { ProjectProvider, useProject } from './project/store';
 import { JobProvider, useJobs } from './project/jobStore';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { resolveSaveShortcutAction } from './saveShortcut';
 
 export type { Screen };
 
@@ -57,6 +58,22 @@ function Shell() {
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, []);
+
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (busy || state === null) return;
+      const action = resolveSaveShortcutAction(e);
+      if (action === 'save') {
+        e.preventDefault();
+        void save();
+      } else if (action === 'saveAs') {
+        e.preventDefault();
+        void saveAs();
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [busy, state, save, saveAs]);
 
   const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
   const status = state
