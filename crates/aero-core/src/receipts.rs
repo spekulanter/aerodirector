@@ -482,6 +482,10 @@ enum ReceiptCommand {
         clip: ClipId,
         frames: u64,
     },
+    SetBackgroundMusic {
+        file_path: Option<std::path::PathBuf>,
+        volume_db: f64,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -545,6 +549,13 @@ impl From<Command> for ReceiptCommand {
             Command::SetAudioFadeIn { clip, duration } => Self::SetAudioFadeIn { clip, duration },
             Command::SetAudioFadeOut { clip, duration } => Self::SetAudioFadeOut { clip, duration },
             Command::SetTransition { clip, frames } => Self::SetTransition { clip, frames },
+            Command::SetBackgroundMusic {
+                file_path,
+                volume_db,
+            } => Self::SetBackgroundMusic {
+                file_path,
+                volume_db,
+            },
         }
     }
 }
@@ -607,6 +618,13 @@ impl From<ReceiptCommand> for Command {
                 Self::SetAudioFadeOut { clip, duration }
             }
             ReceiptCommand::SetTransition { clip, frames } => Self::SetTransition { clip, frames },
+            ReceiptCommand::SetBackgroundMusic {
+                file_path,
+                volume_db,
+            } => Self::SetBackgroundMusic {
+                file_path,
+                volume_db,
+            },
         }
     }
 }

@@ -224,15 +224,19 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
 /**
  * Set per-clip audio gain in dB (-60.0 to +12.0). Only applies when media has audio.
  */
-{ type: "set_audio_gain"; clip_id: string; gain_db: number } | 
+{ type: "set_audio_gain"; clip_id: string; gain_db: number } |
 /**
  * Set per-clip audio fade-in duration (sequence time, grid-aligned to 48kHz).
  */
-{ type: "set_audio_fade_in"; clip_id: string; duration: number } | 
+{ type: "set_audio_fade_in"; clip_id: string; duration: number } |
 /**
  * Set per-clip audio fade-out duration (sequence time, grid-aligned to 48kHz).
  */
-{ type: "set_audio_fade_out"; clip_id: string; duration: number }
+{ type: "set_audio_fade_out"; clip_id: string; duration: number } |
+/**
+ * Set or clear the project-level background music track.
+ */
+{ type: "set_background_music"; file_path: string | null; volume_db: number }
 /**
  * Exact seconds, used for offsets and mapped instants. Public fields permit
  * typed validation of untrusted input. Canonical form is reduced, den > 0;
@@ -277,7 +281,8 @@ export type ProjectSettings = {
  * The sequence's exact rational frame rate (e.g. `"30000/1001"`).
  */
 sequence_rate: FrameRate }
-export type ProjectState = { revision: RevisionState; timeline: TimelineView; media: MediaDescriptor[]; project_path: string | null; dirty: boolean; thumbnails: Thumbnail[] }
+export type ProjectState = { revision: RevisionState; timeline: TimelineView; media: MediaDescriptor[]; project_path: string | null; dirty: boolean; thumbnails: Thumbnail[]; background_music: BackgroundMusicState | null }
+export type BackgroundMusicState = { file_path: string; volume_db: number }
 /**
  * A positive rational number `num / den`, used for stream time bases.
  */

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { Button } from '../components/Button';
 import { useProject } from '../project/store';
+import { nativeApi } from '../api/native';
 import type { EditRequest, TimelineClip } from '../bindings';
 import { prepareGain, prepareFade, dedupCommit, FLICKS_PER_SEC } from './inspectorAudioDedup';
 import { protectionToggle } from './protectionModel';
@@ -35,6 +36,12 @@ export function Inspector({ clip, onExport, onQuickAdjust, onOneTap, onImport, d
       ) : (
         <p style={{ color: 'var(--color-text-muted)' }}>Select a clip</p>
       )}
+
+      <BackgroundMusicSection
+        bgm={state?.background_music ?? null}
+        edit={edit}
+      />
+
       <div style={{ flex: 1 }} />
       <Button primary onClick={onExport} style={{ marginTop: 'var(--space-4)', width: '100%' }}>Export</Button>
       <Button onClick={onQuickAdjust} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Quick Adjust</Button>
@@ -452,6 +459,127 @@ function AudioSection({ clip, edit }: AudioSectionProps) {
           Current: {fadeOutSec.toFixed(6)}s
         </div>
       </div>
+    </div>
+  );
+}
+
+interface BackgroundMusicSectionProps {
+  bgm: { file_path: string; volume_db: number } | null;
+  edit: (request: EditRequest) => Promise<boolean>;
+}
+
+function BackgroundMusicSection({ bgm, edit }: BackgroundMusicSectionProps) {
+  const [volumeValue, setVolumeValue] = useState(bgm?.volume_db ?? 0);
+  const [volumeText, setVolumeText] = useState((bgm?.volume_db ?? 0).toFixed(1));
+  const editing = useRef(false);
+  const volumeFocused = useRef(false);
+
+  useEffect(() => {
+    if (editing.current) return;
+    const v = bgm?.volume_db ?? 0;
+    setVolumeValue(v);
+    setVolumeText(v.toFixed(1));
+  }, [bgm?.file_path, bgm?.volume_db]);
+
+  const handlePickFile = async () => {
+    const path = await nativeApi.pickAudioFilePath();
+    if (!path) return;
+    const vol = bgm?.volume_db ?? 0;
+    await edit({ type: 'set_background_music', file_path: path, volume_db: vol });
+  };
+
+  const handleClear = async () => {
+    await edit({ type: 'set_background_music', file_path: null, volume_db: 0 });
+  };
+
+  const handleVolumeSliderChange = (newVol: number) => {
+    editing.current = true;
+    const safe = Number.isFinite(newVol) ? newVol : 0;
+    setVolumeValue(safe);
+    setVolumeText(safe.toFixed(1));
+  };
+
+  const commitVolume = async () => {
+    const rounded = Math.round(volumeValue * 10) / 10;
+    const clamped = Math.max(-60, Math.min(12, rounded));
+    setVolumeValue(clamped);
+    setVolumeText(clamped.toFixed(1));
+    editing.current = false;
+    if (bgm && clamped !== bgm.volume_db) {
+      await edit({ type: 'set_background_music', file_path: bgm.file_path, volume_db: clamped });
+    }
+  };
+
+  const commitVolumeFromText = async () => {
+    const parsed = parseFloat(volumeText);
+    const safe = Number.isFinite(parsed) ? parsed : volumeValue;
+    const clamped = Math.max(-60, Math.min(12, Math.round(safe * 10) / 10));
+    setVolumeValue(clamped);
+    setVolumeText(clamped.toFixed(1));
+    editing.current = false;
+    if (bgm && clamped !== bgm.volume_db) {
+      await edit({ type: 'set_background_music', file_path: bgm.file_path, volume_db: clamped });
+    }
+  };
+
+  const handleKeyDown = async (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      (e.target as HTMLInputElement).blur();
+      await commitVolumeFromText();
+    }
+  };
+
+  const fileName = bgm ? bgm.file_path.split(/[\\/]/).pop() ?? bgm.file_path : null;
+
+  return (
+    <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 'var(--space-2)', marginTop: 'var(--space-2)' }}>
+      <h4 style={{ fontSize: '13px', marginBottom: 'var(--space-2)' }}>Background Music</h4>
+
+      {bgm ? (
+        <div style={{ marginBottom: 'var(--space-2)', fontSize: '11px' }}>
+          <div style={{ color: 'var(--color-text-muted)', marginBottom: '4px', wordBreak: 'break-all' }}>
+            {fileName}
+          </div>
+          <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: '2px' }}>
+            Volume (dB)
+          </label>
+          <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+            <input
+              type="range"
+              min={-60}
+              max={12}
+              step={0.1}
+              value={volumeValue}
+              onChange={(e) => handleVolumeSliderChange(parseFloat(e.target.value))}
+              onMouseUp={() => void commitVolume()}
+              onKeyUp={() => void commitVolume()}
+              onBlur={() => void commitVolume()}
+              style={{ flex: 1 }}
+            />
+            <input
+              type="text"
+              inputMode="decimal"
+              value={volumeText}
+              onChange={(e) => setVolumeText(e.target.value)}
+              onFocus={() => { volumeFocused.current = true; }}
+              onBlur={() => { volumeFocused.current = false; void commitVolumeFromText(); }}
+              onKeyDown={(e) => void handleKeyDown(e)}
+              style={{ width: '60px', fontSize: '11px' }}
+            />
+          </div>
+          <div style={{ fontSize: '10px', color: 'var(--color-text-muted)', marginTop: '2px' }}>
+            Current: {bgm.volume_db.toFixed(1)} dB
+          </div>
+          <Button onClick={() => void handleClear()} style={{ marginTop: '4px', fontSize: '11px', width: '100%' }}>
+            Remove
+          </Button>
+        </div>
+      ) : (
+        <Button onClick={() => void handlePickFile()} style={{ fontSize: '11px', width: '100%' }}>
+          Choose audio file…
+        </Button>
+      )}
     </div>
   );
 }

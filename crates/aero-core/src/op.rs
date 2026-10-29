@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{ClipId, TrackId};
-use crate::model::{Clip, PinnedRange, Project, SourceRule};
+use crate::model::{BackgroundMusic, Clip, PinnedRange, Project, SourceRule};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -32,6 +32,10 @@ pub enum Op {
     UpdateSourceRules {
         before: Vec<SourceRule>,
         after: Vec<SourceRule>,
+    },
+    UpdateBackgroundMusic {
+        before: Option<BackgroundMusic>,
+        after: Option<BackgroundMusic>,
     },
 }
 
@@ -60,6 +64,10 @@ impl Op {
                 after: before.clone(),
             },
             Op::UpdateSourceRules { before, after } => Op::UpdateSourceRules {
+                before: after.clone(),
+                after: before.clone(),
+            },
+            Op::UpdateBackgroundMusic { before, after } => Op::UpdateBackgroundMusic {
                 before: after.clone(),
                 after: before.clone(),
             },
@@ -112,6 +120,12 @@ impl Op {
                     return Err(OpError::ProjectMetaPrecondition);
                 }
                 project.source_rules = after.clone();
+            }
+            Op::UpdateBackgroundMusic { before, after } => {
+                if project.background_music != *before {
+                    return Err(OpError::ProjectMetaPrecondition);
+                }
+                project.background_music = after.clone();
             }
         }
         Ok(())

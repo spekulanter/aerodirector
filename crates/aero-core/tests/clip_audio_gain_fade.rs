@@ -61,6 +61,7 @@ fn make_project_with_magnetic(clip: Clip, magnetic: bool) -> Project {
         }],
         pinned_ranges: vec![],
         source_rules: vec![],
+        background_music: None,
     }
 }
 

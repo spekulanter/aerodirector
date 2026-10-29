@@ -99,6 +99,13 @@ pub struct ProjectState {
     pub project_path: Option<String>,
     pub dirty: bool,
     pub thumbnails: Vec<jobs::Thumbnail>,
+    pub background_music: Option<BackgroundMusicState>,
+}
+
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct BackgroundMusicState {
+    pub file_path: String,
+    pub volume_db: f64,
 }
 
 fn lock(state: &AppState) -> Result<std::sync::MutexGuard<'_, Option<OpenProject>>, ApiError> {
@@ -210,6 +217,13 @@ fn get_state_inner(state: &AppState) -> Result<ProjectState, ApiError> {
             .map(|p| p.to_string_lossy().into_owned()),
         dirty: project.dirty,
         thumbnails: jobs::thumbnails(project.session.media_list()),
+        background_music: project
+            .session
+            .background_music()
+            .map(|bgm| BackgroundMusicState {
+                file_path: bgm.file_path.to_string_lossy().into_owned(),
+                volume_db: bgm.volume_db,
+            }),
     })
 }
 /// Read-only project settings, straight from the open session.
