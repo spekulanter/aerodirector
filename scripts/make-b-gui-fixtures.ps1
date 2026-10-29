@@ -11,6 +11,7 @@ param(
     [string]$OutRoot = '',
     [string]$Ffmpeg = 'ffmpeg.exe',
     [string]$Ffprobe = 'ffprobe.exe',
+    [string]$Git = 'git.exe',
     [string]$RepoSha = '',
     [int][ValidateRange(0, 100000)]$PilotFrames = 0,
     [switch]$DryRun,
@@ -116,7 +117,7 @@ function MulOk {
     if ($a -eq 0 -or $b -eq 0) { return [pscustomobject]@{ ok = $true; value = [int64]0 } }
     $absA = [Math]::Abs($a)
     $absB = [Math]::Abs($b)
-    if ($absA -gt ([int64]::MaxValue / $absB)) { return [pscustomobject]@{ ok = $false; value = [int64]0 } }
+    if (([bigint]$absA * [bigint]$absB) -gt [bigint][int64]::MaxValue) { return [pscustomobject]@{ ok = $false; value = [int64]0 } }
     return [pscustomobject]@{ ok = $true; value = ($a * $b) }
 }
 function New-TickFacts {
@@ -237,13 +238,19 @@ function Test-RootAllowed {
         if (Test-Path -LiteralPath (Join-Path $dir.FullName '.git')) { return [pscustomobject]@{ ok = $false; why = ('refusing to write inside a git repository (ancestor walk): ' + $dir.FullName) } }
         $dir = $dir.Parent
     }
-    $git = Get-Command git.exe -ErrorAction SilentlyContinue
-    if (-not $git) {
-        return [pscustomobject]@{ ok = $false; why = 'git.exe is not on PATH, so a mapped or substituted drive cannot be resolved; refusing instead of trusting the text walk' }
+    $gitCmd = Get-Command $Git -ErrorAction SilentlyContinue
+    if (-not $gitCmd) {
+        return [pscustomobject]@{ ok = $false; why = 'git is not on PATH, so a mapped or substituted drive cannot be resolved; refusing instead of trusting the text walk' }
     }
-    $r = Invoke-Quiet -Exe $git.Source -Argv @('-C', $anchor, 'rev-parse', '--is-inside-work-tree')
-    if ($r.rc -eq 0 -and $r.text.Trim() -eq 'true') { return [pscustomobject]@{ ok = $false; why = ('git reports the root is inside a work tree: ' + $anchor) } }
-    return [pscustomobject]@{ ok = $true; why = 'ancestor walk (no reparse point, no .git) + git rev-parse --is-inside-work-tree' }
+    $oldLcAll = $env:LC_ALL
+    $env:LC_ALL = 'C'
+    $r = Invoke-Quiet -Exe $gitCmd.Source -Argv @('-C', $anchor, 'rev-parse', '--is-inside-work-tree')
+    if ($null -ne $oldLcAll) { $env:LC_ALL = $oldLcAll } else { Remove-Item Env:\LC_ALL -ErrorAction SilentlyContinue }
+    $out = $r.text.Trim()
+    if ($r.rc -eq 128 -and $out -match 'not a git repository') {
+        return [pscustomobject]@{ ok = $true; why = 'ancestor walk (no reparse point, no .git) + git rev-parse --is-inside-work-tree (not a repository)' }
+    }
+    return [pscustomobject]@{ ok = $false; why = ("git guard refused. rc=$($r.rc) text: " + $out) }
 }
 function New-ManifestObject {
     param([string]$Verdict, [string]$AbortReason)
@@ -261,7 +268,7 @@ function New-ManifestObject {
         checks_skipped  = $skipped
         observed_pass   = @($script:checks | Where-Object { $_.kind -eq 'observed' -and $_.status -eq 'PASS' }).Count
         arithmetic_pass = @($script:checks | Where-Object { $_.kind -eq 'arithmetic' -and $_.status -eq 'PASS' }).Count
-        readback_note   = 'this file is the pending copy; the final manifest is written only after this content re-parses and the counters match'
+        readback_note   = ('written as ' + $script:pendingName + '; it is copied byte-for-byte to ' + $script:manifestName + ' only if this exact content re-parses and its counters match. If ' + $script:manifestName + ' is absent, verification failed, and ' + $script:verdictName + ' is authoritative')
         checks          = @($script:checks)
         clips           = @($script:clips)
         tool_provenance = $script:provenance
@@ -295,11 +302,12 @@ function Write-VerdictManifest {
             $detail = ('pending re-parsed overall=' + $back.overall + ' checks_total=' + $back.checks_total + ' clips=' + @($back.clips).Count)
         }
     }
-    Add-Check 'manifest-pending-verified' $(if ($ok) { 'PASS' } else { 'FAIL' }) $detail
     if ($ok) {
-        Write-JsonFile -Path $final -Object (New-ManifestObject $verdict $AbortReason)
+        [System.IO.File]::Copy($pending, $final, $false)
+        Add-Check 'manifest-pending-verified' 'PASS' $detail
         Add-Check 'manifest-final-written' 'PASS' ($script:manifestName + ' exists only because the pending copy verified; ' + $script:pendingName + ' is kept for inspection')
     } else {
+        Add-Check 'manifest-pending-verified' 'FAIL' $detail
         Add-Check 'manifest-final-withheld' 'FAIL' ('final manifest not written because verification failed; only ' + $script:pendingName + ' exists')
     }
 }
@@ -352,17 +360,21 @@ if ($SelfTest) {
     $childSentinel = Join-Path $scratch 'child-exists'
     [void](New-Item -ItemType Directory -Path $childSentinel)
     Set-Content -LiteralPath (Join-Path $childSentinel 'sentinel.txt') -Value 'x'
+    $gitFalse = Join-Path $scratch 'git-false.cmd'
+    Set-Content -LiteralPath $gitFalse -Value '@echo false'
     $cases = @(
-        [pscustomobject]@{ id = 'selftest-dryrun-no-success-marker'; label = 'dryrun'; argv = @('-DryRun', '-PilotFrames', '8'); root = (Join-Path $scratch 'child-dryrun'); expect = @('FIXTURES_DRYRUN=0'); forbid = @('FIXTURES_OVERALL'); absent = $true; want = 'rc0' },
-        [pscustomobject]@{ id = 'selftest-repo-root-refused'; label = 'inrepo'; argv = @('-PilotFrames', '8'); root = (Join-Path (Split-Path -Parent $PSScriptRoot) 'selftest-inrepo-child'); expect = @('inside a git repository'); forbid = @('FIXTURES_OVERALL=0'); absent = $true; want = 'fail' },
-        [pscustomobject]@{ id = 'selftest-existing-root-refused'; label = 'existing'; argv = @('-PilotFrames', '8'); root = $childSentinel; expect = @('refusing an existing root'); forbid = @('FIXTURES_OVERALL=0'); absent = $false; want = 'fail' },
-        [pscustomobject]@{ id = 'selftest-shallow-and-trailing-root-refused'; label = 'shallow'; argv = @('-PilotFrames', '8'); root = 'C:\x\'; expect = @('refusing a shallow root'); forbid = @('FIXTURES_OVERALL=0'); absent = $true; want = 'fail' },
-        [pscustomobject]@{ id = 'selftest-dotdot-collapsed-before-depth-rule'; label = 'dotdot'; argv = @('-PilotFrames', '8'); root = 'C:\a\..\b\'; expect = @('refusing a shallow root'); forbid = @('FIXTURES_OVERALL=0'); absent = $true; want = 'fail' },
-        [pscustomobject]@{ id = 'selftest-aliased-ancestor-refused'; label = 'alias'; argv = @('-PilotFrames', '8'); root = 'C:\ProgramData\Application Data\b-gui-alias-probe\a\b'; expect = @('aliased ancestor'); forbid = @('FIXTURES_OVERALL=0'); absent = $true; want = 'fail' },
-        [pscustomobject]@{ id = 'selftest-bad-repo-sha-rejected'; label = 'badsha'; argv = @('-PilotFrames', '8', '-RepoSha', 'nope'); root = (Join-Path $scratch 'child-badsha'); expect = @('RepoSha must be a full 40-character'); forbid = @('FIXTURES_OVERALL=0'); absent = $true; want = 'fail' },
-        [pscustomobject]@{ id = 'selftest-generation-failure-marked'; label = 'genfail'; argv = @('-PilotFrames', '8', '-Ffmpeg', 'ffprobe.exe'); root = (Join-Path $scratch 'child-genfail'); expect = @('FIXTURES_OVERALL=1'); forbid = @('FIXTURES_OVERALL=0'); absent = $false; want = 'fail' },
-        [pscustomobject]@{ id = 'selftest-probe-failure-marked'; label = 'probefail'; argv = @('-PilotFrames', '8', '-Ffprobe', 'ffmpeg.exe'); root = (Join-Path $scratch 'child-probefail'); expect = @('probe rc=', 'FIXTURES_OVERALL=1'); forbid = @('FIXTURES_OVERALL=0'); absent = $false; want = 'fail' },
-        [pscustomobject]@{ id = 'selftest-positive-pilot-end-to-end'; label = 'positive'; argv = @('-PilotFrames', '8'); root = (Join-Path $scratch 'child-positive'); expect = @('FIXTURES_OVERALL=0', 'manifest-pending-verified', 'manifest-final-written'); forbid = @('FAIL [', 'FIXTURES_OVERALL=1'); absent = $false; want = 'rc0' }
+        [pscustomobject]@{ id = 'selftest-dryrun-no-success-marker'; label = 'dryrun'; argv = @('-DryRun', '-PilotFrames', [string]$SelfTestFrames); root = (Join-Path $scratch 'child-dryrun'); expect = @('FIXTURES_DRYRUN=0'); forbid = @('FIXTURES_OVERALL'); absent = $true; want = 'rc0' },
+        [pscustomobject]@{ id = 'selftest-repo-root-refused'; label = 'inrepo'; argv = @('-PilotFrames', [string]$SelfTestFrames); root = (Join-Path (Split-Path -Parent $PSScriptRoot) 'selftest-inrepo-child'); expect = @('inside a git repository'); forbid = @('FIXTURES_OVERALL=0'); absent = $true; want = 'fail' },
+        [pscustomobject]@{ id = 'selftest-git-failure-refused'; label = 'gitfail'; argv = @('-PilotFrames', [string]$SelfTestFrames, '-Git', 'ffprobe.exe'); root = (Join-Path $scratch 'child-gitfail'); expect = @('git guard refused'); forbid = @('FIXTURES_OVERALL=0'); absent = $true; want = 'fail' },
+        [pscustomobject]@{ id = 'selftest-git-false-refused'; label = 'gitfalse'; argv = @('-PilotFrames', [string]$SelfTestFrames, '-Git', $gitFalse); root = (Join-Path $scratch 'child-gitfalse'); expect = @('git guard refused'); forbid = @('FIXTURES_OVERALL=0'); absent = $true; want = 'fail' },
+        [pscustomobject]@{ id = 'selftest-existing-root-refused'; label = 'existing'; argv = @('-PilotFrames', [string]$SelfTestFrames); root = $childSentinel; expect = @('refusing an existing root'); forbid = @('FIXTURES_OVERALL=0'); absent = $false; want = 'fail' },
+        [pscustomobject]@{ id = 'selftest-shallow-and-trailing-root-refused'; label = 'shallow'; argv = @('-PilotFrames', [string]$SelfTestFrames); root = 'C:\x\'; expect = @('refusing a shallow root'); forbid = @('FIXTURES_OVERALL=0'); absent = $true; want = 'fail' },
+        [pscustomobject]@{ id = 'selftest-dotdot-collapsed-before-depth-rule'; label = 'dotdot'; argv = @('-PilotFrames', [string]$SelfTestFrames); root = 'C:\a\..\b\'; expect = @('refusing a shallow root'); forbid = @('FIXTURES_OVERALL=0'); absent = $true; want = 'fail' },
+        [pscustomobject]@{ id = 'selftest-aliased-ancestor-refused'; label = 'alias'; argv = @('-PilotFrames', [string]$SelfTestFrames); root = 'C:\ProgramData\Application Data\b-gui-alias-probe\a\b'; expect = @('aliased ancestor'); forbid = @('FIXTURES_OVERALL=0'); absent = $true; want = 'fail' },
+        [pscustomobject]@{ id = 'selftest-bad-repo-sha-rejected'; label = 'badsha'; argv = @('-PilotFrames', [string]$SelfTestFrames, '-RepoSha', 'nope'); root = (Join-Path $scratch 'child-badsha'); expect = @('RepoSha must be a full 40-character'); forbid = @('FIXTURES_OVERALL=0'); absent = $true; want = 'fail' },
+        [pscustomobject]@{ id = 'selftest-generation-failure-marked'; label = 'genfail'; argv = @('-PilotFrames', [string]$SelfTestFrames, '-Ffmpeg', 'ffprobe.exe'); root = (Join-Path $scratch 'child-genfail'); expect = @('FIXTURES_OVERALL=1'); forbid = @('FIXTURES_OVERALL=0'); absent = $false; want = 'fail' },
+        [pscustomobject]@{ id = 'selftest-probe-failure-marked'; label = 'probefail'; argv = @('-PilotFrames', [string]$SelfTestFrames, '-Ffprobe', 'ffmpeg.exe'); root = (Join-Path $scratch 'child-probefail'); expect = @('probe rc=', 'FIXTURES_OVERALL=1'); forbid = @('FIXTURES_OVERALL=0'); absent = $false; want = 'fail' },
+        [pscustomobject]@{ id = 'selftest-positive-pilot-end-to-end'; label = 'positive'; argv = @('-PilotFrames', [string]$SelfTestFrames); root = (Join-Path $scratch 'child-positive'); expect = @('FIXTURES_OVERALL=0', 'manifest-pending-verified', 'manifest-final-written'); forbid = @('FAIL [', 'FIXTURES_OVERALL=1'); absent = $false; want = 'rc0' }
     )
     $tempBaseline = @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'b-gui-*' -ErrorAction SilentlyContinue).Count
     $results = @{}
@@ -383,7 +395,7 @@ if ($SelfTest) {
     $posRoot = $results['positive'].root
     $posMan = Join-Path $posRoot 'pilot-manifest.json'
     $posOk = $false
-    $posDetail = 'final pilot manifest missing'
+    $posDetail = 'final pilot manifest missing'; $script:framesOk = $false
     $required = @()
     foreach ($c in @('b-pool-2997-01.mp4', 'b-pool-2997-02.mp4', 'b-pool-2997-03.mp4', 'b-pool-2997-04.mp4', 'b-pool-2997-05.mp4', 'b-grid-48-1001f.mp4', 'b-grid-48-1000f.mp4')) {
         $required += @('gen-', 'rate-', 'frames-', 'dims-', 'duration-us-tolerant-', 'duration-ts-exact-', 'container-ticks-', 'metadata-tags-', 'window-') | ForEach-Object { $_ + $c }
@@ -406,10 +418,12 @@ if ($SelfTest) {
             }
             $posOk = ($pm.overall -eq 'PASS') -and ($pm.checks_failed -eq 0) -and (@($absent).Count -eq 0) -and (@($skippedRequired).Count -eq 0) -and (@($badStatus).Count -eq 0) -and $verOk
             $posDetail = ('overall=' + $pm.overall + ' checks_total=' + $pm.checks_total + ' skipped=' + $pm.checks_skipped + ' required_present=' + (@($required).Count - @($absent).Count) + '/' + @($required).Count + ' skipped_required=' + (@($skippedRequired) -join ',') + ' bad_status=' + (@($badStatus) -join ',') + ' ' + $verTxt)
+            $wrongFrames = @($pm.clips | Where-Object { $_.frames -ne $SelfTestFrames }).Count
+            $script:framesOk = ($wrongFrames -eq 0) -and (@($pm.clips).Count -eq 7)
         } catch { $posDetail = 'pilot manifest did not re-parse: ' + $_.Exception.Message }
     }
     Add-Check 'selftest-positive-run-exercised-every-clip-check' $(if ($posOk) { 'PASS' } else { 'FAIL' }) $posDetail
-    Add-Check 'selftest-positive-run-used-a-frame-count-that-exercises-ticks' $(if ($SelfTestFrames % 3 -ne 0 -and $results['positive'].text -match 'container-ticks-b-grid-48-1001f.mp4') { 'PASS' } else { 'FAIL' }) ('pilot_frames=' + $SelfTestFrames + ' divisible_by_3=' + ($SelfTestFrames % 3 -eq 0))
+    Add-Check 'selftest-positive-run-used-a-frame-count-that-exercises-ticks' $(if ($SelfTestFrames % 3 -ne 0 -and $script:framesOk) { 'PASS' } else { 'FAIL' }) ('pilot_frames=' + $SelfTestFrames + ' frames_ok=' + $script:framesOk)
     $genRoot = $results['genfail'].root
     $genErrLog = Join-Path $genRoot 'gen-b-pool-2997-01.mp4.stderr.log'
     $stderrKept = (Test-Path -LiteralPath $genErrLog -PathType Leaf) -and ((Get-Item -LiteralPath $genErrLog).Length -gt 0)
@@ -503,6 +517,7 @@ $verF = Invoke-Quiet -Exe $ffCmd.Source -Argv @('-hide_banner', '-version')
 $verP = Invoke-Quiet -Exe $fpCmd.Source -Argv @('-hide_banner', '-version')
 if ($verF.rc -ne 0 -or $verP.rc -ne 0) { Stop-All ('tool version probe failed: ffmpeg rc=' + $verF.rc + ' ffprobe rc=' + $verP.rc) }
 $script:provenance = [ordered]@{
+    git_program     = (Get-Command $Git -ErrorAction SilentlyContinue).Source
     ffmpeg_program  = $ffCmd.Source
     ffprobe_program = $fpCmd.Source
     ffmpeg_version  = @($verF.text -split "\r?\n")[0]
