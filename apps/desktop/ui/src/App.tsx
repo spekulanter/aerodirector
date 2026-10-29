@@ -20,7 +20,9 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { resolveSaveShortcutAction } from './saveShortcut';
 import { computeWindowTitle } from './windowTitle';
 import { isTauriEnvironment } from './env';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+import { nativeApi } from './api/native';
+import { revealStatusLabel, revealStatusAriaLabel } from './topbarShowInFolder';
+import type { RevealStatus } from './topbarShowInFolder';
 
 export type { Screen };
 
@@ -30,12 +32,24 @@ function Shell() {
   const [showAbout, setShowAbout] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [pendingAction, setPendingAction] = useState<LifecycleAction | null>(null);
+  const [revealStatus, setRevealStatus] = useState<'idle' | 'revealed' | 'failed'>('idle');
+  const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const revealGenerationRef = useRef(0);
   const { mode, state, busy, failure, notice, dismissFailure, newProject, openProject, save, saveAs, closeProject, undo, redo } =
     useProject();
   const { generationBusy } = useJobs();
   const pendingRef = useRef<LifecycleAction | null>(null);
   pendingRef.current = pendingAction;
   const nativeCloseRef = useRef(false);
+
+  // Clean up reveal timer on unmount to prevent memory leaks
+  useEffect(() => {
+    return () => {
+      if (revealTimerRef.current !== null) {
+        clearTimeout(revealTimerRef.current);
+      }
+    };
+  }, []);
 
   // Prompt the user before closing the browser tab or native window while the
   // open project has unsaved changes. The Tauri WebView2 forwards the native
@@ -77,6 +91,38 @@ function Shell() {
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [busy, state, save, saveAs]);
+
+  const handleShowInFolder = async () => {
+    if (!state?.project_path || mode !== 'native') return;
+    // Bump generation to invalidate any pending timeout from a previous reveal
+    const thisGeneration = ++revealGenerationRef.current;
+    // Clear any existing timer before starting a new one
+    if (revealTimerRef.current !== null) {
+      clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+    try {
+      await nativeApi.revealInExplorer(state.project_path);
+      // Only update status if this is still the newest request
+      if (revealGenerationRef.current === thisGeneration) {
+        setRevealStatus('revealed');
+      }
+    } catch {
+      if (revealGenerationRef.current === thisGeneration) {
+        setRevealStatus('failed');
+      }
+    }
+    // Only schedule timeout if this is still the newest request
+    if (revealGenerationRef.current === thisGeneration) {
+      revealTimerRef.current = setTimeout(() => {
+        // Only reset to idle if this timeout is still the newest
+        if (revealGenerationRef.current === thisGeneration) {
+          setRevealStatus('idle');
+          revealTimerRef.current = null;
+        }
+      }, 2000);
+    }
+  };
 
   const projectName = state?.project_path ? state.project_path.split(/[\\/]/).pop() : null;
 
@@ -201,6 +247,14 @@ function Shell() {
           <Button onClick={() => void save()} disabled={busy || state === null}>Save</Button>
           <Button onClick={() => void saveAs()} disabled={busy || state === null}>Save As</Button>
           <Button onClick={() => guardAction('close')} disabled={busy || state === null}>Close</Button>
+          <Button
+            onClick={() => void handleShowInFolder()}
+            disabled={busy || state === null || mode !== 'native'}
+            aria-label={revealStatusAriaLabel(revealStatus)}
+            title="Show project in folder"
+          >
+            {revealStatusLabel(revealStatus)}
+          </Button>
           <Button onClick={() => void undo()} disabled={busy || generationBusy || !(state?.revision.can_undo ?? false)}>Undo</Button>
           <Button onClick={() => void redo()} disabled={busy || generationBusy || !(state?.revision.can_redo ?? false)}>Redo</Button>
           <Button onClick={() => setShowAbout(true)}>About</Button>
