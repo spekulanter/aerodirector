@@ -9,6 +9,8 @@ import { prepareTransitionFrames, dedupTransitionCommit, transitionRecoveryValue
 import { formatSeqTime, parseFrameRate, exactTimeToFrame, formatFrameTimecode, frameFlicks } from '../api/time';
 import { parseId } from '../api/ids';
 import { extractFilename, findMediaById } from './inspectorSourceLookup';
+import { useJobs } from '../project/jobStore';
+import { muteToggle } from './muteModel';
 
 interface InspectorProps {
   clip: TimelineClip | null;
@@ -20,8 +22,18 @@ interface InspectorProps {
 }
 
 export function Inspector({ clip, onExport, onQuickAdjust, onOneTap, onImport, disabled }: InspectorProps) {
-  const { edit, sequenceRate, state, busy, mode } = useProject();
+  const { edit, sequenceRate, state, busy: projectBusy, mode } = useProject();
+  const { generationBusy } = useJobs();
+  const busy = projectBusy || generationBusy;
   const clips = state?.timeline.clips ?? [];
+  const selectedId = clip?.clip_id ?? null;
+
+  const toggle = muteToggle({ clips, selectedId, mode, busy });
+
+  const onToggleMute = async () => {
+    if (toggle.kind !== 'ready') return;
+    await edit(toggle.request);
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto' }}>
@@ -34,6 +46,17 @@ export function Inspector({ clip, onExport, onQuickAdjust, onOneTap, onImport, d
           </div>
           <ClipInfoSection clip={clip} media={state?.media ?? []} sequenceRate={sequenceRate} edit={edit} busy={busy} mode={mode} />
           <AudioSection key={clip.clip_id} clip={clip} edit={edit} />
+          <div style={{ marginTop: 'var(--space-3)', padding: 'var(--space-3)', backgroundColor: 'var(--color-bg-secondary)', borderRadius: '4px' }}>
+            <div style={{ fontSize: '12px', fontWeight: 500, marginBottom: 'var(--space-2)' }}>Clip Audio</div>
+            <Button
+              onClick={onToggleMute}
+              disabled={toggle.kind === 'disabled'}
+              style={{ width: '100%' }}
+              title={toggle.kind === 'disabled' ? toggle.reason : toggle.description}
+            >
+              {toggle.label}
+            </Button>
+          </div>
         </>
       ) : (
         <p style={{ color: 'var(--color-text-muted)' }}>Select a clip</p>
@@ -45,7 +68,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onOneTap, onImport, d
       />
 
       <TransitionSection
-        key={`transition-${clip.clip_id}`}
+        key={`transition-${clip?.clip_id ?? 'none'}`}
         clip={clip}
         edit={edit}
       />
