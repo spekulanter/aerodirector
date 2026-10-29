@@ -111,6 +111,10 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
       const target = e.target as HTMLElement | null;
       if (target && /^(input|textarea|select)$/i.test(target.tagName)) return;
       if (busy || !media || !rate) return;
+      // ArrowLeft/ArrowRight step frames only when the Timeline does NOT own
+      // focus — Timeline uses plain arrows for clip selection navigation.
+      const timelineFocused = document.activeElement?.classList.contains('Timeline') ?? false;
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && timelineFocused) return;
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
         stepBy(-1);
