@@ -57,16 +57,127 @@ impl From<SessionError> for ApiError {
 /// A NotFound here (e.g. Win32 53/67) can mean the host or share is merely
 /// unreachable, so it is not proof the project file is gone.
 fn is_network_path(path: &str) -> bool {
+    is_network_path_with(path, &is_mapped_network_drive)
+}
+
+/// Testable core: classifies a path using an injectable drive classifier.
+/// Production calls `is_mapped_network_drive`; tests inject a fake.
+fn is_network_path_with(path: &str, drive_check: &dyn Fn(&str) -> bool) -> bool {
     let p = path.replace('/', "\\");
-    if let Some(r) = p.strip_prefix("\\\\?\\UNC\\") {
-        return !r.is_empty();
+    // Case-insensitive check for \\?\UNC\ prefix (Windows accepts any case).
+    // Use get(..8) instead of [..8] to avoid panicking when a non-ASCII
+    // character straddles byte 8 (not a valid char boundary).
+    if p.get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("\\\\?\\UNC\\"))
+    {
+        return p.len() > 8;
     }
-    if p.starts_with("\\\\?\\") {
+    // Malformed extended-prefix guard: if the path starts with \\? but the
+    // fourth character is NOT \, the path is neither a valid extended-length
+    // path (\\?\...) nor a valid UNC path (\\server\...).  Reject it before
+    // it can fall through to the UNC check below.
+    // Examples: \\??\p.json, \\?中:\p.json, \\?中\p.json.
+    if p.starts_with("\\\\?") && p.as_bytes().get(3).is_some_and(|&b| b != b'\\') {
         return false;
     }
-    p.strip_prefix("\\\\")
+    // Strip the Windows extended-length path prefix (\\?\) before further
+    // classification.  A path like \\?\Z:\project.json is still a mapped-drive
+    // path — the prefix only disables path normalisation, it does not change
+    // the drive kind.
+    let stripped = p.strip_prefix("\\\\?\\").unwrap_or(&p);
+    // Check for UNC paths (\\server\share or //server/share)
+    if stripped
+        .strip_prefix("\\\\")
         .and_then(|rest| rest.split('\\').next())
         .is_some_and(|server| !server.is_empty())
+    {
+        return true;
+    }
+    // Check for mapped network drives (e.g., Z:\ where Z: is a network share)
+    drive_check(stripped)
+}
+
+/// Pure classifier for Windows drive-query results.
+///
+/// `drive_type` is the value returned by `GetDriveTypeW`.
+/// `wnet_result` is the `WIN32_ERROR` returned by `WNetGetConnectionW`, or
+/// `None` when the fallback was not invoked (i.e. `GetDriveTypeW` already
+/// returned `DRIVE_REMOTE`).
+///
+/// Classification rules:
+/// - `DRIVE_REMOTE` (4) → connected remote drive → `true`.
+/// - Any other `drive_type` + `WNetGetConnectionW` success (0) →
+///   connected persistent mapping → `true`.
+/// - Any other `drive_type` + `ERROR_CONNECTION_UNAVAIL` (1201) →
+///   persistent mapping whose connection is currently unavailable → `true`.
+/// - `ERROR_NOT_CONNECTED` (2250) → not a mapped drive → `false`.
+/// - Any other error → ambiguous → `false` (conservative).
+///
+/// Uses inline constant values so the function compiles on all platforms
+/// for deterministic unit testing without the `windows-sys` crate.
+fn classify_drive_result(drive_type: u32, wnet_result: Option<u32>) -> bool {
+    const DRIVE_REMOTE: u32 = 4;
+    const ERROR_CONNECTION_UNAVAIL: u32 = 1201;
+    if drive_type == DRIVE_REMOTE {
+        return true;
+    }
+    match wnet_result {
+        Some(0) => true,
+        Some(ERROR_CONNECTION_UNAVAIL) => true,
+        _ => false,
+    }
+}
+
+/// Detects whether a path refers to a mapped network drive (Windows-only).
+///
+/// Uses `GetDriveTypeW` as the primary check. For drives that are not
+/// currently connected (e.g. persistent mapped drives whose server is
+/// unreachable), `GetDriveTypeW` may not return `DRIVE_REMOTE`. In that
+/// case, `WNetGetConnectionW` is consulted as a narrowly scoped fallback:
+/// `ERROR_CONNECTION_UNAVAIL` (1201) indicates a persistent disconnected
+/// mapping, which is still a network drive. `ERROR_NOT_CONNECTED` (2250)
+/// means the drive letter is not a mapped network drive at all.
+///
+/// On non-Windows platforms, always returns false.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn is_mapped_network_drive(path: &str) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::NetworkManagement::WNet::WNetGetConnectionW;
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
+
+    let p = path.replace('/', "\\");
+    if p.len() < 2 || !p.as_bytes()[1..].starts_with(b":") {
+        return false;
+    }
+    let drive_letter = &p[..2];
+    let root = format!("{}\\", drive_letter);
+
+    let wide: Vec<u16> = std::ffi::OsStr::new(&root)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let drive_type = unsafe { GetDriveTypeW(wide.as_ptr()) };
+    if drive_type == DRIVE_REMOTE {
+        return true;
+    }
+
+    // Fallback: GetDriveTypeW did not recognise this as remote.
+    // WNetGetConnectionW distinguishes persistent disconnected mappings
+    // (ERROR_CONNECTION_UNAVAIL) from ordinary non-network drives
+    // (ERROR_NOT_CONNECTED).
+    let mut buffer = [0u16; 1024];
+    let mut len = buffer.len() as u32;
+    let err = unsafe { WNetGetConnectionW(wide.as_ptr(), buffer.as_mut_ptr(), &mut len) };
+
+    classify_drive_result(drive_type, Some(err))
+}
+
+#[cfg(not(windows))]
+fn is_mapped_network_drive(_path: &str) -> bool {
+    false
 }
 
 /// project_open failure mapping: a NotFound on a network path is reported as
@@ -663,6 +774,205 @@ mod tests {
         ] {
             assert!(!is_network_path(p), "{p}");
         }
+    }
+
+    #[test]
+    fn mapped_drive_detection_non_drive_paths() {
+        // Non-drive paths (no colon at position 1) should never be detected as mapped drives
+        for p in [
+            "/unix/path.json",
+            r"\\server\share\p.json",
+            r"\\?\UNC\server\share\p.json",
+            "",
+            r"\\",
+        ] {
+            assert!(!is_mapped_network_drive(p), "non-drive path: {p}");
+        }
+    }
+
+    #[test]
+    fn mapped_drive_detection_local_drive_not_network() {
+        // Local fixed drives (C:, D:, etc.) must never be classified as network drives.
+        // On non-Windows, is_mapped_network_drive is a stub returning false.
+        // On Windows, GetDriveTypeW returns DRIVE_FIXED (3) for local drives, not DRIVE_REMOTE (4).
+        for p in [r"C:\p.json", r"D:\project\file.json"] {
+            assert!(
+                !is_mapped_network_drive(p),
+                "local drive should not be network: {p}"
+            );
+        }
+        // On non-Windows, any drive letter returns false (stub implementation)
+        #[cfg(not(windows))]
+        for p in [r"Z:\p.json", r"X:\", r"Y:\project.json"] {
+            assert!(
+                !is_mapped_network_drive(p),
+                "non-windows stub should return false: {p}"
+            );
+        }
+    }
+
+    #[test]
+    fn extended_length_prefix_does_not_bypass_mapped_drive_check() {
+        // Regression: \\?\Z:\project.json must NOT be short-circuited to "not network".
+        // The \\?\ prefix is a Windows extended-length path marker; it does not change
+        // the drive kind.  After stripping, Z:\project.json reaches the drive check.
+        //
+        // Inject a fake drive classifier that returns true ONLY for Z: so the
+        // test is platform-independent and actually fails on the pre-fix base
+        // (which short-circuited \\?\ before reaching the drive check).
+        // Restricting to Z: ensures negative assertions for C:/D: are meaningful
+        // (a classifier that accepts every drive letter would make them trivially false).
+        let fake_drive_check = |path: &str| -> bool {
+            let p = path.replace('/', "\\");
+            p.len() >= 2
+                && p.as_bytes()[1..].starts_with(b":")
+                && p.bytes().next().is_some_and(|b| b == b'Z' || b == b'z')
+        };
+
+        // \\?\Z:\... must reach the drive classifier and return true (same as Z:\...)
+        assert!(
+            is_network_path_with(r"\\?\Z:\project.json", &fake_drive_check),
+            "extended-length prefix must not bypass mapped-drive classification"
+        );
+        assert!(
+            is_network_path_with(r"Z:\project.json", &fake_drive_check),
+            "plain Z:\\ path must be classified as network"
+        );
+        // Local drive with extended-length prefix stays non-network
+        assert!(!is_network_path_with(r"\\?\C:\p.json", &fake_drive_check));
+        assert!(!is_network_path_with(
+            r"\\?\D:\project\file.json",
+            &fake_drive_check
+        ));
+        // UNC under extended-length prefix still detected (no drive check needed)
+        assert!(is_network_path(r"\\?\UNC\server\share\p.json"));
+        // Case-insensitive UNC prefix (Windows accepts any case)
+        assert!(
+            is_network_path(r"\\?\unc\server\share\p.json"),
+            "lowercase unc must be recognized as UNC"
+        );
+        assert!(
+            is_network_path(r"\\?\Unc\server\share\p.json"),
+            "mixed-case Unc must be recognized as UNC"
+        );
+        // Malformed extended drive prefixes: drive_check must reject gracefully
+        // (non-ASCII byte at position 0, non-letter at position 0, extra letter before colon).
+        assert!(!is_network_path_with(r"\\?中:\p.json", &fake_drive_check));
+        assert!(!is_network_path_with(r"\\??\p.json", &fake_drive_check));
+        assert!(!is_network_path_with(r"\\?\AB:\p.json", &fake_drive_check));
+        assert!(!is_network_path_with("", &fake_drive_check));
+    }
+
+    #[test]
+    fn malformed_extended_prefixes_are_not_network() {
+        // Regression: malformed \\?\-like prefixes must not fall through to
+        // generic UNC classification.  Production is_network_path (which uses
+        // the real is_mapped_network_drive stub on non-Windows) must reject
+        // all of these as non-network.
+        //
+        // \\??\p.json — double-question-mark, not a valid extended prefix.
+        // After stripping \\?\, remainder is ?\p.json — not UNC, not a drive.
+        assert!(!is_network_path(r"\\??\p.json"));
+        // \\?e<TAB>a — fourth byte is 'e' not '\', so \\?\ strip does not match.
+        // Full path does not start with \\ either (byte[2] is '?'), so UNC check fails.
+        assert!(!is_network_path("\\?e\ta"));
+        // \\?eile — same: fourth byte is 'e', no \\?\ match, no UNC match.
+        assert!(!is_network_path(r"\\?eile"));
+        // \\?中:\p.json — non-ASCII at position 3, no prefix match.
+        assert!(!is_network_path(r"\\?中:\p.json"));
+        // \\?\AB:\p.json — two letters before colon, not a valid drive.
+        assert!(!is_network_path(r"\\?\AB:\p.json"));
+        // Empty string
+        assert!(!is_network_path(""));
+    }
+
+    #[test]
+    fn valid_extended_and_ordinary_paths_still_classified_correctly() {
+        // Ensure the malformed-prefix fix does not break legitimate paths.
+        //
+        // Ordinary UNC
+        assert!(is_network_path(r"\\server\share\file.txt"));
+        assert!(is_network_path(r"//server/share/file.txt"));
+        // Valid extended mapped drive (Z: is a mapped drive on Windows)
+        // On non-Windows, is_mapped_network_drive is a stub returning false,
+        // so \\?\Z:\... reaches the stub and returns false — that is expected.
+        // The injectable-classifier test above covers the Windows behaviour.
+        //
+        // Valid extended UNC
+        assert!(is_network_path(r"\\?\UNC\server\share\file.txt"));
+        // Case-insensitive extended UNC (Windows accepts any case)
+        assert!(is_network_path(r"\\?\unc\server\share\file.txt"));
+        assert!(is_network_path(r"\\?\Unc\server\share\file.txt"));
+        // Extended local path — not network
+        assert!(!is_network_path(r"\\?\C:\file.txt"));
+        assert!(!is_network_path(r"\\?\D:\project\file.txt"));
+        // Forward-slash variants
+        assert!(is_network_path("//server/share"));
+        assert!(!is_network_path("C:/file.txt"));
+    }
+
+    #[test]
+    fn non_ascii_byte_boundary_does_not_panic() {
+        // Regression: a multibyte UTF-8 character straddling byte 8 must not
+        // panic the UNC prefix check.  In `\\?\UNC中`, the character 中
+        // (U+4E2D, UTF-8: E4 B8 AD) starts at byte 7, so byte 8 falls inside
+        // the character — p[..8] would panic, p.get(..8) returns None.
+        assert!(!is_network_path(r"\\?\UNC中"));
+        // Non-ASCII at other prefix positions must also be safe
+        assert!(!is_network_path(r"\\?中\p.json"));
+    }
+
+    #[test]
+    fn open_error_extended_length_local_path_stays_not_found() {
+        let nf = || SessionError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, "gone"));
+        // \\?\C:\... is a local path — not_found must NOT be downgraded
+        assert_eq!(open_error(r"\\?\C:\gone\p.json", nf()).code, "not_found");
+    }
+
+    #[test]
+    fn classify_drive_result_connected_remote() {
+        // GetDriveTypeW returns DRIVE_REMOTE (4) → network, regardless of wnet_result.
+        assert!(classify_drive_result(4, None));
+        assert!(classify_drive_result(4, Some(0)));
+        assert!(classify_drive_result(4, Some(2250)));
+    }
+
+    #[test]
+    fn classify_drive_result_persistent_disconnected() {
+        // GetDriveTypeW returned non-remote (e.g. DRIVE_UNKNOWN=0 or DRIVE_NO_ROOT_DIR=1),
+        // but WNetGetConnectionW returned ERROR_CONNECTION_UNAVAIL (1201) → persistent
+        // disconnected mapping → still a network drive.
+        assert!(classify_drive_result(0, Some(1201)));
+        assert!(classify_drive_result(1, Some(1201)));
+        assert!(classify_drive_result(2, Some(1201)));
+        assert!(classify_drive_result(3, Some(1201)));
+    }
+
+    #[test]
+    fn classify_drive_result_unmapped_local() {
+        // ERROR_NOT_CONNECTED (2250) → drive letter is not a mapped network drive.
+        assert!(!classify_drive_result(3, Some(2250)));
+        assert!(!classify_drive_result(0, Some(2250)));
+        assert!(!classify_drive_result(1, Some(2250)));
+    }
+
+    #[test]
+    fn classify_drive_result_ambiguous_errors_are_conservative() {
+        // Any unrecognised error code → conservative false (not network).
+        assert!(!classify_drive_result(3, Some(9999)));
+        assert!(!classify_drive_result(0, Some(53)));
+        assert!(!classify_drive_result(2, Some(67)));
+        // No fallback invoked and not DRIVE_REMOTE → false.
+        assert!(!classify_drive_result(3, None));
+        assert!(!classify_drive_result(0, None));
+    }
+
+    #[test]
+    fn classify_drive_result_connected_via_wnet_success() {
+        // GetDriveTypeW did not return DRIVE_REMOTE, but WNetGetConnectionW
+        // returned ERROR_SUCCESS (0) → connected mapped drive → network.
+        assert!(classify_drive_result(0, Some(0)));
+        assert!(classify_drive_result(3, Some(0)));
     }
 
     #[test]

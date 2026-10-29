@@ -406,39 +406,42 @@ function Run-External([string]$filePath, [string[]]$toolArgs, [string]$outFile, 
 function Uia-Cond($prop, $val) {
     return New-Object System.Windows.Automation.PropertyCondition($prop, $val)
 }
-function Uia-WebRoot {
-    # Scope button lookups to the WebView2 document so same-named title-bar
-    # caption buttons (e.g. Close) are never pressed by mistake.
-    $doc = $script:appEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
-        (Uia-Cond ([System.Windows.Automation.AutomationElement]::ControlTypeProperty) ([System.Windows.Automation.ControlType]::Document)))
-    if ($doc) { return $doc }
-    return $script:appEl
-}
-function Uia-ByName($root, $name) {
-    $and = New-Object System.Windows.Automation.AndCondition(
-        (Uia-Cond ([System.Windows.Automation.AutomationElement]::NameProperty) $name),
-        (Uia-Cond ([System.Windows.Automation.AutomationElement]::ControlTypeProperty) ([System.Windows.Automation.ControlType]::Button)))
-    return $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $and)
-}
-function Uia-Invoke($root, $name, [int]$timeoutSec = 20) {
+function Dom-ClickButton([string]$text, [int]$timeoutSec = 20) {
+    # Click a visible, enabled <button> by its exact trimmed textContent via CDP
+    # DOM evaluation. Retries with polling so a button that is about to appear
+    # (React render pending) is not reported as missing. Failure messages name
+    # CDP/DOM explicitly so they are never confused with native UIA dialog
+    # failures (Pick-File / Dlg-*). No silent fallback: a found-but-disabled
+    # button is reported as 'disabled', not retried into a different element.
+    $escaped = $text -replace '\\', '\\\\' -replace "'", "\\'"
+    $js = "(()=>{var bs=document.querySelectorAll('button');for(var i=0;i<bs.length;i++){if(bs[i].textContent.trim()==='" + $escaped + "'){if(bs[i].disabled)return 'disabled';bs[i].click();return 'clicked';}}return 'missing';})()"
     $deadline = (Get-Date).AddSeconds($timeoutSec)
-    $last = 'not found'
+    $last = 'missing'
     while ((Get-Date) -lt $deadline) {
-        $e = Uia-ByName (Uia-WebRoot) $name
-        if ($e) {
-            if ($e.Current.IsEnabled) {
-                try {
-                    $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-                    Say ("uia invoke: " + $name)
-                    return $true
-                } catch { $last = [string]$_ }
-            } else { $last = 'disabled' }
+        $r = $null
+        try { $r = Dom $js } catch { $r = $null }
+        if ($r -eq 'clicked') {
+            Say ("cdp dom click: " + $text)
+            return $true
+        }
+        if ($r -eq 'disabled') { $last = 'disabled' }
+        if (-not $r) {
+            if ($script:appProc -and -not (App-Alive)) { Note-AppExit ("cdp dom click '" + $text + "'") }
         }
         Start-Sleep -Milliseconds 400
     }
-    if ($script:appProc -and -not (App-Alive)) { Note-AppExit ("uia invoke '" + $name + "'") }
-    Fail ("UIA invoke failed: '" + $name + "' (" + $last + ")")
+    Fail ("CDP DOM button not found: '" + $text + "' (" + $last + ")")
     return $false
+}
+function Dom-ButtonVisible([string]$text) {
+    # Read-only CDP DOM check: is a <button> with this exact trimmed text
+    # present in the live DOM? Replaces the UIA button-tree enumeration that
+    # WebView2 does not expose.
+    $escaped = $text -replace '\\', '\\\\' -replace "'", "\\'"
+    $js = "(()=>{var bs=document.querySelectorAll('button');for(var i=0;i<bs.length;i++){if(bs[i].textContent.trim()==='" + $escaped + "')return true;}return false;})()"
+    $r = $null
+    try { $r = Dom $js } catch { $r = $null }
+    return ($r -eq $true)
 }
 
 function Dlg-All {
@@ -744,7 +747,10 @@ function Dom-PressDeleteKey {
     return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',code:'Delete',bubbles:true}))")
 }
 function Select-ClipAt([int]$index) {
-    return (Dom ("(()=>{const c=[...document.querySelectorAll('.TimelineClip')][" + $index + "];if(!c)return 'missing';c.click();return 'clicked'})()"))
+    # Click at the clip's horizontal centre: the Timeline click handler maps
+    # clientX to the playhead, so a bare click() (clientX=0) would park the
+    # playhead at the timeline's left edge, outside the clip, and split would refuse.
+    return (Dom ("(()=>{const c=[...document.querySelectorAll('.TimelineClip')][" + $index + "];if(!c)return 'missing';const r=c.getBoundingClientRect();c.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2}));return 'clicked'})()"))
 }
 function Dom-ClickModalRadio([int]$index) {
     return (Dom ("(()=>{const r=[...document.querySelectorAll('.Modal input[type=radio]')][" + $index + "];if(!r)return 'missing';r.click();return 'clicked'})()"))
@@ -897,22 +903,38 @@ function Timeline-EndFrames {
     return (($n[0] * 3600 + $n[1] * 60 + $n[2]) * $rate + $n[3])
 }
 function Timeline-SeekIntoClip([int]$index) {
-    # Dispatch a click on the clip element itself at its horizontal centre.
-    # The TimelineClip onClick handler calls stopPropagation (so the timeline
-    # container click does not also fire) and setPlayheadFromClientX(clientX),
-    # which converts the pixel position to a frame via flicksAtX.  Without
-    # this the playhead stays wherever it was left (frame 0 after append)
-    # and split rejects the keypress as "outside the selected clip".
-    # Returns JSON: {ok, before, after, markerExists, tcChanged}.
-    # The timecode text change proves the React playhead state actually updated
-    # (a dispatched-but-ineffective event would leave the text unchanged).
+    # Dispatch a click on the clip element at its horizontal centre, then
+    # assert the playhead landed in the strict temporal interior of the
+    # selected clip: sequence_start < playhead < clipEnd (matching the
+    # split handler's boundary check).
     #
-    # The click dispatch and the timecode observation are split into two
-    # phases: dispatch first, then poll.  React batches state updates from
-    # the click handler and re-renders asynchronously, so a synchronous
-    # read of .StatusMono immediately after dispatchEvent captures the
-    # pre-update text.  Polling with a short deadline accounts for the
-    # render cycle without weakening the assertion.
+    # The Timeline container exposes data-playhead-flicks (current playhead
+    # in flicks) and each TimelineClip exposes data-clip-start-flicks /
+    # data-clip-end-flicks (temporal bounds in flicks).  These are stable,
+    # rate-independent, integer attributes set by the production component.
+    #
+    # Success criterion (all must hold):
+    #   1. Pre-click playhead flicks captured from data-playhead-flicks.
+    #   2. Post-click playhead-flicks differs from pre-click (no-op guard).
+    #   3. Post-click playhead is in strict temporal interior:
+    #      clipStart < playhead < clipEnd.
+    #   4. The clip has an interior point (clipEnd - clipStart > 1 flick).
+    #      Clips with no interior are reported as skipped, not failed.
+    #
+    # Movement is detected via the data-playhead-flicks attribute directly,
+    # not via StatusMono timecode.  Timecode is diagnostic only.
+    #
+    # Pixel coordinates (content-area, border-corrected) are retained as
+    # diagnostics only.
+    #
+    # Returns JSON with documented fields per path:
+    #   Error:   {ok:false, reason, before, after, tcChanged, playheadBefore}
+    #   Skipped: {ok:false, skipped:true, reason, clipStart, clipEnd,
+    #             playhead, playheadBefore, before, after, tcChanged,
+    #             moved, clipWidthDiag}
+    #   Success: {ok, before, after, tcChanged, clipStart, clipEnd,
+    #             playhead, playheadBefore, moved, temporalInterior,
+    #             clipWidthDiag, clipLeft?, clipWidth?, playheadX?}
     $checkClip = "(()=>{" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
         "return !!clips[" + $index + "];})()"
@@ -920,48 +942,228 @@ function Timeline-SeekIntoClip([int]$index) {
     if ($hasClip -ne $true) { return '{"ok":false,"reason":"missing"}' }
     $tcJs = "(()=>{const s=document.querySelector('.StatusMono');return s?s.textContent:''})()"
     $before = (Dom $tcJs)
-    # B1 fix: require before to be a non-null, non-empty string.  A $null
-    # from Dom (CDP failure) or '' (missing .StatusMono) cannot serve as a
-    # valid baseline — comparing $null -ne "some string" yields $true in
-    # PowerShell 5.1, which would falsely report a timecode change.
-    if ($null -eq $before -or $before -eq '') {
-        return '{"ok":false,"reason":"missing-before"}'
+    if ($null -eq $before) { $before = '' }
+    # --- Temporal+pixel read JS (defined once, used pre- and post-click) -
+    # Reads stable data attributes (flicks) and pixel geometry in one call.
+    # Validates that all three flicks attributes are canonical integer strings
+    # (regex ^-?\d+$) and safe integers (Number.isSafeInteger).  Rejects
+    # empty, decimal, scientific-notation, whitespace, and huge values.
+    $readJs = "(()=>{" + `
+        "const ct=document.querySelector('.Timeline');" + `
+        "if(!ct)return JSON.stringify({error:'no-container'});" + `
+        "const clips=document.querySelectorAll('.TimelineClip');" + `
+        "const clip=clips[" + $index + "];" + `
+        "if(!clip)return JSON.stringify({error:'no-clip'});" + `
+        "const ph=ct.getAttribute('data-playhead-flicks');" + `
+        "const cs=clip.getAttribute('data-clip-start-flicks');" + `
+        "const ce=clip.getAttribute('data-clip-end-flicks');" + `
+        "if(ph===null||cs===null||ce===null)" + `
+        "  return JSON.stringify({error:'missing-data-attrs',ph:ph,cs:cs,ce:ce});" + `
+        "const intRe=/^-?\d+$/;" + `
+        "if(!intRe.test(ph)||!intRe.test(cs)||!intRe.test(ce))" + `
+        "  return JSON.stringify({error:'non-integer-data-attrs',ph:ph,cs:cs,ce:ce});" + `
+        "var phN=Number(ph),csN=Number(cs),ceN=Number(ce);" + `
+        "if(!Number.isSafeInteger(phN)||!Number.isSafeInteger(csN)||!Number.isSafeInteger(ceN))" + `
+        "  return JSON.stringify({error:'unsafe-integer-data-attrs',ph:ph,cs:cs,ce:ce});" + `
+        "const cr=ct.getBoundingClientRect();" + `
+        "const bl=ct.clientLeft||0;" + `
+        "const sl=ct.scrollLeft||0;" + `
+        "const clipR=clip.getBoundingClientRect();" + `
+        "const cL=clipR.left-cr.left-bl+sl;" + `
+        "const cW=clipR.width;" + `
+        "const mk=document.querySelector('.TimelinePlayhead');" + `
+        "var pX=null;" + `
+        "if(mk){const mkR=mk.getBoundingClientRect();pX=mkR.left-cr.left-bl+sl;}" + `
+        "return JSON.stringify({playhead:phN,clipStart:csN,clipEnd:ceN,clipLeft:cL,clipWidth:cW,playheadX:pX});})()"
+    # --- Pre-click capture (proves data attributes are present) -----------
+    $preRaw = (Dom $readJs)
+    $pre = $null
+    try { $pre = $preRaw | ConvertFrom-Json } catch { $pre = $null }
+    $playheadBefore = $null
+    if ($null -ne $pre) {
+        $preProps = @($pre.PSObject.Properties | ForEach-Object { $_.Name })
+        if ('playhead' -in $preProps -and $null -ne $pre.playhead) {
+            $playheadBefore = [long]$pre.playhead
+        }
     }
+    # Dispatch click at the temporal midpoint, computed from the clip's
+    # temporal scale (pixelsPerFlick = cssWidth / duration), not the raw
+    # CSS width.  The app's flicksAtX maps pixel x to frame via:
+    #   frac = (x - box.left) / box.width
+    #   frame = round(sequence_start + frac * duration)
+    # So to land on a target frame f, we need:
+    #   x = box.left + ((f - sequence_start) / duration) * box.width
+    # which is box.left + (f - cs) * pixelsPerFlick.
+    #
+    # For min-width clips (CSS 100px floor, duration < 100 flicks), the
+    # CSS box is wider than the temporal extent, but the formula still
+    # maps correctly because flicksAtX uses the same box.width.
+    #
+    # Frame snapping: flicksAtX rounds to the nearest integer frame.
+    # We validate that the rounded result is strictly interior
+    # (cs < snapped < ce) before dispatching.  If no interior frame
+    # exists (duration <= 1), we return an explicit error.
     $dispatchJs = "(()=>{" + `
         "const clips=document.querySelectorAll('.TimelineClip');" + `
-        "const r=clips[" + $index + "].getBoundingClientRect();" + `
-        "clips[" + $index + "].dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width/2,bubbles:true}));" + `
-        "return true;})()"
-    [void](Dom $dispatchJs)
+        "const clip=clips[" + $index + "];" + `
+        "if(!clip)return JSON.stringify({error:'no-clip'});" + `
+        "const cs=clip.getAttribute('data-clip-start-flicks');" + `
+        "const ce=clip.getAttribute('data-clip-end-flicks');" + `
+        "if(cs===null||ce===null)return JSON.stringify({error:'missing-temporal-attrs'});" + `
+        "const csN=Number(cs),ceN=Number(ce),dur=ceN-csN;" + `
+        "if(dur<=1)return JSON.stringify({error:'no-interior-frame',cs:csN,ce:ceN,dur:dur});" + `
+        "var mid=csN+Math.floor(dur/2);" + `
+        "var snapped=Math.round(csN+Math.floor(dur/2)/dur*dur);" + `
+        "if(!(snapped>csN&&snapped<ceN))" + `
+        "  return JSON.stringify({error:'midpoint-not-interior',mid:mid,snapped:snapped,cs:csN,ce:ceN});" + `
+        "const r=clip.getBoundingClientRect();" + `
+        "const pixelsPerFlick=r.width/dur;" + `
+        "const clientX=r.left+(mid-csN)*pixelsPerFlick;" + `
+        "clip.dispatchEvent(new MouseEvent('click',{clientX:clientX,bubbles:true}));" + `
+        "return JSON.stringify({ok:true,mid:mid,snapped:snapped,clientX:clientX,pixelsPerFlick:pixelsPerFlick});})()"
+    $dispatchRaw = (Dom $dispatchJs)
+    $dispatchResult = $null
+    try { $dispatchResult = $dispatchRaw | ConvertFrom-Json } catch { $dispatchResult = $null }
+    $dispatchProps = @()
+    if ($null -ne $dispatchResult) {
+        $dispatchProps = @($dispatchResult.PSObject.Properties | ForEach-Object { $_.Name })
+    }
+    if ($null -eq $dispatchResult -or ('error' -in $dispatchProps -and $null -ne $dispatchResult.error)) {
+        $dispatchError = if ($null -ne $dispatchResult -and 'error' -in $dispatchProps) { $dispatchResult.error } else { 'dispatch-failed' }
+        $result = [ordered]@{
+            ok = $false
+            reason = $dispatchError
+            before = $before
+            playheadBefore = $playheadBefore
+        }
+        return ($result | ConvertTo-Json -Compress)
+    }
+    # --- Poll data-playhead-flicks for movement (primary) + StatusMono ---
     $after = $null
+    $postPlayhead = $null
     $deadline = (Get-Date).AddSeconds(3)
+    $phPollJs = "(function(){var ct=document.querySelector('.Timeline');return ct?ct.getAttribute('data-playhead-flicks'):null;})()"
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 100
         $candidate = (Dom $tcJs)
-        # B1 fix: skip null/empty reads — they are CDP or DOM failures, not
-        # valid timecode observations.  Only accept a real string that differs
-        # from the validated before value.
+        $phCandidate = (Dom $phPollJs)
+        # Accept when playhead-flicks attribute changed from pre-click value
+        if ($null -ne $phCandidate -and $playheadBefore -ne $null) {
+            [long]$phNum = 0
+            if ([long]::TryParse($phCandidate, [ref]$phNum) -and $phNum -ne $playheadBefore) {
+                $postPlayhead = $phNum
+                if ($null -ne $candidate -and $candidate -ne '') { $after = $candidate }
+                break
+            }
+        }
+        # Fallback: accept when timecode text changed
         if ($null -ne $candidate -and $candidate -ne '' -and $candidate -ne $before) {
             $after = $candidate
             break
         }
     }
-    $markerJs = "(function(){return document.querySelector('.TimelinePlayhead')!==null})()"
-    $markerExists = ((Dom $markerJs) -eq $true)
-    # B1 fix: $after is only set when a valid differing string was observed.
-    # If the poll exhausted the deadline without a valid read, $after stays
-    # $null and the reason is 'timeout' (or 'read-failed' if every poll
-    # returned null/empty).
-    if ($null -eq $after) {
-        return '{"ok":false,"reason":"timeout","before":"' + $before + '"}'
+    $tcChanged = ($null -ne $after -and $after -ne '' -and $after -ne $before)
+    # --- Post-click temporal assertion ------------------------------------
+    $postRaw = (Dom $readJs)
+    $post = $null
+    try { $post = $postRaw | ConvertFrom-Json } catch { $post = $null }
+    $postProps = @()
+    if ($null -ne $post) {
+        $postProps = @($post.PSObject.Properties | ForEach-Object { $_.Name })
     }
-    $changed = ($after -ne $before)
-    $result = @{
-        ok = ($changed -and $markerExists)
+    $hasError = ('error' -in $postProps)
+    if ($null -eq $post -or ($hasError -and $null -ne $post.error)) {
+        $errReason = 'geo-read-failed'
+        if ($hasError -and $null -ne $post.error) { $errReason = $post.error }
+        $result = [ordered]@{
+            ok = $false
+            reason = $errReason
+            before = $before
+            after = $after
+            tcChanged = $tcChanged
+            playheadBefore = $playheadBefore
+        }
+        return ($result | ConvertTo-Json -Compress)
+    }
+    $requiredFields = @('playhead', 'clipStart', 'clipEnd')
+    # B1 fix: wrap pipeline in @() so .Count is safe under strict mode
+    # when zero fields are missing (Where-Object returns $null, not @()).
+    $missingFields = @($requiredFields | Where-Object { $_ -notin $postProps })
+    if ($missingFields.Count -gt 0) {
+        $result = [ordered]@{
+            ok = $false
+            reason = 'missing-data-attrs'
+            before = $before
+            after = $after
+            tcChanged = $tcChanged
+            playheadBefore = $playheadBefore
+        }
+        return ($result | ConvertTo-Json -Compress)
+    }
+    $clipStart = [long]$post.clipStart
+    $clipEnd = [long]$post.clipEnd
+    $playhead = [long]$post.playhead
+    $clipDuration = $clipEnd - $clipStart
+    # Diagnostic pixel fields (optional -- playheadX may be null if marker absent).
+    $clipWidthDiag = 'normal'
+    $hasPixel = ('clipWidth' -in $postProps -and $null -ne $post.clipWidth)
+    if ($hasPixel -and [double]$post.clipWidth -le 100.5) { $clipWidthDiag = 'min-width' }
+    # Movement: click must have moved the playhead (no-op guard).
+    # Uses data-playhead-flicks attribute directly, not StatusMono.
+    $moved = $true
+    if ($null -ne $playheadBefore) {
+        $moved = ($playhead -ne $playheadBefore)
+    }
+    # Clips with no interior point (duration <= 1 flick) cannot satisfy
+    # strict interior.  Report as skipped, not failed.
+    if ($clipDuration -le 1) {
+        $result = [ordered]@{
+            ok = $false
+            skipped = $true
+            reason = 'no-interior-point'
+            clipStart = $clipStart
+            clipEnd = $clipEnd
+            playhead = $playhead
+            playheadBefore = $playheadBefore
+            moved = $moved
+            before = $before
+            after = $after
+            tcChanged = $tcChanged
+            clipWidthDiag = $clipWidthDiag
+        }
+        return ($result | ConvertTo-Json -Compress)
+    }
+    # Strict temporal interior: clipStart < playhead < clipEnd.
+    # Matches the split handler's (sequence_start < at && at < clipEnd).
+    $temporalInterior = ($playhead -gt $clipStart -and $playhead -lt $clipEnd)
+    # ok requires: valid pre-click capture, movement, and strict temporal interior.
+    $ok = ($null -ne $playheadBefore -and $moved -and $temporalInterior)
+    $result = [ordered]@{
+        ok = $ok
         before = $before
         after = $after
-        markerExists = $markerExists
-        tcChanged = $changed
+        tcChanged = $tcChanged
+        clipStart = $clipStart
+        clipEnd = $clipEnd
+        playhead = $playhead
+        playheadBefore = $playheadBefore
+        moved = $moved
+        temporalInterior = $temporalInterior
+        clipWidthDiag = $clipWidthDiag
+    }
+    if ('clipLeft' -in $postProps -and $null -ne $post.clipLeft) {
+        $result.clipLeft = [math]::Round([double]$post.clipLeft, 1)
+    }
+    if ($hasPixel) {
+        $result.clipWidth = [math]::Round([double]$post.clipWidth, 1)
+    }
+    if ('playheadX' -in $postProps -and $null -ne $post.playheadX) {
+        $result.playheadX = [math]::Round([double]$post.playheadX, 1)
+    }
+    if (-not $ok) {
+        $result.reason = if ($null -eq $playheadBefore) { 'no-pre-click' } `
+                         elseif (-not $moved) { 'no-movement' } `
+                         else { 'outside-temporal-interior' }
     }
     return ($result | ConvertTo-Json -Compress)
 }
@@ -1157,11 +1359,6 @@ function Main-Flow {
     [void](Assert ($script:appEl.Current.ClassName -eq 'Tauri Window') 'app window class is Tauri Window')
     [void](Assert ($script:appEl.Current.Name -match '^AeroDirector') 'app window title is AeroDirector')
 
-    # One NameProperty query wakes the Chromium accessibility bridge.
-    [void](Uia-ByName $script:appEl 'New Project')
-    Start-Sleep -Seconds 2
-    [void](Assert ((Uia-ByName $script:appEl 'New Project') -ne $null) 'UIA sees the webview button tree')
-
     $targets = $null
     for ($i = 0; $i -lt 20 -and -not $targets; $i++) {
         Start-Sleep -Milliseconds 500
@@ -1177,14 +1374,22 @@ function Main-Flow {
     [void](Assert ($script:ws.State -eq [System.Net.WebSockets.WebSocketState]::Open) 'CDP websocket open')
     [void](Eval 'true')
 
+    # CDP/DOM button-tree check: replaces the UIA WebView2 enumeration that
+    # this host cannot perform. Probes three buttons that span the TopBar and
+    # the Home screen so a missing render is not confused with a single-button
+    # timing issue. Failure messages are prefixed CDP DOM, never UIA.
+    Start-Sleep -Seconds 2
+    $cdpButtonsOk = (Dom-ButtonVisible 'New Project') -and (Dom-ButtonVisible 'Import Footage') -and (Dom-ButtonVisible 'Save As')
+    [void](Assert $cdpButtonsOk 'CDP DOM sees the webview button tree')
+
     # 1. Home screen.
     [void](Assert (DomWait "!!document.querySelector('.ModeChip--native')" 15) 'NATIVE mode chip present')
     [void](Assert ((Dom "document.body.innerText.includes('No project open.')") -eq $true) 'home shows no project open')
 
     # 2. New Project modal -> Create -> Studio.
-    if (-not (Uia-Invoke $script:appEl 'New Project')) { Fatal 'cannot open New Project modal' }
+    if (-not (Dom-ClickButton 'New Project')) { Fatal 'cannot open New Project modal' }
     [void](Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='New Project')" 10) 'New Project modal visible')
-    if (-not (Uia-Invoke $script:appEl 'Create')) { Fatal 'cannot create project' }
+    if (-not (Dom-ClickButton 'Create')) { Fatal 'cannot create project' }
     $studioOk = DomWait $studioJs 15
     [void](Assert $studioOk 'Studio screen after Create')
     if (-not $studioOk) { Say ("DOM after create (structure only): " + (Dom "JSON.stringify([...document.querySelectorAll('.Screen > *')].map(e=>e.className))")) }
@@ -1199,14 +1404,14 @@ function Main-Flow {
     [void](Assert ($guard -match 'Empty timeline' -and $guard -match '"videos":0') 'empty-preview guard: Empty timeline shown, no video element')
 
     # 4. Save As through the native save dialog, then plain Save.
-    if (-not (Uia-Invoke $script:appEl 'Save As')) { Fatal 'Save As button unreachable' }
+    if (-not (Dom-ClickButton 'Save As')) { Fatal 'Save As button unreachable' }
     $projectJson = Join-Path $runProject 'project.json'
     if (-not (Pick-File $projectJson 'save' 'untitled.json')) { Fatal 'Save As native dialog flow failed' }
     [void](Wait-Saved)
     $st = Status-Text
     Say ("status after Save As: " + $st)
     [void](Assert ($st -match 'project\.json' -and $st -match 'saved' -and $st -notmatch 'unsaved changes') 'project saved to temp path via native Save dialog')
-    if (-not (Uia-Invoke $script:appEl 'Save')) { Fatal 'Save button unreachable' }
+    if (-not (Dom-ClickButton 'Save')) { Fatal 'Save button unreachable' }
     [void](Wait-Saved)
     Say ("status after plain Save: " + (Status-Text) + " | banner: " + (Dom "(()=>{const b=document.querySelector('.ErrorBanner,[role=alert]');return b?b.textContent:''})()"))
     [void](Assert ((Dlg-Window) -eq $null -and (Status-Text) -match 'saved') 'Save with existing path needs no dialog')
@@ -1214,19 +1419,22 @@ function Main-Flow {
     # 5. Close, Home, Import screen, reopen the saved project from there: the
     # Import screen is only reachable from Home, and importing needs an open
     # project, so a real user must reopen the saved project on that screen.
-    if (-not (Uia-Invoke $script:appEl 'Close')) { Fatal 'Close button unreachable' }
+    # After Close the app navigates to the Home screen automatically; there is
+    # no "Home" button on the Home screen itself (it only exists on the Studio
+    # empty-state), so the DomWait assertion below replaces the old UIA click.
+    if (-not (Dom-ClickButton 'Close')) { Fatal 'Close button unreachable' }
     [void](Assert (DomWait "document.body.innerText.includes('No project open')" 10) 'project closed')
-    if (-not (Uia-Invoke $script:appEl 'Home')) { Fatal 'Home button unreachable' }
-    if (-not (Uia-Invoke $script:appEl 'Import Footage')) { Fatal 'Import Footage button unreachable' }
+    [void](Assert (Dom-ButtonVisible 'Import Footage') 'CDP DOM: Home screen visible after Close')
+    if (-not (Dom-ClickButton 'Import Footage')) { Fatal 'Import Footage button unreachable' }
     [void](Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='Import Media')" 10) 'Import screen visible')
-    if (-not (Uia-Invoke $script:appEl 'Open')) { Fatal 'Open button unreachable' }
+    if (-not (Dom-ClickButton 'Open')) { Fatal 'Open button unreachable' }
     if (-not (Pick-File $projectJson 'open' $null)) { Fatal 'Open native dialog flow failed' }
     Start-Sleep -Seconds 2
     [void](Assert ((Status-Text) -match 'project\.json') 'saved project reopened through native Open dialog')
 
     # 6. Native dialog cancellation: the dialog must close and the app must
     # stay responsive (the next step proves responsiveness by really using it).
-    if (-not (Uia-Invoke $script:appEl 'Choose Files')) { Fatal 'Choose Files button unreachable' }
+    if (-not (Dom-ClickButton 'Choose Files')) { Fatal 'Choose Files button unreachable' }
     [void](Assert (Pick-File '' 'cancel' '') 'import file dialog opens and native Cancel closes it')
     [void](Assert ((Dom "document.body.innerText.includes('No files currently importing.')") -eq $true) 'app responsive after dialog cancel')
 
@@ -1252,7 +1460,7 @@ function Main-Flow {
     $importTimeout = $(if ($realMode) { 900 } else { 240 })
     foreach ($imp in $imports) {
         $beforeId = Import-JobId
-        if (-not (Uia-Invoke $script:appEl 'Choose Files')) { Fatal ('Choose Files unreachable for ' + $imp.key) }
+        if (-not (Dom-ClickButton 'Choose Files')) { Fatal ('Choose Files unreachable for ' + $imp.key) }
         if (-not (Pick-File $imp.path 'open' '')) { Fatal ('import dialog failed for ' + $imp.key) }
         $ok = Import-WaitDone $beforeId $importTimeout
         $snap = Import-Snapshot
@@ -1260,7 +1468,7 @@ function Main-Flow {
         $script:obs['import_' + $imp.key] = $snap
         [void](Assert $ok ('import job for ' + $imp.key + ' reached Done'))
     }
-    if (-not (Uia-Invoke $script:appEl 'Done')) { Fatal 'Import Done button unreachable' }
+    if (-not (Dom-ClickButton 'Done')) { Fatal 'Import Done button unreachable' }
     [void](Assert (DomWait $studioJs 10) 'back on Studio after import')
     [void](Assert (DomWait ("document.querySelectorAll('.MediaItem').length===" + $imports.Count) 30) ('media bin lists ' + $imports.Count + ' imported files'))
     $bin = Media-Bin-Snapshot
@@ -1463,13 +1671,32 @@ function Main-Flow {
     # Without this the playhead stays at frame 0 (left over from append)
     # and the split handler rejects the keypress because the playhead is
     # outside the selected clip's [sequence_start, clipEnd) range.
-    # The seek returns JSON with timecode before/after — verify the playhead
-    # actually moved (a dispatched-but-ineffective event cannot pass).
+    # The seek returns JSON with temporal verification: the playhead flicks
+    # must fall strictly inside the clip's (clipStart, clipEnd) range,
+    # matching the split handler's sequence_start < at < clipEnd.
     $seekRaw = Timeline-SeekIntoClip $midIdx
     $seekObj = $seekRaw | ConvertFrom-Json
+    $seekProps = @($seekObj.PSObject.Properties | ForEach-Object { $_.Name })
+    # B2: gate split strictly on seek success.  Any non-ok result
+    # (no-interior-frame, no-movement, bad attrs, geometry errors,
+    # skipped) fails the assertion and prevents split.
     [void](Assert ($seekObj.ok -eq $true) ('seek playhead into clip ' + $midIdx))
-    Say ('playhead: "' + $seekObj.before + '" -> "' + $seekObj.after + '"')
+    if ($seekObj.ok -ne $true) {
+        $failReason = if ('reason' -in $seekProps) { $seekObj.reason } else { 'unknown' }
+        Fatal ('seek clip ' + $midIdx + ' FAILED: ' + $failReason + ' -- split skipped')
+    }
+    # Guard optional property access via PSObject.Properties for
+    # strict-mode safety.  Error results lack some success fields.
+    $seekTcBefore = if ('before' -in $seekProps) { $seekObj.before } else { '?' }
+    $seekTcAfter = if ('after' -in $seekProps) { $seekObj.after } else { '?' }
+    Say ('playhead tc: "' + $seekTcBefore + '" -> "' + $seekTcAfter + '"')
+    if ('clipStart' -in $seekProps) {
+        $seekInterior = if ('temporalInterior' -in $seekProps) { $seekObj.temporalInterior } else { 'n/a' }
+        $seekDiag = if ('clipWidthDiag' -in $seekProps) { $seekObj.clipWidthDiag } else { '?' }
+        Say ('seek temporal: clipStart=' + $seekObj.clipStart + ' clipEnd=' + $seekObj.clipEnd + ' playhead=' + $seekObj.playhead + ' interior=' + $seekInterior + ' diag=' + $seekDiag)
+    }
     Start-Sleep -Milliseconds 300
+    # Only press split if seek succeeded (gated above).
     [void](Dom-PressSplitKey)
     Start-Sleep -Milliseconds 500
     $clipsAfterSplit = [int](Dom "document.querySelectorAll('.TimelineClip').length")
@@ -1497,7 +1724,7 @@ function Main-Flow {
     $script:obs['edit_clips_after_delete'] = $clipsAfterDelete
     [void](Assert ($clipsAfterDelete -lt $clipsAfterSplit) 'delete decreased clip count')
     # 9d. Undo the delete: clip count must restore.
-    if (-not (Uia-Invoke $script:appEl 'Undo')) { Fatal 'Undo button unreachable' }
+    if (-not (Dom-ClickButton 'Undo')) { Fatal 'Undo button unreachable' }
     Start-Sleep -Milliseconds 500
     $clipsAfterUndo = [int](Dom "document.querySelectorAll('.TimelineClip').length")
     $framesAfterUndo = Timeline-EndFrames
@@ -1505,7 +1732,8 @@ function Main-Flow {
     $script:obs['edit_clips_after_undo'] = $clipsAfterUndo
     $script:obs['edit_frames_after_undo'] = $framesAfterUndo
     [void](Assert ($clipsAfterUndo -eq $clipsAfterDelete + 1) 'undo restored clip count')
-    [void](Assert ($framesAfterUndo -ne $initialFrames) 'timeline length still differs from baseline after undo (trim persists)')
+    [void](Assert ($framesAfterUndo -eq $framesAfterTrim) 'undo of the delete keeps the trimmed timeline length')
+    [void](Assert ($framesAfterUndo -lt $initialFrames) 'trim still shortens the timeline versus baseline after undo')
     # Record the post-edit state as the new expected values for subsequent stages.
     $clipCount = $clipsAfterUndo
     $expectedFrames = $framesAfterUndo
@@ -1515,12 +1743,12 @@ function Main-Flow {
 
     # 10. Save, close and reopen through the native dialogs; the edit must survive.
     Stage '10 save-close-reopen'
-    if (-not (Uia-Invoke $script:appEl 'Save')) { Fatal 'Save button unreachable (persist)' }
+    if (-not (Dom-ClickButton 'Save')) { Fatal 'Save button unreachable (persist)' }
     [void](Wait-Saved)
     [void](Assert ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved') 'edited timeline saved to the project file')
-    if (-not (Uia-Invoke $script:appEl 'Close')) { Fatal 'Close button unreachable (persist)' }
+    if (-not (Dom-ClickButton 'Close')) { Fatal 'Close button unreachable (persist)' }
     [void](Assert (DomWait "document.body.innerText.includes('No project open')" 10) 'project closed after edit')
-    if (-not (Uia-Invoke $script:appEl 'Open')) { Fatal 'Open button unreachable (reopen)' }
+    if (-not (Dom-ClickButton 'Open')) { Fatal 'Open button unreachable (reopen)' }
     if (-not (Pick-File $projectJson 'open' '')) { Fatal 'reopen dialog failed' }
     [void](Assert (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30) 'reopened project restores every timeline clip')
     $st = Status-Text
@@ -1607,7 +1835,7 @@ function Main-Flow {
     # the overwrite consent state. The inventory is what makes any later claim
     # about 60p coverage verifiable instead of assumed.
     Stage '12 export-modal-and-4k30'
-    if (-not (Uia-Invoke $script:appEl 'Export')) { Fatal 'Export button unreachable' }
+    if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable' }
     [void](Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='Export Video')" 10) 'Export modal visible')
     $modal = Dom "(()=>{const m=document.querySelector('.Modal');if(!m)return 'nomodal';return JSON.stringify({radios:[...m.querySelectorAll('input[type=radio]')].map(r=>r.checked),overwrite:m.querySelector('input[type=checkbox]').checked,buttons:[...m.querySelectorAll('button')].map(b=>b.textContent.trim())})})()"
     Say ("export modal: " + $modal)
@@ -1669,7 +1897,7 @@ function Main-Flow {
     # the same, which proves the refusal was not a silent truncate.
     $beforeRefuse = File-State $export4k
     [void](Assert ($beforeRefuse) '4K30 destination still present for the refusal round')
-    if (-not (Uia-Invoke $script:appEl 'Export')) { Fatal 'Export button unreachable (refusal round)' }
+    if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable (refusal round)' }
     [void](Assert ((Dom-ClickModalRadio 1) -eq 'clicked') 'select 4K30 preset radio (refusal round)')
     if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (refusal round)' }
     if (-not (Pick-File $export4k 'save' 'export-4k.mp4')) { Fatal 'refusal round destination dialog failed' }
@@ -1686,7 +1914,7 @@ function Main-Flow {
 
     # 13. Consent given through the real checkbox: the overwrite must actually
     # replace the file, so the write time advancing is asserted, not assumed.
-    if (-not (Uia-Invoke $script:appEl 'Export')) { Fatal 'Export button unreachable (consent round)' }
+    if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable (consent round)' }
     [void](Assert ((Dom-ClickModalRadio 1) -eq 'clicked') 'select 4K30 preset radio (consent round)')
     [void](Assert ((Dom-ClickModalCheckbox) -eq 'clicked') 'check the explicit overwrite-consent checkbox')
     [void](Assert ((Dom "document.querySelector('.Modal input[type=checkbox]').checked") -eq $true) 'overwrite consent checkbox is checked')
@@ -1710,7 +1938,7 @@ function Main-Flow {
     [void](Assert ($dimsConsent -and (Rate-Equals $dimsConsent.rate '30000/1001')) 'consented overwrite output rate is 30000/1001')
 
     # 14. 1080p preset: fresh destination, dialog default follows the preset.
-    if (-not (Uia-Invoke $script:appEl 'Export')) { Fatal 'Export button unreachable (1080p round)' }
+    if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable (1080p round)' }
     $r = Dom "JSON.stringify([...document.querySelectorAll('.Modal input[type=radio]')].map(x=>x.checked))"
     [void](Assert ($r -match 'true,false') 'fresh export modal defaults to 1080p')
     $export1080 = Join-Path $runExport 'export-1080p.mp4'
@@ -1788,12 +2016,12 @@ function Main-Flow {
 
     # 16. Persist the continued edit and reopen once more.
     Stage '16 final-save-close-reopen'
-    if (-not (Uia-Invoke $script:appEl 'Save')) { Fatal 'Save button unreachable (final)' }
+    if (-not (Dom-ClickButton 'Save')) { Fatal 'Save button unreachable (final)' }
     [void](Wait-Saved)
     [void](Assert ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved') 'continued edit saved')
-    if (-not (Uia-Invoke $script:appEl 'Close')) { Fatal 'Close button unreachable (final)' }
+    if (-not (Dom-ClickButton 'Close')) { Fatal 'Close button unreachable (final)' }
     [void](Assert (DomWait "document.body.innerText.includes('No project open')" 10) 'project closed before final reopen')
-    if (-not (Uia-Invoke $script:appEl 'Open')) { Fatal 'Open button unreachable (final reopen)' }
+    if (-not (Dom-ClickButton 'Open')) { Fatal 'Open button unreachable (final reopen)' }
     if (-not (Pick-File $projectJson 'open' '')) { Fatal 'final reopen dialog failed' }
     [void](Assert (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30) 'final reopen restores all clips including the post-reopen edit')
     [void](Assert ((Timeline-EndFrames) -eq $expectedFrames) 'final reopened timeline length matches the exported length')
