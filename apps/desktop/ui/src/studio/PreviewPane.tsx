@@ -15,6 +15,13 @@ import { formatResolution } from './previewResolution';
 
 const PLAYBACK_RATES = [0.5, 1, 1.5, 2] as const;
 
+function formatTime(seconds: number): string {
+  if (!isFinite(seconds) || seconds < 0) return '0:00';
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
 export function PreviewPane() {
   const { mode, state, sequenceRate } = useProject();
   const { jobs } = useJobs();
@@ -27,6 +34,8 @@ export function PreviewPane() {
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [resolution, setResolution] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const revision = state?.revision.revision ?? '0';
@@ -271,10 +280,16 @@ export function PreviewPane() {
     const onLoaded = () => {
       const label = formatResolution(el.videoWidth, el.videoHeight);
       setResolution(label);
+      setDuration(el.duration);
     };
+    const onTime = () => setCurrentTime(el.currentTime);
+    el.addEventListener('timeupdate', onTime);
     el.addEventListener('loadedmetadata', onLoaded);
     if (el.readyState >= 1) onLoaded();
-    return () => el.removeEventListener('loadedmetadata', onLoaded);
+    return () => {
+      el.removeEventListener('timeupdate', onTime);
+      el.removeEventListener('loadedmetadata', onLoaded);
+    };
   }, [videoSrc]);
 
   const cyclePlaybackRate = useCallback(() => {
@@ -406,6 +421,24 @@ export function PreviewPane() {
             >
               {playbackRate}x
             </button>
+            <span
+              aria-label={`Elapsed time ${formatTime(currentTime)} of ${formatTime(duration)}`}
+              title={`${formatTime(currentTime)} / ${formatTime(duration)}`}
+              style={{
+                position: 'absolute',
+                bottom: 'var(--space-1)',
+                left: 'var(--space-1)',
+                padding: '2px 6px',
+                fontSize: '10px',
+                opacity: 0.85,
+                background: 'rgba(0,0,0,0.5)',
+                color: '#fff',
+                borderRadius: '2px',
+                pointerEvents: 'none',
+              }}
+            >
+              {formatTime(currentTime)} / {formatTime(duration)}
+            </span>
             <div
               role="toolbar"
               aria-label="Preview transport"
