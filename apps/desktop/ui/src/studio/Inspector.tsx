@@ -5,7 +5,7 @@ import { nativeApi } from '../api/native';
 import type { EditRequest, TimelineClip } from '../bindings';
 import { prepareGain, prepareFade, dedupCommit, FLICKS_PER_SEC } from './inspectorAudioDedup';
 import { protectionToggle } from './protectionModel';
-import { prepareTransitionFrames, dedupTransitionCommit } from './transitionModel';
+import { prepareTransitionFrames, dedupTransitionCommit, transitionRecoveryValue } from './transitionModel';
 import { formatSeqTime, parseFrameRate, exactTimeToFrame, formatFrameTimecode, frameFlicks } from '../api/time';
 import { parseId } from '../api/ids';
 
@@ -633,7 +633,15 @@ function TransitionSection({ clip, edit }: TransitionSectionProps) {
     const value = dedupTransitionCommit(prepared, lastCommitted.current);
     if (value !== null) {
       lastCommitted.current = value;
-      void edit({ type: 'set_transition', clip_id: clip.clip_id, frames: value });
+      void edit({ type: 'set_transition', clip_id: clip.clip_id, frames: value }).then((ok) => {
+        if (!ok) {
+          // Rejected — restore the actual persisted value so the input
+          // does not display a value that was not persisted.
+          const recovered = transitionRecoveryValue(clip.transition_in_frames);
+          lastCommitted.current = recovered;
+          setFramesText(String(recovered));
+        }
+      });
     }
   };
 

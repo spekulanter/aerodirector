@@ -1,7 +1,7 @@
 // Focused tests for Inspector transition-frames input validation.
 // Self-asserting script, same convention as ./inspectorAudioDedup.test.ts.
 // Run: node --experimental-strip-types --test src/studio/transitionModel.test.ts
-import { prepareTransitionFrames, dedupTransitionCommit } from './transitionModel.ts';
+import { prepareTransitionFrames, dedupTransitionCommit, transitionRecoveryValue } from './transitionModel.ts';
 
 function assert(cond: boolean, what: string) {
   if (!cond) throw new Error(`FAILED: ${what}`);
@@ -84,5 +84,68 @@ assert(submitted.length === 2, 'NaN input did not submit');
 simulateCommit(48);
 assert(submitted.length === 3, 'valid input after invalid submits');
 assert(submitted[2] === 48, 'submitted value is 48');
+
+// --- transitionRecoveryValue ---
+
+// Returns the persisted value unchanged.
+assert(transitionRecoveryValue(0) === 0, 'transitionRecoveryValue(0) === 0');
+assert(transitionRecoveryValue(24) === 24, 'transitionRecoveryValue(24) === 24');
+assert(transitionRecoveryValue(100) === 100, 'transitionRecoveryValue(100) === 100');
+
+// --- Simulated rejection recovery ---
+
+// Regression: when the backend rejects a set_transition edit, the Inspector
+// input must revert to the actual persisted value, not the user-typed value.
+{
+  let lastCommitted = 0;
+  const persisted = 0; // clip.transition_in_frames (authoritative backend value)
+  const displayValues: string[] = [];
+  const submitted: number[] = [];
+
+  function simulateCommitWithRecovery(rawValue: number, backendAccepts: boolean) {
+    const prepared = prepareTransitionFrames(Number.isNaN(rawValue) ? NaN : rawValue);
+    if (prepared === null) {
+      // Invalid input — revert to persisted.
+      displayValues.push(String(persisted));
+      return;
+    }
+    displayValues.push(String(prepared));
+    const value = dedupTransitionCommit(prepared, lastCommitted);
+    if (value !== null) {
+      lastCommitted = value;
+      submitted.push(value);
+      if (!backendAccepts) {
+        // Rejected — restore the actual persisted value.
+        const recovered = transitionRecoveryValue(persisted);
+        lastCommitted = recovered;
+        displayValues.push(String(recovered));
+      }
+    }
+  }
+
+  // User types 24, backend rejects.
+  simulateCommitWithRecovery(24, false);
+  assert(submitted.length === 1, 'rejection test: one submit attempted');
+  assert(submitted[0] === 24, 'rejection test: submitted value is 24');
+  assert(lastCommitted === 0, 'rejection test: lastCommitted reverted to persisted (0)');
+  assert(displayValues[displayValues.length - 1] === '0', 'rejection test: display reverted to "0"');
+
+  // User tries to re-submit 24 — must NOT be suppressed by dedup, because
+  // lastCommitted was reset to the persisted value (0), not the rejected value (24).
+  simulateCommitWithRecovery(24, true);
+  assert(submitted.length === 2, 'rejection test: re-submit after recovery is not suppressed');
+  assert(submitted[1] === 24, 'rejection test: re-submitted value is 24');
+
+  // User types 48, backend rejects again.
+  simulateCommitWithRecovery(48, false);
+  assert(submitted.length === 3, 'rejection test: second rejection attempted');
+  assert(lastCommitted === 0, 'rejection test: lastCommitted reverted again to persisted (0)');
+  assert(displayValues[displayValues.length - 1] === '0', 'rejection test: display reverted again to "0"');
+
+  // Invalid input after rejection — still reverts to persisted.
+  simulateCommitWithRecovery(-5, false);
+  assert(displayValues[displayValues.length - 1] === '0', 'rejection test: invalid input after rejection reverts to persisted');
+  assert(lastCommitted === 0, 'rejection test: lastCommitted unchanged after invalid input');
+}
 
 console.log('All transitionModel tests passed.');
