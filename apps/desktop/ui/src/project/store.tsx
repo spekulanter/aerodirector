@@ -16,6 +16,7 @@ import { attemptNativeProjectOpen } from './attemptNativeProjectOpen';
 import { enterOperation, leaveOperation } from './operationGate';
 import type { OperationGate } from './operationGate';
 import { getAutoReopenPreference } from '../components/settingsModel';
+import { saveSuccessNoticeText } from './noticeText';
 
 type Adapter = typeof nativeApi | typeof demoApi;
 
@@ -115,6 +116,26 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   // Bumped when a new/open/close starts, so a slower startup read cannot
   // overwrite the newer lifecycle outcome.
   const lifecycleEpoch = useRef(0);
+  // Tracks the auto-dismiss timeout for transient notices. Cleared before
+  // every new notice so a stale timeout cannot blank a newer one.
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showNotice = useCallback((text: string, delayMs = 2000) => {
+    if (noticeTimerRef.current !== null) clearTimeout(noticeTimerRef.current);
+    setNotice(text);
+    noticeTimerRef.current = setTimeout(() => {
+      noticeTimerRef.current = null;
+      setNotice(null);
+    }, delayMs);
+  }, []);
+
+  // Clean up any pending notice timer on unmount.
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) clearTimeout(noticeTimerRef.current);
+    };
+  }, []);
+
   // Synchronous count of the run() scopes in flight, so `busy` survives an
   // overlap: only the first entry raises it and only the last leave clears it.
   const operations = useRef<OperationGate>({ active: 0 });
@@ -212,6 +233,8 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const run = useCallback(
     async (action: () => Promise<void>): Promise<boolean> => {
       if (enterOperation(operations.current)) setBusy(true);
+      if (noticeTimerRef.current !== null) clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
       setNotice(null);
       try {
         await action();
@@ -331,8 +354,9 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
           await api.saveAs(fileName(stateRef.current?.project_path ?? null));
         }
         setState(await api.getState());
+        showNotice(saveSuccessNoticeText('save_as'));
       }),
-    [api, run],
+    [api, run, showNotice],
   );
 
   const save = useCallback(
@@ -348,8 +372,9 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
           throw error;
         }
         setState(await api.getState());
+        showNotice(saveSuccessNoticeText('save'));
       }),
-    [api, run, saveAs],
+    [api, run, saveAs, showNotice],
   );
 
   const closeProject = useCallback(
