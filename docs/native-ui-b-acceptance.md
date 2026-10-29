@@ -32,14 +32,44 @@ re-run it. The plumbing here is a trimmed **copy**, not a shared library, for th
 ## Running
 
 ```powershell
-# Prebuilt exe + real read-only footage required. Names never logged (source-1, source-2, ...).
-# Unique CDP port and a RunBase no other worker uses. -RunBase has NO default.
-powershell -File scripts\native-ui-b-acceptance.ps1 -ExePath <aerodirector.exe> `
-  -SourcePath <clip1.mp4>;<clip2.mp4> `
-  -CdpPort <free-unique-port> -RunBase C:\dev\aerodirector-reviews\<task>\runs `
-  -ExpectScriptSha256 <sha256 of the committed harness blob> `
-  -ExpectRepoHead <full head sha>
+# A VERIFIED PREBUILT exe is required: the in-run build route is refused, not
+# merely discouraged. -ExePath and -ExpectExeSha256 are both mandatory, and so are
+# -ExpectScriptSha256, -ExpectRepoHead and -CleanTreeAttestation. All are checked
+# before any side effect, so a missing pin aborts without creating a run directory,
+# generating a fixture, hashing media or launching anything.
+# Source names are never logged (source-1, source-2, ...). -RunBase has NO default.
+powershell -File scripts\native-ui-b-acceptance.ps1 `
+  -ExePath              C:\build\target\debug\aerodirector.exe `
+  -ExpectExeSha256      <64-hex sha256 of THAT exe> `
+  -ExpectScriptSha256   <64-hex sha256 of scripts\native-ui-b-acceptance.ps1> `
+  -ExpectRepoHead       <40-hex full commit sha> `
+  -CleanTreeAttestation C:\evidence\<task>\attestation.json `
+  -SourcePath           "<clip1.mp4>;<clip2.mp4>" `
+  -CdpPort              <free-unique-port> `
+  -RunBase              C:\dev\aerodirector-reviews\<task>\runs
 ```
+
+`-SourcePath` accepts either one `;`-separated string (the only form
+`powershell -File` can pass) or a real array. It is normalized **once**, by
+`Split-SourcePaths`, into the canonical array that both validation and `Main-Flow`
+consume, so the two can never disagree. An earlier revision split it only for
+validation, which left `Main-Flow` handing `Test-Path` the literal
+`clip1.mp4;clip2.mp4` and aborting with "source 1 not found" *after* fixture
+generation. Only the **first** entry is imported (`sources_used=1`); a multi-source
+plan is an explicit `SKIP`, never an implication.
+
+### Two different pin families - do not conflate them
+
+| Pins | Bind | Prove | Do NOT prove |
+|---|---|---|---|
+| `-ExpectScriptSha256`, `-ExpectRepoHead`, `-CleanTreeAttestation` | the **harness bytes** and the git tree it reads selectors from | which test code ran, from which head, on a clean tree | anything about the product binary |
+| `-ExePath` + `-ExpectExeSha256` | the **launched product binary** | which build was driven | which source, or which UI `dist`, was compiled into it |
+
+A correct exe sha256 identifies one file and nothing more. The exe-to-source and
+exe-to-embedded-UI relations come **only** from build-time provenance recorded when
+the binary was produced. For any pre-existing binary - including the one left in the
+predecessor task's `target-windows` - that relation is **UNPROVEN** and must not be
+asserted; see "Prebuilt-only route" below.
 
 Real-footage mode only: `-SourcePath` is required, because group 1 is a **real candidate success**.
 A no-candidate or synthetic starved fixture must not produce a pass ledger — the run records a
@@ -156,15 +186,31 @@ unattributable bytes that could overwrite `target-windows` and `dist`.
 
 `obs.attributable` is recorded, and a run that is not attributable **cannot exit 0**.
 
-Generate the attestation from WSL:
+Generate the attestation from **WSL, inside the worktree you will launch from**.
+All five fields are required; the run is refused if any is missing or empty.
 
 ```bash
-H=$(git rev-parse HEAD)
-test -z "$(git status --porcelain)" && CLEAN=true || CLEAN=false
-B=$(git rev-parse HEAD:scripts/native-ui-b-acceptance.ps1)
-printf '{"head":"%s","porcelain_empty":%s,"harness_blob_sha256":"%s"}\n' "$H" "$CLEAN" "$B" > attestation.json
-sha256sum scripts/native-ui-b-acceptance.ps1   # value for -ExpectScriptSha256
+cd <the worktree you will launch from>
+H=$(git rev-parse HEAD)                                   # -> -ExpectRepoHead, 40 lowercase hex
+P=$(git status --porcelain)                               # must be EMPTY
+test -z "$P" && CLEAN=true || CLEAN=false
+B=$(git hash-object --no-filters scripts/native-ui-b-acceptance.ps1)    # git BLOB id (SHA-1), not a sha256
+PD=$(printf '%s' "$P" | sha256sum | cut -d' ' -f1)         # porcelain_digest
+sha256sum scripts/native-ui-b-acceptance.ps1               # -> -ExpectScriptSha256
+printf '{"head":"%s","porcelain_empty":%s,"porcelain_digest":"%s","harness_blob_sha256":"%s","generated_at":"%s"}\n' \
+  "$H" "$CLEAN" "$PD" "$B" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > attestation.json
+cat attestation.json
 ```
+
+- `harness_blob_sha256` is a **misnomer kept for compatibility**: the value is a
+  SHA-1 **git blob id**. The harness recomputes the blob id of the bytes it is
+  actually executing and requires an exact case-sensitive match.
+- `generated_at` and `porcelain_digest` record context only. The actual head and blob
+  pins bind the source.
+- `porcelain_empty: false` is **refused**.
+- `-ExpectExeSha256` comes from a **different origin**: it is the sha256 of the
+  prebuilt binary, recorded by whoever built it. Nothing in this recipe ties that
+  binary to `$H`.
 
 Run 3 waited its full 1800 s on a job that had already finished, burning 32 minutes of an exclusive
 GUI lease. The ceiling stays for a genuinely progressing render, but the two fail-fast bounds now end
@@ -400,7 +446,7 @@ catching `Select-Clip $n - 1`.
 
 ### App-free regressions
 
-`powershell -File scripts\native-ui-b-acceptance.ps1 -SelfTest` runs **51** assertions covering B1-B5
+`powershell -File scripts\native-ui-b-acceptance.ps1 -SelfTest` runs **93** assertions covering B1-B5
 and the privacy and atomicity fixes, and exits non-zero on any failure. It launches no app, builds
 nothing, opens no GUI and never binds the product's CDP port; its only side effects are an ephemeral
 loopback listener (to prove port detection) and one temporary directory (to prove exclusive
@@ -499,14 +545,77 @@ stale paragraph above was corrected.
 
 ### Known open defect in the scanner (disclosed, not gated away)
 
-`ps-argmode-scan.py` has a **false positive** on this shape:
+`ps-argmode-scan.py` has a **false positive**, and its scope is **broader than this
+document first claimed**. The real shape is: *a `[Type]::Member(...)` operand
+followed by `+`, in any expression context*. An independent review found all of
+these mis-flagged, including the fully parenthesised form this document recommends
+as correct:
 
 ```powershell
-$x = 'a' + [Guid]::NewGuid().ToString('N') + 'b'
+$x = 'a' + [Guid]::NewGuid().ToString('N') + 'b'   # originally disclosed
+$x = [Guid]::NewGuid().ToString('N') + 'b'         # also mis-flagged
+$x = 'a' + [Math]::Max(1, 2) + 'b'                 # also mis-flagged
+Say ('a' + [Guid]::NewGuid().ToString('N') + 'b')  # also mis-flagged, though fully parenthesised
+$y.ToString('N')                                   # NOT flagged - a variable receiver is fine
 ```
 
-It reports the *second* `+` as argument mode even though an assignment RHS is expression mode. The
-affected call sites were rewritten into two statements to avoid the shape, and the limitation is
-recorded here and in a comment at the workaround. It was **not** fixed and **not** suppressed in the
-gate: a false positive is safe-side for this gate, but the mode machine is not fully correct and this
-remains an open item.
+The affected harness call sites were rewritten into two statements to avoid the
+shape. The defect is **not fixed and not suppressed**; it is **tracked by the
+self-test**. Those lines live in `scripts/checks/selftest-argmode.ps1` marked
+`# KNOWN-FP`, and `scanner-selftest.py` asserts each one **is** reported, so the
+defect cannot silently widen, change or be "fixed" without the suite noticing. A
+false positive is safe-side for this gate - it can only cost a rewrite, never hide a
+real bug - but the mode machine is not fully correct and this remains an open item.
+
+
+## Prebuilt-only route: what is and is not proven
+
+The build route was **removed**, so a native run needs a prebuilt `aerodirector.exe`
+whose source and UI-embed provenance was **recorded at build time**.
+
+A binary does exist in the predecessor task's `target-windows` (17,593,856 bytes,
+sha256 `1058a844…`, built 03:16:52 from a `dist` produced at 03:14:23, with
+`install/ui_build/cargo` exits all 0). Read-only checks found: both vite asset
+**names** (`index-ixy5wSHU.js`, `index-B_X9sbxx.css`) appear as raw bytes inside the
+exe; no product file under `apps/` or `crates/` was modified after the build; and
+that worktree's product source is identical to base `f9599f1`. Since vite asset names
+embed a **content hash**, and the build log's size (277.53 kB) matches the on-disk
+file (277,531 bytes), that is a consistent chain.
+
+**It is still UNPROVEN, and must not be cited as proven.** No git head, tree,
+porcelain state or timestamp is recorded anywhere in that build's evidence - the
+chain above is mtime and tree archaeology performed *after the fact*, while the
+harness working tree held uncommitted edits. The raw JS *content* was not found in
+the exe (assets are embedded compressed), so the embed relation is corroborated, not
+extracted. And the run that used it recorded no `exe_sha256`, so even "that run
+launched this file" rests on mtime ordering alone. **The legacy `MANIFEST.txt` is not
+accepted as attribution** and its tip mismatch remains unaccepted.
+
+**Therefore: a fresh owned build with recorded provenance is required.** The minimal
+sequence, run outside this harness (which now refuses to build), every step bounded
+and recorded:
+
+1. Freeze the source at the approved head; record `HEAD`, `HEAD^{tree}`, an empty
+   `git status --porcelain` and a sha256 digest of that output.
+2. `pnpm install --frozen-lockfile`, then `pnpm build` (`tsc --noEmit && vite
+   build`); record both exit codes, the vite-emitted asset names and sizes, and a
+   per-file `dist/` manifest of `{path, bytes, sha256}`.
+3. `cargo build -p aerodirector --features tauri/custom-protocol --locked` with an
+   owned `CARGO_TARGET_DIR`; record the exit code, the `Finished` line, and the exe's
+   `{bytes, sha256, mtime}`.
+4. Corroborate the embed relation: assert every asset filename in the step-2 manifest
+   appears as raw bytes in the exe, and that on-disk `dist` sizes equal the sizes the
+   vite log printed. Record this as **corroboration**, labelled
+   `dist_on_disk_not_proven_embedded`.
+5. Write one build-provenance JSON binding all of it: head, tree, porcelain state and
+   digest, `generated_at`, the dist manifest, the exe hash/size/mtime, tool versions
+   (node, pnpm, rustc, cargo, ffmpeg) and the exact command lines.
+6. Only then is `-ExpectExeSha256` meaningful.
+
+Honest limit: a `dev`-profile cargo build is **not bit-reproducible** across machines
+or toolchains. "Deterministic" here means *fully recorded and attributable*, not
+byte-identical on rebuild.
+
+`ui_build_manifest` in the run ledger hashes whatever `dist` holds on disk at
+provenance time. Under the prebuilt-only route that is **unrelated residue** and must
+never be cited as attribution for the run; it is labelled accordingly.

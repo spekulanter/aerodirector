@@ -82,10 +82,12 @@ def main():
 
     expected_bug = marker_lines(FIXTURE, 'BUG')
     expected_ok = marker_lines(FIXTURE, 'OK')
+    known_fp = marker_lines(FIXTURE, 'KNOWN-FP')
     check(len(expected_bug) >= 8, 'fixture has enough BUG cases',
-          'bug lines=%d ok lines=%d' % (len(expected_bug), len(expected_ok)))
-    check(not (expected_bug & expected_ok), 'fixture markers are unambiguous',
-          'a line must not carry both markers')
+          'bug lines=%d ok lines=%d known-fp lines=%d'
+          % (len(expected_bug), len(expected_ok), len(known_fp)))
+    check(not (expected_bug & expected_ok) and not (known_fp & (expected_bug | expected_ok)),
+          'fixture markers are unambiguous', 'a line must not carry two markers')
 
     rc, got, out, err = reported_lines(FIXTURE)
 
@@ -96,13 +98,20 @@ def main():
 
     # 2. exact line-set equality, derived from the fixture markers.
     missing = sorted(expected_bug - got)
-    extra = sorted(got - expected_bug)
+    # KNOWN-FP lines are the scanner's own disclosed defect: they MUST be reported
+    # today, so the suite fails if that behaviour silently changes in either
+    # direction. They are excluded from the false-positive check.
+    fp_missing = sorted(known_fp - got)
+    extra = sorted(got - expected_bug - known_fp)
     check(not missing, 'every # BUG line is reported',
           'missing=%s' % (missing or 'none'))
+    check(not fp_missing, 'every # KNOWN-FP line is still reported (disclosed defect tracked)',
+          'missing=%s' % (fp_missing or 'none'))
     check(not extra, 'no # OK line is reported (no false positive)',
           'unexpected=%s' % (extra or 'none'))
-    check(got == expected_bug, 'reported line set equals the fixture BUG set',
-          'reported=%s expected=%s' % (sorted(got), sorted(expected_bug)))
+    check(got == (expected_bug | known_fp),
+          'reported line set equals the fixture BUG set plus the KNOWN-FP set',
+          'reported=%s expected=%s' % (sorted(got), sorted(expected_bug | known_fp)))
 
     # The three "CORRECT" forms the reviewer called out by name must be absent.
     for label, needle in (('parenthesised Say', "Say ('app exited during '"),

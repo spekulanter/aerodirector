@@ -41,6 +41,17 @@ Select-Clip ($n * $index) # OK
 DomWait 'x' `
     + $index # BUG
 
+# --- KNOWN FALSE POSITIVES (disclosed, tracked, deliberately NOT fixed) ------
+# The scanner's real defect is broader than originally disclosed: it mis-flags a
+# '+' that FOLLOWS a [Type]::Member(...) operand, in ANY expression context -
+# including the fully parenthesised form this fixture recommends as correct.
+# These lines are asserted to BE reported, so the defect cannot silently widen or
+# disappear without the self-test noticing.
+
+$a1 = [Guid]::NewGuid().ToString('N') + 'b' # KNOWN-FP
+$a2 = 'a' + [Math]::Max(1, 2) + 'b' # KNOWN-FP
+Say ('a' + [Guid]::NewGuid().ToString('N') + 'b') # KNOWN-FP
+
 # --- must NOT be reported ---------------------------------------------------
 
 Say ('app exited during ' + $kind + ' (code=' + $index + ')') # OK

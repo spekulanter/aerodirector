@@ -43,7 +43,7 @@ if ($parseErrors -and $parseErrors.Count -gt 0) {
 # Every function the script itself defines.
 $defined = @{}
 foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
-    $defined[$f.Name] = $true
+    $defined[$f.Name] = $f.Extent.StartLineNumber
 }
 Write-Host ('  script-defined functions: ' + $defined.Count)
 
@@ -59,12 +59,36 @@ foreach ($c in $cmds) {
     $name = $null
     try { $name = $c.GetCommandName() } catch { $name = $null }
     if (-not $name) { continue }          # expression form, e.g. & $sb
+    $isTopLevel = $true
+    $p = $c.Parent
+    while ($p -ne $null) {
+        if ($p -is [System.Management.Automation.Language.FunctionDefinitionAst]) {
+            $isTopLevel = $false
+            break
+        }
+        $p = $p.Parent
+    }
+    if ($isTopLevel -and $defined.ContainsKey($name)) {
+        if ($c.Extent.StartLineNumber -lt $defined[$name]) {
+            $unresolved += ('top-level call to ' + $name + ' at line ' + $c.Extent.StartLineNumber + ' precedes its definition at line ' + $defined[$name])
+        }
+    }
+
     if ($checkedNames.ContainsKey($name)) { continue }
     $checkedNames[$name] = $true
     if ($defined.ContainsKey($name)) { $scriptCalls++; continue }
     $found = $null
     try { $found = Get-Command $name -ErrorAction SilentlyContinue } catch { $found = $null }
-    if ($found) { $builtinCalls++; continue }
+    if ($found) {
+        if ($found.CommandType -eq 'Application') {
+            $allow = @('git.exe', 'git', 'ffmpeg.exe', 'ffmpeg', 'ffprobe.exe', 'ffprobe', 'aerodirector.exe')
+            if ($allow -notcontains $found.Name -and $allow -notcontains $name) {
+                $unresolved += ('external application not allowed: ' + $name + ' (' + $found.Name + ')')
+                continue
+            }
+        }
+        $builtinCalls++; continue
+    }
     $line = 0
     try { $line = $c.Extent.StartLineNumber } catch { $line = 0 }
     $unresolved += ($name + ' (first invoked at line ' + $line + ')')

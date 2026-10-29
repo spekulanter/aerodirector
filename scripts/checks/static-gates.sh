@@ -55,7 +55,7 @@ echo
 
 # 1. Required files present.
 for f in "$HARNESS" "$DOC" "$CHECKS/ps-argmode-scan.py" "$CHECKS/scanner-selftest.py" \
-         "$CHECKS/selftest-argmode.ps1" "$CHECKS/parse-check.ps1"; do
+         "$CHECKS/selftest-argmode.ps1" "$CHECKS/parse-check.ps1" "$CHECKS/command-resolution.ps1"; do
   if [ -f "$f" ]; then pass "present: $f"; else fail "present: $f" "missing"; fi
 done
 
@@ -64,7 +64,7 @@ done
 #    Markdown is excluded on purpose: docs/ROADMAP.md, docs/PLAN.md and README.md
 #    all carry typographic characters, so ASCII-only is not this repo's prose
 #    convention and enforcing it here would be a false gate.
-for f in "$HARNESS" "$CHECKS/parse-check.ps1" "$CHECKS/selftest-argmode.ps1"; do
+for f in "$HARNESS" "$CHECKS/parse-check.ps1" "$CHECKS/command-resolution.ps1" "$CHECKS/selftest-argmode.ps1"; do
   if LC_ALL=C grep -qP '[\x80-\xFF]' "$f" 2>/dev/null; then
     fail "ascii only (.ps1): $f" "$(LC_ALL=C grep -cP '[\x80-\xFF]' "$f") line(s) contain non-ASCII bytes"
   else
@@ -73,7 +73,7 @@ for f in "$HARNESS" "$CHECKS/parse-check.ps1" "$CHECKS/selftest-argmode.ps1"; do
 done
 
 # 3. No UTF-8 BOM.
-for f in "$HARNESS" "$DOC" "$CHECKS/parse-check.ps1"; do
+for f in "$HARNESS" "$DOC" "$CHECKS/parse-check.ps1" "$CHECKS/command-resolution.ps1"; do
   if [ "$(head -c 3 "$f" | od -An -tx1 | tr -d ' ')" = "efbbbf" ]; then
     fail "no BOM: $f" "file starts with a UTF-8 BOM"
   else
@@ -82,7 +82,7 @@ for f in "$HARNESS" "$DOC" "$CHECKS/parse-check.ps1"; do
 done
 
 # 4. LF only, matching the frozen A0 harness; no trailing whitespace; final newline.
-for f in "$HARNESS" "$DOC" "$CHECKS/parse-check.ps1" "$CHECKS/ps-argmode-scan.py" \
+for f in "$HARNESS" "$DOC" "$CHECKS/parse-check.ps1" "$CHECKS/command-resolution.ps1" "$CHECKS/ps-argmode-scan.py" \
          "$CHECKS/scanner-selftest.py" "$CHECKS/selftest-argmode.ps1" "$CHECKS/static-gates.sh"; do
   [ -f "$f" ] || continue
   if grep -q $'\r$' "$f"; then fail "lf endings: $f" "CRLF line(s) present"; else pass "lf endings: $f"; fi
@@ -92,7 +92,7 @@ done
 
 # 5. Argument-mode operator scan, and its own rigorous self-test.
 if command -v python3 >/dev/null 2>&1; then
-  if python3 "$CHECKS/ps-argmode-scan.py" "$HARNESS" "$CHECKS/parse-check.ps1" "$CHECKS/selftest-argmode.ps1" >"$TMPD/argmode-harness.out" 2>&1; then
+  if python3 "$CHECKS/ps-argmode-scan.py" "$HARNESS" "$CHECKS/parse-check.ps1" "$CHECKS/command-resolution.ps1" "$CHECKS/selftest-argmode.ps1" >"$TMPD/argmode-harness.out" 2>&1; then
     # selftest-argmode.ps1 is deliberately buggy, so a clean exit here is wrong.
     fail "argument-mode scan" "the deliberately buggy fixture was not reported"
   else
