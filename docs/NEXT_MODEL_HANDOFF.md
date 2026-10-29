@@ -61,4 +61,23 @@ Read these from the fresh clone before implementation:
 
 ## Local preservation note
 
-The prior local clone contained shallow-history metadata, local-only stash/work-in-progress, many linked worktrees, and a verified external Git bundle. Those artifacts are not part of this GitHub handoff. Do not delete the old `/mnt/c/dev` environment until the owner confirms any needed local-only work has been reviewed and preserved. The owner has an external preservation archive; ask them for it only if a specific non-GitHub change is needed.
+The prior local clone contained shallow-history metadata, local-only stash commits, work-in-progress in 84 dirty worktrees, and many linked worktree checkouts. None of that uncommitted local work is in this PR or on GitHub.
+
+The owner has a **separate external preservation archive** (verified Git bundle with all local branches and stash commits, plus per-worktree diffs and untracked files). That archive lives outside the development tree and must be transferred independently to any new machine or model.
+
+### Do not delete the old local environment until:
+
+1. The external preservation archive has been copied to the new machine.
+2. The Git bundle in the archive passes `git bundle verify` on the new machine.
+3. The owner has reviewed the dirty-worktree diffs for any unique work worth keeping.
+4. Stash patches have been inspected and applied where needed.
+
+### Restoring from the preservation archive
+
+1. Clone fresh from GitHub: `git clone https://github.com/spekulanter/aerodirector.git`
+2. Verify the bundle: `git bundle verify <path-to-bundle>`
+3. Fetch all refs: `git fetch <bundle> 'refs/heads/*:refs/heads/*' 'refs/handoff/stashes/*:refs/handoff/stashes/*'`
+4. Inspect stash patches before applying — one stash (PR #197 cross-review) has no corresponding GitHub PR and is the only known copy.
+5. Review dirty-worktree diffs for unique uncommitted work before discarding.
+
+Ask the owner for the archive location and transfer instructions. Do not attempt to reconstruct the local state from GitHub alone — the bundle preserves commit history, but uncommitted worktree changes exist only in the archive.
