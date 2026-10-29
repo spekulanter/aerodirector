@@ -65,6 +65,27 @@ simulateCommit(8); // blur duplicate
 assert(submitted.length === 1, `new value then duplicate: expected 1 submit, got ${submitted.length}`);
 assert(submitted[0] === 8, 'submitted value is 8');
 
+// Background music text Enter blurs synchronously (onBlur commits) and then
+// the key handler commits again. Slider input can likewise overlap mouseup,
+// keyup and blur. The ref is updated before awaiting the edit, so all paths
+// share the same last-committed value and create one undoable edit.
+const bgmCommits: number[] = [];
+let lastCommittedBgmVolume = -6;
+function commitBgmVolume(rawValue: number) {
+  const value = dedupCommit(prepareGain(rawValue), lastCommittedBgmVolume);
+  if (value !== null) {
+    lastCommittedBgmVolume = value;
+    bgmCommits.push(value);
+  }
+}
+commitBgmVolume(2.5); // text onBlur caused by Enter
+commitBgmVolume(2.5); // Enter handler after blur
+assert(bgmCommits.length === 1 && bgmCommits[0] === 2.5, 'Enter plus blur commits BGM volume once');
+commitBgmVolume(7); // slider mouseup
+commitBgmVolume(7); // slider keyup
+commitBgmVolume(7); // slider blur
+assert(bgmCommits.length === 2 && bgmCommits[1] === 7, 'slider event overlap creates one BGM volume edit');
+
 // --- Simulated negative fade scenario ---
 const fadeSubmitted: number[] = [];
 let lastFadeCommitted = 0;
@@ -201,4 +222,3 @@ const tenReprepared = prepareFade(tenParsed);
 assert(tenReprepared === tenSamplesFlicks, `10-sample round-trip: ${tenReprepared} === ${tenSamplesFlicks}`);
 
 console.log('All inspectorAudioDedup tests passed.');
-

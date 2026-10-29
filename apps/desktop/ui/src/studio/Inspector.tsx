@@ -473,10 +473,12 @@ function BackgroundMusicSection({ bgm, edit }: BackgroundMusicSectionProps) {
   const [volumeText, setVolumeText] = useState((bgm?.volume_db ?? 0).toFixed(1));
   const editing = useRef(false);
   const volumeFocused = useRef(false);
+  const lastCommittedVolume = useRef(bgm?.volume_db ?? 0);
 
   useEffect(() => {
     if (editing.current) return;
     const v = bgm?.volume_db ?? 0;
+    lastCommittedVolume.current = v;
     setVolumeValue(v);
     setVolumeText(v.toFixed(1));
   }, [bgm?.file_path, bgm?.volume_db]);
@@ -505,8 +507,10 @@ function BackgroundMusicSection({ bgm, edit }: BackgroundMusicSectionProps) {
     setVolumeValue(clamped);
     setVolumeText(clamped.toFixed(1));
     editing.current = false;
-    if (bgm && clamped !== bgm.volume_db) {
-      await edit({ type: 'set_background_music', file_path: bgm.file_path, volume_db: clamped });
+    const value = dedupCommit(clamped, lastCommittedVolume.current);
+    if (bgm && value !== null) {
+      lastCommittedVolume.current = value;
+      await edit({ type: 'set_background_music', file_path: bgm.file_path, volume_db: value });
     }
   };
 
@@ -517,8 +521,10 @@ function BackgroundMusicSection({ bgm, edit }: BackgroundMusicSectionProps) {
     setVolumeValue(clamped);
     setVolumeText(clamped.toFixed(1));
     editing.current = false;
-    if (bgm && clamped !== bgm.volume_db) {
-      await edit({ type: 'set_background_music', file_path: bgm.file_path, volume_db: clamped });
+    const value = dedupCommit(clamped, lastCommittedVolume.current);
+    if (bgm && value !== null) {
+      lastCommittedVolume.current = value;
+      await edit({ type: 'set_background_music', file_path: bgm.file_path, volume_db: value });
     }
   };
 

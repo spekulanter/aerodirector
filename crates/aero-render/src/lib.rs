@@ -526,14 +526,14 @@ fn filter_script_for_decode(
                 #[allow(clippy::float_arithmetic)]
                 let effective_duration_secs = effective_video_frames as f64 / fps;
                 script.push_str(&format!(
-                    "{}concat=n={}:v=0:a=1[aconc];\n[aconc]atrim=end={:.6},asetpts=PTS-STARTPTS[outa]\n",
+                    "{}concat=n={}:v=0:a=1[aconc];\n[aconc]atrim=end={:.6},asetpts=PTS-STARTPTS[outa];\n",
                     inputs,
                     audio_labels.len(),
                     effective_duration_secs,
                 ));
             } else {
                 script.push_str(&format!(
-                    "{}concat=n={}:v=0:a=1[outa]\n",
+                    "{}concat=n={}:v=0:a=1[outa];\n",
                     inputs,
                     audio_labels.len()
                 ));
@@ -547,7 +547,7 @@ fn filter_script_for_decode(
             inputs.push_str(a);
         }
         script.push_str(&format!(
-            "{}concat=n={}:v=1:a=1[outv][outa]\n",
+            "{}concat=n={}:v=1:a=1[outv][outa];\n",
             inputs,
             video_labels.len()
         ));
@@ -563,9 +563,7 @@ fn filter_script_for_decode(
     // mix the BGM under the clip audio. The BGM input is at index N (after
     // all N segment inputs). Trim/pad to match video duration, apply volume,
     // then amix with [outa].
-    let include_bgm = bgm.is_some() && include_audio && settings != RenderSettings::Preview;
-    if include_bgm {
-        let bgm_spec = bgm.unwrap();
+    if let Some(bgm_spec) = bgm.filter(|_| include_audio && settings != RenderSettings::Preview) {
         let bgm_input_index = graph.segments.len();
         // Compute total video duration in seconds from total_frames and frame_rate.
         let fps_num = graph.frame_rate.num as f64;
@@ -751,10 +749,9 @@ fn build_spec_with_decode(
         ]);
     }
     // Add BGM file as additional input when present and audio is included.
-    let include_bgm =
-        bgm.is_some() && audio == AudioMode::SourceAudio && settings != RenderSettings::Preview;
-    if include_bgm {
-        let bgm_spec = bgm.unwrap();
+    if let Some(bgm_spec) =
+        bgm.filter(|_| audio == AudioMode::SourceAudio && settings != RenderSettings::Preview)
+    {
         args.extend(["-i".into(), bgm_spec.file_path.clone().into_os_string()]);
     }
     let script =
@@ -843,14 +840,72 @@ pub fn export<R: ProcessRunner>(
     audio: AudioMode,
     progress: impl FnMut(RenderProgress),
 ) -> Result<(Encoder, DecodeMode, Duration), RenderError> {
-    export_with_bgm(
+    let (encoder, decode, elapsed, _) = export_with_bgm(
         runner, graph, media, resolver, settings, ffmpeg, out_path, overwrite, cancel, audio, None,
         progress,
-    )
+    )?;
+    Ok((encoder, decode, elapsed))
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn export_with_bgm<R: ProcessRunner>(
+    runner: &R,
+    graph: &RenderGraph,
+    media: &[MediaDescriptor],
+    resolver: &dyn MediaResolver,
+    settings: RenderSettings,
+    ffmpeg: impl Into<PathBuf>,
+    out_path: &Path,
+    overwrite: bool,
+    cancel: &CancellationToken,
+    audio: AudioMode,
+    bgm: Option<&BackgroundMusicSpec>,
+    mut progress: impl FnMut(RenderProgress),
+) -> Result<(Encoder, DecodeMode, Duration, Option<String>), RenderError> {
+    let ffmpeg = ffmpeg.into();
+    match export_with_bgm_inner(
+        runner,
+        graph,
+        media,
+        resolver,
+        settings,
+        ffmpeg.clone(),
+        out_path,
+        overwrite,
+        cancel,
+        audio,
+        bgm,
+        &mut progress,
+    ) {
+        Ok((encoder, decode, elapsed)) => Ok((encoder, decode, elapsed, None)),
+        Err(_) if bgm.is_some() && !cancel.is_cancelled() => {
+            let (encoder, decode, elapsed) = export_with_bgm_inner(
+                runner,
+                graph,
+                media,
+                resolver,
+                settings,
+                ffmpeg,
+                out_path,
+                overwrite,
+                cancel,
+                audio,
+                None,
+                &mut progress,
+            )?;
+            Ok((
+                encoder,
+                decode,
+                elapsed,
+                Some("Background music could not be read as audio; exported without it.".into()),
+            ))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn export_with_bgm_inner<R: ProcessRunner>(
     runner: &R,
     graph: &RenderGraph,
     media: &[MediaDescriptor],
@@ -2123,6 +2178,51 @@ mod tests {
             Some(&bgm),
         )
         .expect("filter_script_with_bgm should succeed");
+
+        assert_eq!(
+            script,
+            "[0:v:0]trim=end_frame=30,setpts=PTS-STARTPTS,scale=64:64:force_original_aspect_ratio=decrease,pad=64:64:(ow-iw)/2:(oh-ih)/2,fps=30/1,format=yuv420p[v0];\n[0:a:0]atrim=start=0.0000:end=1.0000,asetpts=PTS-STARTPTS[a0];\n[v0][a0]concat=n=1:v=1:a=1[outv][outa];\n[1:a:0]atrim=0:1.000000,asetpts=PTS-STARTPTS,volume=-6.0dB,apad,atrim=0:1.000000,asetpts=PTS-STARTPTS[bgm];\n[outa][bgm]amix=inputs=2:duration=first:normalize=0[outa]\n",
+            "Complete BGM filter script must retain valid separators, labels, and indices"
+        );
+
+        let temp_dir = std::env::temp_dir().join(format!("aero-bgm-spec-{}", std::process::id()));
+        fs::create_dir_all(&temp_dir).expect("create BGM spec test directory");
+        let script_path = temp_dir.join("export.filter");
+        let spec = build_spec_with_bgm(
+            &g,
+            &media,
+            &TestResolver,
+            RenderSettings::Export1080p,
+            "ffmpeg",
+            &script_path,
+            &temp_dir.join("output.mp4"),
+            Encoder::Libx264,
+            AudioMode::SourceAudio,
+            Some(&bgm),
+        )
+        .expect("build BGM export spec");
+        let args: Vec<String> = spec
+            .args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        let input_args: Vec<&str> = args
+            .windows(2)
+            .filter(|pair| pair[0] == "-i")
+            .map(|pair| pair[1].as_str())
+            .collect();
+        assert_eq!(input_args, ["test.mp4", "bgm.mp3"]);
+        let bgm_filter_index = args
+            .iter()
+            .position(|arg| arg == "-map")
+            .expect("output maps exist");
+        assert_eq!(
+            &args[bgm_filter_index + 1..bgm_filter_index + 3],
+            ["[outv]", "-map"]
+        );
+        assert!(args.windows(2).any(|pair| pair == ["-map", "[outa]"]));
+        assert_eq!(fs::read_to_string(script_path).unwrap(), script);
+        let _ = fs::remove_dir_all(temp_dir);
 
         // BGM input should be at index 1 (after segment 0)
         assert!(

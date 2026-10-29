@@ -6,8 +6,8 @@ use aero_core::{
 };
 use aero_media::runner::ProcessSpec;
 use aero_render::{
-    AudioMode, Encoder, MediaResolver, OutputResolution, RenderGraph, RenderSegment,
-    RenderSettings, build_spec,
+    AudioMode, BackgroundMusicSpec, Encoder, MediaResolver, OutputResolution, RenderGraph,
+    RenderSegment, RenderSettings, build_spec, build_spec_with_bgm,
 };
 use std::{
     path::{Path, PathBuf},
@@ -26,8 +26,7 @@ fn ffmpeg() -> Option<PathBuf> {
         .or_else(|| Some("ffmpeg".into()))
 }
 fn run(program: &Path, args: &[String]) {
-    let out = Command::new(program)
-        .args(args)
+    let out = ffmpeg_command(program, args.iter().map(std::ffi::OsString::from))
         .output()
         .expect("launch ffmpeg");
     assert!(
@@ -35,6 +34,27 @@ fn run(program: &Path, args: &[String]) {
         "ffmpeg failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+fn ffmpeg_command(program: &Path, args: impl IntoIterator<Item = std::ffi::OsString>) -> Command {
+    let mut command = Command::new(program);
+    for arg in args {
+        let text = arg.to_string_lossy();
+        if program
+            .extension()
+            .is_some_and(|extension| extension == "exe")
+            && (text.starts_with("/mnt/") || text.starts_with("/tmp/"))
+        {
+            let windows_path = Command::new("wslpath")
+                .args(["-w", text.as_ref()])
+                .output()
+                .expect("convert WSL path for Windows FFmpeg");
+            assert!(windows_path.status.success(), "wslpath failed");
+            command.arg(String::from_utf8_lossy(&windows_path.stdout).trim());
+        } else {
+            command.arg(arg);
+        }
+    }
+    command
 }
 fn descriptor(path: &Path, rate: Rational32, tb: Rational32) -> MediaDescriptor {
     MediaDescriptor {
@@ -55,12 +75,20 @@ fn descriptor(path: &Path, rate: Rational32, tb: Rational32) -> MediaDescriptor 
     }
 }
 fn frame_md5(program: &Path, input: &Path) -> Vec<String> {
-    let out = Command::new(program)
-        .args(["-v", "error", "-i"])
-        .arg(input)
-        .args(["-f", "framemd5", "-"])
-        .output()
-        .unwrap();
+    let out = ffmpeg_command(
+        program,
+        ["-v", "error", "-i"]
+            .into_iter()
+            .map(std::ffi::OsString::from)
+            .chain(std::iter::once(input.as_os_str().to_owned()))
+            .chain(
+                ["-map", "0:v:0", "-f", "framemd5", "-"]
+                    .into_iter()
+                    .map(std::ffi::OsString::from),
+            ),
+    )
+    .output()
+    .unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -74,7 +102,10 @@ fn frame_md5(program: &Path, input: &Path) -> Vec<String> {
 }
 fn tmp() -> PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let p = std::env::temp_dir().join(format!(
+    let base = std::env::var_os("AERO_TEST_TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let p = base.join(format!(
         "aero-render-integration-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -173,8 +204,7 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
             *arg = "matroska".into();
         }
     }
-    let child = Command::new(&spec.program)
-        .args(&spec.args)
+    let child = ffmpeg_command(&spec.program, spec.args.clone())
         .output()
         .unwrap();
     assert!(
@@ -187,6 +217,137 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
     assert!(filter.contains("xfade=transition=fade"));
     // xfade offset is in SECONDS, not frames: 6 frames / 30 fps = 0.2s
     assert!(filter.contains("offset=0.2"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
+    let Some(ff) = ffmpeg() else { return };
+    if Command::new(&ff).arg("-version").output().is_err() {
+        return;
+    }
+    let dir = tmp();
+    let input_dir = dir.join("inputs");
+    std::fs::create_dir_all(&input_dir).unwrap();
+    let source = input_dir.join("source-with-audio.mkv");
+    let soundtrack = dir.join("soundtrack.wav");
+    run(
+        &ff,
+        &[
+            "-v".into(),
+            "error".into(),
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            "testsrc2=size=64x64:rate=30".into(),
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            "sine=frequency=440:sample_rate=48000".into(),
+            "-t".into(),
+            "1".into(),
+            "-c:v".into(),
+            "ffv1".into(),
+            "-c:a".into(),
+            "pcm_s16le".into(),
+            source.to_string_lossy().into_owned(),
+        ],
+    );
+    run(
+        &ff,
+        &[
+            "-v".into(),
+            "error".into(),
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            "sine=frequency=880:sample_rate=48000:duration=0.25".into(),
+            "-c:a".into(),
+            "pcm_s16le".into(),
+            soundtrack.to_string_lossy().into_owned(),
+        ],
+    );
+    let rate = Rational32::new(30, 1);
+    let graph = RenderGraph {
+        frame_rate: rate,
+        resolution: OutputResolution {
+            width: 64,
+            height: 64,
+        },
+        segments: vec![RenderSegment {
+            media_id: MediaId(1),
+            source_in: ExactTime::new(0, 30).unwrap(),
+            source_out: ExactTime::new(30, 30).unwrap(),
+            seq_start: SeqTime::ZERO,
+            duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
+            source_first_frame: 0,
+            source_end_frame: 30,
+            sequence_first_frame: 0,
+            frame_count: 30,
+            audio_gain_db: 0.0,
+            audio_fade_in: SeqTime::ZERO,
+            audio_fade_out: SeqTime::ZERO,
+            transition_in_frames: 0,
+        }],
+        total_frames: 30,
+    };
+    let mut media_descriptor = descriptor(&source, rate, Rational32::new(1, 30));
+    media_descriptor.has_audio = true;
+    let media = vec![media_descriptor];
+    let mut spec = build_spec_with_bgm(
+        &graph,
+        &media,
+        &Resolver,
+        RenderSettings::Export1080p,
+        ff.clone(),
+        &dir.join("mix.filter"),
+        &dir.join("mix.mp4"),
+        Encoder::Libx264,
+        AudioMode::SourceAudio,
+        Some(&BackgroundMusicSpec {
+            file_path: soundtrack,
+            volume_db: -6.0,
+        }),
+    )
+    .unwrap();
+    force_software_decode(&mut spec);
+    for arg in &mut spec.args {
+        if arg == "libx264" {
+            *arg = "ffv1".into();
+        }
+        if arg == "mp4" {
+            *arg = "matroska".into();
+        }
+    }
+    let child = ffmpeg_command(&spec.program, spec.args.clone())
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    assert_eq!(frame_md5(&ff, &dir.join("mix.mp4")).len(), 30);
+    let probe = ffmpeg_command(
+        &ff,
+        ["-v", "error", "-i"]
+            .into_iter()
+            .map(std::ffi::OsString::from)
+            .chain(std::iter::once(dir.join("mix.mp4").into_os_string()))
+            .chain(
+                ["-map", "0:a:0", "-f", "null", "-"]
+                    .into_iter()
+                    .map(std::ffi::OsString::from),
+            ),
+    )
+    .output()
+    .unwrap();
+    assert!(
+        probe.status.success(),
+        "{}",
+        String::from_utf8_lossy(&probe.stderr)
+    );
+
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -397,8 +558,7 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
             spec.args[i] = "matroska".into()
         }
     }
-    let child = Command::new(&spec.program)
-        .args(&spec.args)
+    let child = ffmpeg_command(&spec.program, spec.args.clone())
         .output()
         .unwrap();
     assert!(

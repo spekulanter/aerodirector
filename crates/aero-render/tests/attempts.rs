@@ -10,8 +10,9 @@ use aero_media::runner::{
     Captured, ProcessOutput, ProcessRunner, ProcessSpec, RunError, Termination,
 };
 use aero_render::{
-    AudioMode, CancellationToken, DecodeMode, DescriptorResolver, Encoder, OutputResolution,
-    PreviewCoordinator, RenderError, RenderGraph, RenderSettings, export, render_preview,
+    AudioMode, BackgroundMusicSpec, CancellationToken, DecodeMode, DescriptorResolver, Encoder,
+    OutputResolution, PreviewCoordinator, RenderError, RenderGraph, RenderSettings, export,
+    export_with_bgm, render_preview,
 };
 use std::{
     cell::RefCell,
@@ -234,6 +235,61 @@ fn export_and_preview_mixed_5994_2997_skip_cuda_and_exhaust_fallback_order() {
 fn export_and_preview_mixed_integer30_2997_skip_cuda_and_exhaust_fallback_order() {
     // 1001 source frames at 30 fps span exactly 1000 sequence frames at 29.97.
     exercise_fallback(Rational32::new(30, 1), 1001);
+}
+
+#[test]
+fn invalid_background_music_retries_valid_export_without_soundtrack_and_warns() {
+    struct RejectBgmRunner;
+    impl ProcessRunner for RejectBgmRunner {
+        fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, RunError> {
+            let script_arg = spec
+                .args
+                .windows(2)
+                .find(|pair| pair[0] == "-/filter_complex")
+                .expect("filter script argument");
+            let script = fs::read_to_string(PathBuf::from(&script_arg[1])).unwrap();
+            let has_bgm = script.contains("amix=inputs=2");
+            if !has_bgm {
+                fs::write(
+                    PathBuf::from(spec.args.last().unwrap()),
+                    b"video-only-soundtrack fallback",
+                )
+                .unwrap();
+            }
+            Ok(ProcessOutput {
+                termination: Termination::Exited(if has_bgm { 1 } else { 0 }),
+                stdout: Captured::default(),
+                stderr: Captured::default(),
+                elapsed: Duration::ZERO,
+            })
+        }
+    }
+
+    let fixture = Fixture::new(Rational32::new(60_000, 1001), 60);
+    let output = fixture.dir.join("exports/without-invalid-bgm.mp4");
+    let (_, _, _, warning) = export_with_bgm(
+        &RejectBgmRunner,
+        &fixture.graph,
+        &fixture.media,
+        &DescriptorResolver,
+        RenderSettings::Export1080p,
+        "ffmpeg",
+        &output,
+        false,
+        &CancellationToken::default(),
+        AudioMode::SourceAudio,
+        Some(&BackgroundMusicSpec {
+            file_path: fixture.dir.join("missing-audio.wav"),
+            volume_db: -6.0,
+        }),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(
+        warning.as_deref(),
+        Some("Background music could not be read as audio; exported without it.")
+    );
+    assert_eq!(fs::read(output).unwrap(), b"video-only-soundtrack fallback");
 }
 
 #[test]
