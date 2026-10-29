@@ -15,9 +15,22 @@ fn wait_for(state: &AppState, id: u32, limit: Duration) -> JobStatus {
         ) {
             return s;
         }
-        assert!(Instant::now() < deadline, "job timed out: {s:?}");
+        assert!(
+            Instant::now() < deadline,
+            "job timed out: {}",
+            brief("still unfinished", &s)
+        );
         thread::sleep(Duration::from_millis(10));
     }
+}
+/// Privacy-preserving diagnostic: job state and the stable error code only; never the raw
+/// `ApiError`, whose messages can embed filesystem paths from e.g. `SessionError::Io`.
+fn brief(phase: &str, status: &JobStatus) -> String {
+    format!(
+        "{phase}: state {:?} (code {:?})",
+        status.state,
+        status.error.as_ref().map(|e| e.code.as_str())
+    )
 }
 fn barrier(jobs: &Jobs) -> mpsc::Sender<()> {
     let (release, rx) = mpsc::channel();
@@ -382,7 +395,10 @@ fn real_flight_import_edit_reopen_preview_and_exports() {
             .is_ok_and(|o| o.status.success());
         assert!(ok, "{name} is required for the real-flight acceptance");
     }
-    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap();
+    let canonical = |p: &Path| {
+        std::fs::canonicalize(p)
+            .unwrap_or_else(|_| panic!("canonicalizing a configured source failed"))
+    };
     let originals: BTreeSet<PathBuf> = sources.iter().map(|p| canonical(p)).collect();
     let source_dirs: BTreeSet<PathBuf> = originals
         .iter()
@@ -390,7 +406,11 @@ fn real_flight_import_edit_reopen_preview_and_exports() {
         .collect();
     let listing = |dirs: &BTreeSet<PathBuf>| {
         dirs.iter()
-            .flat_map(|d| std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()))
+            .flat_map(|d| {
+                std::fs::read_dir(d)
+                    .unwrap_or_else(|_| panic!("cannot list a configured source directory"))
+                    .map(|e| e.unwrap().path())
+            })
             .collect::<BTreeSet<_>>()
     };
     let fingerprints_before: Vec<_> = originals.iter().map(|p| fingerprint(p)).collect();
@@ -398,6 +418,8 @@ fn real_flight_import_edit_reopen_preview_and_exports() {
 
     let root = scoped_cache(std::env::temp_dir().join("aero-real-flight"), 0);
     assert!(!root.exists(), "work directory must be new");
+    // Test-owned output is cleaned on panic too; the guard never masks the test result.
+    let cleanup = CleanupGuard(root.clone());
     std::fs::create_dir_all(root.join("project")).unwrap();
     let cache = root.join("cache");
     let app = tauri::test::mock_app();
@@ -420,8 +442,8 @@ fn real_flight_import_edit_reopen_preview_and_exports() {
     assert_eq!(
         imported.state,
         JobState::Done,
-        "import: {:?}",
-        imported.error
+        "{}",
+        brief("import", &imported)
     );
     let import_done = imported.completion.unwrap();
     assert_eq!(import_done.imported.len(), sources.len());
@@ -600,8 +622,8 @@ fn real_flight_import_edit_reopen_preview_and_exports() {
     assert_eq!(
         preview.state,
         JobState::Done,
-        "preview: {:?}",
-        preview.error
+        "{}",
+        brief("preview", &preview)
     );
     let preview_done = preview.completion.unwrap();
     assert_eq!(preview_done.revision, Some(rev));
@@ -627,12 +649,7 @@ fn real_flight_import_edit_reopen_preview_and_exports() {
         )
         .unwrap();
         let result = wait_for(&state, job, LONG);
-        assert_eq!(
-            result.state,
-            JobState::Done,
-            "{preset:?}: {:?}",
-            result.error
-        );
+        assert_eq!(result.state, JobState::Done, "{}", brief("export", &result));
         assert_eq!(
             (result.frames_done, result.total_frames),
             (Some(expected), Some(expected)),
@@ -674,7 +691,8 @@ fn real_flight_import_edit_reopen_preview_and_exports() {
         preview_done.wall_time_ms,
         exports,
     );
-    std::fs::remove_dir_all(root).unwrap();
+    drop(cleanup);
+    assert!(!root.exists(), "test-owned output must be cleaned up");
 }
 
 /// Total frames of a gapless timeline whose clips map frame-exactly to 1x source ranges.
@@ -709,14 +727,15 @@ fn fingerprint(path: &std::path::Path) -> (u64, Option<std::time::SystemTime>, b
         hash::{DefaultHasher, Hash, Hasher},
         io::{Read, Seek, SeekFrom},
     };
-    let meta = std::fs::metadata(path).unwrap();
-    let mut file = std::fs::File::open(path).unwrap();
+    // IO failures here surface the source path in their Debug, so map each to a fixed message.
+    let meta = sanitized(std::fs::metadata(path));
+    let mut file = sanitized(std::fs::File::open(path));
     let mut hasher = DefaultHasher::new();
     let chunk = 4u64 << 20;
     for offset in [0, meta.len() / 2, meta.len().saturating_sub(chunk)] {
         let mut bytes = Vec::new();
-        file.seek(SeekFrom::Start(offset)).unwrap();
-        (&mut file).take(chunk).read_to_end(&mut bytes).unwrap();
+        sanitized(file.seek(SeekFrom::Start(offset)));
+        sanitized((&mut file).take(chunk).read_to_end(&mut bytes));
         bytes.hash(&mut hasher);
     }
     (
@@ -725,4 +744,27 @@ fn fingerprint(path: &std::path::Path) -> (u64, Option<std::time::SystemTime>, b
         meta.permissions().readonly(),
         hasher.finish(),
     )
+}
+
+/// Maps an IO failure whose Debug could carry source paths to a fixed panic message.
+fn sanitized<T>(result: std::io::Result<T>) -> T {
+    result.unwrap_or_else(|_| panic!("cannot fingerprint a configured original"))
+}
+
+/// RAII removal of the test-owned work directory, also on panic unwind; Drop is quiet so it
+/// never masks the original test result.
+struct CleanupGuard(std::path::PathBuf);
+impl Drop for CleanupGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn cleanup_guard_removes_test_output_without_success() {
+    let root = scoped_cache(std::env::temp_dir().join("aero-host-cleanup-guard"), 0);
+    std::fs::create_dir_all(root.join("project")).unwrap();
+    std::fs::write(root.join("project/out.txt"), b"x").unwrap();
+    drop(CleanupGuard(root.clone()));
+    assert!(!root.exists(), "guard must remove its directory on drop");
 }
