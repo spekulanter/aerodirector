@@ -18,6 +18,7 @@ use std::{
     cell::RefCell,
     fs,
     path::PathBuf,
+    rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
@@ -238,9 +239,9 @@ fn export_and_preview_mixed_integer30_2997_skip_cuda_and_exhaust_fallback_order(
 }
 
 #[test]
-fn invalid_background_music_retries_valid_export_without_soundtrack_and_warns() {
-    struct RejectBgmRunner;
-    impl ProcessRunner for RejectBgmRunner {
+fn missing_background_music_is_skipped_with_warning() {
+    struct SuccessfulExportRunner;
+    impl ProcessRunner for SuccessfulExportRunner {
         fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, RunError> {
             let script_arg = spec
                 .args
@@ -268,7 +269,7 @@ fn invalid_background_music_retries_valid_export_without_soundtrack_and_warns() 
     let fixture = Fixture::new(Rational32::new(60_000, 1001), 60);
     let output = fixture.dir.join("exports/without-invalid-bgm.mp4");
     let (_, _, _, warning) = export_with_bgm(
-        &RejectBgmRunner,
+        &SuccessfulExportRunner,
         &fixture.graph,
         &fixture.media,
         &DescriptorResolver,
@@ -287,9 +288,79 @@ fn invalid_background_music_retries_valid_export_without_soundtrack_and_warns() 
     .unwrap();
     assert_eq!(
         warning.as_deref(),
-        Some("Background music could not be read as audio; exported without it.")
+        Some("Background music is missing, unreadable, or has no audio; exported without it.")
     );
     assert_eq!(fs::read(output).unwrap(), b"video-only-soundtrack fallback");
+}
+
+#[test]
+fn unrelated_render_error_does_not_retry_without_music_or_warn_about_music() {
+    if std::process::Command::new("ffprobe")
+        .arg("-version")
+        .output()
+        .is_err()
+    {
+        return;
+    }
+    struct RejectRender(Rc<std::cell::Cell<usize>>);
+    impl ProcessRunner for RejectRender {
+        fn run(&self, _spec: &ProcessSpec) -> Result<ProcessOutput, RunError> {
+            self.0.set(self.0.get() + 1);
+            Ok(ProcessOutput {
+                termination: Termination::Exited(1),
+                stdout: Captured::default(),
+                stderr: Captured {
+                    bytes: b"encoder failed: disk full".to_vec(),
+                    truncated: false,
+                },
+                elapsed: Duration::ZERO,
+            })
+        }
+    }
+
+    let fixture = Fixture::new(Rational32::new(60_000, 1001), 60);
+    let soundtrack = fixture.dir.join("valid-soundtrack.wav");
+    // Minimal mono PCM WAV, enough for ffprobe to establish an audio stream.
+    let data_len = 48_000u32 * 2;
+    let mut wav = Vec::from(*b"RIFF");
+    wav.extend((36 + data_len).to_le_bytes());
+    wav.extend(*b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(48_000u32.to_le_bytes());
+    wav.extend(96_000u32.to_le_bytes());
+    wav.extend(2u16.to_le_bytes());
+    wav.extend(16u16.to_le_bytes());
+    wav.extend(*b"data");
+    wav.extend(data_len.to_le_bytes());
+    wav.resize(44 + data_len as usize, 0);
+    fs::write(&soundtrack, wav).unwrap();
+
+    let attempts = Rc::new(std::cell::Cell::new(0));
+    let result = export_with_bgm(
+        &RejectRender(attempts.clone()),
+        &fixture.graph,
+        &fixture.media,
+        &DescriptorResolver,
+        RenderSettings::Export1080p,
+        "ffmpeg",
+        &fixture.dir.join("exports/failed.mp4"),
+        false,
+        &CancellationToken::default(),
+        AudioMode::SourceAudio,
+        Some(&BackgroundMusicSpec {
+            file_path: soundtrack,
+            volume_db: -6.0,
+        }),
+        |_| {},
+    );
+    assert!(matches!(result, Err(RenderError::Process(message)) if message.contains("disk full")));
+    assert_eq!(
+        attempts.get(),
+        9,
+        "only the normal encoder/decode fallback chain should run"
+    );
 }
 
 #[test]

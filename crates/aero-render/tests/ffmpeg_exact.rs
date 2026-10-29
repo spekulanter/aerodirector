@@ -274,25 +274,29 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
             width: 64,
             height: 64,
         },
-        segments: vec![RenderSegment {
-            media_id: MediaId(1),
-            source_in: ExactTime::new(0, 30).unwrap(),
-            source_out: ExactTime::new(30, 30).unwrap(),
-            seq_start: SeqTime::ZERO,
-            duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
-            source_first_frame: 0,
-            source_end_frame: 30,
-            sequence_first_frame: 0,
-            frame_count: 30,
-            audio_gain_db: 0.0,
-            audio_fade_in: SeqTime::ZERO,
-            audio_fade_out: SeqTime::ZERO,
-            transition_in_frames: 0,
-        }],
-        total_frames: 30,
+        segments: (0..3)
+            .map(|i| RenderSegment {
+                media_id: MediaId(1),
+                source_in: ExactTime::new(0, 30).unwrap(),
+                source_out: ExactTime::new(30, 30).unwrap(),
+                seq_start: SeqTime(i * 24 * FrameRate::Fps30.frame_flicks()),
+                duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
+                source_first_frame: 0,
+                source_end_frame: 30,
+                sequence_first_frame: i * 24,
+                frame_count: 30,
+                audio_gain_db: 0.0,
+                audio_fade_in: SeqTime::ZERO,
+                audio_fade_out: SeqTime::ZERO,
+                transition_in_frames: if i == 0 { 0 } else { 6 },
+            })
+            .collect(),
+        total_frames: 78,
     };
     let mut media_descriptor = descriptor(&source, rate, Rational32::new(1, 30));
-    media_descriptor.has_audio = true;
+    // Deliberately silent source audio verifies that the BGM still makes it
+    // through the generated silence and transition audio-concat path.
+    media_descriptor.has_audio = false;
     let media = vec![media_descriptor];
     let mut spec = build_spec_with_bgm(
         &graph,
@@ -305,11 +309,25 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
         Encoder::Libx264,
         AudioMode::SourceAudio,
         Some(&BackgroundMusicSpec {
-            file_path: soundtrack,
+            file_path: soundtrack.clone(),
             volume_db: -6.0,
         }),
     )
     .unwrap();
+    let inputs: Vec<_> = spec
+        .args
+        .windows(2)
+        .filter(|pair| pair[0] == "-i")
+        .map(|pair| pair[1].clone())
+        .collect();
+    assert_eq!(
+        inputs.len(),
+        4,
+        "three repeated clips plus soundtrack: {inputs:?}"
+    );
+    assert_eq!(inputs[0], inputs[1]);
+    assert_eq!(inputs[1], inputs[2]);
+    assert_eq!(inputs[3], soundtrack.as_os_str());
     force_software_decode(&mut spec);
     for arg in &mut spec.args {
         if arg == "libx264" {
@@ -327,7 +345,11 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
         "{}",
         String::from_utf8_lossy(&child.stderr)
     );
-    assert_eq!(frame_md5(&ff, &dir.join("mix.mp4")).len(), 30);
+    assert_eq!(frame_md5(&ff, &dir.join("mix.mp4")).len(), 78);
+    let graph_script = std::fs::read_to_string(dir.join("mix.filter")).unwrap();
+    assert!(graph_script.contains("[3:a:0]"));
+    assert_eq!(graph_script.matches("xfade=transition=fade").count(), 2);
+    assert!(graph_script.contains("concat=n=3:v=0:a=1[outa]"));
     let probe = ffmpeg_command(
         &ff,
         ["-v", "error", "-i"]
@@ -346,6 +368,25 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
         probe.status.success(),
         "{}",
         String::from_utf8_lossy(&probe.stderr)
+    );
+    let levels = ffmpeg_command(
+        &ff,
+        ["-hide_banner", "-i"]
+            .into_iter()
+            .map(std::ffi::OsString::from)
+            .chain(std::iter::once(dir.join("mix.mp4").into_os_string()))
+            .chain(
+                ["-af", "volumedetect", "-f", "null", "-"]
+                    .into_iter()
+                    .map(std::ffi::OsString::from),
+            ),
+    )
+    .output()
+    .unwrap();
+    let levels = String::from_utf8_lossy(&levels.stderr);
+    assert!(
+        levels.contains("mean_volume:") && !levels.contains("mean_volume: -inf"),
+        "BGM should be audible on silent clips: {levels}"
     );
 
     let _ = std::fs::remove_dir_all(dir);

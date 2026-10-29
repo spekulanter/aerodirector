@@ -539,6 +539,15 @@ fn start_render(
     let graph = RenderGraph::from_session(&p.session, rate, resolution)
         .map_err(|_| error("render_failed"))?;
     let media = p.session.media_list().to_vec();
+    // Keep the soundtrack paired with the same revision as the graph and
+    // media snapshot used by this render job.
+    let bgm_spec = p
+        .session
+        .background_music()
+        .map(|bgm| aero_render::BackgroundMusicSpec {
+            file_path: bgm.file_path.clone(),
+            volume_db: bgm.volume_db,
+        });
     if expected.is_some() {
         for entry in state.jobs.entries.lock().expect("jobs lock").values_mut() {
             if entry.epoch == epoch && entry.status.kind == JobKind::Preview {
@@ -602,17 +611,6 @@ fn start_render(
                     AudioMode::SourceAudio
                 } else {
                     AudioMode::Silent
-                };
-                // Read BGM from the session for export mixing.
-                let bgm_spec = {
-                    let guard = project.lock().map_err(|_| error("render_failed"))?;
-                    let p = guard.as_ref().ok_or_else(|| error("render_failed"))?;
-                    p.session
-                        .background_music()
-                        .map(|bgm| aero_render::BackgroundMusicSpec {
-                            file_path: bgm.file_path.clone(),
-                            volume_db: bgm.volume_db,
-                        })
                 };
                 let (_, _, elapsed, warning) = aero_render::export_with_bgm(
                     &SystemRunner,
