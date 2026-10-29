@@ -43,3 +43,16 @@ export function resolveStartExport(
 export function canRetryExport(state: JobState | null | undefined): boolean {
   return state === 'Failed' || state === 'Cancelled';
 }
+
+// Whether the ExportDialog should show the output-settings form. The form is
+// shown before any export starts and again after a retryable (Failed or
+// Cancelled) job so the user can change options before Start Export re-runs —
+// a retry always uses the currently visible form state, never the failed
+// job's original options. Editing is safe: the form only mutates dialog
+// state, overwrite stays explicitly consented, and the backend remains the
+// authority on overwrite and job outcome. Locked to canRetryExport so the
+// form is visible exactly when the retry button is (a missing job state also
+// shows both, matching the dialog's !activeJob button branch).
+export function canEditExportSettings(state: JobState | null | undefined): boolean {
+  return state === null || state === undefined || canRetryExport(state);
+}

@@ -7,7 +7,7 @@ import { exportVideo } from '../api/mock';
 import { useProject } from '../project/store';
 import { nativeApi } from '../api/native';
 import { useJobs } from '../project/jobStore';
-import { applyPickerResult, canRetryExport, defaultExportName, resolveStartExport } from './exportModel';
+import { applyPickerResult, canEditExportSettings, canRetryExport, defaultExportName, resolveStartExport } from './exportModel';
 import { getSavedPreset, getSavedOutputDir, savePreset, saveOutputDir, directoryFromPath, buildOutputPath } from './exportPreferences';
 import type { ExportPreset } from '../bindings';
 
@@ -115,7 +115,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
         <>
           {errorMsg && <ErrorBanner message={errorMsg} />}
 
-          {activeJob ? (
+          {activeJob && (
             <div>
               <div style={{ marginBottom: '8px' }}>
                 Exporting... {activeJob.state}
@@ -150,7 +150,10 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                 <ErrorBanner message={activeJob.completion.warning} />
               )}
             </div>
-          ) : (
+          )}
+          {/* After Failed/Cancelled the form reappears so a retry can use
+              freshly chosen options; Running/Queued/Done keep it hidden. */}
+          {canEditExportSettings(activeJob?.state) && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <label>
                 <input
