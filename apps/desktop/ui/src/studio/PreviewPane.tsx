@@ -26,10 +26,12 @@ export function PreviewPane() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [resolution, setResolution] = useState<string | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const revision = state?.revision.revision ?? '0';
   const clipsCount = state?.timeline.clips.length ?? 0;
+  const monitorRef = useRef<HTMLDivElement>(null);
 
   // The id of the preview job we currently consider authoritative for the
   // shown revision. A ref (not state) so a superseded effect's cleanup can read
@@ -53,7 +55,6 @@ export function PreviewPane() {
   const parsedRate = sequenceRate ? parseFrameRate(sequenceRate) : null;
   const rate = parsedRate ?? { num: 30n, den: 1n };
 
-  const videoRef = useRef<HTMLVideoElement>(null);
   const timecodeRef = useRef<HTMLSpanElement>(null);
   const durationRef = useRef<number>(0);
   const [playing, setPlaying] = useState(false);
@@ -106,6 +107,37 @@ export function PreviewPane() {
       video.removeEventListener('pause', onPause);
     };
   }, [rate, videoSrc]);
+
+  // Fullscreen toggle
+  const toggleFullscreen = useCallback(() => {
+    const el = monitorRef.current;
+    if (!el) return;
+    if (!document.fullscreenElement) {
+      el.requestFullscreen().catch(() => {});
+    } else {
+      document.exitFullscreen().catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsFullscreen(document.fullscreenElement === monitorRef.current);
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'f' || e.key === 'F') {
+        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        toggleFullscreen();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [toggleFullscreen]);
 
   // Keyboard shortcuts scoped to PreviewPane container focus.
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
@@ -260,6 +292,7 @@ export function PreviewPane() {
 
     return (
       <div
+        ref={monitorRef}
         className="Monitor"
         style={{ flexDirection: 'column', flex: 1, position: 'relative' }}
         tabIndex={0}
@@ -267,6 +300,35 @@ export function PreviewPane() {
         role="region"
         aria-label="Preview"
       >
+        {videoSrc && (
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            title={isFullscreen ? 'Exit fullscreen (F)' : 'Enter fullscreen (F)'}
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            style={{
+              position: 'absolute',
+              top: 'var(--space-2, 8px)',
+              right: 'var(--space-2, 8px)',
+              zIndex: 2,
+              width: 28,
+              height: 28,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'rgba(0,0,0,0.55)',
+              color: '#fff',
+              border: '1px solid rgba(255,255,255,0.2)',
+              borderRadius: 4,
+              cursor: 'pointer',
+              fontSize: 14,
+              lineHeight: 1,
+              padding: 0,
+            }}
+          >
+            {isFullscreen ? '⛶' : '⛶'}
+          </button>
+        )}
         {clipsCount === 0 ? (
           <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
             <span style={{ fontSize: '32px', opacity: 0.5 }} aria-hidden="true">🎬</span>
@@ -395,7 +457,7 @@ export function PreviewPane() {
   }
 
   return (
-    <div className="Monitor" style={{ flex: 1 }}>
+    <div ref={monitorRef} className="Monitor" style={{ flex: 1 }}>
       {renderingDemo ? (
         <div style={{ width: '80%' }}>Rendering preview (demo)…<ProgressBar progress={50} /></div>
       ) : (
