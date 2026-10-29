@@ -9,6 +9,7 @@ import { clearAllRecentProjects, getRecentProjects, removeRecentProject, toggleF
 interface HomeProps {
   setScreen: (s: Screen) => void;
   onNewProject: () => void;
+  onOpenProject: () => void;
 }
 
 function displayName(path: string): string {
@@ -35,7 +36,7 @@ function relativeTime(epochMs: number): string {
 
 type SortMode = 'recent' | 'name';
 
-export function Home({ setScreen, onNewProject }: HomeProps) {
+export function Home({ setScreen, onNewProject, onOpenProject }: HomeProps) {
   const { mode, state, busy, failure, openProject, openProjectByPath } = useProject();
   const [recentVersion, setRecentVersion] = useState(0);
   const [sortMode, setSortMode] = useState<SortMode>('recent');
