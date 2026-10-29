@@ -119,8 +119,11 @@ $script:probeTimeoutSec = 2400
 # Project/sequence rate is always 30000/1001. The -Synthetic60fps switch only
 # changes the *source* media rate to 60000/1001, creating a mixed-rate scenario
 # (60fps sources in a 30fps project). The timeline frame mapping must convert
-# source durations to the project rate — summing raw source frames (74 at 60fps)
-# without rate conversion would be wrong; the correct value is 44 at 30fps.
+# source durations to the project rate using per-clip lattice truncation (like
+# the app's align_duration), not aggregate rounding. Two 37-frame sources at
+# 60000/1001 in a 30000/1001 project yield 36 timeline frames (18 per clip),
+# not 37 (aggregate Round of 74 source frames at project rate) or 44 (an
+# earlier incorrect hardcoded constant; the raw source sum is 74 = 2x37).
 $synthetic60 = $Synthetic60fps.IsPresent -and -not $realMode
 $script:seqRateNum = 30000
 $script:seqRateDen = 1001
@@ -1334,7 +1337,23 @@ function Main-Flow {
     if ($realMode) {
         [void](Assert ($expectedFrames -ge $minFrames -and $expectedFrames -le $maxFrames) ('timeline length is within ' + $MinTimelineSeconds + '-' + $MaxTimelineSeconds + ' s'))
     } else {
-        $expectedSyntheticFrames = [math]::Round($sum)
+        # In synthetic60 mode, use per-clip lattice truncation (like the app's align_duration),
+        # not aggregate rounding. Exact integer arithmetic: both rates share denominator 1001,
+        # so it cancels — per-clip = srcFrames * seqRateNum / srcRateNum = srcFrames * 30000 / 60000.
+        # Two 37-frame sources → 36 frames (18 per clip), not 37 (aggregate Round of 74 source
+        # frames at project rate) or 44 (an earlier incorrect hardcoded constant; raw source sum is 74 = 2x37).
+        if ($synthetic60) {
+            # Guard: the cancellation only holds because both denominators are 1001.
+            # This guard runs ONLY in -Synthetic60fps mode; in default synthetic mode
+            # srcRateDen60 is unset (the source rate matches the project rate).
+            if ($script:srcRateDen60 -ne $script:seqRateDen) {
+                throw "synthetic60 denominator mismatch: srcRateDen60=$($script:srcRateDen60) seqRateDen=$($script:seqRateDen); cannot cancel denominators in integer formula"
+            }
+            $perClipFrames = [long][math]::Floor([long]$script:srcFrames60 * $script:seqRateNum / $script:srcRateNum60)
+            $expectedSyntheticFrames = $perClipFrames * $clipCount
+        } else {
+            $expectedSyntheticFrames = [math]::Round($sum)
+        }
         # Guard: expected frame count must be positive. With the probe-data guard
         # above this is defensive — prevents vacuous 0-eq-0 pass if sum rounds to 0.
         [void](Assert ($expectedSyntheticFrames -gt 0) ('synthetic expected frame count is positive (' + $expectedSyntheticFrames + ')'))
@@ -1355,8 +1374,14 @@ function Main-Flow {
         #   Per-clip: 37 * (1001/60000) s * (30000/1001) fps = 18.5 -> truncated to 18
         #   Two clips: 18 + 18 = 36 timeline frames total.
         # The previous formula converted the aggregate source duration (74 frames) as a
-        # single block, yielding 37 -- missing the per-clip truncation invariant.
-        $perClipExpected = [int]([long]$script:srcFrames60 * $script:srcRateDen60 * $script:seqRateNum / ($script:srcRateNum60 * $script:seqRateDen))
+        # single block, yielding 37 (aggregate Round of 74 source frames) -- missing the
+        # per-clip truncation invariant.
+        # Exact integer arithmetic: both rates share denominator 1001, so it cancels.
+        # per-clip = srcFrames * seqRateNum / srcRateNum = 37 * 30000 / 60000 = 18 (truncated).
+        # Use [long][math]::Floor (not [int] cast) to mirror truncating integer division.
+        # PowerShell [int] uses banker's rounding (round half to even), which would yield
+        # 300 for 299.5 instead of the correct 299.
+        $perClipExpected = [long][math]::Floor([long]$script:srcFrames60 * $script:seqRateNum / $script:srcRateNum60)
         $mixedRateExpected = $perClipExpected * $clipCount
         Say ('mixed-rate pre-flight: ' + $clipCount + ' sources x ' + $script:srcFrames60 + ' frames at ' + $script:srcRateStr60 + '; per-clip lattice-aligned=' + $perClipExpected + '; total expected=' + $mixedRateExpected)
         $script:obs['synthetic60_total_source_frames'] = ($script:srcFrames60 * $clipCount)
@@ -1367,17 +1392,25 @@ function Main-Flow {
         [void](Assert ($mixedRateExpected -ne ($script:srcFrames60 * $clipCount)) ('mixed-rate expected (' + $mixedRateExpected + ') must differ from raw source sum (' + ($script:srcFrames60 * $clipCount) + ') -- rate conversion is load-bearing'))
         # 8b-pre-regression. Explicit per-clip derivation to prevent future assertion drift.
         # align_duration uses integer division per clip: units = duration / step.
-        # Per clip: 37 frames at 60000/1001 fps = 37 * 1001/60000 s; at 30000/1001 project = 18.5 -> 18 (truncated).
-        # Two clips: 18 + 18 = 36. NOT 74 * 0.5 = 37 (aggregate formula misses per-clip truncation).
-        $durationSeconds = $script:srcFrames60 * $script:srcRateDen60 / $script:srcRateNum60
-        $derivedPerClip = [int]($durationSeconds * $script:seqRateNum / $script:seqRateDen)
+        # Exact integer arithmetic: both rates share denominator 1001, so it cancels.
+        # Per clip: 37 * 30000 / 60000 = 18 (truncated). Two clips: 18 + 18 = 36.
+        # NOT 37 (aggregate Round of 74 source frames at project rate).
+        # Use [long][math]::Floor (not [int] cast) to mirror truncating integer division.
+        $derivedPerClip = [long][math]::Floor([long]$script:srcFrames60 * $script:seqRateNum / $script:srcRateNum60)
         $derivedTimelineFrames = $derivedPerClip * $clipCount
-        $script:obs['synthetic60_duration_seconds'] = $durationSeconds
         $script:obs['synthetic60_derived_per_clip'] = $derivedPerClip
         $script:obs['synthetic60_derived_timeline_frames'] = $derivedTimelineFrames
-        [void](Assert ($derivedPerClip -eq 18) ('per-clip derivation: ' + $script:srcFrames60 + ' frames at ' + $script:srcRateStr60 + ' fps = ' + $durationSeconds + 's = 18 frames at ' + $script:seqRateStr + ' fps (got ' + $derivedPerClip + ')'))
+        [void](Assert ($derivedPerClip -eq 18) ('per-clip derivation: ' + $script:srcFrames60 + ' frames at ' + $script:srcRateStr60 + ' = 18 frames at ' + $script:seqRateStr + ' via integer division (got ' + $derivedPerClip + ')'))
         [void](Assert ($derivedTimelineFrames -eq 36) ('derived timeline frames: ' + $clipCount + ' clips x ' + $derivedPerClip + ' per-clip = ' + $derivedTimelineFrames + ' (expected 36)'))
         [void](Assert ($derivedTimelineFrames -eq $mixedRateExpected) ('derived timeline frames (' + $derivedTimelineFrames + ') must equal formula result (' + $mixedRateExpected + ')'))
+        # 8b-pre-bankers-rounding. Non-tie regression: 599 frames at 60000/1001 → 299 at 30000/1001.
+        # Exact integer arithmetic: 599 * 30000 / 60000 = 299 (truncated from 299.5).
+        # This catches the PowerShell [int] banker's rounding bug: [int](299.5) = 300 (rounds to even),
+        # but the app's integer division truncates to 299. [long][math]::Floor(299.5) = 299 (correct).
+        $regressionSrcFrames = 599
+        $regressionAligned = [long][math]::Floor([long]$regressionSrcFrames * $script:seqRateNum / $script:srcRateNum60)
+        $script:obs['synthetic60_regression_599_aligned'] = $regressionAligned
+        [void](Assert ($regressionAligned -eq 299) ('bankers-rounding regression: ' + $regressionSrcFrames + ' frames at ' + $script:srcRateStr60 + ' must truncate to 299 at ' + $script:seqRateStr + ' via integer division (got ' + $regressionAligned + '; [int] cast would yield 300)'))
         # 8b-i. Media bin rate detection: each source must report 60000/1001
         # (the source rate, NOT the project rate — this is a mixed-rate scenario).
         $binMeta60 = Media-Bin-Meta
@@ -1398,6 +1431,10 @@ function Main-Flow {
         # (dynamic frame count from source durations converted to project rate).
         # Re-confirm mapping consistency.
         [void](Assert ([math]::Abs($sum - $expectedFrames) -le $clipCount) ('mixed-rate timeline frame mapping consistent (sum=' + [math]::Round($sum, 2) + ' expected=' + $expectedFrames + ')'))
+        # 8b-ii-observed. Cross-check: the observed Timeline-EndFrames (already pinned to 36
+        # by stage 8's expectedSyntheticFrames assertion) must also equal the per-clip formula
+        # result. This catches any divergence between the stage 8 and stage 8b code paths.
+        [void](Assert ($expectedFrames -eq $mixedRateExpected) ('observed timeline EndFrames (' + $expectedFrames + ') must equal per-clip truncated total (' + $mixedRateExpected + ')'))
         $script:obs['synthetic60_timeline_mapping_ok'] = $true
         # 8b-iii. 60p export: only attempted if the UI offers a 60p preset.
         # The actual export modal is opened later in stage 12; here we record
