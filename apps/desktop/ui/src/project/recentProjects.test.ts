@@ -243,6 +243,63 @@ function reset() {
   assert(getRecentProjects().length === 0, 'bare UNC prefix without server is rejected');
 }
 
+// --- Manual removal workflow (Home Remove button pattern) ---
+
+// The UI's Remove button calls removeRecentProject then re-reads the list.
+// Verify the full cycle: remove one entry, confirm the list updates, and
+// the remaining entries keep their relative order.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  recordRecentProject('/c/three.json');
+  // Simulate the UI: remove the middle entry, then re-read.
+  removeRecentProject('/b/two.json');
+  const after = getRecentProjects();
+  assert(after.length === 2, 'manual removal reduces list by one');
+  assert(after[0].path === '/c/three.json', 'newest entry remains first after removal');
+  assert(after[1].path === '/a/one.json', 'oldest entry shifts up after removal');
+  assert(!after.some((e) => e.path === '/b/two.json'), 'removed entry is absent from re-read');
+}
+
+// Removing all entries one by one yields an empty list — the UI hides the
+// Recent Projects section when getRecentProjects() returns [].
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  recordRecentProject('/b/two.json');
+  removeRecentProject('/a/one.json');
+  removeRecentProject('/b/two.json');
+  assert(getRecentProjects().length === 0, 'removing all entries yields empty list');
+}
+
+// Remove then re-record the same path: the entry reappears with a fresh
+// timestamp, proving the Remove button does not permanently blacklist a path.
+{
+  reset();
+  recordRecentProject('/a/one.json');
+  removeRecentProject('/a/one.json');
+  assert(getRecentProjects().length === 0, 'entry gone after removal');
+  recordRecentProject('/a/one.json');
+  const revived = getRecentProjects();
+  assert(revived.length === 1, 'removed path can be re-recorded');
+  assert(revived[0].path === '/a/one.json', 're-recorded path matches');
+}
+
+// Removing from a full list (MAX_ENTRIES) keeps the rest intact.
+{
+  reset();
+  for (let i = 0; i < 10; i++) {
+    recordRecentProject(`/proj/item${i}.json`);
+  }
+  assert(getRecentProjects().length === 10, 'precondition: list is full');
+  removeRecentProject('/proj/item5.json');
+  const trimmed = getRecentProjects();
+  assert(trimmed.length === 9, 'removal from full list reduces count');
+  assert(!trimmed.some((e) => e.path === '/proj/item5.json'), 'targeted entry is gone');
+  assert(trimmed[0].path === '/proj/item9.json', 'newest entry still first');
+}
+
 // --- Open-failure removal policy: preserve unless confirmed stale ---
 
 // No code the native host currently produces confirms a missing project:
