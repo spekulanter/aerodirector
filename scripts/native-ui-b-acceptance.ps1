@@ -625,6 +625,8 @@ function Invoke-SelfTest {
 
     $fakeBanner = [pscustomobject]@{ scope = 'screen'; nodes = 1; text = 'cannot decode C:\private\owner\clip.mp4' }
     St-Check 'N1 Banner-Describe emits categorical data only, never the raw text' (-not ((Banner-Describe $fakeBanner) -match 'C:\\private')) (Banner-Describe $fakeBanner)
+    $bareBanner = [pscustomobject]@{ scope = 'screen'; nodes = 1; text = 'io_error: cannot decode samplefile.mp3' }
+    St-Check 'N1 bare filename with no path separators is not leaked in preview' (-not ((Banner-Describe $bareBanner) -match 'samplefile')) (Banner-Describe $bareBanner)
 
     Write-Host ''
     Write-Host ('self-test: pass=' + $script:stPass + ' fail=' + $script:stFail)
@@ -1429,15 +1431,9 @@ function Banner-Describe($b) {
     # Categorical BY DESIGN. This string goes into run.log AND cases[].detail, both
     # publishable, and a banner can carry an absolute owner media path because an
     # import or io ApiError is rendered as "<code>: <message>". So the raw text is
-    # never emitted: only the container scope, the node count and a class. An
-    # unrecognized banner adds a scrubbed, truncated preview for diagnosis.
+    # never emitted: only the container scope, the node count and a class.
     $cls = Banner-Classify ([string]$b.text)
     $d = ('scope=' + $b.scope + ' count=' + $b.count + ' class=' + $cls)
-    if ($cls -eq 'unrecognized') {
-        $sc = Scrub-Private ([string]$b.text)
-        if ($sc.Length -gt 80) { $sc = $sc.Substring(0, 80) + '...' }
-        $d += ' preview=' + $sc
-    }
     return $d
 }
 function Banner-Detail { return (Banner-Describe (Banner-Read)) }

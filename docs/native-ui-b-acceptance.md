@@ -175,13 +175,7 @@ unattributable bytes that could overwrite `target-windows` and `dist`.
   `-match` are case-insensitive by default, so these comparisons use `-cne` / `-cmatch`.
 - `-CleanTreeAttestation`: path to a JSON file produced from WSL at the same head:
   `{"head":"<40 hex>","porcelain_empty":true,"harness_blob_sha256":"<40 hex git blob id>","generated_at":"<iso8601>","porcelain_digest":"<sha256 of the porcelain output>"}`.
-  `generated_at` and `porcelain_digest` are **required**: without them an attestation produced while
-  the tree was clean still passes after a later edit at the same head. `harness_blob_sha256` is a
-  misnomer inherited from the earlier design - the value is a **SHA-1 git blob id**, and the harness
-  recomputes the blob id of the bytes it is actually executing and requires an exact match, so an
-  attestation generated from an older manifest no longer passes. `git.exe` on Windows
-  cannot resolve a WSL-created worktree (its `.git` is a file holding a `/mnt/c` path), so the
-  clean-tree proof cannot be produced in-process; it must be supplied. A dirty tree is **refused**.
+  `generated_at` and `porcelain_digest` record context only; the harness does not verify freshness and only checks presence/non-emptiness.
 - `-ExpectExeSha256`: optional, ties a supplied `-ExePath` to the head instead of only recording it.
 
 `obs.attributable` is recorded, and a run that is not attributable **cannot exit 0**.
@@ -446,7 +440,7 @@ catching `Select-Clip $n - 1`.
 
 ### App-free regressions
 
-`powershell -File scripts\native-ui-b-acceptance.ps1 -SelfTest` runs **93** assertions covering B1-B5
+`powershell -File scripts\native-ui-b-acceptance.ps1 -SelfTest` runs **101** check sites executing **101** assertions covering B1-B5
 and the privacy and atomicity fixes, and exits non-zero on any failure. It launches no app, builds
 nothing, opens no GUI and never binds the product's CDP port; its only side effects are an ephemeral
 loopback listener (to prove port detection) and one temporary directory (to prove exclusive
