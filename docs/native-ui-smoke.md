@@ -41,9 +41,10 @@ certainly alive, instead of reporting "cannot close export modal".
 ## Flow
 
 New project, Save As, close, Import, import (native Open dialog), media bin and thumbnails,
-Source Monitor appends to a timeline, Save, Close, reopen (native Open), continue editing, preview,
-export 4K30, refusal without overwrite consent, consented overwrite, 1080p, Save, Close, final
-reopen.
+Source Monitor appends to a timeline, structural edit (split a clip at the playhead, trim an
+edge, delete a clip, undo the delete), Save, Close, reopen (native Open), continue editing,
+preview, export 4K30, refusal without overwrite consent, consented overwrite, 1080p, Save,
+Close, final reopen.
 
 ## Assertions that matter
 
@@ -70,10 +71,13 @@ reopen.
 - The export preset list is read from the live modal, so a missing 60p preset is a recorded skip
   rather than an untested claim.
 - Real sources are compared by length and mtime before and after the run (never logged).
+- Structural edits change clip count and timeline length in the expected direction: split
+  increases clip count, trim decreases timeline length, delete decreases clip count, undo
+  restores clip count. After save-close-reopen the edited timeline length is unchanged, and
+  the final export frame count equals the edited timeline length.
 
 ## Not covered
 
 Owner 60p footage is not covered unless supplied through `-SourcePath`; the run records which
-presets the UI actually offers. Edits are whole-clip appends; in/out trimming and split/move are not
-exercised. This is the A0 surface only: One Tap, clip protection, pins, authoritative rate on
-reopen and tail regeneration are B features and are not asserted here.
+presets the UI actually offers. This is the A0 surface only: One Tap, clip protection, pins,
+authoritative rate on reopen and tail regeneration are B features and are not asserted here.

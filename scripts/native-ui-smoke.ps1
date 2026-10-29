@@ -710,6 +710,18 @@ function Dom-PressAppendKey {
     # The Source Monitor append control is a real window keydown handler.
     return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:'e',code:'KeyE',bubbles:true}))")
 }
+function Dom-PressSplitKey {
+    return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:'s',code:'KeyS',bubbles:true}))")
+}
+function Dom-PressTrimOutKey {
+    return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:']',code:'BracketRight',bubbles:true}))")
+}
+function Dom-PressDeleteKey {
+    return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',code:'Delete',bubbles:true}))")
+}
+function Select-ClipAt([int]$index) {
+    return (Dom ("(()=>{const c=[...document.querySelectorAll('.TimelineClip')][" + $index + "];if(!c)return 'missing';c.click();return 'clicked'})()"))
+}
 function Dom-ClickModalRadio([int]$index) {
     return (Dom ("(()=>{const r=[...document.querySelectorAll('.Modal input[type=radio]')][" + $index + "];if(!r)return 'missing';r.click();return 'clicked'})()"))
 }
@@ -820,6 +832,31 @@ function Probe-VideoDims([string]$path, [string]$factsFile) {
     # replaced by the consented overwrite", not a second full frame count.
     return (Invoke-Probe $path $factsFile $false 'export-dims')
 }
+function Probe-VideoDuration([string]$path, [string]$factsFile) {
+    # Read-only stream-level duration and frame count (no decode).  Used for
+    # playback-speed evidence: frame-rate/duration consistency and preview-vs-
+    # export duration comparison.  Does not call Invoke-Probe because that
+    # function's show_entries are fixed to width/height/rate; adding duration
+    # there would change the shape seen by every existing caller.
+    $a = @('-v', 'error', '-select_streams', 'v:0',
+           '-show_entries', 'stream=duration,nb_frames',
+           '-of', 'json', $path)
+    $errFile = [System.IO.Path]::ChangeExtension($factsFile, 'err.txt')
+    $code = Run-External $script:ffprobe $a $factsFile $errFile $script:probeTimeoutSec ('ffprobe ' + 'duration')
+    if (-not (Test-Path -LiteralPath $factsFile)) {
+        Say ('  duration probe produced no output (exit=' + $code + ')')
+        return $null
+    }
+    $raw = Get-Content -LiteralPath $factsFile -Raw -ErrorAction SilentlyContinue
+    if (-not $raw) { return $null }
+    try {
+        $j = (($raw | ConvertFrom-Json).streams | Where-Object { $_.duration -or $_.nb_frames } | Select-Object -First 1)
+        if (-not $j) { return $null }
+        $dur = $null; if ($null -ne $j.duration -and $j.duration -ne '') { $dur = [double]$j.duration }
+        $nf = $null;  if ($null -ne $j.nb_frames  -and $j.nb_frames  -ne '') { $nf  = [int64]$j.nb_frames }
+        return @{ duration = $dur; nb_frames = $nf }
+    } catch { return $null }
+}
 function Rate-Equals([string]$a, [string]$b) {
     $x = $a.Split('/'); $y = $b.Split('/')
     if ($x.Count -ne 2 -or $y.Count -ne 2) { return $false }
@@ -834,6 +871,75 @@ function Timeline-EndFrames {
     $n = $t.Split(',') | ForEach-Object { [int]$_ }
     $rate = [math]::Ceiling(30000.0 / 1001.0)
     return (($n[0] * 3600 + $n[1] * 60 + $n[2]) * $rate + $n[3])
+}
+function Timeline-SeekIntoClip([int]$index) {
+    # Dispatch a click on the clip element itself at its horizontal centre.
+    # The TimelineClip onClick handler calls stopPropagation (so the timeline
+    # container click does not also fire) and setPlayheadFromClientX(clientX),
+    # which converts the pixel position to a frame via flicksAtX.  Without
+    # this the playhead stays wherever it was left (frame 0 after append)
+    # and split rejects the keypress as "outside the selected clip".
+    # Returns JSON: {ok, before, after, markerExists, tcChanged}.
+    # The timecode text change proves the React playhead state actually updated
+    # (a dispatched-but-ineffective event would leave the text unchanged).
+    #
+    # The click dispatch and the timecode observation are split into two
+    # phases: dispatch first, then poll.  React batches state updates from
+    # the click handler and re-renders asynchronously, so a synchronous
+    # read of .StatusMono immediately after dispatchEvent captures the
+    # pre-update text.  Polling with a short deadline accounts for the
+    # render cycle without weakening the assertion.
+    $checkClip = "(()=>{" + `
+        "const clips=document.querySelectorAll('.TimelineClip');" + `
+        "return !!clips[" + $index + "];})()"
+    $hasClip = (Dom $checkClip)
+    if ($hasClip -ne $true) { return '{"ok":false,"reason":"missing"}' }
+    $tcJs = "(()=>{const s=document.querySelector('.StatusMono');return s?s.textContent:''})()"
+    $before = (Dom $tcJs)
+    # B1 fix: require before to be a non-null, non-empty string.  A $null
+    # from Dom (CDP failure) or '' (missing .StatusMono) cannot serve as a
+    # valid baseline — comparing $null -ne "some string" yields $true in
+    # PowerShell 5.1, which would falsely report a timecode change.
+    if ($null -eq $before -or $before -eq '') {
+        return '{"ok":false,"reason":"missing-before"}'
+    }
+    $dispatchJs = "(()=>{" + `
+        "const clips=document.querySelectorAll('.TimelineClip');" + `
+        "const r=clips[" + $index + "].getBoundingClientRect();" + `
+        "clips[" + $index + "].dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width/2,bubbles:true}));" + `
+        "return true;})()"
+    [void](Dom $dispatchJs)
+    $after = $null
+    $deadline = (Get-Date).AddSeconds(3)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 100
+        $candidate = (Dom $tcJs)
+        # B1 fix: skip null/empty reads — they are CDP or DOM failures, not
+        # valid timecode observations.  Only accept a real string that differs
+        # from the validated before value.
+        if ($null -ne $candidate -and $candidate -ne '' -and $candidate -ne $before) {
+            $after = $candidate
+            break
+        }
+    }
+    $markerJs = "(function(){return document.querySelector('.TimelinePlayhead')!==null})()"
+    $markerExists = ((Dom $markerJs) -eq $true)
+    # B1 fix: $after is only set when a valid differing string was observed.
+    # If the poll exhausted the deadline without a valid read, $after stays
+    # $null and the reason is 'timeout' (or 'read-failed' if every poll
+    # returned null/empty).
+    if ($null -eq $after) {
+        return '{"ok":false,"reason":"timeout","before":"' + $before + '"}'
+    }
+    $changed = ($after -ne $before)
+    $result = @{
+        ok = ($changed -and $markerExists)
+        before = $before
+        after = $after
+        markerExists = $markerExists
+        tcChanged = $changed
+    }
+    return ($result | ConvertTo-Json -Compress)
 }
 function Redact-Bin([string]$json) {
     if (-not $realMode) { return $json }
@@ -1191,8 +1297,78 @@ function Main-Flow {
     $script:obs['timeline_expected_from_sources'] = [math]::Round($sum, 2)
     [void](Assert ([math]::Abs($sum - $expectedFrames) -le $clipCount) 'timeline length maps from source durations at the sequence rate')
 
-    # 9. Save, close and reopen through the native dialogs; the edit must survive.
-    Stage '9 save-close-reopen'
+    # 9. Structural manual edit: split, trim, delete and undo.
+    # A0 exit criterion 2 requires a real 1-2 minute manual edit, not just
+    # whole-clip appends. These operations prove the timeline responds to
+    # structural changes; assertions check direction (more/fewer clips,
+    # shorter timeline) rather than exact frame counts, so the test
+    # is robust against playhead-position and rounding variation.
+    Stage '9 structural-edit'
+    $initialClips = $clipCount
+    $initialFrames = Timeline-EndFrames
+    Say ("edit baseline: clips=" + $initialClips + " frames=" + $initialFrames)
+    $script:obs['edit_baseline_clips'] = $initialClips
+    $script:obs['edit_baseline_frames'] = $initialFrames
+    # 9a. Split the middle clip at the playhead: one clip becomes two.
+    $midIdx = [math]::Floor($initialClips / 2)
+    [void](Assert ((Select-ClipAt $midIdx) -eq 'clicked') ('select clip ' + $midIdx + ' for split'))
+    Start-Sleep -Milliseconds 300
+    # Position the playhead inside the target clip before pressing S.
+    # Without this the playhead stays at frame 0 (left over from append)
+    # and the split handler rejects the keypress because the playhead is
+    # outside the selected clip's [sequence_start, clipEnd) range.
+    # The seek returns JSON with timecode before/after — verify the playhead
+    # actually moved (a dispatched-but-ineffective event cannot pass).
+    $seekRaw = Timeline-SeekIntoClip $midIdx
+    $seekObj = $seekRaw | ConvertFrom-Json
+    [void](Assert ($seekObj.ok -eq $true) ('seek playhead into clip ' + $midIdx))
+    Say ('playhead: "' + $seekObj.before + '" -> "' + $seekObj.after + '"')
+    Start-Sleep -Milliseconds 300
+    [void](Dom-PressSplitKey)
+    Start-Sleep -Milliseconds 500
+    $clipsAfterSplit = [int](Dom "document.querySelectorAll('.TimelineClip').length")
+    Say ("clips after split: " + $clipsAfterSplit)
+    $script:obs['edit_clips_after_split'] = $clipsAfterSplit
+    [void](Assert ($clipsAfterSplit -gt $initialClips) 'split increased clip count')
+    if ($clipsAfterSplit -le $initialClips) { Fatal 'split did not increase clip count' }
+    # 9b. Trim the out edge of the last clip: timeline must get shorter.
+    $lastIdx = $clipsAfterSplit - 1
+    [void](Assert ((Select-ClipAt $lastIdx) -eq 'clicked') 'select last clip for trim')
+    Start-Sleep -Milliseconds 300
+    [void](Dom-PressTrimOutKey)
+    Start-Sleep -Milliseconds 500
+    $framesAfterTrim = Timeline-EndFrames
+    Say ("frames after trim: " + $framesAfterTrim + " (was " + $initialFrames + ")")
+    $script:obs['edit_frames_after_trim'] = $framesAfterTrim
+    [void](Assert ($framesAfterTrim -lt $initialFrames) 'trim decreased timeline length')
+    # 9c. Delete the first clip: clip count must decrease.
+    [void](Assert ((Select-ClipAt 0) -eq 'clicked') 'select first clip for delete')
+    Start-Sleep -Milliseconds 300
+    [void](Dom-PressDeleteKey)
+    Start-Sleep -Milliseconds 500
+    $clipsAfterDelete = [int](Dom "document.querySelectorAll('.TimelineClip').length")
+    Say ("clips after delete: " + $clipsAfterDelete)
+    $script:obs['edit_clips_after_delete'] = $clipsAfterDelete
+    [void](Assert ($clipsAfterDelete -lt $clipsAfterSplit) 'delete decreased clip count')
+    # 9d. Undo the delete: clip count must restore.
+    if (-not (Uia-Invoke $script:appEl 'Undo')) { Fatal 'Undo button unreachable' }
+    Start-Sleep -Milliseconds 500
+    $clipsAfterUndo = [int](Dom "document.querySelectorAll('.TimelineClip').length")
+    $framesAfterUndo = Timeline-EndFrames
+    Say ("clips after undo: " + $clipsAfterUndo + " frames: " + $framesAfterUndo)
+    $script:obs['edit_clips_after_undo'] = $clipsAfterUndo
+    $script:obs['edit_frames_after_undo'] = $framesAfterUndo
+    [void](Assert ($clipsAfterUndo -eq $clipsAfterDelete + 1) 'undo restored clip count')
+    [void](Assert ($framesAfterUndo -ne $initialFrames) 'timeline length still differs from baseline after undo (trim persists)')
+    # Record the post-edit state as the new expected values for subsequent stages.
+    $clipCount = $clipsAfterUndo
+    $expectedFrames = $framesAfterUndo
+    $script:obs['timeline_clips_after_edit'] = $clipCount
+    $script:obs['timeline_end_frames_after_edit'] = $expectedFrames
+    Say ("structural edit complete: clips=" + $clipCount + " frames=" + $expectedFrames)
+
+    # 10. Save, close and reopen through the native dialogs; the edit must survive.
+    Stage '10 save-close-reopen'
     if (-not (Uia-Invoke $script:appEl 'Save')) { Fatal 'Save button unreachable (persist)' }
     [void](Wait-Saved)
     [void](Assert ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved') 'edited timeline saved to the project file')
@@ -1213,8 +1389,8 @@ function Main-Flow {
     $script:obs['reopened_preview'] = $reopenPreview
     [void](Assert ($reopenPreview -match '"videos":0') 'revision-0 preview suppression holds after reopen (no stale video)')
 
-    # 10. Continue editing after the reopen: one more append, then the preview.
-    Stage '10 continue-edit-and-preview'
+    # 11. Continue editing after the reopen: one more append, then the preview.
+    Stage '11 continue-edit-and-preview'
     [void](Assert ((Dom-ClickMedia ($imports.Count - 1)) -eq 'clicked') 'select last media item after reopen')
     [void](Assert (DomWait "(()=>{const m=document.querySelectorAll('.Studio-center .Monitor');return !!(m.length&&m[0].innerText.includes('frame 0 /'))})()" 10) 'Source Monitor ready after reopen')
     [void](Dom-PressAppendKey)
@@ -1229,6 +1405,30 @@ function Main-Flow {
     Say ("preview video: " + $vsnap)
     $script:obs['preview_video'] = $vsnap
     [void](Assert $video 'preview job produced a playable video element')
+    # Playback-speed evidence: preview duration vs expected timeline length.
+    # Only asserted when the DOM reported a finite positive duration; NaN or
+    # Infinity (metadata not yet available) is recorded but never fails.
+    $previewDurObs = $null
+    $previewDurExpected = $null
+    $previewDurDelta = $null
+    try {
+        $pvObj = ConvertFrom-Json $vsnap
+        if ($pvObj -and $pvObj.dur -and $pvObj.dur -gt 0 -and $pvObj.dur -lt [double]::MaxValue) {
+            $previewDurObs = [double]$pvObj.dur
+            $previewDurExpected = [double]$expectedFrames * 1001.0 / 30000.0
+            $previewDurDelta = [math]::Abs($previewDurObs - $previewDurExpected)
+            $previewDurOk = ($previewDurDelta -lt 0.5)
+            Say ("preview duration evidence: observed=" + $previewDurObs.ToString('0.000') + "s expected=" + $previewDurExpected.ToString('0.000') + "s delta=" + $previewDurDelta.ToString('0.000') + "s")
+            [void](Assert $previewDurOk ('preview duration within 0.5s of expected timeline length (' + $previewDurExpected.ToString('0.000') + 's)'))
+        } else {
+            Say ('preview duration evidence: DOM duration not usable (' + $pvObj.dur + ')')
+        }
+    } catch {
+        Say ('preview duration evidence: could not parse preview video snapshot')
+    }
+    $script:obs['preview_duration_observed_s'] = $previewDurObs
+    $script:obs['preview_duration_expected_s'] = $previewDurExpected
+    $script:obs['preview_duration_delta_s'] = $previewDurDelta
 
     $exportTimeout = $(if ($realMode) { 3600 } else { 300 })
     $refusalTimeout = 120
@@ -1257,10 +1457,10 @@ function Main-Flow {
         return @{ bytes = [int64]$it.Length; mtime = $it.LastWriteTimeUtc.Ticks }
     }
 
-    # 11. Export dialog: the full preset inventory, the destination default and
+    # 12. Export dialog: the full preset inventory, the destination default and
     # the overwrite consent state. The inventory is what makes any later claim
     # about 60p coverage verifiable instead of assumed.
-    Stage '11 export-modal-and-4k30'
+    Stage '12 export-modal-and-4k30'
     if (-not (Uia-Invoke $script:appEl 'Export')) { Fatal 'Export button unreachable' }
     [void](Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='Export Video')" 10) 'Export modal visible')
     $modal = Dom "(()=>{const m=document.querySelector('.Modal');if(!m)return 'nomodal';return JSON.stringify({radios:[...m.querySelectorAll('input[type=radio]')].map(r=>r.checked),overwrite:m.querySelector('input[type=checkbox]').checked,buttons:[...m.querySelectorAll('button')].map(b=>b.textContent.trim())})})()"
@@ -1294,6 +1494,26 @@ function Main-Flow {
     if ($term -ne 'done') { Fatal ('4K30 export did not reach the done state (state ' + $term + ')') }
     Close-ExportModal '4k30 done'
     Check-Export '4k30' (Probe-Video $export4k (Join-Path $RunRoot 'ffprobe-4k30.json')) 3840 2160 '30000/1001'
+    # Playback-speed evidence: 4K30 export duration consistency.
+    $durFacts4k = Probe-VideoDuration $export4k (Join-Path $RunRoot 'ffprobe-4k30-duration.json')
+    Say ("4k30 duration evidence: " + ($durFacts4k | ConvertTo-Json -Compress))
+    $script:obs['export_4k30_duration_facts'] = $durFacts4k
+    if ($durFacts4k -and $null -ne $durFacts4k.duration -and $null -ne $durFacts4k.nb_frames) {
+        $expDur4k = [double]$durFacts4k.nb_frames * 1001.0 / 30000.0
+        $durDelta4k = [math]::Abs([double]$durFacts4k.duration - $expDur4k)
+        Say ("4k30 duration consistency: stream=" + ([double]$durFacts4k.duration).ToString('0.000') + "s expected_from_frames=" + $expDur4k.ToString('0.000') + "s delta=" + $durDelta4k.ToString('0.000') + "s")
+        [void](Assert ($durDelta4k -lt (1001.0 / 30000.0)) ('4k30 export stream duration within 1 frame of nb_frames/rate (' + $expDur4k.ToString('0.000') + 's)'))
+    } else {
+        Say '4k30 duration evidence: stream duration or nb_frames not reported (cannot assert consistency)'
+    }
+    if ($durFacts4k -and $null -ne $durFacts4k.duration -and $null -ne $previewDurObs) {
+        $peDelta4k = [math]::Abs([double]$durFacts4k.duration - $previewDurObs)
+        Say ("4k30 preview-vs-export duration: delta=" + $peDelta4k.ToString('0.000') + "s")
+        $script:obs['export_4k30_preview_export_delta_s'] = $peDelta4k
+        [void](Assert ($peDelta4k -lt 0.5) '4k30 export stream duration within 0.5s of preview duration')
+    } else {
+        Say '4k30 preview-vs-export duration: one or both durations unavailable'
+    }
 
     # 12. Overwrite refusal: the same destination without consent must be
     # refused by the application AND leave the existing file bit-for-bit dated
@@ -1354,9 +1574,29 @@ function Main-Flow {
     if ($term -ne 'done') { Fatal ('1080p export did not reach the done state (state ' + $term + ')') }
     Close-ExportModal '1080p done'
     Check-Export '1080p' (Probe-Video $export1080 (Join-Path $RunRoot 'ffprobe-1080p.json')) 1920 1080 '30000/1001'
+    # Playback-speed evidence: 1080p export duration consistency.
+    $durFacts1080 = Probe-VideoDuration $export1080 (Join-Path $RunRoot 'ffprobe-1080p-duration.json')
+    Say ("1080p duration evidence: " + ($durFacts1080 | ConvertTo-Json -Compress))
+    $script:obs['export_1080p_duration_facts'] = $durFacts1080
+    if ($durFacts1080 -and $null -ne $durFacts1080.duration -and $null -ne $durFacts1080.nb_frames) {
+        $expDur1080 = [double]$durFacts1080.nb_frames * 1001.0 / 30000.0
+        $durDelta1080 = [math]::Abs([double]$durFacts1080.duration - $expDur1080)
+        Say ("1080p duration consistency: stream=" + ([double]$durFacts1080.duration).ToString('0.000') + "s expected_from_frames=" + $expDur1080.ToString('0.000') + "s delta=" + $durDelta1080.ToString('0.000') + "s")
+        [void](Assert ($durDelta1080 -lt (1001.0 / 30000.0)) ('1080p export stream duration within 1 frame of nb_frames/rate (' + $expDur1080.ToString('0.000') + 's)'))
+    } else {
+        Say '1080p duration evidence: stream duration or nb_frames not reported (cannot assert consistency)'
+    }
+    if ($durFacts1080 -and $null -ne $durFacts1080.duration -and $null -ne $previewDurObs) {
+        $peDelta1080 = [math]::Abs([double]$durFacts1080.duration - $previewDurObs)
+        Say ("1080p preview-vs-export duration: delta=" + $peDelta1080.ToString('0.000') + "s")
+        $script:obs['export_1080p_preview_export_delta_s'] = $peDelta1080
+        [void](Assert ($peDelta1080 -lt 0.5) '1080p export stream duration within 0.5s of preview duration')
+    } else {
+        Say '1080p preview-vs-export duration: one or both durations unavailable'
+    }
 
-    # 15. Persist the continued edit and reopen once more.
-    Stage '15 final-save-close-reopen'
+    # 16. Persist the continued edit and reopen once more.
+    Stage '16 final-save-close-reopen'
     if (-not (Uia-Invoke $script:appEl 'Save')) { Fatal 'Save button unreachable (final)' }
     [void](Wait-Saved)
     [void](Assert ((Status-Text) -match 'saved' -and (Status-Text) -notmatch 'unsaved') 'continued edit saved')
@@ -1367,8 +1607,8 @@ function Main-Flow {
     [void](Assert (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30) 'final reopen restores all clips including the post-reopen edit')
     [void](Assert ((Timeline-EndFrames) -eq $expectedFrames) 'final reopened timeline length matches the exported length')
 
-    # 16. Real sources must be untouched (compared in memory, never logged).
-    Stage '16 source-immutability'
+    # 17. Real sources must be untouched (compared in memory, never logged).
+    Stage '17 source-immutability'
     if ($realMode) {
         $same = $true
         $perSource = @()
