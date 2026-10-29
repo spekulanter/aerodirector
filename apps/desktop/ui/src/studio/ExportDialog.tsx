@@ -7,7 +7,7 @@ import { exportVideo } from '../api/mock';
 import { useProject } from '../project/store';
 import { nativeApi } from '../api/native';
 import { useJobs } from '../project/jobStore';
-import { applyPickerResult, canEditExportSettings, canRetryExport, defaultExportName, resolveStartExport } from './exportModel';
+import { applyPickerResult, canEditExportSettings, canRetryExport, computeExportProgress, defaultExportName, resolveStartExport } from './exportModel';
 import { getSavedPreset, getSavedOutputDir, savePreset, saveOutputDir, directoryFromPath, buildOutputPath } from './exportPreferences';
 import { timelineContentDuration } from './exportDuration';
 import { formatSeqTime } from '../api/time';
@@ -133,13 +133,9 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                 Exporting... {activeJob.state}
               </div>
               {(() => {
-                // Prefer the backend's overall percent; fall back to the frame
-                // ratio it reports (frame numbers stay authoritative).
-                if (activeJob.percent !== null) return <ProgressBar progress={activeJob.percent} />;
-                if (activeJob.frames_done !== null && activeJob.total_frames !== null && activeJob.total_frames > 0) {
-                  return <ProgressBar progress={(activeJob.frames_done / activeJob.total_frames) * 100} />;
-                }
-                return null;
+                const progress = computeExportProgress(activeJob);
+                if (progress === null) return null;
+                return <ProgressBar progress={progress} />;
               })()}
               {activeJob.error && (
                 <ErrorBanner message={`${activeJob.error.code}: ${activeJob.error.message}`} />

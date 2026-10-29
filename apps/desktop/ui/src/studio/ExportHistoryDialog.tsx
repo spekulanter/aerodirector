@@ -5,6 +5,7 @@ import { ProgressBar } from '../components/ProgressBar';
 import { useJobs, isClearableExport } from '../project/jobStore';
 import { nativeApi } from '../api/native';
 import type { JobStatus } from '../bindings';
+import { computeExportProgress } from './exportModel';
 
 type StatusFilter = 'All' | 'Active' | 'Completed' | 'Failed';
 
@@ -56,13 +57,7 @@ function stateColor(state: JobStatus['state']): string {
 }
 
 function ExportJobRow({ job }: { job: JobStatus }) {
-  const progress = useMemo(() => {
-    if (job.percent !== null) return job.percent;
-    if (job.frames_done !== null && job.total_frames !== null && job.total_frames > 0) {
-      return (job.frames_done / job.total_frames) * 100;
-    }
-    return null;
-  }, [job.percent, job.frames_done, job.total_frames]);
+  const progress = useMemo(() => computeExportProgress(job), [job.percent, job.frames_done, job.total_frames]);
 
   const revealPath = job.state === 'Done' && job.completion?.path ? job.completion.path : null;
   const [revealStatus, setRevealStatus] = useState<'idle' | 'revealed' | 'failed'>('idle');
