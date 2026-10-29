@@ -54,8 +54,8 @@ requirements, and do not restore SP-gate work.
 
 ## Environment
 
-- **Product:** Windows 11 x64. The repo is at `C:\dev\aerodirector` (WSL
-  `/mnt/c/dev/aerodirector`).
+- **Product:** Windows 11 x64. The repo is at `C:\dev-aerodirector\aerodirector` (WSL
+  `/mnt/c/dev-aerodirector/aerodirector`).
 - **WSL:** pure crates build and test there:
   - `cargo test --workspace --exclude aerodirector`
   - use an ext4 `CARGO_TARGET_DIR`, e.g. `~/.cache/aerodirector/target-<task>`
