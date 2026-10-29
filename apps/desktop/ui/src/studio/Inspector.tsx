@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react';
 import { Button } from '../components/Button';
 import { useProject } from '../project/store';
 import { nativeApi } from '../api/native';
@@ -21,6 +21,75 @@ interface InspectorProps {
 export function Inspector({ clip, onExport, onQuickAdjust, onOneTap, onImport, disabled }: InspectorProps) {
   const { edit, sequenceRate, state, busy, mode } = useProject();
   const clips = state?.timeline.clips ?? [];
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyGenRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  // Commit-phase synchronous invalidation — useLayoutEffect runs after DOM
+  // commit but before paint and before promise continuations (microtasks).
+  // Only fires for committed renders, not abandoned ones. This closes the
+  // window where a pending promise could resolve after a selection change
+  // but before passive effects flush.
+  useLayoutEffect(() => {
+    ++copyGenRef.current;
+    setCopyStatus('idle');
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, [clip?.clip_id]);
+
+  // Commit-phase unmount cleanup — useLayoutEffect cleanup runs synchronously
+  // when the component unmounts, before any pending promise continuations.
+  // This closes the window where a pending clipboard write could resolve
+  // after unmount but before passive effect cleanup.
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleCopyId = useCallback(async () => {
+    if (!clip) return;
+    const thisGen = ++copyGenRef.current;
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    if (typeof navigator === 'undefined' || !navigator.clipboard) {
+      if (!mountedRef.current || copyGenRef.current !== thisGen) return;
+      setCopyStatus('failed');
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current && copyGenRef.current === thisGen) {
+          setCopyStatus('idle');
+          copyTimerRef.current = null;
+        }
+      }, 2000);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(clip.clip_id);
+      if (!mountedRef.current || copyGenRef.current !== thisGen) return;
+      setCopyStatus('copied');
+    } catch {
+      if (!mountedRef.current || copyGenRef.current !== thisGen) return;
+      setCopyStatus('failed');
+    }
+    if (mountedRef.current && copyGenRef.current === thisGen) {
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current && copyGenRef.current === thisGen) {
+          setCopyStatus('idle');
+          copyTimerRef.current = null;
+        }
+      }, 2000);
+    }
+  }, [clip]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto' }}>
@@ -28,8 +97,31 @@ export function Inspector({ clip, onExport, onQuickAdjust, onOneTap, onImport, d
       <TimelineSummary clips={clips} sequenceRate={sequenceRate} />
       {clip ? (
         <>
-          <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
-            Clip {clip.clip_id.slice(-8)}
+          <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)', display: 'flex', alignItems: 'center', gap: 'var(--space-1)' }}>
+            <span>Clip {clip.clip_id.slice(-8)}</span>
+            <button
+              type="button"
+              onClick={handleCopyId}
+              aria-label="Copy clip ID"
+              title="Copy full clip ID to clipboard"
+              style={{
+                background: 'none',
+                border: '1px solid var(--color-border)',
+                borderRadius: '3px',
+                cursor: 'pointer',
+                fontSize: '10px',
+                padding: '1px 6px',
+                color: copyStatus === 'copied' ? 'var(--color-text-success, #4caf50)'
+                  : copyStatus === 'failed' ? 'var(--color-text-error, #f44336)'
+                  : 'var(--color-text-muted)',
+                transition: 'color 0.2s',
+              }}
+            >
+              {copyStatus === 'copied' ? '✓ Copied' : copyStatus === 'failed' ? '✗ Failed' : '⧉ Copy ID'}
+            </button>
+          </div>
+          <div aria-live="polite" role="status" style={{ position: 'absolute', left: '-9999px', width: '1px', height: '1px', overflow: 'hidden' }}>
+            {copyStatus === 'copied' ? 'Clip ID copied to clipboard' : copyStatus === 'failed' ? 'Failed to copy clip ID' : ''}
           </div>
           <ClipInfoSection clip={clip} sequenceRate={sequenceRate} edit={edit} busy={busy} mode={mode} />
           <AudioSection key={clip.clip_id} clip={clip} edit={edit} />
