@@ -10,6 +10,7 @@ interface HomeProps {
   setScreen: (s: Screen) => void;
   onNewProject: () => void;
   onOpenProject: () => void;
+  onOpenRecent: (path: string) => void;
 }
 
 function displayName(path: string): string {
@@ -36,8 +37,8 @@ function relativeTime(epochMs: number): string {
 
 type SortMode = 'recent' | 'name';
 
-export function Home({ setScreen, onNewProject, onOpenProject }: HomeProps) {
-  const { mode, state, busy, failure, openProject, openProjectByPath } = useProject();
+export function Home({ setScreen, onNewProject, onOpenProject, onOpenRecent }: HomeProps) {
+  const { mode, state, busy, failure } = useProject();
   const [recentVersion, setRecentVersion] = useState(0);
   const [sortMode, setSortMode] = useState<SortMode>('recent');
   const [searchQuery, setSearchQuery] = useState('');
@@ -55,16 +56,6 @@ export function Home({ setScreen, onNewProject, onOpenProject }: HomeProps) {
         : b.lastOpened - a.lastOpened,
     );
   const hasClearableRecents = recents.length > 0;
-
-  const handleRecentClick = async (path: string) => {
-    const ok = await openProjectByPath(path);
-    if (ok) {
-      setScreen('Studio');
-    } else {
-      // openProjectByPath already removed the stale entry; refresh the list.
-      setRecentVersion((v) => v + 1);
-    }
-  };
 
   const handleToggleFavorite = (path: string) => {
     toggleFavoriteProject(path);
@@ -92,7 +83,7 @@ export function Home({ setScreen, onNewProject, onOpenProject }: HomeProps) {
       <EmptyState message={state ? `Open: ${state.project_path ?? 'untitled'}` : 'No project open.'} />
       <div className="Home-actions">
         <Button primary onClick={onNewProject} disabled={busy}>New Project</Button>
-        <Button onClick={async () => { const ok = await openProject(); if (ok) setScreen('Studio'); }} disabled={busy}>Open Project</Button>
+        <Button onClick={onOpenProject} disabled={busy}>Open Project</Button>
         <Button onClick={() => setScreen('Studio')} disabled={state === null}>Studio</Button>
         <Button onClick={() => setScreen('Import')}>Import Footage</Button>
         <Button onClick={() => setScreen('OneTap')}>One Tap</Button>
@@ -121,7 +112,7 @@ export function Home({ setScreen, onNewProject, onOpenProject }: HomeProps) {
                       type="button"
                       className="RecentProjects-open"
                       disabled={busy}
-                      onClick={() => void handleRecentClick(entry.path)}
+                      onClick={() => onOpenRecent(entry.path)}
                     >
                       <span className="RecentProjects-name">{displayName(entry.path)}</span>
                       {parentFolder(entry.path) && (
@@ -179,7 +170,7 @@ export function Home({ setScreen, onNewProject, onOpenProject }: HomeProps) {
                       type="button"
                       className="RecentProjects-open"
                       disabled={busy}
-                      onClick={() => void handleRecentClick(entry.path)}
+                      onClick={() => onOpenRecent(entry.path)}
                     >
                       <span className="RecentProjects-name">{displayName(entry.path)}</span>
                       {parentFolder(entry.path) && (

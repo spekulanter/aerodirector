@@ -48,7 +48,9 @@ export function isKnownFrameGrid(grid: bigint | null): grid is bigint {
   return grid !== null && grid > 0n;
 }
 
-export function setPinnedRangeRequest(range: SeqRange, pinned: boolean): EditRequest {
+export type SetPinnedRangeRequest = Extract<EditRequest, { type: 'set_pinned_range' }>;
+
+export function setPinnedRangeRequest(range: SeqRange, pinned: boolean): SetPinnedRangeRequest {
   return { type: 'set_pinned_range', track_id: TRACK_V1, range: { start: range.start, end: range.end }, pinned };
 }
 
@@ -241,8 +243,8 @@ export function pinAllClipsAction(
 export function buildPinAllRequests(
   clips: readonly TimelineClip[],
   pins: readonly PinnedRange[],
-): EditRequest[] {
-  const requests: EditRequest[] = [];
+): SetPinnedRangeRequest[] {
+  const requests: SetPinnedRangeRequest[] = [];
   for (const c of clips) {
     const r = clipRange(c);
     if (!r) continue;

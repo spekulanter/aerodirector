@@ -101,7 +101,7 @@ assert(
   'InspectorProps declares onOneTap: () => void',
 );
 assert(
-  inspectorBody.includes('{ clip, onExport, onQuickAdjust, onImport, onOneTap, disabled }'),
+  inspectorBody.includes('{ clip, onExport, onQuickAdjust, onOneTap, onImport, disabled }'),
   'Inspector destructures onOneTap',
 );
 
@@ -113,7 +113,7 @@ const ternaryRegion = inspectorBody.slice(ternaryStart, ternaryEnd);
 assert(ternaryRegion.includes('AudioSection'), 'selected-clip branch captured');
 assert(ternaryRegion.includes('Select a clip'), 'no-clip branch captured');
 
-const tapLabel = '>One Tap<';
+const tapLabel = '>One Tap / Regenerate<';
 const tapCount = inspectorBody.split(tapLabel).length - 1;
 assert(tapCount === 1, `exactly one One Tap button in Inspector (found ${tapCount})`);
 assert(
@@ -133,9 +133,11 @@ assert(
   tapOpenTag.includes('onClick={onOneTap}'),
   'One Tap button invokes exactly the onOneTap prop',
 );
+// Main's current Inspector gates One Tap / Regenerate on `disabled` (the
+// regenerate flow must not start over a command in flight).
 assert(
-  !tapOpenTag.includes('disabled'),
-  'One Tap stays enabled while busy so a live job can still be watched',
+  tapOpenTag.includes('disabled={disabled}'),
+  'One Tap / Regenerate button is gated by the Inspector disabled prop',
 );
 
 // --- 2. Studio wires it through to setScreen('OneTap') --------------------

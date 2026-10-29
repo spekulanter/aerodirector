@@ -1,6 +1,5 @@
 import { timeToFrame, frameToTime, frameTimecode, clampFrame } from './previewTransport.ts';
 import { parseFrameRate } from '../api/time.ts';
-import type { Rational } from '../api/time.ts';
 
 function assert(condition: boolean, label: string) {
   if (!condition) throw new Error(`FAIL: ${label}`);

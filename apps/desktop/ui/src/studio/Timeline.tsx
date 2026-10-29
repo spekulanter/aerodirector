@@ -241,18 +241,27 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   // the newly appended clip and scroll it into view. Uses a custom DOM event
   // ('aero:clip-appended') as an explicit signal — split, trim, move, delete,
   // and undo/redo do not dispatch this event, so they never trigger a jump.
+  // The event can arrive before React has committed the refreshed timeline, so
+  // it only records the clip id; the effect below resolves it once that clip is
+  // actually present in `clips`.
+  const [appendedClipId, setAppendedClipId] = useState<string | null>(null);
   useEffect(() => {
     const handler = (e: Event) => {
       const { clipId } = (e as CustomEvent).detail as { clipId: string };
-      const target = computeAppendPlayhead(clips, clipId);
-      if (target === null) return;
-      setPlayhead(target);
-      const el = clipRefs.current.get(clipId);
-      if (el) el.scrollIntoView({ behavior: 'smooth', inline: 'nearest' });
+      setAppendedClipId(clipId);
     };
     window.addEventListener('aero:clip-appended', handler);
     return () => window.removeEventListener('aero:clip-appended', handler);
-  }, [clips]);
+  }, []);
+  useEffect(() => {
+    if (appendedClipId === null) return;
+    const target = computeAppendPlayhead(clips, appendedClipId);
+    if (target === null) return;
+    setAppendedClipId(null);
+    setPlayhead(target);
+    const el = clipRefs.current.get(appendedClipId);
+    if (el) el.scrollIntoView({ behavior: 'smooth', inline: 'nearest' });
+  }, [appendedClipId, clips]);
 
   const selectedClip = clips.find((c) => c.clip_id === selected) ?? null;
 

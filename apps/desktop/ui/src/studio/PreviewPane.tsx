@@ -51,7 +51,6 @@ export function PreviewPane() {
   const parsedRate = sequenceRate ? parseFrameRate(sequenceRate) : null;
   const rate = parsedRate ?? { num: 30n, den: 1n };
 
-  const videoRef = useRef<HTMLVideoElement>(null);
   const timecodeRef = useRef<HTMLSpanElement>(null);
   const durationRef = useRef<number>(0);
   const [playing, setPlaying] = useState(false);
