@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
@@ -37,6 +37,10 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
   const [allowOverwrite, setAllowOverwrite] = useState(false);
   // Opt-in to include source audio in the export. Default is silent (current behavior).
   const [includeAudio, setIncludeAudio] = useState(false);
+  // Live elapsed timer: tracks how long the current export has been running.
+  // Updated every second while the job is in Running state; resets on each new export.
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const exportStartedAtRef = useRef<number | null>(null);
   // Destination chosen via Choose Output (or remembered from an inline pick).
   // Restored from the persisted output directory + current preset's default
   // name so the user sees a fresh filename in their last-used location.
@@ -58,7 +62,29 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
     }
   }, [outputPath]);
 
+  // Live elapsed timer: ticks every second while the active job is Running.
+  // Starts counting when the job transitions into Running state; stops and
+  // cleans up when the job leaves Running (Done/Failed/Cancelled).
   const activeJob = exportJobId !== null ? jobs[exportJobId] : null;
+  const activeJobState = activeJob?.state ?? null;
+  useEffect(() => {
+    if (activeJobState === 'Running') {
+      if (exportStartedAtRef.current === null) {
+        exportStartedAtRef.current = Date.now();
+      }
+      setElapsedMs(Date.now() - exportStartedAtRef.current);
+      const id = setInterval(() => {
+        if (exportStartedAtRef.current !== null) {
+          setElapsedMs(Date.now() - exportStartedAtRef.current);
+        }
+      }, 1000);
+      return () => clearInterval(id);
+    }
+    if (activeJobState !== 'Queued') {
+      exportStartedAtRef.current = null;
+      setElapsedMs(0);
+    }
+  }, [activeJobState]);
 
   const handleExportDemo = async () => {
     setDemoProgress(0);
@@ -78,6 +104,9 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
 
   const handleExportNative = async () => {
     setErrorMsg(null);
+    // Reset the live elapsed timer so a retry starts from zero.
+    exportStartedAtRef.current = null;
+    setElapsedMs(0);
     try {
       // A destination chosen via Choose Output is used directly; otherwise
       // fall back to the inline picker so the one-click flow keeps working.
@@ -119,6 +148,11 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
             <div>
               <div style={{ marginBottom: '8px' }}>
                 Exporting... {activeJob.state}
+                {elapsedMs > 0 && (
+                  <span style={{ marginLeft: '8px', color: 'var(--color-text-muted, #666)' }}>
+                    ({formatWallTime(elapsedMs)})
+                  </span>
+                )}
               </div>
               {(() => {
                 // Prefer the backend's overall percent; fall back to the frame
