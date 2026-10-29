@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { FrameRate } from '../bindings';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
+import { isValidDimension } from './dimensionValidation.ts';
 
 export const FRAME_RATES: FrameRate[] = [
   '24000/1001',
@@ -59,8 +60,7 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
   const [frameRate, setFrameRate] = useState<FrameRate>('30000/1001');
   const [width, setWidth] = useState(3840);
   const [height, setHeight] = useState(2160);
-  const invalid =
-    !Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 4294967295 || height > 4294967295;
+  const invalid = !isValidDimension(width, height);
   return (
     <Modal>
       <h2>New Project</h2>
@@ -103,7 +103,7 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
       <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-end' }}>
         <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1 }}>
           Width
-          <input type="number" min={1} step={1} value={width} onChange={(e) => setWidth(e.target.valueAsNumber)} />
+          <input type="number" min={1} step={1} max={4294967295} value={width} onChange={(e) => setWidth(e.target.valueAsNumber)} aria-describedby={invalid ? 'dimension-error' : undefined} />
         </label>
         <button
           type="button"
@@ -130,10 +130,14 @@ export function NewProjectModal({ busy, onCreate, onCancel }: NewProjectModalPro
         </button>
         <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1 }}>
           Height
-          <input type="number" min={1} step={1} value={height} onChange={(e) => setHeight(e.target.valueAsNumber)} />
+          <input type="number" min={1} step={1} max={4294967295} value={height} onChange={(e) => setHeight(e.target.valueAsNumber)} aria-describedby={invalid ? 'dimension-error' : undefined} />
         </label>
       </div>
-      {invalid && <div style={{ color: 'var(--color-danger)' }}>Width and height must be positive integers.</div>}
+      {invalid && (
+        <div id="dimension-error" style={{ color: 'var(--color-danger)' }}>
+          Width and height must be positive integers.
+        </div>
+      )}
       <div className="Modal-actions">
         <Button onClick={onCancel} disabled={busy}>Cancel</Button>
         <Button primary disabled={busy || invalid} onClick={() => onCreate(frameRate, width, height)}>

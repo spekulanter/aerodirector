@@ -38,8 +38,17 @@ const text = (s: RegenSummary) => {
   const v = describeRegeneration(short);
   assert(v.tone === 'short' && !reachedTarget(short), 'shortage is not success');
   assert(v.headline.includes('100 frames') && v.headline.includes('not enough usable clips'), 'exact shortfall and reason shown');
+  const expectedReasonText = {
+    BatchLimit: 'the maximum number of clips per run was reached — try regenerating with a shorter duration',
+    PinnedTail: 'a pinned clip is blocking further extension — move or unpin a clip near the end to free up space',
+  } as const;
   for (const reason of ['BatchLimit', 'PinnedTail'] as const) {
-    assert(describeRegeneration({ ...short, shortfall_reason: reason }).tone === 'short', `${reason} is a shortage`);
+    const v = describeRegeneration({ ...short, shortfall_reason: reason });
+    assert(v.tone === 'short', `${reason} is a shortage`);
+    assert(
+      v.headline === `The tail was regenerated but is shorter than requested: 100 frames (00:00:03:10) short because ${expectedReasonText[reason]}.`,
+      `${reason} exact headline`
+    );
   }
 }
 

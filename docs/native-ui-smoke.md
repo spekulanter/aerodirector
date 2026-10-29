@@ -41,9 +41,10 @@ certainly alive, instead of reporting "cannot close export modal".
 ## Flow
 
 New project, Save As, close, Import, import (native Open dialog), media bin and thumbnails,
-Source Monitor appends to a timeline, Save, Close, reopen (native Open), continue editing, preview,
-export 4K30, refusal without overwrite consent, consented overwrite, 1080p, Save, Close, final
-reopen.
+Source Monitor appends to a timeline, structural edit (split a clip at the playhead, trim an
+edge, delete a clip, undo the delete), Save, Close, reopen (native Open), continue editing,
+preview, export 4K30, refusal without overwrite consent, consented overwrite, 1080p, Save,
+Close, final reopen.
 
 ## Assertions that matter
 
@@ -70,10 +71,38 @@ reopen.
 - The export preset list is read from the live modal, so a missing 60p preset is a recorded skip
   rather than an untested claim.
 - Real sources are compared by length and mtime before and after the run (never logged).
+- Structural edits change clip count and timeline length in the expected direction: split
+  increases clip count, trim decreases timeline length, delete decreases clip count, undo
+  restores clip count. After save-close-reopen the edited timeline length is unchanged, and
+  the final export frame count equals the edited timeline length.
 
 ## Not covered
 
 Owner 60p footage is not covered unless supplied through `-SourcePath`; the run records which
-presets the UI actually offers. Edits are whole-clip appends; in/out trimming and split/move are not
-exercised. This is the A0 surface only: One Tap, clip protection, pins, authoritative rate on
-reopen and tail regeneration are B features and are not asserted here.
+presets the UI actually offers. This is the A0 surface only: One Tap, clip protection, pins,
+authoritative rate on reopen and tail regeneration are B features and are not asserted here.
+
+## Supplemental synthetic 60fps pipeline test
+
+Pass `-Synthetic60fps` to stress-test the 60fps code path with synthetic 60000/1001 media instead
+of the default 30000/1001. This is **strictly supplemental** and does **NOT** satisfy A0 exit
+criterion 7 — criterion 7 requires real owner-provided 2.7K60 and 1080p60 DJI footage.
+
+```powershell
+# Supplemental 60fps pipeline test (synthetic media, no real footage).
+powershell -File scripts\native-ui-smoke.ps1 -Synthetic60fps -CdpPort 9359 `
+  -RunBase C:\dev\aerodirector-reviews\<task>\runs
+```
+
+What `-Synthetic60fps` adds:
+
+- **Stage 8b** — synthetic-60fps-pipeline validation:
+  - 8b-i: media bin rate detection (all items must report 60000/1001)
+  - 8b-ii: timeline frame mapping at 60fps (120 frames from two 30-frame sources)
+  - 8b-iii: 60p export intent recorded; actual export deferred to stage 14b
+- **Stage 14b** — supplemental 60p export (only if the UI offers a 60p preset):
+  - Selects the 60p preset radio, exports, probes the output
+  - Asserts rate is 60000/1001 and frame count equals timeline length
+  - Truthful SKIP if no 60p preset exists
+
+The flag is ignored in real footage mode (`-SourcePath`). Default behavior (no flag) is unchanged.
