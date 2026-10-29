@@ -67,8 +67,12 @@ requirements, and do not restore SP-gate work.
 
 ## Definition of done
 
-- **Scope:** one focused PR per task, about 400 changed lines or fewer where practical, with an
-  explicit acceptance test.
+- **Workflow:** develop directly in the shared application checkout, with small commits as
+  recovery points. New PRs are not required unless the owner requests one.
+- **Scope:** finish one coherent user-visible workflow at a time and define an explicit acceptance
+  test. Run the app during development and keep each checkpoint usable.
+- **Integration:** preserve source branches and the recovery archive. Review overlapping changes
+  before integrating; a preserved commit or a mergeable PR is not proof that its feature works.
 - **Checks:** the following are green.
   - `cargo fmt --check`
   - `cargo clippy -D warnings`
