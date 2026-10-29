@@ -10,6 +10,7 @@ import { useJobs } from '../project/jobStore';
 import { timelineViewIsStale } from '../project/jobSession';
 import { PinControls } from './PinControls';
 import { protectionToggle } from './protectionModel';
+import { canSplitAtPlayhead } from './splitModel';
 import { reorderAction } from './reorderModel';
 import { dragReorderAction } from './dragReorderModel';
 import type { ClipBox } from './dragReorderModel';
@@ -257,6 +258,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const selectedClip = clips.find((c) => c.clip_id === selected) ?? null;
 
   const toggle = protectionToggle({ clips, selectedId: selected, mode, busy });
+  const splitEnablement = canSplitAtPlayhead(clips, selected, playhead);
 
   // Explicit manual toggle through the one revision-checked, undoable edit
   // path. The lock is never flipped locally: the host state is re-read by edit().
@@ -626,6 +628,20 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           onClick={onFit}
         >
           Fit
+        </button>
+        <button
+          type="button"
+          className="Button"
+          disabled={!splitEnablement.enabled}
+          aria-label="Split selected clip at playhead"
+          title={splitEnablement.enabled ? 'Split selected clip at playhead (S)' : splitEnablement.reason}
+          onClick={() => {
+            if (!splitEnablement.enabled || !selectedClip) return;
+            setMessage(null);
+            void edit({ type: 'split', clip_id: selectedClip.clip_id, at: playhead, right_clip_id: mintClipId() });
+          }}
+        >
+          ✂ Split
         </button>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1)' }}>
           <button
