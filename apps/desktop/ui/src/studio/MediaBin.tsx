@@ -5,6 +5,7 @@ import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { actionForKey } from './mediaBinKeys';
 import { nextMediaIndex } from './mediaBinNav';
+import { formatMediaCount } from './mediaBinCount';
 import { formatFrameTimecode, parseFrameRate } from '../api/time';
 
 export async function copyFilenameToClipboard(filename: string): Promise<{ ok: boolean }> {
@@ -100,7 +101,7 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport,
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
       <div style={{ padding: 'var(--space-2)', borderBottom: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         {onImport && <Button onClick={onImport} disabled={importDisabled}>Import</Button>}
-        <span>Media Bin
+        <span>Media Bin {formatMediaCount(sortedMedia.length)}
           {sortedMedia.length > 0 && (
             <span style={{ color: 'var(--color-text-muted)', fontSize: '10px', marginLeft: 'var(--space-2)' }}>
               ↑↓ navigate
