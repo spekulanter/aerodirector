@@ -77,6 +77,8 @@ export function Studio({ setScreen }: StudioProps) {
             thumbnails={state.thumbnails}
             selectedId={selectedMediaId}
             onPick={(id) => setSelectedMediaId(id)}
+            onImport={handleImport}
+            importDisabled={busy || generationBusy}
           />
         </div>
         <div className="Studio-center">

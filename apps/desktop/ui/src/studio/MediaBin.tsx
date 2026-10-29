@@ -1,3 +1,4 @@
+import { Button } from '../components/Button';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { MediaDescriptor, Thumbnail } from '../bindings';
 import { isTauriEnvironment } from '../env';
@@ -23,6 +24,8 @@ interface MediaBinProps {
   thumbnails?: Thumbnail[];
   selectedId: string | null;
   onPick: (id: string) => void;
+  onImport?: () => void;
+  importDisabled?: boolean;
 }
 
 function formatDuration(frameCount: number, rateNum: number, rateDen: number): string {
@@ -31,7 +34,7 @@ function formatDuration(frameCount: number, rateNum: number, rateDen: number): s
   return formatFrameTimecode(BigInt(Math.max(0, frameCount)), rate);
 }
 
-export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBinProps) {
+export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport, importDisabled }: MediaBinProps) {
   const itemRefs = useRef(new Map<string, HTMLDivElement>());
   const [focusedId, setFocusedId] = useState<string | null>(selectedId ?? (media.length > 0 ? media[0].id : null));
   const prevFocusedId = useRef(focusedId);
@@ -96,6 +99,7 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
       <div style={{ padding: 'var(--space-2)', borderBottom: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        {onImport && <Button onClick={onImport} disabled={importDisabled}>Import</Button>}
         <span>Media Bin
           {sortedMedia.length > 0 && (
             <span style={{ color: 'var(--color-text-muted)', fontSize: '10px', marginLeft: 'var(--space-2)' }}>
@@ -146,7 +150,8 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick }: MediaBi
       <div className="MediaBin" role="listbox" aria-label="Media Bin" onKeyDown={handleKeyDown}>
         {sortedMedia.length === 0 && (
           <div style={{ color: 'var(--color-text-muted)', fontSize: '12px', padding: 'var(--space-2)' }}>
-            No media registered. Use "Import Media" to add footage.
+            <p>No media registered.</p>
+            {onImport && <Button onClick={onImport} disabled={importDisabled}>Import Media</Button>}
           </div>
         )}
         {sortedMedia.map((m) => {
