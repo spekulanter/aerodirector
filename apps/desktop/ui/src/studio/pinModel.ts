@@ -268,3 +268,10 @@ export function unpinAction(gate: PinGate, pins: readonly PinnedRange[], pin: Pi
     request: setPinnedRangeRequest(pin.seq, false),
   };
 }
+
+// Message to display after a pin edit attempt. A successful edit always clears
+// any prior error so a stale alert from a previous failure does not linger.
+export function pinEditMessage(ok: boolean): string | null {
+  if (ok) return null;
+  return 'Pin change was not applied; the list shows the current state.';
+}
