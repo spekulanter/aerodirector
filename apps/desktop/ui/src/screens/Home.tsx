@@ -86,6 +86,14 @@ export function Home({ setScreen, onNewProject, onOpenProject }: HomeProps) {
     setRecentVersion((v) => v + 1);
   };
 
+  const handleCopyPath = async (path: string) => {
+    try {
+      await navigator.clipboard.writeText(path);
+    } catch {
+      // Clipboard write is best-effort; do not surface or log the path.
+    }
+  };
+
   // recentVersion is read to force re-render after a stale-entry removal.
   void recentVersion;
 
@@ -133,6 +141,13 @@ export function Home({ setScreen, onNewProject, onOpenProject }: HomeProps) {
                       )}
                       <span className="RecentProjects-time">{relativeTime(entry.lastOpened)}</span>
                     </button>
+                    <button
+                      type="button"
+                      className="RecentProjects-copy"
+                      onClick={() => void handleCopyPath(entry.path)}
+                      aria-label={`Copy path for ${displayName(entry.path)}`}
+                      title="Copy path"
+                    >⧉</button>
                   </li>
                 ))}
               </ul>
@@ -194,6 +209,13 @@ export function Home({ setScreen, onNewProject, onOpenProject }: HomeProps) {
                       )}
                       <span className="RecentProjects-time">{relativeTime(entry.lastOpened)}</span>
                     </button>
+                    <button
+                      type="button"
+                      className="RecentProjects-copy"
+                      onClick={() => void handleCopyPath(entry.path)}
+                      aria-label={`Copy path for ${displayName(entry.path)}`}
+                      title="Copy path"
+                    >⧉</button>
                     {!entry.favorite && (
                       <button
                         type="button"
