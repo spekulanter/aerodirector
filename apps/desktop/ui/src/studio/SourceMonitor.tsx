@@ -149,7 +149,9 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
         const clipId = formatId('clp', nextId('clp', usedClipIds));
         void edit(
           sourceAppendRequest(clipId, media.id, markIn, markOut, rate),
-        );
+        ).then((ok) => {
+          if (ok) window.dispatchEvent(new CustomEvent('aero:clip-appended', { detail: { clipId } }));
+        });
       }
     };
     window.addEventListener('keydown', handler);
