@@ -88,6 +88,15 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport,
       return;
     }
 
+    if (action.kind === 'jump') {
+      if (sortedMedia.length === 0) return;
+      const targetIndex = action.target === 'start' ? 0 : sortedMedia.length - 1;
+      const targetId = sortedMedia[targetIndex].id;
+      setFocusedId(targetId);
+      onPick(targetId);
+      return;
+    }
+
     const currentIndex = selectedId ? sortedMedia.findIndex(m => m.id === selectedId) : -1;
     const next = nextMediaIndex(currentIndex, action.direction === -1 ? 'up' : 'down', sortedMedia.length);
     if (next >= 0 && next < sortedMedia.length) {

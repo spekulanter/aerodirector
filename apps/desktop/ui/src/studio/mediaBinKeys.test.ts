@@ -30,6 +30,16 @@ a = actionForKey(evt(' '));
 assert(a.kind === 'activate', 'Space → activate');
 assert(prevented, 'Space prevents default');
 
+// Home → jump start
+a = actionForKey(evt('Home'));
+assert(a.kind === 'jump' && a.target === 'start', 'Home → jump start');
+assert(prevented, 'Home prevents default');
+
+// End → jump end
+a = actionForKey(evt('End'));
+assert(a.kind === 'jump' && a.target === 'end', 'End → jump end');
+assert(prevented, 'End prevents default');
+
 // Unrelated keys → ignore, no preventDefault
 for (const key of ['a', 'Escape', 'Tab', 'ArrowLeft', 'ArrowRight', 'Delete', 's', 'M', '[', ']', ',', '.']) {
   a = actionForKey(evt(key));
