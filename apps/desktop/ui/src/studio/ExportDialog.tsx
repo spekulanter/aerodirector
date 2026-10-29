@@ -137,6 +137,14 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
     }
   };
 
+  const handleResetDefaults = () => {
+    setPreset('Export1080p');
+    setAllowOverwrite(false);
+    setIncludeAudio(false);
+    setOutputPath(null);
+    setErrorMsg(null);
+  };
+
   return (
     <Modal onClose={onClose} aria-label="Export Video">
       <h2>Export Video</h2>
@@ -229,6 +237,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
                   ? `✓ Destination: ${outputPath}`
                   : '⚠ No destination chosen — Start Export will ask where to save.'}
               </div>
+              <Button onClick={handleResetDefaults}>Reset to Defaults</Button>
             </div>
           )}
         </>
