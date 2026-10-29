@@ -747,7 +747,10 @@ function Dom-PressDeleteKey {
     return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',code:'Delete',bubbles:true}))")
 }
 function Select-ClipAt([int]$index) {
-    return (Dom ("(()=>{const c=[...document.querySelectorAll('.TimelineClip')][" + $index + "];if(!c)return 'missing';c.click();return 'clicked'})()"))
+    # Click at the clip's horizontal centre: the Timeline click handler maps
+    # clientX to the playhead, so a bare click() (clientX=0) would park the
+    # playhead at the timeline's left edge, outside the clip, and split would refuse.
+    return (Dom ("(()=>{const c=[...document.querySelectorAll('.TimelineClip')][" + $index + "];if(!c)return 'missing';const r=c.getBoundingClientRect();c.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2}));return 'clicked'})()"))
 }
 function Dom-ClickModalRadio([int]$index) {
     return (Dom ("(()=>{const r=[...document.querySelectorAll('.Modal input[type=radio]')][" + $index + "];if(!r)return 'missing';r.click();return 'clicked'})()"))
@@ -1729,7 +1732,8 @@ function Main-Flow {
     $script:obs['edit_clips_after_undo'] = $clipsAfterUndo
     $script:obs['edit_frames_after_undo'] = $framesAfterUndo
     [void](Assert ($clipsAfterUndo -eq $clipsAfterDelete + 1) 'undo restored clip count')
-    [void](Assert ($framesAfterUndo -ne $initialFrames) 'timeline length still differs from baseline after undo (trim persists)')
+    [void](Assert ($framesAfterUndo -eq $framesAfterTrim) 'undo of the delete keeps the trimmed timeline length')
+    [void](Assert ($framesAfterUndo -lt $initialFrames) 'trim still shortens the timeline versus baseline after undo')
     # Record the post-edit state as the new expected values for subsequent stages.
     $clipCount = $clipsAfterUndo
     $expectedFrames = $framesAfterUndo

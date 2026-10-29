@@ -30,5 +30,8 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Network
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
 
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
 [lints]
 workspace = true
