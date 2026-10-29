@@ -136,7 +136,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   useLayoutEffect(() => {
     const ordered = orderedBoxes(clips, clipRefs.current, containerRef.current);
     setMarkerLeft(containerXForFlicks(ordered, playhead));
-  }, [playhead, clips, revision]);
+  }, [playhead, clips, revision, zoom]);
 
   useEffect(() => {
     if (selected !== null && !clips.some((c) => c.clip_id === selected)) setSelected(null);
@@ -634,8 +634,10 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         keys: , . playhead {manual.kind === 'authoritative' ? '±1f' : manual.kind === 'demo' ? '±clip' : '±—'} ·
         Home/End timeline start/end ·
         S split · [ ] trim ±1f (Shift extends) · M move to playhead · Del delete ·
-        Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · drag clip edge to trim · Ctrl+Z/Y undo/redo ·
-        +/−/↺ zoom timeline
+        Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · drag clip edge to trim · Ctrl+Z/Y undo/redo
+      </div>
+      <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
+        zoom: use the +/−/↺ buttons in the toolbar above
       </div>
       {grid === null && (
         <div role="status" style={{ color: 'var(--color-text-muted)', fontSize: '11px', marginBottom: '4px' }}>
