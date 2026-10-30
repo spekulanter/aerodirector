@@ -30,10 +30,67 @@ pub struct Outcome {
 
 pub type HostResult = Result<Outcome, String>;
 
+/// A background job the AI may start. Nothing here carries a path or a
+/// command line: the app chooses where an export goes and how it runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JobRequest {
+    OneTap {
+        expected_revision: u64,
+        style: JobStyle,
+        target_seconds: u32,
+    },
+    RegenerateTail {
+        expected_revision: u64,
+        style: JobStyle,
+        target_seconds: u32,
+    },
+    RegenerateUnprotected {
+        expected_revision: u64,
+        style: JobStyle,
+        target_seconds: u32,
+    },
+    Export {
+        preset: ExportKind,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum JobStyle {
+    Cinematic,
+    Highlight,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportKind {
+    Source,
+    P720,
+    P1080,
+    K4,
+    P1080Vertical,
+    K4Vertical,
+}
+
 /// Gives the tools exclusive access to the open project session.
 pub trait Host: Send + Sync + 'static {
     /// Run `op` on the open project, or fail when none is open.
     fn run(&self, op: &mut dyn FnMut(&mut ProjectSession) -> HostResult) -> HostResult;
+
+    /// Start a background job; the value holds its `job_id`.
+    fn start_job(&self, _request: JobRequest) -> Result<Value, String> {
+        Err("background jobs are not available".into())
+    }
+
+    /// Progress and result of a job started earlier.
+    fn job_status(&self, _job_id: u32) -> Result<Value, String> {
+        Err("background jobs are not available".into())
+    }
+
+    /// Ask a running job to stop.
+    fn cancel_job(&self, _job_id: u32) -> Result<Value, String> {
+        Err("background jobs are not available".into())
+    }
 }
 
 #[derive(Clone)]
@@ -175,6 +232,24 @@ struct AppendParams {
     source_in_frame: i64,
     /// Source frame to stop at (exclusive).
     source_out_frame: i64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct JobParams {
+    expected_revision: u64,
+    style: JobStyle,
+    /// Wanted programme length in seconds.
+    target_seconds: u32,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ExportParams {
+    preset: ExportKind,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct JobIdParams {
+    job_id: u32,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -458,6 +533,69 @@ impl AeroMcp {
                 .map_err(|e| e.to_string())?;
             done(session, json!({}))
         }))
+    }
+
+    #[tool(
+        description = "Build the first timeline from the imported footage (only on an empty timeline). Runs in the background: returns a job_id, poll `job_status`."
+    )]
+    fn run_one_tap(&self, Parameters(p): Parameters<JobParams>) -> Result<String, String> {
+        self.host
+            .start_job(JobRequest::OneTap {
+                expected_revision: p.expected_revision,
+                style: p.style,
+                target_seconds: p.target_seconds,
+            })
+            .map(|v| v.to_string())
+    }
+
+    #[tool(
+        description = "Re-plan only the unprotected end of the timeline; clips the person made or protected stay. Background job: poll `job_status`."
+    )]
+    fn regenerate_tail(&self, Parameters(p): Parameters<JobParams>) -> Result<String, String> {
+        self.host
+            .start_job(JobRequest::RegenerateTail {
+                expected_revision: p.expected_revision,
+                style: p.style,
+                target_seconds: p.target_seconds,
+            })
+            .map(|v| v.to_string())
+    }
+
+    #[tool(
+        description = "Re-plan every unprotected part between protected clips and pinned ranges, plus the tail. Background job: poll `job_status`."
+    )]
+    fn regenerate_open_parts(
+        &self,
+        Parameters(p): Parameters<JobParams>,
+    ) -> Result<String, String> {
+        self.host
+            .start_job(JobRequest::RegenerateUnprotected {
+                expected_revision: p.expected_revision,
+                style: p.style,
+                target_seconds: p.target_seconds,
+            })
+            .map(|v| v.to_string())
+    }
+
+    #[tool(
+        description = "Export the programme to the project's exports folder under a new name (never overwrites). Background job: poll `job_status`; the result gives the file name only."
+    )]
+    fn export_video(&self, Parameters(p): Parameters<ExportParams>) -> Result<String, String> {
+        self.host
+            .start_job(JobRequest::Export { preset: p.preset })
+            .map(|v| v.to_string())
+    }
+
+    #[tool(
+        description = "State of a background job: queued/running/done/failed, progress and result."
+    )]
+    fn job_status(&self, Parameters(p): Parameters<JobIdParams>) -> Result<String, String> {
+        self.host.job_status(p.job_id).map(|v| v.to_string())
+    }
+
+    #[tool(description = "Cancel a running background job.")]
+    fn cancel_job(&self, Parameters(p): Parameters<JobIdParams>) -> Result<String, String> {
+        self.host.cancel_job(p.job_id).map(|v| v.to_string())
     }
 
     #[tool(description = "Undo the last edit (also undoes the person's own last edit).")]

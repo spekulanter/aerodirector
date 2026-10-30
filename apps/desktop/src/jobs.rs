@@ -1247,6 +1247,151 @@ pub fn cancel_job(state: State<'_, AppState>, id: u32) -> Result<(), ApiError> {
     Ok(())
 }
 
+fn mcp_style(style: aero_mcp::JobStyle) -> OneTapStyle {
+    match style {
+        aero_mcp::JobStyle::Cinematic => OneTapStyle::Cinematic,
+        aero_mcp::JobStyle::Highlight => OneTapStyle::Highlight,
+    }
+}
+
+/// Start a job on behalf of the MCP server. The AI never names a path: exports
+/// go to `exports/` beside the project file under a fresh name and never
+/// overwrite.
+pub(crate) fn mcp_start_job(
+    app: &tauri::AppHandle,
+    request: aero_mcp::JobRequest,
+) -> Result<u32, ApiError> {
+    use aero_mcp::{ExportKind, JobRequest};
+    let state = app.state::<AppState>();
+    let root = cache_root(app)?;
+    let emit = emitter(app.clone());
+    match request {
+        JobRequest::OneTap {
+            expected_revision,
+            style,
+            target_seconds,
+        } => start_one_tap(
+            &state,
+            Rev(expected_revision),
+            mcp_style(style),
+            target_seconds,
+            OneTapBookendFade::default(),
+            root,
+            ffmpeg_program(),
+            emit,
+        ),
+        JobRequest::RegenerateTail {
+            expected_revision,
+            style,
+            target_seconds,
+        }
+        | JobRequest::RegenerateUnprotected {
+            expected_revision,
+            style,
+            target_seconds,
+        } => start_regeneration(
+            &state,
+            Rev(expected_revision),
+            mcp_style(style),
+            target_seconds,
+            if matches!(request, JobRequest::RegenerateTail { .. }) {
+                RegenScope::EndOfTimeline
+            } else {
+                RegenScope::AllUnprotectedParts
+            },
+            root,
+            ffmpeg_program(),
+            emit,
+        ),
+        JobRequest::Export { preset } => {
+            let dir = {
+                let guard = state.project.lock().map_err(|_| error("render_failed"))?;
+                guard
+                    .as_ref()
+                    .ok_or_else(|| error("no_project"))?
+                    .path
+                    .as_ref()
+                    .and_then(|p| p.parent())
+                    .map(|p| p.join("exports"))
+                    .ok_or_else(|| error("project_not_saved"))?
+            };
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let preset = match preset {
+                ExportKind::Source => ExportPreset::ExportSource,
+                ExportKind::P720 => ExportPreset::Export720p,
+                ExportKind::P1080 => ExportPreset::Export1080p,
+                ExportKind::K4 => ExportPreset::Export4K30,
+                ExportKind::P1080Vertical => ExportPreset::Export1080pVertical,
+                ExportKind::K4Vertical => ExportPreset::Export4KVertical,
+            };
+            start_render(
+                &state,
+                None,
+                Some((
+                    preset,
+                    dir.join(format!("ai-export-{stamp}.mp4")),
+                    false,
+                    true,
+                )),
+                root,
+                emit,
+            )
+        }
+    }
+}
+
+/// Job state for the AI: progress and a file name, never a path.
+pub(crate) fn mcp_job_json(state: &AppState, id: u32) -> Result<serde_json::Value, ApiError> {
+    let status = state
+        .jobs
+        .entries
+        .lock()
+        .expect("jobs lock")
+        .get(&id)
+        .map(|e| e.status.clone())
+        .ok_or_else(|| error("unknown_job"))?;
+    let completion = status.completion.as_ref().map(|c| {
+        serde_json::json!({
+            "file_name": c.path.as_deref().and_then(|p| std::path::Path::new(p).file_name())
+                .map(|n| n.to_string_lossy().into_owned()),
+            "revision": c.revision.map(|r| r.0),
+            "wall_time_ms": c.wall_time_ms,
+            "warning": c.warning,
+            "one_tap": c.one_tap.as_ref().map(|o| serde_json::json!({
+                "requested_seconds": o.requested_seconds,
+                "target_frames": o.target_frames,
+                "achieved_frames": o.achieved_frames,
+                "shortfall_frames": o.shortfall_frames,
+            })),
+            "regeneration": c.regeneration.as_ref().map(|r| serde_json::json!({
+                "changed": r.changed,
+                "requested_seconds": r.requested_seconds,
+                "target_frames": r.target_frames,
+            })),
+        })
+    });
+    Ok(serde_json::json!({
+        "job_id": status.id,
+        "kind": format!("{:?}", status.kind),
+        "state": format!("{:?}", status.state),
+        "percent": status.percent,
+        "frames_done": status.frames_done,
+        "total_frames": status.total_frames,
+        "error": status.error.as_ref().map(|e| e.code.clone()),
+        "result": completion,
+    }))
+}
+
+pub(crate) fn mcp_cancel_job(state: &AppState, id: u32) -> Result<(), ApiError> {
+    let _project = lock(state)?;
+    let mut entries = state.jobs.entries.lock().expect("jobs lock");
+    Jobs::cancel_entry(entries.get_mut(&id).ok_or_else(|| error("unknown_job"))?);
+    Ok(())
+}
+
 /// Open the containing folder of an exported file in Explorer, selecting it.
 /// Uses SHOpenFolderAndSelectItems to avoid explorer.exe command-line quoting
 /// issues with paths containing spaces. Returns an error on failure.

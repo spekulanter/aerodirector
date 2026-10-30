@@ -8,7 +8,7 @@ use aero_core::{
     ids::{MediaId, ProjectId},
     time::{FrameRate, Rational32, SrcTime},
 };
-use aero_mcp::{Host, HostResult, ServeConfig, serve_http};
+use aero_mcp::{ExportKind, Host, HostResult, JobRequest, JobStyle, ServeConfig, serve_http};
 use rmcp::{
     ServiceExt,
     model::{CallToolRequestParams, ClientConfig},
@@ -25,6 +25,7 @@ const TOKEN: &str = "test-token-123";
 struct TestHost {
     session: Mutex<Option<ProjectSession>>,
     saved: Mutex<u32>,
+    jobs: Mutex<Vec<JobRequest>>,
 }
 
 impl Host for TestHost {
@@ -36,6 +37,20 @@ impl Host for TestHost {
             *self.saved.lock().unwrap() += 1;
         }
         Ok(outcome)
+    }
+
+    fn start_job(&self, request: JobRequest) -> Result<Value, String> {
+        let mut jobs = self.jobs.lock().unwrap();
+        jobs.push(request);
+        Ok(json!({ "job_id": jobs.len() }))
+    }
+
+    fn job_status(&self, job_id: u32) -> Result<Value, String> {
+        Ok(json!({ "job_id": job_id, "state": "Done" }))
+    }
+
+    fn cancel_job(&self, job_id: u32) -> Result<Value, String> {
+        Ok(json!({ "job_id": job_id, "cancel_requested": true }))
     }
 }
 
@@ -118,6 +133,7 @@ async fn requests_without_the_token_are_refused() {
     let host = Arc::new(TestHost {
         session: Mutex::new(Some(session())),
         saved: Mutex::new(0),
+        jobs: Mutex::new(Vec::new()),
     });
     let (uri, ct) = start(host).await;
     let addr = uri.trim_start_matches("http://").trim_end_matches("/mcp");
@@ -139,6 +155,7 @@ async fn tools_edit_the_project_and_respect_protection() {
     let host = Arc::new(TestHost {
         session: Mutex::new(Some(session())),
         saved: Mutex::new(0),
+        jobs: Mutex::new(Vec::new()),
     });
     let (uri, ct) = start(host.clone()).await;
     let c = client(&uri).await;
@@ -295,11 +312,65 @@ async fn no_open_project_is_a_clear_tool_error() {
     let host = Arc::new(TestHost {
         session: Mutex::new(None),
         saved: Mutex::new(0),
+        jobs: Mutex::new(Vec::new()),
     });
     let (uri, ct) = start(host).await;
     let c = client(&uri).await;
     let (err, v) = call(&c, "get_project", json!({})).await;
     assert!(err);
     assert!(v.as_str().unwrap_or_default().contains("no project"));
+    ct.cancel();
+}
+
+#[tokio::test]
+async fn job_tools_start_typed_jobs_without_paths() {
+    let host = Arc::new(TestHost {
+        session: Mutex::new(Some(session())),
+        saved: Mutex::new(0),
+        jobs: Mutex::new(Vec::new()),
+    });
+    let (uri, ct) = start(host.clone()).await;
+    let c = client(&uri).await;
+
+    let (err, v) = call(
+        &c,
+        "run_one_tap",
+        json!({"expected_revision": 0, "style": "cinematic", "target_seconds": 30}),
+    )
+    .await;
+    assert!(!err);
+    assert_eq!(v["job_id"], 1);
+    let (err, _) = call(&c, "export_video", json!({"preset": "p1080"})).await;
+    assert!(!err);
+    let (err, v) = call(&c, "job_status", json!({"job_id": 2})).await;
+    assert!(!err);
+    assert_eq!(v["state"], "Done");
+    let (err, _) = call(&c, "cancel_job", json!({"job_id": 2})).await;
+    assert!(!err);
+
+    assert_eq!(
+        *host.jobs.lock().unwrap(),
+        vec![
+            JobRequest::OneTap {
+                expected_revision: 0,
+                style: JobStyle::Cinematic,
+                target_seconds: 30,
+            },
+            JobRequest::Export {
+                preset: ExportKind::P1080,
+            },
+        ]
+    );
+
+    // An export preset is a closed set: free text, such as a path, is refused.
+    let args = json!({"preset": "C:/somewhere/out.mp4"});
+    let result = c
+        .call_tool(
+            CallToolRequestParams::new("export_video")
+                .with_arguments(args.as_object().cloned().unwrap()),
+        )
+        .await;
+    assert!(result.is_err() || result.unwrap().is_error == Some(true));
+    assert_eq!(host.jobs.lock().unwrap().len(), 2);
     ct.cancel();
 }

@@ -11,13 +11,13 @@ use std::{
 };
 
 use aero_api::ProjectSession;
-use aero_mcp::{Host, HostResult, ServeConfig, serve_http};
+use aero_mcp::{Host, HostResult, JobRequest, ServeConfig, serve_http};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio_util::sync::CancellationToken;
 
-use super::{ApiError, AppState, OpenProject, autosave};
+use super::{ApiError, AppState, OpenProject, autosave, jobs};
 
 /// Fixed so a client configuration keeps working between runs.
 const PORT: u16 = 37411;
@@ -67,6 +67,20 @@ impl Host for DesktopHost {
             let _ = self.app.emit("project-changed", ());
         }
         Ok(outcome)
+    }
+
+    fn start_job(&self, request: JobRequest) -> Result<serde_json::Value, String> {
+        let id = jobs::mcp_start_job(&self.app, request).map_err(|e| e.code)?;
+        Ok(serde_json::json!({ "job_id": id }))
+    }
+
+    fn job_status(&self, job_id: u32) -> Result<serde_json::Value, String> {
+        jobs::mcp_job_json(&self.app.state::<AppState>(), job_id).map_err(|e| e.code)
+    }
+
+    fn cancel_job(&self, job_id: u32) -> Result<serde_json::Value, String> {
+        jobs::mcp_cancel_job(&self.app.state::<AppState>(), job_id).map_err(|e| e.code)?;
+        Ok(serde_json::json!({ "job_id": job_id, "cancel_requested": true }))
     }
 }
 
