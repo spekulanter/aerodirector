@@ -79,8 +79,8 @@ body {
 .SourceMonitor-edit { padding-top: var(--space-1); }
 .SourceMonitor-hints { font-size: 11px; color: var(--color-text-muted); margin-left: auto; }
 
-.Timeline { flex: 1 1 auto; min-height: 104px; background: var(--color-bg-panel); border-radius: var(--radius-md); border: 1px solid var(--color-border); position: relative; overflow-x: auto; overflow-y: hidden; display: flex; align-items: stretch; padding: var(--space-2); gap: 2px; }
-.TimelineClip { flex: none; height: auto; min-height: 80px; max-height: 160px; align-self: stretch; background: linear-gradient(#303642, #232830); border: 1px solid #4b6a9b; border-radius: var(--radius-sm); min-width: 100px; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; padding: 4px 6px; overflow: hidden; font-size: 11px; cursor: pointer; }
+.Timeline { flex: 1 1 auto; min-height: 104px; background: var(--color-bg-panel); border-radius: var(--radius-md); border: 1px solid var(--color-border); position: relative; overflow-x: auto; overflow-y: hidden; display: flex; align-items: stretch; padding: 26px var(--space-2) var(--space-2); gap: 2px; }
+.TimelineClip { flex: none; height: auto; min-height: 80px; max-height: 120px; align-self: stretch; background: linear-gradient(#303642, #232830); border: 1px solid #4b6a9b; border-radius: var(--radius-sm); min-width: 100px; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; padding: 4px 6px; overflow: hidden; font-size: 11px; cursor: pointer; }
 .TimelineClip { position: relative; }
 .TimelineClip-lock { position: absolute; top: 2px; left: 4px; font-size: 11px; }
 .TimelineClip-mute { position: absolute; top: 2px; right: 4px; font-size: 11px; }
@@ -137,3 +137,7 @@ body {
 .Player-bar .Button { padding: 3px 9px; font-size: 12px; }
 .Player-seek { flex: 1; min-width: 60px; }
 .Player-timecode { min-width: 86px; }
+
+.TimelineRuler { position: absolute; top: 0; left: 0; height: 20px; background: #1b1f26; border-bottom: 1px solid var(--color-border); cursor: ew-resize; z-index: 3; touch-action: none; }
+.TimelineRuler-tick { position: absolute; top: 0; height: 100%; padding-left: 4px; border-left: 1px solid #5b6575; font-size: 10px; line-height: 20px; color: var(--color-text-muted); font-family: monospace; pointer-events: none; white-space: nowrap; }
+.TimelinePlayhead::before { content: ""; position: absolute; top: 0; left: -5px; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 9px solid #ffb900; }

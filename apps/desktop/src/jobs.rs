@@ -673,7 +673,22 @@ fn start_render(
                     std::fs::rename(&stage.path, &path).map_err(|_| error("render_failed"))?;
                 } else {
                     // Atomic no-clobber publication, including a destination created during rendering.
-                    std::fs::hard_link(&stage.path, &path).map_err(|_| error("output_exists"))?;
+                    match std::fs::hard_link(&stage.path, &path) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                            return Err(error("output_exists"));
+                        }
+                        Err(e) => {
+                            // Some volumes or scanners refuse hard links. Fall back to a
+                            // rename, still never replacing a file that appeared meanwhile.
+                            eprintln!("hard link failed ({e}); falling back to rename");
+                            if path.exists() {
+                                return Err(error("output_exists"));
+                            }
+                            std::fs::rename(&stage.path, &path)
+                                .map_err(|_| error("render_failed"))?;
+                        }
+                    }
                 }
                 let done = Completion {
                     path: Some(path.to_string_lossy().into_owned()),
@@ -732,6 +747,9 @@ fn start_render(
 /// Keep the renderer's detail (FFmpeg's own message) in the log; the UI only
 /// gets the short code.
 fn log_render_failure(e: aero_render::RenderError) -> ApiError {
+    if matches!(e, aero_render::RenderError::Cancelled) {
+        return error("job_cancelled");
+    }
     eprintln!("render failed: {e}");
     error("render_failed")
 }

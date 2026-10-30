@@ -6,7 +6,11 @@ import { ErrorBanner } from '../components/ErrorBanner';
 import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { nativeApi } from '../api/native';
-import type { OneTapBookendFade } from '../bindings';
+import type { CreativeLook, OneTapBookendFade, TransitionKind } from '../bindings';
+import { LOOKS } from '../studio/lookModel';
+import { TRANSITION_KINDS, TRANSITION_KIND_LABELS } from '../studio/transitionPresetModel';
+import { ONE_TAP_TEMPLATES, type OneTapTemplate } from './oneTapTemplates';
+import { transitionRequests } from './quickAdjustTransitions';
 import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, planContextSummary, submitBlockReason, timelineExplainer } from './oneTapModel';
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
@@ -18,7 +22,7 @@ interface OneTapProps {
 }
 
 export function OneTap({ setScreen }: OneTapProps) {
-  const { mode, state, sessionId, refresh } = useProject();
+  const { mode, state, sessionId, refresh, edit } = useProject();
   const { jobs, reconcileJob, ownership, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh, submitting, anyJobActive, submitGeneration } = useJobs();
 
   const [style, setStyle] = useStylePreference();
@@ -26,6 +30,26 @@ export function OneTap({ setScreen }: OneTapProps) {
   const [soundtrack, setSoundtrack] = useState<string | null>(null);
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
+  // Look and transitions chosen here (a template fills them in); the look is
+  // applied before generation, the transitions once the plan has been applied.
+  const [look, setLook] = useState<CreativeLook | null>(null);
+  const [transition, setTransition] = useState<{ kind: TransitionKind; frames: number } | null>(null);
+  const [templateId, setTemplateId] = useState<string | null>(null);
+  const pendingTransition = useRef<{ kind: TransitionKind; frames: number } | null>(null);
+
+  const applyTemplate = (t: OneTapTemplate) => {
+    setTemplateId(t.id);
+    setStyle(t.style);
+    setBookendFade(t.bookendFade);
+    if ([30, 60, 90].includes(t.seconds)) {
+      setDurationPreset(t.seconds);
+    } else {
+      setDurationPreset('custom');
+      setCustomDuration(String(t.seconds));
+    }
+    setLook(t.look);
+    setTransition(t.transition);
+  };
 
   const [cancelling, setCancelling] = useState(false);
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
@@ -92,9 +116,17 @@ export function OneTap({ setScreen }: OneTapProps) {
   useEffect(() => {
     if (applied && jobId !== null && refreshDone && watched.current === jobId) {
       watched.current = null;
-      setScreen('Studio');
+      const wanted = pendingTransition.current;
+      pendingTransition.current = null;
+      const requests = wanted && state ? transitionRequests(state.timeline.clips, 'all', wanted) : [];
+      if (requests.length > 0) {
+        // One undoable batch on the unprotected clips the plan just made.
+        void edit(requests).finally(() => setScreen('Studio'));
+      } else {
+        setScreen('Studio');
+      }
     }
-  }, [applied, jobId, refreshDone, setScreen]);
+  }, [applied, jobId, refreshDone, setScreen, state, edit]);
 
   const handleSubmit = async () => {
     if (blockReason !== null || state === null) return;
@@ -122,9 +154,21 @@ export function OneTap({ setScreen }: OneTapProps) {
         return;
       }
     }
+    if (look !== null && formKind === 'OneTap' && look !== (state.look ?? 'none')) {
+      try {
+        revision = await nativeApi.applyEdit(revision, { type: 'set_look', look });
+      } catch (e) {
+        setErrorMsg(e instanceof Error ? e.message : JSON.stringify(e));
+        return;
+      }
+    }
+    pendingTransition.current = formKind === 'OneTap' ? transition : null;
     const error = await submitGeneration(formKind, revision, style, parsed.seconds, undefined, bookendFade);
-    if (error !== null) setErrorMsg(error);
-    if (soundtrack !== null) void refresh();
+    if (error !== null) {
+      pendingTransition.current = null;
+      setErrorMsg(error);
+    }
+    if (soundtrack !== null || look !== null) void refresh();
   };
 
   const handlePickSoundtrack = async () => {
@@ -246,6 +290,28 @@ export function OneTap({ setScreen }: OneTapProps) {
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: '400px', margin: '0 auto' }}>
+          {formKind === 'OneTap' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <label><strong>Template</strong></label>
+              <div role="group" aria-label="One Tap templates" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                {ONE_TAP_TEMPLATES.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className="Button"
+                    aria-pressed={templateId === t.id}
+                    title={t.blurb}
+                    onClick={() => applyTemplate(t)}
+                    style={{ textAlign: 'left', borderColor: templateId === t.id ? 'var(--color-primary)' : undefined }}
+                  >
+                    <strong>{t.name}</strong>
+                    <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>{t.blurb}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Style (H / C)</strong></label>
             <label>
@@ -257,6 +323,35 @@ export function OneTap({ setScreen }: OneTapProps) {
               Cinematic
             </label>
           </div>
+
+          {formKind === 'OneTap' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <label><strong>Look</strong></label>
+              <select
+                aria-label="Look"
+                value={look ?? (state?.look ?? 'none')}
+                onChange={(e) => { setLook(e.target.value as CreativeLook); setTemplateId(null); }}
+              >
+                {LOOKS.map(({ value, label }) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+              <label><strong>Transitions between clips</strong></label>
+              <select
+                aria-label="Transitions"
+                value={transition?.kind ?? 'none'}
+                onChange={(e) => {
+                  setTemplateId(null);
+                  setTransition(e.target.value === 'none' ? null : { kind: e.target.value as TransitionKind, frames: transition?.frames ?? 24 });
+                }}
+              >
+                <option value="none">Hard cuts</option>
+                {TRANSITION_KINDS.map((k) => (
+                  <option key={k} value={k}>{TRANSITION_KIND_LABELS[k]}</option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {formKind === 'OneTap' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>

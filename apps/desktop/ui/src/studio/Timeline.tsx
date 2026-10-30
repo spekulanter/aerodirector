@@ -121,6 +121,8 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
   const [markerLeft, setMarkerLeft] = useState<number | null>(null);
+  // Time ruler above the clips: tick positions in container pixels.
+  const [ruler, setRuler] = useState<{ width: number; ticks: { x: number; label: string }[] }>({ width: 0, ticks: [] });
   const [viewSession, setViewSession] = useState<number | null>(sessionId);
   const [dragClipId, setDragClipId] = useState<string | null>(null);
   const [dropIndicatorLeft, setDropIndicatorLeft] = useState<number | null>(null);
@@ -187,6 +189,30 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     const ordered = orderedBoxes(clips, clipRefs.current, containerRef.current);
     setMarkerLeft(containerXForFlicks(ordered, playhead));
   }, [playhead, clips, revision, zoom]);
+
+  // Ruler ticks follow the same piecewise clip-box mapping as the playhead, so
+  // a tick always sits where the playhead would sit at that time.
+  useLayoutEffect(() => {
+    const ordered = orderedBoxes(clips, clipRefs.current, containerRef.current);
+    if (ordered.length === 0) {
+      setRuler({ width: 0, ticks: [] });
+      return;
+    }
+    const totalSeconds = Math.max(...clips.map(clipEnd)) / 705_600_000;
+    const last = ordered[ordered.length - 1];
+    const width = last.box.left + last.box.width;
+    const pxPerSecond = totalSeconds > 0 ? width / totalSeconds : 0;
+    const interval = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((s) => s * pxPerSecond >= 70) ?? 600;
+    const ticks: { x: number; label: string }[] = [];
+    for (let t = 0; t <= totalSeconds; t += interval) {
+      const x = containerXForFlicks(ordered, Math.round(t * 705_600_000));
+      if (x === null) continue;
+      const m = Math.floor(t / 60);
+      const sec = t % 60;
+      ticks.push({ x, label: `${m}:${String(sec).padStart(2, '0')}` });
+    }
+    setRuler({ width, ticks });
+  }, [clips, revision, zoom]);
 
   useEffect(() => {
     if (selected !== null && !clips.some((c) => c.clip_id === selected)) setSelected(null);
@@ -386,6 +412,63 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   };
 
   const mintClipId = (): string => formatId('clp', nextId('clp', clips.map((c) => c.clip_id)));
+
+  // Button counterparts of the keyboard edits, so the manual workflow is visible.
+  const doDelete = (ripple: boolean) => {
+    if (!selectedClip) {
+      setMessage('Select a clip first.');
+      return;
+    }
+    setMessage(null);
+    if (ripple) {
+      void edit({
+        type: 'ripple_delete',
+        track_id: TRACK_V1,
+        range: { start: selectedClip.sequence_start, end: clipEnd(selectedClip) },
+      });
+    } else {
+      void edit({ type: 'delete', clip_id: selectedClip.clip_id });
+    }
+    setSelected(null);
+  };
+  const doMoveToPlayhead = () => {
+    if (grid === null) {
+      setMessage(manual.notice);
+      return;
+    }
+    if (!selectedClip) {
+      setMessage('Select a clip, then move it to the playhead.');
+      return;
+    }
+    if (!snapEnabled && BigInt(playhead) % grid !== 0n) {
+      setMessage('Playhead is between frames. Enable snap or move to a frame boundary.');
+      return;
+    }
+    setMessage(null);
+    void edit({ type: 'move', clip_id: selectedClip.clip_id, track_id: TRACK_V1, at: playhead });
+  };
+  // Cut the selected clip's start or end at the playhead.
+  const doTrimToPlayhead = (edge: 'in' | 'out') => {
+    if (grid === null) {
+      setMessage(manual.notice);
+      return;
+    }
+    if (!selectedClip) {
+      setMessage('Select a clip first.');
+      return;
+    }
+    if (!(selectedClip.sequence_start < playhead && playhead < clipEnd(selectedClip))) {
+      setMessage('Put the playhead inside the selected clip first.');
+      return;
+    }
+    if (BigInt(playhead) % grid !== 0n) {
+      setMessage('Playhead is between frames. Move it to a frame boundary.');
+      return;
+    }
+    setMessage(null);
+    const delta = edge === 'in' ? playhead - selectedClip.sequence_start : playhead - clipEnd(selectedClip);
+    void edit({ type: 'trim', clip_id: selectedClip.clip_id, edge, delta });
+  };
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -820,6 +903,21 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         >
           ✂ Split
         </button>
+        <button type="button" className="Button" disabled={!selectedClip || busy} title="Cut the start of the selected clip at the playhead" onClick={() => doTrimToPlayhead('in')}>
+          ◂ Trim start
+        </button>
+        <button type="button" className="Button" disabled={!selectedClip || busy} title="Cut the end of the selected clip at the playhead" onClick={() => doTrimToPlayhead('out')}>
+          Trim end ▸
+        </button>
+        <button type="button" className="Button" disabled={!selectedClip || busy} title="Move the selected clip to the playhead (M)" onClick={doMoveToPlayhead}>
+          ⇥ Move here
+        </button>
+        <button type="button" className="Button" disabled={!selectedClip || busy} title="Delete the selected clip, leaving a gap (Del)" onClick={() => doDelete(false)}>
+          🗑 Delete
+        </button>
+        <button type="button" className="Button" disabled={!selectedClip || busy} title="Delete the selected clip and close the gap (Shift+Del)" onClick={() => doDelete(true)}>
+          Ripple delete
+        </button>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1)' }}>
           <button
             type="button"
@@ -923,6 +1021,28 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         onDragOver={onTimelineDragOver}
         onDrop={onTimelineDrop}
       >
+        {ruler.width > 0 && (
+          <div
+            className="TimelineRuler"
+            style={{ width: `${ruler.width}px` }}
+            onPointerDown={(e) => {
+              // Dragging the ruler scrubs the playhead.
+              e.stopPropagation();
+              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+              setPlayheadFromClientX(e.clientX);
+            }}
+            onPointerMove={(e) => {
+              if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) setPlayheadFromClientX(e.clientX);
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {ruler.ticks.map((t) => (
+              <span key={t.x + t.label} className="TimelineRuler-tick" style={{ left: `${t.x}px` }}>
+                {t.label}
+              </span>
+            ))}
+          </div>
+        )}
         {clips.map((c) => (
           <div
             key={c.clip_id}
