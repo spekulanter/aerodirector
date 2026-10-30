@@ -735,16 +735,16 @@ function Dom-ClickMedia([int]$index) {
 }
 function Dom-PressAppendKey {
     # The Source Monitor append control is a real window keydown handler.
-    return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:'e',code:'KeyE',bubbles:true}))")
+    return (Dom "document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'e',code:'KeyE',bubbles:true}))")
 }
 function Dom-PressSplitKey {
-    return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:'s',code:'KeyS',bubbles:true}))")
+    return (Dom "document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'s',code:'KeyS',bubbles:true}))")
 }
 function Dom-PressTrimOutKey {
-    return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:']',code:'BracketRight',bubbles:true}))")
+    return (Dom "document.body.dispatchEvent(new KeyboardEvent('keydown',{key:']',code:'BracketRight',bubbles:true}))")
 }
 function Dom-PressDeleteKey {
-    return (Dom "window.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',code:'Delete',bubbles:true}))")
+    return (Dom "document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',code:'Delete',bubbles:true}))")
 }
 function Select-ClipAt([int]$index) {
     # Click at the clip's horizontal centre: the Timeline click handler maps
@@ -768,16 +768,18 @@ function Import-JobId {
 }
 function Import-WaitDone([int]$afterId, [int]$timeoutSec) {
     # A new job id plus the Done line proves THIS import, not a stale one.
-    $js = ("(()=>{const t=document.body.innerText;const m=t.match(/Import Job (\d+)/);" +
-        "const id=m?Number(m[1]):0;return id>" + $afterId + "&&/Import Job \d+ - Done/.test(t)&&/Imported \d+ files/.test(t)})()")
+    # The summary names the imported file ("Import done", "Imported 1 file in 10s"),
+    # so waiting for this run's file name cannot match a previous import.
+    $name = ($script:waitImportName -replace '\\', '\\\\' -replace "'", "\\'")
+    $js = ("(()=>{const t=document.body.innerText;return t.includes('Import done')&&/Imported \d+ files?/.test(t)&&t.includes('" + $name + "')&&!t.includes('Files to import')&&!t.includes('Starting Import')})()")
     return (DomWait $js $timeoutSec)
 }
 function Import-Snapshot {
-    return (Dom "(()=>{const t=document.body.innerText;const j=t.match(/Import Job (\d+) - (\w+)/);const n=t.match(/Imported (\d+) files/);return JSON.stringify({job:j?j[0]:'none',imported:n?n[1]:'0'})})()")
+    return (Dom "(()=>{const t=document.body.innerText;const n=t.match(/Imported (\d+) files?/);return JSON.stringify({job:t.includes('Import done')?'done':'none',imported:n?n[1]:'0'})})()")
 }
 function Export-WaitTerminal([int]$timeoutSec) {
     # Returns 'done', 'refused' (output_exists), 'app_exited' or 'timeout'.
-    $js = "(()=>{const t=document.body.innerText;if(t.includes('Export completed! Saved to:'))return 'done';if(t.includes('output_exists')||t.includes('Output exists'))return 'refused';return 'wait'})()"
+    $js = "(()=>{const t=document.body.innerText;if(/Export completed( in [^!]*)?! Saved to:/.test(t))return 'done';if(t.includes('output_exists')||t.includes('Output exists'))return 'refused';return 'wait'})()"
     $deadline = (Get-Date).AddSeconds($timeoutSec)
     $pulse = 0
     while ((Get-Date) -lt $deadline) {
@@ -804,7 +806,7 @@ function Export-WaitTerminal([int]$timeoutSec) {
     return 'timeout'
 }
 function Preview-Guard-Snapshot {
-    return (Dom "(()=>{const m=document.querySelectorAll('.Studio-center .Monitor');const p=m.length>1?m[1].innerText:'';return JSON.stringify({text:p,videos:document.querySelectorAll('video').length})})()")
+    return (Dom "(()=>{const m=document.querySelectorAll('.Studio-center .Monitor');const p=m.length>1?m[1].innerText:'';return JSON.stringify({text:p,videos:(m.length>1?m[1].querySelectorAll('video').length:0)})})()")
 }
 function Media-Bin-Snapshot {
     return (Dom "JSON.stringify([...document.querySelectorAll('.MediaItem')].map(m=>({t:(m.querySelector('.MediaItem-title')||{textContent:''}).textContent,thumb:getComputedStyle(m.querySelector('.MediaItem-thumb')).backgroundImage!=='none'})))")
@@ -1137,7 +1139,9 @@ function Timeline-SeekIntoClip([int]$index) {
     # Matches the split handler's (sequence_start < at && at < clipEnd).
     $temporalInterior = ($playhead -gt $clipStart -and $playhead -lt $clipEnd)
     # ok requires: valid pre-click capture, movement, and strict temporal interior.
-    $ok = ($null -ne $playheadBefore -and $moved -and $temporalInterior)
+    # Selecting a clip already parks the playhead inside it, so a second click at the
+    # same spot legitimately does not move it; the interior check is what split needs.
+    $ok = ($null -ne $playheadBefore -and $temporalInterior)
     $result = [ordered]@{
         ok = $ok
         before = $before
@@ -1178,7 +1182,7 @@ function Probe-Source([string]$path, [string]$factsFile) {
 }
 function Media-Bin-Meta {
     # (frames, rate) per media item exactly as the UI displays them.
-    return (Dom "JSON.stringify([...document.querySelectorAll('.MediaItem')].map(m=>{const s=(m.querySelector('.MediaItem-sub')||{textContent:''}).textContent;const x=s.match(/(\d+) frames . (\d+)\/(\d+) fps/);return x?{frames:Number(x[1]),num:Number(x[2]),den:Number(x[3])}:null}))")
+    return (Dom "JSON.stringify([...document.querySelectorAll('.MediaItem')].map(m=>{const s=[...m.querySelectorAll('.MediaItem-sub')].map(e=>e.textContent).join(' ');const x=s.match(/(\d+) frames . (\d+)\/(\d+) fps/);return x?{frames:Number(x[1]),num:Number(x[2]),den:Number(x[3])}:null}))")
 }
 
 function Cleanup {
@@ -1363,8 +1367,13 @@ function Main-Flow {
     for ($i = 0; $i -lt 20 -and -not $targets; $i++) {
         Start-Sleep -Milliseconds 500
         try {
-            $targets = @((Invoke-WebRequest ('http://127.0.0.1:' + $CdpPort + '/json') -UseBasicParsing -TimeoutSec 5).Content | ConvertFrom-Json)
+            # Enumerate explicitly: with several webviews ConvertFrom-Json returns one
+            # array object that a plain @() would not flatten.
+            $targets = @((Invoke-WebRequest ('http://127.0.0.1:' + $CdpPort + '/json') -UseBasicParsing -TimeoutSec 5).Content | ConvertFrom-Json | ForEach-Object { $_ })
             $targets = @($targets | Where-Object { $_.type -eq 'page' })
+            # The main window is the app root; helper pages (e.g. resolution.html) are not it.
+            $main = @($targets | Where-Object { $_.url -match '^https?://tauri\.localhost/?$' })
+            if ($main.Count -gt 0) { $targets = $main }
         } catch { $targets = $null }
     }
     if (-not $targets) { Fatal 'WebView2 CDP page target not reachable' }
@@ -1401,7 +1410,7 @@ function Main-Flow {
     $guard = Preview-Guard-Snapshot
     Say ("preview pane before clips: " + $guard)
     $script:obs['empty_preview_guard'] = $guard
-    [void](Assert ($guard -match 'Empty timeline' -and $guard -match '"videos":0') 'empty-preview guard: Empty timeline shown, no video element')
+    [void](Assert ($guard -match 'Empty timeline|No clips on timeline' -and $guard -match '"videos":0') 'empty-preview guard: Empty timeline shown, no video element')
 
     # 4. Save As through the native save dialog, then plain Save.
     if (-not (Dom-ClickButton 'Save As')) { Fatal 'Save As button unreachable' }
@@ -1424,6 +1433,11 @@ function Main-Flow {
     # empty-state), so the DomWait assertion below replaces the old UIA click.
     if (-not (Dom-ClickButton 'Close')) { Fatal 'Close button unreachable' }
     [void](Assert (DomWait "document.body.innerText.includes('No project open')" 10) 'project closed')
+    # The app may stay on the Studio empty state after Close; go Home from there.
+    if (-not (Dom-ButtonVisible 'Import Footage')) {
+        if (-not (Dom-ClickButton 'Home')) { [void](Dom-ClickButton 'Projects') }
+        [void](DomWait "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Import Footage')" 10)
+    }
     [void](Assert (Dom-ButtonVisible 'Import Footage') 'CDP DOM: Home screen visible after Close')
     if (-not (Dom-ClickButton 'Import Footage')) { Fatal 'Import Footage button unreachable' }
     [void](Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='Import Media')" 10) 'Import screen visible')
@@ -1432,11 +1446,19 @@ function Main-Flow {
     Start-Sleep -Seconds 2
     [void](Assert ((Status-Text) -match 'project\.json') 'saved project reopened through native Open dialog')
 
+    # Opening a project navigates to Studio; the Import screen is reached again
+    # from Home.
+    if (-not (Dom-ButtonVisible 'Choose Files')) {
+        [void](Dom-ClickButton 'Projects')
+        if (-not (Dom-ClickButton 'Import Footage')) { Fatal 'Import Footage button unreachable after reopen' }
+        [void](DomWait "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Choose Files')" 10)
+    }
+
     # 6. Native dialog cancellation: the dialog must close and the app must
     # stay responsive (the next step proves responsiveness by really using it).
     if (-not (Dom-ClickButton 'Choose Files')) { Fatal 'Choose Files button unreachable' }
     [void](Assert (Pick-File '' 'cancel' '') 'import file dialog opens and native Cancel closes it')
-    [void](Assert ((Dom "document.body.innerText.includes('No files currently importing.')") -eq $true) 'app responsive after dialog cancel')
+    [void](Assert ((Dom "!document.body.innerText.includes('Files to import') && !!document.getElementById('import-choose-files')") -eq $true) 'app responsive after dialog cancel')
 
     # 7. Imports through the native Open dialog: synthetic lavfi files by
     # default, or the supplied read-only real footage (names redacted in logs).
@@ -1462,6 +1484,9 @@ function Main-Flow {
         $beforeId = Import-JobId
         if (-not (Dom-ClickButton 'Choose Files')) { Fatal ('Choose Files unreachable for ' + $imp.key) }
         if (-not (Pick-File $imp.path 'open' '')) { Fatal ('import dialog failed for ' + $imp.key) }
+        # Chosen files wait in a queue until Start Import is pressed.
+        if (-not (Dom-ClickButton 'Start Import (1)')) { Fatal ('Start Import unreachable for ' + $imp.key) }
+        $script:waitImportName = [System.IO.Path]::GetFileName($imp.path)
         $ok = Import-WaitDone $beforeId $importTimeout
         $snap = Import-Snapshot
         Say ("import observed: " + $snap + " (" + $imp.key + ", after job id " + $beforeId + ")")
@@ -1520,7 +1545,10 @@ function Main-Flow {
         [void](Assert (DomWait $pickJs 10) 'Source Monitor shows the selected media')
         [void](Dom-PressAppendKey)
         $clipCount++
-        if (-not (Assert (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30) ('append ' + $clipCount + ' creates timeline clip ' + $clipCount))) { Fatal 'append did not register' }
+        if (-not (Assert (DomWait ("document.querySelectorAll('.TimelineClip').length===" + $clipCount) 30) ('append ' + $clipCount + ' creates timeline clip ' + $clipCount))) {
+            Say ("append diagnostics: status=" + (Status-Text) + " | banner=" + (Dom "(()=>{const b=document.querySelector('.ErrorBanner,[role=alert],.Notice');return b?b.textContent:''})()") + " | monitor=" + (Dom "(()=>{const m=document.querySelector('.Studio-center .Monitor');return m?m.innerText.slice(0,300):''})()"))
+            Fatal 'append did not register'
+        }
         [void](Assert ((Status-Text) -match ('rev ' + $clipCount)) ('revision advanced to ' + $clipCount))
         $plan++
         $guardIter++
@@ -1709,8 +1737,14 @@ function Main-Flow {
     [void](Assert ((Select-ClipAt $lastIdx) -eq 'clicked') 'select last clip for trim')
     Start-Sleep -Milliseconds 300
     [void](Dom-PressTrimOutKey)
-    Start-Sleep -Milliseconds 500
+    for ($w = 0; $w -lt 20; $w++) {
+        Start-Sleep -Milliseconds 500
+        if ((Timeline-EndFrames) -lt $initialFrames) { break }
+    }
     $framesAfterTrim = Timeline-EndFrames
+    if ($framesAfterTrim -ge $initialFrames) {
+        Say ("trim diagnostics: status=" + (Status-Text) + " | timeline=" + (Dom "(()=>{const t=document.querySelector('.Timeline');return t?t.innerText.slice(0,400):''})()"))
+    }
     Say ("frames after trim: " + $framesAfterTrim + " (was " + $initialFrames + ")")
     $script:obs['edit_frames_after_trim'] = $framesAfterTrim
     [void](Assert ($framesAfterTrim -lt $initialFrames) 'trim decreased timeline length')
@@ -1774,8 +1808,8 @@ function Main-Flow {
     $expectedFrames = Timeline-EndFrames
     $script:obs['timeline_end_frames_after_reopen_edit'] = $expectedFrames
     $previewTimeout = $(if ($realMode) { 600 } else { 90 })
-    $video = DomWait "(()=>{const v=document.querySelector('video');return !!(v&&v.src&&v.readyState>=2)})()" $previewTimeout
-    $vsnap = Dom "(()=>{const v=document.querySelector('video');return v?JSON.stringify({src:!!v.src,ready:v.readyState,dur:v.duration}):'none'})()"
+    $video = DomWait "(()=>{const pm=document.querySelectorAll('.Studio-center .Monitor')[1];const v=pm&&pm.querySelector('video');return !!(v&&v.src&&v.readyState>=2)})()" $previewTimeout
+    $vsnap = Dom "(()=>{const pm=document.querySelectorAll('.Studio-center .Monitor')[1];const v=pm&&pm.querySelector('video');return v?JSON.stringify({src:!!v.src,ready:v.readyState,dur:v.duration}):'none'})()"
     Say ("preview video: " + $vsnap)
     $script:obs['preview_video'] = $vsnap
     [void](Assert $video 'preview job produced a playable video element')
@@ -1838,9 +1872,15 @@ function Main-Flow {
     if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable' }
     [void](Assert (DomWait "[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='Export Video')" 10) 'Export modal visible')
     $modal = Dom "(()=>{const m=document.querySelector('.Modal');if(!m)return 'nomodal';return JSON.stringify({radios:[...m.querySelectorAll('input[type=radio]')].map(r=>r.checked),overwrite:m.querySelector('input[type=checkbox]').checked,buttons:[...m.querySelectorAll('button')].map(b=>b.textContent.trim())})})()"
+    # The app remembers the last preset and output folder across runs; start from defaults.
+    if ($modal -notmatch '"radios":\[false,false,true,false,false,false\]') {
+        [void](Dom-ClickModalButton 'Reset to Defaults')
+        Start-Sleep -Milliseconds 500
+        $modal = Dom "(()=>{const m=document.querySelector('.Modal');if(!m)return 'nomodal';return JSON.stringify({radios:[...m.querySelectorAll('input[type=radio]')].map(r=>r.checked),overwrite:m.querySelector('input[type=checkbox]')?m.querySelector('input[type=checkbox]').checked:null,buttons:[...m.querySelectorAll('button')].map(b=>b.textContent.trim())})})()"
+    }
     Say ("export modal: " + $modal)
     $script:obs['export_modal_defaults'] = $modal
-    [void](Assert ($modal -match '"radios":\[true,false\]' -and $modal -match '"overwrite":false') 'export modal defaults: 1080p checked, overwrite consent unchecked')
+    [void](Assert ($modal -match '"radios":\[false,false,true,false,false,false\]' -and $modal -match '"overwrite":false') 'export modal defaults: 1080p checked, overwrite consent unchecked')
     $presets = Dom "(()=>{const m=document.querySelector('.Modal');if(!m)return 'nomodal';return JSON.stringify([...m.querySelectorAll('input[type=radio]')].map((r,i)=>({i:i,checked:r.checked,label:((r.closest('label')||r.parentElement||{}).textContent||'').trim().replace(/\s+/g,' ')})))})()"
     Say ("export presets offered by the UI: " + $presets)
     $script:obs['export_presets'] = $presets
@@ -1858,12 +1898,13 @@ function Main-Flow {
         $script:obs['export_60p'] = 'skipped: the export UI offers no 60p preset and no 60p source footage was supplied'
         Say 'SKIP 60p export: the export UI exposes no 60p preset and no 60p source footage was supplied'
     }
-    [void](Assert ((Dom-ClickModalRadio 1) -eq 'clicked') 'select 4K30 preset radio')
-    [void](Assert ((Dom "JSON.stringify([...document.querySelectorAll('.Modal input[type=radio]')].map(r=>r.checked))") -match 'false,true') '4K30 preset is selected')
+    [void](Assert ((Dom-ClickModalRadio 3) -eq 'clicked') 'select 4K30 preset radio')
+    [void](Assert ((Dom "JSON.stringify([...document.querySelectorAll('.Modal input[type=radio]')].map(r=>r.checked))") -match 'false,false,false,true,false,false') '4K30 preset is selected')
 
     $export4k = Join-Path $runExport 'export-4k30.mp4'
-    if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable' }
+    if ((Dom-ClickModalButton 'Choose Output...') -ne 'clicked') { Fatal 'Choose Output unreachable' }
     if (-not (Pick-File $export4k 'save' 'export-4k.mp4')) { Fatal '4K30 export destination dialog failed' }
+    if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable' }
     $term = Export-WaitTerminal $exportTimeout
     Say ("4K30 export terminal state: " + $term)
     $script:obs['export_4k30_state'] = $term
@@ -1898,9 +1939,10 @@ function Main-Flow {
     $beforeRefuse = File-State $export4k
     [void](Assert ($beforeRefuse) '4K30 destination still present for the refusal round')
     if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable (refusal round)' }
-    [void](Assert ((Dom-ClickModalRadio 1) -eq 'clicked') 'select 4K30 preset radio (refusal round)')
-    if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (refusal round)' }
+    [void](Assert ((Dom-ClickModalRadio 3) -eq 'clicked') 'select 4K30 preset radio (refusal round)')
+    if ((Dom-ClickModalButton 'Choose Output...') -ne 'clicked') { Fatal 'Choose Output unreachable' }
     if (-not (Pick-File $export4k 'save' 'export-4k.mp4')) { Fatal 'refusal round destination dialog failed' }
+    if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (refusal round)' }
     $term = Export-WaitTerminal $refusalTimeout
     Say ("refusal terminal state: " + $term)
     $script:obs['export_refusal_state'] = $term
@@ -1915,12 +1957,13 @@ function Main-Flow {
     # 13. Consent given through the real checkbox: the overwrite must actually
     # replace the file, so the write time advancing is asserted, not assumed.
     if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable (consent round)' }
-    [void](Assert ((Dom-ClickModalRadio 1) -eq 'clicked') 'select 4K30 preset radio (consent round)')
+    [void](Assert ((Dom-ClickModalRadio 3) -eq 'clicked') 'select 4K30 preset radio (consent round)')
     [void](Assert ((Dom-ClickModalCheckbox) -eq 'clicked') 'check the explicit overwrite-consent checkbox')
     [void](Assert ((Dom "document.querySelector('.Modal input[type=checkbox]').checked") -eq $true) 'overwrite consent checkbox is checked')
     $beforeConsent = File-State $export4k
-    if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (consent round)' }
+    if ((Dom-ClickModalButton 'Choose Output...') -ne 'clicked') { Fatal 'Choose Output unreachable' }
     if (-not (Pick-File $export4k 'save' 'export-4k.mp4')) { Fatal 'consent round destination dialog failed' }
+    if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (consent round)' }
     $term = Export-WaitTerminal $exportTimeout
     Say ("consented overwrite terminal state: " + $term)
     $script:obs['export_consent_state'] = $term
@@ -1940,10 +1983,14 @@ function Main-Flow {
     # 14. 1080p preset: fresh destination, dialog default follows the preset.
     if (-not (Dom-ClickButton 'Export')) { Fatal 'Export button unreachable (1080p round)' }
     $r = Dom "JSON.stringify([...document.querySelectorAll('.Modal input[type=radio]')].map(x=>x.checked))"
-    [void](Assert ($r -match 'true,false') 'fresh export modal defaults to 1080p')
+    # The app remembers the last preset, so choose 1080p explicitly.
+    [void](Assert ((Dom-ClickModalRadio 2) -eq 'clicked') 'select 1080p preset radio')
+    $r = Dom "JSON.stringify([...document.querySelectorAll('.Modal input[type=radio]')].map(x=>x.checked))"
+    [void](Assert ($r -match 'false,false,true,false,false,false') '1080p preset is selected')
     $export1080 = Join-Path $runExport 'export-1080p.mp4'
-    if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (1080p round)' }
+    if ((Dom-ClickModalButton 'Choose Output...') -ne 'clicked') { Fatal 'Choose Output unreachable' }
     if (-not (Pick-File $export1080 'save' 'export-1080p.mp4')) { Fatal '1080p destination dialog failed' }
+    if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (1080p round)' }
     $term = Export-WaitTerminal $exportTimeout
     Say ("1080p export terminal state: " + $term)
     $script:obs['export_1080p_state'] = $term
@@ -1993,8 +2040,9 @@ function Main-Flow {
         if ($idx60 -ge 0) {
             [void](Assert ((Dom-ClickModalRadio $idx60) -eq 'clicked') ('select 60p preset radio (index ' + $idx60 + ')'))
             $export60p = Join-Path $runExport 'export-60p.mp4'
-            if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (60p round)' }
+            if ((Dom-ClickModalButton 'Choose Output...') -ne 'clicked') { Fatal 'Choose Output unreachable' }
             if (-not (Pick-File $export60p 'save' 'export-60p.mp4')) { Fatal '60p destination dialog failed' }
+    if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (60p round)' }
             $term = Export-WaitTerminal $exportTimeout
             Say ("60p export terminal state: " + $term)
             $script:obs['synthetic60_export_state'] = $term

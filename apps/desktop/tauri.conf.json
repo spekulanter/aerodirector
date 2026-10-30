@@ -37,6 +37,7 @@
         "minHeight": 400,
         "resizable": true,
         "alwaysOnTop": true,
+        "visible": false,
         "backgroundColor": "#121212",
         "devtools": false
       },
@@ -50,6 +51,7 @@
         "minHeight": 440,
         "resizable": true,
         "alwaysOnTop": true,
+        "visible": false,
         "backgroundColor": "#121212",
         "devtools": false
       },
@@ -63,6 +65,7 @@
         "minHeight": 480,
         "resizable": true,
         "alwaysOnTop": true,
+        "visible": false,
         "backgroundColor": "#121212",
         "devtools": false
       }
