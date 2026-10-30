@@ -1,0 +1,24 @@
+[package]
+name = "aero-mcp"
+version = "0.1.0"
+description = "Local MCP server exposing typed aero-api edits to external AI clients"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+aero-api = { path = "../aero-api" }
+aero-core = { path = "../aero-core" }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+rmcp = { version = "3.8.0", features = ["server", "macros", "transport-streamable-http-server"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "macros"] }
+tokio-util = "0.7"
+
+[dev-dependencies]
+rmcp = { version = "3.8.0", features = ["client", "transport-streamable-http-client-reqwest"] }
+anyhow = "1"
+
+[lints]
+workspace = true

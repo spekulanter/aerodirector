@@ -1,0 +1,305 @@
+//! End to end: a real MCP client talks to the HTTP server, which edits a real
+//! aero-api session. Covers auth, the tools, protection and revision checks.
+
+use std::sync::{Arc, Mutex};
+
+use aero_api::{MediaDescriptor, ProjectSession, Resolution};
+use aero_core::{
+    ids::{MediaId, ProjectId},
+    time::{FrameRate, Rational32, SrcTime},
+};
+use aero_mcp::{Host, HostResult, ServeConfig, serve_http};
+use rmcp::{
+    ServiceExt,
+    model::{CallToolRequestParams, ClientConfig},
+    transport::{
+        StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
+    },
+};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_util::sync::CancellationToken;
+
+const TOKEN: &str = "test-token-123";
+
+struct TestHost {
+    session: Mutex<Option<ProjectSession>>,
+    saved: Mutex<u32>,
+}
+
+impl Host for TestHost {
+    fn run(&self, op: &mut dyn FnMut(&mut ProjectSession) -> HostResult) -> HostResult {
+        let mut guard = self.session.lock().unwrap();
+        let session = guard.as_mut().ok_or("no project is open")?;
+        let outcome = op(session)?;
+        if outcome.changed {
+            *self.saved.lock().unwrap() += 1;
+        }
+        Ok(outcome)
+    }
+}
+
+fn session() -> ProjectSession {
+    let mut s = ProjectSession::new(
+        ProjectId(1),
+        FrameRate::Fps25,
+        Resolution {
+            width: 1920,
+            height: 1080,
+        },
+    );
+    s.register_media(MediaDescriptor {
+        id: MediaId(2),
+        original_path: "C:/private/folder/clip.mp4".into(),
+        proxy_path: None,
+        frame_rate: Rational32::new(25, 1),
+        time_base: Rational32::new(1, 25),
+        frame_count: 10_000,
+        duration: SrcTime::new(10_000, Rational32::new(1, 25)),
+        resolution: Resolution {
+            width: 1920,
+            height: 1080,
+        },
+        has_audio: false,
+        dji_summary: None,
+        srt_path: None,
+    })
+    .unwrap();
+    s
+}
+
+async fn start(host: Arc<TestHost>) -> (String, CancellationToken) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let ct = CancellationToken::new();
+    tokio::spawn(serve_http(
+        host,
+        listener,
+        ServeConfig {
+            token: TOKEN.into(),
+        },
+        ct.clone(),
+    ));
+    (format!("http://{addr}/mcp"), ct)
+}
+
+async fn client(uri: &str) -> rmcp::service::RunningService<rmcp::RoleClient, ClientConfig> {
+    let transport = StreamableHttpClientTransport::from_config(
+        StreamableHttpClientTransportConfig::with_uri(uri.to_string()).auth_header(TOKEN),
+    );
+    ClientConfig::default().serve(transport).await.unwrap()
+}
+
+async fn call(
+    c: &rmcp::service::RunningService<rmcp::RoleClient, ClientConfig>,
+    tool: &'static str,
+    args: Value,
+) -> (bool, Value) {
+    let args = args.as_object().cloned().unwrap_or_default();
+    let result = c
+        .call_tool(CallToolRequestParams::new(tool).with_arguments(args))
+        .await
+        .unwrap();
+    let text = result
+        .content
+        .iter()
+        .find_map(|c| c.as_text().map(|t| t.text.clone()))
+        .unwrap_or_default();
+    let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+    (result.is_error == Some(true), value)
+}
+
+fn rev(v: &Value) -> u64 {
+    v["revision"].as_u64().unwrap()
+}
+
+#[tokio::test]
+async fn requests_without_the_token_are_refused() {
+    let host = Arc::new(TestHost {
+        session: Mutex::new(Some(session())),
+        saved: Mutex::new(0),
+    });
+    let (uri, ct) = start(host).await;
+    let addr = uri.trim_start_matches("http://").trim_end_matches("/mcp");
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let body = "{}";
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    assert!(response.starts_with("HTTP/1.1 401"), "{response}");
+    ct.cancel();
+}
+
+#[tokio::test]
+async fn tools_edit_the_project_and_respect_protection() {
+    let host = Arc::new(TestHost {
+        session: Mutex::new(Some(session())),
+        saved: Mutex::new(0),
+    });
+    let (uri, ct) = start(host.clone()).await;
+    let c = client(&uri).await;
+
+    let tools = c.list_all_tools().await.unwrap();
+    let names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
+    for expected in [
+        "get_project",
+        "append_clip",
+        "split_clip",
+        "trim_clip",
+        "move_clip",
+        "reorder_clip",
+        "delete_clip",
+        "replace_source",
+        "set_transition",
+        "set_look",
+        "protect_clip",
+        "pin_range",
+        "undo",
+        "redo",
+    ] {
+        assert!(
+            names.iter().any(|n| n == expected),
+            "missing tool {expected}"
+        );
+    }
+    // Nothing exposes paths, raw filters or unprotecting.
+    assert!(
+        !names
+            .iter()
+            .any(|n| n.contains("path") || n.contains("ffmpeg") || n.contains("unprotect"))
+    );
+
+    // Inspect: file names only, never full paths.
+    let (err, project) = call(&c, "get_project", json!({})).await;
+    assert!(!err);
+    assert_eq!(project["frame_rate"], "25/1");
+    assert_eq!(project["media"][0]["file_name"], "clip.mp4");
+    assert!(!project.to_string().contains("private"));
+    let mut r = rev(&project);
+
+    // Build a timeline: two 4-second clips (100 frames each at 25 fps).
+    let (err, v) = call(&c, "append_clip", json!({"expected_revision": r, "media_id": "med_0000000000000002", "source_in_frame": 0, "source_out_frame": 100})).await;
+    assert!(!err, "{v}");
+    let first = v["clip_id"].as_str().unwrap().to_string();
+    r = rev(&v);
+    let (err, v) = call(&c, "append_clip", json!({"expected_revision": r, "media_id": "med_0000000000000002", "source_in_frame": 500, "source_out_frame": 600})).await;
+    assert!(!err, "{v}");
+    let second = v["clip_id"].as_str().unwrap().to_string();
+    r = rev(&v);
+
+    let (_, p) = call(&c, "get_project", json!({})).await;
+    assert_eq!(p["length_frames"], 200);
+    assert_eq!(p["clips"][1]["source_in_frame"], "500");
+    assert_eq!(
+        p["clips"][0]["protected"], false,
+        "AI-made clips are not protected"
+    );
+
+    // Edits: split, trim, replace, look.
+    let (err, v) = call(
+        &c,
+        "split_clip",
+        json!({"expected_revision": r, "clip_id": first, "at_frame": 40}),
+    )
+    .await;
+    assert!(!err, "{v}");
+    r = rev(&v);
+    let (err, v) = call(
+        &c,
+        "trim_clip",
+        json!({"expected_revision": r, "clip_id": second, "edge": "out", "frames": -10}),
+    )
+    .await;
+    assert!(!err, "{v}");
+    r = rev(&v);
+    let (err, v) = call(&c, "replace_source", json!({"expected_revision": r, "clip_id": second, "media_id": "med_0000000000000002", "source_in_frame": 900})).await;
+    assert!(!err, "{v}");
+    r = rev(&v);
+    let (err, v) = call(
+        &c,
+        "set_look",
+        json!({"expected_revision": r, "look": "warm_cinematic"}),
+    )
+    .await;
+    assert!(!err, "{v}");
+    r = rev(&v);
+    let (_, p) = call(&c, "get_project", json!({})).await;
+    assert_eq!(p["look"], "warm_cinematic");
+    assert_eq!(p["length_frames"], 190);
+    assert_eq!(p["clips"].as_array().unwrap().len(), 3);
+
+    // A stale revision is refused and changes nothing.
+    let (err, _) = call(
+        &c,
+        "delete_clip",
+        json!({"expected_revision": 1, "clip_id": second}),
+    )
+    .await;
+    assert!(err, "stale revision must fail");
+    let (_, p) = call(&c, "get_project", json!({})).await;
+    assert_eq!(rev(&p), r);
+
+    // Protected clips cannot be changed by the server; protection cannot be removed.
+    let (err, v) = call(
+        &c,
+        "protect_clip",
+        json!({"expected_revision": r, "clip_id": second}),
+    )
+    .await;
+    assert!(!err, "{v}");
+    r = rev(&v);
+    let (err, msg) = call(
+        &c,
+        "delete_clip",
+        json!({"expected_revision": r, "clip_id": second}),
+    )
+    .await;
+    assert!(err, "automatic edit of a protected clip must fail: {msg}");
+    let (_, p) = call(&c, "get_project", json!({})).await;
+    assert_eq!(p["clips"].as_array().unwrap().len(), 3);
+
+    // Undo goes back one revision.
+    let (err, v) = call(&c, "undo", json!({"expected_revision": r})).await;
+    assert!(!err, "{v}");
+    assert!(rev(&v) != r);
+
+    // Bad input is an error, not a crash.
+    let (err, _) = call(
+        &c,
+        "trim_clip",
+        json!({"expected_revision": rev(&v), "clip_id": first, "edge": "middle", "frames": 1}),
+    )
+    .await;
+    assert!(err);
+    let (err, _) = call(
+        &c,
+        "delete_clip",
+        json!({"expected_revision": rev(&v), "clip_id": "not-an-id"}),
+    )
+    .await;
+    assert!(err);
+
+    assert!(
+        *host.saved.lock().unwrap() >= 7,
+        "the host is told about every change"
+    );
+    ct.cancel();
+}
+
+#[tokio::test]
+async fn no_open_project_is_a_clear_tool_error() {
+    let host = Arc::new(TestHost {
+        session: Mutex::new(None),
+        saved: Mutex::new(0),
+    });
+    let (uri, ct) = start(host).await;
+    let c = client(&uri).await;
+    let (err, v) = call(&c, "get_project", json!({})).await;
+    assert!(err);
+    assert!(v.as_str().unwrap_or_default().contains("no project"));
+    ct.cancel();
+}

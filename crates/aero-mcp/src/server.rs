@@ -1,0 +1,489 @@
+//! The MCP tools: typed, frame-based edits over an `aero-api` session.
+
+use std::sync::Arc;
+
+use aero_api::{EditRequest, MediaDescriptor, ProjectSession};
+use aero_core::{
+    command::Edge,
+    history::Rev,
+    ids::{ClipId, MediaId},
+    model::{CreativeLook, TransitionKind, V1},
+    time::{FrameRate, SeqRange},
+};
+use rmcp::{
+    ServerHandler,
+    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
+    model::{ServerCapabilities, ServerConfig},
+    schemars, tool, tool_handler, tool_router,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::frames::{frame_seq, seq_frame, source_frame, source_time};
+
+/// What a tool produced and whether it changed the project.
+pub struct Outcome {
+    pub value: Value,
+    /// True when the project changed, so the host can save and refresh the UI.
+    pub changed: bool,
+}
+
+pub type HostResult = Result<Outcome, String>;
+
+/// Gives the tools exclusive access to the open project session.
+pub trait Host: Send + Sync + 'static {
+    /// Run `op` on the open project, or fail when none is open.
+    fn run(&self, op: &mut dyn FnMut(&mut ProjectSession) -> HostResult) -> HostResult;
+}
+
+#[derive(Clone)]
+pub struct AeroMcp {
+    host: Arc<dyn Host>,
+    tool_router: ToolRouter<Self>,
+}
+
+impl AeroMcp {
+    pub fn new(host: Arc<dyn Host>) -> Self {
+        Self {
+            host,
+            tool_router: Self::tool_router(),
+        }
+    }
+}
+
+fn id<T: serde::de::DeserializeOwned>(text: &str, what: &str) -> Result<T, String> {
+    serde_json::from_value(Value::String(text.to_owned()))
+        .map_err(|_| format!("{what} {text:?} is not a valid id"))
+}
+
+fn rate_text(rate: FrameRate) -> String {
+    let (num, den) = rate.fps();
+    format!("{num}/{den}")
+}
+
+fn media_of(media: &[MediaDescriptor], media_id: MediaId) -> Result<&MediaDescriptor, String> {
+    media
+        .iter()
+        .find(|m| m.id == media_id)
+        .ok_or_else(|| format!("unknown media {media_id}"))
+}
+
+fn file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn next_clip_id(session: &ProjectSession, extra: u64) -> Result<ClipId, String> {
+    let max = session
+        .timeline_view()
+        .map_err(|e| e.to_string())?
+        .clips
+        .iter()
+        .map(|c| c.clip_id.0)
+        .max()
+        .unwrap_or(0);
+    max.checked_add(1 + extra)
+        .map(ClipId)
+        .ok_or_else(|| "clip ids exhausted".to_string())
+}
+
+fn project_json(session: &ProjectSession) -> Result<Value, String> {
+    let (rate, _) = session.sequence_settings();
+    let rs = session.revision_state();
+    let view = session.timeline_view().map_err(|e| e.to_string())?;
+    let media = session.media_list();
+    let mut clips = Vec::new();
+    let mut length = 0i64;
+    for c in &view.clips {
+        let start = seq_frame(rate, c.sequence_start);
+        let dur = seq_frame(rate, c.duration);
+        if let (Some(s), Some(d)) = (start, dur) {
+            length = length.max(s + d);
+        }
+        let m = media.iter().find(|m| m.id == c.media_id);
+        clips.push(json!({
+            "clip_id": c.clip_id.to_string(),
+            "media_id": c.media_id.to_string(),
+            "start_frame": start,
+            "duration_frames": dur,
+            "source_in_frame": m.and_then(|m| source_frame(m, c.source_in)).map(|f| f.to_string()),
+            "source_out_frame": m.and_then(|m| source_frame(m, c.source_out)).map(|f| f.to_string()),
+            "protected": c.protected,
+            "muted": c.muted,
+            "transition_in_frames": c.transition_in_frames,
+        }));
+    }
+    let pins: Vec<Value> = view
+        .pinned_ranges
+        .iter()
+        .map(|p| {
+            json!({
+                "start_frame": seq_frame(rate, p.seq.start),
+                "end_frame": seq_frame(rate, p.seq.end),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "revision": rs.revision.0,
+        "can_undo": rs.can_undo,
+        "can_redo": rs.can_redo,
+        "frame_rate": rate_text(rate),
+        "length_frames": length,
+        "look": serde_json::to_value(session.look()).map_err(|e| e.to_string())?,
+        "music": session.background_music().map(|m| file_name(&m.file_path)),
+        "media": media.iter().map(|m| json!({
+            "media_id": m.id.to_string(),
+            "file_name": file_name(&m.original_path),
+            "frame_rate": format!("{}/{}", m.frame_rate.num, m.frame_rate.den),
+            "frame_count": m.frame_count,
+            "width": m.resolution.width,
+            "height": m.resolution.height,
+            "has_audio": m.has_audio,
+        })).collect::<Vec<_>>(),
+        "clips": clips,
+        "pinned_ranges": pins,
+    }))
+}
+
+fn done(session: &ProjectSession, extra: Value) -> Result<Outcome, String> {
+    let rs = session.revision_state();
+    let mut value = json!({
+        "revision": rs.revision.0,
+        "can_undo": rs.can_undo,
+        "can_redo": rs.can_redo,
+    });
+    if let (Some(map), Value::Object(more)) = (value.as_object_mut(), extra) {
+        map.extend(more);
+    }
+    Ok(Outcome {
+        value,
+        changed: true,
+    })
+}
+
+fn text(result: HostResult) -> Result<String, String> {
+    result.map(|o| o.value.to_string())
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct AppendParams {
+    /// Revision from `get_project`; the edit is refused if the project moved on.
+    expected_revision: u64,
+    media_id: String,
+    /// First source frame to use (inclusive).
+    source_in_frame: i64,
+    /// Source frame to stop at (exclusive).
+    source_out_frame: i64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct SplitParams {
+    expected_revision: u64,
+    clip_id: String,
+    /// Sequence frame strictly inside the clip.
+    at_frame: i64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct TrimParams {
+    expected_revision: u64,
+    clip_id: String,
+    /// "in" or "out".
+    edge: String,
+    /// Frames to move the edge: positive = later, negative = earlier.
+    frames: i64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct MoveParams {
+    expected_revision: u64,
+    clip_id: String,
+    to_frame: i64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ClipParams {
+    expected_revision: u64,
+    clip_id: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ReorderParams {
+    expected_revision: u64,
+    clip_id: String,
+    /// Zero-based position among the clips of the main track.
+    to_index: u32,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ReplaceParams {
+    expected_revision: u64,
+    clip_id: String,
+    media_id: String,
+    /// First source frame to show; the clip keeps its length.
+    source_in_frame: i64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct TransitionParams {
+    expected_revision: u64,
+    clip_id: String,
+    /// Length in frames of the transition into this clip; 0 is a hard cut.
+    frames: u64,
+    /// fade, wipeleft, wiperight, wipeup, wipedown, slideleft, slideright, slideup or slidedown.
+    kind: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct LookParams {
+    expected_revision: u64,
+    /// "none" or "warm_cinematic".
+    look: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct PinParams {
+    expected_revision: u64,
+    start_frame: i64,
+    end_frame: i64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct RevisionParams {
+    expected_revision: u64,
+}
+
+impl AeroMcp {
+    /// Run a batch of automatic edits built from the current session.
+    fn edit<F>(&self, expected: u64, build: F) -> Result<String, String>
+    where
+        F: FnOnce(&ProjectSession) -> Result<(Vec<EditRequest>, Value), String> + Send,
+    {
+        let mut build = Some(build);
+        text(self.host.run(&mut |session| {
+            let build = build.take().ok_or("edit already ran")?;
+            let (requests, extra) = build(session)?;
+            session
+                .apply_automatic_batch(Rev(expected), requests)
+                .map_err(|e| e.to_string())?;
+            done(session, extra)
+        }))
+    }
+}
+
+#[tool_router]
+impl AeroMcp {
+    #[tool(
+        description = "Read the open project: revision, frame rate, media, timeline clips (in frames), pinned ranges, look and music. Call this first and pass its `revision` to every edit."
+    )]
+    fn get_project(&self) -> Result<String, String> {
+        text(self.host.run(&mut |session| {
+            Ok(Outcome {
+                value: project_json(session)?,
+                changed: false,
+            })
+        }))
+    }
+
+    #[tool(
+        description = "Add a clip at the end of the timeline from a part of a media file (frames of that media). The new clip is unprotected."
+    )]
+    fn append_clip(&self, Parameters(p): Parameters<AppendParams>) -> Result<String, String> {
+        self.edit(p.expected_revision, |session| {
+            let media_id: MediaId = id(&p.media_id, "media_id")?;
+            let media = media_of(session.media_list(), media_id)?;
+            let clip_id = next_clip_id(session, 0)?;
+            let request = EditRequest::Append {
+                clip_id,
+                media_id,
+                source_in: source_time(media, p.source_in_frame)?,
+                source_out: source_time(media, p.source_out_frame)?,
+            };
+            Ok((vec![request], json!({ "clip_id": clip_id.to_string() })))
+        })
+    }
+
+    #[tool(
+        description = "Split an unprotected clip at a sequence frame strictly inside it. The right part gets a new clip id."
+    )]
+    fn split_clip(&self, Parameters(p): Parameters<SplitParams>) -> Result<String, String> {
+        self.edit(p.expected_revision, |session| {
+            let (rate, _) = session.sequence_settings();
+            let right = next_clip_id(session, 0)?;
+            let request = EditRequest::Split {
+                clip_id: id(&p.clip_id, "clip_id")?,
+                at: frame_seq(rate, p.at_frame)?,
+                right_clip_id: right,
+            };
+            Ok((vec![request], json!({ "right_clip_id": right.to_string() })))
+        })
+    }
+
+    #[tool(
+        description = "Move the in or out edge of an unprotected clip by a number of frames (positive = later)."
+    )]
+    fn trim_clip(&self, Parameters(p): Parameters<TrimParams>) -> Result<String, String> {
+        self.edit(p.expected_revision, |session| {
+            let (rate, _) = session.sequence_settings();
+            let edge = match p.edge.as_str() {
+                "in" => Edge::In,
+                "out" => Edge::Out,
+                other => return Err(format!("edge must be \"in\" or \"out\", not {other:?}")),
+            };
+            let request = EditRequest::Trim {
+                clip_id: id(&p.clip_id, "clip_id")?,
+                edge,
+                delta: frame_seq(rate, p.frames)?,
+            };
+            Ok((vec![request], json!({})))
+        })
+    }
+
+    #[tool(description = "Move an unprotected clip so it starts at a sequence frame.")]
+    fn move_clip(&self, Parameters(p): Parameters<MoveParams>) -> Result<String, String> {
+        self.edit(p.expected_revision, |session| {
+            let (rate, _) = session.sequence_settings();
+            let request = EditRequest::Move {
+                clip_id: id(&p.clip_id, "clip_id")?,
+                track_id: V1,
+                at: frame_seq(rate, p.to_frame)?,
+            };
+            Ok((vec![request], json!({})))
+        })
+    }
+
+    #[tool(description = "Move an unprotected clip to another position in the clip order.")]
+    fn reorder_clip(&self, Parameters(p): Parameters<ReorderParams>) -> Result<String, String> {
+        self.edit(p.expected_revision, |_| {
+            let request = EditRequest::Reorder {
+                clip_id: id(&p.clip_id, "clip_id")?,
+                to_index: p.to_index as usize,
+            };
+            Ok((vec![request], json!({})))
+        })
+    }
+
+    #[tool(description = "Delete an unprotected clip; later clips close the gap.")]
+    fn delete_clip(&self, Parameters(p): Parameters<ClipParams>) -> Result<String, String> {
+        self.edit(p.expected_revision, |_| {
+            let request = EditRequest::Delete {
+                clip_id: id(&p.clip_id, "clip_id")?,
+            };
+            Ok((vec![request], json!({})))
+        })
+    }
+
+    #[tool(
+        description = "Make an unprotected clip show a different part of a media file (or another media), keeping its place and length."
+    )]
+    fn replace_source(&self, Parameters(p): Parameters<ReplaceParams>) -> Result<String, String> {
+        self.edit(p.expected_revision, |session| {
+            let media_id: MediaId = id(&p.media_id, "media_id")?;
+            let media = media_of(session.media_list(), media_id)?;
+            let request = EditRequest::ReplaceSource {
+                clip_id: id(&p.clip_id, "clip_id")?,
+                media_id,
+                source_in: source_time(media, p.source_in_frame)?,
+            };
+            Ok((vec![request], json!({})))
+        })
+    }
+
+    #[tool(description = "Set the transition into an unprotected clip (0 frames = hard cut).")]
+    fn set_transition(
+        &self,
+        Parameters(p): Parameters<TransitionParams>,
+    ) -> Result<String, String> {
+        self.edit(p.expected_revision, |_| {
+            let kind = match p.kind.as_deref() {
+                None => TransitionKind::Fade,
+                Some(k) => id::<TransitionKind>(k, "kind")
+                    .map_err(|_| format!("unknown transition kind {k:?}"))?,
+            };
+            let request = EditRequest::SetTransition {
+                clip_id: id(&p.clip_id, "clip_id")?,
+                frames: p.frames,
+                kind,
+            };
+            Ok((vec![request], json!({})))
+        })
+    }
+
+    #[tool(description = "Set the project-wide creative look: \"none\" or \"warm_cinematic\".")]
+    fn set_look(&self, Parameters(p): Parameters<LookParams>) -> Result<String, String> {
+        self.edit(p.expected_revision, |_| {
+            let look: CreativeLook = id(&p.look, "look")?;
+            Ok((vec![EditRequest::SetLook { look }], json!({})))
+        })
+    }
+
+    #[tool(
+        description = "Protect a clip so no automatic edit changes it. Protection can be added here but only the person can remove it."
+    )]
+    fn protect_clip(&self, Parameters(p): Parameters<ClipParams>) -> Result<String, String> {
+        text(self.host.run(&mut |session| {
+            session
+                .apply(
+                    Rev(p.expected_revision),
+                    EditRequest::SetProtected {
+                        clip_id: id(&p.clip_id, "clip_id")?,
+                        protected: true,
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+            done(session, json!({}))
+        }))
+    }
+
+    #[tool(
+        description = "Pin a timeline range [start_frame, end_frame) so automatic edits keep it. Pins can be added here but only the person can remove them."
+    )]
+    fn pin_range(&self, Parameters(p): Parameters<PinParams>) -> Result<String, String> {
+        text(self.host.run(&mut |session| {
+            let (rate, _) = session.sequence_settings();
+            let range = SeqRange::new(
+                frame_seq(rate, p.start_frame)?,
+                frame_seq(rate, p.end_frame)?,
+            );
+            session
+                .apply(
+                    Rev(p.expected_revision),
+                    EditRequest::SetPinnedRange {
+                        track_id: V1,
+                        range,
+                        pinned: true,
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+            done(session, json!({}))
+        }))
+    }
+
+    #[tool(description = "Undo the last edit (also undoes the person's own last edit).")]
+    fn undo(&self, Parameters(p): Parameters<RevisionParams>) -> Result<String, String> {
+        text(self.host.run(&mut |session| {
+            session
+                .undo(Rev(p.expected_revision))
+                .map_err(|e| e.to_string())?;
+            done(session, json!({}))
+        }))
+    }
+
+    #[tool(description = "Redo the last undone edit.")]
+    fn redo(&self, Parameters(p): Parameters<RevisionParams>) -> Result<String, String> {
+        text(self.host.run(&mut |session| {
+            session
+                .redo(Rev(p.expected_revision))
+                .map_err(|e| e.to_string())?;
+            done(session, json!({}))
+        }))
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for AeroMcp {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+    }
+}
