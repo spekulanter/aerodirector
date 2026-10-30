@@ -217,6 +217,39 @@ async showInFolder(path: string) : Promise<Result<null, ApiError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async aiSettings() : Promise<Result<AiSettings, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ai_settings") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * `api_key`: `None` keeps the stored key, `Some("")` clears it.
+ */
+async aiSetSettings(baseUrl: string, model: string, apiKey: string | null) : Promise<Result<AiSettings, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ai_set_settings", { baseUrl, model, apiKey }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Run one request. Blocks a worker thread until the model finishes.
+ */
+async aiDirect(request: string) : Promise<Result<AiResult, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ai_direct", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async aiCancel() : Promise<void> {
+    await TAURI_INVOKE("ai_cancel");
+},
 async mcpStatus() : Promise<Result<McpStatus, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("mcp_status") };
@@ -245,6 +278,16 @@ async mcpSetEnabled(enabled: boolean) : Promise<Result<McpStatus, ApiError>> {
 
 /** user-defined types **/
 
+export type AiResult = { reply: string; tool_calls: number;
+/**
+ * Undoable edits the request added; undo this many to revert it.
+ */
+edits_made: number }
+export type AiSettings = { base_url: string; model: string;
+/**
+ * The key itself never leaves the backend.
+ */
+has_key: boolean }
 export type ApiError = { code: string; message: string }
 export type BackgroundMusicState = { file_path: string; volume_db: number }
 export type Completion = { path: string | null; revision: string | null; wall_time_ms: number; imported: string[]; thumbnails: Thumbnail[];

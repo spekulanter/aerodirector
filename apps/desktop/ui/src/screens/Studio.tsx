@@ -9,6 +9,7 @@ import { Timeline } from '../studio/Timeline';
 import { Inspector } from '../studio/Inspector';
 import { ExportDialog } from '../studio/ExportDialog';
 import { ExportHistoryDialog } from '../studio/ExportHistoryDialog';
+import { AiDirectorDialog } from '../studio/AiDirectorDialog';
 import { EmptyState } from '../components/EmptyState';
 import { Button } from '../components/Button';
 import { nativeApi, CommandError } from '../api/native';
@@ -34,6 +35,7 @@ export function Studio({ setScreen }: StudioProps) {
   const { generationBusy } = useJobs();
   const [showExport, setShowExport] = useState(false);
   const [showExportHistory, setShowExportHistory] = useState(false);
+  const [showAi, setShowAi] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
@@ -154,6 +156,11 @@ export function Studio({ setScreen }: StudioProps) {
           <Button onClick={() => setShowExportHistory(true)} style={{ fontSize: '11px' }}>
             Export History
           </Button>
+          {mode === 'native' && (
+            <Button onClick={() => setShowAi(true)} style={{ fontSize: '11px' }} disabled={busy || generationBusy}>
+              AI Director
+            </Button>
+          )}
         </div>
         {showShortcuts && (
           <div 
@@ -210,6 +217,7 @@ export function Studio({ setScreen }: StudioProps) {
       </div>
       {showExport && <ExportDialog onClose={() => setShowExport(false)} />}
       {showExportHistory && <ExportHistoryDialog onClose={() => setShowExportHistory(false)} />}
+      {showAi && <AiDirectorDialog onClose={() => setShowAi(false)} />}
     </div>
   );
 }

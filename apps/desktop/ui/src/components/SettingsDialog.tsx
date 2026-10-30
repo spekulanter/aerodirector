@@ -4,7 +4,7 @@ import { Button } from './Button';
 import { getSavedPreset, savePreset, getSavedOutputDir, saveOutputDir, clearOutputDir } from '../studio/exportPreferences';
 import { getRecentProjects, clearAllRecentProjects } from '../project/recentProjects';
 import { getAutoReopenPreference, setAutoReopenPreference } from './settingsModel';
-import type { ExportPreset, McpStatus } from '../bindings';
+import type { AiSettings, ExportPreset, McpStatus } from '../bindings';
 import { isTauriEnvironment } from '../env';
 import { nativeApi } from '../api/native';
 
@@ -21,12 +21,30 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
   const [mcp, setMcp] = useState<McpStatus | null>(null);
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [showToken, setShowToken] = useState(false);
+  const [ai, setAi] = useState<AiSettings | null>(null);
+  const [aiUrl, setAiUrl] = useState('');
+  const [aiModel, setAiModel] = useState('');
+  const [aiKey, setAiKey] = useState('');
+  const [aiMessage, setAiMessage] = useState<string | null>(null);
   const native = isTauriEnvironment();
 
   useEffect(() => {
     if (!native) return;
+    nativeApi.aiSettings().then((a) => { setAi(a); setAiUrl(a.base_url); setAiModel(a.model); }).catch(() => undefined);
     nativeApi.mcpStatus().then(setMcp).catch((e) => setMcpError(e instanceof Error ? e.message : String(e)));
   }, [native]);
+
+  const handleAiSave = async (clearKey: boolean) => {
+    setAiMessage(null);
+    try {
+      const next = await nativeApi.aiSetSettings(aiUrl, aiModel, clearKey ? '' : aiKey === '' ? undefined : aiKey);
+      setAi(next);
+      setAiKey('');
+      setAiMessage('AI settings saved.');
+    } catch (e) {
+      setAiMessage(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const handleMcpToggle = async (enabled: boolean) => {
     setMcpError(null);
@@ -133,6 +151,39 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
             </div>
           </div>
         </section>
+
+        {native && (
+          <section>
+            <h3 style={{ fontSize: '13px', margin: '0 0 var(--space-2) 0', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              AI Director
+            </h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+              <span style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
+                Uses an OpenAI-compatible endpoint you choose (OpenAI, OpenRouter, a local model). When you press Send, your request and the clip list (file names and frames, no paths) go to that endpoint. Nothing is sent otherwise.
+              </span>
+              <label style={{ fontSize: '13px' }}>
+                Endpoint
+                <input type="text" value={aiUrl} onChange={(e) => setAiUrl(e.target.value)} placeholder="https://api.openai.com/v1" style={{ width: '100%' }} />
+              </label>
+              <label style={{ fontSize: '13px' }}>
+                Model
+                <input type="text" value={aiModel} onChange={(e) => setAiModel(e.target.value)} placeholder="model name" style={{ width: '100%' }} />
+              </label>
+              <label style={{ fontSize: '13px' }}>
+                API key {ai?.has_key ? '(saved)' : '(optional for local models)'}
+                <input type="password" value={aiKey} onChange={(e) => setAiKey(e.target.value)} placeholder={ai?.has_key ? 'leave empty to keep the saved key' : ''} style={{ width: '100%' }} autoComplete="off" />
+              </label>
+              <span style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
+                The key is stored in this app's settings folder on this computer.
+              </span>
+              <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>
+                <Button onClick={() => void handleAiSave(false)}>Save AI settings</Button>
+                {ai?.has_key && <Button onClick={() => void handleAiSave(true)}>Remove saved key</Button>}
+                {aiMessage && <span role="status" style={{ fontSize: '13px' }}>{aiMessage}</span>}
+              </div>
+            </div>
+          </section>
+        )}
 
         {native && (
           <section>

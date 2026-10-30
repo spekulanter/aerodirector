@@ -49,9 +49,18 @@ pub struct McpStatus {
     pub error: Option<String>,
 }
 
-struct DesktopHost {
+pub(crate) struct DesktopHost {
     project: Arc<Mutex<Option<OpenProject>>>,
     app: AppHandle,
+}
+
+impl DesktopHost {
+    pub(crate) fn new(app: &AppHandle) -> Self {
+        Self {
+            project: app.state::<AppState>().project.clone(),
+            app: app.clone(),
+        }
+    }
 }
 
 impl Host for DesktopHost {
@@ -158,10 +167,7 @@ fn start(app: &AppHandle, mcp: &McpState, token: String) -> Result<(), String> {
         .set_nonblocking(true)
         .map_err(|e| e.to_string())?;
     let ct = CancellationToken::new();
-    let host = Arc::new(DesktopHost {
-        project: app.state::<AppState>().project.clone(),
-        app: app.clone(),
-    });
+    let host = Arc::new(DesktopHost::new(app));
     let serve_ct = ct.clone();
     tauri::async_runtime::spawn(async move {
         if let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) {

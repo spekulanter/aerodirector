@@ -25,6 +25,10 @@ const APP_COMMANDS: &[&str] = &[
     "job_status",
     "reveal_in_explorer",
     "show_in_folder",
+    "ai_settings",
+    "ai_set_settings",
+    "ai_direct",
+    "ai_cancel",
     "mcp_status",
     "mcp_set_enabled",
 ];

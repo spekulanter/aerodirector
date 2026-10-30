@@ -19,6 +19,7 @@ use std::{
     },
 };
 use tauri::{Manager, State};
+mod ai;
 mod jobs;
 mod mcp;
 
@@ -564,6 +565,10 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         jobs::job_status,
         jobs::reveal_in_explorer,
         show_in_folder,
+        ai::ai_settings,
+        ai::ai_set_settings,
+        ai::ai_direct,
+        ai::ai_cancel,
         mcp::mcp_status,
         mcp::mcp_set_enabled
     ])
@@ -572,6 +577,7 @@ fn main() {
     tauri::Builder::default()
         .manage(AppState::default())
         .manage(mcp::McpState::default())
+        .manage(ai::AiState::default())
         .setup(|app| {
             let root = app.path().app_cache_dir()?.join("jobs");
             std::fs::create_dir_all(&root)?;
