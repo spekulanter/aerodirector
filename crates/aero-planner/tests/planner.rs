@@ -397,6 +397,28 @@ fn plan_is_deterministic_and_independent_of_input_order() {
 }
 
 #[test]
+fn a_cut_draws_from_every_source_not_only_the_highest_scoring_one() {
+    let media = [media(1, (30, 1), 3000), media(2, (30, 1), 3000)];
+    // Every window of source 1 outscores every window of source 2.
+    let a = report((30, 1), 3000, &windows(12, 90));
+    let b = report(
+        (30, 1),
+        3000,
+        &(0..6u64)
+            .map(|k| (k * 90, (k + 1) * 90, 600 - k as u16))
+            .collect::<Vec<_>>(),
+    );
+    let reports = [(MediaId(1), a), (MediaId(2), b)];
+    for style in [Style::Cinematic, Style::Highlight] {
+        let p = plan(&request(style, 30, FrameRate::Fps30), &media, &reports).unwrap();
+        let from = |id: u64| p.clips.iter().filter(|c| c.media_id.0 == id).count();
+        assert!(from(1) > 0, "{style:?}: the best source is used");
+        assert!(from(2) >= 2, "{style:?}: the second source is used too");
+        assert_disjoint(&p);
+    }
+}
+
+#[test]
 fn batch_limit_is_an_explicit_shortfall() {
     let media = [media(1, (30, 1), 3000)];
     let reports = [(MediaId(1), report((30, 1), 3000, &windows(60, 30)))];

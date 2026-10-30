@@ -420,9 +420,26 @@ fn sort_pool(pool: &mut [Pending]) {
 /// Selected pool entries as (pool index, selected source out, sequence frames).
 type Chosen = Vec<(usize, i128, i128)>;
 
+/// Each clip already chosen from a source lowers the rank of that source's
+/// other candidates by this many tenths, so a cut draws from every source
+/// instead of only the one with the highest scores.
+const SAME_SOURCE_PENALTY_TENTHS: u64 = 9;
+
+/// Rank used while selecting: the candidate's score, reduced for every clip
+/// already chosen from the same media (integer arithmetic, no floats).
+fn effective_score(score: u16, chosen_from_media: u32) -> u64 {
+    let mut scaled = u64::from(score) * 1_000_000;
+    for _ in 0..chosen_from_media {
+        scaled = scaled * SAME_SOURCE_PENALTY_TENTHS / 10;
+    }
+    scaled
+}
+
 /// Greedy selection over a sorted pool into `budget` sequence frames using at
-/// most `max_clips` clips. Returns the chosen entries, a per-candidate skip
-/// reason (`None` = selected) and the unfilled frames.
+/// most `max_clips` clips. Candidates are taken best first (preferred ranges,
+/// then score with the same-source penalty; ties keep pool order). Returns the
+/// chosen entries, a per-candidate skip reason (`None` = selected) and the
+/// unfilled frames.
 fn select(
     pool: &[Pending],
     budget: i128,
@@ -430,8 +447,29 @@ fn select(
 ) -> Result<(Chosen, Vec<Option<Decision>>, i128), PlanError> {
     let mut remaining = budget;
     let mut chosen: Chosen = Vec::new();
-    let mut decisions = Vec::with_capacity(pool.len());
-    for (index, c) in pool.iter().enumerate() {
+    let mut decisions: Vec<Option<Decision>> = vec![None; pool.len()];
+    let mut done = vec![false; pool.len()];
+    for _ in 0..pool.len() {
+        let mut best: Option<(usize, (bool, u64))> = None;
+        for (i, c) in pool.iter().enumerate() {
+            if done[i] {
+                continue;
+            }
+            let from_media = u32::try_from(
+                chosen
+                    .iter()
+                    .filter(|(j, ..)| pool[*j].media_id == c.media_id)
+                    .count(),
+            )
+            .unwrap_or(u32::MAX);
+            let key = (c.preferred, effective_score(c.score, from_media));
+            if best.is_none_or(|(_, k)| key > k) {
+                best = Some((i, key));
+            }
+        }
+        let Some((index, _)) = best else { break };
+        done[index] = true;
+        let c = &pool[index];
         let same_media = || {
             chosen
                 .iter()
@@ -468,7 +506,7 @@ fn select(
                 None
             }
         };
-        decisions.push(skip.map(Decision::Skipped));
+        decisions[index] = skip.map(Decision::Skipped);
     }
     Ok((chosen, decisions, remaining))
 }

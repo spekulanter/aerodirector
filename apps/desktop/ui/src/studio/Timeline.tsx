@@ -1050,7 +1050,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
               if (el) clipRefs.current.set(c.clip_id, el);
               else clipRefs.current.delete(c.clip_id);
             }}
-            className={`TimelineClip ${c.protected ? '' : 'generated'} ${selected === c.clip_id ? 'selected' : ''} ${dragClipId === c.clip_id ? 'dragging' : ''} ${trimSession?.clipId === c.clip_id ? 'trimming' : ''} ${c.muted ? 'muted' : ''} ${hoverEdge !== null && hoverEdge.clipId === c.clip_id ? (hoverEdge.edge === 'in' ? 'trim-in' : 'trim-out') : ''}`}
+            className={`TimelineClip ${c.protected ? '' : 'generated'} ${c.transition_in_frames > 0 ? 'hasTransition' : ''} ${c.speed_pct !== 100 ? 'hasSpeed' : ''} ${selected === c.clip_id ? 'selected' : ''} ${dragClipId === c.clip_id ? 'dragging' : ''} ${trimSession?.clipId === c.clip_id ? 'trimming' : ''} ${c.muted ? 'muted' : ''} ${hoverEdge !== null && hoverEdge.clipId === c.clip_id ? (hoverEdge.edge === 'in' ? 'trim-in' : 'trim-out') : ''}`}
             style={{ width: `${clipWidthPx(c.duration, zoom)}px`, minWidth: `${MIN_CLIP_PX}px` }}
             data-clip-start-flicks={c.sequence_start}
             data-clip-end-flicks={clipEnd(c)}
