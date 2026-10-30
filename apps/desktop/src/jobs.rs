@@ -666,7 +666,7 @@ fn start_render(
                     bgm_spec.as_ref(),
                     progress,
                 )
-                .map_err(|_| error("render_failed"))?;
+                .map_err(log_render_failure)?;
                 let mut guard = project.lock().map_err(|_| error("render_failed"))?;
                 live(&mut guard, epoch, &cancel)?;
                 if overwrite {
@@ -703,7 +703,7 @@ fn start_render(
                     &token,
                     progress,
                 )
-                .map_err(|_| error("render_failed"))?;
+                .map_err(log_render_failure)?;
                 (done.path, done.wall_time)
             };
             let cleanup = expected.map(|_| TemporaryOutput::new(path.clone()));
@@ -729,6 +729,13 @@ fn start_render(
         },
     ))
 }
+/// Keep the renderer's detail (FFmpeg's own message) in the log; the UI only
+/// gets the short code.
+fn log_render_failure(e: aero_render::RenderError) -> ApiError {
+    eprintln!("render failed: {e}");
+    error("render_failed")
+}
+
 /// The FFmpeg program every job runs: `AERO_FFMPEG`, else `ffmpeg` on PATH.
 fn ffmpeg_program() -> PathBuf {
     std::env::var_os("AERO_FFMPEG").map_or_else(|| "ffmpeg".into(), PathBuf::from)

@@ -225,6 +225,104 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
 }
 
 #[test]
+fn ffmpeg_dissolve_after_a_plain_cut_keeps_matching_timebases() {
+    let ff = ffmpeg().expect("ffmpeg path");
+    if Command::new(&ff).arg("-version").output().is_err() {
+        return;
+    }
+    let dir = tmp();
+    let source = dir.join("mixed-source.mkv");
+    run(
+        &ff,
+        &[
+            "-v".into(),
+            "error".into(),
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            "testsrc2=size=64x64:rate=30".into(),
+            "-frames:v".into(),
+            "90".into(),
+            "-c:v".into(),
+            "ffv1".into(),
+            source.to_string_lossy().into_owned(),
+        ],
+    );
+    let rate = Rational32::new(30, 1);
+    let segment = |first: i64, count: i64, transition| RenderSegment {
+        media_id: MediaId(1),
+        source_in: ExactTime::new(i128::from(first), 30).unwrap(),
+        source_out: ExactTime::new(i128::from(first + count), 30).unwrap(),
+        seq_start: SeqTime(first * FrameRate::Fps30.frame_flicks()),
+        duration: SeqTime(count * FrameRate::Fps30.frame_flicks()),
+        source_first_frame: first,
+        source_end_frame: first + count,
+        sequence_first_frame: first,
+        frame_count: count as u64,
+        speed_pct: 100,
+        muted: false,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
+        transition_in_frames: transition,
+        transition_kind: aero_core::model::TransitionKind::Fade,
+    };
+    let graph = RenderGraph {
+        frame_rate: rate,
+        resolution: OutputResolution {
+            width: 64,
+            height: 64,
+        },
+        segments: vec![segment(0, 30, 0), segment(30, 30, 0), segment(60, 30, 12)],
+        // Correct dissolve contract: xfade overlaps the previous clip.
+        // offset_frames = prev_frames - transition = 30 - 24 = 6 frames.
+        // offset_secs = 6 frames / 30 fps = 0.2 seconds.
+        // output = offset + transition = 6 + 24 = 30 from first xfade step,
+        // plus remaining second-clip frames: 30 - 24 = 6.
+        // Total = 30 + 6 = 36 = sum(frame_counts) - sum(transitions) = 60 - 24.
+        total_frames: 78,
+        look: Default::default(),
+    };
+    let media = vec![descriptor(&source, rate, Rational32::new(1, 30))];
+    let script = dir.join("mixed.filter");
+    let output = dir.join("mixed-output.mkv");
+    let mut spec = build_spec(
+        &graph,
+        &media,
+        &Resolver,
+        RenderSettings::Export1080p,
+        ff.clone(),
+        &script,
+        &output,
+        Encoder::Libx264,
+        AudioMode::Silent,
+    )
+    .unwrap();
+    force_software_decode(&mut spec);
+    for arg in &mut spec.args {
+        if arg == "libx264" {
+            *arg = "ffv1".into();
+        }
+        if arg == "mp4" {
+            *arg = "matroska".into();
+        }
+    }
+    let child = ffmpeg_command(&spec.program, spec.args.clone())
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    assert_eq!(frame_md5(&ff, &output).len(), graph.total_frames as usize);
+    let filter = std::fs::read_to_string(script).unwrap();
+    assert!(filter.contains("xfade=transition=fade"));
+    assert!(filter.contains("concat=n=2:v=1:a=0,fps=30/1"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
     let Some(ff) = ffmpeg() else { return };
     if Command::new(&ff).arg("-version").output().is_err() {

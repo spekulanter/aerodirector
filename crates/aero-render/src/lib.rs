@@ -548,8 +548,10 @@ fn filter_script_for_decode(
                 ));
                 cumulative_frames += s.frame_count - transition_frames;
             } else {
+                // concat outputs a 1/1000000 timebase, but a later xfade needs both
+                // inputs on the frame timebase, so conform the result with fps.
                 script.push_str(&format!(
-                    "{}{}concat=n=2:v=1:a=0{};\n",
+                    "{}{}concat=n=2:v=1:a=0,fps={fpsn}/{fpsd}{};\n",
                     current_label, video_labels[i], out_label
                 ));
                 cumulative_frames += s.frame_count;
