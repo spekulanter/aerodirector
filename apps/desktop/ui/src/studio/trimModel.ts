@@ -68,9 +68,8 @@ export function trimAction({ clips, selectedId, edge, extend, busy, grid, stepCo
   if (!selectedClip) {
     return { kind: 'disabled', label, reason: 'Selected clip is not on the timeline.' };
   }
-  if (selectedClip.protected) {
-    return { kind: 'disabled', label, reason: 'Clip is protected.' };
-  }
+  // Protection only keeps automatic edits (One Tap, regeneration, AI) away from a
+  // clip; the person editing by hand may always trim it.
 
   // ±N frames in sequence flicks (default 1, Ctrl+bracket uses 5).
   const step = Number(grid) * stepCount;

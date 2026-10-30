@@ -200,15 +200,12 @@ if (unknownMedia.kind === 'ready' && unknownMedia.request.type === 'trim') {
   throw new Error('FAILED: unknownMedia should be ready');
 }
 
-// ─── Guards: protected, busy, unready grid ─────────────────────────────
+// ─── Guards: busy, unready grid (a protected clip is still trimmable by hand) ─────────────────────────────
 
 const protectedClip = clip(A, 0, FRAME * 10, srcIn, srcOut, true);
 const protBox: ClipBox = { clip: protectedClip, left: 0, width: 100 };
 const prot = dragTrimAction({ box: protBox, edge: 'in', startPointerX: 0, pointerX: 10, grid: GRID, busy: false, mediaSourceFlicks: MEDIA });
-assert(prot.kind === 'disabled', 'protected clip is disabled');
-if (prot.kind === 'disabled') {
-  assert(/Protected/.test(prot.reason), `protected reason, got: ${prot.reason}`);
-}
+assert(prot.kind !== 'disabled', 'protected clip can be trimmed by dragging');
 
 const busy = dragTrimAction({ ...base, edge: 'in', startPointerX: 0, pointerX: 10, busy: true });
 assert(busy.kind === 'disabled', 'busy disables');
@@ -293,8 +290,7 @@ if (rightGrab.kind === 'active') {
 
 // Guards surface as disabled starts carrying the model's reason.
 const protectedGrab = beginTrimDrag({ boxes: [{ clip: clip(A, 0, FRAME * 10, srcIn, srcOut, true), left: 0, width: 100 }], clipId: A, pointerX: 4, grid: GRID, busy: false, mediaSourceFlicks: MEDIA });
-assert(protectedGrab.kind === 'disabled', 'protected edge grab is disabled');
-if (protectedGrab.kind === 'disabled') assert(/Protected/.test(protectedGrab.reason), 'protected start reason');
+assert(protectedGrab.kind !== 'disabled', 'protected edge grab is allowed');
 const busyGrab = beginTrimDrag({ boxes: sessionBoxes, clipId: A, pointerX: 4, grid: GRID, busy: true, mediaSourceFlicks: MEDIA });
 assert(busyGrab.kind === 'disabled', 'busy edge grab is disabled');
 const unreadyGrab = beginTrimDrag({ boxes: sessionBoxes, clipId: A, pointerX: 4, grid: null, busy: false, mediaSourceFlicks: MEDIA });

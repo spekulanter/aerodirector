@@ -167,20 +167,17 @@ if (trimB.kind === 'ready' && trimB.request.type === 'trim') {
   throw new Error('FAILED: trimB should be ready with trim request');
 }
 
-// ─── Guard: protected clip ─────────────────────────────────────────────
+// ─── Protected clips are still editable by hand ─────────────────────────────────────────────
 
 const protClips = [clip(A, 0, FRAME * 10, true)];
 const protIn = trimAction({ clips: protClips, selectedId: A, edge: 'in', extend: false, busy: false, grid: GRID });
-assert(protIn.kind === 'disabled', 'protected clip cannot trim in');
-if (protIn.kind === 'disabled') {
-  assert(/protected/i.test(protIn.reason), `protected reason, got: ${protIn.reason}`);
-}
+assert(protIn.kind === 'trim' || protIn.kind === 'ready' || protIn.kind !== 'disabled', 'protected clip can be trimmed by hand (in)');
 
 const protOut = trimAction({ clips: protClips, selectedId: A, edge: 'out', extend: false, busy: false, grid: GRID });
-assert(protOut.kind === 'disabled', 'protected clip cannot trim out');
+assert(protOut.kind !== 'disabled', 'protected clip can be trimmed by hand (out)');
 
 const protExtend = trimAction({ clips: protClips, selectedId: A, edge: 'in', extend: true, busy: false, grid: GRID });
-assert(protExtend.kind === 'disabled', 'protected clip cannot extend (grow)');
+assert(protExtend.kind !== 'disabled', 'protected clip can be extended by hand');
 
 // ─── Empty timeline ────────────────────────────────────────────────────
 
@@ -420,13 +417,10 @@ if (defaultStep.kind === 'ready' && defaultStep.request.type === 'trim') {
   assert(defaultStep.request.delta === FRAME, `default step delta is 1 frame, got ${defaultStep.request.delta}`);
 }
 
-// ─── Multi-frame: protected clip blocks multi-trim ─────────────────────
+// ─── Multi-frame: a protected clip can still be multi-trimmed by hand ──
 
 const protMulti = trimAction({ clips: protClips, selectedId: A, edge: 'in', extend: false, busy: false, grid: GRID, stepCount: 5 });
-assert(protMulti.kind === 'disabled', 'protected clip cannot multi-trim');
-if (protMulti.kind === 'disabled') {
-  assert(/protected/i.test(protMulti.reason), `protected multi reason, got: ${protMulti.reason}`);
-}
+assert(protMulti.kind === 'ready', 'protected clip can multi-trim by hand');
 
 // ─── Multi-frame: various step counts ──────────────────────────────────
 

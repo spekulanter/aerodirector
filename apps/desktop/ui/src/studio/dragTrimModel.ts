@@ -94,9 +94,6 @@ export function dragTrimAction(input: DragTrimInput): DragTrimAction {
 
   if (busy) return { kind: 'disabled', edge, reason: 'Another edit is in progress.' };
   if (grid === null) return { kind: 'disabled', edge, reason: 'Timeline grid is not ready yet.' };
-  if (clip.protected) {
-    return { kind: 'disabled', edge, reason: 'Protected clips cannot be trimmed by dragging.' };
-  }
 
   const duration = clip.duration;
   if (!Number.isSafeInteger(duration) || duration <= 0) {
