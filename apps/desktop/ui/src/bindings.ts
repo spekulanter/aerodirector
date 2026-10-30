@@ -298,6 +298,12 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
  */
 { type: "replace_source"; clip_id: string; media_id: string; source_in: ExactTime } |
 /**
+ * Play a clip faster or slower at a constant speed (50 to 200 percent).
+ * The clip keeps its place, start point and length on the timeline, so the
+ * source it shows grows or shrinks; it must still fit inside the media.
+ */
+{ type: "set_speed"; clip_id: string; speed_pct: number } |
+/**
  * Set per-clip audio gain in dB (-60.0 to +12.0). Only applies when media has audio.
  */
 { type: "set_audio_gain"; clip_id: string; gain_db: number } |
@@ -419,7 +425,11 @@ export type SourceRuleKind =
  */
 export type SrcTime = { ticks: string; time_base: Rational32 }
 export type Thumbnail = { media_id: string; path: string }
-export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime; protected: boolean; muted: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number; transition_kind: TransitionKind }
+export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime;
+/**
+ * Constant playback speed in percent (100 = normal).
+ */
+speed_pct: number; protected: boolean; muted: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number; transition_kind: TransitionKind }
 export type TimelineView = { clips: TimelineClip[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
 /**
  * Per-clip transition style. Every variant maps to a fixed renderer filter name.

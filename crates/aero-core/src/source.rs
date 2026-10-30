@@ -1,4 +1,4 @@
-//! Exact speed-1 source mapping; no frame store or cadence inference.
+//! Exact source mapping with a constant speed; no frame store or cadence inference.
 
 use crate::time::{FLICKS_PER_SECOND, SeqTime, SrcTime, cmp_fractions};
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,8 @@ pub enum SourceMapError {
     TimeBaseMismatch,
     #[error("source range or presentation intervals are malformed")]
     InvalidRange,
+    #[error("clip speed must be between 50% and 200%")]
+    InvalidSpeed,
 }
 
 /// Exact seconds, used for offsets and mapped instants. Public fields permit
@@ -62,6 +64,14 @@ impl ExactTime {
         Ok(())
     }
 
+    /// Multiply by `num/den`, e.g. a speed percentage over 100.
+    pub fn scaled(self, num: i128, den: i128) -> Result<Self, SourceMapError> {
+        self.validate()?;
+        let n = self.num.checked_mul(num).ok_or(SourceMapError::Overflow)?;
+        let d = self.den.checked_mul(den).ok_or(SourceMapError::Overflow)?;
+        Self::new(n, d)
+    }
+
     pub fn from_seq(t: SeqTime) -> Self {
         Self::new(i128::from(t.flicks()), i128::from(FLICKS_PER_SECOND))
             .expect("flick denominator is positive")
@@ -106,14 +116,30 @@ impl ExactTime {
     }
 }
 
+pub const SPEED_NORMAL_PCT: u16 = 100;
+pub const SPEED_MIN_PCT: u16 = 50;
+pub const SPEED_MAX_PCT: u16 = 200;
+
+fn normal_speed() -> u16 {
+    SPEED_NORMAL_PCT
+}
+
+fn is_normal_speed(v: &u16) -> bool {
+    *v == SPEED_NORMAL_PCT
+}
+
 /// Native PTS anchor plus an exact offset at the clip's local sequence zero.
-/// At speed 1, source(local) = anchor + offset + local/F. Sequence placement
+/// source(local) = anchor + offset + local * speed_pct/100. Sequence placement
 /// does not occur in this map: moving/rippling a clip preserves its content.
+/// Speed is a constant whole percentage (absent in files means 100).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceMap {
     pub anchor: SrcTime,
     pub offset: ExactTime,
+    #[serde(default = "normal_speed")]
+    #[serde(skip_serializing_if = "is_normal_speed")]
+    pub speed_pct: u16,
 }
 
 impl SourceMap {
@@ -121,12 +147,21 @@ impl SourceMap {
         Self {
             anchor,
             offset: ExactTime::ZERO,
+            speed_pct: SPEED_NORMAL_PCT,
         }
+    }
+
+    /// Local sequence time scaled to source time by the clip speed.
+    fn scale_local(self, local: ExactTime) -> Result<ExactTime, SourceMapError> {
+        local.scaled(i128::from(self.speed_pct), i128::from(SPEED_NORMAL_PCT))
     }
 
     pub fn validate(self) -> Result<(), SourceMapError> {
         if !self.anchor.time_base.is_valid_time_base() {
             return Err(SourceMapError::InvalidTimeBase);
+        }
+        if !(SPEED_MIN_PCT..=SPEED_MAX_PCT).contains(&self.speed_pct) {
+            return Err(SourceMapError::InvalidSpeed);
         }
         self.offset.validate()
     }
@@ -135,15 +170,19 @@ impl SourceMap {
     pub fn shifted(self, delta: SeqTime) -> Result<Self, SourceMapError> {
         self.validate()?;
         Ok(Self {
-            offset: self.offset.checked_add(ExactTime::from_seq(delta))?,
+            offset: self
+                .offset
+                .checked_add(self.scale_local(ExactTime::from_seq(delta))?)?,
             ..self
         })
     }
 
     pub fn mapped_time(self, local: SeqTime) -> Result<ExactTime, SourceMapError> {
         self.validate()?;
-        ExactTime::from_native(self.anchor)?
-            .checked_add(self.offset.checked_add(ExactTime::from_seq(local))?)
+        ExactTime::from_native(self.anchor)?.checked_add(
+            self.offset
+                .checked_add(self.scale_local(ExactTime::from_seq(local))?)?,
+        )
     }
 }
 

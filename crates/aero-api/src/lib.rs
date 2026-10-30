@@ -126,6 +126,13 @@ pub enum EditRequest {
         media_id: MediaId,
         source_in: ExactTime,
     },
+    /// Play a clip faster or slower at a constant speed (50 to 200 percent).
+    /// The clip keeps its place, start point and length on the timeline, so the
+    /// source it shows grows or shrinks; it must still fit inside the media.
+    SetSpeed {
+        clip_id: ClipId,
+        speed_pct: u16,
+    },
     /// Set per-clip audio gain in dB (-60.0 to +12.0). Only applies when media has audio.
     SetAudioGain {
         clip_id: ClipId,
@@ -178,6 +185,8 @@ pub struct TimelineClip {
     pub duration: SeqTime,
     pub source_in: ExactTime,
     pub source_out: ExactTime,
+    /// Constant playback speed in percent (100 = normal).
+    pub speed_pct: u16,
     pub protected: bool,
     pub muted: bool,
     pub audio_gain_db: f64,
@@ -396,6 +405,7 @@ impl ProjectSession {
             } => vec![*clip_id, *right_clip_id],
             EditRequest::Trim { clip_id, .. }
             | EditRequest::ReplaceSource { clip_id, .. }
+            | EditRequest::SetSpeed { clip_id, .. }
             | EditRequest::Move { clip_id, .. }
             | EditRequest::Reorder { clip_id, .. } => vec![*clip_id],
             EditRequest::RippleDelete { track_id, range } => project
@@ -511,6 +521,7 @@ impl ProjectSession {
                 media_id,
                 source_in,
             } => self.replace_source(clip_id, media_id, source_in)?,
+            EditRequest::SetSpeed { clip_id, speed_pct } => self.set_speed(clip_id, speed_pct)?,
             EditRequest::SetAudioGain { clip_id, gain_db } => Command::SetAudioGain {
                 clip: clip_id,
                 gain_db,
@@ -601,7 +612,11 @@ impl ProjectSession {
             clip_id,
             content: ClipContent::Media {
                 media: media_id,
-                source: SourceMap { anchor, offset },
+                source: SourceMap {
+                    anchor,
+                    offset,
+                    speed_pct: aero_core::source::SPEED_NORMAL_PCT,
+                },
             },
             start: at,
             duration,
@@ -637,6 +652,27 @@ impl ProjectSession {
                 source: SourceMap {
                     anchor: SrcTime::new(0, descriptor.time_base),
                     offset: source_in,
+                    speed_pct: aero_core::source::SPEED_NORMAL_PCT,
+                },
+            },
+        })
+    }
+    fn set_speed(&self, clip_id: ClipId, speed_pct: u16) -> Result<Command, SessionError> {
+        let (_, clip) = self
+            .branch
+            .project()
+            .find_clip(clip_id)
+            .ok_or(SessionError::InvalidSourceRange)?;
+        let ClipContent::Media { media, source } = &clip.content else {
+            return Err(SessionError::InvalidSourceRange);
+        };
+        Ok(Command::ReplaceContent {
+            clip: clip_id,
+            content: ClipContent::Media {
+                media: *media,
+                source: SourceMap {
+                    speed_pct,
+                    ..*source
                 },
             },
         })
@@ -683,6 +719,7 @@ impl ProjectSession {
                         duration: clip.duration(),
                         source_in,
                         source_out,
+                        speed_pct: source.speed_pct,
                         protected: clip.protected,
                         muted: clip.muted,
                         audio_gain_db: clip.audio_gain_db,

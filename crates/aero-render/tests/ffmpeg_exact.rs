@@ -160,6 +160,7 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
         source_end_frame: first + count,
         sequence_first_frame: first,
         frame_count: count as u64,
+        speed_pct: 100,
         muted: false,
         audio_gain_db: 0.0,
         audio_fade_in: SeqTime::ZERO,
@@ -288,6 +289,7 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
                 source_end_frame: 30,
                 sequence_first_frame: i * 24,
                 frame_count: 30,
+                speed_pct: 100,
                 muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
@@ -441,6 +443,7 @@ fn ffmpeg_cut_reorder_is_frame_exact() {
             source_end_frame: first + 10,
             sequence_first_frame: seq,
             frame_count: 10,
+            speed_pct: 100,
             muted: false,
             audio_gain_db: 0.0,
             audio_fade_in: SeqTime::ZERO,
@@ -569,6 +572,7 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
         source_end_frame: 60,
         sequence_first_frame: 0,
         frame_count: 30,
+        speed_pct: 100,
         muted: false,
         audio_gain_db: 0.0,
         audio_fade_in: SeqTime::ZERO,
@@ -687,6 +691,7 @@ fn ffmpeg_deep_seek_is_frame_exact() {
         source_end_frame: first + count,
         sequence_first_frame: 0,
         frame_count: count as u64,
+        speed_pct: 100,
         muted: false,
         audio_gain_db: 0.0,
         audio_fade_in: SeqTime::ZERO,
@@ -772,4 +777,148 @@ fn ffmpeg_deep_seek_is_frame_exact() {
     assert_eq!(actual.len(), count as usize);
     assert_eq!(actual, expected);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Export `seq_frames` programme frames of `source` (30 fps, 32x32) starting at
+/// source frame `first`, spanning `span` source frames, and return frame hashes.
+#[allow(clippy::too_many_arguments)]
+fn export_speed(
+    ff: &Path,
+    dir: &Path,
+    source: &Path,
+    name: &str,
+    first: i64,
+    span: i64,
+    seq_frames: i64,
+    speed_pct: u32,
+) -> Vec<String> {
+    let rate = FrameRate::Fps30;
+    let segment = RenderSegment {
+        media_id: MediaId(1),
+        source_in: ExactTime::new(i128::from(first), 30).unwrap(),
+        source_out: ExactTime::new(i128::from(first + span), 30).unwrap(),
+        seq_start: SeqTime::ZERO,
+        duration: SeqTime(seq_frames * rate.frame_flicks()),
+        source_first_frame: first,
+        source_end_frame: first + span,
+        sequence_first_frame: 0,
+        frame_count: seq_frames as u64,
+        speed_pct,
+        muted: false,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
+        transition_in_frames: 0,
+        transition_kind: aero_core::model::TransitionKind::Fade,
+    };
+    let graph = RenderGraph {
+        frame_rate: Rational32::new(30, 1),
+        resolution: OutputResolution {
+            width: 32,
+            height: 32,
+        },
+        segments: vec![segment],
+        total_frames: seq_frames as u64,
+        look: Default::default(),
+    };
+    let mut media = vec![descriptor(
+        source,
+        Rational32::new(30, 1),
+        Rational32::new(1, 30),
+    )];
+    media[0].frame_count = 300;
+    let output = dir.join(format!("{name}.mkv"));
+    let mut spec = build_spec(
+        &graph,
+        &media,
+        &Resolver,
+        RenderSettings::Export1080p,
+        ff.to_path_buf(),
+        &dir.join(format!("{name}.filter")),
+        &output,
+        Encoder::Libx264,
+        AudioMode::Silent,
+    )
+    .unwrap();
+    force_software_decode(&mut spec);
+    for i in 0..spec.args.len() {
+        if spec.args[i] == "libx264" {
+            spec.args[i] = "ffv1".into()
+        }
+        if spec.args[i] == "mp4" {
+            spec.args[i] = "matroska".into()
+        }
+    }
+    let child = Command::new(&spec.program)
+        .args(&spec.args)
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    frame_md5(ff, &output)
+}
+
+/// Constant speed keeps the programme length and picks the right source frames:
+/// 2x takes every second frame, 0.5x shows every frame twice. The oracle is the
+/// same pipeline at normal speed over the whole source.
+#[test]
+fn ffmpeg_constant_speed_selects_the_expected_source_frames() {
+    let Some(ff) = ffmpeg() else { return };
+    if Command::new(&ff).arg("-version").output().is_err() {
+        return;
+    }
+    let dir = tmp();
+    let source = dir.join("speed.nut");
+    run(
+        &ff,
+        &[
+            "-v".into(),
+            "error".into(),
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            "color=c=gray:size=32x32:rate=30,geq=lum=16+mod(N*3\\,200):cb=128:cr=128".into(),
+            "-frames:v".into(),
+            "300".into(),
+            "-c:v".into(),
+            "ffv1".into(),
+            "-g".into(),
+            "30".into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+            source.to_string_lossy().into_owned(),
+        ],
+    );
+    let all = export_speed(&ff, &dir, &source, "all", 0, 300, 300, 100);
+    assert_eq!(all.len(), 300);
+    let distinct: std::collections::HashSet<_> = all[60..120].iter().collect();
+    assert_eq!(distinct.len(), 60, "source frames must be distinct");
+    let (first, seq_frames) = (60i64, 30i64);
+    for (speed_pct, span) in [(200u32, 60i64), (50, 15)] {
+        let got = export_speed(
+            &ff,
+            &dir,
+            &source,
+            &format!("speed{speed_pct}"),
+            first,
+            span,
+            seq_frames,
+            speed_pct,
+        );
+        assert_eq!(got.len(), seq_frames as usize, "speed {speed_pct}");
+        let picked: Vec<Option<usize>> = got
+            .iter()
+            .map(|g| all.iter().position(|a| a == g))
+            .collect();
+        let expected: Vec<Option<usize>> = (0..seq_frames)
+            .map(|j| {
+                let src = if speed_pct == 200 { 2 * j } else { j / 2 };
+                Some((first + src) as usize)
+            })
+            .collect();
+        assert_eq!(picked, expected, "speed {speed_pct}");
+    }
 }

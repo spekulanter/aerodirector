@@ -35,6 +35,8 @@ pub struct RenderSegment {
     pub source_end_frame: i64,
     pub sequence_first_frame: i64,
     pub frame_count: u64,
+    /// Constant playback speed in percent (100 = normal).
+    pub speed_pct: u32,
     pub muted: bool,
     pub audio_gain_db: f64,
     pub audio_fade_in: SeqTime,
@@ -137,8 +139,13 @@ impl RenderGraph {
                 .checked_mul(source_rate_den)
                 .and_then(|v| v.checked_mul(i128::from(FLICKS_PER_SECOND)))
                 .ok_or(RenderError::InexactBoundary)?;
+            // The source span is the sequence span times speed/100.
             let sequence_duration = i128::from(clip.duration.0)
                 .checked_mul(source_rate_num)
+                .and_then(|v| v.checked_mul(i128::from(clip.speed_pct)))
+                .ok_or(RenderError::InexactBoundary)?;
+            let source_duration = source_duration
+                .checked_mul(100)
                 .ok_or(RenderError::InexactBoundary)?;
             if source_duration != sequence_duration {
                 return Err(RenderError::InexactBoundary);
@@ -158,6 +165,7 @@ impl RenderGraph {
                 source_end_frame: source_end,
                 sequence_first_frame: seq_first,
                 frame_count: count,
+                speed_pct: u32::from(clip.speed_pct),
                 muted: clip.muted,
                 audio_gain_db: clip.audio_gain_db,
                 audio_fade_in: clip.audio_fade_in,
@@ -390,11 +398,12 @@ fn filter_script_for_decode(
                 )
             };
             script.push_str(&format!(
-                "[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS{resize}[v{i}];\n",
-                s.source_end_frame - s.source_first_frame
+                "[{i}:v:0]trim=end_frame={},setpts={}{resize}[v{i}];\n",
+                s.source_end_frame - s.source_first_frame,
+                video_setpts(s.speed_pct, m.frame_rate)
             ));
         } else {
-            script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p[v{i}];\n",s.source_end_frame-s.source_first_frame));
+            script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts={},scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p[v{i}];\n",s.source_end_frame-s.source_first_frame,video_setpts(s.speed_pct, m.frame_rate)));
         }
         video_labels.push(format!("[v{i}]"));
 
@@ -422,6 +431,14 @@ fn filter_script_for_decode(
                     "atrim=start={}.{:04}:end={}.{:04},asetpts=PTS-STARTPTS",
                     start_secs, start_frac, end_secs, end_frac
                 );
+                if s.speed_pct != 100 {
+                    // atempo keeps pitch; its 0.5..=2.0 range covers every speed.
+                    audio_filters.push_str(&format!(
+                        ",atempo={}.{:02},asetpts=PTS-STARTPTS",
+                        s.speed_pct / 100,
+                        s.speed_pct % 100
+                    ));
+                }
 
                 if s.muted {
                     audio_filters.push_str(",volume=0");
@@ -464,7 +481,9 @@ fn filter_script_for_decode(
                 let duration_us = (i128::from(s.source_end_frame - s.source_first_frame)
                     * i128::from(m.frame_rate.den)
                     * 1_000_000
-                    / i128::from(m.frame_rate.num))
+                    * 100
+                    / i128::from(m.frame_rate.num)
+                    / i128::from(s.speed_pct))
                 .max(1);
                 let dur_secs = (duration_us / 1_000_000) as u64;
                 let dur_frac = ((duration_us % 1_000_000) / 100) as u64;
@@ -646,6 +665,21 @@ fn filter_script_for_decode(
 ///
 /// Callers that need the actual FFmpeg output duration (which is shorter than
 /// the timeline extent due to xfade overlaps) can use this function.
+/// `setpts` expression that retimes a trimmed clip to its programme speed.
+/// Off normal speed the timestamps are rebuilt from the frame counter and the
+/// source rate, so container timestamp rounding cannot make `fps` pick frames
+/// unevenly.
+fn video_setpts(speed_pct: u32, source_rate: Rational32) -> String {
+    if speed_pct == 100 {
+        "PTS-STARTPTS".to_string()
+    } else {
+        format!(
+            "N*{}*100/({}*{speed_pct}*TB)",
+            source_rate.den, source_rate.num
+        )
+    }
+}
+
 fn compute_effective_transition_overlap(segments: &[RenderSegment]) -> u64 {
     if segments.len() <= 1 {
         return 0;
@@ -1599,6 +1633,7 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 0,
                 frame_count: 30,
+                speed_pct: 100,
                 muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
@@ -1784,6 +1819,7 @@ mod tests {
             source_end_frame: first + count,
             sequence_first_frame: first,
             frame_count: count as u64,
+            speed_pct: 100,
             muted: false,
             audio_gain_db: 0.0,
             audio_fade_in: SeqTime::ZERO,
@@ -1859,6 +1895,7 @@ mod tests {
             source_end_frame: first + count,
             sequence_first_frame: first,
             frame_count: count as u64,
+            speed_pct: 100,
             muted: false,
             audio_gain_db: 0.0,
             audio_fade_in: SeqTime::ZERO,
@@ -1939,6 +1976,7 @@ mod tests {
             source_end_frame: first + count,
             sequence_first_frame: first,
             frame_count: count as u64,
+            speed_pct: 100,
             muted: false,
             audio_gain_db: 0.0,
             audio_fade_in: SeqTime::ZERO,
@@ -2046,6 +2084,7 @@ mod tests {
             source_end_frame: first + count,
             sequence_first_frame: first,
             frame_count: count as u64,
+            speed_pct: 100,
             muted: false,
             audio_gain_db: 0.0,
             audio_fade_in: SeqTime::ZERO,
@@ -2106,6 +2145,7 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 0,
                 frame_count: 30,
+                speed_pct: 100,
                 muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
@@ -2123,6 +2163,7 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 30,
                 frame_count: 30,
+                speed_pct: 100,
                 muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
@@ -2244,6 +2285,7 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 0,
                 frame_count: 30,
+                speed_pct: 100,
                 muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
@@ -2312,6 +2354,7 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 0,
                 frame_count: 30,
+                speed_pct: 100,
                 muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
@@ -2569,6 +2612,7 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 0,
                 frame_count: 30,
+                speed_pct: 100,
                 muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
@@ -2586,6 +2630,7 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 30,
                 frame_count: 30,
+                speed_pct: 100,
                 muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
@@ -2603,6 +2648,7 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 60,
                 frame_count: 30,
+                speed_pct: 100,
                 muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
@@ -2718,6 +2764,80 @@ mod tests {
     }
 
     #[test]
+    fn clip_speed_retimes_video_and_audio() {
+        let segment = |speed_pct: u32, source_frames: i64| RenderSegment {
+            media_id: MediaId(1),
+            source_in: ExactTime::ZERO,
+            source_out: ExactTime::new(i128::from(source_frames), 30).unwrap(),
+            seq_start: SeqTime::ZERO,
+            duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
+            source_first_frame: 0,
+            source_end_frame: source_frames,
+            sequence_first_frame: 0,
+            frame_count: 30,
+            speed_pct,
+            muted: false,
+            audio_gain_db: 0.0,
+            audio_fade_in: SeqTime::ZERO,
+            audio_fade_out: SeqTime::ZERO,
+            transition_in_frames: 0,
+            transition_kind: aero_core::model::TransitionKind::Fade,
+        };
+        let media = vec![MediaDescriptor {
+            id: MediaId(1),
+            original_path: "test.mp4".into(),
+            proxy_path: None,
+            frame_rate: Rational32::new(30, 1),
+            time_base: Rational32::new(1, 30),
+            frame_count: 90,
+            duration: SrcTime::new(90, Rational32::new(1, 30)),
+            resolution: Resolution {
+                width: 64,
+                height: 64,
+            },
+            has_audio: true,
+            dji_summary: None,
+            srt_path: None,
+        }];
+        struct R;
+        impl MediaResolver for R {
+            fn resolve(&self, _: &MediaDescriptor, _: MediaQuality) -> Option<PathBuf> {
+                Some("test.mp4".into())
+            }
+        }
+        let script = |seg: RenderSegment| {
+            let g = RenderGraph {
+                frame_rate: Rational32::new(30, 1),
+                resolution: OutputResolution {
+                    width: 64,
+                    height: 64,
+                },
+                segments: vec![seg],
+                total_frames: 30,
+                look: Default::default(),
+            };
+            filter_script_with_bgm(
+                &g,
+                &media,
+                &R,
+                RenderSettings::Export1080p,
+                AudioMode::SourceAudio,
+                None,
+            )
+            .unwrap()
+        };
+        let normal = script(segment(100, 30));
+        assert!(normal.contains("trim=end_frame=30,setpts=PTS-STARTPTS,"));
+        assert!(!normal.contains("atempo"));
+        let fast = script(segment(200, 60));
+        assert!(fast.contains("trim=end_frame=60,setpts=N*1*100/(30*200*TB),"));
+        assert!(fast.contains("atempo=2.00,asetpts=PTS-STARTPTS"));
+        let slow = script(segment(50, 15));
+        assert!(slow.contains("trim=end_frame=15,setpts=N*1*100/(30*50*TB),"));
+        assert!(slow.contains("atempo=0.50,"));
+    }
+
+    #[test]
     fn creative_look_grades_the_programme_after_the_cut() {
         let mut g = RenderGraph {
             frame_rate: Rational32::new(30, 1),
@@ -2735,6 +2855,7 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 0,
                 frame_count: 30,
+                speed_pct: 100,
                 muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,

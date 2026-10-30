@@ -169,6 +169,7 @@ fn project_json(session: &ProjectSession) -> Result<Value, String> {
             "protected": c.protected,
             "muted": c.muted,
             "transition_in_frames": c.transition_in_frames,
+            "speed_percent": c.speed_pct,
         }));
     }
     let pins: Vec<Value> = view
@@ -298,6 +299,14 @@ struct ReplaceParams {
     media_id: String,
     /// First source frame to show; the clip keeps its length.
     source_in_frame: i64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct SpeedParams {
+    expected_revision: u64,
+    clip_id: String,
+    /// 50 (half speed) to 200 (double speed); 100 is normal.
+    speed_percent: u16,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -480,6 +489,19 @@ impl AeroMcp {
                 clip_id: id(&p.clip_id, "clip_id")?,
                 frames: p.frames,
                 kind,
+            };
+            Ok((vec![request], json!({})))
+        })
+    }
+
+    #[tool(
+        description = "Play an unprotected clip at a constant speed of 50 to 200 percent. The clip keeps its place and length on the timeline, so it shows more (faster) or less (slower) of the source and must still fit inside the media."
+    )]
+    fn set_speed(&self, Parameters(p): Parameters<SpeedParams>) -> Result<String, String> {
+        self.edit(p.expected_revision, |_| {
+            let request = EditRequest::SetSpeed {
+                clip_id: id(&p.clip_id, "clip_id")?,
+                speed_pct: p.speed_percent,
             };
             Ok((vec![request], json!({})))
         })

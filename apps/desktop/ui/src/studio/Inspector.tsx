@@ -164,6 +164,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onOneTap, onImport, d
           <AudioSection key={clip.clip_id} clip={clip} edit={edit} />
           <TransitionPresetSection key={`transition-preset-${clip.clip_id}`} clip={clip} sequenceRate={sequenceRate} edit={edit} busy={busy} mode={mode} />
           <TransitionSection key={`transition-${clip.clip_id}`} clip={clip} edit={edit} />
+          <SpeedSection key={`speed-${clip.clip_id}`} clip={clip} edit={edit} busy={busy} />
           <div style={{ marginTop: 'var(--space-3)', padding: 'var(--space-3)', backgroundColor: 'var(--color-bg-secondary)', borderRadius: '4px' }}>
             <div style={{ fontSize: '12px', fontWeight: 500, marginBottom: 'var(--space-2)' }}>Clip Audio</div>
             <Button
@@ -769,6 +770,48 @@ function BackgroundMusicSection({ bgm, edit }: BackgroundMusicSectionProps) {
         <Button onClick={() => void handlePickFile()} style={{ fontSize: '11px', width: '100%' }}>
           Choose audio file…
         </Button>
+      )}
+    </div>
+  );
+}
+
+const SPEED_CHOICES = [50, 75, 100, 125, 150, 200];
+
+interface SpeedSectionProps {
+  clip: TimelineClip;
+  edit: (request: EditRequest) => Promise<boolean>;
+  busy: boolean;
+}
+
+/** Constant clip speed. The clip keeps its length on the timeline, so faster
+ *  shows more of the source and slower shows less. */
+function SpeedSection({ clip, edit, busy }: SpeedSectionProps) {
+  const [failed, setFailed] = useState(false);
+  const current = clip.speed_pct;
+  const choices = SPEED_CHOICES.includes(current) ? SPEED_CHOICES : [...SPEED_CHOICES, current].sort((a, b) => a - b);
+  return (
+    <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 'var(--space-2)' }}>
+      <h4 style={{ fontSize: '13px', marginBottom: 'var(--space-2)' }}>Speed</h4>
+      <select
+        aria-label="Clip speed"
+        value={current}
+        disabled={busy}
+        onChange={(e) => {
+          setFailed(false);
+          void edit({ type: 'set_speed', clip_id: clip.clip_id, speed_pct: Number(e.target.value) }).then((ok) => {
+            if (!ok) setFailed(true);
+          });
+        }}
+        style={{ fontSize: '11px' }}
+      >
+        {choices.map((pct) => (
+          <option key={pct} value={pct}>{pct / 100}×{pct === 100 ? ' (normal)' : ''}</option>
+        ))}
+      </select>
+      {failed && (
+        <div role="alert" style={{ fontSize: '10px', color: 'var(--color-danger, #c0392b)' }}>
+          Not applied: the faster clip would run past the end of the source.
+        </div>
       )}
     </div>
   );

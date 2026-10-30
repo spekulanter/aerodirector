@@ -561,6 +561,7 @@ fn digest_covers_source_anchor_offset_and_every_edit_argument() {
         source: SourceMap {
             anchor: SrcTime::new(i64::MAX, Rational32::new(1, 90000)),
             offset: ExactTime::new(1, 3).unwrap(),
+            speed_pct: 100,
         },
     };
     let add = Command::AddClip {
@@ -728,6 +729,7 @@ fn validation_rejects_unreduced_offset_and_invalid_time_base() {
     let valid_source = SourceMap {
         anchor: SrcTime::new(100, Rational32::new(1, 90000)),
         offset: ExactTime::new(1, 3).unwrap(),
+        speed_pct: 100,
     };
     assert!(make(valid_source).is_ok());
 

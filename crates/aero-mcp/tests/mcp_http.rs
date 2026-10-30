@@ -173,6 +173,7 @@ async fn tools_edit_the_project_and_respect_protection() {
         "replace_source",
         "set_transition",
         "set_look",
+        "set_speed",
         "protect_clip",
         "pin_range",
         "undo",
@@ -372,5 +373,46 @@ async fn job_tools_start_typed_jobs_without_paths() {
         .await;
     assert!(result.is_err() || result.unwrap().is_error == Some(true));
     assert_eq!(host.jobs.lock().unwrap().len(), 2);
+    ct.cancel();
+}
+
+#[tokio::test]
+async fn set_speed_changes_playback_but_not_the_clip_length() {
+    let host = Arc::new(TestHost {
+        session: Mutex::new(Some(session())),
+        saved: Mutex::new(0),
+        jobs: Mutex::new(Vec::new()),
+    });
+    let (uri, ct) = start(host).await;
+    let c = client(&uri).await;
+    let (_, p) = call(&c, "get_project", json!({})).await;
+    let (err, v) = call(
+        &c,
+        "append_clip",
+        json!({"expected_revision": rev(&p), "media_id": "med_0000000000000002",
+               "source_in_frame": 0, "source_out_frame": 100}),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let (_, p) = call(&c, "get_project", json!({})).await;
+    let clip = p["clips"][0]["clip_id"].as_str().unwrap().to_string();
+    let (err, v) = call(
+        &c,
+        "set_speed",
+        json!({"expected_revision": rev(&p), "clip_id": clip, "speed_percent": 200}),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let (_, p) = call(&c, "get_project", json!({})).await;
+    assert_eq!(p["clips"][0]["speed_percent"], 200);
+    assert_eq!(p["clips"][0]["duration_frames"], 100);
+    assert_eq!(p["clips"][0]["source_out_frame"], "200");
+    let (err, _) = call(
+        &c,
+        "set_speed",
+        json!({"expected_revision": rev(&p), "clip_id": clip, "speed_percent": 500}),
+    )
+    .await;
+    assert!(err);
     ct.cancel();
 }

@@ -134,7 +134,11 @@ fn malformed_and_overflow_maps_reject_without_touching_history() {
         clip_id: ClipId(id),
         content: ClipContent::Media {
             media: MediaId(4),
-            source: SourceMap { anchor, offset },
+            source: SourceMap {
+                anchor,
+                offset,
+                speed_pct: 100,
+            },
         },
         start: SeqTime::ZERO,
         duration: SeqTime(10 * f),
