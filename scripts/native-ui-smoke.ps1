@@ -1393,7 +1393,7 @@ function Main-Flow {
 
     # 1. Home screen.
     [void](Assert (DomWait "!!document.querySelector('.ModeChip--native')" 15) 'NATIVE mode chip present')
-    [void](Assert ((Dom "document.body.innerText.includes('No project open.')") -eq $true) 'home shows no project open')
+    [void](Assert ((Dom "document.body.innerText.includes('No project open.') || document.body.innerText.includes('Open:')") -eq $true) 'home shows the project state (none, or the remembered last project)')
 
     # 2. New Project modal -> Create -> Studio.
     if (-not (Dom-ClickButton 'New Project')) { Fatal 'cannot open New Project modal' }
