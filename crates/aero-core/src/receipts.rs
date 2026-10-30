@@ -468,6 +468,10 @@ enum ReceiptCommand {
         rule: crate::model::SourceRule,
         add: bool,
     },
+    ReplaceContent {
+        clip: ClipId,
+        content: ClipContent,
+    },
     SetAudioGain {
         clip: ClipId,
         gain_db: f64,
@@ -552,6 +556,7 @@ impl From<Command> for ReceiptCommand {
                 add,
             },
             Command::ToggleSourceRule { rule, add } => Self::ToggleSourceRule { rule, add },
+            Command::ReplaceContent { clip, content } => Self::ReplaceContent { clip, content },
             Command::SetAudioGain { clip, gain_db } => Self::SetAudioGain { clip, gain_db },
             Command::SetAudioFadeIn { clip, duration } => Self::SetAudioFadeIn { clip, duration },
             Command::SetAudioFadeOut { clip, duration } => Self::SetAudioFadeOut { clip, duration },
@@ -620,6 +625,9 @@ impl From<ReceiptCommand> for Command {
                 add,
             },
             ReceiptCommand::ToggleSourceRule { rule, add } => Self::ToggleSourceRule { rule, add },
+            ReceiptCommand::ReplaceContent { clip, content } => {
+                Self::ReplaceContent { clip, content }
+            }
             ReceiptCommand::SetAudioGain { clip, gain_db } => Self::SetAudioGain { clip, gain_db },
             ReceiptCommand::SetAudioFadeIn { clip, duration } => {
                 Self::SetAudioFadeIn { clip, duration }

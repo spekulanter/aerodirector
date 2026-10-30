@@ -118,6 +118,14 @@ pub enum EditRequest {
         source_out: ExactTime,
         enabled: bool,
     },
+    /// Show a different part of the media (or other media) in a clip, keeping
+    /// its place, length, protection, audio settings and transition. The source
+    /// starts at `source_in` and runs for the clip's current duration.
+    ReplaceSource {
+        clip_id: ClipId,
+        media_id: MediaId,
+        source_in: ExactTime,
+    },
     /// Set per-clip audio gain in dB (-60.0 to +12.0). Only applies when media has audio.
     SetAudioGain {
         clip_id: ClipId,
@@ -383,6 +391,7 @@ impl ProjectSession {
                 ..
             } => vec![*clip_id, *right_clip_id],
             EditRequest::Trim { clip_id, .. }
+            | EditRequest::ReplaceSource { clip_id, .. }
             | EditRequest::Move { clip_id, .. }
             | EditRequest::Reorder { clip_id, .. } => vec![*clip_id],
             EditRequest::RippleDelete { track_id, range } => project
@@ -493,6 +502,11 @@ impl ProjectSession {
                 },
                 add: enabled,
             },
+            EditRequest::ReplaceSource {
+                clip_id,
+                media_id,
+                source_in,
+            } => self.replace_source(clip_id, media_id, source_in)?,
             EditRequest::SetAudioGain { clip_id, gain_db } => Command::SetAudioGain {
                 clip: clip_id,
                 gain_db,
@@ -587,6 +601,39 @@ impl ProjectSession {
             start: at,
             duration,
             protected: true,
+        })
+    }
+    fn replace_source(
+        &self,
+        clip_id: ClipId,
+        media_id: MediaId,
+        source_in: ExactTime,
+    ) -> Result<Command, SessionError> {
+        let descriptor = self
+            .media
+            .iter()
+            .find(|m| m.id == media_id)
+            .ok_or(SessionError::UnknownMedia(media_id))?;
+        if source_in.validate().is_err() {
+            return Err(SessionError::InvalidSourceRange);
+        }
+        let (_, clip) = self
+            .branch
+            .project()
+            .find_clip(clip_id)
+            .ok_or(SessionError::InvalidSourceRange)?;
+        if !matches!(clip.content, ClipContent::Media { .. }) {
+            return Err(SessionError::InvalidSourceRange);
+        }
+        Ok(Command::ReplaceContent {
+            clip: clip_id,
+            content: ClipContent::Media {
+                media: media_id,
+                source: SourceMap {
+                    anchor: SrcTime::new(0, descriptor.time_base),
+                    offset: source_in,
+                },
+            },
         })
     }
     pub fn undo(&mut self, expected_revision: Rev) -> Result<Rev, SessionError> {

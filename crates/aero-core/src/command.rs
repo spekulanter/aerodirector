@@ -85,6 +85,10 @@ pub enum Command {
         rule: crate::model::SourceRule,
         add: bool,
     },
+    /// Swap what a clip shows while keeping its sequence range, protection,
+    /// audio settings and transition. The new content must map onto the same
+    /// duration; validation rejects a source range outside the media.
+    ReplaceContent { clip: ClipId, content: ClipContent },
     /// Set per-clip audio gain in dB.
     SetAudioGain { clip: ClipId, gain_db: f64 },
     /// Set per-clip audio fade-in duration.
@@ -119,6 +123,7 @@ impl Command {
             Command::ToggleMute { .. } => "toggle_mute",
             Command::TogglePinnedRange { .. } => "toggle_pinned_range",
             Command::ToggleSourceRule { .. } => "toggle_source_rule",
+            Command::ReplaceContent { .. } => "replace_content",
             Command::SetAudioGain { .. } => "set_audio_gain",
             Command::SetAudioFadeIn { .. } => "set_audio_fade_in",
             Command::SetAudioFadeOut { .. } => "set_audio_fade_out",
@@ -502,6 +507,13 @@ impl Compiler {
                     before: self.work.source_rules.clone(),
                     after,
                 });
+                Ok(())
+            }
+            Command::ReplaceContent { clip, content } => {
+                let (track, _, c) = self.locate(*clip)?;
+                let mut after = c.clone();
+                after.content = content.clone();
+                self.update(track, &c, after);
                 Ok(())
             }
             Command::SetAudioGain { clip, gain_db } => {
