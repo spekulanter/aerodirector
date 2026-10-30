@@ -231,6 +231,19 @@ regeneration?: RegenSummary | null;
  * User-visible explanation when an export completed with degraded output.
  */
 warning?: string | null }
+/**
+ * One project-wide creative look applied to the whole programme at render time.
+ * Every variant maps to a fixed renderer filter; callers cannot supply filter text.
+ */
+export type CreativeLook =
+/**
+ * No grading: the footage is rendered as shot.
+ */
+"none" |
+/**
+ * Slightly warmer, a little more contrast and colour.
+ */
+"warm_cinematic"
 export type Edge = "in" | "out"
 export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange } |
 /**
@@ -273,8 +286,9 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
 { type: "set_transition"; clip_id: string; frames: number; kind: TransitionKind } |
 /**
  * Set or clear the project-level background music track.
+ * Set the project-wide creative look (rendered into preview and export).
  */
-{ type: "set_background_music"; file_path: string | null; volume_db: number }
+{ type: "set_look"; look: CreativeLook } | { type: "set_background_music"; file_path: string | null; volume_db: number }
 /**
  * Exact seconds, used for offsets and mapped instants. Public fields permit
  * typed validation of untrusted input. Canonical form is reduced, den > 0;
@@ -320,7 +334,7 @@ export type ProjectSettings = {
  * The sequence's exact rational frame rate (e.g. `"30000/1001"`).
  */
 sequence_rate: FrameRate }
-export type ProjectState = { revision: RevisionState; timeline: TimelineView; media: MediaDescriptor[]; project_path: string | null; dirty: boolean; thumbnails: Thumbnail[]; background_music: BackgroundMusicState | null }
+export type ProjectState = { revision: RevisionState; timeline: TimelineView; media: MediaDescriptor[]; project_path: string | null; dirty: boolean; thumbnails: Thumbnail[]; background_music: BackgroundMusicState | null; look: CreativeLook }
 /**
  * A positive rational number `num / den`, used for stream time bases.
  */

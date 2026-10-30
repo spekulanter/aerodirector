@@ -49,6 +49,8 @@ pub struct RenderGraph {
     pub resolution: OutputResolution,
     pub segments: Vec<RenderSegment>,
     pub total_frames: u64,
+    /// Creative look graded over the whole programme.
+    pub look: aero_core::model::CreativeLook,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -80,7 +82,10 @@ impl RenderGraph {
         let timeline = session
             .timeline_view()
             .map_err(|e| RenderError::Process(e.to_string()))?;
-        Self::from_read_models(&timeline, session.media_list(), frame_rate, resolution)
+        let mut graph =
+            Self::from_read_models(&timeline, session.media_list(), frame_rate, resolution)?;
+        graph.look = session.look();
+        Ok(graph)
     }
 
     pub fn from_read_models(
@@ -176,6 +181,7 @@ impl RenderGraph {
             resolution,
             segments,
             total_frames,
+            look: aero_core::model::CreativeLook::None,
         })
     }
 }
@@ -619,6 +625,16 @@ fn filter_script_for_decode(
         // Mix BGM with clip audio: duration=first uses clip audio length,
         // normalize=0 preserves original levels without renormalization.
         script.push_str("[outa][bgm]amix=inputs=2:duration=first:normalize=0[outa]\n");
+    }
+
+    // Creative look: grade the finished programme picture. The closed enum maps
+    // to a fixed filter chain, so no free-form text reaches FFmpeg.
+    if let Some(look_filter) = graph.look.video_filter() {
+        script = script.replacen("[outv]", "[vlook]", 1);
+        if !script.trim_end().ends_with(';') {
+            script = format!("{};\n", script.trim_end());
+        }
+        script.push_str(&format!("[vlook]{look_filter}[outv]\n"));
     }
 
     Ok(script)
@@ -1591,6 +1607,7 @@ mod tests {
                 transition_kind: aero_core::model::TransitionKind::Fade,
             }],
             total_frames: 30,
+            look: Default::default(),
         };
 
         let media_with_audio = vec![MediaDescriptor {
@@ -1782,6 +1799,7 @@ mod tests {
             },
             segments: vec![segment(0, 30, 0), segment(30, 30, 24)],
             total_frames: 36,
+            look: Default::default(),
         };
         let media = vec![MediaDescriptor {
             id: MediaId(1),
@@ -1858,6 +1876,7 @@ mod tests {
             },
             segments: vec![segment(0, 30, 10), segment(30, 30, 24)],
             total_frames: 0, // Will be computed by from_read_models logic
+            look: Default::default(),
         };
         // Manually compute expected: sum(frame_counts) - effective_transitions(1..n)
         // = (30 + 30) - 24 = 36. First segment's 10 is ignored.
@@ -1887,6 +1906,7 @@ mod tests {
             },
             segments: vec![segment(0, 30, 10), segment(30, 30, 0)],
             total_frames: 0,
+            look: Default::default(),
         };
         let has_transitions_first_only = graph_first_only
             .segments
@@ -1948,6 +1968,7 @@ mod tests {
             },
             segments: segments.clone(),
             total_frames: 30 + 20 - effective_overlap, // 30 frames expected
+            look: Default::default(),
         };
         let media = vec![MediaDescriptor {
             id: MediaId(1),
@@ -2118,6 +2139,7 @@ mod tests {
             },
             segments: segments.clone(),
             total_frames: 60,
+            look: Default::default(),
         };
         let media = vec![
             MediaDescriptor {
@@ -2230,6 +2252,7 @@ mod tests {
                 transition_kind: aero_core::model::TransitionKind::Fade,
             }],
             total_frames: 30,
+            look: Default::default(),
         };
         let media = vec![MediaDescriptor {
             id: MediaId(1),
@@ -2297,6 +2320,7 @@ mod tests {
                 transition_kind: aero_core::model::TransitionKind::Fade,
             }],
             total_frames: 30,
+            look: Default::default(),
         };
 
         let media = vec![MediaDescriptor {
@@ -2595,6 +2619,7 @@ mod tests {
             },
             segments: segments.clone(),
             total_frames: 90,
+            look: Default::default(),
         };
         let media = vec![
             MediaDescriptor {
@@ -2690,5 +2715,92 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn creative_look_grades_the_programme_after_the_cut() {
+        let mut g = RenderGraph {
+            frame_rate: Rational32::new(30, 1),
+            resolution: OutputResolution {
+                width: 64,
+                height: 64,
+            },
+            segments: vec![RenderSegment {
+                media_id: MediaId(1),
+                source_in: ExactTime::new(0, 30).unwrap(),
+                source_out: ExactTime::new(30, 30).unwrap(),
+                seq_start: SeqTime::ZERO,
+                duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
+                source_first_frame: 0,
+                source_end_frame: 30,
+                sequence_first_frame: 0,
+                frame_count: 30,
+                muted: false,
+                audio_gain_db: 0.0,
+                audio_fade_in: SeqTime::ZERO,
+                audio_fade_out: SeqTime::ZERO,
+                transition_in_frames: 0,
+                transition_kind: aero_core::model::TransitionKind::Fade,
+            }],
+            total_frames: 30,
+            look: Default::default(),
+        };
+        let media = vec![MediaDescriptor {
+            id: MediaId(1),
+            original_path: "test.mp4".into(),
+            proxy_path: None,
+            frame_rate: Rational32::new(30, 1),
+            time_base: Rational32::new(1, 30),
+            frame_count: 30,
+            duration: SrcTime::new(30, Rational32::new(1, 30)),
+            resolution: Resolution {
+                width: 64,
+                height: 64,
+            },
+            has_audio: false,
+            dji_summary: None,
+            srt_path: None,
+        }];
+        struct R;
+        impl MediaResolver for R {
+            fn resolve(&self, _: &MediaDescriptor, _: MediaQuality) -> Option<PathBuf> {
+                Some("test.mp4".into())
+            }
+        }
+        let plain = filter_script_with_bgm(
+            &g,
+            &media,
+            &R,
+            RenderSettings::Export1080p,
+            AudioMode::Silent,
+            None,
+        )
+        .unwrap();
+        assert!(!plain.contains("vlook"));
+        assert!(plain.contains("[outv]"));
+
+        g.look = aero_core::model::CreativeLook::WarmCinematic;
+        let graded = filter_script_with_bgm(
+            &g,
+            &media,
+            &R,
+            RenderSettings::Export1080p,
+            AudioMode::Silent,
+            None,
+        )
+        .unwrap();
+        let filter = aero_core::model::CreativeLook::WarmCinematic
+            .video_filter()
+            .unwrap();
+        assert_eq!(
+            graded.matches("[outv]").count(),
+            1,
+            "one final picture label"
+        );
+        assert!(graded.contains("concat=n=1:v=1:a=0[vlook];"), "{graded}");
+        assert!(
+            graded.ends_with(&format!("[vlook]{filter}[outv]\n")),
+            "{graded}"
+        );
     }
 }

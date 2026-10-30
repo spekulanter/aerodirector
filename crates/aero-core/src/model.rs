@@ -20,6 +20,35 @@ use crate::time::{
 /// Audio item boundaries are 48 kHz sample multiples (14,700 flicks).
 pub const AUDIO_GRID: SampleRate = SampleRate::Hz48000;
 
+/// One project-wide creative look applied to the whole programme at render time.
+/// Every variant maps to a fixed renderer filter; callers cannot supply filter text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum CreativeLook {
+    /// No grading: the footage is rendered as shot.
+    #[default]
+    None,
+    /// Slightly warmer, a little more contrast and colour.
+    WarmCinematic,
+}
+
+impl CreativeLook {
+    /// Fixed FFmpeg video filter chain for this look, or `None` for no grading.
+    pub const fn video_filter(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::WarmCinematic => Some(
+                "eq=contrast=1.06:saturation=1.12,colorbalance=rs=0.03:bs=-0.04:rm=0.02:bm=-0.03",
+            ),
+        }
+    }
+}
+
+pub fn is_default_look(value: &CreativeLook) -> bool {
+    *value == CreativeLook::None
+}
+
 /// Per-clip transition style. Every variant maps to a fixed renderer filter name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -318,6 +347,10 @@ pub struct Project {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_music: Option<BackgroundMusic>,
+    /// Creative look applied to the whole programme at render time.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "is_default_look")]
+    pub look: CreativeLook,
 }
 
 /// Fixed MVP track IDs: V1, V2, T1, A1, A2, A3.
@@ -345,6 +378,7 @@ impl Project {
             pinned_ranges: Vec::new(),
             source_rules: Vec::new(),
             background_music: None,
+            look: CreativeLook::None,
         }
     }
 

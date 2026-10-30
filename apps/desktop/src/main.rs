@@ -207,6 +207,7 @@ pub struct ProjectState {
     pub dirty: bool,
     pub thumbnails: Vec<jobs::Thumbnail>,
     pub background_music: Option<BackgroundMusicState>,
+    pub look: aero_core::model::CreativeLook,
 }
 
 #[derive(Clone, Debug, Serialize, Type)]
@@ -324,6 +325,7 @@ fn get_state_inner(state: &AppState) -> Result<ProjectState, ApiError> {
             .map(|p| p.to_string_lossy().into_owned()),
         dirty: project.dirty,
         thumbnails: jobs::thumbnails(project.session.media_list()),
+        look: project.session.look(),
         background_music: project
             .session
             .background_music()

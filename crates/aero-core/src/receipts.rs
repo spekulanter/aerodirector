@@ -496,6 +496,9 @@ enum ReceiptCommand {
         file_path: Option<std::path::PathBuf>,
         volume_db: f64,
     },
+    SetLook {
+        look: crate::model::CreativeLook,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -570,6 +573,7 @@ impl From<Command> for ReceiptCommand {
                 file_path,
                 volume_db,
             },
+            Command::SetLook { look } => Self::SetLook { look },
         }
     }
 }
@@ -645,6 +649,7 @@ impl From<ReceiptCommand> for Command {
                 file_path,
                 volume_db,
             },
+            ReceiptCommand::SetLook { look } => Self::SetLook { look },
         }
     }
 }

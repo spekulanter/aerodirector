@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{ClipId, TrackId};
-use crate::model::{BackgroundMusic, Clip, PinnedRange, Project, SourceRule};
+use crate::model::{BackgroundMusic, Clip, CreativeLook, PinnedRange, Project, SourceRule};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -36,6 +36,10 @@ pub enum Op {
     UpdateBackgroundMusic {
         before: Option<BackgroundMusic>,
         after: Option<BackgroundMusic>,
+    },
+    UpdateLook {
+        before: CreativeLook,
+        after: CreativeLook,
     },
 }
 
@@ -70,6 +74,10 @@ impl Op {
             Op::UpdateBackgroundMusic { before, after } => Op::UpdateBackgroundMusic {
                 before: after.clone(),
                 after: before.clone(),
+            },
+            Op::UpdateLook { before, after } => Op::UpdateLook {
+                before: *after,
+                after: *before,
             },
         }
     }
@@ -126,6 +134,12 @@ impl Op {
                     return Err(OpError::ProjectMetaPrecondition);
                 }
                 project.background_music = after.clone();
+            }
+            Op::UpdateLook { before, after } => {
+                if project.look != *before {
+                    return Err(OpError::ProjectMetaPrecondition);
+                }
+                project.look = *after;
             }
         }
         Ok(())

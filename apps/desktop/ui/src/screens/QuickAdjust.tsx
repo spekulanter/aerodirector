@@ -6,7 +6,7 @@ import { ErrorBanner } from '../components/ErrorBanner';
 import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { nativeApi } from '../api/native';
-import type { RegenScope } from '../bindings';
+import type { CreativeLook, RegenScope } from '../bindings';
 import { classifyJob, parseTargetSeconds } from './oneTapModel';
 import {
   quickAdjustEligibilityMessage,
@@ -55,6 +55,12 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : JSON.stringify(e));
     }
+  };
+  // The look is a project-wide undoable edit, applied at once and rendered into
+  // the preview and every export.
+  const handleLook = async (look: CreativeLook) => {
+    if (look === (state?.look ?? 'none')) return;
+    await edit({ type: 'set_look', look });
   };
   const handleClearSoundtrack = async () => {
     await edit({ type: 'set_background_music', file_path: null, volume_db: 0 });
@@ -271,6 +277,22 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
                 </>
               )}
             </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label><strong>Look</strong></label>
+            {([['none', 'None (as shot)'], ['warm_cinematic', 'Warm cinematic']] as const).map(([value, label]) => (
+              <label key={value}>
+                <input
+                  type="radio"
+                  name="creative-look"
+                  disabled={editBusy}
+                  checked={(state?.look ?? 'none') === value}
+                  onChange={() => void handleLook(value)}
+                />
+                {label}
+              </label>
+            ))}
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>

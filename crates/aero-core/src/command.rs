@@ -14,8 +14,8 @@ use std::cmp::Ordering;
 
 use crate::ids::{ClipId, TrackId};
 use crate::model::{
-    AUDIO_GRID, BackgroundMusic, Clip, ClipContent, MediaRegistry, Project, ValidationError,
-    validate,
+    AUDIO_GRID, BackgroundMusic, Clip, ClipContent, CreativeLook, MediaRegistry, Project,
+    ValidationError, validate,
 };
 use crate::op::{Op, OpGroup};
 use crate::time::{MAX_SEQUENCE_FLICKS, SeqRange, SeqTime};
@@ -106,6 +106,8 @@ pub enum Command {
         file_path: Option<std::path::PathBuf>,
         volume_db: f64,
     },
+    /// Set the project-wide creative look.
+    SetLook { look: CreativeLook },
 }
 
 impl Command {
@@ -129,6 +131,7 @@ impl Command {
             Command::SetAudioFadeOut { .. } => "set_audio_fade_out",
             Command::SetTransition { .. } => "set_transition",
             Command::SetBackgroundMusic { .. } => "set_background_music",
+            Command::SetLook { .. } => "set_look",
         }
     }
 }
@@ -558,6 +561,17 @@ impl Compiler {
                     return Err(CommandError::NoChange);
                 }
                 self.emit(Op::UpdateBackgroundMusic { before, after });
+                Ok(())
+            }
+            Command::SetLook { look } => {
+                let before = self.work.look;
+                if before == *look {
+                    return Err(CommandError::NoChange);
+                }
+                self.emit(Op::UpdateLook {
+                    before,
+                    after: *look,
+                });
                 Ok(())
             }
         }

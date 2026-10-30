@@ -181,6 +181,7 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
         // plus remaining second-clip frames: 30 - 24 = 6.
         // Total = 30 + 6 = 36 = sum(frame_counts) - sum(transitions) = 60 - 24.
         total_frames: 36,
+        look: Default::default(),
     };
     let media = vec![descriptor(&source, rate, Rational32::new(1, 30))];
     let script = dir.join("dissolve.filter");
@@ -296,6 +297,7 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
             })
             .collect(),
         total_frames: 78,
+        look: Default::default(),
     };
     let mut media_descriptor = descriptor(&source, rate, Rational32::new(1, 30));
     // Deliberately silent source audio verifies that the BGM still makes it
@@ -456,6 +458,7 @@ fn ffmpeg_cut_reorder_is_frame_exact() {
         },
         segments: segs,
         total_frames: 30,
+        look: Default::default(),
     };
     let media = vec![descriptor(
         &source,
@@ -581,6 +584,7 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
         },
         segments: vec![segment],
         total_frames: 30,
+        look: Default::default(),
     };
     let media = vec![descriptor(
         &source,
@@ -698,6 +702,7 @@ fn ffmpeg_deep_seek_is_frame_exact() {
         },
         segments: vec![segment],
         total_frames: count as u64,
+        look: Default::default(),
     };
     let mut media = vec![descriptor(
         &source,

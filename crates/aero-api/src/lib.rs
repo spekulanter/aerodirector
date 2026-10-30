@@ -149,6 +149,10 @@ pub enum EditRequest {
         kind: aero_core::model::TransitionKind,
     },
     /// Set or clear the project-level background music track.
+    /// Set the project-wide creative look (rendered into preview and export).
+    SetLook {
+        look: aero_core::model::CreativeLook,
+    },
     SetBackgroundMusic {
         file_path: Option<String>,
         volume_db: f64,
@@ -528,6 +532,7 @@ impl ProjectSession {
                 frames,
                 kind,
             },
+            EditRequest::SetLook { look } => Command::SetLook { look },
             EditRequest::SetBackgroundMusic {
                 file_path,
                 volume_db,
@@ -653,6 +658,9 @@ impl ProjectSession {
     }
     pub fn media_list(&self) -> &[MediaDescriptor] {
         &self.media
+    }
+    pub fn look(&self) -> aero_core::model::CreativeLook {
+        self.branch.project().look
     }
     pub fn background_music(&self) -> Option<&aero_core::model::BackgroundMusic> {
         self.branch.project().background_music.as_ref()

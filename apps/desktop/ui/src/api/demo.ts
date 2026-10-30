@@ -37,6 +37,7 @@ function demoState(): ProjectState {
     dirty: true,
     thumbnails: [],
     background_music: null,
+    look: 'none',
   };
 }
 
@@ -74,6 +75,7 @@ export const demoApi = {
       request.type === 'set_pinned_range' ||
       request.type === 'set_source_rule' ||
       request.type === 'replace_source' ||
+      request.type === 'set_look' ||
       request.type === 'set_audio_gain' ||
       request.type === 'set_audio_fade_in' ||
       request.type === 'set_audio_fade_out' ||

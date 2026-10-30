@@ -514,6 +514,7 @@ fn default_export_is_silent() {
         },
         segments: vec![segment],
         total_frames: 30,
+        look: Default::default(),
     };
 
     let media = vec![MediaDescriptor {
@@ -614,6 +615,7 @@ fn source_audio_export_includes_audio_stream() {
         },
         segments: vec![segment],
         total_frames: 30,
+        look: Default::default(),
     };
 
     let media = vec![MediaDescriptor {
@@ -756,6 +758,7 @@ fn mixed_audio_timeline_synthesizes_silence() {
         },
         segments: vec![segment1, segment2],
         total_frames: 60,
+        look: Default::default(),
     };
 
     let media = vec![
@@ -974,6 +977,7 @@ fn audio_trim_matches_video_trim() {
         },
         segments: vec![segment],
         total_frames: 30,
+        look: Default::default(),
     };
 
     let media = vec![MediaDescriptor {
@@ -1095,6 +1099,7 @@ fn audio_trim_with_offset_over_one_second() {
         },
         segments: vec![segment],
         total_frames: 30,
+        look: Default::default(),
     };
 
     let media = vec![MediaDescriptor {
@@ -1238,6 +1243,7 @@ fn render_with_audio_params(
         },
         segments: vec![segment],
         total_frames: frames as u64,
+        look: Default::default(),
     };
 
     let media = vec![MediaDescriptor {
@@ -1483,6 +1489,7 @@ fn sub_millisecond_fade_preserved_in_filter_script() {
         },
         segments: vec![segment],
         total_frames: frames as u64,
+        look: Default::default(),
     };
 
     let media = vec![MediaDescriptor {
