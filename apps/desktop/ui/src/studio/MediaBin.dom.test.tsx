@@ -369,4 +369,38 @@ describe('MediaBin DOM behavior', () => {
 
     expect(onPick).not.toHaveBeenCalled();
   });
+
+  it('Escape clears an existing selection', async () => {
+    const onClearSelection = vi.fn();
+    const { container } = render(
+      <MediaBin media={ITEMS} selectedId="m1" onPick={() => {}} onClearSelection={onClearSelection} />,
+    );
+
+    const listbox = container.querySelector('[role="listbox"]') as HTMLElement;
+    const firstItem = container.querySelector('[role="option"]') as HTMLElement;
+    firstItem.focus();
+    await act(async () => {
+      fireKey(listbox, 'Escape');
+      await flushEffects();
+    });
+
+    expect(onClearSelection).toHaveBeenCalledOnce();
+  });
+
+  it('Escape does not clear when nothing is selected', async () => {
+    const onClearSelection = vi.fn();
+    const { container } = render(
+      <MediaBin media={ITEMS} selectedId={null} onPick={() => {}} onClearSelection={onClearSelection} />,
+    );
+
+    const listbox = container.querySelector('[role="listbox"]') as HTMLElement;
+    const firstItem = container.querySelector('[role="option"]') as HTMLElement;
+    firstItem.focus();
+    await act(async () => {
+      fireKey(listbox, 'Escape');
+      await flushEffects();
+    });
+
+    expect(onClearSelection).not.toHaveBeenCalled();
+  });
 });

@@ -91,10 +91,16 @@ export function planContextSummary(
   durationSeconds: number,
   mediaCount: number,
   clipCount: number,
+  bookendFade?: 'None' | 'Short' | 'Normal' | 'Long',
 ): string {
   if (kind === 'OneTap') {
     const noun = mediaCount === 1 ? 'media item' : 'media items';
-    return `Create a ${durationSeconds}s ${style} from ${mediaCount} ${noun}`;
+    const fadeSummary = bookendFade === 'None'
+      ? ' (no audio fade)'
+      : bookendFade && bookendFade !== 'Normal'
+        ? ` with ${bookendFade.toLowerCase()} audio fade`
+        : '';
+    return `Create a ${durationSeconds}s ${style}${fadeSummary} from ${mediaCount} ${noun}`;
   }
   const clipNoun = clipCount === 1 ? 'clip' : 'clips';
   return `Regenerate tail (${clipCount} ${clipNoun} on timeline) — ${durationSeconds}s ${style}`;

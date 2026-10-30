@@ -35,6 +35,7 @@ pub struct RenderSegment {
     pub source_end_frame: i64,
     pub sequence_first_frame: i64,
     pub frame_count: u64,
+    pub muted: bool,
     pub audio_gain_db: f64,
     pub audio_fade_in: SeqTime,
     pub audio_fade_out: SeqTime,
@@ -152,6 +153,7 @@ impl RenderGraph {
                 source_end_frame: source_end,
                 sequence_first_frame: seq_first,
                 frame_count: count,
+                muted: clip.muted,
                 audio_gain_db: clip.audio_gain_db,
                 audio_fade_in: clip.audio_fade_in,
                 audio_fade_out: clip.audio_fade_out,
@@ -215,8 +217,12 @@ fn midpoint_seek(frame: i64, fps_num: i32, fps_den: i32) -> Result<String, Rende
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderSettings {
     Preview,
+    ExportSource,
+    Export720p,
     Export1080p,
     Export4K30,
+    Export1080pVertical,
+    Export4KVertical,
 }
 
 /// Audio inclusion mode for export.
@@ -405,40 +411,44 @@ fn filter_script_for_decode(
                 let end_secs = (end_us / 1_000_000) as u64;
                 let end_frac = ((end_us % 1_000_000) / 100) as u64;
 
-                // Build audio filter chain: atrim + asetpts + optional gain/fades
+                // Build audio filter chain: trim, then mute or apply gain/fades.
                 let mut audio_filters = format!(
                     "atrim=start={}.{:04}:end={}.{:04},asetpts=PTS-STARTPTS",
                     start_secs, start_frac, end_secs, end_frac
                 );
 
-                // Apply gain if non-zero
-                if s.audio_gain_db.abs() > f64::EPSILON {
-                    audio_filters.push_str(&format!(",volume={:.1}dB", s.audio_gain_db));
-                }
+                if s.muted {
+                    audio_filters.push_str(",volume=0");
+                } else {
+                    // Apply gain if non-zero.
+                    if s.audio_gain_db.abs() > f64::EPSILON {
+                        audio_filters.push_str(&format!(",volume={:.1}dB", s.audio_gain_db));
+                    }
 
-                // Apply fade-in if non-zero
-                if s.audio_fade_in.0 > 0 {
-                    #[allow(clippy::float_arithmetic)]
-                    let fade_duration_secs = s.audio_fade_in.0 as f64 / 705_600_000.0;
-                    // 6 decimal places preserves sub-millisecond grid-aligned
-                    // fades (1 sample at 48kHz ≈ 0.000021s). With 3 decimals,
-                    // fades under 0.5ms become d=0.000 and are silently dropped.
-                    audio_filters
-                        .push_str(&format!(",afade=t=in:st=0:d={:.6}", fade_duration_secs));
-                }
+                    // Apply fade-in if non-zero.
+                    if s.audio_fade_in.0 > 0 {
+                        #[allow(clippy::float_arithmetic)]
+                        let fade_duration_secs = s.audio_fade_in.0 as f64 / 705_600_000.0;
+                        // 6 decimal places preserves sub-millisecond grid-aligned
+                        // fades (1 sample at 48kHz ≈ 0.000021s). With 3 decimals,
+                        // fades under 0.5ms become d=0.000 and are silently dropped.
+                        audio_filters
+                            .push_str(&format!(",afade=t=in:st=0:d={:.6}", fade_duration_secs));
+                    }
 
-                // Apply fade-out if non-zero
-                if s.audio_fade_out.0 > 0 {
-                    #[allow(clippy::float_arithmetic)]
-                    let clip_duration_secs = (s.duration.0 as f64) / 705_600_000.0;
-                    #[allow(clippy::float_arithmetic)]
-                    let fade_duration_secs = s.audio_fade_out.0 as f64 / 705_600_000.0;
-                    #[allow(clippy::float_arithmetic)]
-                    let fade_start = clip_duration_secs - fade_duration_secs;
-                    audio_filters.push_str(&format!(
-                        ",afade=t=out:st={:.6}:d={:.6}",
-                        fade_start, fade_duration_secs
-                    ));
+                    // Apply fade-out if non-zero.
+                    if s.audio_fade_out.0 > 0 {
+                        #[allow(clippy::float_arithmetic)]
+                        let clip_duration_secs = (s.duration.0 as f64) / 705_600_000.0;
+                        #[allow(clippy::float_arithmetic)]
+                        let fade_duration_secs = s.audio_fade_out.0 as f64 / 705_600_000.0;
+                        #[allow(clippy::float_arithmetic)]
+                        let fade_start = clip_duration_secs - fade_duration_secs;
+                        audio_filters.push_str(&format!(
+                            ",afade=t=out:st={:.6}:d={:.6}",
+                            fade_start, fade_duration_secs
+                        ));
+                    }
                 }
 
                 script.push_str(&format!("[{i}:a:0]{audio_filters}[a{i}];\n"));
@@ -842,8 +852,12 @@ fn build_spec_with_decode(
 fn bitrate(s: RenderSettings) -> &'static str {
     match s {
         RenderSettings::Preview => "1500k",
+        RenderSettings::ExportSource => "16M",
+        RenderSettings::Export720p => "8M",
         RenderSettings::Export1080p => "16M",
         RenderSettings::Export4K30 => "60M",
+        RenderSettings::Export1080pVertical => "16M",
+        RenderSettings::Export4KVertical => "60M",
     }
 }
 
@@ -1247,6 +1261,17 @@ mod tests {
         ids::{ClipId, ProjectId},
         time::SrcTime,
     };
+
+    #[test]
+    fn export_resolution_presets_use_expected_bitrates() {
+        assert_eq!(bitrate(RenderSettings::ExportSource), "16M");
+        assert_eq!(bitrate(RenderSettings::Export720p), "8M");
+        assert_eq!(bitrate(RenderSettings::Export1080p), "16M");
+        assert_eq!(bitrate(RenderSettings::Export4K30), "60M");
+        assert_eq!(bitrate(RenderSettings::Export1080pVertical), "16M");
+        assert_eq!(bitrate(RenderSettings::Export4KVertical), "60M");
+    }
+
     fn session(
         rate: FrameRate,
         src_rate: (i32, i32),
@@ -1558,6 +1583,7 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 0,
                 frame_count: 30,
+                muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
@@ -1624,6 +1650,24 @@ mod tests {
             script_audio.contains("[outv][outa]"),
             "should have audio output"
         );
+
+        // A muted clip must keep its audio segment aligned for concat while
+        // suppressing both its source level and any per-clip gain/fades.
+        let mut muted_graph = g.clone();
+        muted_graph.segments[0].muted = true;
+        muted_graph.segments[0].audio_gain_db = 6.0;
+        muted_graph.segments[0].audio_fade_in = SeqTime(FrameRate::Fps29_97.frame_flicks());
+        let script_muted = filter_script(
+            &muted_graph,
+            &media_with_audio,
+            &DescriptorResolver,
+            RenderSettings::Export1080p,
+            AudioMode::SourceAudio,
+        )
+        .expect("filter_script for muted audio should succeed");
+        assert!(script_muted.contains("asetpts=PTS-STARTPTS,volume=0[a0]"));
+        assert!(!script_muted.contains("volume=6.0dB"));
+        assert!(!script_muted.contains("afade="));
 
         // Test 2: SourceAudio with no-audio source synthesizes silence
         let script_silent = filter_script(
@@ -1723,6 +1767,7 @@ mod tests {
             source_end_frame: first + count,
             sequence_first_frame: first,
             frame_count: count as u64,
+            muted: false,
             audio_gain_db: 0.0,
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
@@ -1796,6 +1841,7 @@ mod tests {
             source_end_frame: first + count,
             sequence_first_frame: first,
             frame_count: count as u64,
+            muted: false,
             audio_gain_db: 0.0,
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
@@ -1873,6 +1919,7 @@ mod tests {
             source_end_frame: first + count,
             sequence_first_frame: first,
             frame_count: count as u64,
+            muted: false,
             audio_gain_db: 0.0,
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
@@ -1978,6 +2025,7 @@ mod tests {
             source_end_frame: first + count,
             sequence_first_frame: first,
             frame_count: count as u64,
+            muted: false,
             audio_gain_db: 0.0,
             audio_fade_in: SeqTime::ZERO,
             audio_fade_out: SeqTime::ZERO,
@@ -2037,6 +2085,7 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 0,
                 frame_count: 30,
+                muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
@@ -2053,6 +2102,7 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 30,
                 frame_count: 30,
+                muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
@@ -2172,6 +2222,7 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 0,
                 frame_count: 30,
+                muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
@@ -2238,6 +2289,7 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 0,
                 frame_count: 30,
+                muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
@@ -2493,6 +2545,7 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 0,
                 frame_count: 30,
+                muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
@@ -2509,6 +2562,7 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 30,
                 frame_count: 30,
+                muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,
@@ -2525,6 +2579,7 @@ mod tests {
                 source_end_frame: 30,
                 sequence_first_frame: 60,
                 frame_count: 30,
+                muted: false,
                 audio_gain_db: 0.0,
                 audio_fade_in: SeqTime::ZERO,
                 audio_fade_out: SeqTime::ZERO,

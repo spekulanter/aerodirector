@@ -10,6 +10,10 @@ import {
   canEditExportSettings,
   canShowInFolder,
   computeExportProgress,
+  resolutionPresetToBackend,
+  isVerticalPreset,
+  formatResolutionDimensions,
+  RESOLUTION_PRESETS,
 } from './exportModel.ts';
 import type { JobStatus } from '../bindings.ts';
 
@@ -20,6 +24,21 @@ function assert(cond: boolean, what: string) {
 // Default save-dialog names follow the preset.
 assert(defaultExportName('Export1080p') === 'export-1080p.mp4', '1080p default name');
 assert(defaultExportName('Export4K30') === 'export-4k.mp4', '4K default name');
+assert(defaultExportName('ExportSource') === 'export-source.mp4', 'source default name');
+assert(defaultExportName('Export720p') === 'export-720p.mp4', '720p default name');
+assert(defaultExportName('Export1080pVertical') === 'export-1080p-vertical.mp4', 'vertical 1080p default name');
+assert(defaultExportName('Export4KVertical') === 'export-4k-vertical.mp4', 'vertical 4K default name');
+
+assert(resolutionPresetToBackend('Source') === 'ExportSource', 'Source maps to source rendering');
+assert(resolutionPresetToBackend('720p') === 'Export720p', '720p maps to 720p rendering');
+assert(resolutionPresetToBackend('1080p') === 'Export1080p', '1080p maps to 1080p rendering');
+assert(resolutionPresetToBackend('4K') === 'Export4K30', '4K maps to 4K rendering');
+assert(resolutionPresetToBackend('1080pVertical') === 'Export1080pVertical', 'vertical 1080p maps correctly');
+assert(resolutionPresetToBackend('4KVertical') === 'Export4KVertical', 'vertical 4K maps correctly');
+assert(RESOLUTION_PRESETS.Source.width === null, 'Source does not hard-code output dimensions');
+assert(formatResolutionDimensions('4KVertical') === '2160×3840', 'vertical dimensions are explicit');
+assert(isVerticalPreset('1080pVertical') && isVerticalPreset('4KVertical'), 'vertical formats are identified');
+assert(!isVerticalPreset('Source') && !isVerticalPreset('4K'), 'landscape/source formats are not vertical');
 
 // Choose Output: a picked path becomes the visible destination.
 assert(applyPickerResult(null, '/videos/out.mp4') === '/videos/out.mp4', 'first pick adopts the path');

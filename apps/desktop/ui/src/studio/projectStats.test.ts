@@ -4,10 +4,6 @@ import { computeProjectStats, formatClipCount, formatMediaCount, formatProjectSu
 import { formatSeqTime, parseFrameRate } from '../api/time.ts';
 import type { MediaDescriptor, TimelineClip } from '../bindings.ts';
 
-function assert(cond: boolean, what: string) {
-  if (!cond) throw new Error(`FAILED: ${what}`);
-}
-
 function assertEqual(actual: unknown, expected: unknown, what: string) {
   if (actual !== expected) throw new Error(`FAILED: ${what} — expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
 }

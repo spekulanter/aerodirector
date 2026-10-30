@@ -129,9 +129,9 @@ async exportPreset(preset: ExportPreset, outPath: string, overwrite: boolean, in
  * Build and apply a One Tap initial timeline. The plan is applied by the
  * backend only (never replayed by the UI), as one revision on an empty timeline.
  */
-async oneTap(expectedRevision: string, style: OneTapStyle, targetSeconds: number) : Promise<Result<number, ApiError>> {
+async oneTap(expectedRevision: string, style: OneTapStyle, targetSeconds: number, bookendFade: OneTapBookendFade) : Promise<Result<number, ApiError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("one_tap", { expectedRevision, style, targetSeconds }) };
+    return { status: "ok", data: await TAURI_INVOKE("one_tap", { expectedRevision, style, targetSeconds, bookendFade }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -177,22 +177,29 @@ async jobStatus(id: number) : Promise<Result<JobStatus, ApiError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Open the containing folder of an exported file in Explorer, selecting it.
+ * Uses SHOpenFolderAndSelectItems to avoid explorer.exe command-line quoting
+ * issues with paths containing spaces. Returns an error on failure.
+ */
 async revealInExplorer(path: string) : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("reveal_in_explorer", { path }) };
-    } catch (e) {
+} catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
 /**
  * Open the containing directory of `path` in the platform file manager,
- * selecting the file where the OS supports it.
+ * selecting the file where the OS supports it. The path is passed as a
+ * process argument — never interpolated into a shell string — so special
+ * characters in file names are safe.
  */
 async showInFolder(path: string) : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("show_in_folder", { path }) };
-    } catch (e) {
+} catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
@@ -210,6 +217,7 @@ async showInFolder(path: string) : Promise<Result<null, ApiError>> {
 /** user-defined types **/
 
 export type ApiError = { code: string; message: string }
+export type BackgroundMusicState = { file_path: string; volume_db: number }
 export type Completion = { path: string | null; revision: string | null; wall_time_ms: number; imported: string[]; thumbnails: Thumbnail[];
 /**
  * Present only for One Tap; other job completions are unchanged.
@@ -218,7 +226,11 @@ one_tap?: OneTapSummary | null;
 /**
  * Present only for tail regeneration; other job completions are unchanged.
  */
-regeneration?: RegenSummary | null; warning?: string | null }
+regeneration?: RegenSummary | null;
+/**
+ * User-visible explanation when an export completed with degraded output.
+ */
+warning?: string | null }
 export type Edge = "in" | "out"
 export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange } |
 /**
@@ -256,20 +268,20 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
  */
 { type: "set_audio_fade_out"; clip_id: string; duration: number } |
 /**
+ * Set per-clip transition duration and kind (0 = hard cut).
+ */
+{ type: "set_transition"; clip_id: string; frames: number; kind: TransitionKind } |
+/**
  * Set or clear the project-level background music track.
  */
-{ type: "set_background_music"; file_path: string | null; volume_db: number } |
-/**
- * Set per-clip transition duration in frames (0 = hard cut).
- */
-{ type: "set_transition"; clip_id: string; frames: number; kind: TransitionKind }
+{ type: "set_background_music"; file_path: string | null; volume_db: number }
 /**
  * Exact seconds, used for offsets and mapped instants. Public fields permit
  * typed validation of untrusted input. Canonical form is reduced, den > 0;
  * zero is 0/1. Both components serialize as canonical decimal strings.
  */
 export type ExactTime = { num: string; den: string }
-export type ExportPreset = "Export1080p" | "Export4K30"
+export type ExportPreset = "ExportSource" | "Export720p" | "Export1080p" | "Export4K30" | "Export1080pVertical" | "Export4KVertical"
 /**
  * Supported sequence frame rates, all exact rationals (PROJECT_FORMAT).
  */
@@ -279,6 +291,7 @@ export type JobState = "Queued" | "Running" | "Done" | "Failed" | "Cancelled"
 export type JobStatus = { id: number; kind: JobKind; state: JobState; percent: number | null; frames_done: number | null; total_frames: number | null; completion: Completion | null; error: ApiError | null }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
 export type MediaDescriptor = { id: string; original_path: string; proxy_path: string | null; frame_rate: Rational32; time_base: Rational32; frame_count: number; duration: SrcTime; resolution: Resolution; has_audio: boolean; dji_summary: JsonValue | null; srt_path: string | null }
+export type OneTapBookendFade = "None" | "Short" | "Normal" | "Long"
 export type OneTapShortfall = "InsufficientCandidates" | "BatchLimit"
 export type OneTapStyle = "Cinematic" | "Highlight"
 /**
@@ -308,7 +321,6 @@ export type ProjectSettings = {
  */
 sequence_rate: FrameRate }
 export type ProjectState = { revision: RevisionState; timeline: TimelineView; media: MediaDescriptor[]; project_path: string | null; dirty: boolean; thumbnails: Thumbnail[]; background_music: BackgroundMusicState | null }
-export type BackgroundMusicState = { file_path: string; volume_db: number }
 /**
  * A positive rational number `num / den`, used for stream time bases.
  */
@@ -353,7 +365,9 @@ export type SrcTime = { ticks: string; time_base: Rational32 }
 export type Thumbnail = { media_id: string; path: string }
 export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime; protected: boolean; muted: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number; transition_kind: TransitionKind }
 export type TimelineView = { clips: TimelineClip[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
-/** Fixed transition styles; each maps to a renderer filter allowlisted in Rust. */
+/**
+ * Per-clip transition style. Every variant maps to a fixed renderer filter name.
+ */
 export type TransitionKind = "fade" | "wipeleft" | "wiperight" | "wipeup" | "wipedown" | "slideleft" | "slideright" | "slideup" | "slidedown"
 
 /** tauri-specta globals **/

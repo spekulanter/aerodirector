@@ -8,12 +8,19 @@
 // combined with the current preset's default name (supplied by the caller)
 // so the user sees a fresh filename in the same location.
 import type { ExportPreset } from '../bindings';
+import type { ExportResolutionPreset } from './exportModel';
 
 const PRESET_KEY = 'aerodirector:exportPreset';
+const RESOLUTION_PRESET_KEY = 'aerodirector:exportResolutionPreset';
 const OUTPUT_DIR_KEY = 'aerodirector:exportOutputDir';
 
 const VALID_PRESETS: ReadonlySet<string> = new Set(['Export1080p', 'Export4K30']);
 const DEFAULT_PRESET: ExportPreset = 'Export1080p';
+// Keep the pre-existing 1080p output as the default for users upgrading.
+const VALID_RESOLUTION_PRESETS: ReadonlySet<string> = new Set([
+  'Source', '720p', '1080p', '4K', '1080pVertical', '4KVertical',
+]);
+const DEFAULT_RESOLUTION_PRESET: ExportResolutionPreset = '1080p';
 
 // Extract the directory portion of a full file path. Returns null when the
 // path has no separable directory (bare filename, empty, or root-only).
@@ -85,8 +92,12 @@ export function savePreset(preset: ExportPreset): void {
 // addition is visible rather than silently blank.
 export function formatPresetLabel(preset: ExportPreset): string {
   switch (preset) {
+    case 'ExportSource': return 'Source (Project Resolution)';
+    case 'Export720p': return '720p HD';
     case 'Export1080p': return '1080p Full HD';
     case 'Export4K30': return '4K Ultra HD (30 fps)';
+    case 'Export1080pVertical': return '1080p Vertical';
+    case 'Export4KVertical': return '4K Vertical (30 fps)';
     default: return preset;
   }
 }
@@ -117,6 +128,18 @@ export function clearOutputDir(): boolean {
     // Storage unavailable — silently degrade
   }
   return false;
+}
+
+export function getSavedResolutionPreset(): ExportResolutionPreset {
+  const raw = safeGetItem(RESOLUTION_PRESET_KEY);
+  if (raw !== null && VALID_RESOLUTION_PRESETS.has(raw)) return raw as ExportResolutionPreset;
+  // Migrate the earlier two-preset preference without changing the user's
+  // selected output size. With no stored preference, retain the old 1080p default.
+  return getSavedPreset() === 'Export4K30' ? '4K' : DEFAULT_RESOLUTION_PRESET;
+}
+
+export function saveResolutionPreset(preset: ExportResolutionPreset): void {
+  if (VALID_RESOLUTION_PRESETS.has(preset)) safeSetItem(RESOLUTION_PRESET_KEY, preset);
 }
 
 // Absolute-looking directory: POSIX (/…) or Windows (C:\… or \\server\share).

@@ -23,7 +23,6 @@ import { computeWindowTitle } from './windowTitle';
 import { isTauriEnvironment } from './env';
 import { nativeApi } from './api/native';
 import { revealStatusLabel, revealStatusAriaLabel } from './topbarShowInFolder';
-import type { RevealStatus } from './topbarShowInFolder';
 import { openUtilityWindow } from './utils/openUtilityWindow';
 
 export type { Screen };

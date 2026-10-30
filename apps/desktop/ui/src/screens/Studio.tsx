@@ -98,6 +98,7 @@ export function Studio({ setScreen }: StudioProps) {
             thumbnails={state.thumbnails}
             selectedId={selectedMediaId}
             onPick={(id) => setSelectedMediaId(id)}
+            onClearSelection={() => setSelectedMediaId(null)}
             onImport={handleImport}
             importDisabled={busy || generationBusy}
           />

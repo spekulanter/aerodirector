@@ -12,6 +12,7 @@ import { PREVIEW_IDLE_INITIAL, PREVIEW_IDLE_MS, reducePreviewIdle, type PreviewI
 import { parseFrameRate } from '../api/time';
 import { timeToFrame, frameToTime, frameTimecode, clampFrame } from './previewTransport';
 import { formatResolution } from './previewResolution';
+import { feedbackForToggle, FEEDBACK_DURATION_MS, type FeedbackIcon } from './previewFeedback';
 
 const PLAYBACK_RATES = [0.5, 1, 1.5, 2] as const;
 
@@ -37,7 +38,9 @@ export function PreviewPane() {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [muted, setMuted] = useState(false);
+  const [feedbackIcon, setFeedbackIcon] = useState<FeedbackIcon | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const revision = state?.revision.revision ?? '0';
   const clipsCount = state?.timeline.clips.length ?? 0;
@@ -309,6 +312,39 @@ export function PreviewPane() {
     setMuted((m) => !m);
   }, []);
 
+  const showFeedback = useCallback((icon: FeedbackIcon) => {
+    setFeedbackIcon(icon);
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = setTimeout(() => {
+      setFeedbackIcon(null);
+      feedbackTimerRef.current = null;
+    }, FEEDBACK_DURATION_MS);
+  }, []);
+
+  const handleDoubleClick = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const icon = feedbackForToggle(video.paused);
+    if (video.paused) {
+      void video.play().catch(() => {});
+    } else {
+      video.pause();
+    }
+    showFeedback(icon);
+  }, [showFeedback]);
+
+  useEffect(() => {
+    setFeedbackIcon(null);
+    if (feedbackTimerRef.current) {
+      clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+  }, [videoSrc]);
+
+  useEffect(() => () => {
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+  }, []);
+
   if (mode === 'native') {
     const isRendering = activeJob && (activeJob.state === 'Running' || activeJob.state === 'Queued');
     const framesDone = activeJob?.frames_done ?? 0;
@@ -368,14 +404,36 @@ export function PreviewPane() {
             <ProgressBar progress={progress} />
           </div>
         ) : videoSrc ? (
-          <div style={{ position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-            <video
-              ref={videoRef}
-              src={videoSrc}
-              controls
-              data-main-preview
-              style={{ width: '100%', flex: 1, minHeight: 0, background: '#111', objectFit: fitMode }}
-            />
+          <div style={{ position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0, userSelect: 'none' }}>
+            <div style={{ position: 'relative', width: '100%', flex: 1, minHeight: 0 }}>
+              <video
+                ref={videoRef}
+                src={videoSrc}
+                controls
+                data-main-preview
+                onDoubleClick={handleDoubleClick}
+                style={{ width: '100%', height: '100%', minHeight: 0, background: '#111', objectFit: fitMode }}
+              />
+              {feedbackIcon && (
+                <div
+                  aria-hidden="true"
+                  data-testid="preview-feedback-icon"
+                  style={{
+                    position: 'absolute',
+                    top: '50%',
+                    left: '50%',
+                    transform: 'translate(-50%, -50%)',
+                    fontSize: '48px',
+                    color: 'rgba(255, 255, 255, 0.85)',
+                    textShadow: '0 2px 8px rgba(0, 0, 0, 0.6)',
+                    pointerEvents: 'none',
+                    animation: `preview-fadeout ${FEEDBACK_DURATION_MS}ms ease-out forwards`,
+                  }}
+                >
+                  {feedbackIcon === 'play' ? '▶' : '⏸'}
+                </div>
+              )}
+            </div>
             {resolution && (
               <span
                 aria-label={`Video resolution ${resolution}`}
@@ -469,7 +527,7 @@ export function PreviewPane() {
               </button>
               <button
                 type="button"
-                onClick={frameStep(-1)}
+                onClick={() => frameStep(-1)}
                 aria-label="Step back one frame"
                 style={{ background: 'none', border: '1px solid var(--color-border, #555)', color: 'inherit', borderRadius: 3, padding: '2px 8px', cursor: 'pointer' }}
               >
@@ -477,7 +535,7 @@ export function PreviewPane() {
               </button>
               <button
                 type="button"
-                onClick={frameStep(1)}
+                onClick={() => frameStep(1)}
                 aria-label="Step forward one frame"
                 style={{ background: 'none', border: '1px solid var(--color-border, #555)', color: 'inherit', borderRadius: 3, padding: '2px 8px', cursor: 'pointer' }}
               >

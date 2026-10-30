@@ -3,6 +3,7 @@
 import {
   ZOOM_DEFAULT, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP, MIN_CLIP_PX,
   clampZoom, zoomIn, zoomOut, pixelsPerFlick, clipWidthPx, formatZoomPercent,
+  zoomToFitDuration,
 } from './timelineZoomModel.ts';
 import { TRIM_HANDLE_PX, trimEdgeAtX } from './dragTrimModel.ts';
 // @ts-expect-error — Node built-in; test runs under node --test, not tsc.
@@ -76,6 +77,12 @@ assert(approx(wHalf, 35.28), `1s clip at zoom 0.5 = 35.28px (got ${wHalf})`);
 assert(w2 > w1, 'zoom 2.0 wider than zoom 1.0 (no inverse)');
 assert(w4 > w2, 'zoom 4.0 wider than zoom 2.0 (no inverse)');
 assert(w1 > wHalf, 'zoom 1.0 wider than zoom 0.5 (no inverse)');
+
+// 6a. Fit one selected clip to the viewport using flicks, not seconds.
+assert(approx(zoomToFitDuration(oneSecFlicks * 10, 960) ?? 0, 896 / 705.6), '10s clip fits within padded viewport');
+assert(zoomToFitDuration(0, 960) === null, 'zero-length clip cannot be fitted');
+assert(zoomToFitDuration(oneSecFlicks, 48) === null, 'viewport without padding space cannot be fitted');
+assert(zoomToFitDuration(oneSecFlicks / 10, 960) === ZOOM_MAX, 'short clip fit is clamped to max zoom');
 
 // 7. clipWidthPx — min clip width enforced
 assert(clipWidthPx(0, 1.0) === MIN_CLIP_PX, 'zero-duration clip gets min width');

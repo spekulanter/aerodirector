@@ -11,6 +11,8 @@ import {
   formatPresetLabel,
   getSavedOutputDir,
   saveOutputDir,
+  getSavedResolutionPreset,
+  saveResolutionPreset,
 } from './exportPreferences.ts';
 
 function assert(cond: boolean, what: string) {
@@ -229,10 +231,24 @@ assert(buildOutputPath('C:\\Users\\test\\', 'export-1080p.mp4') === 'C:\\Users\\
 
 // --- formatPresetLabel ---
 
+assert(formatPresetLabel('ExportSource') === 'Source (Project Resolution)', 'formatPresetLabel: source label');
+assert(formatPresetLabel('Export720p') === '720p HD', 'formatPresetLabel: 720p label');
 assert(formatPresetLabel('Export1080p') === '1080p Full HD', 'formatPresetLabel: 1080p label');
 assert(formatPresetLabel('Export4K30') === '4K Ultra HD (30 fps)', 'formatPresetLabel: 4K30 label');
+assert(formatPresetLabel('Export1080pVertical') === '1080p Vertical', 'formatPresetLabel: vertical 1080p label');
+assert(formatPresetLabel('Export4KVertical') === '4K Vertical (30 fps)', 'formatPresetLabel: vertical 4K label');
 // Unknown future preset falls back to the raw enum value, never blank
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 assert(formatPresetLabel('Export8K60' as any) === 'Export8K60', 'formatPresetLabel: unknown preset returns raw value');
+
+// --- Resolution preference and legacy migration ---
+reset();
+assert(getSavedResolutionPreset() === '1080p', 'resolution default preserves existing 1080p output');
+savePreset('Export4K30');
+assert(getSavedResolutionPreset() === '4K', 'legacy 4K preference migrates to 4K resolution');
+saveResolutionPreset('1080pVertical');
+assert(getSavedResolutionPreset() === '1080pVertical', 'new resolution preference takes precedence');
+store.set('aerodirector:exportResolutionPreset', 'invalid');
+assert(getSavedResolutionPreset() === '4K', 'invalid new value falls back to the valid legacy preference');
 
 console.log('exportPreferences.test.ts: all checks passed');

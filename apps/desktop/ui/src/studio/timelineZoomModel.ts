@@ -33,6 +33,17 @@ export function clipWidthPx(durationFlicks: number, zoom: number): number {
   return Math.max(MIN_CLIP_PX, durationFlicks * pixelsPerFlick(zoom));
 }
 
+// Choose a zoom that fits one clip into a viewport after horizontal padding.
+// Duration is in sequence flicks; the conversion here is for pixel layout only.
+export function zoomToFitDuration(durationFlicks: number, viewportWidth: number, padding = 32): number | null {
+  const available = viewportWidth - 2 * padding;
+  const widthAtDefaultZoom = durationFlicks * BASE_PX_PER_FLICK;
+  if (!Number.isFinite(available) || available <= 0 || !Number.isFinite(widthAtDefaultZoom) || widthAtDefaultZoom <= 0) {
+    return null;
+  }
+  return clampZoom(available / widthAtDefaultZoom);
+}
+
 export function formatZoomPercent(zoom: number): string {
   return `${Math.round(zoom * 100)}%`;
 }

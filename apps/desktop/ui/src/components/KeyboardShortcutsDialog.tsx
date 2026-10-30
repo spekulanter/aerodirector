@@ -7,11 +7,6 @@ interface KeyboardShortcutsDialogProps {
   onClose: () => void;
 }
 
-interface ShortcutRow {
-  keys: string;
-  description: string;
-}
-
 async function copyShortcutsToClipboard(text: string): Promise<{ ok: boolean }> {
   if (typeof navigator === 'undefined' || !navigator.clipboard) {
     return { ok: false };

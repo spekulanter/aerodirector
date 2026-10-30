@@ -40,8 +40,13 @@ a = actionForKey(evt('End'));
 assert(a.kind === 'jump' && a.target === 'end', 'End → jump end');
 assert(prevented, 'End prevents default');
 
+// Escape → clear selection
+a = actionForKey(evt('Escape'));
+assert(a.kind === 'clear', 'Escape → clear selection');
+assert(prevented, 'Escape prevents default');
+
 // Unrelated keys → ignore, no preventDefault
-for (const key of ['a', 'Escape', 'Tab', 'ArrowLeft', 'ArrowRight', 'Delete', 's', 'M', '[', ']', ',', '.']) {
+for (const key of ['a', 'Tab', 'ArrowLeft', 'ArrowRight', 'Delete', 's', 'M', '[', ']', ',', '.']) {
   a = actionForKey(evt(key));
   assert(a.kind === 'ignore', `${key} → ignore`);
   assert(!prevented, `${key} does not prevent default`);

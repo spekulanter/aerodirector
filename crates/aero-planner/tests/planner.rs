@@ -4,11 +4,11 @@ use aero_core::{
     history::Rev,
     ids::{ClipId, MediaId, ProjectId},
     source::ExactTime,
-    time::{FrameRate, Rational32, SrcTime},
+    time::{FrameRate, Rational32, SeqTime, SrcTime},
 };
 use aero_planner::{
-    ApplyError, Decision, PRESET_SECONDS, Plan, PlanError, PlanRequest, Shortfall, SkipReason,
-    Style, apply_initial_plan, plan,
+    ApplyError, BookendFade, Decision, PRESET_SECONDS, Plan, PlanError, PlanRequest, Shortfall,
+    SkipReason, Style, apply_initial_plan, plan,
 };
 use aero_render::{OutputResolution, RenderGraph};
 
@@ -68,6 +68,7 @@ fn request(style: Style, target_seconds: u32, sequence_rate: FrameRate) -> PlanR
         target_seconds,
         sequence_rate,
         first_clip_id: ClipId(100),
+        bookend_fade: BookendFade::Normal,
     }
 }
 
@@ -639,6 +640,49 @@ fn initial_plan_sets_audio_bookend_fades() {
         assert_eq!(*clip_id, p.clips.last().unwrap().clip_id);
         assert_eq!(duration.0, 705_600_000); // 1 second in flicks
     }
+}
+
+#[test]
+fn bookend_fade_presets_control_duration_and_none_omits_commands() {
+    let media = vec![media(1, (30, 1), 90)];
+    let reports = vec![(MediaId(1), report((30, 1), 90, &[(0, 90, 900)]))];
+
+    let mut short_request = request(Style::Highlight, 3, FrameRate::Fps30);
+    short_request.bookend_fade = BookendFade::Short;
+    let short_plan = plan(&short_request, &media, &reports).unwrap();
+    let short_requests = short_plan.requests().unwrap();
+    assert!(short_requests.iter().any(|request| matches!(
+        request,
+        EditRequest::SetAudioFadeIn {
+            duration: SeqTime(352_800_000),
+            ..
+        }
+    )));
+
+    let mut long_request = request(Style::Highlight, 3, FrameRate::Fps30);
+    long_request.bookend_fade = BookendFade::Long;
+    let long_requests = plan(&long_request, &media, &reports)
+        .unwrap()
+        .requests()
+        .unwrap();
+    assert!(long_requests.iter().any(|request| matches!(
+        request,
+        EditRequest::SetAudioFadeIn {
+            duration: SeqTime(1_058_400_000),
+            ..
+        }
+    )));
+
+    let mut none_request = request(Style::Highlight, 3, FrameRate::Fps30);
+    none_request.bookend_fade = BookendFade::None;
+    let none_requests = plan(&none_request, &media, &reports)
+        .unwrap()
+        .requests()
+        .unwrap();
+    assert!(!none_requests.iter().any(|request| matches!(
+        request,
+        EditRequest::SetAudioFadeIn { .. } | EditRequest::SetAudioFadeOut { .. }
+    )));
 }
 
 #[test]

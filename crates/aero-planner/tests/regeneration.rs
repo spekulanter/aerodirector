@@ -10,8 +10,8 @@ use aero_core::{
     time::{FLICKS_PER_SECOND, FrameRate, Rational32, SeqRange, SeqTime, SrcTime},
 };
 use aero_planner::{
-    PlanRequest, RegenApplyError, RegenError, RegenShortfall, Style, apply_initial_plan, plan,
-    plan_regeneration,
+    BookendFade, PlanRequest, RegenApplyError, RegenError, RegenShortfall, Style,
+    apply_initial_plan, plan, plan_regeneration,
 };
 use aero_render::{OutputResolution, RenderGraph};
 
@@ -67,6 +67,7 @@ fn request(style: Style, target_seconds: u32, rate: FrameRate, first: u64) -> Pl
         target_seconds,
         sequence_rate: rate,
         first_clip_id: ClipId(first),
+        bookend_fade: BookendFade::Normal,
     }
 }
 

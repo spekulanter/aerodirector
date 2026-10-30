@@ -6,8 +6,8 @@ import { ErrorBanner } from '../components/ErrorBanner';
 import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { nativeApi } from '../api/native';
-import type { OneTapStyle } from '../bindings';
-import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, planContextSummary, REGENERATE_EXPLAINER, submitBlockReason, timelineExplainer } from './oneTapModel';
+import type { OneTapBookendFade } from '../bindings';
+import { classifyJob, eligibilityMessage, generationKind, parseTargetSeconds, planContextSummary, submitBlockReason, timelineExplainer } from './oneTapModel';
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 import { initialOneTapStaleState, oneTapStaleReducer } from './oneTapSession';
@@ -22,6 +22,7 @@ export function OneTap({ setScreen }: OneTapProps) {
   const { jobs, reconcileJob, ownership, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh, submitting, anyJobActive, submitGeneration } = useJobs();
 
   const [style, setStyle] = useStylePreference();
+  const [bookendFade, setBookendFade] = useState<OneTapBookendFade>('Normal');
   const [soundtrack, setSoundtrack] = useState<string | null>(null);
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
@@ -36,6 +37,25 @@ export function OneTap({ setScreen }: OneTapProps) {
   const activeJob = selectGenerationJob(jobs, ownership, acknowledged, sessionId);
   const jobId = activeJob?.id ?? null;
   const disposition = activeJob ? classifyJob(activeJob) : submitting ? 'pending' : null;
+  useEffect(() => {
+    if (disposition !== null) return;
+    const handler = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || target.isContentEditable) return;
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return;
+      if (event.key === 'h' || event.key === 'H') {
+        setStyle('Highlight');
+      } else if (event.key === 'c' || event.key === 'C') {
+        setStyle('Cinematic');
+      } else if (event.key >= '1' && event.key <= '4') {
+        const presets: (number | 'custom')[] = [30, 60, 90, 'custom'];
+        setDurationPreset(presets[Number(event.key) - 1]);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [disposition, setStyle, setDurationPreset]);
   const clipCount = state?.timeline.clips.length ?? 0;
   const formKind = generationKind(clipCount);
   const shownKind = activeJob?.kind === 'Regenerate' ? 'Regenerate' : activeJob?.kind === 'OneTap' ? 'OneTap' : formKind;
@@ -102,7 +122,7 @@ export function OneTap({ setScreen }: OneTapProps) {
         return;
       }
     }
-    const error = await submitGeneration(formKind, revision, style, parsed.seconds);
+    const error = await submitGeneration(formKind, revision, style, parsed.seconds, undefined, bookendFade);
     if (error !== null) setErrorMsg(error);
     if (soundtrack !== null) void refresh();
   };
@@ -138,6 +158,7 @@ export function OneTap({ setScreen }: OneTapProps) {
 
   const resetToDefaults = () => {
     setStyle('Highlight');
+    setBookendFade('Normal');
     setSoundtrack(null);
     setDurationPreset(30);
     setCustomDuration('15');
@@ -226,7 +247,7 @@ export function OneTap({ setScreen }: OneTapProps) {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: '400px', margin: '0 auto' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <label><strong>Style</strong></label>
+            <label><strong>Style (H / C)</strong></label>
             <label>
               <input type="radio" checked={style === 'Highlight'} onChange={() => setStyle('Highlight')} />
               Highlight
@@ -236,6 +257,28 @@ export function OneTap({ setScreen }: OneTapProps) {
               Cinematic
             </label>
           </div>
+
+          {formKind === 'OneTap' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <label><strong>Audio Fade</strong></label>
+              {([
+                ['None', 'None (cold open)'],
+                ['Short', 'Short (0.5s)'],
+                ['Normal', 'Normal (1s)'],
+                ['Long', 'Long (2s)'],
+              ] as const).map(([value, label]) => (
+                <label key={value}>
+                  <input
+                    type="radio"
+                    name="one-tap-audio-fade"
+                    checked={bookendFade === value}
+                    onChange={() => setBookendFade(value)}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          )}
 
           {formKind === 'OneTap' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -255,7 +298,7 @@ export function OneTap({ setScreen }: OneTapProps) {
           )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <label><strong>Target Duration</strong></label>
+            <label><strong>Target Duration (1–4)</strong></label>
             {[30, 60, 90].map((secs) => (
               <label key={secs}>
                 <input type="radio" checked={durationPreset === secs} onChange={() => setDurationPreset(secs)} />
@@ -279,7 +322,7 @@ export function OneTap({ setScreen }: OneTapProps) {
           </div>
 
           <div style={{ padding: '8px 12px', background: '#f5f5f5', borderRadius: '4px', fontSize: '0.9em' }} role="note">
-            {planContextSummary(formKind, style, durationPreset === 'custom' ? (Number(customDuration) || 0) : durationPreset, state?.media.length ?? 0, clipCount)}
+            {planContextSummary(formKind, style, durationPreset === 'custom' ? (Number(customDuration) || 0) : durationPreset, state?.media.length ?? 0, clipCount, bookendFade)}
           </div>
 
           <div className="Home-actions" style={{ marginTop: '20px' }}>

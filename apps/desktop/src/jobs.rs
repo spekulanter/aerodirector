@@ -81,6 +81,24 @@ pub enum OneTapStyle {
     Cinematic,
     Highlight,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
+pub enum OneTapBookendFade {
+    None,
+    Short,
+    #[default]
+    Normal,
+    Long,
+}
+impl From<OneTapBookendFade> for aero_planner::BookendFade {
+    fn from(fade: OneTapBookendFade) -> Self {
+        match fade {
+            OneTapBookendFade::None => Self::None,
+            OneTapBookendFade::Short => Self::Short,
+            OneTapBookendFade::Normal => Self::Normal,
+            OneTapBookendFade::Long => Self::Long,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
 pub enum OneTapShortfall {
     InsufficientCandidates,
@@ -167,8 +185,12 @@ pub struct JobStatus {
 }
 #[derive(Clone, Copy, Debug, Serialize, serde::Deserialize, Type)]
 pub enum ExportPreset {
+    ExportSource,
+    Export720p,
     Export1080p,
     Export4K30,
+    Export1080pVertical,
+    Export4KVertical,
 }
 type Emit = Arc<dyn Fn(&JobStatus) + Send + Sync>;
 struct Entry {
@@ -511,11 +533,17 @@ fn start_render(
     let (rate, resolution) = p.session.sequence_settings();
     let settings = match export.as_ref().map(|e| e.0) {
         None => RenderSettings::Preview,
+        Some(ExportPreset::ExportSource) => RenderSettings::ExportSource,
+        Some(ExportPreset::Export720p) => RenderSettings::Export720p,
         Some(ExportPreset::Export1080p) => RenderSettings::Export1080p,
         Some(ExportPreset::Export4K30) => RenderSettings::Export4K30,
+        Some(ExportPreset::Export1080pVertical) => RenderSettings::Export1080pVertical,
+        Some(ExportPreset::Export4KVertical) => RenderSettings::Export4KVertical,
     };
-    if settings == RenderSettings::Export4K30
-        && !matches!(rate, FrameRate::Fps30 | FrameRate::Fps29_97)
+    if matches!(
+        settings,
+        RenderSettings::Export4K30 | RenderSettings::Export4KVertical
+    ) && !matches!(rate, FrameRate::Fps30 | FrameRate::Fps29_97)
     {
         return Err(ApiError {
             code: "unsupported_export_rate".into(),
@@ -523,9 +551,13 @@ fn start_render(
         });
     }
     let resolution = match settings {
-        RenderSettings::Preview => OutputResolution {
+        RenderSettings::Preview | RenderSettings::ExportSource => OutputResolution {
             width: resolution.width,
             height: resolution.height,
+        },
+        RenderSettings::Export720p => OutputResolution {
+            width: 1280,
+            height: 720,
         },
         RenderSettings::Export1080p => OutputResolution {
             width: 1920,
@@ -534,6 +566,14 @@ fn start_render(
         RenderSettings::Export4K30 => OutputResolution {
             width: 3840,
             height: 2160,
+        },
+        RenderSettings::Export1080pVertical => OutputResolution {
+            width: 1080,
+            height: 1920,
+        },
+        RenderSettings::Export4KVertical => OutputResolution {
+            width: 2160,
+            height: 3840,
         },
     };
     let graph = RenderGraph::from_session(&p.session, rate, resolution)
@@ -689,18 +729,6 @@ fn start_render(
         },
     ))
 }
-/// Open the containing folder of a file path in Windows Explorer, selecting the file.
-/// No-op if the path is invalid or the command fails; returns Ok(()) in both cases
-/// so the UI does not need to handle errors for this optional convenience action.
-#[tauri::command]
-#[specta::specta]
-pub fn reveal_in_explorer(path: String) -> Result<(), ApiError> {
-    let _ = std::process::Command::new("explorer.exe")
-        .arg(format!("/select,{}", path))
-        .spawn();
-    Ok(())
-}
-
 /// The FFmpeg program every job runs: `AERO_FFMPEG`, else `ffmpeg` on PATH.
 fn ffmpeg_program() -> PathBuf {
     std::env::var_os("AERO_FFMPEG").map_or_else(|| "ffmpeg".into(), PathBuf::from)
@@ -715,12 +743,14 @@ pub fn one_tap(
     expected_revision: Rev,
     style: OneTapStyle,
     target_seconds: u32,
+    bookend_fade: OneTapBookendFade,
 ) -> Result<u32, ApiError> {
     start_one_tap(
         &state,
         expected_revision,
         style,
         target_seconds,
+        bookend_fade,
         cache_root(&app)?,
         ffmpeg_program(),
         emitter(app),
@@ -839,11 +869,13 @@ fn publish_applied(
     });
     saved.map(|()| done)
 }
+#[allow(clippy::too_many_arguments)]
 fn start_one_tap(
     state: &AppState,
     expected: Rev,
     style: OneTapStyle,
     target_seconds: u32,
+    bookend_fade: OneTapBookendFade,
     root: PathBuf,
     ffmpeg: PathBuf,
     emit: Emit,
@@ -866,6 +898,7 @@ fn start_one_tap(
         sequence_rate: settings.0,
         // The timeline is empty, so ids start where the UI's `nextId` would.
         first_clip_id: ClipId(1),
+        bookend_fade: bookend_fade.into(),
     };
     // Validates the target (positive, representable) before queueing.
     aero_planner::plan(&request, &[], &[]).map_err(|_| error("invalid_target"))?;
@@ -1052,6 +1085,7 @@ pub(crate) fn start_regeneration(
         target_seconds,
         sequence_rate: settings.0,
         first_clip_id,
+        bookend_fade: Default::default(),
     };
     // Validates the target (positive, representable) before queueing.
     aero_planner::plan(&request, &[], &[]).map_err(|_| error("invalid_target"))?;
@@ -1218,6 +1252,7 @@ pub fn cancel_job(state: State<'_, AppState>, id: u32) -> Result<(), ApiError> {
 /// issues with paths containing spaces. Returns an error on failure.
 #[tauri::command]
 #[specta::specta]
+#[allow(unsafe_code)]
 pub fn reveal_in_explorer(path: String) -> Result<(), ApiError> {
     if path.is_empty() {
         return Err(error("reveal_failed"));
@@ -1226,7 +1261,7 @@ pub fn reveal_in_explorer(path: String) -> Result<(), ApiError> {
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;
     #[link(name = "shell32")]
-    extern "system" {
+    unsafe extern "system" {
         fn SHParseDisplayName(
             pszName: *const u16,
             pbc: *mut std::ffi::c_void,
@@ -1241,11 +1276,11 @@ pub fn reveal_in_explorer(path: String) -> Result<(), ApiError> {
             dwFlags: u32,
         ) -> i32;
         fn ILClone(pidl: *const std::ffi::c_void) -> *mut std::ffi::c_void;
-        fn ILRemoveLastID(pidl: *mut std::ffi::c_void) -> bool;
+        fn ILRemoveLastID(pidl: *mut std::ffi::c_void) -> i32;
         fn ILFindLastID(pidl: *const std::ffi::c_void) -> *const std::ffi::c_void;
     }
     #[link(name = "ole32")]
-    extern "system" {
+    unsafe extern "system" {
         fn CoTaskMemFree(pv: *mut std::ffi::c_void);
     }
     let wide: Vec<u16> = OsStr::new(&path)
@@ -1264,8 +1299,8 @@ pub fn reveal_in_explorer(path: String) -> Result<(), ApiError> {
         if hr < 0 || file_pidl.is_null() {
             return Err(error("reveal_failed"));
         }
-        let mut parent_pidl = ILClone(file_pidl);
-        if parent_pidl.is_null() || !ILRemoveLastID(parent_pidl) {
+        let parent_pidl = ILClone(file_pidl);
+        if parent_pidl.is_null() || ILRemoveLastID(parent_pidl) == 0 {
             CoTaskMemFree(file_pidl);
             if !parent_pidl.is_null() {
                 CoTaskMemFree(parent_pidl);

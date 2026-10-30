@@ -121,11 +121,7 @@ fn classify_drive_result(drive_type: u32, wnet_result: Option<u32>) -> bool {
     if drive_type == DRIVE_REMOTE {
         return true;
     }
-    match wnet_result {
-        Some(0) => true,
-        Some(ERROR_CONNECTION_UNAVAIL) => true,
-        _ => false,
-    }
+    matches!(wnet_result, Some(0) | Some(ERROR_CONNECTION_UNAVAIL))
 }
 
 /// Detects whether a path refers to a mapped network drive (Windows-only).
@@ -532,7 +528,10 @@ mod tests {
     #[test]
     fn generated_bindings_match() {
         let generated = super::commands()
-            .export_str(specta_typescript::Typescript::default().bigint(specta_typescript::BigIntExportBehavior::Number))
+            .export_str(
+                specta_typescript::Typescript::default()
+                    .bigint(specta_typescript::BigIntExportBehavior::Number),
+            )
             .expect("export TypeScript bindings");
         // Post-generation formatting: strip trailing whitespace from each line.
         // The specta-typescript generator emits trailing spaces after union

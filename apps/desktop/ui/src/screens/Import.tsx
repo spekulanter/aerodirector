@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import type { Screen } from './types';
 import { Button } from '../components/Button';
 import { ErrorBanner } from '../components/ErrorBanner';
@@ -10,6 +10,7 @@ import { useJobs } from '../project/jobStore';
 import { isTerminal } from '../project/jobReducer';
 import { formatWallTime, importStatusLabel, importCompletionLabel, importStateIcon } from './importFeedbackModel';
 import { chooseFilesDisabled } from './importModel';
+import { addUnique, fileDisplayName, removeAtIndex } from '../importQueue';
 
 type ImportStage = 'probing' | 'thumbnail' | 'proxy' | 'ready' | 'error';
 
@@ -36,12 +37,28 @@ export function Import({ setScreen }: ImportProps) {
   const [files, setFiles] = useState<ImportFile[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [pendingPaths, setPendingPaths] = useState<string[]>([]);
+  const [importStarting, setImportStarting] = useState(false);
   const dropZoneRef = useRef<HTMLDivElement>(null);
+  const pendingListRef = useRef<HTMLUListElement>(null);
+  const focusPendingIndexRef = useRef<number | null>(null);
+  const startingRef = useRef(false);
 
   const [importJobId, setImportJobId] = useState<number | null>(null);
   const [lastImportPaths, setLastImportPaths] = useState<string[] | null>(null);
   const [revealStatus, setRevealStatus] = useState<Record<string, 'revealed'>>({});
   const importJob = importJobId !== null ? jobs[importJobId] : null;
+
+  useLayoutEffect(() => {
+    const focusIndex = focusPendingIndexRef.current;
+    if (focusIndex === null) return;
+    focusPendingIndexRef.current = null;
+    if (pendingPaths.length === 0) document.getElementById('import-choose-files')?.focus();
+    else {
+      const items = pendingListRef.current?.querySelectorAll<HTMLLIElement>('li');
+      items?.[Math.min(focusIndex, pendingPaths.length - 1)]?.focus();
+    }
+  }, [pendingPaths]);
 
   // Live elapsed timer: tracks wall time since the import job was queued or started.
   // Resets when the job reaches a terminal state or is cleared.
@@ -72,6 +89,11 @@ export function Import({ setScreen }: ImportProps) {
     }
   }, [importJob]);
 
+  const queuePaths = (paths: string[]) => {
+    if (paths.length === 0) return;
+    setPendingPaths((current) => addUnique(current, paths));
+  };
+
   useEffect(() => {
     if (mode === 'native' && importJob?.state === 'Done') {
       // Adopt the real project state (including the thumbnail list) once the
@@ -84,18 +106,36 @@ export function Import({ setScreen }: ImportProps) {
     setError(null);
     try {
       const paths = await nativeApi.pickMediaPaths();
-      if (paths.length > 0) {
-        setLastImportPaths(paths);
-        const id = await nativeApi.importMedia(paths);
-        setImportJobId(id);
-        // The four raw listeners are installed at provider mount and may already
-        // have carried this job forward; reconcile pulls the authoritative
-        // snapshot in case an event was missed or arrived before the id.
-        await reconcileJob(id);
-      }
+      queuePaths(paths);
     } catch (e) {
       setError(String(e));
     }
+  };
+
+  const handleStartImport = async () => {
+    if (startingRef.current || pendingPaths.length === 0) return;
+    startingRef.current = true;
+    setImportStarting(true);
+    setError(null);
+    const paths = [...pendingPaths];
+    try {
+      const id = await nativeApi.importMedia(paths);
+      setImportJobId(id);
+      setLastImportPaths(paths);
+      setPendingPaths([]);
+      // Reconcile in case a job event arrived before the id was known.
+      await reconcileJob(id);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      startingRef.current = false;
+      setImportStarting(false);
+    }
+  };
+
+  const handleRemovePending = (index: number) => {
+    focusPendingIndexRef.current = index;
+    setPendingPaths((current) => removeAtIndex(current, index));
   };
 
   const handleRetryNative = async () => {
@@ -137,7 +177,7 @@ export function Import({ setScreen }: ImportProps) {
     e.stopPropagation();
     setIsDragOver(false);
 
-    if (busy || generationBusy || importJob) return;
+    if (chooseFilesDisabled(busy || importStarting, generationBusy, importJob?.state ?? null)) return;
 
     const droppedPaths: string[] = [];
     if (e.dataTransfer.files.length > 0) {
@@ -155,14 +195,7 @@ export function Import({ setScreen }: ImportProps) {
     }
 
     setError(null);
-    try {
-      setLastImportPaths(droppedPaths);
-      const id = await nativeApi.importMedia(droppedPaths);
-      setImportJobId(id);
-      await reconcileJob(id);
-    } catch (err) {
-      setError(String(err));
-    }
+    queuePaths(droppedPaths);
   };
 
   const handleDismissError = () => setError(null);
@@ -172,6 +205,7 @@ export function Import({ setScreen }: ImportProps) {
     setLastImportPaths(null);
     setError(null);
     setRevealStatus({});
+    setPendingPaths([]);
   };
 
   const handleReveal = async (mediaId: string, filePath: string) => {
@@ -221,7 +255,7 @@ export function Import({ setScreen }: ImportProps) {
       {error && <ErrorBanner message={error} onDismiss={handleDismissError} />}
       {mode === 'native' ? (
         <>
-          {!importJob && (
+          {(!importJob || isTerminal(importJob.state)) && (
             <div
               ref={dropZoneRef}
               onDragOver={handleDragOver}
@@ -249,6 +283,38 @@ export function Import({ setScreen }: ImportProps) {
                 Supported: MP4, MOV, MKV, AVI, MXF
               </div>
             </div>
+          )}
+
+          {pendingPaths.length > 0 && (!importJob || isTerminal(importJob.state)) && (
+            <section aria-label="Files ready to import" style={{ marginBottom: '16px' }}>
+              <h3>Files to import ({pendingPaths.length})</h3>
+              <ul ref={pendingListRef} style={{ paddingLeft: 'var(--space-3)' }}>
+                {pendingPaths.map((path, index) => (
+                  <li
+                    key={path}
+                    tabIndex={0}
+                    aria-label={`${fileDisplayName(path)}, queued for import`}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Delete' || event.key === 'Backspace') {
+                        event.preventDefault();
+                        handleRemovePending(index);
+                      }
+                    }}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '4px' }}
+                  >
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={path}>
+                      {fileDisplayName(path)}
+                    </span>
+                    <Button
+                      onClick={() => handleRemovePending(index)}
+                      aria-label={`Remove ${fileDisplayName(path)} from import queue`}
+                    >
+                      Remove
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
 
           {importJob && (
@@ -303,14 +369,19 @@ export function Import({ setScreen }: ImportProps) {
           )}
 
           <div className="Home-actions">
-            <Button onClick={() => void handlePickNative()} disabled={chooseFilesDisabled(busy, generationBusy, importJob !== null ? importJob.state : null)}>Choose Files</Button>
+            <Button id="import-choose-files" onClick={() => void handlePickNative()} disabled={chooseFilesDisabled(busy || importStarting, generationBusy, importJob?.state ?? null)}>Choose Files</Button>
+            {pendingPaths.length > 0 && (!importJob || isTerminal(importJob.state)) && (
+              <Button onClick={() => void handleStartImport()} disabled={busy || generationBusy || importStarting}>
+                {importStarting ? 'Starting Import…' : `Start Import (${pendingPaths.length})`}
+              </Button>
+            )}
             {importJob && !isTerminal(importJob.state) && (
               <Button onClick={() => void handleCancelNative()}>Cancel Import</Button>
             )}
-            {importJob?.state === 'Failed' && lastImportPaths !== null && (
+            {importJob?.state === 'Failed' && lastImportPaths !== null && pendingPaths.length === 0 && (
               <Button onClick={() => void handleRetryNative()} disabled={busy || generationBusy}>Retry Import</Button>
             )}
-            {importJob && isTerminal(importJob.state) && (
+            {importJob && isTerminal(importJob.state) && pendingPaths.length === 0 && (
               <Button onClick={handleClearImport}>Import More</Button>
             )}
             <Button onClick={() => setScreen('Home')}>Back</Button>

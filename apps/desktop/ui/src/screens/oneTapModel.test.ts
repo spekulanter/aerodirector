@@ -187,6 +187,22 @@ assert(
   planContextSummary('OneTap', 'Highlight', 15, 0, 0) === 'Create a 15s Highlight from 0 media items',
   'Zero media still renders (eligibility gate blocks submit separately)',
 );
+assert(
+  planContextSummary('OneTap', 'Highlight', 30, 5, 0, 'None') === 'Create a 30s Highlight (no audio fade) from 5 media items',
+  'No-fade preset appears in the One Tap summary',
+);
+assert(
+  planContextSummary('OneTap', 'Cinematic', 60, 1, 0, 'Short') === 'Create a 60s Cinematic with short audio fade from 1 media item',
+  'Short fade appears in the One Tap summary',
+);
+assert(
+  planContextSummary('OneTap', 'Highlight', 30, 5, 0, 'Normal') === 'Create a 30s Highlight from 5 media items',
+  'Default fade stays out of the summary',
+);
+assert(
+  planContextSummary('Regenerate', 'Highlight', 30, 5, 0, 'Long') === 'Regenerate tail (0 clips on timeline) — 30s Highlight',
+  'Bookend fade does not appear on a regeneration summary',
+);
 
 // Dispositions.
 assert(classifyJob(undefined) === 'pending', 'no status yet is pending, not success');

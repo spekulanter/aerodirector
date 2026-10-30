@@ -12,6 +12,7 @@ import { useJobs } from '../project/jobStore';
 import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { Button } from '../components/Button';
+import { parseGotoFrameInput } from './gotoFrameParser';
 import {
   frameFromVideoTime,
   frameToVideoTime,
@@ -64,6 +65,8 @@ export function SourceMonitor({ media, usedClipIds, selectedClipId = null }: Sou
   const [muted, setMuted] = useState(false);
   const [looping, setLooping] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [gotoValue, setGotoValue] = useState('');
+  const [gotoError, setGotoError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const preview = resolveSourcePreview(mode, media, (path) =>
@@ -76,6 +79,8 @@ export function SourceMonitor({ media, usedClipIds, selectedClipId = null }: Sou
     setMarkIn(0);
     setMarkOut(Math.max(0, frameCount - 1));
     setMessage(null);
+    setGotoValue('');
+    setGotoError(null);
     setPlaying(false);
     setMuted(false);
     setLooping(false);
@@ -103,6 +108,22 @@ export function SourceMonitor({ media, usedClipIds, selectedClipId = null }: Sou
   const stepBy = (delta: number) => {
     if (busy || !media || !rate) return;
     seekTo(stepFrame(position, delta, frameCount));
+  };
+
+  const submitGoto = () => {
+    if (!rate) {
+      setGotoError('Frame rate is not available.');
+      return;
+    }
+    const result = parseGotoFrameInput(gotoValue, rate, Math.max(0, frameCount - 1));
+    if (!result.ok) {
+      setGotoError(result.error);
+      return;
+    }
+    seekTo(result.frame);
+    setGotoValue('');
+    setGotoError(null);
+    setMessage(null);
   };
 
   const togglePlay = () => {
@@ -352,8 +373,27 @@ export function SourceMonitor({ media, usedClipIds, selectedClipId = null }: Sou
         >
           🔁
         </Button>
+        <input
+          type="text"
+          inputMode="text"
+          aria-label="Go to source frame or timecode"
+          placeholder="HH:MM:SS:FF / frame"
+          value={gotoValue}
+          onChange={(event) => {
+            setGotoValue(event.target.value);
+            setGotoError(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') submitGoto();
+          }}
+          disabled={!rate || frameCount === 0}
+        />
+        <Button onClick={submitGoto} disabled={!rate || frameCount === 0} style={{ fontSize: 11 }}>
+          Go
+        </Button>
         <span className="SourceMonitor-hints">←/→ step · I/O marks · J/K jump · E append · R replace selected · L loop</span>
       </div>
+      {gotoError && <div role="status" aria-live="polite">{gotoError}</div>}
     </div>
   );
 }

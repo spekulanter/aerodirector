@@ -7,10 +7,29 @@ import { exportVideo } from '../api/mock';
 import { useProject } from '../project/store';
 import { nativeApi } from '../api/native';
 import { useJobs } from '../project/jobStore';
-import { applyPickerResult, canEditExportSettings, canRetryExport, canShowInFolder, computeExportProgress, defaultExportName, resolveStartExport } from './exportModel';
-import { getSavedPreset, getSavedOutputDir, savePreset, saveOutputDir, directoryFromPath, buildOutputPath } from './exportPreferences';
+import {
+  applyPickerResult,
+  canEditExportSettings,
+  canRetryExport,
+  canShowInFolder,
+  computeExportProgress,
+  defaultExportName,
+  resolveStartExport,
+  resolutionPresetToBackend,
+  isVerticalPreset,
+  RESOLUTION_PRESETS,
+} from './exportModel';
+import type { ExportResolutionPreset } from './exportModel';
+import {
+  getSavedOutputDir,
+  saveOutputDir,
+  directoryFromPath,
+  buildOutputPath,
+  getSavedResolutionPreset,
+  saveResolutionPreset,
+} from './exportPreferences';
 import { timelineContentDuration } from './exportDuration';
-import { formatSeqTime } from '../api/time';
+import { formatSeqTime, parseFrameRate } from '../api/time';
 import type { ExportPreset } from '../bindings';
 
 function formatWallTime(ms: number): string {
@@ -29,7 +48,8 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
   const { jobs, reconcileJob } = useJobs();
   const [demoProgress, setDemoProgress] = useState(-1);
 
-  const [preset, setPreset] = useState<ExportPreset>(getSavedPreset);
+  const [resolutionPreset, setResolutionPreset] = useState<ExportResolutionPreset>(getSavedResolutionPreset);
+  const preset: ExportPreset = resolutionPresetToBackend(resolutionPreset);
   const [exportJobId, setExportJobId] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   // Consent to replace an existing file. The OS save dialog is not relied on to
@@ -47,7 +67,8 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
   // Restored from the persisted output directory + current preset's default
   // name so the user sees a fresh filename in their last-used location.
   const [outputPath, setOutputPath] = useState<string | null>(() => {
-    const savedPreset = getSavedPreset();
+    const savedResolution = getSavedResolutionPreset();
+    const savedPreset = resolutionPresetToBackend(savedResolution);
     return buildOutputPath(getSavedOutputDir(), defaultExportName(savedPreset));
   });
 
@@ -57,12 +78,14 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
     [state],
   );
   const contentDurationText = useMemo(() => {
-    if (!state || contentDuration === 0) return null;
-    return formatSeqTime(contentDuration, sequenceRate.num, sequenceRate.den);
+    if (!state || contentDuration === 0 || sequenceRate === null) return null;
+    const rate = parseFrameRate(sequenceRate);
+    if (rate === null) return null;
+    return formatSeqTime(contentDuration, Number(rate.num), Number(rate.den));
   }, [state, contentDuration, sequenceRate]);
 
-  // Persist the preset across dialog close/reopen and app restart.
-  useEffect(() => { savePreset(preset); }, [preset]);
+  // Persist the chosen output size across dialog close/reopen and app restart.
+  useEffect(() => { saveResolutionPreset(resolutionPreset); }, [resolutionPreset]);
 
   // Persist the output *directory* (not the full filename) whenever the
   // destination changes. Extracting the directory avoids silently reusing a
@@ -150,7 +173,8 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
   };
 
   const handleResetDefaults = () => {
-    setPreset('Export1080p');
+    setResolutionPreset('1080p');
+    saveResolutionPreset('1080p');
     setAllowOverwrite(false);
     setIncludeAudio(false);
     setOutputPath(null);
@@ -219,24 +243,41 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
               freshly chosen options; Running/Queued/Done keep it hidden. */}
           {canEditExportSettings(activeJob?.state) && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <label>
-                <input
-                  type="radio"
-                  name="res"
-                  checked={preset === 'Export1080p'}
-                  onChange={() => setPreset('Export1080p')}
-                />
-                1080p (H.264)
-              </label>
-              <label>
-                <input
-                  type="radio"
-                  name="res"
-                  checked={preset === 'Export4K30'}
-                  onChange={() => setPreset('Export4K30')}
-                />
-                4K30 (H.264)
-              </label>
+              <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+                <legend style={{ fontWeight: 500, marginBottom: '4px' }}>Output Resolution</legend>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginLeft: '8px' }}>
+                  {(['Source', '720p', '1080p', '4K', '1080pVertical', '4KVertical'] as ExportResolutionPreset[]).map((key) => {
+                    const info = RESOLUTION_PRESETS[key];
+                    return (
+                      <label key={key} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <input
+                          type="radio"
+                          name="resolution"
+                          checked={resolutionPreset === key}
+                          onChange={() => setResolutionPreset(key)}
+                        />
+                        <span>{info.label}</span>
+                        {key !== 'Source' && (
+                          <span style={{ color: 'var(--color-text-secondary)', fontSize: '0.85em' }}>
+                            ({info.aspectRatio})
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+              {isVerticalPreset(resolutionPreset) && (
+                <div style={{
+                  padding: '8px',
+                  backgroundColor: 'var(--color-bg-secondary, #2a2a2a)',
+                  borderRadius: '4px',
+                  fontSize: '0.9em',
+                  color: 'var(--color-text-secondary)',
+                }}>
+                  Vertical output preserves the source aspect ratio and adds bars as needed. A 9:16 project gives the best framing.
+                </div>
+              )}
               <label>
                 <input
                   type="checkbox"
@@ -272,8 +313,20 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
         <div>Demo progress: {demoProgress}%<ProgressBar progress={demoProgress} /></div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <label><input type="radio" name="res" defaultChecked /> 1080p (H.264) — demo only</label>
-          <label><input type="radio" name="res" /> 4K30 (H.264) — demo only</label>
+          <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+            <legend style={{ fontWeight: 500 }}>Output Resolution (demo only)</legend>
+            {(['Source', '720p', '1080p', '4K', '1080pVertical', '4KVertical'] as ExportResolutionPreset[]).map((key) => (
+              <label key={key} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <input
+                  type="radio"
+                  name="resolution-demo"
+                  checked={resolutionPreset === key}
+                  onChange={() => setResolutionPreset(key)}
+                />
+                <span>{RESOLUTION_PRESETS[key].label}</span>
+              </label>
+            ))}
+          </fieldset>
         </div>
       )}
       <div className="Modal-actions">

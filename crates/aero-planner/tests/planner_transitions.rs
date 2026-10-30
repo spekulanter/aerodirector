@@ -3,7 +3,7 @@
 use aero_api::MediaDescriptor;
 use aero_core::ids::{ClipId, MediaId};
 use aero_core::time::{FrameRate, SrcTime};
-use aero_planner::{PlanRequest, Style, plan};
+use aero_planner::{BookendFade, PlanRequest, Style, plan};
 
 const RATE: FrameRate = FrameRate::Fps29_97;
 
@@ -68,6 +68,7 @@ fn cinematic_style_sets_24_frame_transitions() {
         target_seconds: 6,
         sequence_rate: RATE,
         first_clip_id: ClipId(1),
+        bookend_fade: BookendFade::Normal,
     };
 
     let media = vec![descriptor()];
@@ -99,6 +100,7 @@ fn highlight_style_uses_hard_cuts() {
         target_seconds: 3,
         sequence_rate: RATE,
         first_clip_id: ClipId(1),
+        bookend_fade: BookendFade::Normal,
     };
 
     let media = vec![descriptor()];
@@ -120,6 +122,7 @@ fn plan_requests_include_set_transition_commands() {
         target_seconds: 3,
         sequence_rate: RATE,
         first_clip_id: ClipId(1),
+        bookend_fade: BookendFade::Normal,
     };
 
     let media = vec![descriptor()];

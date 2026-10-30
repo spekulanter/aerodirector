@@ -7,7 +7,14 @@ import type { ExportPreset, JobState, JobStatus } from '../bindings';
 
 // The OS save dialog's suggested file name for a preset.
 export function defaultExportName(preset: ExportPreset): string {
-  return preset === 'Export4K30' ? 'export-4k.mp4' : 'export-1080p.mp4';
+  switch (preset) {
+    case 'ExportSource': return 'export-source.mp4';
+    case 'Export720p': return 'export-720p.mp4';
+    case 'Export1080p': return 'export-1080p.mp4';
+    case 'Export4K30': return 'export-4k.mp4';
+    case 'Export1080pVertical': return 'export-1080p-vertical.mp4';
+    case 'Export4KVertical': return 'export-4k-vertical.mp4';
+  }
 }
 
 // Result of the Choose Output picker: a picked path becomes the visible
@@ -88,4 +95,44 @@ export function computeExportProgress(job: ExportProgressInput): number | null {
     return (job.frames_done / job.total_frames) * 100;
   }
   return null;
+}
+
+// Output-resolution choices map to explicit backend presets. `Source` retains
+// the project's dimensions; fixed-size choices have their own render targets.
+export type ExportResolutionPreset =
+  | 'Source'
+  | '720p'
+  | '1080p'
+  | '4K'
+  | '1080pVertical'
+  | '4KVertical';
+
+export interface ResolutionPresetInfo {
+  readonly label: string;
+  readonly width: number | null;
+  readonly height: number | null;
+  readonly aspectRatio: string;
+  readonly backendPreset: ExportPreset;
+}
+
+export const RESOLUTION_PRESETS: Readonly<Record<ExportResolutionPreset, ResolutionPresetInfo>> = {
+  Source: { label: 'Source (Project Resolution)', width: null, height: null, aspectRatio: '—', backendPreset: 'ExportSource' },
+  '720p': { label: '720p (1280×720)', width: 1280, height: 720, aspectRatio: '16:9', backendPreset: 'Export720p' },
+  '1080p': { label: '1080p (1920×1080)', width: 1920, height: 1080, aspectRatio: '16:9', backendPreset: 'Export1080p' },
+  '4K': { label: '4K (3840×2160)', width: 3840, height: 2160, aspectRatio: '16:9', backendPreset: 'Export4K30' },
+  '1080pVertical': { label: '1080p Vertical (1080×1920)', width: 1080, height: 1920, aspectRatio: '9:16', backendPreset: 'Export1080pVertical' },
+  '4KVertical': { label: '4K Vertical (2160×3840)', width: 2160, height: 3840, aspectRatio: '9:16', backendPreset: 'Export4KVertical' },
+};
+
+export function resolutionPresetToBackend(preset: ExportResolutionPreset): ExportPreset {
+  return RESOLUTION_PRESETS[preset].backendPreset;
+}
+
+export function isVerticalPreset(preset: ExportResolutionPreset): boolean {
+  return preset === '1080pVertical' || preset === '4KVertical';
+}
+
+export function formatResolutionDimensions(preset: ExportResolutionPreset): string {
+  const { width, height } = RESOLUTION_PRESETS[preset];
+  return width === null || height === null ? 'Source' : `${width}×${height}`;
 }

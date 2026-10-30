@@ -8,6 +8,7 @@ import { nextMediaIndex } from './mediaBinNav';
 import { formatMediaCount } from './mediaBinCount';
 import { formatFrameTimecode, parseFrameRate } from '../api/time';
 import { computeTotalDuration } from './mediaBinTotalDuration';
+import { sortMedia, type SortMode, type SortOrder } from './mediaBinSort';
 
 export async function copyFilenameToClipboard(filename: string): Promise<{ ok: boolean }> {
   if (typeof navigator === 'undefined' || !navigator.clipboard) {
@@ -28,6 +29,7 @@ interface MediaBinProps {
   onPick: (id: string) => void;
   onImport?: () => void;
   importDisabled?: boolean;
+  onClearSelection?: () => void;
 }
 
 function formatDuration(frameCount: number, rateNum: number, rateDen: number): string {
@@ -36,21 +38,17 @@ function formatDuration(frameCount: number, rateNum: number, rateDen: number): s
   return formatFrameTimecode(BigInt(Math.max(0, frameCount)), rate);
 }
 
-export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport, importDisabled }: MediaBinProps) {
+export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport, importDisabled, onClearSelection }: MediaBinProps) {
   const itemRefs = useRef(new Map<string, HTMLDivElement>());
   const [focusedId, setFocusedId] = useState<string | null>(selectedId ?? (media.length > 0 ? media[0].id : null));
   const prevFocusedId = useRef(focusedId);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const [sortAsc, setSortAsc] = useState(true);
+  const [sortMode, setSortMode] = useState<SortMode>('name');
+  const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
 
   const sortedMedia = useMemo(() => {
-    return [...media].sort((a, b) => {
-      const aName = a.original_path.split(/[\\/]/).pop() || '';
-      const bName = b.original_path.split(/[\\/]/).pop() || '';
-      const cmp = aName.localeCompare(bName);
-      return sortAsc ? cmp : -cmp;
-    });
-  }, [media, sortAsc]);
+    return sortMedia(media, sortMode, sortOrder);
+  }, [media, sortMode, sortOrder]);
 
   const totalDuration = useMemo(() => computeTotalDuration(media), [media]);
 
@@ -100,6 +98,11 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport,
       return;
     }
 
+    if (action.kind === 'clear') {
+      if (selectedId) onClearSelection?.();
+      return;
+    }
+
     const currentIndex = selectedId ? sortedMedia.findIndex(m => m.id === selectedId) : -1;
     const next = nextMediaIndex(currentIndex, action.direction === -1 ? 'up' : 'down', sortedMedia.length);
     if (next >= 0 && next < sortedMedia.length) {
@@ -129,21 +132,30 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport,
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2, 8px)' }}>
           {sortedMedia.length > 0 && (
-            <button
-              onClick={() => setSortAsc(!sortAsc)}
-              style={{
-                fontSize: '10px',
-                padding: '2px 6px',
-                background: 'var(--color-bg-secondary, #f0f0f0)',
-                border: '1px solid var(--color-border)',
-                borderRadius: '3px',
-                cursor: 'pointer',
-                color: 'var(--color-text)'
-              }}
-              title={sortAsc ? 'Zoradené vzostupne (A→Z)' : 'Zoradené zostupne (Z→A)'}
-            >
-              {sortAsc ? '↑ A-Z' : '↓ Z-A'}
-            </button>
+            <div role="group" aria-label="Media sort controls" style={{ display: 'flex', gap: '4px' }}>
+              <button
+                onClick={() => setSortMode('name')}
+                aria-pressed={sortMode === 'name'}
+                style={{ fontSize: '10px', padding: '2px 6px', background: 'var(--color-bg-secondary, #f0f0f0)', border: '1px solid var(--color-border)', borderRadius: '3px', cursor: 'pointer', color: 'var(--color-text)' }}
+              >
+                Name
+              </button>
+              <button
+                onClick={() => setSortMode('duration')}
+                aria-pressed={sortMode === 'duration'}
+                style={{ fontSize: '10px', padding: '2px 6px', background: 'var(--color-bg-secondary, #f0f0f0)', border: '1px solid var(--color-border)', borderRadius: '3px', cursor: 'pointer', color: 'var(--color-text)' }}
+              >
+                Duration
+              </button>
+              <button
+                onClick={() => setSortOrder((order) => (order === 'asc' ? 'desc' : 'asc'))}
+                aria-label={sortOrder === 'asc' ? 'Change sort order to descending' : 'Change sort order to ascending'}
+                title={sortOrder === 'asc' ? 'Ascending' : 'Descending'}
+                style={{ fontSize: '10px', padding: '2px 6px', background: 'var(--color-bg-secondary, #f0f0f0)', border: '1px solid var(--color-border)', borderRadius: '3px', cursor: 'pointer', color: 'var(--color-text)' }}
+              >
+                {sortOrder === 'asc' ? '↑' : '↓'}
+              </button>
+            </div>
           )}
           {selectedFilename && (
             <button

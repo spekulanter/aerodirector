@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useState, useEffect } from 'react';
 import type { OneTapStyle } from '../bindings';
 
 export const STORAGE_KEY = 'aerodirector.onetap.style';
@@ -38,10 +38,10 @@ export function writeStoredStyle(style: OneTapStyle): void {
 export function useStylePreference(): [OneTapStyle, (style: OneTapStyle) => void] {
   const [style, setStyleState] = useState<OneTapStyle>(readStoredStyle);
 
-  const setStyle = (newStyle: OneTapStyle) => {
+  const setStyle = useCallback((newStyle: OneTapStyle) => {
     setStyleState(newStyle);
     writeStoredStyle(newStyle);
-  };
+  }, []);
 
   useEffect(() => {
     // Sync with localStorage on mount in case it changed elsewhere

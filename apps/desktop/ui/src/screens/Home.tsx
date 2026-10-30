@@ -45,7 +45,9 @@ export function Home({ setScreen, onNewProject, onOpenProject, onOpenRecent }: H
         ? displayName(a.path).localeCompare(displayName(b.path))
         : b.lastOpened - a.lastOpened,
     );
-  const hasClearableRecents = recents.length > 0;
+  // Keep the search controls mounted when a query has no matches so the user
+  // can clear or change the filter.
+  const hasClearableRecents = recent.some((entry) => !entry.favorite);
 
   const handleToggleFavorite = (path: string) => {
     toggleFavoriteProject(path);

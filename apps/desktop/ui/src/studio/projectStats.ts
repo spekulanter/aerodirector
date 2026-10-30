@@ -2,7 +2,7 @@
 // and durations for display in the Studio toolbar or Inspector. Framework-free
 // so it can be unit tested with `node --experimental-strip-types` (same
 // convention as ./exportModel.ts and ./pinModel.ts).
-import type { ProjectState, TimelineClip } from '../bindings';
+import type { ProjectState } from '../bindings';
 
 export interface ProjectStats {
   clipCount: number;

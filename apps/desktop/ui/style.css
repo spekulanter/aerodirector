@@ -81,6 +81,13 @@ body {
 .TimelineClip { height: 60px; background: #2a2a2a; border: 1px solid var(--color-primary); border-radius: var(--radius-sm); min-width: 100px; display: flex; align-items: center; justify-content: center; font-size: 11px; cursor: pointer; }
 .TimelineClip { position: relative; }
 .TimelineClip-lock { position: absolute; top: 2px; left: 4px; font-size: 11px; }
+.TimelineClip-mute { position: absolute; top: 2px; right: 4px; font-size: 11px; }
+.TimelineClip.muted { background: #242424; }
+
+@keyframes preview-fadeout {
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.3); }
+}
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .TimelineClip:hover { background: #333; }
 .TimelineClip.selected { border-width: 2px; border-color: var(--color-focus); }

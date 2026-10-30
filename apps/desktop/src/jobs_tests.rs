@@ -160,8 +160,12 @@ fn native_synthetic_import_preview_export_and_session_cancellation() {
     let hidden_proxy = proxy.with_extension("hidden");
     std::fs::rename(&proxy, &hidden_proxy).unwrap();
     for (preset, width, height) in [
+        (ExportPreset::ExportSource, 320, 180),
+        (ExportPreset::Export720p, 1280, 720),
         (ExportPreset::Export1080p, 1920, 1080),
         (ExportPreset::Export4K30, 3840, 2160),
+        (ExportPreset::Export1080pVertical, 1080, 1920),
+        (ExportPreset::Export4KVertical, 2160, 3840),
     ] {
         let destination = root.join(format!("exports/{width}.mp4"));
         let job = start_render(
@@ -312,23 +316,23 @@ fn native_synthetic_import_preview_export_and_session_cancellation() {
     let release = barrier(&state.jobs);
     release.send(()).unwrap(); // drains the cancelled running work
     assert!(get_state(state.clone()).unwrap().media.is_empty());
-    assert_eq!(
-        start_render(
-            &state,
-            None,
-            Some((
-                ExportPreset::Export4K30,
-                root.join("exports/25fps.mp4"),
-                false,
-                false
-            )),
-            cache,
-            emit
-        )
-        .unwrap_err()
-        .code,
-        "unsupported_export_rate"
-    );
+    for (preset, name) in [
+        (ExportPreset::Export4K30, "25fps-4k.mp4"),
+        (ExportPreset::Export4KVertical, "25fps-4k-vertical.mp4"),
+    ] {
+        assert_eq!(
+            start_render(
+                &state,
+                None,
+                Some((preset, root.join("exports").join(name), false, false)),
+                cache.clone(),
+                emit.clone()
+            )
+            .unwrap_err()
+            .code,
+            "unsupported_export_rate"
+        );
+    }
     assert!(
         events
             .lock()
@@ -420,6 +424,7 @@ fn run_one_tap_with(
         rev,
         style,
         seconds,
+        OneTapBookendFade::Normal,
         root.to_path_buf(),
         ffmpeg.into(),
         noop,
@@ -463,6 +468,7 @@ fn one_tap_applies_one_undoable_revision_from_cached_analysis() {
             rev,
             OneTapStyle::Cinematic,
             seconds,
+            OneTapBookendFade::Normal,
             root.clone(),
             NO_FFMPEG.into(),
             Arc::new(|_| {}),
@@ -603,6 +609,7 @@ fn one_tap_failures_and_concurrent_edits_leave_the_session_untouched() {
         Rev(0),
         OneTapStyle::Highlight,
         30,
+        OneTapBookendFade::Normal,
         root.clone(),
         NO_FFMPEG.into(),
         noop.clone(),
@@ -630,6 +637,7 @@ fn one_tap_failures_and_concurrent_edits_leave_the_session_untouched() {
         Rev(2),
         OneTapStyle::Highlight,
         30,
+        OneTapBookendFade::Normal,
         root.clone(),
         NO_FFMPEG.into(),
         noop,
@@ -663,6 +671,7 @@ fn one_tap_cancel_and_close_never_apply() {
             Rev(0),
             OneTapStyle::Cinematic,
             60,
+            OneTapBookendFade::Normal,
             root.clone(),
             NO_FFMPEG.into(),
             emit,
@@ -776,6 +785,7 @@ fn native_one_tap_analyzes_imported_proxies_and_reuses_the_cache() {
         Rev(0),
         OneTapStyle::Highlight,
         10,
+        OneTapBookendFade::Normal,
         cache.clone(),
         ffmpeg.clone(),
         emit,

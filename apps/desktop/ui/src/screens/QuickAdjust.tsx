@@ -6,7 +6,7 @@ import { ErrorBanner } from '../components/ErrorBanner';
 import { useProject } from '../project/store';
 import { useJobs } from '../project/jobStore';
 import { nativeApi } from '../api/native';
-import type { OneTapStyle, RegenScope } from '../bindings';
+import type { RegenScope } from '../bindings';
 import { classifyJob, parseTargetSeconds } from './oneTapModel';
 import {
   quickAdjustEligibilityMessage,
