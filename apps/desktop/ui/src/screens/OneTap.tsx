@@ -18,10 +18,11 @@ interface OneTapProps {
 }
 
 export function OneTap({ setScreen }: OneTapProps) {
-  const { mode, state, sessionId } = useProject();
+  const { mode, state, sessionId, refresh } = useProject();
   const { jobs, reconcileJob, ownership, acknowledged, acknowledgeJob, refreshed, refreshFailed, retryRefresh, submitting, anyJobActive, submitGeneration } = useJobs();
 
   const [style, setStyle] = useStylePreference();
+  const [soundtrack, setSoundtrack] = useState<string | null>(null);
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(30);
   const [customDuration, setCustomDuration] = useState<string>('15');
 
@@ -86,8 +87,33 @@ export function OneTap({ setScreen }: OneTapProps) {
     dispatchStale({ type: 'dismiss' });
     // The job store captures the session before awaiting, deduplicates, and
     // keeps ownership correct even if this screen unmounts meanwhile.
-    const error = await submitGeneration(formKind, state.revision.revision, style, parsed.seconds);
+    let revision = state.revision.revision;
+    // The soundtrack is an ordinary undoable project edit applied before the
+    // plan, so the generation job runs against the revision that includes it.
+    if (soundtrack !== null && formKind === 'OneTap') {
+      try {
+        revision = await nativeApi.applyEdit(revision, {
+          type: 'set_background_music',
+          file_path: soundtrack,
+          volume_db: state.background_music?.volume_db ?? 0,
+        });
+      } catch (e) {
+        setErrorMsg(e instanceof Error ? e.message : JSON.stringify(e));
+        return;
+      }
+    }
+    const error = await submitGeneration(formKind, revision, style, parsed.seconds);
     if (error !== null) setErrorMsg(error);
+    if (soundtrack !== null) void refresh();
+  };
+
+  const handlePickSoundtrack = async () => {
+    try {
+      const path = await nativeApi.pickAudioFilePath();
+      if (path !== null) setSoundtrack(path);
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : JSON.stringify(e));
+    }
   };
 
   const handleCancel = async () => {
@@ -112,6 +138,7 @@ export function OneTap({ setScreen }: OneTapProps) {
 
   const resetToDefaults = () => {
     setStyle('Highlight');
+    setSoundtrack(null);
     setDurationPreset(30);
     setCustomDuration('15');
     setErrorMsg(null);
@@ -209,6 +236,23 @@ export function OneTap({ setScreen }: OneTapProps) {
               Cinematic
             </label>
           </div>
+
+          {formKind === 'OneTap' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <label><strong>Soundtrack (optional)</strong></label>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <button type="button" onClick={handlePickSoundtrack}>
+                  {soundtrack === null ? 'Choose music…' : 'Change music…'}
+                </button>
+                {soundtrack !== null && (
+                  <>
+                    <span>{soundtrack.split(/[\\/]/).pop()}</span>
+                    <button type="button" onClick={() => setSoundtrack(null)}>Clear</button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Target Duration</strong></label>

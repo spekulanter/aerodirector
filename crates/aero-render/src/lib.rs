@@ -228,6 +228,10 @@ pub enum AudioMode {
     SourceAudio,
 }
 
+/// Length of the background music fade-out at the end of an export, capped at
+/// half the programme duration.
+const BGM_FADE_OUT_SECS: f64 = 2.0;
+
 /// Optional background music track mixed under clip audio during export.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BackgroundMusicSpec {
@@ -592,6 +596,14 @@ fn filter_script_for_decode(
             ",atrim=0:{:.6},asetpts=PTS-STARTPTS",
             total_duration_secs
         ));
+        // Fade the music out over the tail so it does not cut off abruptly.
+        #[allow(clippy::float_arithmetic)]
+        let fade_secs = BGM_FADE_OUT_SECS.min(total_duration_secs / 2.0);
+        if fade_secs > 0.0 {
+            #[allow(clippy::float_arithmetic)]
+            let fade_start = total_duration_secs - fade_secs;
+            bgm_filters.push_str(&format!(",afade=t=out:st={fade_start:.6}:d={fade_secs:.6}"));
+        }
 
         script.push_str(&format!("[{bgm_input_index}:a:0]{bgm_filters}[bgm];\n"));
         // Mix BGM with clip audio: duration=first uses clip audio length,
@@ -2276,7 +2288,7 @@ mod tests {
 
         assert_eq!(
             script,
-            "[0:v:0]trim=end_frame=30,setpts=PTS-STARTPTS,scale=64:64:force_original_aspect_ratio=decrease,pad=64:64:(ow-iw)/2:(oh-ih)/2,fps=30/1,format=yuv420p[v0];\n[0:a:0]atrim=start=0.0000:end=1.0000,asetpts=PTS-STARTPTS[a0];\n[v0][a0]concat=n=1:v=1:a=1[outv][outa];\n[1:a:0]atrim=0:1.000000,asetpts=PTS-STARTPTS,volume=-6.0dB,apad,atrim=0:1.000000,asetpts=PTS-STARTPTS[bgm];\n[outa][bgm]amix=inputs=2:duration=first:normalize=0[outa]\n",
+            "[0:v:0]trim=end_frame=30,setpts=PTS-STARTPTS,scale=64:64:force_original_aspect_ratio=decrease,pad=64:64:(ow-iw)/2:(oh-ih)/2,fps=30/1,format=yuv420p[v0];\n[0:a:0]atrim=start=0.0000:end=1.0000,asetpts=PTS-STARTPTS[a0];\n[v0][a0]concat=n=1:v=1:a=1[outv][outa];\n[1:a:0]atrim=0:1.000000,asetpts=PTS-STARTPTS,volume=-6.0dB,apad,atrim=0:1.000000,asetpts=PTS-STARTPTS,afade=t=out:st=0.500000:d=0.500000[bgm];\n[outa][bgm]amix=inputs=2:duration=first:normalize=0[outa]\n",
             "Complete BGM filter script must retain valid separators, labels, and indices"
         );
 
