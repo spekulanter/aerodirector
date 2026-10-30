@@ -740,6 +740,7 @@ impl ProjectSession {
             writer.flush()?;
             writer.get_ref().sync_all()?;
             drop(writer);
+            rotate_backup(path);
             replace_file(&temp, path)?;
             #[cfg(unix)]
             File::open(parent)?.sync_all()?;
@@ -956,6 +957,61 @@ mod specta_serde_tests {
     }
 }
 
+/// Backups kept beside the project; older ones are pruned.
+const BACKUPS_KEPT: usize = 10;
+/// Autosave runs after every edit, so a backup is taken at most this often.
+const BACKUP_MIN_AGE_SECS: u64 = 300;
+
+/// Copy the project file about to be replaced into `backups/` next to it.
+/// Best effort: a failed backup never blocks saving.
+fn rotate_backup(path: &Path) {
+    let _ = try_rotate_backup(path, BACKUP_MIN_AGE_SECS);
+}
+
+fn try_rotate_backup(path: &Path, min_age_secs: u64) -> io::Result<()> {
+    if !path.is_file() {
+        return Ok(());
+    }
+    let dir = path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("backups");
+    fs::create_dir_all(&dir)?;
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let prefix = format!("{stem}-");
+    let mut existing: Vec<(u64, PathBuf)> = fs::read_dir(&dir)?
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let stamp = name
+                .strip_prefix(&prefix)?
+                .strip_suffix(".json")?
+                .parse::<u64>()
+                .ok()?;
+            Some((stamp, e.path()))
+        })
+        .collect();
+    existing.sort();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if existing
+        .last()
+        .is_some_and(|(stamp, _)| now.saturating_sub(*stamp) < min_age_secs)
+    {
+        return Ok(());
+    }
+    let target = dir.join(format!("{prefix}{now}.json"));
+    fs::copy(path, &target)?;
+    existing.retain(|(stamp, _)| *stamp != now);
+    existing.push((now, target));
+    while existing.len() > BACKUPS_KEPT {
+        let (_, old) = existing.remove(0);
+        let _ = fs::remove_file(old);
+    }
+    Ok(())
+}
+
 fn replace_file(temp: &Path, destination: &Path) -> io::Result<()> {
     fs::rename(temp, destination)
 }
@@ -963,6 +1019,32 @@ fn replace_file(temp: &Path, destination: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backups_are_throttled_and_pruned() {
+        let dir = std::env::temp_dir().join(format!("aero-backup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let project = dir.join("project.json");
+        fs::write(&project, "one").unwrap();
+        let count = || fs::read_dir(dir.join("backups")).unwrap().count();
+        try_rotate_backup(&project, 300).unwrap();
+        assert_eq!(count(), 1);
+        // A second save right away does not add another backup.
+        try_rotate_backup(&project, 300).unwrap();
+        assert_eq!(count(), 1);
+        // Pre-existing old backups are pruned down to the limit.
+        let backups = dir.join("backups");
+        for i in 0..15u64 {
+            fs::write(backups.join(format!("project-{}.json", 1000 + i)), "old").unwrap();
+        }
+        try_rotate_backup(&project, 0).unwrap();
+        assert_eq!(count(), BACKUPS_KEPT);
+        // The original is untouched by backing up.
+        assert_eq!(fs::read_to_string(&project).unwrap(), "one");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     use aero_core::command::CommandError;
     use aero_core::model::V2;
     use aero_core::source::ExactTime;
