@@ -761,6 +761,21 @@ function Dom-ClickModalCheckbox {
 function Dom-ClickModalButton([string]$text) {
     return (Dom ("(()=>{const b=[...document.querySelectorAll('.Modal button')].find(b=>b.textContent.trim()==='" + $text + "');if(!b)return 'missing';b.click();return 'clicked'})()"))
 }
+function Start-Export {
+    # A click right after the destination dialog closes is sometimes swallowed
+    # while the modal re-renders. Click until the modal shows the export began
+    # (or ended); only a modal with no sign of either gets clicked again.
+    for ($try = 0; $try -lt 3; $try++) {
+        $r = Dom-ClickModalButton 'Start Export'
+        if ($r -ne 'clicked') { return $r }
+        for ($i = 0; $i -lt 20; $i++) {
+            Start-Sleep -Milliseconds 500
+            $state = Dom "(()=>{const t=document.body.innerText;return /Exporting|Export completed|output_exists|Output exists|Export failed|failed/i.test(t)?'started':'idle'})()"
+            if ($state -eq 'started') { return 'clicked' }
+        }
+    }
+    return 'clicked'
+}
 function Import-JobId {
     $v = Dom "(()=>{const m=document.body.innerText.match(/Import Job (\d+)/);return m?Number(m[1]):0})()"
     if ($null -eq $v) { return 0 }
@@ -1904,7 +1919,7 @@ function Main-Flow {
     $export4k = Join-Path $runExport 'export-4k30.mp4'
     if ((Dom-ClickModalButton 'Choose Output...') -ne 'clicked') { Fatal 'Choose Output unreachable' }
     if (-not (Pick-File $export4k 'save' 'export-4k.mp4')) { Fatal '4K30 export destination dialog failed' }
-    if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable' }
+    if ((Start-Export) -ne 'clicked') { Fatal 'Start Export unreachable' }
     $term = Export-WaitTerminal $exportTimeout
     Say ("4K30 export terminal state: " + $term)
     $script:obs['export_4k30_state'] = $term
@@ -1942,7 +1957,7 @@ function Main-Flow {
     [void](Assert ((Dom-ClickModalRadio 3) -eq 'clicked') 'select 4K30 preset radio (refusal round)')
     if ((Dom-ClickModalButton 'Choose Output...') -ne 'clicked') { Fatal 'Choose Output unreachable' }
     if (-not (Pick-File $export4k 'save' 'export-4k.mp4')) { Fatal 'refusal round destination dialog failed' }
-    if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (refusal round)' }
+    if ((Start-Export) -ne 'clicked') { Fatal 'Start Export unreachable (refusal round)' }
     $term = Export-WaitTerminal $refusalTimeout
     Say ("refusal terminal state: " + $term)
     $script:obs['export_refusal_state'] = $term
@@ -1963,7 +1978,7 @@ function Main-Flow {
     $beforeConsent = File-State $export4k
     if ((Dom-ClickModalButton 'Choose Output...') -ne 'clicked') { Fatal 'Choose Output unreachable' }
     if (-not (Pick-File $export4k 'save' 'export-4k.mp4')) { Fatal 'consent round destination dialog failed' }
-    if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (consent round)' }
+    if ((Start-Export) -ne 'clicked') { Fatal 'Start Export unreachable (consent round)' }
     $term = Export-WaitTerminal $exportTimeout
     Say ("consented overwrite terminal state: " + $term)
     $script:obs['export_consent_state'] = $term
@@ -1990,7 +2005,7 @@ function Main-Flow {
     $export1080 = Join-Path $runExport 'export-1080p.mp4'
     if ((Dom-ClickModalButton 'Choose Output...') -ne 'clicked') { Fatal 'Choose Output unreachable' }
     if (-not (Pick-File $export1080 'save' 'export-1080p.mp4')) { Fatal '1080p destination dialog failed' }
-    if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (1080p round)' }
+    if ((Start-Export) -ne 'clicked') { Fatal 'Start Export unreachable (1080p round)' }
     $term = Export-WaitTerminal $exportTimeout
     Say ("1080p export terminal state: " + $term)
     $script:obs['export_1080p_state'] = $term
@@ -2042,7 +2057,7 @@ function Main-Flow {
             $export60p = Join-Path $runExport 'export-60p.mp4'
             if ((Dom-ClickModalButton 'Choose Output...') -ne 'clicked') { Fatal 'Choose Output unreachable' }
             if (-not (Pick-File $export60p 'save' 'export-60p.mp4')) { Fatal '60p destination dialog failed' }
-    if ((Dom-ClickModalButton 'Start Export') -ne 'clicked') { Fatal 'Start Export unreachable (60p round)' }
+    if ((Start-Export) -ne 'clicked') { Fatal 'Start Export unreachable (60p round)' }
             $term = Export-WaitTerminal $exportTimeout
             Say ("60p export terminal state: " + $term)
             $script:obs['synthetic60_export_state'] = $term
