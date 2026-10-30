@@ -416,3 +416,29 @@ async fn set_speed_changes_playback_but_not_the_clip_length() {
     assert!(err);
     ct.cancel();
 }
+
+#[test]
+fn call_tool_covers_every_listed_tool() {
+    let host = Arc::new(TestHost {
+        session: Mutex::new(Some(session())),
+        saved: Mutex::new(0),
+        jobs: Mutex::new(Vec::new()),
+    });
+    let mcp = aero_mcp::AeroMcp::new(host);
+    let defs = mcp.tool_definitions();
+    assert!(defs.len() >= 20);
+    for def in &defs {
+        let name = def["function"]["name"].as_str().unwrap();
+        assert_eq!(def["type"], "function");
+        assert!(def["function"]["parameters"].is_object(), "{name}");
+        // Empty arguments never reach a handler as "unknown tool".
+        if let Err(e) = mcp.call_tool(name, json!({})) {
+            assert!(!e.starts_with("unknown tool"), "{name} has no dispatch arm");
+        }
+    }
+    assert!(
+        mcp.call_tool("rm_rf", json!({}))
+            .unwrap_err()
+            .starts_with("unknown tool")
+    );
+}

@@ -1,0 +1,20 @@
+[package]
+name = "aero-ai"
+version = "0.1.0"
+description = "In-app AI Director: an OpenAI-compatible tool-calling loop over the aero-mcp tools"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+aero-mcp = { path = "../aero-mcp" }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "native-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+aero-api = { path = "../aero-api" }
+aero-core = { path = "../aero-core" }
+
+[lints]
+workspace = true

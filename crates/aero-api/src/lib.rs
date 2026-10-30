@@ -692,6 +692,10 @@ impl ProjectSession {
             can_redo: self.branch.redo_depth() > 0,
         }
     }
+    /// Number of edits that can be undone.
+    pub fn undo_depth(&self) -> usize {
+        self.branch.undo_depth()
+    }
     pub fn media_list(&self) -> &[MediaDescriptor] {
         &self.media
     }

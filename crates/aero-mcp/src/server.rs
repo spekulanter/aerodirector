@@ -108,6 +108,63 @@ impl AeroMcp {
     }
 }
 
+impl AeroMcp {
+    /// The tools in the OpenAI function-calling shape, for the in-app director.
+    pub fn tool_definitions(&self) -> Vec<Value> {
+        self.tool_router
+            .list_all()
+            .into_iter()
+            .map(|t| {
+                json!({
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": Value::Object((*t.input_schema).clone()),
+                    }
+                })
+            })
+            .collect()
+    }
+
+    /// Run a tool by name with JSON arguments: the same code path an external
+    /// MCP client reaches, so every rule (protection, revision checks) applies.
+    pub fn call_tool(&self, name: &str, args: Value) -> Result<String, String> {
+        macro_rules! run {
+            ($params:ty, $tool:ident) => {
+                self.$tool(Parameters(
+                    serde_json::from_value::<$params>(args)
+                        .map_err(|e| format!("invalid arguments: {e}"))?,
+                ))
+            };
+        }
+        match name {
+            "get_project" => self.get_project(),
+            "append_clip" => run!(AppendParams, append_clip),
+            "split_clip" => run!(SplitParams, split_clip),
+            "trim_clip" => run!(TrimParams, trim_clip),
+            "move_clip" => run!(MoveParams, move_clip),
+            "reorder_clip" => run!(ReorderParams, reorder_clip),
+            "delete_clip" => run!(ClipParams, delete_clip),
+            "replace_source" => run!(ReplaceParams, replace_source),
+            "set_transition" => run!(TransitionParams, set_transition),
+            "set_speed" => run!(SpeedParams, set_speed),
+            "set_look" => run!(LookParams, set_look),
+            "protect_clip" => run!(ClipParams, protect_clip),
+            "pin_range" => run!(PinParams, pin_range),
+            "run_one_tap" => run!(JobParams, run_one_tap),
+            "regenerate_tail" => run!(JobParams, regenerate_tail),
+            "regenerate_open_parts" => run!(JobParams, regenerate_open_parts),
+            "export_video" => run!(ExportParams, export_video),
+            "job_status" => run!(JobIdParams, job_status),
+            "cancel_job" => run!(JobIdParams, cancel_job),
+            "undo" => run!(RevisionParams, undo),
+            "redo" => run!(RevisionParams, redo),
+            other => Err(format!("unknown tool {other:?}")),
+        }
+    }
+}
+
 fn id<T: serde::de::DeserializeOwned>(text: &str, what: &str) -> Result<T, String> {
     serde_json::from_value(Value::String(text.to_owned()))
         .map_err(|_| format!("{what} {text:?} is not a valid id"))
@@ -186,6 +243,7 @@ fn project_json(session: &ProjectSession) -> Result<Value, String> {
         "revision": rs.revision.0,
         "can_undo": rs.can_undo,
         "can_redo": rs.can_redo,
+        "undo_depth": session.undo_depth(),
         "frame_rate": rate_text(rate),
         "length_frames": length,
         "look": serde_json::to_value(session.look()).map_err(|e| e.to_string())?,
