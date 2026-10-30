@@ -24,6 +24,8 @@ const APP_COMMANDS: &[&str] = &[
     "job_status",
     "reveal_in_explorer",
     "show_in_folder",
+    "mcp_status",
+    "mcp_set_enabled",
 ];
 
 fn main() {

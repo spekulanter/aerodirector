@@ -2,7 +2,7 @@
 // generated bindings plus Tauri 2 dialog plugin file pickers.
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { commands } from '../bindings';
-import type { EditRequest, FrameRate, ProjectSettings, ProjectState, ExportPreset, JobStatus, OneTapBookendFade } from '../bindings';
+import type { EditRequest, FrameRate, McpStatus, ProjectSettings, ProjectState, ExportPreset, JobStatus, OneTapBookendFade } from '../bindings';
 import { unwrapResult } from './adapter';
 
 export { CommandError } from './adapter';
@@ -87,4 +87,7 @@ export const nativeApi = {
   showInFolder: async (path: string): Promise<void> => {
     unwrapResult(await commands.showInFolder(path));
   },
+  mcpStatus: async (): Promise<McpStatus> => unwrapResult(await commands.mcpStatus()),
+  mcpSetEnabled: async (enabled: boolean): Promise<McpStatus> =>
+    unwrapResult(await commands.mcpSetEnabled(enabled)),
 };

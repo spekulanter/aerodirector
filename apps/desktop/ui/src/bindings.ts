@@ -203,6 +203,22 @@ async showInFolder(path: string) : Promise<Result<null, ApiError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+async mcpStatus() : Promise<Result<McpStatus, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("mcp_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async mcpSetEnabled(enabled: boolean) : Promise<Result<McpStatus, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("mcp_set_enabled", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -304,6 +320,15 @@ export type JobKind = "Import" | "Preview" | "Export" | "OneTap" | "Regenerate"
 export type JobState = "Queued" | "Running" | "Done" | "Failed" | "Cancelled"
 export type JobStatus = { id: number; kind: JobKind; state: JobState; percent: number | null; frames_done: number | null; total_frames: number | null; completion: Completion | null; error: ApiError | null }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
+export type McpStatus = { enabled: boolean; running: boolean;
+/**
+ * Address to give the AI client, e.g. `http://127.0.0.1:37411/mcp`.
+ */
+url: string;
+/**
+ * Secret the client sends as `Authorization: Bearer <token>`.
+ */
+token: string; error: string | null }
 export type MediaDescriptor = { id: string; original_path: string; proxy_path: string | null; frame_rate: Rational32; time_base: Rational32; frame_count: number; duration: SrcTime; resolution: Resolution; has_audio: boolean; dji_summary: JsonValue | null; srt_path: string | null }
 export type OneTapBookendFade = "None" | "Short" | "Normal" | "Long"
 export type OneTapShortfall = "InsufficientCandidates" | "BatchLimit"

@@ -31,6 +31,8 @@
     "allow-job-status",
     "allow-reveal-in-explorer",
     "allow-show-in-folder",
+    "allow-mcp-status",
+    "allow-mcp-set-enabled",
     "dialog:allow-open",
     "dialog:allow-save"
   ]

@@ -3,6 +3,7 @@
 // after successful commands and surfaces ApiError / stale revisions visibly.
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import type { EditRequest, FrameRate, ProjectState } from '../bindings';
 import { nativeApi } from '../api/native';
 import { CommandError } from '../api/adapter';
@@ -423,6 +424,29 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       }),
     [api, run],
   );
+
+  // An AI client edited the open project through the local MCP server: show it.
+  useEffect(() => {
+    if (api.mode !== 'native') return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen('project-changed', () => {
+      if (stateRef.current === null) return;
+      void api
+        .getState()
+        .then((next) => {
+          if (!disposed) setState(next);
+        })
+        .catch(() => {});
+    }).then((off) => {
+      if (disposed) off();
+      else unlisten = off;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [api]);
 
   const value = useMemo<ProjectContextValue>(
     () => ({

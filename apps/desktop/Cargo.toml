@@ -16,8 +16,13 @@ aero-media = { path = "../../crates/aero-media" }
 aero-planner = { path = "../../crates/aero-planner" }
 aero-render = { path = "../../crates/aero-render" }
 aero-core = { path = "../../crates/aero-core" }
+aero-mcp = { path = "../../crates/aero-mcp" }
 aero-api = { path = "../../crates/aero-api", features = ["specta"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+getrandom = "0.3"
+tokio = { version = "1", features = ["net"] }
+tokio-util = "0.7"
 tauri = { version = "2", features = ["specta", "protocol-asset"] }
 specta = { version = "=2.0.0-rc.22", features = ["derive"] }
 specta-typescript = "=0.0.9"

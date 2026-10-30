@@ -4,7 +4,9 @@ import { Button } from './Button';
 import { getSavedPreset, savePreset, getSavedOutputDir, saveOutputDir, clearOutputDir } from '../studio/exportPreferences';
 import { getRecentProjects, clearAllRecentProjects } from '../project/recentProjects';
 import { getAutoReopenPreference, setAutoReopenPreference } from './settingsModel';
-import type { ExportPreset } from '../bindings';
+import type { ExportPreset, McpStatus } from '../bindings';
+import { isTauriEnvironment } from '../env';
+import { nativeApi } from '../api/native';
 
 interface SettingsDialogProps {
   onClose: () => void;
@@ -16,6 +18,28 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
   const [autoReopen, setAutoReopen] = useState<boolean>(getAutoReopenPreference());
   const [recentCount, setRecentCount] = useState<number>(getRecentProjects().length);
   const [saved, setSaved] = useState(false);
+  const [mcp, setMcp] = useState<McpStatus | null>(null);
+  const [mcpError, setMcpError] = useState<string | null>(null);
+  const [showToken, setShowToken] = useState(false);
+  const native = isTauriEnvironment();
+
+  useEffect(() => {
+    if (!native) return;
+    nativeApi.mcpStatus().then(setMcp).catch((e) => setMcpError(e instanceof Error ? e.message : String(e)));
+  }, [native]);
+
+  const handleMcpToggle = async (enabled: boolean) => {
+    setMcpError(null);
+    try {
+      setMcp(await nativeApi.mcpSetEnabled(enabled));
+    } catch (e) {
+      setMcpError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const copy = (text: string) => {
+    void navigator.clipboard?.writeText(text).catch(() => {});
+  };
 
   useEffect(() => {
     setRecentCount(getRecentProjects().length);
@@ -109,6 +133,50 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
             </div>
           </div>
         </section>
+
+        {native && (
+          <section>
+            <h3 style={{ fontSize: '13px', margin: '0 0 var(--space-2) 0', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              AI control (MCP)
+            </h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', fontSize: '14px', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={mcp?.enabled ?? false}
+                  disabled={mcp === null}
+                  onChange={(e) => void handleMcpToggle(e.target.checked)}
+                  style={{ width: '16px', height: '16px' }}
+                />
+                <span>Let a local AI client edit the open project</span>
+              </label>
+              <span style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
+                Off by default. Listens on this computer only and needs the token below. The AI cannot touch protected clips, remove protection or read file paths.
+              </span>
+              {mcp?.enabled && (
+                <>
+                  <div style={{ fontSize: '13px' }}>
+                    {mcp.running ? 'Running' : 'Not running'} at <code>{mcp.url}</code>{' '}
+                    <Button onClick={() => copy(mcp.url)}>Copy URL</Button>
+                  </div>
+                  <div style={{ fontSize: '13px' }}>
+                    Token: <code>{showToken ? mcp.token : '••••••••••••••••'}</code>{' '}
+                    <Button onClick={() => setShowToken((s) => !s)}>{showToken ? 'Hide' : 'Show'}</Button>{' '}
+                    <Button onClick={() => copy(mcp.token)}>Copy token</Button>
+                  </div>
+                  <div style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
+                    Claude Code: <code>claude mcp add --transport http aerodirector {mcp.url} --header "Authorization: Bearer &lt;token&gt;"</code>
+                  </div>
+                </>
+              )}
+              {(mcp?.error || mcpError) && (
+                <span role="alert" style={{ fontSize: '13px', color: 'var(--color-danger, #ef4444)' }}>
+                  {mcp?.error ?? mcpError}
+                </span>
+              )}
+            </div>
+          </section>
+        )}
       </div>
 
       <div className="Modal-actions" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>

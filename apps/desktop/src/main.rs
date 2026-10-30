@@ -16,6 +16,7 @@ use std::{
 };
 use tauri::{Manager, State};
 mod jobs;
+mod mcp;
 
 #[derive(Clone, Debug, Serialize, Type)]
 pub struct ApiError {
@@ -499,16 +500,20 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         jobs::cancel_job,
         jobs::job_status,
         jobs::reveal_in_explorer,
-        show_in_folder
+        show_in_folder,
+        mcp::mcp_status,
+        mcp::mcp_set_enabled
     ])
 }
 fn main() {
     tauri::Builder::default()
         .manage(AppState::default())
+        .manage(mcp::McpState::default())
         .setup(|app| {
             let root = app.path().app_cache_dir()?.join("jobs");
             std::fs::create_dir_all(&root)?;
             app.asset_protocol_scope().allow_directory(&root, true)?;
+            mcp::start_if_enabled(app.handle());
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())
