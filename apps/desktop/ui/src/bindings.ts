@@ -238,6 +238,12 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
  */
 { type: "set_source_rule"; kind: SourceRuleKind; media_id: string; source_in: ExactTime; source_out: ExactTime; enabled: boolean } |
 /**
+ * Show a different part of the media (or other media) in a clip, keeping
+ * its place, length, protection, audio settings and transition. The source
+ * starts at `source_in` and runs for the clip's current duration.
+ */
+{ type: "replace_source"; clip_id: string; media_id: string; source_in: ExactTime } |
+/**
  * Set per-clip audio gain in dB (-60.0 to +12.0). Only applies when media has audio.
  */
 { type: "set_audio_gain"; clip_id: string; gain_db: number } |

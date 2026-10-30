@@ -12,6 +12,7 @@ import {
   shouldLoopByVideoTime,
   shouldLoopToStart,
   sourceAppendRequest,
+  sourceReplaceRequest,
   stepFrame,
 } from './sourceMonitorPreview.ts';
 import { frameToExactTime } from '../api/time.ts';
@@ -94,6 +95,16 @@ assert(
 assert(frameFromVideoTime(Number.NaN, RATE_24, 100) === 0, 'NaN time maps to frame 0');
 assert(frameFromVideoTime(-1, RATE_24, 100) === 0, 'negative time maps to frame 0');
 assert(frameFromVideoTime(99999, RATE_24, 10) === 9, 'time past end clamps to last frame');
+
+// Replace request: only the in mark is sent, as an exact rational.
+const replaceReq = sourceReplaceRequest('clp_0000000000000001', 'med_0000000000000002', 5, RATE_2997);
+if (replaceReq.type !== 'replace_source') throw new Error('FAILED: replace request type');
+assert(replaceReq.clip_id === 'clp_0000000000000001', 'replace clip id');
+assert(replaceReq.media_id === 'med_0000000000000002', 'replace media id');
+assert(
+  JSON.stringify(replaceReq.source_in) === JSON.stringify(frameToExactTime(5n, RATE_2997)),
+  'replace source_in is the exact rational of mark-in',
+);
 
 // Append request: exact rational encoding, identical to the pre-preview wiring.
 const req = sourceAppendRequest(

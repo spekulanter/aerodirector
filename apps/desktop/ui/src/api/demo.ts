@@ -73,6 +73,7 @@ export const demoApi = {
       request.type === 'set_muted' ||
       request.type === 'set_pinned_range' ||
       request.type === 'set_source_rule' ||
+      request.type === 'replace_source' ||
       request.type === 'set_audio_gain' ||
       request.type === 'set_audio_fade_in' ||
       request.type === 'set_audio_fade_out' ||

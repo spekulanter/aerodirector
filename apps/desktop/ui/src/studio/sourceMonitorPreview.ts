@@ -67,6 +67,22 @@ export function sourceAppendRequest(
   };
 }
 
+// Replace a clip's source so it starts at the in mark. The clip's own length
+// decides where the source ends, so the out mark is not sent.
+export function sourceReplaceRequest(
+  clipId: string,
+  mediaId: string,
+  markIn: number,
+  rate: Rational,
+): EditRequest {
+  return {
+    type: 'replace_source',
+    clip_id: clipId,
+    media_id: mediaId,
+    source_in: frameToExactTime(BigInt(markIn), rate),
+  };
+}
+
 // Frame-based loop boundary check (specification / tests).
 export function shouldLoopToStart(
   looping: boolean,

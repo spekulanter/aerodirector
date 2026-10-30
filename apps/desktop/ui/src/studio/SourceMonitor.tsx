@@ -18,12 +18,14 @@ import {
   resolveSourcePreview,
   shouldLoopByVideoTime,
   sourceAppendRequest,
+  sourceReplaceRequest,
   stepFrame,
 } from './sourceMonitorPreview';
 
 interface SourceMonitorProps {
   media: MediaDescriptor | null;
   usedClipIds: string[];
+  selectedClipId?: string | null;
 }
 
 function rateOf(media: MediaDescriptor): Rational | null {
@@ -49,7 +51,7 @@ function formatFrameDuration(frames: number, rate: Rational | null): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}:${String(remainingFrames).padStart(2, '0')}`;
 }
 
-export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
+export function SourceMonitor({ media, usedClipIds, selectedClipId = null }: SourceMonitorProps) {
   const { busy: projectBusy, edit, mode } = useProject();
   const { generationBusy } = useJobs();
   const busy = projectBusy || generationBusy;
@@ -217,6 +219,18 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
         ).then((ok) => {
           if (ok) window.dispatchEvent(new CustomEvent('aero:clip-appended', { detail: { clipId } }));
         });
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        if (selectedClipId === null) {
+          setMessage('Select a timeline clip to replace.');
+          return;
+        }
+        if (markIn >= frameCount) {
+          setMessage('Mark in is past the last source frame.');
+          return;
+        }
+        setMessage(null);
+        void edit(sourceReplaceRequest(selectedClipId, media.id, markIn, rate));
       } else if (e.key === 'l' || e.key === 'L') {
         e.preventDefault();
         toggleLoop();
@@ -225,7 +239,7 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [busy, media, rate, frameCount, position, markIn, markOut, usedClipIds, edit]);
+  }, [busy, media, rate, frameCount, position, markIn, markOut, usedClipIds, selectedClipId, edit]);
 
   const handleBarClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!media || frameCount <= 1) return;
@@ -338,7 +352,7 @@ export function SourceMonitor({ media, usedClipIds }: SourceMonitorProps) {
         >
           🔁
         </Button>
-        <span className="SourceMonitor-hints">←/→ step · I/O marks · J/K jump · E append · L loop</span>
+        <span className="SourceMonitor-hints">←/→ step · I/O marks · J/K jump · E append · R replace selected · L loop</span>
       </div>
     </div>
   );

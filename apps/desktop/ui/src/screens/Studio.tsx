@@ -103,7 +103,7 @@ export function Studio({ setScreen }: StudioProps) {
           />
         </div>
         <div className="Studio-center">
-          <SourceMonitor media={media} usedClipIds={state.timeline.clips.map((c) => c.clip_id)} />
+          <SourceMonitor media={media} usedClipIds={state.timeline.clips.map((c) => c.clip_id)} selectedClipId={selectedClipId} />
           <PreviewPane />
         </div>
         <div className="Studio-right">
