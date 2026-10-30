@@ -23,6 +23,7 @@ import {
 import { describeRegeneration } from './regenModel';
 import { selectGenerationJob } from '../project/jobSession';
 import { useStylePreference } from './useStylePreference';
+import { TRANSITION_AMOUNT_OPTIONS, transitionRequests, type TransitionAmount } from './quickAdjustTransitions';
 
 interface QuickAdjustProps {
   setScreen: (s: Screen) => void;
@@ -37,6 +38,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   const [durationPreset, setDurationPreset] = useState<number | 'custom'>(DEFAULT_QUICK_ADJUST_DURATION_PRESET);
   const [customDuration, setCustomDuration] = useState<string>(DEFAULT_QUICK_ADJUST_CUSTOM_DURATION);
 
+  const [transitionAmount, setTransitionAmount] = useState<TransitionAmount>('all');
   const [cancelling, setCancelling] = useState(false);
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
   const [staleNote, setStaleNote] = useState(false);
@@ -44,7 +46,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
 
   // Music is a normal undoable project edit, applied immediately; it does not
   // wait for a regeneration and is not touched by one.
-  const soundtrackBusy = anyJobActive || submitting;
+  const editBusy = anyJobActive || submitting;
   const handlePickSoundtrack = async () => {
     try {
       const path = await nativeApi.pickAudioFilePath();
@@ -56,6 +58,12 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   };
   const handleClearSoundtrack = async () => {
     await edit({ type: 'set_background_music', file_path: null, volume_db: 0 });
+  };
+  // Transitions are applied now, as one undoable batch, to unprotected clips only.
+  const transitionEdits = transitionRequests(state?.timeline.clips ?? [], transitionAmount);
+  const handleApplyTransitions = async () => {
+    if (transitionEdits.length === 0) return;
+    await edit(transitionEdits);
   };
 
   // Quick Adjust shows only jobs owned by the current project session.
@@ -253,16 +261,35 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Soundtrack</strong></label>
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <button type="button" disabled={soundtrackBusy} onClick={handlePickSoundtrack}>
+              <button type="button" disabled={editBusy} onClick={handlePickSoundtrack}>
                 {state?.background_music ? 'Change music…' : 'Choose music…'}
               </button>
               {state?.background_music && (
                 <>
                   <span>{state.background_music.file_path.split(/[\\/]/).pop()}</span>
-                  <button type="button" disabled={soundtrackBusy} onClick={handleClearSoundtrack}>Clear</button>
+                  <button type="button" disabled={editBusy} onClick={handleClearSoundtrack}>Clear</button>
                 </>
               )}
             </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label><strong>Transitions</strong></label>
+            {TRANSITION_AMOUNT_OPTIONS.map((opt) => (
+              <label key={opt.amount}>
+                <input
+                  type="radio"
+                  name="transition-amount"
+                  checked={transitionAmount === opt.amount}
+                  onChange={() => setTransitionAmount(opt.amount)}
+                />
+                {opt.label}
+              </label>
+            ))}
+            <button type="button" disabled={editBusy || transitionEdits.length === 0} onClick={handleApplyTransitions}>
+              {transitionEdits.length === 0 ? 'Nothing to change' : `Apply to ${transitionEdits.length} cut${transitionEdits.length === 1 ? '' : 's'}`}
+            </button>
+            <span style={{ fontSize: '12px' }}>Protected clips are left as they are.</span>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
