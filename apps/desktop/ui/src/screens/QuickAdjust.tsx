@@ -29,7 +29,7 @@ interface QuickAdjustProps {
 }
 
 export function QuickAdjust({ setScreen }: QuickAdjustProps) {
-  const { mode, state, sessionId } = useProject();
+  const { mode, state, sessionId, edit } = useProject();
   const { jobs, reconcileJob, ownership, acknowledged, acknowledgeJob, refreshFailed, retryRefresh, submitting, anyJobActive, submitGeneration } = useJobs();
 
   const [scope, setScope] = useState<RegenScope>(DEFAULT_QUICK_ADJUST_SCOPE);
@@ -41,6 +41,22 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
   const [cancelRequested, setCancelRequested] = useState<number | null>(null);
   const [staleNote, setStaleNote] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Music is a normal undoable project edit, applied immediately; it does not
+  // wait for a regeneration and is not touched by one.
+  const soundtrackBusy = anyJobActive || submitting;
+  const handlePickSoundtrack = async () => {
+    try {
+      const path = await nativeApi.pickAudioFilePath();
+      if (path === null) return;
+      await edit({ type: 'set_background_music', file_path: path, volume_db: state?.background_music?.volume_db ?? 0 });
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : JSON.stringify(e));
+    }
+  };
+  const handleClearSoundtrack = async () => {
+    await edit({ type: 'set_background_music', file_path: null, volume_db: 0 });
+  };
 
   // Quick Adjust shows only jobs owned by the current project session.
   // It always submits 'Regenerate' kind, never 'OneTap'.
@@ -232,6 +248,21 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
               <input type="radio" checked={style === 'Cinematic'} onChange={() => setStyle('Cinematic')} />
               Cinematic
             </label>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label><strong>Soundtrack</strong></label>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+              <button type="button" disabled={soundtrackBusy} onClick={handlePickSoundtrack}>
+                {state?.background_music ? 'Change music…' : 'Choose music…'}
+              </button>
+              {state?.background_music && (
+                <>
+                  <span>{state.background_music.file_path.split(/[\\/]/).pop()}</span>
+                  <button type="button" disabled={soundtrackBusy} onClick={handleClearSoundtrack}>Clear</button>
+                </>
+              )}
+            </div>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
