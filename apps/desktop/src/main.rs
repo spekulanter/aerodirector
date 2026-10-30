@@ -4,7 +4,11 @@ use aero_api::{
     EditRequest, MediaDescriptor, ProjectSession, Resolution, RevisionState, SessionError,
     TimelineView,
 };
-use aero_core::{history::Rev, ids::ProjectId, time::FrameRate};
+use aero_core::{
+    history::Rev,
+    ids::{MediaId, ProjectId},
+    time::FrameRate,
+};
 use serde::Serialize;
 use specta::Type;
 use std::{
@@ -209,6 +213,8 @@ pub struct ProjectState {
     pub thumbnails: Vec<jobs::Thumbnail>,
     pub background_music: Option<BackgroundMusicState>,
     pub look: aero_core::model::CreativeLook,
+    /// Media whose original file is no longer at its recorded path.
+    pub missing_media: Vec<MediaId>,
 }
 
 #[derive(Clone, Debug, Serialize, Type)]
@@ -274,6 +280,55 @@ fn project_open(state: State<'_, AppState>, path: String) -> Result<ProjectState
     drop(guard);
     get_state_inner(&state)
 }
+/// Point a missing media entry at a new file. The file must be the same footage
+/// (same rate, length and size), so every clip keeps its exact source mapping.
+/// Source media is only read, never modified.
+#[tauri::command]
+#[specta::specta]
+fn relink_media(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    media_id: MediaId,
+    new_path: String,
+) -> Result<ProjectState, ApiError> {
+    let new_path = PathBuf::from(new_path);
+    let facts = aero_media::import::probe_facts(&new_path).map_err(|_| ApiError {
+        code: "relink_unreadable".into(),
+        message: "that file could not be read as video".into(),
+    })?;
+    {
+        let mut guard = current_mut(&state)?;
+        let project = guard.as_mut().expect("checked above");
+        let mut media = project
+            .session
+            .media_list()
+            .iter()
+            .find(|m| m.id == media_id)
+            .cloned()
+            .ok_or_else(|| ApiError {
+                code: "unknown_media".into(),
+                message: "no such media".into(),
+            })?;
+        let same = media.frame_rate == facts.frame_rate
+            && media.frame_count == facts.frame_count
+            && media.resolution.width == facts.width
+            && media.resolution.height == facts.height;
+        if !same {
+            return Err(ApiError {
+                code: "relink_mismatch".into(),
+                message: "that file is not the same footage (rate, length or size differ)".into(),
+            });
+        }
+        media.original_path = new_path;
+        project
+            .session
+            .register_media(media)
+            .map_err(ApiError::from)?;
+        autosave(project)?;
+    }
+    let _ = tauri::Emitter::emit(&app, "project-changed", ());
+    get_state_inner(&state)
+}
 #[tauri::command]
 #[specta::specta]
 fn project_save(state: State<'_, AppState>) -> Result<(), ApiError> {
@@ -327,6 +382,13 @@ fn get_state_inner(state: &AppState) -> Result<ProjectState, ApiError> {
         dirty: project.dirty,
         thumbnails: jobs::thumbnails(project.session.media_list()),
         look: project.session.look(),
+        missing_media: project
+            .session
+            .media_list()
+            .iter()
+            .filter(|m| !m.original_path.is_file())
+            .map(|m| m.id)
+            .collect(),
         background_music: project
             .session
             .background_music()
@@ -482,6 +544,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         project_new,
         project_open,
         project_save,
+        relink_media,
         project_save_as,
         project_close,
         get_state,

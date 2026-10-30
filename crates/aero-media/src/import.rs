@@ -318,6 +318,11 @@ fn run(program: &Path, args: &[OsString]) -> Result<String, ImportError> {
     }
     Ok(out.stdout.text())
 }
+/// Probe facts only: no proxy, no cache files. Used to check a relinked file.
+pub fn probe_facts(path: &Path) -> Result<ProbeFacts, ImportError> {
+    probe(path).map(|(facts, _)| facts)
+}
+
 fn probe(path: &Path) -> Result<(ProbeFacts, Vec<u8>), ImportError> {
     let ffprobe = tool("AERO_FFPROBE", "ffprobe");
     let args: Vec<OsString> = ["-v", "error", "-show_streams", "-show_format"]

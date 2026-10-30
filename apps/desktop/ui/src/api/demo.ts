@@ -38,6 +38,7 @@ function demoState(): ProjectState {
     thumbnails: [],
     background_music: null,
     look: 'none',
+    missing_media: [],
   };
 }
 

@@ -11,6 +11,7 @@ import { ExportDialog } from '../studio/ExportDialog';
 import { ExportHistoryDialog } from '../studio/ExportHistoryDialog';
 import { EmptyState } from '../components/EmptyState';
 import { Button } from '../components/Button';
+import { nativeApi, CommandError } from '../api/native';
 import { computeProjectStats, formatProjectSummary } from '../studio/projectStats';
 import { formatSeqTime, parseFrameRate } from '../api/time';
 
@@ -89,6 +90,14 @@ export function Studio({ setScreen }: StudioProps) {
     }
   };
 
+  const handleRelink = async (id: string) => {
+    try {
+      await nativeApi.relinkMedia(id);
+    } catch (e) {
+      window.alert(e instanceof CommandError ? e.message : 'Relink failed.');
+    }
+  };
+
   return (
     <div className="Studio">
       <div className="Studio-main">
@@ -101,6 +110,8 @@ export function Studio({ setScreen }: StudioProps) {
             onClearSelection={() => setSelectedMediaId(null)}
             onImport={handleImport}
             importDisabled={busy || generationBusy}
+            missingIds={state.missing_media}
+            onRelink={mode === 'native' ? (id) => { void handleRelink(id); } : undefined}
           />
         </div>
         <div className="Studio-center">

@@ -6,6 +6,7 @@ const APP_COMMANDS: &[&str] = &[
     "project_new",
     "project_open",
     "project_save",
+    "relink_media",
     "project_save_as",
     "project_close",
     "get_state",

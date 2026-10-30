@@ -30,6 +30,9 @@ interface MediaBinProps {
   onImport?: () => void;
   importDisabled?: boolean;
   onClearSelection?: () => void;
+  /** Media whose original file is gone from its recorded path. */
+  missingIds?: string[];
+  onRelink?: (id: string) => void;
 }
 
 function formatDuration(frameCount: number, rateNum: number, rateDen: number): string {
@@ -38,7 +41,7 @@ function formatDuration(frameCount: number, rateNum: number, rateDen: number): s
   return formatFrameTimecode(BigInt(Math.max(0, frameCount)), rate);
 }
 
-export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport, importDisabled, onClearSelection }: MediaBinProps) {
+export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport, importDisabled, onClearSelection, missingIds = [], onRelink }: MediaBinProps) {
   const itemRefs = useRef(new Map<string, HTMLDivElement>());
   const [focusedId, setFocusedId] = useState<string | null>(selectedId ?? (media.length > 0 ? media[0].id : null));
   const prevFocusedId = useRef(focusedId);
@@ -217,6 +220,14 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport,
               <div className="MediaItem-sub">
                 {m.frame_count} frames · {m.frame_rate.num}/{m.frame_rate.den} fps
               </div>
+              {missingIds.includes(m.id) && (
+                <div className="MediaItem-sub MediaItem-missing" role="alert">
+                  Missing file{' '}
+                  {onRelink && (
+                    <Button onClick={(e) => { e.stopPropagation(); onRelink(m.id); }}>Relink…</Button>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}

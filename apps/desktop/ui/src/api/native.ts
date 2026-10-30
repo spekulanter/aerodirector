@@ -25,6 +25,13 @@ export const nativeApi = {
     unwrapResult(await commands.projectClose());
   },
   getState: async (): Promise<ProjectState> => unwrapResult(await commands.getState()),
+  /** Ask for a replacement file, then relink; resolves false when the pick was cancelled. */
+  relinkMedia: async (mediaId: string): Promise<boolean> => {
+    const picked = await open({ multiple: false, directory: false });
+    if (typeof picked !== 'string') return false;
+    unwrapResult(await commands.relinkMedia(mediaId, picked));
+    return true;
+  },
   // Read-only; carries no project identity, so callers must guard staleness.
   projectSettings: async (): Promise<ProjectSettings> => unwrapResult(await commands.projectSettings()),
   applyEdit: async (expectedRevision: string, request: EditRequest): Promise<string> =>

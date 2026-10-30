@@ -13,6 +13,7 @@
     "allow-project-new",
     "allow-project-open",
     "allow-project-save",
+    "allow-relink-media",
     "allow-project-save-as",
     "allow-project-close",
     "allow-get-state",

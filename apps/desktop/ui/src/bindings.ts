@@ -29,6 +29,19 @@ async projectSave() : Promise<Result<null, ApiError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Point a missing media entry at a new file. The file must be the same footage
+ * (same rate, length and size), so every clip keeps its exact source mapping.
+ * Source media is only read, never modified.
+ */
+async relinkMedia(mediaId: string, newPath: string) : Promise<Result<ProjectState, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("relink_media", { mediaId, newPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async projectSaveAs(path: string) : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("project_save_as", { path }) };
@@ -359,7 +372,11 @@ export type ProjectSettings = {
  * The sequence's exact rational frame rate (e.g. `"30000/1001"`).
  */
 sequence_rate: FrameRate }
-export type ProjectState = { revision: RevisionState; timeline: TimelineView; media: MediaDescriptor[]; project_path: string | null; dirty: boolean; thumbnails: Thumbnail[]; background_music: BackgroundMusicState | null; look: CreativeLook }
+export type ProjectState = { revision: RevisionState; timeline: TimelineView; media: MediaDescriptor[]; project_path: string | null; dirty: boolean; thumbnails: Thumbnail[]; background_music: BackgroundMusicState | null; look: CreativeLook;
+/**
+ * Media whose original file is no longer at its recorded path.
+ */
+missing_media: string[] }
 /**
  * A positive rational number `num / den`, used for stream time bases.
  */
