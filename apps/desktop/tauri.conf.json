@@ -20,10 +20,11 @@
       {
         "label": "main",
         "title": "AeroDirector — AI Drone Video Studio",
-        "width": 1000,
-        "height": 680,
-        "minWidth": 600,
-        "minHeight": 400,
+        "width": 1440,
+        "height": 900,
+        "minWidth": 900,
+        "minHeight": 600,
+        "center": true,
         "backgroundColor": "#10151d",
         "devtools": false
       },

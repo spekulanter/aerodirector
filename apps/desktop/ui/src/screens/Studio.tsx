@@ -39,6 +39,11 @@ export function Studio({ setScreen }: StudioProps) {
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  // Show something in the Source Monitor right away: the first media in the bin.
+  const firstMediaId = state?.media[0]?.id ?? null;
+  useEffect(() => {
+    if (selectedMediaId === null && firstMediaId !== null) setSelectedMediaId(firstMediaId);
+  }, [selectedMediaId, firstMediaId]);
   const media = useMemo(
     () => state?.media.find((m) => m.id === selectedMediaId) ?? null,
     [state, selectedMediaId],

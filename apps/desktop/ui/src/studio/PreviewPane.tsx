@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { renderPreview } from '../api/mock';
 import { ProgressBar } from '../components/ProgressBar';
 import { useProject } from '../project/store';
@@ -9,9 +9,10 @@ import { isTauriEnvironment } from '../env';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { formatPreviewError } from './previewModelError';
 import { PREVIEW_IDLE_INITIAL, PREVIEW_IDLE_MS, reducePreviewIdle, type PreviewIdleState } from './previewIdleSchedule';
-import { parseFrameRate } from '../api/time';
+import { frameFlicks, parseFrameRate } from '../api/time';
 import { timeToFrame, frameToTime, frameTimecode, clampFrame } from './previewTransport';
 import { formatResolution } from './previewResolution';
+import { currentPlayhead, publishPlayhead, sequenceToVideo, subscribePlayhead, videoToSequence } from './playheadSync';
 import { feedbackForToggle, FEEDBACK_DURATION_MS, type FeedbackIcon } from './previewFeedback';
 
 const PLAYBACK_RATES = [0.5, 1, 1.5, 2] as const;
@@ -121,6 +122,68 @@ export function PreviewPane() {
     };
   }, [rate, videoSrc]);
 
+  // Shared playhead: the Timeline drives the player, and the player drives the
+  // Timeline while it plays or is scrubbed. Clocks differ by transition overlap.
+  const FLICKS = 705_600_000;
+  const clipsRef = useRef(state?.timeline.clips ?? []);
+  clipsRef.current = state?.timeline.clips ?? [];
+  const frameFlicksNum = useMemo(() => {
+    try {
+      return Number(frameFlicks(rate));
+    } catch {
+      return null;
+    }
+  }, [rate]);
+
+  useEffect(() => {
+    const seekTo = (flicks: number) => {
+      const video = videoRef.current;
+      if (!video || frameFlicksNum === null) return;
+      const t = sequenceToVideo(flicks, clipsRef.current, frameFlicksNum) / FLICKS;
+      if (Math.abs(video.currentTime - t) > 0.0005) video.currentTime = t;
+    };
+    const off = subscribePlayhead((flicks, source) => {
+      if (source === 'timeline') seekTo(flicks);
+    });
+    const video = videoRef.current;
+    const onMeta = () => seekTo(currentPlayhead());
+    video?.addEventListener('loadedmetadata', onMeta);
+    return () => {
+      off();
+      video?.removeEventListener('loadedmetadata', onMeta);
+    };
+  }, [videoSrc, frameFlicksNum]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || frameFlicksNum === null) return;
+    const push = () => {
+      const seq = videoToSequence(Math.round(video.currentTime * FLICKS), clipsRef.current, frameFlicksNum);
+      const snapped = Math.round(seq / frameFlicksNum) * frameFlicksNum;
+      if (snapped !== currentPlayhead()) publishPlayhead(snapped, 'player');
+    };
+    let timer: number | null = null;
+    const onPlay = () => {
+      if (timer === null) timer = window.setInterval(push, 66);
+    };
+    const onStop = () => {
+      if (timer !== null) window.clearInterval(timer);
+      timer = null;
+      push();
+    };
+    video.addEventListener('play', onPlay);
+    video.addEventListener('pause', onStop);
+    video.addEventListener('ended', onStop);
+    video.addEventListener('seeked', push);
+    return () => {
+      if (timer !== null) window.clearInterval(timer);
+      video.removeEventListener('play', onPlay);
+      video.removeEventListener('pause', onStop);
+      video.removeEventListener('ended', onStop);
+      video.removeEventListener('seeked', push);
+    };
+  }, [videoSrc, frameFlicksNum]);
+
   // Fullscreen toggle
   const toggleFullscreen = useCallback(() => {
     const el = monitorRef.current;
@@ -142,6 +205,17 @@ export function PreviewPane() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const el = e.target as HTMLElement | null;
+        const tag = el?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || el?.isContentEditable) return;
+        const video = videoRef.current;
+        if (!video) return;
+        e.preventDefault();
+        if (video.paused) video.play().catch(() => {});
+        else video.pause();
+        return;
+      }
       if (e.key === 'f' || e.key === 'F') {
         if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -193,8 +267,9 @@ export function PreviewPane() {
 
     // Never render an empty timeline, and drop any prior preview so a stale
     // clip cannot linger after the timeline is cleared. This path is immediate:
-    // no idle coalescing, nothing is left pending.
-    if (revision === '0' || clipsCount === 0) {
+    // no idle coalescing, nothing is left pending. Revision 0 is not "empty": a
+    // project reopened from disk starts at revision 0 with its clips in place.
+    if (clipsCount === 0) {
       idleRef.current = reducePreviewIdle(idleRef.current, { type: 'reset' }).state;
       cancelActive();
       setVideoSrc(null);
@@ -354,42 +429,12 @@ export function PreviewPane() {
     return (
       <div
         ref={monitorRef}
-        className="Monitor"
-        style={{ flexDirection: 'column', flex: 1, position: 'relative' }}
+        className="Monitor Monitor--player"
         tabIndex={0}
         onKeyDown={handleKeyDown}
         role="region"
         aria-label="Preview"
       >
-        {videoSrc && (
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            title={isFullscreen ? 'Exit fullscreen (F)' : 'Enter fullscreen (F)'}
-            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-            style={{
-              position: 'absolute',
-              top: 'var(--space-2, 8px)',
-              right: 'var(--space-2, 8px)',
-              zIndex: 2,
-              width: 28,
-              height: 28,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              background: 'rgba(0,0,0,0.55)',
-              color: '#fff',
-              border: '1px solid rgba(255,255,255,0.2)',
-              borderRadius: 4,
-              cursor: 'pointer',
-              fontSize: 14,
-              lineHeight: 1,
-              padding: 0,
-            }}
-          >
-            {isFullscreen ? '⛶' : '⛶'}
-          </button>
-        )}
         {clipsCount === 0 ? (
           <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
             <span style={{ fontSize: '32px', opacity: 0.5 }} aria-hidden="true">🎬</span>
@@ -404,116 +449,61 @@ export function PreviewPane() {
             <ProgressBar progress={progress} />
           </div>
         ) : videoSrc ? (
-          <div style={{ position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0, userSelect: 'none' }}>
-            <div style={{ position: 'relative', width: '100%', flex: 1, minHeight: 0 }}>
+          <div className="Player">
+            <div className="Player-stage">
               <video
                 ref={videoRef}
                 src={videoSrc}
-                controls
                 data-main-preview
+                className="Player-video"
                 onDoubleClick={handleDoubleClick}
-                style={{ width: '100%', height: '100%', minHeight: 0, background: '#111', objectFit: fitMode }}
+                onClick={handleDoubleClick}
+                style={{ objectFit: fitMode }}
               />
               {feedbackIcon && (
                 <div
                   aria-hidden="true"
                   data-testid="preview-feedback-icon"
-                  style={{
-                    position: 'absolute',
-                    top: '50%',
-                    left: '50%',
-                    transform: 'translate(-50%, -50%)',
-                    fontSize: '48px',
-                    color: 'rgba(255, 255, 255, 0.85)',
-                    textShadow: '0 2px 8px rgba(0, 0, 0, 0.6)',
-                    pointerEvents: 'none',
-                    animation: `preview-fadeout ${FEEDBACK_DURATION_MS}ms ease-out forwards`,
-                  }}
+                  className="Player-feedback"
+                  style={{ animation: `preview-fadeout ${FEEDBACK_DURATION_MS}ms ease-out forwards` }}
                 >
                   {feedbackIcon === 'play' ? '▶' : '⏸'}
                 </div>
               )}
+              {resolution && (
+                <span
+                  aria-label={`Video resolution ${resolution}`}
+                  title={`Resolution: ${resolution}`}
+                  className="Player-badge"
+                >
+                  {resolution}
+                </span>
+              )}
+              <div className="Player-corner">
+                <button
+                  type="button"
+                  className="Button"
+                  aria-label={fitMode === 'contain' ? 'Switch to fill mode' : 'Switch to fit mode'}
+                  title={fitMode === 'contain' ? 'Fill — zoom to remove letterboxing' : 'Fit — show full frame'}
+                  onClick={() => setFitMode((m) => (m === 'contain' ? 'cover' : 'contain'))}
+                >
+                  {fitMode === 'contain' ? 'Fill' : 'Fit'}
+                </button>
+                <button
+                  type="button"
+                  className="Button"
+                  onClick={toggleFullscreen}
+                  title={isFullscreen ? 'Exit fullscreen (F)' : 'Enter fullscreen (F)'}
+                  aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                >
+                  ⛶
+                </button>
+              </div>
             </div>
-            {resolution && (
-              <span
-                aria-label={`Video resolution ${resolution}`}
-                title={`Resolution: ${resolution}`}
-                style={{
-                  position: 'absolute',
-                  top: 'var(--space-1)',
-                  left: 'var(--space-1)',
-                  padding: '2px 6px',
-                  fontSize: '10px',
-                  opacity: 0.85,
-                  background: 'rgba(0, 0, 0, 0.6)',
-                  color: '#fff',
-                  borderRadius: '3px',
-                  pointerEvents: 'none',
-                  fontFamily: 'ui-monospace, monospace',
-                }}
-              >
-                {resolution}
-              </span>
-            )}
-            <button
-              type="button"
-              className="Button"
-              aria-label={fitMode === 'contain' ? 'Switch to fill mode' : 'Switch to fit mode'}
-              title={fitMode === 'contain' ? 'Fill — zoom to remove letterboxing' : 'Fit — show full frame'}
-              onClick={() => setFitMode((m) => (m === 'contain' ? 'cover' : 'contain'))}
-              style={{
-                position: 'absolute',
-                top: 'var(--space-1)',
-                right: 'var(--space-1)',
-                padding: '2px 6px',
-                fontSize: '10px',
-                opacity: 0.85,
-              }}
-            >
-              {fitMode === 'contain' ? 'Fill' : 'Fit'}
-            </button>
-            <button
-              type="button"
-              className="Button"
-              aria-label={`Playback speed ${playbackRate}x. Click to change.`}
-              title={`Playback speed: ${playbackRate}x`}
-              onClick={cyclePlaybackRate}
-              style={{
-                position: 'absolute',
-                bottom: 'var(--space-1)',
-                right: 'var(--space-1)',
-                padding: '2px 6px',
-                fontSize: '10px',
-                opacity: 0.85,
-              }}
-            >
-              {playbackRate}x
-            </button>
-            <span
-              aria-label={`Elapsed time ${formatTime(currentTime)} of ${formatTime(duration)}`}
-              title={`${formatTime(currentTime)} / ${formatTime(duration)}`}
-              style={{
-                position: 'absolute',
-                bottom: 'var(--space-1)',
-                left: 'var(--space-1)',
-                padding: '2px 6px',
-                fontSize: '10px',
-                opacity: 0.85,
-                background: 'rgba(0,0,0,0.5)',
-                color: '#fff',
-                borderRadius: '2px',
-                pointerEvents: 'none',
-              }}
-            >
-              {formatTime(currentTime)} / {formatTime(duration)}
-            </span>
-            <div
-              role="toolbar"
-              aria-label="Preview transport"
-              style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 8px', flexShrink: 0 }}
-            >
+            <div role="toolbar" aria-label="Preview transport" className="Player-bar">
               <button
                 type="button"
+                className="Button"
                 onClick={() => {
                   if (videoRef.current) {
                     if (videoRef.current.paused) videoRef.current.play().catch(() => {});
@@ -521,51 +511,57 @@ export function PreviewPane() {
                   }
                 }}
                 aria-label={playing ? 'Pause' : 'Play'}
-                style={{ background: 'none', border: '1px solid var(--color-border, #555)', color: 'inherit', borderRadius: 3, padding: '2px 8px', cursor: 'pointer' }}
+                title="Play / pause (Space)"
               >
                 {playing ? '⏸' : '▶'}
               </button>
-              <button
-                type="button"
-                onClick={() => frameStep(-1)}
-                aria-label="Step back one frame"
-                style={{ background: 'none', border: '1px solid var(--color-border, #555)', color: 'inherit', borderRadius: 3, padding: '2px 8px', cursor: 'pointer' }}
-              >
+              <button type="button" className="Button" onClick={() => frameStep(-1)} aria-label="Step back one frame" title="Back one frame (←)">
                 ◀
               </button>
-              <button
-                type="button"
-                onClick={() => frameStep(1)}
-                aria-label="Step forward one frame"
-                style={{ background: 'none', border: '1px solid var(--color-border, #555)', color: 'inherit', borderRadius: 3, padding: '2px 8px', cursor: 'pointer' }}
-              >
+              <button type="button" className="Button" onClick={() => frameStep(1)} aria-label="Step forward one frame" title="Forward one frame (→)">
                 ▶
               </button>
-              <span
-                ref={timecodeRef}
-                aria-label="Current timecode"
-                style={{ fontFamily: 'monospace', fontSize: '0.9em', color: 'var(--color-text-secondary, #ccc)', marginLeft: 'auto' }}
-              >
+              <span ref={timecodeRef} aria-label="Current timecode" className="StatusMono Player-timecode">
                 00:00:00:00
               </span>
+              <input
+                type="range"
+                className="Player-seek"
+                aria-label="Seek preview"
+                min={0}
+                max={duration > 0 ? duration : 1}
+                step="any"
+                value={Math.min(currentTime, duration > 0 ? duration : 1)}
+                onChange={(e) => {
+                  const video = videoRef.current;
+                  if (video) video.currentTime = Number(e.target.value);
+                }}
+              />
+              <span
+                aria-label={`Elapsed time ${formatTime(currentTime)} of ${formatTime(duration)}`}
+                className="StatusMono"
+              >
+                {formatTime(currentTime)} / {formatTime(duration)}
+              </span>
+              <button
+                type="button"
+                className="Button"
+                aria-label={muted ? 'Unmute preview audio' : 'Mute preview audio'}
+                title={muted ? 'Unmute' : 'Mute'}
+                onClick={toggleMute}
+              >
+                {muted ? '🔇' : '🔊'}
+              </button>
+              <button
+                type="button"
+                className="Button"
+                aria-label={`Playback speed ${playbackRate}x. Click to change.`}
+                title={`Playback speed: ${playbackRate}x`}
+                onClick={cyclePlaybackRate}
+              >
+                {playbackRate}x
+              </button>
             </div>
-            <button
-              type="button"
-              className="Button"
-              aria-label={muted ? 'Unmute preview audio' : 'Mute preview audio'}
-              title={muted ? 'Unmute' : 'Mute'}
-              onClick={toggleMute}
-              style={{
-                position: 'absolute',
-                bottom: 'var(--space-1)',
-                left: 'var(--space-1)',
-                padding: '2px 6px',
-                fontSize: '12px',
-                opacity: 0.85,
-              }}
-            >
-              {muted ? '🔇' : '🔊'}
-            </button>
           </div>
         ) : (
           <div style={{ color: 'var(--color-text-muted)' }}>Preparing...</div>

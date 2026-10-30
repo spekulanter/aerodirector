@@ -117,7 +117,7 @@ export function MediaBin({ media, thumbnails = [], selectedId, onPick, onImport,
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
-      <div style={{ padding: 'var(--space-2)', borderBottom: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <div style={{ padding: 'var(--space-2)', borderBottom: '1px solid var(--color-border)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--space-2)' }}>
         {onImport && (
           <Button onClick={onImport} disabled={importDisabled}>Import</Button>
         )}

@@ -1,6 +1,7 @@
 // Manual timeline: renders real ProjectState clips and forwards keyboard edits
 // as revision-checked commands. No client-side timeline mutation.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { publishPlayhead, subscribePlayhead } from './playheadSync';
 import type { MouseEvent } from 'react';
 import type { TimelineClip } from '../bindings';
 import { formatId, nextId, parseId, TRACK_V1 } from '../api/ids';
@@ -86,12 +87,37 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const { mode, state, busy: projectBusy, edit, undo, redo, sessionId, sequenceRate, sequenceRateStatus, sequenceRateError } = useProject();
   // Manual edits wait for an in-flight One Tap / regeneration of this project.
   const { generationBusy } = useJobs();
+  const mediaNames = useMemo(
+    () => new Map((state?.media ?? []).map((m) => [m.id, m.original_path.split(/[\\/]/).pop() ?? m.id])),
+    [state?.media],
+  );
   const busy = projectBusy || generationBusy;
   const clips = state?.timeline.clips ?? [];
   const media = state?.media ?? [];
   const revision = state?.revision.revision ?? '0';
   const [selected, setSelected] = useState<string | null>(externalSelectedId ?? null);
   const [playhead, setPlayhead] = useState(0);
+  // The preview player also moves the playhead while it plays; publish only
+  // changes that did not come from the player so the two never echo.
+  const playheadRef = useRef(0);
+  playheadRef.current = playhead;
+  const fromPlayerRef = useRef(false);
+  useEffect(
+    () =>
+      subscribePlayhead((flicks, source) => {
+        if (source !== 'player' || flicks === playheadRef.current) return;
+        fromPlayerRef.current = true;
+        setPlayhead(flicks);
+      }),
+    [],
+  );
+  useEffect(() => {
+    if (fromPlayerRef.current) {
+      fromPlayerRef.current = false;
+      return;
+    }
+    publishPlayhead(playhead, 'timeline');
+  }, [playhead]);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
   const [markerLeft, setMarkerLeft] = useState<number | null>(null);
@@ -683,6 +709,12 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     container.scrollLeft = 0;
   };
 
+  // Fit the whole programme into view when a project is first shown, unless the
+  // person already chose a zoom.
+  useLayoutEffect(() => {
+    if (clips.length > 0 && zoom === ZOOM_DEFAULT) onFit();
+  }, [sessionId, clips.length > 0]);
+
   const end = clips.length > 0 ? Math.max(...clips.map(clipEnd)) : 0;
 
   const onResetZoom = () => {
@@ -725,8 +757,8 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
-      <div style={{ marginBottom: 'var(--space-2)', display: 'flex', gap: 'var(--space-3)', alignItems: 'center' }}>
-        <span>Timeline — click to set playhead, click clip to select</span>
+      <div className="Timeline-toolbar">
+        <strong>Timeline</strong>
         <span className="StatusMono">playhead {timecode(playhead)}</span>
         <button
           type="button"
@@ -856,19 +888,16 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         </button>
       </div>
       {gotoError && <div role="status" aria-live="polite">{gotoError}</div>}
-      <PinControls clips={clips} selectedId={selected} />
-      <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
-        keys: ←/→ select clip · , . playhead {manual.kind === 'authoritative' ? (snapEnabled ? '±1f' : '±½f') : manual.kind === 'demo' ? '±clip' : '±—'} ·
-        Home/End timeline start/end ·
-        S split · [ ] trim ±1f (Shift extends) · Ctrl+[ ] trim ±5f · M move to playhead · Del delete ·
-        Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · drag clip edge to trim · Ctrl+Z/Y undo/redo
-      </div>
-      <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
-        zoom: use the +/−/↺ buttons in the toolbar above
-      </div>
-      <div style={{ marginBottom: '4px', color: 'var(--color-text-muted)', fontSize: '11px' }}>
-        Go to frame: enter a frame number or HH:MM:SS:FF
-      </div>
+      <details className="Timeline-help">
+        <summary>Pins and keyboard help</summary>
+        <PinControls clips={clips} selectedId={selected} />
+        <div>
+          keys: ←/→ select clip · , . playhead {manual.kind === 'authoritative' ? (snapEnabled ? '±1f' : '±½f') : manual.kind === 'demo' ? '±clip' : '±—'} ·
+          Home/End timeline start/end · S split · [ ] trim ±1f (Shift extends) · Ctrl+[ ] trim ±5f · M move to playhead · Del delete ·
+          Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · drag clip edge to trim · Ctrl+Z/Y undo/redo
+        </div>
+        <div>Go to frame: enter a frame number or HH:MM:SS:FF. Zoom with the +/−/↺ buttons.</div>
+      </details>
       {grid === null && (
         <div role="status" style={{ color: 'var(--color-text-muted)', fontSize: '11px', marginBottom: '4px' }}>
           {manual.notice}
@@ -900,7 +929,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
               if (el) clipRefs.current.set(c.clip_id, el);
               else clipRefs.current.delete(c.clip_id);
             }}
-            className={`TimelineClip ${selected === c.clip_id ? 'selected' : ''} ${dragClipId === c.clip_id ? 'dragging' : ''} ${trimSession?.clipId === c.clip_id ? 'trimming' : ''} ${c.muted ? 'muted' : ''} ${hoverEdge !== null && hoverEdge.clipId === c.clip_id ? (hoverEdge.edge === 'in' ? 'trim-in' : 'trim-out') : ''}`}
+            className={`TimelineClip ${c.protected ? '' : 'generated'} ${selected === c.clip_id ? 'selected' : ''} ${dragClipId === c.clip_id ? 'dragging' : ''} ${trimSession?.clipId === c.clip_id ? 'trimming' : ''} ${c.muted ? 'muted' : ''} ${hoverEdge !== null && hoverEdge.clipId === c.clip_id ? (hoverEdge.edge === 'in' ? 'trim-in' : 'trim-out') : ''}`}
             style={{ width: `${clipWidthPx(c.duration, zoom)}px`, minWidth: `${MIN_CLIP_PX}px` }}
             data-clip-start-flicks={c.sequence_start}
             data-clip-end-flicks={clipEnd(c)}
@@ -932,7 +961,8 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
                 🔇
               </span>
             )}
-            Clip {parseId(c.clip_id)?.value.toString(16) ?? c.clip_id}
+            <span className="TimelineClip-name">{mediaNames.get(c.media_id) ?? 'Clip'}</span>
+            <span className="TimelineClip-meta">{timecode(c.sequence_start)} · {timecode(c.duration)}{c.transition_in_frames > 0 ? ` · ${c.transition_kind} ${c.transition_in_frames}f` : ''}{c.speed_pct !== 100 ? ` · ${c.speed_pct / 100}×` : ''}</span>
           </div>
         ))}
         {clips.length === 0 && (
