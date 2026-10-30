@@ -19,7 +19,7 @@ import { beginTrimDrag, updateTrimDrag, describeTrimAction, mediaSourceFlicks, t
 import type { DragTrimAction, DragTrimEdge, TrimDragSession } from './dragTrimModel';
 import { trimAction, trimFromKeyEvent } from './trimModel';
 import { resolveManualGrid } from './timelineGrid';
-import { ZOOM_DEFAULT, ZOOM_MIN, ZOOM_MAX, MIN_CLIP_PX, clampZoom, zoomIn, zoomOut, clipWidthPx, formatZoomPercent, zoomToFitDuration } from './timelineZoomModel';
+import { ZOOM_DEFAULT, ZOOM_MIN, ZOOM_MAX, MIN_CLIP_PX, clampFitZoom, zoomIn, zoomOut, clipWidthPx, formatZoomPercent, zoomToFitDuration } from './timelineZoomModel';
 import { selectAdjacentClip } from './clipSelectModel';
 import { computeAppendPlayhead } from './appendPlayhead';
 import { parseGotoFrameInput } from './gotoFrameParser';
@@ -705,7 +705,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     const padding = 16;
     const available = containerWidth - 2 * padding;
     if (available <= 0) return;
-    setZoom(clampZoom(available / naturalWidth));
+    setZoom(clampFitZoom(available / naturalWidth));
     container.scrollLeft = 0;
   };
 
@@ -896,7 +896,8 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
           Home/End timeline start/end · S split · [ ] trim ±1f (Shift extends) · Ctrl+[ ] trim ±5f · M move to playhead · Del delete ·
           Shift+Del ripple · Alt+Shift+←/→ reorder · drag to reorder · drag clip edge to trim · Ctrl+Z/Y undo/redo
         </div>
-        <div>Go to frame: enter a frame number or HH:MM:SS:FF. Zoom with the +/−/↺ buttons.</div>
+        <div>zoom: use the +/−/↺ buttons in the toolbar above</div>
+        <div>Go to frame: enter a frame number or HH:MM:SS:FF</div>
       </details>
       {grid === null && (
         <div role="status" style={{ color: 'var(--color-text-muted)', fontSize: '11px', marginBottom: '4px' }}>

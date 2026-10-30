@@ -1,3 +1,4 @@
+import { LOOKS } from '../studio/lookModel';
 import { useRef, useState, useEffect } from 'react';
 import type { Screen } from '../App';
 import { Button } from '../components/Button';
@@ -281,7 +282,7 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Look</strong></label>
-            {([['none', 'None (as shot)'], ['warm_cinematic', 'Warm cinematic']] as const).map(([value, label]) => (
+            {LOOKS.map(({ value, label }) => (
               <label key={value}>
                 <input
                   type="radio"

@@ -138,6 +138,16 @@ fn transition_kinds_are_closed_and_serialize_legacy_fade_by_default() {
         (TransitionKind::SlideRight, "slideright"),
         (TransitionKind::SlideUp, "slideup"),
         (TransitionKind::SlideDown, "slidedown"),
+        (TransitionKind::FadeBlack, "fadeblack"),
+        (TransitionKind::FadeWhite, "fadewhite"),
+        (TransitionKind::Dissolve, "dissolve"),
+        (TransitionKind::CircleOpen, "circleopen"),
+        (TransitionKind::CircleClose, "circleclose"),
+        (TransitionKind::Radial, "radial"),
+        (TransitionKind::ZoomIn, "zoomin"),
+        (TransitionKind::Pixelize, "pixelize"),
+        (TransitionKind::SmoothLeft, "smoothleft"),
+        (TransitionKind::SmoothRight, "smoothright"),
     ];
     for (kind, filter_name) in names {
         assert_eq!(kind.xfade_name(), filter_name);

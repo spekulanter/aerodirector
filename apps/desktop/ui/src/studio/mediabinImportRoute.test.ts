@@ -97,7 +97,7 @@ assert(
   'MediaBinProps declares optional importDisabled: boolean',
 );
 assert(
-  mediaBinBody.includes('{ media, thumbnails = [], selectedId, onPick, onImport, importDisabled }'),
+  mediaBinBody.includes('{ media, thumbnails = [], selectedId, onPick, onImport, importDisabled,'),
   'MediaBin destructures onImport and importDisabled',
 );
 

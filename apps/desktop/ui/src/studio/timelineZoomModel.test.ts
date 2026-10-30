@@ -2,7 +2,7 @@
 // Run: node --experimental-strip-types src/studio/timelineZoomModel.test.ts
 import {
   ZOOM_DEFAULT, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP, MIN_CLIP_PX,
-  clampZoom, zoomIn, zoomOut, pixelsPerFlick, clipWidthPx, formatZoomPercent,
+  clampZoom, clampFitZoom, FIT_ZOOM_MIN, zoomIn, zoomOut, pixelsPerFlick, clipWidthPx, formatZoomPercent,
   zoomToFitDuration,
 } from './timelineZoomModel.ts';
 import { TRIM_HANDLE_PX, trimEdgeAtX } from './dragTrimModel.ts';
@@ -25,6 +25,13 @@ assert(ZOOM_MIN === 0.25, 'min zoom is 0.25');
 assert(ZOOM_MAX === 4.0, 'max zoom is 4.0');
 assert(ZOOM_STEP === 0.25, 'step is 0.25');
 assert(MIN_CLIP_PX >= 2, 'min clip px is at least 2 for hit-target usability');
+
+// 1a. Fit may go below the manual minimum so a long programme fits on screen.
+assert(FIT_ZOOM_MIN < ZOOM_MIN, 'fit minimum is below the manual minimum');
+assert(clampFitZoom(0.05) === 0.05, 'fit zoom below manual min passes through');
+assert(clampFitZoom(0.0001) === FIT_ZOOM_MIN, 'fit zoom clamps to its own min');
+assert(clampFitZoom(10) === ZOOM_MAX, 'fit zoom clamps to max');
+assert(clampFitZoom(NaN) === ZOOM_DEFAULT, 'fit zoom NaN falls back to default');
 
 // 2. clampZoom
 assert(clampZoom(1.0) === 1.0, 'default passes through');

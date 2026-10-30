@@ -58,7 +58,7 @@ body {
 .Studio-main { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .Studio-left { width: 260px; flex: none; min-height: 0; overflow-y: auto; background: var(--color-bg-panel); border-right: 1px solid var(--color-border); display: flex; flex-direction: column; }
 .Studio-center { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: row; flex-wrap: wrap; align-content: stretch; padding: var(--space-2); gap: var(--space-2); overflow: hidden; }
-.Studio-right { width: 300px; flex: none; min-height: 0; overflow-y: auto; background: var(--color-bg-panel); border-left: 1px solid var(--color-border); padding: var(--space-3); }
+.Studio-right { width: 340px; flex: none; min-height: 0; overflow-y: auto; overflow-x: hidden; background: var(--color-bg-panel); border-left: 1px solid var(--color-border); padding: var(--space-3); }
 .Studio-bottom { flex: 0 0 42%; min-height: 230px; max-height: 60%; overflow-y: auto; background: var(--color-bg-surface); border-top: 1px solid var(--color-border); padding: var(--space-2) var(--space-3); display: flex; flex-direction: column; }
 
 .MediaBin { padding: var(--space-2); display: flex; flex-direction: column; gap: var(--space-2); overflow-y: auto; }
@@ -79,8 +79,8 @@ body {
 .SourceMonitor-edit { padding-top: var(--space-1); }
 .SourceMonitor-hints { font-size: 11px; color: var(--color-text-muted); margin-left: auto; }
 
-.Timeline { flex: none; min-height: 104px; background: var(--color-bg-panel); border-radius: var(--radius-md); border: 1px solid var(--color-border); position: relative; overflow-x: auto; overflow-y: hidden; display: flex; align-items: center; padding: var(--space-2); gap: 2px; }
-.TimelineClip { flex: none; height: 80px; background: linear-gradient(#303642, #232830); border: 1px solid #4b6a9b; border-radius: var(--radius-sm); min-width: 100px; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; padding: 4px 6px; overflow: hidden; font-size: 11px; cursor: pointer; }
+.Timeline { flex: 1 1 auto; min-height: 104px; background: var(--color-bg-panel); border-radius: var(--radius-md); border: 1px solid var(--color-border); position: relative; overflow-x: auto; overflow-y: hidden; display: flex; align-items: stretch; padding: var(--space-2); gap: 2px; }
+.TimelineClip { flex: none; height: auto; min-height: 80px; max-height: 160px; align-self: stretch; background: linear-gradient(#303642, #232830); border: 1px solid #4b6a9b; border-radius: var(--radius-sm); min-width: 100px; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; padding: 4px 6px; overflow: hidden; font-size: 11px; cursor: pointer; }
 .TimelineClip { position: relative; }
 .TimelineClip-lock { position: absolute; top: 2px; left: 4px; font-size: 11px; }
 .TimelineClip-mute { position: absolute; top: 2px; right: 4px; font-size: 11px; }

@@ -31,9 +31,36 @@ pub enum CreativeLook {
     None,
     /// Slightly warmer, a little more contrast and colour.
     WarmCinematic,
+    /// Clean, a touch more contrast and colour.
+    NaturalPop,
+    /// Strong colour and contrast for bright aerial footage.
+    Vivid,
+    /// Teal shadows, warm highlights.
+    CoolTeal,
+    /// Low warm light: golden tones.
+    GoldenHour,
+    /// Darker, contrasty and desaturated.
+    Moody,
+    /// Lifted blacks and softer colour, like aged film.
+    Faded,
+    /// Black and white with a little contrast.
+    BlackWhite,
 }
 
 impl CreativeLook {
+    /// Every look, for tests and pickers.
+    pub const ALL: [Self; 9] = [
+        Self::None,
+        Self::WarmCinematic,
+        Self::NaturalPop,
+        Self::Vivid,
+        Self::CoolTeal,
+        Self::GoldenHour,
+        Self::Moody,
+        Self::Faded,
+        Self::BlackWhite,
+    ];
+
     /// Fixed FFmpeg video filter chain for this look, or `None` for no grading.
     pub const fn video_filter(self) -> Option<&'static str> {
         match self {
@@ -41,6 +68,19 @@ impl CreativeLook {
             Self::WarmCinematic => Some(
                 "eq=contrast=1.06:saturation=1.12,colorbalance=rs=0.03:bs=-0.04:rm=0.02:bm=-0.03",
             ),
+            Self::NaturalPop => Some("eq=contrast=1.04:saturation=1.08"),
+            Self::Vivid => Some("eq=contrast=1.1:saturation=1.35"),
+            Self::CoolTeal => Some(
+                "colorbalance=rs=-0.05:bs=0.06:rm=-0.02:bm=0.03:rh=0.04:bh=-0.04,eq=contrast=1.08:saturation=1.1",
+            ),
+            Self::GoldenHour => Some(
+                "colorbalance=rs=0.05:gs=0.01:bs=-0.06:rm=0.05:bm=-0.05:rh=0.06:bh=-0.06,eq=contrast=1.05:saturation=1.15:brightness=0.02",
+            ),
+            Self::Moody => Some("eq=contrast=1.15:saturation=0.8:brightness=-0.03:gamma=0.95"),
+            Self::Faded => {
+                Some("eq=contrast=0.92:saturation=0.9:brightness=0.03,colorbalance=rs=0.02:bs=0.02")
+            }
+            Self::BlackWhite => Some("hue=s=0,eq=contrast=1.12"),
         }
     }
 }
@@ -64,9 +104,42 @@ pub enum TransitionKind {
     SlideRight,
     SlideUp,
     SlideDown,
+    FadeBlack,
+    FadeWhite,
+    Dissolve,
+    CircleOpen,
+    CircleClose,
+    Radial,
+    ZoomIn,
+    Pixelize,
+    SmoothLeft,
+    SmoothRight,
 }
 
 impl TransitionKind {
+    /// Every transition, for tests and pickers.
+    pub const ALL: [Self; 19] = [
+        Self::Fade,
+        Self::WipeLeft,
+        Self::WipeRight,
+        Self::WipeUp,
+        Self::WipeDown,
+        Self::SlideLeft,
+        Self::SlideRight,
+        Self::SlideUp,
+        Self::SlideDown,
+        Self::FadeBlack,
+        Self::FadeWhite,
+        Self::Dissolve,
+        Self::CircleOpen,
+        Self::CircleClose,
+        Self::Radial,
+        Self::ZoomIn,
+        Self::Pixelize,
+        Self::SmoothLeft,
+        Self::SmoothRight,
+    ];
+
     /// Fixed FFmpeg `xfade` filter name; callers cannot supply arbitrary text.
     pub const fn xfade_name(self) -> &'static str {
         match self {
@@ -79,6 +152,16 @@ impl TransitionKind {
             Self::SlideRight => "slideright",
             Self::SlideUp => "slideup",
             Self::SlideDown => "slidedown",
+            Self::FadeBlack => "fadeblack",
+            Self::FadeWhite => "fadewhite",
+            Self::Dissolve => "dissolve",
+            Self::CircleOpen => "circleopen",
+            Self::CircleClose => "circleclose",
+            Self::Radial => "radial",
+            Self::ZoomIn => "zoomin",
+            Self::Pixelize => "pixelize",
+            Self::SmoothLeft => "smoothleft",
+            Self::SmoothRight => "smoothright",
         }
     }
 }

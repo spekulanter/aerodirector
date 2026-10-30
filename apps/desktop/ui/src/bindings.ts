@@ -315,7 +315,35 @@ export type CreativeLook =
 /**
  * Slightly warmer, a little more contrast and colour.
  */
-"warm_cinematic"
+"warm_cinematic" |
+/**
+ * Clean, a touch more contrast and colour.
+ */
+"natural_pop" |
+/**
+ * Strong colour and contrast for bright aerial footage.
+ */
+"vivid" |
+/**
+ * Teal shadows, warm highlights.
+ */
+"cool_teal" |
+/**
+ * Low warm light: golden tones.
+ */
+"golden_hour" |
+/**
+ * Darker, contrasty and desaturated.
+ */
+"moody" |
+/**
+ * Lifted blacks and softer colour, like aged film.
+ */
+"faded" |
+/**
+ * Black and white with a little contrast.
+ */
+"black_white"
 export type Edge = "in" | "out"
 export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange } |
 /**
@@ -477,7 +505,7 @@ export type TimelineView = { clips: TimelineClip[]; pinned_ranges: PinnedRange[]
 /**
  * Per-clip transition style. Every variant maps to a fixed renderer filter name.
  */
-export type TransitionKind = "fade" | "wipeleft" | "wiperight" | "wipeup" | "wipedown" | "slideleft" | "slideright" | "slideup" | "slidedown"
+export type TransitionKind = "fade" | "wipeleft" | "wiperight" | "wipeup" | "wipedown" | "slideleft" | "slideright" | "slideup" | "slidedown" | "fadeblack" | "fadewhite" | "dissolve" | "circleopen" | "circleclose" | "radial" | "zoomin" | "pixelize" | "smoothleft" | "smoothright"
 
 /** tauri-specta globals **/
 

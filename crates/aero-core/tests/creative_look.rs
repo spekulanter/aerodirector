@@ -28,6 +28,25 @@ fn new_project_has_no_look_and_no_filter() {
 }
 
 #[test]
+fn every_look_has_a_fixed_filter_and_a_stable_name() {
+    let looks = [
+        (CreativeLook::WarmCinematic, "warm_cinematic"),
+        (CreativeLook::NaturalPop, "natural_pop"),
+        (CreativeLook::Vivid, "vivid"),
+        (CreativeLook::CoolTeal, "cool_teal"),
+        (CreativeLook::GoldenHour, "golden_hour"),
+        (CreativeLook::Moody, "moody"),
+        (CreativeLook::Faded, "faded"),
+        (CreativeLook::BlackWhite, "black_white"),
+    ];
+    for (look, name) in looks {
+        assert!(look.video_filter().is_some(), "{name}");
+        assert_eq!(serde_json::to_string(&look).unwrap(), format!("\"{name}\""));
+    }
+    assert!(serde_json::from_str::<CreativeLook>("\"eq=1\"").is_err());
+}
+
+#[test]
 fn set_look_undo_redo() {
     let media = MediaRegistry::default();
     let mut branch = Branch::new(project(), &media).unwrap();

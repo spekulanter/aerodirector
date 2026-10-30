@@ -1,8 +1,9 @@
+import { LOOKS } from './lookModel';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react';
 import { Button } from '../components/Button';
 import { useProject } from '../project/store';
 import { nativeApi } from '../api/native';
-import type { EditRequest, MediaDescriptor, TimelineClip } from '../bindings';
+import type { CreativeLook, EditRequest, MediaDescriptor, TimelineClip } from '../bindings';
 import { prepareGain, prepareFade, dedupCommit, FLICKS_PER_SEC } from './inspectorAudioDedup';
 import { protectionToggle } from './protectionModel';
 import { prepareTransitionFrames, dedupTransitionCommit, transitionRecoveryValue } from './transitionModel';
@@ -120,6 +121,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onOneTap, onImport, d
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto' }}>
         <h3>Inspector</h3>
         <ProjectSummary sequenceRate={sequenceRate} totalDurationFlicks={totalDurationFlicks} />
+        {mode === 'native' && <LookSection look={state?.look ?? 'none'} edit={edit} busy={busy} />}
         <div style={{ flex: 1 }} />
         <Button primary onClick={onExport} style={{ marginTop: 'var(--space-4)', width: '100%' }}>Export</Button>
         <Button onClick={onQuickAdjust} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Quick Adjust</Button>
@@ -132,6 +134,7 @@ export function Inspector({ clip, onExport, onQuickAdjust, onOneTap, onImport, d
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto' }}>
       <h3>Inspector</h3>
       <TimelineSummary clips={clips} sequenceRate={sequenceRate} />
+      {mode === 'native' && <LookSection look={state?.look ?? 'none'} edit={edit} busy={busy} />}
       {clip ? (
         <>
           <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)', display: 'flex', alignItems: 'center', gap: 'var(--space-1)' }}>
@@ -214,6 +217,26 @@ function ProjectSummary({ sequenceRate, totalDurationFlicks }: ProjectSummaryPro
           <span>{formatTotalDuration(totalDurationFlicks)}</span>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Project-wide look: one choice for the whole programme, undoable like any edit. */
+function LookSection({ look, edit, busy }: { look: CreativeLook; edit: (request: EditRequest) => Promise<boolean>; busy: boolean }) {
+  return (
+    <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 'var(--space-2)', marginBottom: 'var(--space-2)' }}>
+      <h4 style={{ fontSize: '13px', marginBottom: 'var(--space-2)' }}>Look</h4>
+      <select
+        aria-label="Project look"
+        value={look}
+        disabled={busy}
+        onChange={(e) => void edit({ type: 'set_look', look: e.target.value as CreativeLook })}
+        style={{ width: '100%', fontSize: '12px' }}
+      >
+        {LOOKS.map(({ value, label }) => (
+          <option key={value} value={value}>{label}</option>
+        ))}
+      </select>
     </div>
   );
 }
@@ -961,7 +984,7 @@ function TransitionPresetSection({ clip, sequenceRate, edit, busy, mode }: Trans
 
   return (
     <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 'var(--space-2)', marginBottom: 'var(--space-2)' }}>
-      <h4 style={{ fontSize: '13px', marginBottom: 'var(--space-2)' }}>Transition presets</h4>
+      <h4 style={{ fontSize: '13px', marginBottom: 'var(--space-2)' }}>Transition length</h4>
       <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
         {TRANSITION_KIND_LABELS[currentKind]} · Current: {currentFrames} frames ({currentSeconds.toFixed(2)}s)
       </div>

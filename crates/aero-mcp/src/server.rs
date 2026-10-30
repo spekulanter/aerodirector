@@ -373,14 +373,14 @@ struct TransitionParams {
     clip_id: String,
     /// Length in frames of the transition into this clip; 0 is a hard cut.
     frames: u64,
-    /// fade, wipeleft, wiperight, wipeup, wipedown, slideleft, slideright, slideup or slidedown.
+    /// fade, wipeleft, wiperight, wipeup, wipedown, slideleft, slideright, slideup, slidedown, fadeblack, fadewhite, dissolve, circleopen, circleclose, radial, zoomin, pixelize, smoothleft or smoothright.
     kind: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct LookParams {
     expected_revision: u64,
-    /// "none" or "warm_cinematic".
+    /// none, warm_cinematic, natural_pop, vivid, cool_teal, golden_hour, moody, faded or black_white.
     look: String,
 }
 
@@ -565,7 +565,9 @@ impl AeroMcp {
         })
     }
 
-    #[tool(description = "Set the project-wide creative look: \"none\" or \"warm_cinematic\".")]
+    #[tool(
+        description = "Set the project-wide creative look: none, warm_cinematic, natural_pop, vivid, cool_teal, golden_hour, moody, faded or black_white."
+    )]
     fn set_look(&self, Parameters(p): Parameters<LookParams>) -> Result<String, String> {
         self.edit(p.expected_revision, |_| {
             let look: CreativeLook = id(&p.look, "look")?;

@@ -19,6 +19,16 @@ export const TRANSITION_KINDS: readonly TransitionKind[] = [
   'slideright',
   'slideup',
   'slidedown',
+  'fadeblack',
+  'fadewhite',
+  'dissolve',
+  'circleopen',
+  'circleclose',
+  'radial',
+  'zoomin',
+  'pixelize',
+  'smoothleft',
+  'smoothright',
 ];
 
 export const TRANSITION_KIND_LABELS: Record<TransitionKind, string> = {
@@ -31,6 +41,16 @@ export const TRANSITION_KIND_LABELS: Record<TransitionKind, string> = {
   slideright: 'Slide Right',
   slideup: 'Slide Up',
   slidedown: 'Slide Down',
+  fadeblack: 'Dip to Black',
+  fadewhite: 'Dip to White',
+  dissolve: 'Grainy Dissolve',
+  circleopen: 'Iris Open',
+  circleclose: 'Iris Close',
+  radial: 'Radial Wipe',
+  zoomin: 'Zoom In',
+  pixelize: 'Pixelate',
+  smoothleft: 'Soft Wipe Left',
+  smoothright: 'Soft Wipe Right',
 };
 
 export type TransitionPresetAction =
