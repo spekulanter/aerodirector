@@ -98,6 +98,15 @@ Telemetry overlays, maps/flight path, beat detection, 9:16 social, more profiles
 titles, a second AI provider, 4K60, HEVC, 10-bit, D-Log/D-Log M, HDR, VLM tagging, OTIO,
 transcription, multicam, stabilisation, advanced colour.
 
+Creative-library ideas inside E (not scheduled; today the product has two One Tap styles,
+dissolve only, and one look, `WarmCinematic`). Cheapest first:
+
+1. More creative looks: each is one more value of the closed `CreativeLook` enum with a fixed
+   FFmpeg filter.
+2. More One Tap templates/profiles and ready-made style + music + look presets.
+3. More transitions (wipe, slide): needs renderer work.
+4. Titles and text overlays: needs a model type and renderer work.
+
 ## Status
 
 See `.polly/HANDOFF.md` (local, not in git) for the live task state.

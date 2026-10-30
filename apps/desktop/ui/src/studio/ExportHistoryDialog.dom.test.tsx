@@ -75,10 +75,10 @@ describe('ExportHistoryDialog async race safety', () => {
 
     const setTimeoutSpy = vi.spyOn(global, 'setTimeout');
 
-    const { findByTitle, queryByText } = render(
+    const { getByTitle, queryByText } = render(
       <ExportHistoryDialog onClose={() => {}} />,
     );
-    const copyBtn = await findByTitle('Copy error');
+    const copyBtn = getByTitle('Copy error');
 
     // Click 1 — starts attempt 1 (slow)
     await act(async () => {
@@ -145,10 +145,10 @@ describe('ExportHistoryDialog async race safety', () => {
 
     const setTimeoutSpy = vi.spyOn(global, 'setTimeout');
 
-    const { findByTitle, queryByText } = render(
+    const { getByTitle, queryByText } = render(
       <ExportHistoryDialog onClose={() => {}} />,
     );
-    const revealBtn = await findByTitle('Show in folder');
+    const revealBtn = getByTitle('Show in folder');
 
     // Click 1 — slow
     await act(async () => {
@@ -209,10 +209,10 @@ describe('ExportHistoryDialog async race safety', () => {
 
     const setTimeoutSpy = vi.spyOn(global, 'setTimeout');
 
-    const { findByTitle, unmount } = render(
+    const { getByTitle, unmount } = render(
       <ExportHistoryDialog onClose={() => {}} />,
     );
-    const copyBtn = await findByTitle('Copy error');
+    const copyBtn = getByTitle('Copy error');
 
     // Start async operation
     await act(async () => {
@@ -256,10 +256,10 @@ describe('ExportHistoryDialog async race safety', () => {
       configurable: true,
     });
 
-    const { findByTitle, unmount } = render(
+    const { getByTitle, unmount } = render(
       <ExportHistoryDialog onClose={() => {}} />,
     );
-    const copyBtn = await findByTitle('Copy error');
+    const copyBtn = getByTitle('Copy error');
 
     // Complete the copy so a 2s timer is scheduled
     await act(async () => {

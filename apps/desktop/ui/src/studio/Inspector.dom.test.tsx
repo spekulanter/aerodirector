@@ -3,6 +3,20 @@ import { act, render } from '@testing-library/react';
 import { Inspector } from './Inspector';
 import type { TimelineClip } from '../bindings';
 
+vi.mock('../project/store', () => ({
+  useProject: () => ({
+    edit: vi.fn(),
+    sequenceRate: '30/1',
+    state: null,
+    busy: false,
+    mode: 'native',
+  }),
+}));
+
+vi.mock('../project/jobStore', () => ({
+  useJobs: () => ({ generationBusy: false }),
+}));
+
 function mockClip(id: string): TimelineClip {
   return {
     clip_id: id,
