@@ -15,7 +15,7 @@ use aero_render::{
 use std::{
     collections::BTreeMap,
     sync::{Arc, atomic::AtomicBool},
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::Emitter;
 
@@ -89,6 +89,8 @@ pub struct CreativeSummary {
     pub clips: u32,
     pub picture_seconds: u32,
     pub has_music: bool,
+    /// The soundtrack came from the local AI music model, not the built-in composer.
+    pub ai_music: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
 pub enum OneTapStyle {
@@ -1583,8 +1585,23 @@ pub fn one_tap_creative(
         seed,
         cache_root(&app)?,
         crate::mcp::music_dir(&app)?,
+        crate::musicgen::local_server_url(&app),
         ffmpeg_program(),
         emitter(app),
+    )
+}
+
+/// Text for the local music model: mood, recipe feel and the cut tempo.
+fn creative_music_prompt(mood: &str, recipe: &str, bpm: u32) -> String {
+    let feel = match mood {
+        "epic" => "epic, soaring, big drums building to a climax",
+        "dark" => "dark, moody, brooding low strings and pulse",
+        "bright" => "bright, uplifting, driving and playful",
+        "warm" => "warm, nostalgic, gentle piano and soft pads",
+        _ => "calm, spacious, floating ambient textures",
+    };
+    format!(
+        "Instrumental cinematic soundtrack for an aerial drone film ({recipe}), {feel}, {bpm} BPM, steady beat, clear intro, build and peak, no vocals, clean mix, gentle ending."
     )
 }
 
@@ -1606,6 +1623,7 @@ fn start_one_tap_creative(
     seed: u32,
     root: PathBuf,
     music_dir: PathBuf,
+    music_server: String,
     ffmpeg: PathBuf,
     emit: Emit,
 ) -> Result<u32, ApiError> {
@@ -1650,16 +1668,43 @@ fn start_one_tap_creative(
             } = analyze_media(&jobs, id, &cancel, &root, &ffmpeg, &media)?;
             let plan = aero_planner::plan_creative(&request, &media, &reports)
                 .map_err(|_| error("one_tap_no_candidates"))?;
-            // Music for this very edit: tempo from the cut grid, length from the picture.
-            let composed = aero_music::render_wav(&aero_music::compose(&aero_music::ComposeSpec {
-                seed: u64::from(seed),
-                bpm: plan.bpm,
-                seconds: plan.picture_seconds(),
-                mood: music_mood(plan.recipe.music_mood()),
-            }))
-            .ok()
-            .and_then(|wav| {
-                crate::mcp::store_in_library(&music_dir, &format!("creative-{seed}.wav"), &wav).ok()
+            // Music for this very edit. A running local ACE-Step model writes a real
+            // track (up to four minutes of waiting); otherwise, or on any failure, the
+            // built-in composer answers instantly.
+            let mood = plan.recipe.music_mood();
+            let generated = aero_ai::music::local_server_online(&music_server)
+                .then(|| {
+                    aero_ai::music::generate_music_local_within(
+                        &music_server,
+                        &creative_music_prompt(mood, plan.recipe.name(), plan.bpm),
+                        u64::from(plan.picture_seconds()) + 3,
+                        &cancel,
+                        Duration::from_secs(240),
+                    )
+                    .ok()
+                })
+                .flatten()
+                .and_then(|bytes| {
+                    crate::mcp::store_in_library(
+                        &music_dir,
+                        &format!("creative-{seed}.mp3"),
+                        &bytes,
+                    )
+                    .ok()
+                });
+            let ai_music = generated.is_some();
+            let composed = generated.or_else(|| {
+                aero_music::render_wav(&aero_music::compose(&aero_music::ComposeSpec {
+                    seed: u64::from(seed),
+                    bpm: plan.bpm,
+                    seconds: plan.picture_seconds(),
+                    mood: music_mood(mood),
+                }))
+                .ok()
+                .and_then(|wav| {
+                    crate::mcp::store_in_library(&music_dir, &format!("creative-{seed}.wav"), &wav)
+                        .ok()
+                })
             });
             let music = composed
                 .as_ref()
@@ -1717,6 +1762,7 @@ fn start_one_tap_creative(
                     clips: count(plan.clips.len()),
                     picture_seconds: plan.picture_seconds(),
                     has_music: composed.is_some(),
+                    ai_music,
                 }),
             };
             publish_applied(&jobs, id, p, done)

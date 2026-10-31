@@ -28,6 +28,14 @@ It serves on `http://127.0.0.1:8001`; models download on first run. AeroDirector
 server on this computer. The REST flow used is `POST /release_task`, `POST /query_result`,
 `GET /v1/audio`.
 
+## Creative One Tap ("Surprise me")
+
+If the local ACE-Step server is running when "Surprise me" starts, the soundtrack is written by
+the model from a description of the film (mood, style, the cut tempo), waiting up to four minutes.
+If the server is off or anything fails, the built-in composer answers instantly instead; the
+result line says "AI" when the model made the track. The model does not follow the exact cut
+tempo, so cuts land on the beat only with the built-in composer.
+
 ## Models looked at and not offered
 
 - **MusicGen** (Meta): weights are CC-BY-NC 4.0, so not for commercial use.

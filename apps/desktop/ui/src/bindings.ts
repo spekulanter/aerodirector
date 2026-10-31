@@ -440,7 +440,11 @@ export type CreativeLook =
 /**
  * What a creative One Tap decided, so the UI can name it and offer another one.
  */
-export type CreativeSummary = { recipe: string; seed: number; bpm: number; mood: string; clips: number; picture_seconds: number; has_music: boolean }
+export type CreativeSummary = { recipe: string; seed: number; bpm: number; mood: string; clips: number; picture_seconds: number; has_music: boolean;
+/**
+ * The soundtrack came from the local AI music model, not the built-in composer.
+ */
+ai_music: boolean }
 export type Edge = "in" | "out"
 export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange } |
 /**

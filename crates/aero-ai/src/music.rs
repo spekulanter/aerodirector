@@ -87,6 +87,23 @@ pub fn generate_music_local(
     length_seconds: u64,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<Vec<u8>, String> {
+    generate_music_local_within(
+        base_url,
+        prompt,
+        length_seconds,
+        cancel,
+        Duration::from_secs(900),
+    )
+}
+
+/// Like [`generate_music_local`], giving up after `max_wait`.
+pub fn generate_music_local_within(
+    base_url: &str,
+    prompt: &str,
+    length_seconds: u64,
+    cancel: &std::sync::atomic::AtomicBool,
+    max_wait: Duration,
+) -> Result<Vec<u8>, String> {
     use std::sync::atomic::Ordering;
 
     let prompt = prompt.trim();
@@ -126,7 +143,7 @@ pub fn generate_music_local(
         .ok_or("the music server did not accept the request")?
         .to_owned();
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(900);
+    let deadline = std::time::Instant::now() + max_wait;
     loop {
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled".into());

@@ -301,7 +301,7 @@ export function OneTap({ setScreen }: OneTapProps) {
           {applied && activeJob?.completion?.creative && (
             <div role="status">
               <strong>{activeJob.completion.creative.recipe}</strong>
-              {` · ${activeJob.completion.creative.bpm} BPM · ${activeJob.completion.creative.mood} music${activeJob.completion.creative.has_music ? '' : ' (not created)'} · film #${activeJob.completion.creative.seed}`}
+              {` · ${activeJob.completion.creative.bpm} BPM · ${activeJob.completion.creative.ai_music ? 'AI ' : ''}${activeJob.completion.creative.mood} music${activeJob.completion.creative.has_music ? '' : ' (not created)'} · film #${activeJob.completion.creative.seed}`}
             </div>
           )}
           {applied && summary && (

@@ -1983,3 +1983,10 @@ fn cleanup_guard_removes_test_output_without_success() {
     drop(CleanupGuard(root.clone()));
     assert!(!root.exists(), "guard must remove its directory on drop");
 }
+
+#[test]
+fn the_music_prompt_carries_mood_recipe_and_tempo() {
+    let text = super::creative_music_prompt("epic", "Epic reveal", 92);
+    assert!(text.contains("92 BPM") && text.contains("Epic reveal") && text.contains("epic"));
+    assert!(text.contains("no vocals"));
+}

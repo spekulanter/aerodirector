@@ -241,6 +241,11 @@ fn local_url(stored: &Stored) -> String {
     }
 }
 
+/// The local music server address from Settings (or the default).
+pub(crate) fn local_server_url(app: &AppHandle) -> String {
+    load(app).map_or_else(|_| DEFAULT_LOCAL_URL.to_owned(), |s| local_url(&s))
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn music_options() -> Result<MusicOptions, ApiError> {
