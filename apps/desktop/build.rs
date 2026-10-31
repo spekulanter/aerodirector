@@ -25,6 +25,8 @@ const APP_COMMANDS: &[&str] = &[
     "job_status",
     "reveal_in_explorer",
     "show_in_folder",
+    "music_waveform",
+    "media_waveform",
     "ai_settings",
     "ai_set_settings",
     "ai_direct",

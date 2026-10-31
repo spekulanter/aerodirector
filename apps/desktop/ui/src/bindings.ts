@@ -217,6 +217,28 @@ async showInFolder(path: string) : Promise<Result<null, ApiError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Waveform of the project's soundtrack.
+ */
+async musicWaveform() : Promise<Result<Waveform, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("music_waveform") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Waveform of the audio of an imported media file.
+ */
+async mediaWaveform(mediaId: string) : Promise<Result<Waveform, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("media_waveform", { mediaId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async aiSettings() : Promise<Result<AiSettings, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("ai_settings") };
@@ -506,6 +528,15 @@ export type TimelineView = { clips: TimelineClip[]; pinned_ranges: PinnedRange[]
  * Per-clip transition style. Every variant maps to a fixed renderer filter name.
  */
 export type TransitionKind = "fade" | "wipeleft" | "wiperight" | "wipeup" | "wipedown" | "slideleft" | "slideright" | "slideup" | "slidedown" | "fadeblack" | "fadewhite" | "dissolve" | "circleopen" | "circleclose" | "radial" | "zoomin" | "pixelize" | "smoothleft" | "smoothright"
+export type Waveform = {
+/**
+ * Peak level per bucket, 0 (silence) to 255 (full scale).
+ */
+peaks: number[];
+/**
+ * Length of the audio in milliseconds.
+ */
+duration_ms: number }
 
 /** tauri-specta globals **/
 

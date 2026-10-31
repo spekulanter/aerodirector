@@ -755,7 +755,7 @@ fn log_render_failure(e: aero_render::RenderError) -> ApiError {
 }
 
 /// The FFmpeg program every job runs: `AERO_FFMPEG`, else `ffmpeg` on PATH.
-fn ffmpeg_program() -> PathBuf {
+pub(crate) fn ffmpeg_program() -> PathBuf {
     std::env::var_os("AERO_FFMPEG").map_or_else(|| "ffmpeg".into(), PathBuf::from)
 }
 /// Build and apply a One Tap initial timeline. The plan is applied by the

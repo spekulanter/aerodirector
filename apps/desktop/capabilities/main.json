@@ -32,6 +32,8 @@
     "allow-job-status",
     "allow-reveal-in-explorer",
     "allow-show-in-folder",
+    "allow-music-waveform",
+    "allow-media-waveform",
     "allow-ai-settings",
     "allow-ai-set-settings",
     "allow-ai-direct",

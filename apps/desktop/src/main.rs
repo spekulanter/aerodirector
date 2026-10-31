@@ -22,6 +22,7 @@ use tauri::{Manager, State};
 mod ai;
 mod jobs;
 mod mcp;
+mod waveform;
 
 #[derive(Clone, Debug, Serialize, Type)]
 pub struct ApiError {
@@ -565,6 +566,8 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         jobs::job_status,
         jobs::reveal_in_explorer,
         show_in_folder,
+        waveform::music_waveform,
+        waveform::media_waveform,
         ai::ai_settings,
         ai::ai_set_settings,
         ai::ai_direct,

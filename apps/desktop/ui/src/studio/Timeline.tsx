@@ -2,6 +2,9 @@
 // as revision-checked commands. No client-side timeline mutation.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { publishPlayhead, subscribePlayhead } from './playheadSync';
+import { Waveform } from './Waveform';
+import { nativeApi } from '../api/native';
+import type { Waveform as WaveformData } from '../bindings';
 import type { MouseEvent } from 'react';
 import type { TimelineClip } from '../bindings';
 import { formatId, nextId, parseId, TRACK_V1 } from '../api/ids';
@@ -122,7 +125,36 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const [message, setMessage] = useState<string | null>(null);
   const [markerLeft, setMarkerLeft] = useState<number | null>(null);
   // Time ruler above the clips: tick positions in container pixels.
-  const [ruler, setRuler] = useState<{ width: number; ticks: { x: number; label: string }[] }>({ width: 0, ticks: [] });
+  const [ruler, setRuler] = useState<{ width: number; totalSeconds: number; ticks: { x: number; label: string }[] }>({ width: 0, totalSeconds: 0, ticks: [] });
+  // Audio waveforms: the soundtrack and the audio of each source that has any.
+  const [musicWave, setMusicWave] = useState<WaveformData | null>(null);
+  const [mediaWaves, setMediaWaves] = useState<Record<string, WaveformData>>({});
+  const musicPath = state?.background_music?.file_path ?? null;
+  useEffect(() => {
+    if (mode !== 'native' || musicPath === null) {
+      setMusicWave(null);
+      return;
+    }
+    let cancelled = false;
+    nativeApi
+      .musicWaveform()
+      .then((w) => { if (!cancelled) setMusicWave(w); })
+      .catch(() => { if (!cancelled) setMusicWave(null); });
+    return () => { cancelled = true; };
+  }, [mode, musicPath, sessionId]);
+  const audioMediaIds = (state?.media ?? []).filter((m) => m.has_audio).map((m) => m.id).join(',');
+  useEffect(() => {
+    if (mode !== 'native' || audioMediaIds === '') return;
+    let cancelled = false;
+    for (const id of audioMediaIds.split(',')) {
+      if (mediaWaves[id] !== undefined) continue;
+      nativeApi
+        .mediaWaveform(id)
+        .then((w) => { if (!cancelled) setMediaWaves((prev) => ({ ...prev, [id]: w })); })
+        .catch(() => undefined);
+    }
+    return () => { cancelled = true; };
+  }, [mode, audioMediaIds, sessionId]);
   const [viewSession, setViewSession] = useState<number | null>(sessionId);
   const [dragClipId, setDragClipId] = useState<string | null>(null);
   const [dropIndicatorLeft, setDropIndicatorLeft] = useState<number | null>(null);
@@ -195,7 +227,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   useLayoutEffect(() => {
     const ordered = orderedBoxes(clips, clipRefs.current, containerRef.current);
     if (ordered.length === 0) {
-      setRuler({ width: 0, ticks: [] });
+      setRuler({ width: 0, totalSeconds: 0, ticks: [] });
       return;
     }
     const totalSeconds = Math.max(...clips.map(clipEnd)) / 705_600_000;
@@ -211,7 +243,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       const sec = t % 60;
       ticks.push({ x, label: `${m}:${String(sec).padStart(2, '0')}` });
     }
-    setRuler({ width, ticks });
+    setRuler({ width, totalSeconds, ticks });
   }, [clips, revision, zoom]);
 
   useEffect(() => {
@@ -1014,7 +1046,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
       )}
       <div
         ref={containerRef}
-        className="Timeline"
+        className={`Timeline${musicWave ? ' hasMusic' : ''}`}
         tabIndex={0}
         data-playhead-flicks={playhead}
         onClick={onTimelineClick}
@@ -1041,6 +1073,21 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
                 {t.label}
               </span>
             ))}
+          </div>
+        )}
+        {musicWave && ruler.width > 0 && ruler.totalSeconds > 0 && (
+          <div
+            className="TimelineAudioLane"
+            title="Soundtrack"
+            style={{ width: `${ruler.width * Math.min(1, musicWave.duration_ms / 1000 / ruler.totalSeconds)}px` }}
+          >
+            <Waveform
+              peaks={musicWave.peaks}
+              from={0}
+              to={Math.min(1, ruler.totalSeconds / (musicWave.duration_ms / 1000))}
+              className="TimelineAudioLane-wave"
+            />
+            <span className="TimelineAudioLane-label">♪ soundtrack</span>
           </div>
         )}
         {clips.map((c) => (
@@ -1082,6 +1129,19 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
                 🔇
               </span>
             )}
+            {mediaWaves[c.media_id] && (() => {
+              const w = mediaWaves[c.media_id];
+              const total = w.duration_ms / 1000;
+              const secs = (t: { num: string; den: string }) => Number(t.num) / Number(t.den);
+              return (
+                <Waveform
+                  peaks={w.peaks}
+                  from={secs(c.source_in) / total}
+                  to={secs(c.source_out) / total}
+                  className="TimelineClip-wave"
+                />
+              );
+            })()}
             <span className="TimelineClip-name">{mediaNames.get(c.media_id) ?? 'Clip'}</span>
             <span className="TimelineClip-meta">{timecode(c.sequence_start)} · {timecode(c.duration)}{c.transition_in_frames > 0 ? ` · ${c.transition_kind} ${c.transition_in_frames}f` : ''}{c.speed_pct !== 100 ? ` · ${c.speed_pct / 100}×` : ''}</span>
           </div>

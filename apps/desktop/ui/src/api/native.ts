@@ -2,7 +2,7 @@
 // generated bindings plus Tauri 2 dialog plugin file pickers.
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { commands } from '../bindings';
-import type { AiResult, AiSettings, EditRequest, FrameRate, McpStatus, ProjectSettings, ProjectState, ExportPreset, JobStatus, OneTapBookendFade } from '../bindings';
+import type { AiResult, Waveform, AiSettings, EditRequest, FrameRate, McpStatus, ProjectSettings, ProjectState, ExportPreset, JobStatus, OneTapBookendFade } from '../bindings';
 import { unwrapResult } from './adapter';
 
 export { CommandError } from './adapter';
@@ -94,6 +94,8 @@ export const nativeApi = {
   showInFolder: async (path: string): Promise<void> => {
     unwrapResult(await commands.showInFolder(path));
   },
+  musicWaveform: async (): Promise<Waveform> => unwrapResult(await commands.musicWaveform()),
+  mediaWaveform: async (mediaId: string): Promise<Waveform> => unwrapResult(await commands.mediaWaveform(mediaId)),
   aiSettings: async (): Promise<AiSettings> => unwrapResult(await commands.aiSettings()),
   /** `apiKey`: undefined keeps the stored key, an empty string clears it. */
   aiSetSettings: async (baseUrl: string, model: string, apiKey?: string): Promise<AiSettings> =>
