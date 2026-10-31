@@ -6,7 +6,7 @@ import { nativeApi } from '../api/native';
 /** "Generate music for this video": one description (editable), one provider, one undoable edit. */
 export function MusicGenerator({ disabled }: { disabled?: boolean }) {
   const [settings, setSettings] = useState<MusicSettings | null>(null);
-  const [provider, setProvider] = useState<'elevenlabs' | 'local' | null>(null);
+  const [provider, setProvider] = useState<'local' | null>(null);
   const [prompt, setPrompt] = useState('');
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -14,7 +14,7 @@ export function MusicGenerator({ disabled }: { disabled?: boolean }) {
   useEffect(() => {
     nativeApi.musicSettings().then((s) => {
       setSettings(s);
-      setProvider(s.local_online ? 'local' : s.has_elevenlabs_key ? 'elevenlabs' : null);
+      setProvider(s.local_online ? 'local' : null);
     }).catch(() => undefined);
   }, []);
 
@@ -37,15 +37,11 @@ export function MusicGenerator({ disabled }: { disabled?: boolean }) {
       <label><strong>Generate music for this video</strong></label>
       {settings !== null && provider === null && (
         <span style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
-          Set up a music source first: Settings, Music generation (local model or ElevenLabs key).
+          Set up a music source first: Settings, Music generation (the local model).
         </span>
       )}
       {provider !== null && (
         <>
-          <select aria-label="Music source" value={provider} onChange={(e) => setProvider(e.target.value as 'elevenlabs' | 'local')} disabled={working}>
-            {settings?.local_online && <option value="local">Local model (free, on this computer)</option>}
-            {settings?.has_elevenlabs_key && <option value="elevenlabs">ElevenLabs (cloud, uses your credits)</option>}
-          </select>
           <textarea
             aria-label="Music description"
             rows={3}
@@ -55,7 +51,7 @@ export function MusicGenerator({ disabled }: { disabled?: boolean }) {
             disabled={working}
           />
           <span style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
-            Only this description and the length are sent{provider === 'elevenlabs' ? ' to ElevenLabs' : ' to the local server'}; no video, file names or paths.
+            Only this description and the length are sent to the local music server on this computer.
           </span>
           <div style={{ display: 'flex', gap: '8px' }}>
             {working ? (

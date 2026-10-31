@@ -1,6 +1,6 @@
 # Music for your video
 
-Three ways to get a soundtrack that fits the footage. All of them end the same way: a track in the
+Two ways to get a soundtrack that fits the footage. All of them end the same way: a track in the
 music library folder that becomes the soundtrack (one undoable edit, cut to the programme length,
 fading out at the end).
 
@@ -8,11 +8,10 @@ fading out at the end).
 |---|---|---|---|
 | **Built-in AI composer** (over MCP) | free | in AeroDirector | an MCP client (Claude Code, Codex); it calls `get_music_brief` then `compose_music` |
 | **Local model: ACE-Step 1.5** | free | your computer | a graphics card with at least 4 GB (6 GB or more recommended), about 10 GB disk, Python 3.11-3.12, git |
-| **ElevenLabs Music** | your plan's credits | their cloud | an API key, internet |
 
 Settings, "Music generation" detects the graphics card and memory and says which of these fit.
 "Generate music for this video" (Quick Adjust) builds a short description from the timeline
-(length, pace, mood from the look) and sends only that text and the length to the chosen service.
+(length, pace, mood from the look) and sends only that text and the length to the local server.
 
 ## Local model setup (ACE-Step 1.5)
 
@@ -40,7 +39,4 @@ project pages before relying on them (the sources disagree on exact memory needs
 
 ## What is not verified
 
-No real ElevenLabs request and no real ACE-Step server was run: the client code is tested against
-stand-in servers that follow the documented request and response shapes, and the `xi-api-key`
-header name comes from general knowledge, not from the page that was read. A first real try may need
-small adjustments.
+No real ACE-Step server was run: the client is tested against a stand-in server that follows the documented request and response shapes. A first real try may need small adjustments.

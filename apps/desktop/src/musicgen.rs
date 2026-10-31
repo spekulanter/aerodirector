@@ -172,18 +172,6 @@ pub(crate) fn options_for(hw: &Hardware) -> Vec<MusicOption> {
             url: "https://github.com/ACE-Step/ACE-Step-1.5".into(),
         },
         MusicOption {
-            id: "elevenlabs".into(),
-            name: "ElevenLabs Music (cloud, paid)".into(),
-            kind: "cloud".into(),
-            fit: Fit::Recommended,
-            commercial_use: true,
-            licence: "Per your ElevenLabs plan".into(),
-            summary: "Good quality without a strong computer. Sends only the text description and length to ElevenLabs and uses your credits.".into(),
-            requirements: "An ElevenLabs API key (Settings). Needs internet.".into(),
-            setup: vec![],
-            url: "https://elevenlabs.io/docs/api-reference/music".into(),
-        },
-        MusicOption {
             id: "ai-composer".into(),
             name: "AI composer (built in, free)".into(),
             kind: "built_in".into(),
@@ -459,16 +447,14 @@ mod tests {
     }
 
     #[test]
-    fn every_option_states_its_licence_and_the_non_local_ones_need_no_gpu() {
+    fn every_option_states_its_licence_and_the_built_in_one_needs_no_gpu() {
         let options = options_for(&hw(Some(2_048)));
-        assert_eq!(options.len(), 3);
+        assert_eq!(options.len(), 2);
         assert!(options.iter().all(|o| !o.licence.is_empty()));
-        for id in ["elevenlabs", "ai-composer"] {
-            assert_eq!(
-                options.iter().find(|o| o.id == id).unwrap().fit,
-                Fit::Recommended
-            );
-        }
+        assert_eq!(
+            options.iter().find(|o| o.id == "ai-composer").unwrap().fit,
+            Fit::Recommended
+        );
         // Nothing is installed for the person: setup is only text to copy.
         assert!(
             options

@@ -10,8 +10,7 @@ export function MusicSettingsSection() {
   const [opts, setOpts] = useState<MusicOptions | null>(null);
   const [settings, setSettings] = useState<MusicSettings | null>(null);
   const [localUrl, setLocalUrl] = useState('');
-  const [key, setKey] = useState('');
-  const [note, setNote] = useState<string | null>(null);
+    const [note, setNote] = useState<string | null>(null);
 
   const reload = () => nativeApi.musicSettings().then((s) => { setSettings(s); setLocalUrl(s.local_url); }).catch(() => undefined);
   useEffect(() => {
@@ -19,10 +18,9 @@ export function MusicSettingsSection() {
     void reload();
   }, []);
 
-  const save = async (removeKey: boolean) => {
+  const save = async () => {
     try {
-      await nativeApi.musicSetSettings(removeKey ? '' : key === '' ? undefined : key, localUrl);
-      setKey('');
+      await nativeApi.musicSetSettings(undefined, localUrl);
       setNote('Saved.');
       await reload();
     } catch (e) {
@@ -61,14 +59,9 @@ export function MusicSettingsSection() {
           Local music server address {settings ? (settings.local_online ? '(running)' : '(not running)') : ''}
           <input type="text" value={localUrl} onChange={(e) => setLocalUrl(e.target.value)} style={{ width: '100%' }} />
         </label>
-        <label style={{ fontSize: '13px' }}>
-          ElevenLabs API key {settings?.has_elevenlabs_key ? '(saved)' : '(optional)'}
-          <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={settings?.has_elevenlabs_key ? 'leave empty to keep the saved key' : ''} style={{ width: '100%' }} autoComplete="off" />
-        </label>
         <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>
-          <Button onClick={() => void save(false)}>Save music settings</Button>
-          {settings?.has_elevenlabs_key && <Button onClick={() => void save(true)}>Remove saved key</Button>}
-          {note && <span role="status" style={{ fontSize: '13px' }}>{note}</span>}
+          <Button onClick={() => void save()}>Save music settings</Button>
+                    {note && <span role="status" style={{ fontSize: '13px' }}>{note}</span>}
         </div>
       </div>
     </section>

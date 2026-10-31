@@ -100,7 +100,7 @@ export const nativeApi = {
   musicSetSettings: async (elevenlabsKey: string | undefined, localUrl: string): Promise<void> => {
     unwrapResult(await commands.musicSetSettings(elevenlabsKey ?? null, localUrl));
   },
-  generateMusic: async (provider: 'elevenlabs' | 'local', prompt: string | null): Promise<GeneratedMusic> =>
+  generateMusic: async (provider: 'local', prompt: string | null): Promise<GeneratedMusic> =>
     unwrapResult(await commands.generateMusic(provider, prompt)),
   cancelMusic: async (): Promise<void> => {
     await commands.cancelMusic();
