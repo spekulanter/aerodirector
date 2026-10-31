@@ -26,6 +26,7 @@ struct TestHost {
     session: Mutex<Option<ProjectSession>>,
     saved: Mutex<u32>,
     jobs: Mutex<Vec<JobRequest>>,
+    stored: Mutex<Vec<(String, usize)>>,
 }
 
 impl Host for TestHost {
@@ -51,6 +52,14 @@ impl Host for TestHost {
 
     fn music_files(&self) -> Result<Vec<String>, String> {
         Ok(vec!["calm-flight.mp3".into()])
+    }
+
+    fn store_music(&self, file_name: &str, bytes: Vec<u8>) -> Result<String, String> {
+        self.stored
+            .lock()
+            .unwrap()
+            .push((file_name.to_owned(), bytes.len()));
+        Ok(file_name.to_owned())
     }
 
     fn music_path(&self, name: &str) -> Result<String, String> {
@@ -146,6 +155,7 @@ async fn requests_without_the_token_are_refused() {
         session: Mutex::new(Some(session())),
         saved: Mutex::new(0),
         jobs: Mutex::new(Vec::new()),
+        stored: Mutex::new(Vec::new()),
     });
     let (uri, ct) = start(host).await;
     let addr = uri.trim_start_matches("http://").trim_end_matches("/mcp");
@@ -168,6 +178,7 @@ async fn tools_edit_the_project_and_respect_protection() {
         session: Mutex::new(Some(session())),
         saved: Mutex::new(0),
         jobs: Mutex::new(Vec::new()),
+        stored: Mutex::new(Vec::new()),
     });
     let (uri, ct) = start(host.clone()).await;
     let c = client(&uri).await;
@@ -188,6 +199,7 @@ async fn tools_edit_the_project_and_respect_protection() {
         "set_speed",
         "get_music_brief",
         "list_music",
+        "compose_music",
         "set_soundtrack",
         "clear_soundtrack",
         "protect_clip",
@@ -330,6 +342,7 @@ async fn no_open_project_is_a_clear_tool_error() {
         session: Mutex::new(None),
         saved: Mutex::new(0),
         jobs: Mutex::new(Vec::new()),
+        stored: Mutex::new(Vec::new()),
     });
     let (uri, ct) = start(host).await;
     let c = client(&uri).await;
@@ -345,6 +358,7 @@ async fn job_tools_start_typed_jobs_without_paths() {
         session: Mutex::new(Some(session())),
         saved: Mutex::new(0),
         jobs: Mutex::new(Vec::new()),
+        stored: Mutex::new(Vec::new()),
     });
     let (uri, ct) = start(host.clone()).await;
     let c = client(&uri).await;
@@ -398,6 +412,7 @@ async fn set_speed_changes_playback_but_not_the_clip_length() {
         session: Mutex::new(Some(session())),
         saved: Mutex::new(0),
         jobs: Mutex::new(Vec::new()),
+        stored: Mutex::new(Vec::new()),
     });
     let (uri, ct) = start(host).await;
     let c = client(&uri).await;
@@ -439,6 +454,7 @@ fn call_tool_covers_every_listed_tool() {
         session: Mutex::new(Some(session())),
         saved: Mutex::new(0),
         jobs: Mutex::new(Vec::new()),
+        stored: Mutex::new(Vec::new()),
     });
     let mcp = aero_mcp::AeroMcp::new(host);
     let defs = mcp.tool_definitions();
@@ -465,6 +481,7 @@ async fn music_tools_describe_the_programme_and_only_use_library_files() {
         session: Mutex::new(Some(session())),
         saved: Mutex::new(0),
         jobs: Mutex::new(Vec::new()),
+        stored: Mutex::new(Vec::new()),
     });
     let (uri, ct) = start(host).await;
     let c = client(&uri).await;
@@ -521,5 +538,46 @@ async fn music_tools_describe_the_programme_and_only_use_library_files() {
     assert!(!err);
     let (_, p) = call(&c, "get_project", json!({})).await;
     assert!(p["music"].is_null());
+    ct.cancel();
+}
+
+#[tokio::test]
+async fn an_ai_can_compose_a_track_into_the_library_from_a_note_score() {
+    let host = Arc::new(TestHost {
+        session: Mutex::new(Some(session())),
+        saved: Mutex::new(0),
+        jobs: Mutex::new(Vec::new()),
+        stored: Mutex::new(Vec::new()),
+    });
+    let (uri, ct) = start(host.clone()).await;
+    let c = client(&uri).await;
+    let (err, v) = call(
+        &c,
+        "compose_music",
+        json!({"name": "Calm Flight!", "bpm": 90, "tracks": [
+            {"instrument": "pad", "level": 60, "notes": [
+                {"pitch": 57, "start": 0, "length": 16}, {"pitch": 60, "start": 0, "length": 16}]},
+            {"instrument": "bell", "notes": [{"pitch": 76, "start": 4, "length": 2}]}
+        ]}),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["file"], "calm-flight.wav");
+    assert_eq!(v["seconds"], 6);
+    let stored = host.stored.lock().unwrap().clone();
+    assert_eq!(stored.len(), 1);
+    assert!(stored[0].1 > 100_000, "a real WAV was rendered");
+
+    // Bad input gets a reason and stores nothing.
+    for bad in [
+        json!({"name": "x", "bpm": 500, "tracks": [{"instrument": "pad", "notes": [{"pitch": 60, "start": 0, "length": 2}]}]}),
+        json!({"name": "x", "bpm": 90, "tracks": [{"instrument": "kazoo", "notes": []}]}),
+        json!({"name": "x", "bpm": 90, "tracks": [{"instrument": "pad", "notes": [{"pitch": 5, "start": 0, "length": 2}]}]}),
+        json!({"name": "!!!", "bpm": 90, "tracks": [{"instrument": "pad", "notes": [{"pitch": 60, "start": 0, "length": 2}]}]}),
+    ] {
+        let (err, _) = call(&c, "compose_music", bad).await;
+        assert!(err);
+    }
+    assert_eq!(host.stored.lock().unwrap().len(), 1);
     ct.cancel();
 }

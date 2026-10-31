@@ -1,0 +1,16 @@
+[package]
+name = "aero-music"
+version = "0.1.0"
+description = "Small deterministic synthesiser: renders a note score written by an AI client into a WAV soundtrack"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

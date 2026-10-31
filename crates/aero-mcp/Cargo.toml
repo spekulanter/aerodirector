@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 aero-api = { path = "../aero-api" }
 aero-core = { path = "../aero-core" }
+aero-music = { path = "../aero-music" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 rmcp = { version = "3.8.0", features = ["server", "macros", "transport-streamable-http-server"] }
 serde = { version = "1", features = ["derive"] }

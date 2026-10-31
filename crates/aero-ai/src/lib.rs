@@ -8,6 +8,7 @@
 
 mod client;
 mod director;
+pub mod music;
 
 pub use client::{AiConfig, OpenAiCompatible};
 pub use director::{DirectorOutcome, Llm, run_director};

@@ -99,6 +99,12 @@ pub trait Host: Send + Sync + 'static {
         Err("the music library is not available".into())
     }
 
+    /// Store a rendered soundtrack in the music library under `file_name` (a plain
+    /// name, never overwriting an existing file) and return the stored name.
+    fn store_music(&self, _file_name: &str, _bytes: Vec<u8>) -> Result<String, String> {
+        Err("the music library is not available".into())
+    }
+
     /// Ask a running job to stop.
     fn cancel_job(&self, _job_id: u32) -> Result<Value, String> {
         Err("background jobs are not available".into())
@@ -164,6 +170,7 @@ impl AeroMcp {
             "set_look" => run!(LookParams, set_look),
             "get_music_brief" => self.get_music_brief(),
             "list_music" => self.list_music(),
+            "compose_music" => run!(ComposeParams, compose_music),
             "set_soundtrack" => run!(SoundtrackParams, set_soundtrack),
             "clear_soundtrack" => run!(RevisionParams, clear_soundtrack),
             "protect_clip" => run!(ClipParams, protect_clip),
@@ -423,6 +430,35 @@ struct ReplaceParams {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct ComposeParams {
+    /// Short name for the track, letters, digits, dash and space, e.g. "calm flight".
+    name: String,
+    /// Tempo, 40 to 200 beats per minute (a beat is a quarter note).
+    bpm: u32,
+    /// Up to 6 tracks, each one instrument.
+    tracks: Vec<ComposeTrack>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ComposeTrack {
+    /// pad (soft sustained chords), pluck (short plucked notes), bass, bell or lead.
+    instrument: String,
+    /// Level 0 to 100, default 70.
+    level: Option<u8>,
+    notes: Vec<ComposeNote>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ComposeNote {
+    /// MIDI pitch 24 (C1) to 96 (C7); 60 is middle C.
+    pitch: u8,
+    /// Start in eighth notes from the beginning (2 eighths = 1 beat).
+    start: u32,
+    /// Length in eighth notes, at least 1.
+    length: u32,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct SoundtrackParams {
     expected_revision: u64,
     /// File name from `list_music`, for example "calm-flight.mp3".
@@ -647,6 +683,58 @@ impl AeroMcp {
                 changed: false,
             })
         }))
+    }
+
+    #[tool(
+        description = "Write a short piece of instrumental music as a note score and save it in the music library (then use `set_soundtrack` with the returned name). Max 4000 notes, 6 tracks, 300 seconds. Sound is a simple built-in synthesiser: good for calm pads, plucks and bells under drone footage. Match bpm and length to `get_music_brief`."
+    )]
+    fn compose_music(&self, Parameters(p): Parameters<ComposeParams>) -> Result<String, String> {
+        use aero_music::{Instrument, Note, Score, Track};
+        let mut tracks = Vec::new();
+        for t in p.tracks {
+            let instrument: Instrument =
+                serde_json::from_value(Value::String(t.instrument.clone())).map_err(|_| {
+                    format!(
+                        "unknown instrument {:?}; use pad, pluck, bass, bell or lead",
+                        t.instrument
+                    )
+                })?;
+            tracks.push(Track {
+                instrument,
+                level: t.level.unwrap_or(70),
+                notes: t
+                    .notes
+                    .iter()
+                    .map(|n| Note {
+                        pitch: n.pitch,
+                        start: n.start,
+                        length: n.length,
+                    })
+                    .collect(),
+            });
+        }
+        let score = Score { bpm: p.bpm, tracks };
+        let seconds = score.seconds();
+        let wav = aero_music::render_wav(&score).map_err(|e| e.to_string())?;
+        let base: String = p
+            .name
+            .trim()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect::<String>()
+            .trim_matches('-')
+            .to_lowercase();
+        if base.is_empty() {
+            return Err("give the track a name".into());
+        }
+        let stored = self.host.store_music(&format!("{base}.wav"), wav)?;
+        Ok(json!({ "file": stored, "seconds": seconds }).to_string())
     }
 
     #[tool(
