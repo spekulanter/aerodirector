@@ -133,6 +133,7 @@ dependencies = [
  "aero-core",
  "aero-mcp",
  "aero-media",
+ "aero-music",
  "aero-planner",
  "aero-render",
  "getrandom 0.3.4",

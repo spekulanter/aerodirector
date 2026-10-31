@@ -19,6 +19,7 @@ const APP_COMMANDS: &[&str] = &[
     "render_preview",
     "export_preset",
     "one_tap",
+    "one_tap_creative",
     "regenerate_tail",
     "regenerate_unprotected",
     "cancel_job",

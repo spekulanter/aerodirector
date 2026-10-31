@@ -151,6 +151,19 @@ async oneTap(expectedRevision: string, style: OneTapStyle, targetSeconds: number
 }
 },
 /**
+ * Build a different, complete film every time: a seeded plan (arc, beat-timed
+ * cuts, transitions, slow motion, looks) plus music composed for it, applied
+ * as one undoable edit. The same seed repeats the same film.
+ */
+async oneTapCreative(expectedRevision: string, targetSeconds: number, seed: number | null) : Promise<Result<number, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("one_tap_creative", { expectedRevision, targetSeconds, seed }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Replace only the unprotected tail of the timeline. The planner reads
  * protection, pins and source rules from the session itself, so the UI sends
  * only the revision, style and target; the plan never leaves the backend.
@@ -378,7 +391,11 @@ regeneration?: RegenSummary | null;
 /**
  * User-visible explanation when an export completed with degraded output.
  */
-warning?: string | null }
+warning?: string | null;
+/**
+ * Present only for a creative One Tap; says which film was made.
+ */
+creative?: CreativeSummary | null }
 /**
  * One project-wide creative look applied to the whole programme at render time.
  * Every variant maps to a fixed renderer filter; callers cannot supply filter text.
@@ -420,6 +437,10 @@ export type CreativeLook =
  * Black and white with a little contrast.
  */
 "black_white"
+/**
+ * What a creative One Tap decided, so the UI can name it and offer another one.
+ */
+export type CreativeSummary = { recipe: string; seed: number; bpm: number; mood: string; clips: number; picture_seconds: number; has_music: boolean }
 export type Edge = "in" | "out"
 export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange } |
 /**

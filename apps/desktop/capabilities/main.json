@@ -26,6 +26,7 @@
     "allow-render-preview",
     "allow-export-preset",
     "allow-one-tap",
+    "allow-one-tap-creative",
     "allow-regenerate-tail",
     "allow-regenerate-unprotected",
     "allow-cancel-job",

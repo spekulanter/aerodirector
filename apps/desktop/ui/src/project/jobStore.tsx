@@ -46,6 +46,8 @@ interface JobContextValue {
     seconds: number,
     scope?: RegenScope,
     bookendFade?: OneTapBookendFade,
+    // A creative One Tap: a different film every time, with its own music.
+    creative?: { seed: number | null },
   ) => Promise<string | null>;
   // Remove completed/failed export jobs from history (Done + Failed only; Cancelled preserved).
   clearCompletedExports: () => void;
@@ -135,6 +137,7 @@ export function JobProvider({ children }: { children: ReactNode }) {
       seconds: number,
       scope?: RegenScope,
       bookendFade?: OneTapBookendFade,
+      creative?: { seed: number | null },
     ): Promise<string | null> => {
       // Captured before the await: ownership is the submitting session even if
       // the project changes while the command is in flight (never adopted then).
@@ -148,8 +151,9 @@ export function JobProvider({ children }: { children: ReactNode }) {
         } catch {
           return 'Job events are unavailable, so nothing was started.';
         }
-        const id =
-          kind === 'Regenerate'
+        const id = creative
+          ? await nativeApi.oneTapCreative(expectedRevision, seconds, creative.seed)
+          : kind === 'Regenerate'
             ? scope === 'AllUnprotectedParts'
               ? await nativeApi.regenerateUnprotected(expectedRevision, style, seconds)
               : await nativeApi.regenerateTail(expectedRevision, style, seconds)

@@ -372,7 +372,7 @@ impl ProjectSession {
             } else {
                 self.touched_clips(&request, draft.project())
             };
-            let mut command = self.command(request, append_at)?;
+            let mut command = self.command(request, append_at, draft.project())?;
             if automatic && let Command::AddClip { protected, .. } = &mut command {
                 *protected = false;
             }
@@ -439,7 +439,14 @@ impl ProjectSession {
             Ok(())
         }
     }
-    fn command(&self, r: EditRequest, append_at: SeqTime) -> Result<Command, SessionError> {
+    /// `base` is the project the request resolves against: inside a batch, the draft
+    /// produced by the requests before it.
+    fn command(
+        &self,
+        r: EditRequest,
+        append_at: SeqTime,
+        base: &aero_core::model::Project,
+    ) -> Result<Command, SessionError> {
         Ok(match r {
             EditRequest::Append {
                 clip_id,
@@ -528,8 +535,10 @@ impl ProjectSession {
                 clip_id,
                 media_id,
                 source_in,
-            } => self.replace_source(clip_id, media_id, source_in)?,
-            EditRequest::SetSpeed { clip_id, speed_pct } => self.set_speed(clip_id, speed_pct)?,
+            } => self.replace_source(base, clip_id, media_id, source_in)?,
+            EditRequest::SetSpeed { clip_id, speed_pct } => {
+                self.set_speed(base, clip_id, speed_pct)?
+            }
             EditRequest::SetAudioGain { clip_id, gain_db } => Command::SetAudioGain {
                 clip: clip_id,
                 gain_db,
@@ -637,6 +646,7 @@ impl ProjectSession {
     }
     fn replace_source(
         &self,
+        base: &aero_core::model::Project,
         clip_id: ClipId,
         media_id: MediaId,
         source_in: ExactTime,
@@ -649,9 +659,7 @@ impl ProjectSession {
         if source_in.validate().is_err() {
             return Err(SessionError::InvalidSourceRange);
         }
-        let (_, clip) = self
-            .branch
-            .project()
+        let (_, clip) = base
             .find_clip(clip_id)
             .ok_or(SessionError::InvalidSourceRange)?;
         if !matches!(clip.content, ClipContent::Media { .. }) {
@@ -669,10 +677,13 @@ impl ProjectSession {
             },
         })
     }
-    fn set_speed(&self, clip_id: ClipId, speed_pct: u16) -> Result<Command, SessionError> {
-        let (_, clip) = self
-            .branch
-            .project()
+    fn set_speed(
+        &self,
+        base: &aero_core::model::Project,
+        clip_id: ClipId,
+        speed_pct: u16,
+    ) -> Result<Command, SessionError> {
+        let (_, clip) = base
             .find_clip(clip_id)
             .ok_or(SessionError::InvalidSourceRange)?;
         let ClipContent::Media { media, source } = &clip.content else {

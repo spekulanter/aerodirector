@@ -234,3 +234,6 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
 .FxTile-label { font-size: 11px; text-align: center; color: var(--color-text-base); }
 .TimelineClip.effect-drop { outline: 2px dashed var(--color-primary); outline-offset: -3px; }
 .TimelineClip.hasLook::before { content: "\2726"; position: absolute; top: 2px; left: 20px; font-size: 11px; color: #fff; opacity: 0.85; }
+
+.SurpriseCard { background: linear-gradient(135deg, rgba(76,194,255,0.12), rgba(124,92,250,0.14)) !important; border-color: rgba(76,194,255,0.35) !important; }
+.SurpriseCard-blurb { font-size: 12px; color: var(--color-text-muted); }

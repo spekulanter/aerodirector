@@ -14,6 +14,7 @@ tauri-build = { version = "2", features = [] }
 aero-analysis = { path = "../../crates/aero-analysis" }
 aero-media = { path = "../../crates/aero-media" }
 aero-planner = { path = "../../crates/aero-planner" }
+aero-music = { path = "../../crates/aero-music" }
 aero-render = { path = "../../crates/aero-render" }
 aero-core = { path = "../../crates/aero-core" }
 aero-mcp = { path = "../../crates/aero-mcp" }

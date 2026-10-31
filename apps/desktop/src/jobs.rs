@@ -75,6 +75,20 @@ pub struct Completion {
     /// User-visible explanation when an export completed with degraded output.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    /// Present only for a creative One Tap; says which film was made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub creative: Option<CreativeSummary>,
+}
+/// What a creative One Tap decided, so the UI can name it and offer another one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct CreativeSummary {
+    pub recipe: String,
+    pub seed: u32,
+    pub bpm: u32,
+    pub mood: String,
+    pub clips: u32,
+    pub picture_seconds: u32,
+    pub has_music: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
 pub enum OneTapStyle {
@@ -479,6 +493,7 @@ fn start_import(
                 one_tap: None,
                 regeneration: None,
                 warning: None,
+                creative: None,
             })
         },
     ))
@@ -699,6 +714,7 @@ fn start_render(
                     one_tap: None,
                     regeneration: None,
                     warning,
+                    creative: None,
                 };
                 // File publication and terminal status are one session-serialized action.
                 jobs.update(id, |s| {
@@ -740,6 +756,7 @@ fn start_render(
                 one_tap: None,
                 regeneration: None,
                 warning: None,
+                creative: None,
             })
         },
     ))
@@ -995,6 +1012,7 @@ fn start_one_tap(
                 }),
                 regeneration: None,
                 warning: None,
+                creative: None,
             };
             publish_applied(&jobs, id, p, done)
         },
@@ -1238,6 +1256,7 @@ pub(crate) fn start_regeneration(
                     skipped_media: skipped,
                 }),
                 warning: None,
+                creative: None,
             };
             if !changed {
                 // An up-to-date plan made no revision: nothing to save.
@@ -1536,3 +1555,171 @@ fn discover_folders(inputs: &[PathBuf]) -> Result<Vec<PathBuf>, import::ImportEr
 #[cfg(test)]
 #[path = "jobs_tests.rs"]
 mod tests;
+
+/// Build a different, complete film every time: a seeded plan (arc, beat-timed
+/// cuts, transitions, slow motion, looks) plus music composed for it, applied
+/// as one undoable edit. The same seed repeats the same film.
+#[tauri::command]
+#[specta::specta]
+pub fn one_tap_creative(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    expected_revision: Rev,
+    target_seconds: u32,
+    seed: Option<u32>,
+) -> Result<u32, ApiError> {
+    let seed = match seed {
+        Some(seed) => seed,
+        None => {
+            let mut bytes = [0u8; 4];
+            getrandom::fill(&mut bytes).map_err(|_| error("one_tap_failed"))?;
+            u32::from_le_bytes(bytes)
+        }
+    };
+    start_one_tap_creative(
+        &state,
+        expected_revision,
+        target_seconds,
+        seed,
+        cache_root(&app)?,
+        crate::mcp::music_dir(&app)?,
+        ffmpeg_program(),
+        emitter(app),
+    )
+}
+
+fn music_mood(name: &str) -> aero_music::Mood {
+    match name {
+        "epic" => aero_music::Mood::Epic,
+        "dark" => aero_music::Mood::Dark,
+        "bright" => aero_music::Mood::Bright,
+        "warm" => aero_music::Mood::Warm,
+        _ => aero_music::Mood::Calm,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_one_tap_creative(
+    state: &AppState,
+    expected: Rev,
+    target_seconds: u32,
+    seed: u32,
+    root: PathBuf,
+    music_dir: PathBuf,
+    ffmpeg: PathBuf,
+    emit: Emit,
+) -> Result<u32, ApiError> {
+    let guard = current_mut(state)?;
+    let p = guard.as_ref().expect("project");
+    if p.session.revision_state().revision != expected {
+        return Err(error("stale_revision"));
+    }
+    if !p.session.timeline_view()?.clips.is_empty() {
+        return Err(error("timeline_not_empty"));
+    }
+    let settings = p.session.sequence_settings();
+    let request = aero_planner::CreativeRequest {
+        seed: u64::from(seed),
+        target_seconds,
+        sequence_rate: settings.0,
+        first_clip_id: ClipId(1),
+        recipe: None,
+    };
+    aero_planner::plan_creative(&request, &[], &[]).map_or_else(
+        |e| match e {
+            aero_planner::PlanError::InvalidTarget(_) => Err(error("invalid_target")),
+            _ => Ok(()),
+        },
+        |_| Ok(()),
+    )?;
+    let media = p.session.media_list().to_vec();
+    let epoch = p.epoch;
+    let project = state.project.clone();
+    let jobs = state.jobs.clone();
+    Ok(state.jobs.submit(
+        state.project.clone(),
+        epoch,
+        JobKind::OneTap,
+        emit,
+        move |id, cancel, _| {
+            let started = Instant::now();
+            let Analysis {
+                reports,
+                analyzed,
+                skipped,
+            } = analyze_media(&jobs, id, &cancel, &root, &ffmpeg, &media)?;
+            let plan = aero_planner::plan_creative(&request, &media, &reports)
+                .map_err(|_| error("one_tap_no_candidates"))?;
+            // Music for this very edit: tempo from the cut grid, length from the picture.
+            let composed = aero_music::render_wav(&aero_music::compose(&aero_music::ComposeSpec {
+                seed: u64::from(seed),
+                bpm: plan.bpm,
+                seconds: plan.picture_seconds(),
+                mood: music_mood(plan.recipe.music_mood()),
+            }))
+            .ok()
+            .and_then(|wav| {
+                crate::mcp::store_in_library(&music_dir, &format!("creative-{seed}.wav"), &wav).ok()
+            });
+            let music = composed
+                .as_ref()
+                .map(|name| (music_dir.join(name).to_string_lossy().into_owned(), -8.0));
+            let mut guard = project.lock().map_err(|_| error("one_tap_failed"))?;
+            let p = live(&mut guard, epoch, &cancel)?;
+            if p.session.revision_state().revision != expected {
+                return Err(error("stale_revision"));
+            }
+            if p.session.sequence_settings() != settings || p.session.media_list() != media {
+                return Err(error("media_changed"));
+            }
+            let revision =
+                aero_planner::apply_creative_plan(&mut p.session, expected, &plan, music)
+                    .map_err(apply_error)?;
+            let count = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
+            let (qn, qd) = (
+                i128::from(settings.0.fps().0),
+                i128::from(settings.0.fps().1),
+            );
+            let exact = |frames: u64| {
+                ExactTime::new(i128::from(frames) * qd, qn)
+                    .unwrap_or_else(|_| ExactTime::new(0, 1).expect("zero"))
+            };
+            let done = Completion {
+                path: None,
+                revision: Some(revision),
+                wall_time_ms: started.elapsed().as_millis() as u64,
+                imported: vec![],
+                thumbnails: vec![],
+                one_tap: Some(OneTapSummary {
+                    style: OneTapStyle::Cinematic,
+                    requested_seconds: target_seconds,
+                    sequence_rate: plan.sequence_rate,
+                    target_frames: plan.target_frames,
+                    achieved_frames: plan.achieved_frames,
+                    shortfall_frames: plan.target_frames.saturating_sub(plan.achieved_frames),
+                    target: exact(plan.target_frames),
+                    achieved: exact(plan.achieved_frames),
+                    shortfall: exact(plan.target_frames.saturating_sub(plan.achieved_frames)),
+                    shortfall_reason: None,
+                    clips: count(plan.clips.len()),
+                    analyzed_media: analyzed,
+                    skipped_media: skipped,
+                    candidates: count(plan.clips.len()),
+                    skipped_candidates: 0,
+                }),
+                regeneration: None,
+                warning: None,
+                creative: Some(CreativeSummary {
+                    recipe: plan.recipe.name().to_owned(),
+                    seed,
+                    bpm: plan.bpm,
+                    mood: plan.recipe.music_mood().to_owned(),
+                    clips: count(plan.clips.len()),
+                    picture_seconds: plan.picture_seconds(),
+                    has_music: composed.is_some(),
+                }),
+            };
+            publish_applied(&jobs, id, p, done)
+        },
+    ))
+}

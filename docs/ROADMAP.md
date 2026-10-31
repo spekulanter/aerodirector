@@ -98,14 +98,18 @@ Telemetry overlays, maps/flight path, beat detection, 9:16 social, more profiles
 titles, a second AI provider, 4K60, HEVC, 10-bit, D-Log/D-Log M, HDR, VLM tagging, OTIO,
 transcription, multicam, stabilisation, advanced colour.
 
-Creative-library ideas inside E (not scheduled; today the product has two One Tap styles,
-dissolve only, and one look, `WarmCinematic`). Cheapest first:
+Creative library, built so far (the original "dissolve only, one look" list is out of date):
 
-1. More creative looks: each is one more value of the closed `CreativeLook` enum with a fixed
-   FFmpeg filter.
-2. More One Tap templates/profiles and ready-made style + music + look presets.
-3. More transitions (wipe, slide): needs renderer work.
-4. Titles and text overlays: needs a model type and renderer work.
+- 9 creative looks and 19 transitions as closed enums with fixed FFmpeg strings; a look can be set
+  for the whole project or for one clip.
+- An Effects tab with instant previews; looks and transitions are dragged onto clips and cuts.
+- An instant live preview (proxies played directly, looks and transitions blended with CSS), so
+  nothing waits for a render. The export stays the exact FFmpeg result.
+- Creative One Tap ("Surprise me"): a seeded director with five recipes (pace, transition family,
+  look, slow motion, music mood), cuts on a beat grid with an intro/build/peak/outro arc, and music
+  composed for the cut by `aero-music`, applied as one undoable edit. Same seed, same film.
+- Not built yet: titles and text overlays (the model has the type; no renderer or UI), speed ramps
+  inside a clip, beat detection of user-supplied music, MCP access to creative One Tap.
 
 ## Status
 

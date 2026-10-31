@@ -171,6 +171,38 @@ export function OneTap({ setScreen }: OneTapProps) {
     if (soundtrack !== null || look !== null) void refresh();
   };
 
+  // A creative film: a different edit every time, with cuts on the beat,
+  // transitions, looks, slow motion and music composed for it. When the
+  // timeline already has clips it is replaced first (undoable).
+  const handleSurprise = async () => {
+    if (blockReason !== null && !(formKind === 'Regenerate' && blockReason === null)) return;
+    if (state === null || submitting || anyJobActive) return;
+    const parsed = durationPreset === 'custom' ? parseTargetSeconds(customDuration) : { ok: true as const, seconds: durationPreset };
+    if (!parsed.ok) {
+      setErrorMsg(parsed.message);
+      return;
+    }
+    setErrorMsg(null);
+    dispatchStale({ type: 'dismiss' });
+    let revision = state.revision.revision;
+    try {
+      if (clipCount > 0) {
+        if (!window.confirm('Replace the current timeline with a new surprise film? You can undo it.')) return;
+        revision = await nativeApi.applyBatch(
+          revision,
+          state.timeline.clips.map((c) => ({ type: 'delete' as const, clip_id: c.clip_id })),
+        );
+      }
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : JSON.stringify(e));
+      return;
+    }
+    pendingTransition.current = null;
+    const error = await submitGeneration('OneTap', revision, 'Cinematic', parsed.seconds, undefined, 'Normal', { seed: null });
+    if (error !== null) setErrorMsg(error);
+    void refresh();
+  };
+
   const handlePickSoundtrack = async () => {
     try {
       const path = await nativeApi.pickAudioFilePath();
@@ -266,6 +298,12 @@ export function OneTap({ setScreen }: OneTapProps) {
               ))}
             </div>
           )}
+          {applied && activeJob?.completion?.creative && (
+            <div role="status">
+              <strong>{activeJob.completion.creative.recipe}</strong>
+              {` · ${activeJob.completion.creative.bpm} BPM · ${activeJob.completion.creative.mood} music${activeJob.completion.creative.has_music ? '' : ' (not created)'} · film #${activeJob.completion.creative.seed}`}
+            </div>
+          )}
           {applied && summary && (
             <div>
               {summary.clips} clips, {summary.achieved_frames} of {summary.target_frames} frames
@@ -290,6 +328,25 @@ export function OneTap({ setScreen }: OneTapProps) {
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: '400px', margin: '0 auto' }}>
+          {mode === 'native' && (
+            <div className="SurpriseCard" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <label><strong>Surprise me</strong></label>
+              <div className="SurpriseCard-blurb">
+                A different film every time: scenes picked and cut on the beat, transitions, looks, slow motion and music
+                composed for it. Press again for another one.
+              </div>
+              <div role="group" aria-label="Film length" style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                {[30, 60, 90].map((secs) => (
+                  <button key={secs} type="button" className="Button" aria-pressed={durationPreset === secs} onClick={() => setDurationPreset(secs)} style={{ borderColor: durationPreset === secs ? 'var(--color-primary)' : undefined }}>
+                    {secs} s
+                  </button>
+                ))}
+              </div>
+              <Button primary onClick={() => void handleSurprise()} disabled={state === null || submitting || anyJobActive || (formKind === 'OneTap' && blockReason !== null)}>
+                {clipCount > 0 ? '✨ Replace with a new surprise film' : '✨ Surprise me'}
+              </Button>
+            </div>
+          )}
           {formKind === 'OneTap' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <label><strong>Template</strong></label>

@@ -22,7 +22,9 @@ use aero_core::{
 };
 use std::collections::BTreeSet;
 
+mod creative;
 mod regen;
+pub use creative::*;
 pub use regen::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -561,6 +561,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         jobs::render_preview,
         jobs::export_preset,
         jobs::one_tap,
+        jobs::one_tap_creative,
         jobs::regenerate_tail,
         jobs::regenerate_unprotected,
         jobs::cancel_job,

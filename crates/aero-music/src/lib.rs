@@ -10,6 +10,9 @@
 
 use serde::Deserialize;
 
+mod compose;
+pub use compose::{ComposeSpec, Mood, compose};
+
 pub const SAMPLE_RATE: u32 = 44_100;
 pub const MAX_SECONDS: u32 = 300;
 pub const MAX_TRACKS: usize = 6;
