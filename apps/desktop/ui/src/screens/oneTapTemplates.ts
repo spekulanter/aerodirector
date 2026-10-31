@@ -72,7 +72,8 @@ export const ONE_TAP_TEMPLATES: readonly OneTapTemplate[] = [
     name: 'Mono film',
     blurb: 'Black and white with dips to black.',
     style: 'Cinematic',
-    seconds: 90,
+    // Cinematic uses at most 24 clips of about 3 s, so 70 s is what it can fill.
+    seconds: 70,
     bookendFade: 'Long',
     look: 'black_white',
     transition: { kind: 'fadeblack', frames: 30 },
