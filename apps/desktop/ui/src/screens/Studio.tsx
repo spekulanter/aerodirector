@@ -5,6 +5,7 @@ import { useJobs } from '../project/jobStore';
 import { MediaBin } from '../studio/MediaBin';
 import { SourceMonitor } from '../studio/SourceMonitor';
 import { PreviewPane } from '../studio/PreviewPane';
+import { LivePreview } from '../studio/LivePreview';
 import { Timeline } from '../studio/Timeline';
 import { Inspector } from '../studio/Inspector';
 import { ExportDialog } from '../studio/ExportDialog';
@@ -36,6 +37,7 @@ export function Studio({ setScreen }: StudioProps) {
   const [showExport, setShowExport] = useState(false);
   const [showExportHistory, setShowExportHistory] = useState(false);
   const [showAi, setShowAi] = useState(false);
+  const [exactPreview, setExactPreview] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
@@ -123,7 +125,18 @@ export function Studio({ setScreen }: StudioProps) {
         </div>
         <div className="Studio-center">
           <SourceMonitor media={media} usedClipIds={state.timeline.clips.map((c) => c.clip_id)} selectedClipId={selectedClipId} />
-          <PreviewPane />
+          {mode === 'native' && !exactPreview ? (
+            <LivePreview onExact={() => setExactPreview(true)} />
+          ) : (
+            <div className="Monitor-wrap">
+              {mode === 'native' && (
+                <button type="button" className="Button Monitor-switch" onClick={() => setExactPreview(false)}>
+                  Back to live preview
+                </button>
+              )}
+              <PreviewPane />
+            </div>
+          )}
         </div>
         <div className="Studio-right">
           <Inspector

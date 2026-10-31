@@ -207,3 +207,10 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
 .Home > div[style*="max-width: 400px"] > .Home-actions { grid-column: 1 / -1; margin-top: 4px !important; }
 .Home > div[style*="max-width: 400px"] > div > label:first-child { color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; }
 .Home > div[style*="max-width: 400px"] > div > label { display: flex; align-items: center; gap: 8px; }
+
+/* Live preview */
+.LiveStage { position: absolute; inset: 0; overflow: hidden; background: #000; }
+.LiveStage video { will-change: transform, opacity; }
+.Monitor-wrap { position: relative; flex: 1 1 0; min-width: 0; display: flex; }
+.Monitor-wrap .Monitor { flex: 1; }
+.Monitor-switch { position: absolute; top: 8px; right: 8px; z-index: 5; }
