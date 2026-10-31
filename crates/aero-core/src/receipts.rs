@@ -492,6 +492,10 @@ enum ReceiptCommand {
         #[serde(default)]
         kind: crate::model::TransitionKind,
     },
+    SetClipLook {
+        clip: ClipId,
+        look: crate::model::CreativeLook,
+    },
     SetBackgroundMusic {
         file_path: Option<std::path::PathBuf>,
         volume_db: f64,
@@ -566,6 +570,7 @@ impl From<Command> for ReceiptCommand {
             Command::SetTransition { clip, frames, kind } => {
                 Self::SetTransition { clip, frames, kind }
             }
+            Command::SetClipLook { clip, look } => Self::SetClipLook { clip, look },
             Command::SetBackgroundMusic {
                 file_path,
                 volume_db,
@@ -642,6 +647,7 @@ impl From<ReceiptCommand> for Command {
             ReceiptCommand::SetTransition { clip, frames, kind } => {
                 Self::SetTransition { clip, frames, kind }
             }
+            ReceiptCommand::SetClipLook { clip, look } => Self::SetClipLook { clip, look },
             ReceiptCommand::SetBackgroundMusic {
                 file_path,
                 volume_db,

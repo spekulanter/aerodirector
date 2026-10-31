@@ -78,6 +78,7 @@ export const demoApi = {
       request.type === 'replace_source' ||
       request.type === 'set_speed' ||
       request.type === 'set_look' ||
+      request.type === 'set_clip_look' ||
       request.type === 'set_audio_gain' ||
       request.type === 'set_audio_fade_in' ||
       request.type === 'set_audio_fade_out' ||

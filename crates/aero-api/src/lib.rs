@@ -155,6 +155,11 @@ pub enum EditRequest {
         frames: u64,
         kind: aero_core::model::TransitionKind,
     },
+    /// Set the creative look of one clip (`None` = only the project look).
+    SetClipLook {
+        clip_id: ClipId,
+        look: aero_core::model::CreativeLook,
+    },
     /// Set or clear the project-level background music track.
     /// Set the project-wide creative look (rendered into preview and export).
     SetLook {
@@ -195,6 +200,8 @@ pub struct TimelineClip {
     #[cfg_attr(feature = "specta", specta(type = u32))]
     pub transition_in_frames: u64,
     pub transition_kind: aero_core::model::TransitionKind,
+    #[serde(default)]
+    pub look: aero_core::model::CreativeLook,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -406,6 +413,7 @@ impl ProjectSession {
             EditRequest::Trim { clip_id, .. }
             | EditRequest::ReplaceSource { clip_id, .. }
             | EditRequest::SetSpeed { clip_id, .. }
+            | EditRequest::SetClipLook { clip_id, .. }
             | EditRequest::Move { clip_id, .. }
             | EditRequest::Reorder { clip_id, .. } => vec![*clip_id],
             EditRequest::RippleDelete { track_id, range } => project
@@ -542,6 +550,10 @@ impl ProjectSession {
                 clip: clip_id,
                 frames,
                 kind,
+            },
+            EditRequest::SetClipLook { clip_id, look } => Command::SetClipLook {
+                clip: clip_id,
+                look,
             },
             EditRequest::SetLook { look } => Command::SetLook { look },
             EditRequest::SetBackgroundMusic {
@@ -731,6 +743,7 @@ impl ProjectSession {
                         audio_fade_out: clip.audio_fade_out,
                         transition_in_frames: clip.transition_in_frames,
                         transition_kind: clip.transition_kind,
+                        look: clip.look,
                     });
                 }
             }

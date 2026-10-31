@@ -196,6 +196,7 @@ async fn tools_edit_the_project_and_respect_protection() {
         "replace_source",
         "set_transition",
         "set_look",
+        "set_clip_look",
         "set_speed",
         "get_music_brief",
         "list_music",

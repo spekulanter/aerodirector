@@ -168,6 +168,7 @@ impl AeroMcp {
             "set_transition" => run!(TransitionParams, set_transition),
             "set_speed" => run!(SpeedParams, set_speed),
             "set_look" => run!(LookParams, set_look),
+            "set_clip_look" => run!(ClipLookParams, set_clip_look),
             "get_music_brief" => self.get_music_brief(),
             "list_music" => self.list_music(),
             "compose_music" => run!(ComposeParams, compose_music),
@@ -508,6 +509,14 @@ struct LookParams {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct ClipLookParams {
+    expected_revision: u64,
+    clip_id: String,
+    /// none, warm_cinematic, natural_pop, vivid, cool_teal, golden_hour, moody, faded or black_white.
+    look: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct PinParams {
     expected_revision: u64,
     start_frame: i64,
@@ -803,6 +812,20 @@ impl AeroMcp {
         self.edit(p.expected_revision, |_| {
             let look: CreativeLook = id(&p.look, "look")?;
             Ok((vec![EditRequest::SetLook { look }], json!({})))
+        })
+    }
+
+    #[tool(
+        description = "Set the creative look of one unprotected clip, on top of the project look: none, warm_cinematic, natural_pop, vivid, cool_teal, golden_hour, moody, faded or black_white. Use none to remove it."
+    )]
+    fn set_clip_look(&self, Parameters(p): Parameters<ClipLookParams>) -> Result<String, String> {
+        self.edit(p.expected_revision, |_| {
+            let look: CreativeLook = id(&p.look, "look")?;
+            let request = EditRequest::SetClipLook {
+                clip_id: id(&p.clip_id, "clip_id")?,
+                look,
+            };
+            Ok((vec![request], json!({})))
         })
     }
 

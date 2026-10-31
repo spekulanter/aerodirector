@@ -167,6 +167,7 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: transition,
         transition_kind: aero_core::model::TransitionKind::Fade,
+        look: Default::default(),
     };
     let graph = RenderGraph {
         frame_rate: rate,
@@ -266,6 +267,7 @@ fn ffmpeg_dissolve_after_a_plain_cut_keeps_matching_timebases() {
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: transition,
         transition_kind: aero_core::model::TransitionKind::Fade,
+        look: Default::default(),
     };
     let graph = RenderGraph {
         frame_rate: rate,
@@ -394,6 +396,7 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: if i == 0 { 0 } else { 6 },
                 transition_kind: aero_core::model::TransitionKind::Fade,
+                look: Default::default(),
             })
             .collect(),
         total_frames: 78,
@@ -548,6 +551,7 @@ fn ffmpeg_cut_reorder_is_frame_exact() {
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: 0,
             transition_kind: aero_core::model::TransitionKind::Fade,
+            look: Default::default(),
         });
         let _ = index;
     }
@@ -677,6 +681,7 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
         transition_kind: aero_core::model::TransitionKind::Fade,
+        look: Default::default(),
     };
     let graph = RenderGraph {
         frame_rate: Rational32::new(30_000, 1001),
@@ -796,6 +801,7 @@ fn ffmpeg_deep_seek_is_frame_exact() {
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
         transition_kind: aero_core::model::TransitionKind::Fade,
+        look: Default::default(),
     };
     let graph = RenderGraph {
         frame_rate: Rational32::new(30_000, 1001),
@@ -908,6 +914,7 @@ fn export_speed(
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
         transition_kind: aero_core::model::TransitionKind::Fade,
+        look: Default::default(),
     };
     let graph = RenderGraph {
         frame_rate: Rational32::new(30, 1),
@@ -1068,6 +1075,7 @@ fn ffmpeg_renders_every_transition_and_look() {
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
             transition_kind: kind,
+            look: Default::default(),
         };
         let graph = RenderGraph {
             frame_rate: rate,

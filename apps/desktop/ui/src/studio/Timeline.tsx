@@ -26,6 +26,7 @@ import { ZOOM_DEFAULT, ZOOM_MIN, ZOOM_MAX, MIN_CLIP_PX, clampFitZoom, zoomIn, zo
 import { selectAdjacentClip } from './clipSelectModel';
 import { computeAppendPlayhead } from './appendPlayhead';
 import { parseGotoFrameInput } from './gotoFrameParser';
+import { dragKind, lookTarget, readPayload, transitionTarget } from './effectDrop';
 
 interface Box {
   left: number;
@@ -158,6 +159,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   const [viewSession, setViewSession] = useState<number | null>(sessionId);
   const [dragClipId, setDragClipId] = useState<string | null>(null);
   const [dropIndicatorLeft, setDropIndicatorLeft] = useState<number | null>(null);
+  const [effectDropClip, setEffectDropClip] = useState<string | null>(null);
   const [trimSession, setTrimSession] = useState<{ clipId: string; edge: DragTrimEdge; action: DragTrimAction } | null>(null);
   const [hoverEdge, setHoverEdge] = useState<{ clipId: string; edge: DragTrimEdge } | null>(null);
   const [zoom, setZoom] = useState(ZOOM_DEFAULT);
@@ -729,7 +731,70 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
     setHoverEdge((cur) => (cur !== null && cur.clipId === c.clip_id ? null : cur));
   };
 
+  // A look or transition dragged in from the Effects panel.
+  const effectBoxes = () => {
+    const container = containerRef.current;
+    if (!container) return null;
+    const rect = container.getBoundingClientRect();
+    return {
+      container,
+      rect,
+      boxes: orderedBoxes(clips, clipRefs.current, container).map((o) => ({ clipId: o.clip.clip_id, left: o.box.left, width: o.box.width })),
+    };
+  };
+
+  const onEffectDragOver = (e: React.DragEvent<HTMLDivElement>, kind: 'look' | 'transition') => {
+    const ctx = effectBoxes();
+    if (!ctx || busy) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    const x = e.clientX - ctx.rect.left + ctx.container.scrollLeft;
+    if (kind === 'transition') {
+      const target = transitionTarget(ctx.boxes, x);
+      setDropIndicatorLeft(target ? target.boundaryX : null);
+      setEffectDropClip(null);
+    } else {
+      setEffectDropClip(lookTarget(ctx.boxes, x));
+      setDropIndicatorLeft(null);
+    }
+  };
+
+  const onEffectDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    const payload = readPayload((t) => e.dataTransfer.getData(t));
+    const ctx = effectBoxes();
+    setEffectDropClip(null);
+    setDropIndicatorLeft(null);
+    if (!payload || !ctx || busy) return;
+    e.preventDefault();
+    const x = e.clientX - ctx.rect.left + ctx.container.scrollLeft;
+    if (payload.kind === 'transition') {
+      const target = transitionTarget(ctx.boxes, x);
+      if (!target) {
+        setMessage('A transition needs a cut between two clips.');
+        return;
+      }
+      const clip = clips.find((c) => c.clip_id === target.clipId);
+      setMessage(null);
+      void edit({
+        type: 'set_transition',
+        clip_id: target.clipId,
+        frames: clip && clip.transition_in_frames > 0 ? clip.transition_in_frames : 15,
+        kind: payload.value,
+      });
+    } else {
+      const clipId = lookTarget(ctx.boxes, x);
+      if (!clipId) return;
+      setMessage(null);
+      void edit({ type: 'set_clip_look', clip_id: clipId, look: payload.value });
+    }
+  };
+
   const onTimelineDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    const kind = dragKind(Array.from(e.dataTransfer.types));
+    if (kind !== null && dragClipId === null) {
+      onEffectDragOver(e, kind);
+      return;
+    }
     // Only preventDefault when an internal clip drag is active, so external
     // drags (e.g., dragging a file from the OS) can work.
     if (dragClipId === null) return;
@@ -756,6 +821,10 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
   };
 
   const onTimelineDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    if (dragClipId === null && dragKind(Array.from(e.dataTransfer.types)) !== null) {
+      onEffectDrop(e);
+      return;
+    }
     e.preventDefault();
     if (dragClipId === null) return;
     const container = containerRef.current;
@@ -1052,6 +1121,12 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
         onClick={onTimelineClick}
         onDragOver={onTimelineDragOver}
         onDrop={onTimelineDrop}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target) {
+            setEffectDropClip(null);
+            setDropIndicatorLeft(null);
+          }
+        }}
       >
         {ruler.width > 0 && (
           <div
@@ -1097,7 +1172,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
               if (el) clipRefs.current.set(c.clip_id, el);
               else clipRefs.current.delete(c.clip_id);
             }}
-            className={`TimelineClip ${c.protected ? '' : 'generated'} ${c.transition_in_frames > 0 ? 'hasTransition' : ''} ${c.speed_pct !== 100 ? 'hasSpeed' : ''} ${selected === c.clip_id ? 'selected' : ''} ${dragClipId === c.clip_id ? 'dragging' : ''} ${trimSession?.clipId === c.clip_id ? 'trimming' : ''} ${c.muted ? 'muted' : ''} ${hoverEdge !== null && hoverEdge.clipId === c.clip_id ? (hoverEdge.edge === 'in' ? 'trim-in' : 'trim-out') : ''}`}
+            className={`TimelineClip ${c.protected ? '' : 'generated'} ${c.transition_in_frames > 0 ? 'hasTransition' : ''} ${c.speed_pct !== 100 ? 'hasSpeed' : ''} ${selected === c.clip_id ? 'selected' : ''} ${dragClipId === c.clip_id ? 'dragging' : ''} ${trimSession?.clipId === c.clip_id ? 'trimming' : ''} ${c.muted ? 'muted' : ''} ${effectDropClip === c.clip_id ? 'effect-drop' : ''} ${c.look && c.look !== 'none' ? 'hasLook' : ''} ${hoverEdge !== null && hoverEdge.clipId === c.clip_id ? (hoverEdge.edge === 'in' ? 'trim-in' : 'trim-out') : ''}`}
             style={{ width: `${clipWidthPx(c.duration, zoom)}px`, minWidth: `${MIN_CLIP_PX}px` }}
             data-clip-start-flicks={c.sequence_start}
             data-clip-end-flicks={clipEnd(c)}
@@ -1143,7 +1218,7 @@ export function Timeline({ selectedClipId: externalSelectedId, onClipSelect }: T
               );
             })()}
             <span className="TimelineClip-name">{mediaNames.get(c.media_id) ?? 'Clip'}</span>
-            <span className="TimelineClip-meta">{timecode(c.sequence_start)} · {timecode(c.duration)}{c.transition_in_frames > 0 ? ` · ${c.transition_kind} ${c.transition_in_frames}f` : ''}{c.speed_pct !== 100 ? ` · ${c.speed_pct / 100}×` : ''}</span>
+            <span className="TimelineClip-meta">{timecode(c.sequence_start)} · {timecode(c.duration)}{c.transition_in_frames > 0 ? ` · ${c.transition_kind} ${c.transition_in_frames}f` : ''}{c.speed_pct !== 100 ? ` · ${c.speed_pct / 100}×` : ''}{c.look && c.look !== 'none' ? ` · ${c.look}` : ''}</span>
           </div>
         ))}
         {clips.length === 0 && (

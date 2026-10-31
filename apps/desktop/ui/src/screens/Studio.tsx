@@ -6,6 +6,7 @@ import { MediaBin } from '../studio/MediaBin';
 import { SourceMonitor } from '../studio/SourceMonitor';
 import { PreviewPane } from '../studio/PreviewPane';
 import { LivePreview } from '../studio/LivePreview';
+import { EffectsLibrary } from '../studio/EffectsLibrary';
 import { Timeline } from '../studio/Timeline';
 import { Inspector } from '../studio/Inspector';
 import { ExportDialog } from '../studio/ExportDialog';
@@ -38,6 +39,7 @@ export function Studio({ setScreen }: StudioProps) {
   const [showExportHistory, setShowExportHistory] = useState(false);
   const [showAi, setShowAi] = useState(false);
   const [exactPreview, setExactPreview] = useState(false);
+  const [leftTab, setLeftTab] = useState<'media' | 'effects'>('media');
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
@@ -111,7 +113,11 @@ export function Studio({ setScreen }: StudioProps) {
     <div className="Studio">
       <div className="Studio-main">
         <div className="Studio-left">
-          <MediaBin
+          <div className="LeftTabs" role="tablist" aria-label="Library">
+            <button type="button" role="tab" aria-selected={leftTab === 'media'} className={leftTab === 'media' ? 'active' : ''} onClick={() => setLeftTab('media')}>Media</button>
+            <button type="button" role="tab" aria-selected={leftTab === 'effects'} className={leftTab === 'effects' ? 'active' : ''} onClick={() => setLeftTab('effects')}>Effects</button>
+          </div>
+          {leftTab === 'effects' ? <EffectsLibrary selectedClipId={selectedClipId} /> : <MediaBin
             media={state.media}
             thumbnails={state.thumbnails}
             selectedId={selectedMediaId}
@@ -121,7 +127,7 @@ export function Studio({ setScreen }: StudioProps) {
             importDisabled={busy || generationBusy}
             missingIds={state.missing_media}
             onRelink={mode === 'native' ? (id) => { void handleRelink(id); } : undefined}
-          />
+          />}
         </div>
         <div className="Studio-center">
           <SourceMonitor media={media} usedClipIds={state.timeline.clips.map((c) => c.clip_id)} selectedClipId={selectedClipId} />

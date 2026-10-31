@@ -214,3 +214,23 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
 .Monitor-wrap { position: relative; flex: 1 1 0; min-width: 0; display: flex; }
 .Monitor-wrap .Monitor { flex: 1; }
 .Monitor-switch { position: absolute; top: 8px; right: 8px; z-index: 5; }
+
+/* Effects library */
+.LeftTabs { display: flex; gap: 4px; padding: 10px 12px 0; flex: none; }
+.LeftTabs button { background: transparent; border: 0; color: var(--color-text-muted); font: inherit; font-weight: 600; padding: 6px 10px; border-radius: 8px; cursor: pointer; }
+.LeftTabs button.active { background: var(--color-bg-panel); color: var(--color-text-base); }
+.FxLibrary { padding: 12px; display: flex; flex-direction: column; gap: 18px; overflow-y: auto; min-height: 0; }
+.FxLibrary h4 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-text-muted); }
+.FxHint { margin: 0 0 8px; font-size: 11px; color: var(--color-text-muted); }
+.FxMessage { margin: 0; font-size: 12px; color: var(--color-text-warning); }
+.FxGrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.FxTile { display: flex; flex-direction: column; gap: 4px; cursor: grab; border-radius: 8px; padding: 4px; border: 1px solid transparent; }
+.FxTile:hover { background: var(--color-bg-panel); }
+.FxTile.active { border-color: var(--color-primary); }
+.FxTile-preview { position: relative; aspect-ratio: 16 / 10; border-radius: 6px; overflow: hidden; background-size: cover; background-position: center; background-color: #10151c; }
+.FxTile-a, .FxTile-b { position: absolute; inset: 0; }
+.FxTile-a { background: linear-gradient(135deg, #2f6fed, #1b3f95); }
+.FxTile-b { background: linear-gradient(135deg, #f5a524, #c2410c); }
+.FxTile-label { font-size: 11px; text-align: center; color: var(--color-text-base); }
+.TimelineClip.effect-drop { outline: 2px dashed var(--color-primary); outline-offset: -3px; }
+.TimelineClip.hasLook::before { content: "\2726"; position: absolute; top: 2px; left: 20px; font-size: 11px; color: #fff; opacity: 0.85; }

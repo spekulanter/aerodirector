@@ -43,6 +43,7 @@ pub struct RenderSegment {
     pub audio_fade_out: SeqTime,
     pub transition_in_frames: u64,
     pub transition_kind: aero_core::model::TransitionKind,
+    pub look: aero_core::model::CreativeLook,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -172,6 +173,7 @@ impl RenderGraph {
                 audio_fade_out: clip.audio_fade_out,
                 transition_in_frames: clip.transition_in_frames,
                 transition_kind: clip.transition_kind,
+                look: clip.look,
             });
             expected_seq = sequence_end;
         }
@@ -386,8 +388,13 @@ fn filter_script_for_decode(
         let _ = resolver
             .resolve(m, quality)
             .ok_or(RenderError::MissingPath)?;
+        let clip_look = s
+            .look
+            .video_filter()
+            .map(|f| format!(",{f}"))
+            .unwrap_or_default();
         if decode_mode == DecodeMode::Cuda {
-            if m.frame_rate != graph.frame_rate {
+            if m.frame_rate != graph.frame_rate || !clip_look.is_empty() {
                 return Err(RenderError::IncompatibleDecodeMode(decode_mode));
             }
             let resize = if m.resolution.width == width && m.resolution.height == height {
@@ -403,7 +410,7 @@ fn filter_script_for_decode(
                 video_setpts(s.speed_pct, m.frame_rate)
             ));
         } else {
-            script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts={},scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p[v{i}];\n",s.source_end_frame-s.source_first_frame,video_setpts(s.speed_pct, m.frame_rate)));
+            script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts={},scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p{clip_look}[v{i}];\n",s.source_end_frame-s.source_first_frame,video_setpts(s.speed_pct, m.frame_rate)));
         }
         video_labels.push(format!("[v{i}]"));
 
@@ -1642,6 +1649,7 @@ mod tests {
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
                 transition_kind: aero_core::model::TransitionKind::Fade,
+                look: Default::default(),
             }],
             total_frames: 30,
             look: Default::default(),
@@ -1828,6 +1836,7 @@ mod tests {
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
             transition_kind: aero_core::model::TransitionKind::Fade,
+            look: Default::default(),
         };
         let graph = RenderGraph {
             frame_rate: rate,
@@ -1904,6 +1913,7 @@ mod tests {
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
             transition_kind: aero_core::model::TransitionKind::Fade,
+            look: Default::default(),
         };
 
         // Test 1: First segment has nonzero transition (should be ignored).
@@ -1985,6 +1995,7 @@ mod tests {
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
             transition_kind: aero_core::model::TransitionKind::Fade,
+            look: Default::default(),
         };
 
         // Test: Transition (50 frames) exceeds both preceding clip (30 frames) and current clip (20 frames).
@@ -2093,6 +2104,7 @@ mod tests {
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: transition,
             transition_kind: aero_core::model::TransitionKind::Fade,
+            look: Default::default(),
         };
 
         // 4 segments of 150 frames each with 24-frame dissolves (Cinematic).
@@ -2154,6 +2166,7 @@ mod tests {
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
                 transition_kind: aero_core::model::TransitionKind::Fade,
+                look: Default::default(),
             },
             RenderSegment {
                 media_id: MediaId(2),
@@ -2172,6 +2185,7 @@ mod tests {
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 24,
                 transition_kind: aero_core::model::TransitionKind::Fade,
+                look: Default::default(),
             },
         ];
         let graph = RenderGraph {
@@ -2294,6 +2308,7 @@ mod tests {
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
                 transition_kind: aero_core::model::TransitionKind::Fade,
+                look: Default::default(),
             }],
             total_frames: 30,
             look: Default::default(),
@@ -2363,6 +2378,7 @@ mod tests {
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
                 transition_kind: aero_core::model::TransitionKind::Fade,
+                look: Default::default(),
             }],
             total_frames: 30,
             look: Default::default(),
@@ -2621,6 +2637,7 @@ mod tests {
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
                 transition_kind: aero_core::model::TransitionKind::Fade,
+                look: Default::default(),
             },
             RenderSegment {
                 media_id: MediaId(2),
@@ -2639,6 +2656,7 @@ mod tests {
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 24,
                 transition_kind: aero_core::model::TransitionKind::Fade,
+                look: Default::default(),
             },
             RenderSegment {
                 media_id: MediaId(3),
@@ -2657,6 +2675,7 @@ mod tests {
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 24,
                 transition_kind: aero_core::model::TransitionKind::Fade,
+                look: Default::default(),
             },
         ];
         let graph = RenderGraph {
@@ -2784,6 +2803,7 @@ mod tests {
             audio_fade_out: SeqTime::ZERO,
             transition_in_frames: 0,
             transition_kind: aero_core::model::TransitionKind::Fade,
+            look: Default::default(),
         };
         let media = vec![MediaDescriptor {
             id: MediaId(1),
@@ -2864,6 +2884,7 @@ mod tests {
                 audio_fade_out: SeqTime::ZERO,
                 transition_in_frames: 0,
                 transition_kind: aero_core::model::TransitionKind::Fade,
+                look: Default::default(),
             }],
             total_frames: 30,
             look: Default::default(),
@@ -2925,5 +2946,26 @@ mod tests {
             graded.ends_with(&format!("[vlook]{filter}[outv]\n")),
             "{graded}"
         );
+
+        // A look on one clip grades that clip before the cut and nothing else.
+        g.look = aero_core::model::CreativeLook::None;
+        g.segments[0].look = aero_core::model::CreativeLook::Vivid;
+        let per_clip = filter_script_with_bgm(
+            &g,
+            &media,
+            &R,
+            RenderSettings::Export1080p,
+            AudioMode::Silent,
+            None,
+        )
+        .unwrap();
+        let vivid = aero_core::model::CreativeLook::Vivid
+            .video_filter()
+            .unwrap();
+        assert!(
+            per_clip.contains(&format!("format=yuv420p,{vivid}[v0];")),
+            "{per_clip}"
+        );
+        assert!(!per_clip.contains("vlook"), "{per_clip}");
     }
 }

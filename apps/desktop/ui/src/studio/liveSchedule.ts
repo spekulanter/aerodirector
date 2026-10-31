@@ -1,7 +1,7 @@
 // Pure timing model of the live preview. Times are flicks on the "video" clock:
 // the sequence clock shortened by each transition overlap, the same clock the
 // rendered preview and playheadSync use.
-import type { TransitionKind } from '../bindings.ts';
+import type { CreativeLook, TransitionKind } from '../bindings.ts';
 
 export const FLICKS_PER_SECOND = 705_600_000;
 
@@ -14,6 +14,7 @@ export interface LiveClipInput {
   speed_pct: number;
   transition_in_frames: number;
   transition_kind: TransitionKind;
+  look?: CreativeLook;
 }
 
 export interface LiveEntry {
@@ -30,6 +31,7 @@ export interface LiveEntry {
   sourceIn: number;
   /** Playback speed as a factor (1 = normal). */
   speed: number;
+  look: CreativeLook;
 }
 
 export function buildSchedule(clips: LiveClipInput[], frameFlicks: number): LiveEntry[] {
@@ -52,6 +54,7 @@ export function buildSchedule(clips: LiveClipInput[], frameFlicks: number): Live
       kind: clip.transition_kind,
       sourceIn: Number(clip.source_in.num) / Number(clip.source_in.den),
       speed: clip.speed_pct / 100,
+      look: clip.look ?? 'none',
     };
   });
 }

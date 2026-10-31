@@ -467,6 +467,10 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
  */
 { type: "set_transition"; clip_id: string; frames: number; kind: TransitionKind } |
 /**
+ * Set the creative look of one clip (`None` = only the project look).
+ */
+{ type: "set_clip_look"; clip_id: string; look: CreativeLook } |
+/**
  * Set or clear the project-level background music track.
  * Set the project-wide creative look (rendered into preview and export).
  */
@@ -598,7 +602,7 @@ export type TimelineClip = { clip_id: string; media_id: string; sequence_start: 
 /**
  * Constant playback speed in percent (100 = normal).
  */
-speed_pct: number; protected: boolean; muted: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number; transition_kind: TransitionKind }
+speed_pct: number; protected: boolean; muted: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number; transition_kind: TransitionKind; look?: CreativeLook }
 export type TimelineView = { clips: TimelineClip[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
 /**
  * Per-clip transition style. Every variant maps to a fixed renderer filter name.

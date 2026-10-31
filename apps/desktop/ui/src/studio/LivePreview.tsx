@@ -105,6 +105,7 @@ export function LivePreview({ onExact }: { onExact?: () => void }) {
     Object.assign(el.style, BASE_STYLE);
     el.style.opacity = active ? '1' : '0';
     el.style.zIndex = active ? '1' : '0';
+    el.style.filter = lookCss(entry.look);
     Object.assign(el.style, style);
     if (el.dataset.ready !== '1') return;
     el.playbackRate = Math.min(16, Math.max(0.0625, entry.speed));

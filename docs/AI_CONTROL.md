@@ -17,7 +17,7 @@ Two ways for an AI to edit the open project. Both go through the same typed tool
 ## Tools
 
 `get_project`, `append_clip`, `split_clip`, `trim_clip`, `move_clip`, `reorder_clip`,
-`delete_clip`, `replace_source`, `set_transition`, `set_speed` (50 to 200 percent), `set_look`,
+`delete_clip`, `replace_source`, `set_transition`, `set_speed` (50 to 200 percent), `set_look`, `set_clip_look`,
 `protect_clip`, `pin_range`, `undo`, `redo`, plus background jobs: `run_one_tap`,
 `regenerate_tail`, `regenerate_open_parts`, `export_video`, `job_status`, `cancel_job`.
 Music: `get_music_brief` (length, pace, suggested tempo, mood from the look), `list_music`,

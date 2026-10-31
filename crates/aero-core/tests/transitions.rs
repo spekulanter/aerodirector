@@ -172,6 +172,7 @@ fn backward_compatible_serialization_omits_zero_transition() {
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
         transition_kind: aero_core::model::TransitionKind::Fade,
+        look: Default::default(),
     };
 
     let json = serde_json::to_string(&clip).unwrap();
@@ -193,6 +194,7 @@ fn backward_compatible_deserialization_defaults_to_zero() {
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 0,
         transition_kind: aero_core::model::TransitionKind::Fade,
+        look: Default::default(),
     };
 
     let mut json_value = serde_json::to_value(&clip).unwrap();
@@ -218,6 +220,7 @@ fn serialization_includes_nonzero_transition() {
         audio_fade_out: SeqTime::ZERO,
         transition_in_frames: 24,
         transition_kind: aero_core::model::TransitionKind::Fade,
+        look: Default::default(),
     };
 
     let json = serde_json::to_string(&clip).unwrap();

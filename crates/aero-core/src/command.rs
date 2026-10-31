@@ -101,6 +101,11 @@ pub enum Command {
         frames: u64,
         kind: crate::model::TransitionKind,
     },
+    /// Set the creative look of one clip (`None` = only the project look).
+    SetClipLook {
+        clip: ClipId,
+        look: crate::model::CreativeLook,
+    },
     /// Set or clear the project-level background music track.
     SetBackgroundMusic {
         file_path: Option<std::path::PathBuf>,
@@ -130,6 +135,7 @@ impl Command {
             Command::SetAudioFadeIn { .. } => "set_audio_fade_in",
             Command::SetAudioFadeOut { .. } => "set_audio_fade_out",
             Command::SetTransition { .. } => "set_transition",
+            Command::SetClipLook { .. } => "set_clip_look",
             Command::SetBackgroundMusic { .. } => "set_background_music",
             Command::SetLook { .. } => "set_look",
         }
@@ -346,6 +352,7 @@ impl Compiler {
                     audio_fade_out: SeqTime::ZERO,
                     transition_in_frames: 0,
                     transition_kind: crate::model::TransitionKind::default(),
+                    look: crate::model::CreativeLook::None,
                 };
                 self.insert(*track, clip)
             }
@@ -422,6 +429,7 @@ impl Compiler {
                     audio_fade_out: right_fade_out,
                     transition_in_frames: 0,
                     transition_kind: crate::model::TransitionKind::default(),
+                    look: crate::model::CreativeLook::None,
                 };
                 let mut left = c.clone();
                 left.seq.end = *at;
@@ -545,6 +553,13 @@ impl Compiler {
                 let mut after = c.clone();
                 after.transition_in_frames = *frames;
                 after.transition_kind = *kind;
+                self.update(track, &c, after);
+                Ok(())
+            }
+            Command::SetClipLook { clip, look } => {
+                let (track, _, c) = self.locate(*clip)?;
+                let mut after = c.clone();
+                after.look = *look;
                 self.update(track, &c, after);
                 Ok(())
             }
@@ -738,6 +753,7 @@ impl Compiler {
                     audio_fade_out: c.audio_fade_out,
                     transition_in_frames: c.transition_in_frames,
                     transition_kind: c.transition_kind,
+                    look: c.look,
                 };
                 // Reduce fade_in by the removed duration from the start.
                 let audio_grid = AUDIO_GRID.sample_flicks();

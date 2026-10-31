@@ -241,6 +241,11 @@ pub struct Clip {
     #[serde(default)]
     #[serde(skip_serializing_if = "is_default_transition_kind")]
     pub transition_kind: TransitionKind,
+
+    /// Creative look for this clip only, applied on top of the project look.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "is_default_look")]
+    pub look: CreativeLook,
 }
 
 pub fn default_protected() -> bool {
