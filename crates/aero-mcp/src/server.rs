@@ -332,6 +332,21 @@ fn music_brief(session: &ProjectSession) -> Result<Value, String> {
     }))
 }
 
+/// A text description for a music generator, with the programme length in
+/// seconds. No file names, paths or footage details leave the computer.
+pub fn music_prompt(session: &ProjectSession) -> Result<(String, u64), String> {
+    let brief = music_brief(session)?;
+    let seconds = brief["duration_seconds"].as_u64().unwrap_or(0);
+    let bpm = brief["suggested_bpm"][0].as_u64().unwrap_or(90) + 10;
+    let prompt = format!(
+        "Instrumental background music for aerial drone footage, {} mood, {} pace, around {} BPM, no vocals, cinematic, clean mix, gentle ending.",
+        brief["mood"].as_str().unwrap_or("cinematic"),
+        brief["pace"].as_str().unwrap_or("steady"),
+        bpm,
+    );
+    Ok((prompt, seconds))
+}
+
 fn done(session: &ProjectSession, extra: Value) -> Result<Outcome, String> {
     let rs = session.revision_state();
     let mut value = json!({

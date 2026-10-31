@@ -7,6 +7,7 @@ import { getAutoReopenPreference, setAutoReopenPreference } from './settingsMode
 import type { AiSettings, ExportPreset, McpStatus } from '../bindings';
 import { isTauriEnvironment } from '../env';
 import { nativeApi } from '../api/native';
+import { MusicSettingsSection } from './MusicSettingsSection';
 
 interface SettingsDialogProps {
   onClose: () => void;
@@ -184,6 +185,8 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
             </div>
           </section>
         )}
+
+        {native && <MusicSettingsSection />}
 
         {native && (
           <section>

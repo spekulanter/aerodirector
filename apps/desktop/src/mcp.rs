@@ -96,6 +96,14 @@ impl Host for DesktopHost {
         Ok(names)
     }
 
+    fn store_music(&self, file_name: &str, bytes: Vec<u8>) -> Result<String, String> {
+        if file_name.contains(['/', '\\', ':']) || !is_music_name(file_name) {
+            return Err("use a plain file name".into());
+        }
+        let dir = music_dir(&self.app).map_err(|e| e.message)?;
+        store_in_library(&dir, file_name, &bytes)
+    }
+
     fn music_path(&self, name: &str) -> Result<String, String> {
         // A plain file name only: no folders, no parent steps, a music extension.
         if name.is_empty()
@@ -121,6 +129,47 @@ impl Host for DesktopHost {
         jobs::mcp_cancel_job(&self.app.state::<AppState>(), job_id).map_err(|e| e.code)?;
         Ok(serde_json::json!({ "job_id": job_id, "cancel_requested": true }))
     }
+}
+
+/// Save `bytes` as a new file in the music library. A taken name gets a number;
+/// an existing file is never replaced.
+pub(crate) fn store_in_library(
+    dir: &std::path::Path,
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<String, String> {
+    let stem = std::path::Path::new(file_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("track")
+        .to_owned();
+    let ext = std::path::Path::new(file_name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("wav")
+        .to_owned();
+    for n in 0..1000u32 {
+        let name = if n == 0 {
+            file_name.to_owned()
+        } else {
+            format!("{stem}-{n}.{ext}")
+        };
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dir.join(&name))
+        {
+            Ok(mut file) => {
+                use std::io::Write;
+                file.write_all(bytes)
+                    .map_err(|_| "could not save the track".to_string())?;
+                return Ok(name);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err("could not save the track".into()),
+        }
+    }
+    Err("too many tracks with that name".into())
 }
 
 const MUSIC_EXTENSIONS: [&str; 6] = ["mp3", "wav", "m4a", "flac", "ogg", "aac"];

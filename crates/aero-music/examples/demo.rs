@@ -12,21 +12,53 @@ fn main() {
     for (i, chord) in chords.iter().enumerate() {
         let start = i as u32 * 16;
         for &p in chord {
-            pad.push(Note { pitch: p, start, length: 16 });
+            pad.push(Note {
+                pitch: p,
+                start,
+                length: 16,
+            });
         }
-        bass.push(Note { pitch: chord[0] - 24, start, length: 16 });
-        bell.push(Note { pitch: chord[2] + 12, start: start + 4, length: 4 });
+        bass.push(Note {
+            pitch: chord[0] - 24,
+            start,
+            length: 16,
+        });
+        bell.push(Note {
+            pitch: chord[2] + 12,
+            start: start + 4,
+            length: 4,
+        });
         for step in 0..8u32 {
-            pluck.push(Note { pitch: chord[(step % 3) as usize] + 12, start: start + step * 2, length: 2 });
+            pluck.push(Note {
+                pitch: chord[(step % 3) as usize] + 12,
+                start: start + step * 2,
+                length: 2,
+            });
         }
     }
     let score = Score {
         bpm: 84,
         tracks: vec![
-            Track { instrument: Instrument::Pad, level: 55, notes: pad },
-            Track { instrument: Instrument::Bass, level: 60, notes: bass },
-            Track { instrument: Instrument::Pluck, level: 45, notes: pluck },
-            Track { instrument: Instrument::Bell, level: 40, notes: bell },
+            Track {
+                instrument: Instrument::Pad,
+                level: 55,
+                notes: pad,
+            },
+            Track {
+                instrument: Instrument::Bass,
+                level: 60,
+                notes: bass,
+            },
+            Track {
+                instrument: Instrument::Pluck,
+                level: 45,
+                notes: pluck,
+            },
+            Track {
+                instrument: Instrument::Bell,
+                level: 40,
+                notes: bell,
+            },
         ],
     };
     std::fs::write(&out, render_wav(&score).expect("score is valid")).expect("write wav");

@@ -1,4 +1,5 @@
 import { LOOKS } from '../studio/lookModel';
+import { MusicGenerator } from '../components/MusicGenerator';
 import { useRef, useState, useEffect } from 'react';
 import type { Screen } from '../App';
 import { Button } from '../components/Button';
@@ -279,6 +280,8 @@ export function QuickAdjust({ setScreen }: QuickAdjustProps) {
               )}
             </div>
           </div>
+
+          {mode === 'native' && <MusicGenerator disabled={editBusy} />}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label><strong>Look</strong></label>

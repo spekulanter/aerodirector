@@ -217,6 +217,49 @@ async showInFolder(path: string) : Promise<Result<null, ApiError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async musicOptions() : Promise<Result<MusicOptions, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("music_options") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async musicSettings() : Promise<Result<MusicSettings, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("music_settings") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * `elevenlabs_key`: `None` keeps the stored key, `Some("")` removes it.
+ */
+async musicSetSettings(elevenlabsKey: string | null, localUrl: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("music_set_settings", { elevenlabsKey, localUrl }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Generate a track for the open project, store it in the music library and
+ * make it the soundtrack (one undoable edit). `provider` is `elevenlabs` or
+ * `local`; `prompt` overrides the description built from the timeline.
+ */
+async generateMusic(provider: string, prompt: string | null) : Promise<Result<GeneratedMusic, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("generate_music", { provider, prompt }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async cancelMusic() : Promise<void> {
+    await TAURI_INVOKE("cancel_music");
+},
 /**
  * Waveform of the project's soundtrack.
  */
@@ -435,10 +478,17 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
  */
 export type ExactTime = { num: string; den: string }
 export type ExportPreset = "ExportSource" | "Export720p" | "Export1080p" | "Export4K30" | "Export1080pVertical" | "Export4KVertical"
+export type Fit = "Recommended" | "Possible" | "TooHeavy"
 /**
  * Supported sequence frame rates, all exact rationals (PROJECT_FORMAT).
  */
 export type FrameRate = "24000/1001" | "24/1" | "25/1" | "30000/1001" | "30/1" | "48/1" | "50/1" | "60000/1001" | "60/1" | "100/1" | "120000/1001" | "120/1" | "240/1"
+export type GeneratedMusic = { file_name: string; seconds: number }
+export type Hardware = { gpu_name: string | null;
+/**
+ * Video memory in megabytes (NVIDIA cards only).
+ */
+vram_mb: number | null; ram_mb: number | null }
 export type JobKind = "Import" | "Preview" | "Export" | "OneTap" | "Regenerate"
 export type JobState = "Queued" | "Running" | "Done" | "Failed" | "Cancelled"
 export type JobStatus = { id: number; kind: JobKind; state: JobState; percent: number | null; frames_done: number | null; total_frames: number | null; completion: Completion | null; error: ApiError | null }
@@ -453,6 +503,21 @@ url: string;
  */
 token: string; error: string | null }
 export type MediaDescriptor = { id: string; original_path: string; proxy_path: string | null; frame_rate: Rational32; time_base: Rational32; frame_count: number; duration: SrcTime; resolution: Resolution; has_audio: boolean; dji_summary: JsonValue | null; srt_path: string | null }
+export type MusicOption = { id: string; name: string;
+/**
+ * `local`, `cloud` or `built_in`.
+ */
+kind: string; fit: Fit; commercial_use: boolean; licence: string; summary: string; requirements: string;
+/**
+ * Commands to run yourself; nothing is installed for you.
+ */
+setup: string[]; url: string }
+export type MusicOptions = { hardware: Hardware; options: MusicOption[] }
+export type MusicSettings = { has_elevenlabs_key: boolean; local_url: string;
+/**
+ * The local server answered `/health` just now.
+ */
+local_online: boolean }
 export type OneTapBookendFade = "None" | "Short" | "Normal" | "Long"
 export type OneTapShortfall = "InsufficientCandidates" | "BatchLimit"
 export type OneTapStyle = "Cinematic" | "Highlight"

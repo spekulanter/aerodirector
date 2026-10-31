@@ -11,4 +11,6 @@ mod http;
 mod server;
 
 pub use http::{ServeConfig, serve_http};
-pub use server::{AeroMcp, ExportKind, Host, HostResult, JobRequest, JobStyle, Outcome};
+pub use server::{
+    AeroMcp, ExportKind, Host, HostResult, JobRequest, JobStyle, Outcome, music_prompt,
+};

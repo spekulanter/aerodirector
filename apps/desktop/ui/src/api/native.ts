@@ -2,7 +2,7 @@
 // generated bindings plus Tauri 2 dialog plugin file pickers.
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { commands } from '../bindings';
-import type { AiResult, Waveform, AiSettings, EditRequest, FrameRate, McpStatus, ProjectSettings, ProjectState, ExportPreset, JobStatus, OneTapBookendFade } from '../bindings';
+import type { GeneratedMusic, MusicOptions, MusicSettings, AiResult, Waveform, AiSettings, EditRequest, FrameRate, McpStatus, ProjectSettings, ProjectState, ExportPreset, JobStatus, OneTapBookendFade } from '../bindings';
 import { unwrapResult } from './adapter';
 
 export { CommandError } from './adapter';
@@ -93,6 +93,17 @@ export const nativeApi = {
   },
   showInFolder: async (path: string): Promise<void> => {
     unwrapResult(await commands.showInFolder(path));
+  },
+  musicOptions: async (): Promise<MusicOptions> => unwrapResult(await commands.musicOptions()),
+  musicSettings: async (): Promise<MusicSettings> => unwrapResult(await commands.musicSettings()),
+  /** `elevenlabsKey`: undefined keeps the stored key, an empty string removes it. */
+  musicSetSettings: async (elevenlabsKey: string | undefined, localUrl: string): Promise<void> => {
+    unwrapResult(await commands.musicSetSettings(elevenlabsKey ?? null, localUrl));
+  },
+  generateMusic: async (provider: 'elevenlabs' | 'local', prompt: string | null): Promise<GeneratedMusic> =>
+    unwrapResult(await commands.generateMusic(provider, prompt)),
+  cancelMusic: async (): Promise<void> => {
+    await commands.cancelMusic();
   },
   musicWaveform: async (): Promise<Waveform> => unwrapResult(await commands.musicWaveform()),
   mediaWaveform: async (mediaId: string): Promise<Waveform> => unwrapResult(await commands.mediaWaveform(mediaId)),

@@ -22,6 +22,7 @@ use tauri::{Manager, State};
 mod ai;
 mod jobs;
 mod mcp;
+mod musicgen;
 mod waveform;
 
 #[derive(Clone, Debug, Serialize, Type)]
@@ -566,6 +567,11 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         jobs::job_status,
         jobs::reveal_in_explorer,
         show_in_folder,
+        musicgen::music_options,
+        musicgen::music_settings,
+        musicgen::music_set_settings,
+        musicgen::generate_music,
+        musicgen::cancel_music,
         waveform::music_waveform,
         waveform::media_waveform,
         ai::ai_settings,
@@ -582,6 +588,7 @@ fn main() {
         .manage(AppState::default())
         .manage(mcp::McpState::default())
         .manage(ai::AiState::default())
+        .manage(musicgen::MusicState::default())
         .setup(|app| {
             let root = app.path().app_cache_dir()?.join("jobs");
             std::fs::create_dir_all(&root)?;
