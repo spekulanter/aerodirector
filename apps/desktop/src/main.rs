@@ -572,6 +572,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         ai::ai_set_settings,
         ai::ai_direct,
         ai::ai_cancel,
+        mcp::open_music_folder,
         mcp::mcp_status,
         mcp::mcp_set_enabled
     ])

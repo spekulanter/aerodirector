@@ -20,7 +20,17 @@ Two ways for an AI to edit the open project. Both go through the same typed tool
 `delete_clip`, `replace_source`, `set_transition`, `set_speed` (50 to 200 percent), `set_look`,
 `protect_clip`, `pin_range`, `undo`, `redo`, plus background jobs: `run_one_tap`,
 `regenerate_tail`, `regenerate_open_parts`, `export_video`, `job_status`, `cancel_job`.
-Thumbnails are not exposed yet.
+Music: `get_music_brief` (length, pace, suggested tempo, mood from the look), `list_music`,
+`set_soundtrack`, `clear_soundtrack`. Thumbnails are not exposed yet.
+
+## Music for your video
+
+An AI client cannot generate audio through AeroDirector; it can only describe what the video needs
+and use tracks you provide. The loop is: the client calls `get_music_brief`, makes or finds a
+matching instrumental track with whatever music service you use, you drop the file into the music
+library folder (Settings, "Open music folder"; `%APPDATA%\studio.aerodirector.desktop\music`), and
+the client calls `list_music` and `set_soundtrack` with the file name. The AI never gives a path,
+and only mp3, wav, m4a, flac, ogg and aac files in that folder are accepted.
 
 ## External clients (MCP server)
 

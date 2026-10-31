@@ -272,6 +272,17 @@ async aiDirect(request: string) : Promise<Result<AiResult, ApiError>> {
 async aiCancel() : Promise<void> {
     await TAURI_INVOKE("ai_cancel");
 },
+/**
+ * Open the music library folder in Explorer so tracks can be dropped in.
+ */
+async openMusicFolder() : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_music_folder") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async mcpStatus() : Promise<Result<McpStatus, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("mcp_status") };

@@ -49,6 +49,18 @@ impl Host for TestHost {
         Ok(json!({ "job_id": job_id, "state": "Done" }))
     }
 
+    fn music_files(&self) -> Result<Vec<String>, String> {
+        Ok(vec!["calm-flight.mp3".into()])
+    }
+
+    fn music_path(&self, name: &str) -> Result<String, String> {
+        if name == "calm-flight.mp3" {
+            Ok("C:/library/calm-flight.mp3".into())
+        } else {
+            Err("use a file name from list_music".into())
+        }
+    }
+
     fn cancel_job(&self, job_id: u32) -> Result<Value, String> {
         Ok(json!({ "job_id": job_id, "cancel_requested": true }))
     }
@@ -174,6 +186,10 @@ async fn tools_edit_the_project_and_respect_protection() {
         "set_transition",
         "set_look",
         "set_speed",
+        "get_music_brief",
+        "list_music",
+        "set_soundtrack",
+        "clear_soundtrack",
         "protect_clip",
         "pin_range",
         "undo",
@@ -441,4 +457,69 @@ fn call_tool_covers_every_listed_tool() {
             .unwrap_err()
             .starts_with("unknown tool")
     );
+}
+
+#[tokio::test]
+async fn music_tools_describe_the_programme_and_only_use_library_files() {
+    let host = Arc::new(TestHost {
+        session: Mutex::new(Some(session())),
+        saved: Mutex::new(0),
+        jobs: Mutex::new(Vec::new()),
+    });
+    let (uri, ct) = start(host).await;
+    let c = client(&uri).await;
+    // Two 10 second clips: a calm programme.
+    for (i, start_frame) in [0, 500].into_iter().enumerate() {
+        let (_, p) = call(&c, "get_project", json!({})).await;
+        let (err, v) = call(
+            &c,
+            "append_clip",
+            json!({"expected_revision": rev(&p), "media_id": "med_0000000000000002",
+                   "source_in_frame": start_frame, "source_out_frame": start_frame + 250}),
+        )
+        .await;
+        assert!(!err, "{i}: {v}");
+    }
+    let (err, brief) = call(&c, "get_music_brief", json!({})).await;
+    assert!(!err);
+    assert_eq!(brief["duration_seconds"], 20);
+    assert_eq!(brief["clips"], 2);
+    assert_eq!(brief["cuts_per_minute"], 6);
+    assert_eq!(brief["suggested_bpm"], json!([90, 110]));
+    assert_eq!(brief["has_soundtrack"], false);
+
+    let (_, files) = call(&c, "list_music", json!({})).await;
+    assert_eq!(files["files"], json!(["calm-flight.mp3"]));
+
+    let (_, p) = call(&c, "get_project", json!({})).await;
+    let (err, _) = call(
+        &c,
+        "set_soundtrack",
+        json!({"expected_revision": rev(&p), "name": "calm-flight.mp3", "volume_db": -6}),
+    )
+    .await;
+    assert!(!err);
+    let (_, p) = call(&c, "get_project", json!({})).await;
+    // The project shows the file name only, never the library path.
+    assert_eq!(p["music"], "calm-flight.mp3");
+
+    for bad in ["C:/Windows/notepad.exe", "../secret.mp3", "other.mp3"] {
+        let (err, _) = call(
+            &c,
+            "set_soundtrack",
+            json!({"expected_revision": rev(&p), "name": bad}),
+        )
+        .await;
+        assert!(err, "{bad} must be refused");
+    }
+    let (err, _) = call(
+        &c,
+        "clear_soundtrack",
+        json!({"expected_revision": rev(&p)}),
+    )
+    .await;
+    assert!(!err);
+    let (_, p) = call(&c, "get_project", json!({})).await;
+    assert!(p["music"].is_null());
+    ct.cancel();
 }

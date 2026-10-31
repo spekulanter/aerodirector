@@ -83,6 +83,36 @@ impl Host for DesktopHost {
         Ok(serde_json::json!({ "job_id": id }))
     }
 
+    fn music_files(&self) -> Result<Vec<String>, String> {
+        let dir = music_dir(&self.app).map_err(|e| e.message)?;
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .map_err(|_| "the music library is empty or unreadable".to_string())?
+            .filter_map(Result::ok)
+            .filter(|e| e.path().is_file())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| is_music_name(n))
+            .collect();
+        names.sort();
+        Ok(names)
+    }
+
+    fn music_path(&self, name: &str) -> Result<String, String> {
+        // A plain file name only: no folders, no parent steps, a music extension.
+        if name.is_empty()
+            || name.contains(['/', '\\', ':'])
+            || name == "."
+            || name == ".."
+            || !is_music_name(name)
+        {
+            return Err("use a file name from list_music".into());
+        }
+        let path = music_dir(&self.app).map_err(|e| e.message)?.join(name);
+        if !path.is_file() {
+            return Err(format!("{name} is not in the music library"));
+        }
+        Ok(path.to_string_lossy().into_owned())
+    }
+
     fn job_status(&self, job_id: u32) -> Result<serde_json::Value, String> {
         jobs::mcp_job_json(&self.app.state::<AppState>(), job_id).map_err(|e| e.code)
     }
@@ -91,6 +121,26 @@ impl Host for DesktopHost {
         jobs::mcp_cancel_job(&self.app.state::<AppState>(), job_id).map_err(|e| e.code)?;
         Ok(serde_json::json!({ "job_id": job_id, "cancel_requested": true }))
     }
+}
+
+const MUSIC_EXTENSIONS: [&str; 6] = ["mp3", "wav", "m4a", "flac", "ogg", "aac"];
+
+fn is_music_name(name: &str) -> bool {
+    std::path::Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| MUSIC_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// The folder the AI may choose soundtracks from (created on first use).
+pub(crate) fn music_dir(app: &AppHandle) -> Result<PathBuf, ApiError> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|_| internal("config dir"))?
+        .join("music");
+    std::fs::create_dir_all(&dir).map_err(|_| internal("music folder"))?;
+    Ok(dir)
 }
 
 fn config_path(app: &AppHandle) -> Result<PathBuf, ApiError> {
@@ -223,4 +273,16 @@ pub fn mcp_set_enabled(
     stored.enabled = enabled;
     store(&app, &stored)?;
     Ok(status(&mcp, &stored))
+}
+
+/// Open the music library folder in Explorer so tracks can be dropped in.
+#[tauri::command]
+#[specta::specta]
+pub fn open_music_folder(app: AppHandle) -> Result<(), ApiError> {
+    let dir = music_dir(&app)?;
+    std::process::Command::new("explorer")
+        .arg(&dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| internal("could not open the folder"))
 }

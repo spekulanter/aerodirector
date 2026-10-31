@@ -220,6 +220,10 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
                   </div>
                 </>
               )}
+              <span style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
+                Music: an AI client can pick a soundtrack only from the music library folder (and ask for a music brief that matches your video). Put tracks you made or downloaded there.{' '}
+                <Button onClick={() => void nativeApi.openMusicFolder()}>Open music folder</Button>
+              </span>
               {(mcp?.error || mcpError) && (
                 <span role="alert" style={{ fontSize: '13px', color: 'var(--color-danger, #ef4444)' }}>
                   {mcp?.error ?? mcpError}

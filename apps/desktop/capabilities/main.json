@@ -38,6 +38,7 @@
     "allow-ai-set-settings",
     "allow-ai-direct",
     "allow-ai-cancel",
+    "allow-open-music-folder",
     "allow-mcp-status",
     "allow-mcp-set-enabled",
     "dialog:allow-open",

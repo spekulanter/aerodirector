@@ -31,6 +31,7 @@ const APP_COMMANDS: &[&str] = &[
     "ai_set_settings",
     "ai_direct",
     "ai_cancel",
+    "open_music_folder",
     "mcp_status",
     "mcp_set_enabled",
 ];

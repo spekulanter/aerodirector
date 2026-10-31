@@ -104,6 +104,9 @@ export const nativeApi = {
   aiCancel: async (): Promise<void> => {
     await commands.aiCancel();
   },
+  openMusicFolder: async (): Promise<void> => {
+    unwrapResult(await commands.openMusicFolder());
+  },
   mcpStatus: async (): Promise<McpStatus> => unwrapResult(await commands.mcpStatus()),
   mcpSetEnabled: async (enabled: boolean): Promise<McpStatus> =>
     unwrapResult(await commands.mcpSetEnabled(enabled)),

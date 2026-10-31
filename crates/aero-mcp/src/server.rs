@@ -87,6 +87,18 @@ pub trait Host: Send + Sync + 'static {
         Err("background jobs are not available".into())
     }
 
+    /// File names in the app's music library folder (the only place the AI may
+    /// pick a soundtrack from).
+    fn music_files(&self) -> Result<Vec<String>, String> {
+        Err("the music library is not available".into())
+    }
+
+    /// Full path of a library file by name. The name must be a plain file name
+    /// that exists in the library; the AI never supplies a path.
+    fn music_path(&self, _name: &str) -> Result<String, String> {
+        Err("the music library is not available".into())
+    }
+
     /// Ask a running job to stop.
     fn cancel_job(&self, _job_id: u32) -> Result<Value, String> {
         Err("background jobs are not available".into())
@@ -150,6 +162,10 @@ impl AeroMcp {
             "set_transition" => run!(TransitionParams, set_transition),
             "set_speed" => run!(SpeedParams, set_speed),
             "set_look" => run!(LookParams, set_look),
+            "get_music_brief" => self.get_music_brief(),
+            "list_music" => self.list_music(),
+            "set_soundtrack" => run!(SoundtrackParams, set_soundtrack),
+            "clear_soundtrack" => run!(RevisionParams, clear_soundtrack),
             "protect_clip" => run!(ClipParams, protect_clip),
             "pin_range" => run!(PinParams, pin_range),
             "run_one_tap" => run!(JobParams, run_one_tap),
@@ -262,6 +278,53 @@ fn project_json(session: &ProjectSession) -> Result<Value, String> {
     }))
 }
 
+/// What a music generator needs to know about the programme: length, pace and
+/// mood, derived from the timeline (no analysis of the audio itself).
+fn music_brief(session: &ProjectSession) -> Result<Value, String> {
+    let (rate, _) = session.sequence_settings();
+    let view = session.timeline_view().map_err(|e| e.to_string())?;
+    let mut length = 0i64;
+    for c in &view.clips {
+        if let (Some(s), Some(d)) = (
+            seq_frame(rate, c.sequence_start),
+            seq_frame(rate, c.duration),
+        ) {
+            length = length.max(s + d);
+        }
+    }
+    let (num, den) = rate.fps();
+    let seconds = length * den / num.max(1);
+    let clips = view.clips.len() as i64;
+    let avg_tenths = if clips > 0 { seconds * 10 / clips } else { 0 };
+    let cuts_per_minute = if seconds > 0 { clips * 60 / seconds } else { 0 };
+    let (bpm_min, bpm_max, pace) = match cuts_per_minute {
+        0..=5 => (70, 90, "slow and calm"),
+        6..=14 => (90, 110, "steady"),
+        _ => (110, 130, "fast and energetic"),
+    };
+    let look = serde_json::to_value(session.look()).map_err(|e| e.to_string())?;
+    let mood = match look.as_str().unwrap_or("none") {
+        "warm_cinematic" | "golden_hour" => "warm, uplifting, cinematic",
+        "cool_teal" => "cool, atmospheric, modern",
+        "moody" | "black_white" => "dark, dramatic, emotional",
+        "vivid" | "natural_pop" => "bright, positive, adventurous",
+        "faded" => "nostalgic, soft",
+        _ => "neutral, cinematic",
+    };
+    Ok(json!({
+        "duration_seconds": seconds,
+        "clips": clips,
+        "average_clip_seconds": format!("{}.{}", avg_tenths / 10, avg_tenths % 10),
+        "cuts_per_minute": cuts_per_minute,
+        "pace": pace,
+        "suggested_bpm": [bpm_min, bpm_max],
+        "mood": mood,
+        "look": look,
+        "has_soundtrack": session.background_music().is_some(),
+        "note": "The soundtrack fades out over the last two seconds and is cut to the programme length, so generate a bit more than duration_seconds. Instrumental, no vocals, suits aerial drone footage.",
+    }))
+}
+
 fn done(session: &ProjectSession, extra: Value) -> Result<Outcome, String> {
     let rs = session.revision_state();
     let mut value = json!({
@@ -357,6 +420,15 @@ struct ReplaceParams {
     media_id: String,
     /// First source frame to show; the clip keeps its length.
     source_in_frame: i64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct SoundtrackParams {
+    expected_revision: u64,
+    /// File name from `list_music`, for example "calm-flight.mp3".
+    name: String,
+    /// Soundtrack level in dB, -60 to 12; 0 leaves it as recorded.
+    volume_db: Option<f64>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -562,6 +634,62 @@ impl AeroMcp {
                 speed_pct: p.speed_percent,
             };
             Ok((vec![request], json!({})))
+        })
+    }
+
+    #[tool(
+        description = "Describe the programme for music: length, pace (cuts per minute), a suggested tempo range and a mood from the look. Use it to choose or generate a fitting track."
+    )]
+    fn get_music_brief(&self) -> Result<String, String> {
+        text(self.host.run(&mut |session| {
+            Ok(Outcome {
+                value: music_brief(session)?,
+                changed: false,
+            })
+        }))
+    }
+
+    #[tool(
+        description = "List the music files in the app's music library folder. These are the only files the AI can use as a soundtrack."
+    )]
+    fn list_music(&self) -> Result<String, String> {
+        self.host
+            .music_files()
+            .map(|names| json!({ "files": names }).to_string())
+    }
+
+    #[tool(
+        description = "Use a track from the music library as the soundtrack (replaces the current one). It is cut to the programme length and fades out at the end."
+    )]
+    fn set_soundtrack(
+        &self,
+        Parameters(p): Parameters<SoundtrackParams>,
+    ) -> Result<String, String> {
+        let path = self.host.music_path(&p.name)?;
+        self.edit(p.expected_revision, |_| {
+            Ok((
+                vec![EditRequest::SetBackgroundMusic {
+                    file_path: Some(path),
+                    volume_db: p.volume_db.unwrap_or(0.0),
+                }],
+                json!({}),
+            ))
+        })
+    }
+
+    #[tool(description = "Remove the soundtrack.")]
+    fn clear_soundtrack(
+        &self,
+        Parameters(p): Parameters<RevisionParams>,
+    ) -> Result<String, String> {
+        self.edit(p.expected_revision, |_| {
+            Ok((
+                vec![EditRequest::SetBackgroundMusic {
+                    file_path: None,
+                    volume_db: 0.0,
+                }],
+                json!({}),
+            ))
         })
     }
 
