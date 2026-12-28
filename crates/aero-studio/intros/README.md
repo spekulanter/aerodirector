@@ -10,5 +10,8 @@ AeroDirector and are built into the program.
   the frame rate of the film that uses it.
 - The small previews of the interface are in `apps/desktop/ui/public/intros`.
 
-A new one needs three things: `<id>.mp4` here, `<id>.mp4` with `<id>-0.jpg` to `<id>-3.jpg` there,
+People add their own in the Studio (tab Intro); those live in the app's data folder with a list
+beside them (`own_intros.rs`) and never here.
+
+A new built-in one needs three things: `<id>.mp4` here, `<id>.mp4` with `<id>-0.jpg` to `<id>-3.jpg` there,
 and a line in `crates/aero-studio/src/intros.rs`. It should begin and end in black.

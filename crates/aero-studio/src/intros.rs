@@ -1,7 +1,7 @@
 //! Ready-made openings and closings: a drone on black with its own sound. They
 //! belong to the program; a film uses a copy as an ordinary clip at its edge.
 
-use crate::Studio;
+use crate::{Studio, own_intros::NamePlace};
 use aero_api::{
     ArrangedClip, ArrangedTitle, Arrangement, Edges, MediaDescriptor, MediaRole, ProjectSession,
     Resolution, SessionError,
@@ -19,7 +19,7 @@ use serde::Serialize;
 use std::{
     collections::BTreeMap,
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex, atomic::AtomicBool},
 };
@@ -27,21 +27,50 @@ use std::{
 /// The word that takes an opening or a closing away.
 const NONE: &str = "none";
 
-#[derive(Clone, Copy, Debug)]
+/// Room for the name of the film, in milliseconds of the opening.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    pub from_ms: u32,
+    pub for_ms: u32,
+    pub place: TitlePosition,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Source {
+    /// Part of the program.
+    Inside(&'static [u8]),
+    File(PathBuf),
+}
+
+#[derive(Clone, Debug)]
 pub struct Intro {
-    pub id: &'static str,
-    pub name: &'static str,
+    pub id: String,
+    pub name: String,
     /// What it shows, for the person and for an AI.
-    pub about: &'static str,
+    pub about: String,
     pub role: MediaRole,
-    /// Room for the name of the film: from, for how long (milliseconds), where.
-    pub title: Option<(u32, u32, TitlePosition)>,
+    pub title: Option<Room>,
+    pub(crate) source: Source,
+}
+
+impl Intro {
+    pub const fn is_own(&self) -> bool {
+        matches!(self.source, Source::File(_))
+    }
+}
+
+struct BuiltIn {
+    id: &'static str,
+    name: &'static str,
+    about: &'static str,
+    role: MediaRole,
+    title: Option<(u32, u32, TitlePosition)>,
     video: &'static [u8],
 }
 
 macro_rules! ready {
     ($id:literal, $name:literal, $role:ident, $title:expr, $about:literal) => {
-        Intro {
+        BuiltIn {
             id: $id,
             name: $name,
             about: $about,
@@ -55,7 +84,7 @@ macro_rules! ready {
 const BELOW: TitlePosition = TitlePosition::LowerCenter;
 const MIDDLE: TitlePosition = TitlePosition::Center;
 
-static INTROS: [Intro; 7] = [
+static INTROS: [BuiltIn; 7] = [
     ready!(
         "svetlo",
         "Svetlo",
@@ -107,8 +136,19 @@ static INTROS: [Intro; 7] = [
     ),
 ];
 
-pub fn intros() -> &'static [Intro] {
-    &INTROS
+pub(crate) fn built_in() -> impl Iterator<Item = Intro> {
+    INTROS.iter().map(|i| Intro {
+        id: i.id.into(),
+        name: i.name.into(),
+        about: i.about.into(),
+        role: i.role,
+        title: i.title.map(|(from_ms, for_ms, place)| Room {
+            from_ms,
+            for_ms,
+            place,
+        }),
+        source: Source::Inside(i.video),
+    })
 }
 
 /// An opening or closing the way the screen shows it.
@@ -119,18 +159,71 @@ pub struct IntroCard {
     pub name: String,
     pub about: String,
     pub role: MediaRole,
+    /// Added by the person, with pictures and a small video of its own.
+    pub own: Option<OwnCard>,
 }
 
-pub fn intro_cards() -> Vec<IntroCard> {
-    INTROS
-        .iter()
-        .map(|i| IntroCard {
-            id: i.id.into(),
-            name: i.name.into(),
-            about: i.about.into(),
-            role: i.role,
-        })
-        .collect()
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct OwnCard {
+    pub pictures: Vec<String>,
+    pub preview: String,
+    pub milliseconds: u32,
+    pub title: Option<NamePlace>,
+}
+
+impl Studio {
+    /// Every opening and closing there is, the hidden ones too.
+    fn all_intros(&self) -> Vec<Intro> {
+        let folder = self.own_folder();
+        let own = self.own_list().own;
+        built_in()
+            .chain(own.iter().map(|o| o.intro(&folder)))
+            .collect()
+    }
+
+    /// Those the person can choose from.
+    pub fn intros(&self) -> Vec<Intro> {
+        let hidden = self.own_list().hidden;
+        let mut all = self.all_intros();
+        all.retain(|i| !hidden.contains(&i.id));
+        all
+    }
+
+    /// The same for the screen, and how many are hidden.
+    pub fn intro_cards(&self) -> (Vec<IntroCard>, usize) {
+        let list = self.own_list();
+        let text = |p: &Path| p.to_string_lossy().into_owned();
+        let cards = self
+            .intros()
+            .into_iter()
+            .map(|i| IntroCard {
+                own: list.own.iter().find(|o| o.id == i.id).map(|o| {
+                    let (pictures, preview) = self.own_pictures(&o.id);
+                    OwnCard {
+                        pictures: pictures.iter().map(|p| text(p)).collect(),
+                        preview: text(&preview),
+                        milliseconds: o.milliseconds,
+                        title: o.about.title,
+                    }
+                }),
+                id: i.id,
+                name: i.name,
+                about: i.about,
+                role: i.role,
+            })
+            .collect();
+        (cards, list.hidden.len())
+    }
+
+    /// Use a changed or deleted opening no longer as it was.
+    pub(crate) fn forget_copies(&self, id: &str) {
+        self.intros
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|name, _| name.split('-').next() != Some(id));
+    }
 }
 
 /// Copies made for this run, without their number in a film.
@@ -161,12 +254,15 @@ pub struct ReadyEdges {
     outro: Wanted,
     title: Option<String>,
     subtitle: Option<String>,
+    /// All of them, for the room they leave for the film's name.
+    all: Vec<Intro>,
 }
 
 impl Studio {
     /// Copy what the order needs and make it ready to play. Takes a moment the
     /// first time.
     pub fn ready_edges(&self, order: &EdgeOrder, rate: FrameRate) -> Result<ReadyEdges, String> {
+        let all = self.all_intros();
         let wanted = |name: &Option<String>, role: MediaRole| -> Result<Wanted, String> {
             let Some(name) = name.as_deref().map(str::trim).filter(|n| !n.is_empty()) else {
                 return Ok(Wanted::Keep);
@@ -174,11 +270,11 @@ impl Studio {
             if name.eq_ignore_ascii_case(NONE) {
                 return Ok(Wanted::Without);
             }
-            let fitting = || INTROS.iter().filter(|i| i.role == role);
+            let fitting = || all.iter().filter(|i| i.role == role);
             let intro = fitting()
                 .find(|i| i.id.eq_ignore_ascii_case(name))
                 .ok_or_else(|| {
-                    let ids: Vec<&str> = fitting().map(|i| i.id).collect();
+                    let ids: Vec<&str> = fitting().map(|i| i.id.as_str()).collect();
                     format!("unknown {name:?}; use {} or none", ids.join(", "))
                 })?;
             Ok(Wanted::Ready(Box::new(self.intro_video(intro, rate)?)))
@@ -188,6 +284,7 @@ impl Studio {
             outro: wanted(&order.outro, MediaRole::Outro)?,
             title: order.title.clone(),
             subtitle: order.subtitle.clone(),
+            all,
         })
     }
 
@@ -254,8 +351,14 @@ impl Studio {
             format!("framerate=fps={num}/{den}:scene=100")
         };
         let try_with = |encoder: &[&str]| -> std::io::Result<bool> {
-            let mut child = quiet_command(&self.places.ffmpeg)
-                .args(["-v", "error", "-y", "-f", "mp4", "-i", "pipe:0", "-vf"])
+            let mut command = quiet_command(&self.places.ffmpeg);
+            command.args(["-v", "error", "-y"]);
+            match &intro.source {
+                Source::Inside(_) => command.args(["-f", "mp4", "-i", "pipe:0"]),
+                Source::File(path) => command.arg("-i").arg(path),
+            };
+            let mut child = command
+                .arg("-vf")
                 .arg(format!("{filter},format=yuv420p"))
                 .args(encoder)
                 .args(["-c:a", "copy", "-movflags", "+faststart"])
@@ -265,9 +368,11 @@ impl Studio {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()?;
-            if let Some(mut stdin) = child.stdin.take() {
+            if let Some(mut stdin) = child.stdin.take()
+                && let Source::Inside(video) = &intro.source
+            {
                 // It may stop reading early; its exit code tells.
-                let _ = stdin.write_all(intro.video);
+                let _ = stdin.write_all(video);
             }
             Ok(child.wait()?.success())
         };
@@ -294,11 +399,17 @@ impl Studio {
     /// Openings of a film that came from another computer or whose copies are
     /// gone. Says whether something was put back.
     pub fn restore_intros(&self, session: &mut ProjectSession) -> bool {
-        let gone: Vec<(MediaId, &'static Intro)> = session
+        let all = self.all_intros();
+        let gone: Vec<(MediaId, &Intro)> = session
             .media_list()
             .iter()
             .filter(|m| m.role != MediaRole::Footage && !m.original_path.is_file())
-            .filter_map(|m| Some((m.id, intro_of(m)?)))
+            .filter_map(|m| {
+                Some((
+                    m.id,
+                    all.iter().find(|i| Some(i.id.as_str()) == ready_id(m))?,
+                ))
+            })
             .collect();
         let rate = session.sequence_settings().0;
         let mut restored = false;
@@ -314,12 +425,11 @@ impl Studio {
 }
 
 /// Which ready-made opening or closing this video is.
-pub fn intro_of(video: &MediaDescriptor) -> Option<&'static Intro> {
+pub fn ready_id(video: &MediaDescriptor) -> Option<&str> {
     if video.role == MediaRole::Footage {
         return None;
     }
-    let name = video.original_path.file_stem()?.to_str()?;
-    INTROS.iter().find(|i| Some(i.id) == name.split('-').next())
+    video.original_path.file_stem()?.to_str()?.split('-').next()
 }
 
 /// A title that starts this early (milliseconds) is the film's name.
@@ -433,14 +543,14 @@ impl ReadyEdges {
         let room = edges
             .intro
             .first()
-            .and_then(|c| room_for_title(session, c.media_id));
+            .and_then(|c| self.room_for_title(session, c.media_id));
         let set = self.title.is_some() || matches!(self.intro, Wanted::Ready(..));
-        if let Some((at, long, position)) = room.filter(|_| set)
+        if let Some(room) = room.filter(|_| set)
             && let Some(title) = edges.intro_titles.first_mut()
         {
-            title.at = frames(at);
-            title.frames = frames(long);
-            title.design.position = position;
+            title.at = frames(room.from_ms);
+            title.frames = frames(room.for_ms);
+            title.design.position = room.place;
         }
         edges.intro_titles.retain(|t| !t.text.is_empty());
         match &self.outro {
@@ -456,6 +566,12 @@ impl ReadyEdges {
         }
         Ok(film.with_edges(edges))
     }
+
+    fn room_for_title(&self, session: &ProjectSession, id: MediaId) -> Option<Room> {
+        let video = session.media_list().iter().find(|m| m.id == id)?;
+        let id = ready_id(video)?;
+        self.all.iter().find(|i| i.id == id)?.title
+    }
 }
 
 fn name_title(clip_id: ClipId, text: String) -> Option<ArrangedTitle> {
@@ -470,11 +586,6 @@ fn name_title(clip_id: ClipId, text: String) -> Option<ArrangedTitle> {
         frames: 0,
         protected: false,
     })
-}
-
-fn room_for_title(session: &ProjectSession, id: MediaId) -> Option<(u32, u32, TitlePosition)> {
-    let video = session.media_list().iter().find(|m| m.id == id)?;
-    intro_of(video)?.title
 }
 
 fn film_name(session: &ProjectSession) -> String {

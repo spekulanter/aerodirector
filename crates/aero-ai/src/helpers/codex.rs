@@ -77,6 +77,8 @@ struct Server<W: Write> {
     to: W,
     from: Receiver<Value>,
     asked: u64,
+    /// Sound was ordered, which counts into the person's limit.
+    ordered_sound: bool,
 }
 
 impl<W: Write> Server<W> {
@@ -150,6 +152,12 @@ impl<W: Write> Server<W> {
                 heard => heard?,
             };
             let params = &message["params"];
+            if message["method"] == "item/started" {
+                let item = &params["item"];
+                let talk = ["agentMessage", "reasoning", "userMessage", "plan"];
+                self.ordered_sound |= !talk.iter().any(|t| item["type"] == **t)
+                    && item.to_string().contains(SOUND_TOOL);
+            }
             match message["method"].as_str() {
                 Some("item/agentMessage/delta") => {
                     piece.push_str(params["delta"].as_str().unwrap_or_default());
@@ -214,7 +222,12 @@ fn with_server<T>(
     let to = child.stdin.take().ok_or(Trouble::Missing)?;
     let from = lines(child.stdout.take().ok_or(Trouble::Missing)?);
     let mut child = Ending(child);
-    let mut server = Server { to, from, asked: 0 };
+    let mut server = Server {
+        to,
+        from,
+        asked: 0,
+        ordered_sound: false,
+    };
     let result = server.greet(stop).and_then(|()| work(&mut server));
     // It ends by itself when nobody can write to it anymore.
     drop(server);
@@ -380,7 +393,9 @@ pub fn ask(
 
 /// Name of the skill that makes sound.
 const SOUND: &str = "audiogen:generate-audio";
-/// How long the skills that come with the account may take to arrive.
+/// The tool the skill calls.
+const SOUND_TOOL: &str = "generate_audio";
+/// How long the skills and tools of the account may take to arrive.
 const SKILLS_WAIT: Duration = Duration::from_secs(25);
 
 /// Codex loads the skills of the account a few seconds after it starts, and a
@@ -416,6 +431,43 @@ fn wait_for_sound<W: Write>(
     }
 }
 
+/// The tools of the account arrive in a conversation shortly after it opened.
+/// A version of Codex that cannot tell is not waited for.
+fn wait_for_sound_tool<W: Write>(
+    server: &mut Server<W>,
+    thread: &str,
+    stop: &AtomicBool,
+) -> Result<(), Trouble> {
+    let end = Instant::now() + SKILLS_WAIT;
+    loop {
+        let wanted = json!({"threadId": thread, "detail": "toolsAndAuthOnly"});
+        let there = match server.ask("mcpServerStatus/list", &wanted, stop) {
+            Err(Trouble::Stopped) => return Err(Trouble::Stopped),
+            Err(_) => return Ok(()),
+            Ok(there) => there,
+        };
+        let known = there["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|one| one["tools"].as_object())
+            .flat_map(Map::keys)
+            .any(|name| name.contains(SOUND_TOOL));
+        if known {
+            return Ok(());
+        }
+        if Instant::now() >= end {
+            return Err(Trouble::Failed(
+                "Codex has no connection to Sound right now".into(),
+            ));
+        }
+        if stop.load(Ordering::Relaxed) {
+            return Err(Trouble::Stopped);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 /// Have the Sound skill of Codex make one instrumental track. Only `brief` and
 /// the numbers leave the computer. The track is written into `folder`, which
 /// has to be empty.
@@ -430,7 +482,8 @@ pub fn make_music(
         "Use the Sound skill (${SOUND}) to generate exactly one instrumental \
          music track, {seconds} seconds long, and save the final WAV in the current folder as \
          music.wav. One generation only, no variations, no vocals. Clean, wide, high-fidelity \
-         mix with a steady tempo."
+         mix with a steady tempo. The tool is `sound.{SOUND_TOOL}` of the connected app Sound; it is \
+         there, search your tools for it if you do not see it at once."
     );
     if let Some(peak) = peak {
         order.push_str(&format!(
@@ -457,24 +510,33 @@ pub fn make_music(
             "ephemeral": true,
             "config": config(&others, None, Some(SAVER)),
         });
-        let opened = server.ask("thread/start", &start, stop)?;
-        let thread = text_of(&opened["thread"]["id"])
-            .ok_or_else(|| Trouble::Failed("no conversation was opened".into()))?;
-        let turn = json!({
-            "threadId": thread,
-            "effort": "low",
-            "input": [{"type": "text", "text": order, "text_elements": []}],
-        });
-        let text = server.turn(&thread, &turn, &|_| {}, stop)?;
-        newest_track(folder).ok_or_else(|| {
+        let mut again = true;
+        loop {
+            let opened = server.ask("thread/start", &start, stop)?;
+            let thread = text_of(&opened["thread"]["id"])
+                .ok_or_else(|| Trouble::Failed("no conversation was opened".into()))?;
+            wait_for_sound_tool(server, &thread, stop)?;
+            let turn = json!({
+                "threadId": thread,
+                "effort": "low",
+                "input": [{"type": "text", "text": order, "text_elements": []}],
+            });
+            let text = server.turn(&thread, &turn, &|_| {}, stop)?;
+            if let Some(track) = newest_track(folder) {
+                return Ok(track);
+            }
             let why = text.split("PROBLEM:").nth(1).unwrap_or(&text).trim();
             let short: String = why.chars().take(300).collect();
             if why.to_lowercase().contains("limit") {
-                Trouble::Limit(short)
-            } else {
-                Trouble::Failed(short)
+                return Err(Trouble::Limit(short));
             }
-        })
+            // It sometimes gives up before it looked for the tool. A second
+            // try costs nothing as long as no sound was ordered.
+            if !again || server.ordered_sound {
+                return Err(Trouble::Failed(short));
+            }
+            again = false;
+        }
     })
 }
 
@@ -528,6 +590,7 @@ mod tests {
                 to: paper.clone(),
                 from,
                 asked: 0,
+                ordered_sound: false,
             },
             paper,
         )
@@ -580,6 +643,27 @@ mod tests {
                 .lines()
                 .any(|l| l.contains(r#""id":"q""#) && l.contains("error"))
         );
+    }
+
+    #[test]
+    fn an_order_of_sound_is_noticed_but_not_talk_about_it() {
+        let ordered = |item: Value| {
+            let (mut server, _) = server(vec![
+                json!({"id": 1, "result": {"turn": {"id": "t"}}}),
+                note("item/started", json!({"item": item})),
+                note("turn/completed", json!({"turn": {"status": "completed"}})),
+            ]);
+            server
+                .turn("x", &json!({}), &|_| {}, &AtomicBool::new(false))
+                .unwrap();
+            server.ordered_sound
+        };
+        assert!(ordered(
+            json!({"type": "mcpToolCall", "tool": "sound.generate_audio"})
+        ));
+        assert!(!ordered(
+            json!({"type": "agentMessage", "text": "generate_audio is missing"})
+        ));
     }
 
     #[test]

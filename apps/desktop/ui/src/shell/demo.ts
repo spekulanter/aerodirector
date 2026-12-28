@@ -44,13 +44,13 @@ function chooseTrack(music: string, tracks: Track[], template: Template): Track 
 
 /** Like in the app, where the engine tells them. */
 const READY: Ready[] = [
-  { id: 'svetlo', name: 'Svetlo', about: 'Svetlo prejde po drone v tme a rozžiari ho.', role: 'intro' },
-  { id: 'nalet', name: 'Nálet', about: 'Dron priletí z diaľky rovno do kamery.', role: 'intro' },
-  { id: 'objektiv', name: 'Objektív', about: 'Priblíženie až do objektívu a cvaknutie spúšte.', role: 'intro' },
-  { id: 'start', name: 'Štart', about: 'Vrtule sa roztočia a dron vzlietne, pohľad zhora.', role: 'intro' },
-  { id: 'prelet', name: 'Prelet', about: 'Dron preletí okolo a nechá za sebou svetelnú stopu.', role: 'intro' },
-  { id: 'odlet', name: 'Odlet', about: 'Dron odlieta do diaľky, ostane po ňom svetielko.', role: 'outro' },
-  { id: 'zotmenie', name: 'Zotmenie', about: 'Vrtule sa zastavia a svetlá zhasnú.', role: 'outro' },
+  { id: 'svetlo', name: 'Svetlo', about: 'Svetlo prejde po drone v tme a rozžiari ho.', role: 'intro', own: null },
+  { id: 'nalet', name: 'Nálet', about: 'Dron priletí z diaľky rovno do kamery.', role: 'intro', own: null },
+  { id: 'objektiv', name: 'Objektív', about: 'Priblíženie až do objektívu a cvaknutie spúšte.', role: 'intro', own: null },
+  { id: 'start', name: 'Štart', about: 'Vrtule sa roztočia a dron vzlietne, pohľad zhora.', role: 'intro', own: null },
+  { id: 'prelet', name: 'Prelet', about: 'Dron preletí okolo a nechá za sebou svetelnú stopu.', role: 'intro', own: null },
+  { id: 'odlet', name: 'Odlet', about: 'Dron odlieta do diaľky, ostane po ňom svetielko.', role: 'outro', own: null },
+  { id: 'zotmenie', name: 'Zotmenie', about: 'Vrtule sa zastavia a svetlá zhasnú.', role: 'outro', own: null },
 ];
 const READY_FROM = 9000;
 const readyVideos: Video[] = READY.map((r, i) => ({
@@ -126,6 +126,8 @@ export function demoEngine(start: Loaded): Engine {
   let version = 1;
   let { shots } = loaded;
   let crew: Crew = { director: { who: 'gpt' }, music: { who: 'gpt' }, review: { who: 'nobody' } };
+  let ready = READY;
+  const hidden = new Set<string>();
   let words: Word[] = [];
   let stop = new AbortController();
   let jobs = 0;
@@ -298,6 +300,26 @@ export function demoEngine(start: Loaded): Engine {
       put(surround(made, loaded.videos, wish.intro ?? name(now.intro), wish.outro ?? name(now.outro)));
       return screen();
     },
+    // Nothing is copied here; an own one looks like the first ready-made one.
+    addReady: async (_, about) => {
+      await wait(900, stop.signal);
+      const pictures = [0, 1, 2, 3].map((n) => `intros/svetlo-${n}.jpg`);
+      const own = { pictures, preview: 'intros/svetlo.mp4', milliseconds: 6500, title: about.title };
+      ready = [...ready, { id: `own${ready.length}`, about: '', name: about.name, role: about.role, own }];
+    },
+    changeReady: (id, about) => {
+      ready = ready.map((r) => (r.id === id && r.own ? { ...r, name: about.name, role: about.role, own: { ...r.own, title: about.title } } : r));
+      return Promise.resolve();
+    },
+    deleteReady: (id) => {
+      if (ready.some((r) => r.id === id && r.own)) ready = ready.filter((r) => r.id !== id);
+      else hidden.add(id);
+      return Promise.resolve();
+    },
+    showHiddenReady: () => {
+      hidden.clear();
+      return Promise.resolve();
+    },
     edges: (_, intro, outro) => {
       put(surround(film(), loaded.videos, intro, outro));
       return screen();
@@ -313,7 +335,7 @@ export function demoEngine(start: Loaded): Engine {
       shots = shots.map((s) => (s.id === id ? { ...s, rating } : s));
       return Promise.resolve();
     },
-    shelf: () => Promise.resolve({ tracks: loaded.tracks, templates: loaded.templates, ready: READY }),
+    shelf: () => Promise.resolve({ tracks: loaded.tracks, templates: loaded.templates, ready: ready.filter((r) => !hidden.has(r.id)), hidden: hidden.size }),
     addMusic: () => Promise.resolve([]),
 
     crew: () => Promise.resolve({ crew, helpers: HELPERS, own_model: null }),
@@ -376,6 +398,7 @@ export function demoEngine(start: Loaded): Engine {
     },
     reveal: () => Promise.resolve(),
 
+    pickVideo: () => Promise.resolve('Moja titulka.mp4'),
     pickVideos: () => Promise.resolve(['demo']),
     pickFolder: () => Promise.resolve('demo'),
     pickFilm: () => Promise.resolve('demo'),

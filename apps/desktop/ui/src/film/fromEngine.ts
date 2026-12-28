@@ -92,10 +92,18 @@ export function shotsOf(footage: FootageCards, url: Url): Shot[] {
   }));
 }
 
-export function shelfOf(library: FilmLibrary, url: Url): { tracks: Track[]; templates: Template[]; ready: Ready[] } {
+export function shelfOf(
+  library: FilmLibrary,
+  url: Url,
+): { tracks: Track[]; templates: Template[]; ready: Ready[]; hidden: number } {
   return {
     // The demo folder is older than the openings.
-    ready: (library.intros ?? []).filter((i) => i.role !== 'footage') as Ready[],
+    ready: (library.intros ?? []).flatMap(({ id, name, about, role, own }) =>
+      role === 'footage'
+        ? []
+        : [{ id, name, about, role, own: own && { ...own, pictures: own.pictures.map(url), preview: url(own.preview) } }],
+    ),
+    hidden: library.hidden_intros ?? 0,
     tracks: library.tracks.map((t) => ({
       file: t.file,
       url: url(t.path),

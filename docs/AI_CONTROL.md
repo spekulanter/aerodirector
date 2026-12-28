@@ -28,7 +28,7 @@ it, change what is wrong. The server's own instructions and the `guide` tool say
 | `look_at_footage` | A sheet with one picture per shot; with `shots`, several pictures of each |
 | `note_shots` | Rating, role and subject per shot, kept in the project |
 | `make_film` | The whole film: shots, template, length, title, music, cuts on the beat |
-| `set_intro` | A ready-made opening or closing with a drone and its own sound around the film, or none |
+| `set_intro` | A ready-made opening or closing with a drone and its own sound around the film, one the person added, or none |
 | `look_at_film` | Pictures of the film exactly as it will be exported |
 | `check_film` | Measures the film and says what was expected and what was found |
 | `edit_film` | Every edit the Studio has, many steps at once; `dry_run` tries them |

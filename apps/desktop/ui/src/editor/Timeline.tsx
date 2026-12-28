@@ -47,9 +47,9 @@ function Playhead({ wide }: { wide: number }) {
 
 /** Pictures of a clip, repeated so that they never stretch. */
 function Thumbs({ clip, wide }: { clip: Clip; wide: number }) {
-  const { shot, shots, video } = useFilm();
+  const { shot, shots, video, ready } = useFilm();
   const own = shot(clip.shot) ?? shots.find((s) => s.video === clip.video);
-  const pictures = own?.pictures ?? readyPictures(video(clip.video));
+  const pictures = own?.pictures ?? readyPictures(video(clip.video), ready);
   const count = Math.max(1, Math.ceil(wide / 104));
   if (pictures.length === 0) return null;
   return (

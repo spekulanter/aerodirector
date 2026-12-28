@@ -17,7 +17,7 @@ import type {
   Word,
 } from '../bindings.ts';
 import type { Activity } from '../ai/activity.ts';
-import type { Film, Ready, Shot, Template, Track, Video } from './model.ts';
+import type { Film, Ready, ReadyTitle, Shot, Template, Track, Video } from './model.ts';
 
 /** The open film as the app has it. */
 export interface Screen {
@@ -43,6 +43,15 @@ export interface Shelf {
   tracks: Track[];
   templates: Template[];
   ready: Ready[];
+  /** Built-in openings the person does not want to see. */
+  hidden: number;
+}
+
+/** What the person says about an opening or closing of their own. */
+export interface ReadyAbout {
+  name: string;
+  role: Ready['role'];
+  title: ReadyTitle | null;
 }
 
 export interface FilmCard {
@@ -96,6 +105,12 @@ export interface Engine {
   /** Put a ready-made opening or closing around the film: null keeps what is
    * there, `none` takes it away. */
   edges: (revision: string, intro: string | null, outro: string | null) => Promise<Screen>;
+  /** Copy a video into the openings and closings; null takes the open film. */
+  addReady: (path: string | null, about: ReadyAbout) => Promise<void>;
+  changeReady: (id: string, about: ReadyAbout) => Promise<void>;
+  /** An own one is deleted, a built-in one hidden. Films keep theirs. */
+  deleteReady: (id: string) => Promise<void>;
+  showHiddenReady: () => Promise<void>;
   /** Take back (negative) or repeat steps. */
   history: (steps: number) => Promise<Screen>;
 
@@ -127,6 +142,7 @@ export interface Engine {
   reveal: (path: string) => Promise<void>;
 
   pickVideos: () => Promise<string[]>;
+  pickVideo: () => Promise<string | null>;
   pickFolder: () => Promise<string | null>;
   pickFilm: () => Promise<string | null>;
   pickMusic: () => Promise<string[]>;

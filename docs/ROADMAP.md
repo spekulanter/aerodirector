@@ -127,7 +127,8 @@ and an AI director that can do everything both can.
 - [x] Eight ways for the letters of a title to arrive (typing, letter by letter, word by word,
       rising, focusing, landing, uncovering, the quiet way of the style), the same in the preview
       and the export.
-- [x] Seven ready-made openings and closings (`crates/aero-studio/intros`) with their own sound.
+- [x] Seven ready-made openings and closings (`crates/aero-studio/intros`) with their own sound,
+      and own ones: from a video, or from a short film made in the Studio; renamed, moved, deleted.
 - [ ] The owner has tried it on real projects; then the old screens and calculators go.
 - [ ] Effects kit: whip pan, zoom blur and light leak transitions, beat pulse, speed curves with
       several points, freeze frame, moving graphics (arrows, place markers, lines), sound effects.

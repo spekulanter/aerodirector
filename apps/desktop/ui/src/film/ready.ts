@@ -6,7 +6,7 @@ import { troubleText } from '../i18n/sk.ts';
 import { codeOf } from './engine.ts';
 import { useFilm } from './FilmProvider.tsx';
 import { edgesOf } from './model.ts';
-import type { Video } from './model.ts';
+import type { Ready, Video } from './model.ts';
 
 export type Edge = 'intro' | 'outro';
 export const NO_EDGE = 'none';
@@ -15,8 +15,15 @@ const PICTURES = [0, 1, 2, 3];
 export const readyPicture = (id: string, n: number) => `intros/${id}-${n}.jpg`;
 export const readyPreview = (id: string) => `intros/${id}.mp4`;
 
-export function readyPictures(video: Video | undefined): string[] {
-  return video && video.role !== 'footage' ? PICTURES.map((n) => readyPicture(video.name, n)) : [];
+/** Its own id begins like this when the person added it. */
+const isOwn = (id: string) => id.startsWith('own');
+
+export function readyPictures(video: Video | undefined, ready: Ready[]): string[] {
+  if (!video || video.role === 'footage') return [];
+  const own = ready.find((r) => r.id === video.name)?.own;
+  // A deleted one lives on in the films that use it, without pictures.
+  if (own || isOwn(video.name)) return own?.pictures ?? [];
+  return PICTURES.map((n) => readyPicture(video.name, n));
 }
 
 export function useEdges() {

@@ -22,8 +22,8 @@ use aero_core::{
 };
 use aero_planner::{Effects, FilmApplyError, Pace};
 use aero_studio::{
-    EdgeOrder, FilmBase, FilmOrder, FootageCards, IntroCard, MusicChoice, TemplateCard,
-    TemplateChoice, TrackCard,
+    EdgeOrder, FilmBase, FilmOrder, FootageCards, IntroAbout, IntroCard, IntroTrouble, MusicChoice,
+    TemplateCard, TemplateChoice, TrackCard,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -490,6 +490,8 @@ pub struct FilmLibrary {
     pub tracks: Vec<TrackCard>,
     pub templates: Vec<TemplateCard>,
     pub intros: Vec<IntroCard>,
+    /// Built-in openings the person does not want to see.
+    pub hidden_intros: u32,
 }
 
 /// The music of the library and the styles. The first time every track is
@@ -499,10 +501,12 @@ pub struct FilmLibrary {
 pub async fn film_library(app: AppHandle) -> Result<FilmLibrary, ApiError> {
     aside(move || {
         let studio = mcp::studio(&app)?;
+        let (intros, hidden) = studio.intro_cards();
         Ok(FilmLibrary {
             tracks: studio.track_cards(),
             templates: studio.template_cards(),
-            intros: aero_studio::intro_cards(),
+            intros,
+            hidden_intros: u32::try_from(hidden).unwrap_or(0),
         })
     })
     .await
@@ -711,6 +715,63 @@ pub async fn film_edges(
     .await
 }
 
+fn intro_error(trouble: IntroTrouble) -> ApiError {
+    let (code, message) = match trouble {
+        IntroTrouble::TooLong => ("intro_too_long", "an opening has at most 30 seconds"),
+        IntroTrouble::TooShort => ("intro_too_short", "an opening has at least 1 second"),
+        IntroTrouble::Incomplete => ("intro_incomplete", "an opening needs a name"),
+        IntroTrouble::Unreadable => ("intro_unreadable", "the video cannot be read"),
+        IntroTrouble::Unknown => ("intro_failed", "there is no such opening"),
+        IntroTrouble::Disk => ("intro_failed", "the folder cannot be written"),
+    };
+    fail(code, message)
+}
+
+/// Where the open film can be exported to, to become an opening.
+#[tauri::command]
+#[specta::specta]
+pub fn intro_draft(app: AppHandle) -> Result<String, ApiError> {
+    let path = mcp::studio(&app)?.intro_draft().map_err(intro_error)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Copy a video into the person's openings and closings. Returns its id.
+#[tauri::command]
+#[specta::specta]
+pub async fn intro_add(
+    app: AppHandle,
+    path: String,
+    about: IntroAbout,
+) -> Result<String, ApiError> {
+    aside(move || {
+        mcp::studio(&app)?
+            .add_intro(Path::new(&path), about)
+            .map_err(intro_error)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn intro_change(app: AppHandle, id: String, about: IntroAbout) -> Result<(), ApiError> {
+    mcp::studio(&app)?
+        .change_intro(&id, about)
+        .map_err(intro_error)
+}
+
+/// Delete an own opening, or hide a built-in one. Films keep theirs.
+#[tauri::command]
+#[specta::specta]
+pub fn intro_delete(app: AppHandle, id: String) -> Result<(), ApiError> {
+    mcp::studio(&app)?.delete_intro(&id).map_err(intro_error)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn intros_restore(app: AppHandle) -> Result<(), ApiError> {
+    mcp::studio(&app)?.show_hidden_intros().map_err(intro_error)
+}
+
 /// Take back or repeat steps, whoever made them.
 #[tauri::command]
 #[specta::specta]
@@ -807,7 +868,8 @@ pub struct ExactFilm {
 pub(crate) fn allow_folders(app: &AppHandle) {
     let scope = app.asset_protocol_scope();
     if let Ok(studio) = mcp::studio(app) {
-        for folder in [&studio.places().cache, &studio.places().music] {
+        let own_intros = studio.places().intros.join("own");
+        for folder in [&studio.places().cache, &studio.places().music, &own_intros] {
             let _ = std::fs::create_dir_all(folder);
             let _ = scope.allow_directory(folder, true);
         }

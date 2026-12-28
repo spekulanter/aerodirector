@@ -56,7 +56,7 @@ function Head() {
 }
 
 export function FilmStrip() {
-  const { film, clock, length, shot, shots, video, tracks, marked, select, apply, touchedByAi } = useFilm();
+  const { film, clock, length, shot, shots, video, ready, tracks, marked, select, apply, touchedByAi } = useFilm();
   const strip = useRef<HTMLDivElement>(null);
   const whole = useRef<HTMLElement>(null);
   const [drop, setDrop] = useState<number | null>(null);
@@ -138,8 +138,7 @@ export function FilmStrip() {
       >
         {clips.map(({ clip, at, index }) => {
           const own = shot(clip.shot);
-          const ready = readyPictures(video(clip.video));
-          const picture = own?.pictures[1] ?? ready[2];
+          const picture = own?.pictures[1] ?? readyPictures(video(clip.video), ready)[2];
           return (
             <button
               key={clip.id}

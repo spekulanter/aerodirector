@@ -682,11 +682,10 @@ pub(crate) fn start_music(app: &AppHandle, order: MusicOrder) -> Result<u32, Api
         return Err(api_error(Trouble::Missing));
     }
     let studio = mcp::studio(app)?;
-    let shop = app
-        .path()
-        .app_cache_dir()
-        .map_err(|_| fail("internal", "cache dir"))?
-        .join("crew")
+    // Codex saves the file from a sandbox of its own, which cannot write into
+    // the folders of this app.
+    let shop = std::env::temp_dir()
+        .join("aerodirector")
         .join(format!("music-{}", &mcp::new_token()?[..12]));
     jobs::start_music(app, move |stop| {
         std::fs::create_dir_all(&shop).map_err(|_| fail("io", "work folder"))?;

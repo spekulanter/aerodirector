@@ -36,6 +36,7 @@ export interface FilmTools {
   templates: Template[];
   /** Ready-made openings and closings. */
   ready: Ready[];
+  hiddenReady: number;
   shelfReady: boolean;
   clock: Clock;
   length: number;
@@ -246,6 +247,7 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
       tracks: shelf?.tracks ?? [],
       templates: shelf?.templates ?? [],
       ready: shelf?.ready ?? [],
+      hiddenReady: shelf?.hidden ?? 0,
       shelfReady: shelf !== null,
       clock,
       length,

@@ -589,6 +589,17 @@ impl AeroMcp {
             film["analysing"] = json!(footage.pending.len());
         }
         film["shots_noted"] = json!(base.notes.len());
+        let own: Vec<Value> = self
+            .host
+            .studio()?
+            .intros()
+            .iter()
+            .filter(|i| i.is_own())
+            .map(|i| json!({"id": i.id, "name": i.name, "role": i.role}))
+            .collect();
+        if !own.is_empty() {
+            film["own_intros"] = json!(own);
+        }
         Ok(Reply::json(&film))
     }
 

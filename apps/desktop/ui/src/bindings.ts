@@ -484,6 +484,55 @@ async filmEdges(expectedRevision: string, intro: string | null, outro: string | 
 }
 },
 /**
+ * Where the open film can be exported to, to become an opening.
+ */
+async introDraft() : Promise<Result<string, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("intro_draft") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Copy a video into the person's openings and closings. Returns its id.
+ */
+async introAdd(path: string, about: IntroAbout) : Promise<Result<string, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("intro_add", { path, about }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async introChange(id: string, about: IntroAbout) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("intro_change", { id, about }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Delete an own opening, or hide a built-in one. Films keep theirs.
+ */
+async introDelete(id: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("intro_delete", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async introsRestore() : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("intros_restore") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Take back or repeat steps, whoever made them.
  */
 async filmHistory(steps: number) : Promise<Result<FilmScreen, ApiError>> {
@@ -934,7 +983,11 @@ export type FilmEntry = { path: string; name: string; shots: number; millisecond
  * Seconds since 1970.
  */
 changed: number; picture: string | null }
-export type FilmLibrary = { tracks: TrackCard[]; templates: TemplateCard[]; intros: IntroCard[] }
+export type FilmLibrary = { tracks: TrackCard[]; templates: TemplateCard[]; intros: IntroCard[];
+/**
+ * Built-in openings the person does not want to see.
+ */
+hidden_intros: number }
 export type FilmMusic = {
 /**
  * File name in the music library.
@@ -1026,9 +1079,21 @@ export type HelperCard = { who: Who; installed: boolean; signed_in: boolean; mod
  */
 used_percent: number | null }
 /**
+ * What the person says about an opening or closing.
+ */
+export type IntroAbout = { name: string; role: MediaRole;
+/**
+ * Without it the film's name is not shown there.
+ */
+title: NamePlace | null }
+/**
  * An opening or closing the way the screen shows it.
  */
-export type IntroCard = { id: string; name: string; about: string; role: MediaRole }
+export type IntroCard = { id: string; name: string; about: string; role: MediaRole;
+/**
+ * Added by the person, with pictures and a small video of its own.
+ */
+own: OwnCard | null }
 export type JobKind = "Import" | "Preview" | "Export" | "OneTap" | "Regenerate" | "Music"
 export type JobState = "Queued" | "Running" | "Done" | "Failed" | "Cancelled"
 export type JobStatus = { id: number; kind: JobKind; state: JobState; percent: number | null; frames_done: number | null; total_frames: number | null; completion: Completion | null; error: ApiError | null }
@@ -1084,6 +1149,10 @@ brief: string; seconds: number;
  * Second of the high point.
  */
 peak: number | null; name: string }
+/**
+ * Where the name of the film stands in an opening of the person.
+ */
+export type NamePlace = { from_ms: number; place: TitlePosition }
 export type OneTapBookendFade = "None" | "Short" | "Normal" | "Long"
 export type OneTapShortfall = "InsufficientCandidates" | "BatchLimit"
 export type OneTapStyle = "Cinematic" | "Highlight"
@@ -1100,6 +1169,7 @@ analyzed_media: string[];
  * Media without a usable proxy in the app cache; not analyzed.
  */
 skipped_media: string[]; candidates: number; skipped_candidates: number }
+export type OwnCard = { pictures: string[]; preview: string; milliseconds: number; title: NamePlace | null }
 /**
  * A sequence range on one track whose content and position automatic edits
  * must preserve exactly.

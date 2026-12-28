@@ -140,6 +140,14 @@ export interface Ready {
   name: string;
   about: string;
   role: 'intro' | 'outro';
+  /** One the person added: addresses of its pictures and small video. */
+  own: { pictures: string[]; preview: string; milliseconds: number; title: ReadyTitle | null } | null;
+}
+
+/** Where and when the film's name stands in an opening. */
+export interface ReadyTitle {
+  from_ms: number;
+  place: TitlePlace;
 }
 
 export interface Film {

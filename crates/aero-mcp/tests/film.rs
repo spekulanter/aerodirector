@@ -3,6 +3,10 @@
 
 mod common;
 
+use aero_api::MediaRole;
+use aero_core::style::TitlePosition;
+use aero_mcp::Host;
+use aero_studio::{IntroAbout, IntroTrouble, NamePlace};
 use base64::Engine;
 use common::{ask, client, good, has_ffmpeg, real_host, refused, start};
 use serde_json::{Value, json};
@@ -374,5 +378,86 @@ async fn a_ready_made_opening_carries_the_name_and_stays_when_the_film_is_made_a
     );
     assert_eq!(film["titles"][0]["text"], "Druhý let");
     assert_eq!(film["undo_depth"], 4);
+    ct.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_persons_own_opening_is_used_changed_and_deleted() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let host = real_host();
+    let studio = host.studio().unwrap();
+    let source = studio.places().cache.join("titulka.mp4");
+    std::fs::create_dir_all(&studio.places().cache).unwrap();
+    let made = std::process::Command::new(&studio.places().ffmpeg)
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc2=s=720x1280:r=25:d=4")
+        .args(["-pix_fmt", "yuv420p"])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let before = std::fs::read(&source).unwrap();
+    let about = |name: &str| IntroAbout {
+        name: name.into(),
+        role: MediaRole::Intro,
+        title: Some(NamePlace {
+            from_ms: 60_000,
+            place: TitlePosition::LowerCenter,
+        }),
+    };
+    assert_eq!(
+        studio.add_intro(&source, about("  ")),
+        Err(IntroTrouble::Incomplete)
+    );
+    let id = studio.add_intro(&source, about("Naša titulka")).unwrap();
+    assert_eq!(std::fs::read(&source).unwrap(), before);
+    let card = |id: &str| {
+        let (cards, _) = studio.intro_cards();
+        cards.into_iter().find(|c| c.id == id)
+    };
+    let own = card(&id).unwrap().own.unwrap();
+    assert_eq!(own.milliseconds, 4000);
+    assert!(
+        own.pictures
+            .iter()
+            .all(|p| std::path::Path::new(p).is_file())
+    );
+
+    let (uri, ct) = start(host.clone()).await;
+    let c = client(&uri).await;
+    let project = good(&c, "get_project", json!({})).await;
+    assert_eq!(project["own_intros"][0]["name"], "Naša titulka");
+    good(
+        &c,
+        "make_film",
+        json!({"template": "odhalenie", "seconds": 12, "music": "none", "title": "Leto"}),
+    )
+    .await;
+    good(&c, "set_intro", json!({"intro": id})).await;
+    let project = good(&c, "get_project", json!({})).await;
+    assert_eq!(project["clips"][0]["ready_made"], json!(id));
+    assert!((number(&project["clips"][0]["seconds"]) - 4.0).abs() < 0.1);
+    // The name still has time to be read before the opening ends.
+    assert!(
+        (number(&project["titles"][0]["at"]) - 2.5).abs() < 0.1,
+        "{project}"
+    );
+
+    studio.change_intro(&id, about("Iná")).unwrap();
+    assert_eq!(card(&id).unwrap().name, "Iná");
+    studio.delete_intro(&id).unwrap();
+    assert!(card(&id).is_none());
+    assert_eq!(studio.delete_intro(&id), Err(IntroTrouble::Unknown));
+    // The film keeps its copy.
+    let seen = ask(&c, "look_at_film", json!({})).await;
+    assert!(!seen.failed, "{}", seen.value);
+
+    studio.delete_intro("svetlo").unwrap();
+    assert!(card("svetlo").is_none());
+    assert_eq!(studio.intro_cards().1, 1);
+    studio.show_hidden_intros().unwrap();
+    assert!(card("svetlo").is_some());
     ct.cancel();
 }

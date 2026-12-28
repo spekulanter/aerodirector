@@ -5,7 +5,7 @@ import { convertFileSrc } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { commands } from '../bindings.ts';
-import type { ApiError, FilmScreen, JobStatus, Result } from '../bindings.ts';
+import type { ApiError, ExportWish, FilmScreen, JobStatus, Result } from '../bindings.ts';
 import type { Activity } from '../ai/activity.ts';
 import { EngineError } from '../film/engine.ts';
 import type { Engine, Screen } from '../film/engine.ts';
@@ -32,6 +32,28 @@ function screenOf(screen: FilmScreen): Screen {
     canUndo: screen.revision.can_undo,
     canRedo: screen.revision.can_redo,
   };
+}
+
+/** An opening made of the open film keeps all it has. */
+const AS_READY: ExportWish = {
+  shape: 'wide',
+  lines: 1440,
+  codec: 'h264',
+  quality: 'best',
+  megabits: null,
+  frame_rate: null,
+  audio_kbps: 320,
+  bars: true,
+};
+
+async function finished(job: number): Promise<void> {
+  for (;;) {
+    const status = await told(commands.jobStatus(job));
+    if (status.state === 'Done') return;
+    if (status.state === 'Failed') throw new EngineError(status.error?.code ?? 'internal', status.error?.message ?? '');
+    if (status.state === 'Cancelled') throw new EngineError('stopped', '');
+    await new Promise((again) => setTimeout(again, 400));
+  }
 }
 
 const VIDEOS = ['mp4', 'mov'];
@@ -62,6 +84,17 @@ export const appEngine: Engine = {
   arrange: async (revision, film) => screenOf(await told(commands.filmArrange(revision, arrangementOf(film)))),
   make: async (wish) => screenOf(await told(commands.filmMake(wish))),
   edges: async (revision, intro, outro) => screenOf(await told(commands.filmEdges(revision, intro, outro))),
+  addReady: async (path, about) => {
+    let from = path;
+    if (from === null) {
+      from = await told(commands.introDraft());
+      await finished(await told(commands.filmExport(AS_READY, from)));
+    }
+    await told(commands.introAdd(from, about));
+  },
+  changeReady: (id, about) => nothing(commands.introChange(id, about)),
+  deleteReady: (id) => nothing(commands.introDelete(id)),
+  showHiddenReady: () => nothing(commands.introsRestore()),
   history: async (steps) => screenOf(await told(commands.filmHistory(steps))),
 
   footage: async () => {
@@ -94,6 +127,7 @@ export const appEngine: Engine = {
   reveal: (path) => nothing(commands.revealInExplorer(path)),
 
   pickVideos: async () => many(await open({ multiple: true, filters: [{ name: 'Videá', extensions: VIDEOS }] })),
+  pickVideo: async () => one(await open({ filters: [{ name: 'Video', extensions: VIDEOS }] })),
   pickFolder: async () => one(await open({ directory: true })),
   pickFilm: async () => one(await open({ filters: [{ name: 'Film AeroDirector', extensions: ['json'] }] })),
   pickMusic: async () => many(await open({ multiple: true, filters: [{ name: 'Hudba', extensions: SOUNDS }] })),

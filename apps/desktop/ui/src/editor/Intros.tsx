@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Pause, Play } from 'lucide-react';
+import { Check, Clapperboard, FilePlus2, Pause, Pencil, Play } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { NO_EDGE, readyPicture, readyPreview, useEdges } from '../film/ready.ts';
 import type { Edge } from '../film/ready.ts';
+import { milliseconds } from '../film/model.ts';
 import type { Ready } from '../film/model.ts';
 import { Button, IconButton } from '../ui/parts.tsx';
+import { IntroWindow } from './IntroWindow.tsx';
+import type { IntroWork } from './IntroWindow.tsx';
 
 function Card({
   one,
@@ -13,6 +16,7 @@ function Card({
   heard,
   onHear,
   onUse,
+  onEdit,
 }: {
   one: Ready;
   used: boolean;
@@ -20,6 +24,7 @@ function Card({
   heard: boolean;
   onHear: (on: boolean) => void;
   onUse: () => void;
+  onEdit: () => void;
 }) {
   const preview = useRef<HTMLVideoElement>(null);
   useEffect(() => {
@@ -36,15 +41,18 @@ function Card({
   return (
     <li className={used ? 'used' : ''}>
       <button type="button" className="ready-use" onClick={onUse} disabled={busy} aria-pressed={used}>
-        <video ref={preview} src={readyPreview(one.id)} poster={readyPicture(one.id, 2)} preload="none" onEnded={() => onHear(false)} />
+        <video ref={preview} src={one.own?.preview ?? readyPreview(one.id)} poster={one.own?.pictures[1] ?? readyPicture(one.id, 2)} preload="none" onEnded={() => onHear(false)} />
         <b>
           {one.name}
           {used && <Check />}
         </b>
-        <span>{busy ? 'Pripravuje…' : one.about}</span>
+        <span>{busy ? 'Pripravuje…' : one.own ? `Vlastné, ${(one.own.milliseconds / 1000).toLocaleString('sk', { maximumFractionDigits: 1 })} s` : one.about}</span>
       </button>
       <IconButton name={heard ? `Zastaviť ukážku ${one.name}` : `Prehrať ukážku ${one.name}`} onClick={() => onHear(!heard)}>
         {heard ? <Pause /> : <Play />}
+      </IconButton>
+      <IconButton name={`Upraviť ${one.name}`} className="edit" onClick={onEdit}>
+        <Pencil />
       </IconButton>
     </li>
   );
@@ -56,10 +64,12 @@ const PARTS: { edge: Edge; title: string; none: string }[] = [
 ];
 
 export function IntrosTab() {
-  const { ready, film, clock, desk } = useFilm();
+  const { ready, hiddenReady, film, clock, desk, engine, refreshShelf, length } = useFilm();
   const edges = useEdges();
   const [heard, setHeard] = useState<string | null>(null);
+  const [work, setWork] = useState<IntroWork | null>(null);
   const empty = film.clips.length === 0;
+  const tooLong = milliseconds(length, film.rate) > 30_000;
   const use = async (edge: Edge, id: string) => {
     setHeard(null);
     if (!(await edges.put(edge, id)) || id === NO_EDGE) return;
@@ -94,6 +104,7 @@ export function IntrosTab() {
                     setHeard(on ? one.id : null);
                   }}
                   onUse={() => void use(edge, one.id)}
+                  onEdit={() => setWork({ what: 'one', one })}
                 />
               ))}
           </ul>
@@ -104,6 +115,29 @@ export function IntrosTab() {
           )}
         </section>
       ))}
+      <section className="ready">
+        <h3>Vlastné</h3>
+        <Button
+          icon={<FilePlus2 />}
+          onClick={() => void engine.pickVideo().then((path) => path !== null && setWork({ what: 'video', path }))}
+        >
+          Pridať z videa
+        </Button>
+        <Button icon={<Clapperboard />} disabled={empty || tooLong} onClick={() => setWork({ what: 'film' })}>
+          Uložiť film ako intro
+        </Button>
+        <p className="hint">
+          {tooLong
+            ? 'Z filmu bude intro, keď má najviac 30 sekúnd.'
+            : 'Z krátkeho filmu, ktorý tu poskladáš ty alebo režisér, bude intro pre všetky ďalšie filmy.'}
+        </p>
+        {hiddenReady > 0 && (
+          <Button tone="quiet" onClick={() => void engine.showHiddenReady().then(refreshShelf)}>
+            Ukázať skryté ({hiddenReady})
+          </Button>
+        )}
+      </section>
+      {work && <IntroWindow work={work} onClose={() => setWork(null)} />}
     </div>
   );
 }

@@ -171,3 +171,29 @@ test('a caption is added with an animation, which can be changed later', async (
   await user.click(within(panel).getByRole('button', { name: 'Dopad' }));
   expect(within(library).getByRole('button', { name: 'Dopad' })).toHaveAttribute('aria-pressed', 'true');
 });
+
+test('an own opening is added, renamed and deleted, a built-in one is hidden', async () => {
+  const user = await open();
+  await user.click(screen.getByRole('radio', { name: 'Štúdio' }));
+  await user.click(screen.getByRole('radio', { name: 'Intro' }));
+  const library = screen.getByRole('complementary', { name: 'Knižnica' });
+  await user.click(await within(library).findByRole('button', { name: 'Pridať z videa' }));
+  const made = await screen.findByRole('dialog', { name: 'Nové intro z videa' });
+  expect(within(made).getByRole('textbox', { name: 'Názov' })).toHaveValue('Moja titulka');
+  await user.click(within(made).getByRole('button', { name: 'Uložiť' }));
+  await user.click(await within(library).findByRole('button', { name: 'Upraviť Moja titulka' }, { timeout: 3000 }));
+  const window = screen.getByRole('dialog', { name: 'Upraviť intro' });
+  const name = within(window).getByRole('textbox', { name: 'Názov' });
+  await user.clear(name);
+  await user.type(name, 'Leto');
+  await user.click(within(window).getByRole('button', { name: 'Uložiť' }));
+  await user.click(await within(library).findByRole('button', { name: 'Upraviť Leto' }));
+  await user.click(screen.getByRole('button', { name: 'Zmazať' }));
+  await user.click(screen.getByRole('button', { name: 'Naozaj zmazať' }));
+  await waitFor(() => expect(within(library).queryByRole('button', { name: 'Upraviť Leto' })).not.toBeInTheDocument());
+
+  await user.click(within(library).getByRole('button', { name: 'Upraviť Svetlo' }));
+  await user.click(screen.getByRole('button', { name: 'Skryť z ponuky' }));
+  await user.click(await within(library).findByRole('button', { name: 'Ukázať skryté (1)' }));
+  expect(await within(library).findByRole('button', { name: 'Upraviť Svetlo' })).toBeInTheDocument();
+}, 10_000);

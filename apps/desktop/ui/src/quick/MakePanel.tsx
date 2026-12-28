@@ -54,6 +54,7 @@ function EdgeChoice({ edge, wish, onWish }: { edge: Edge; wish: Wish; onWish: (w
       <span>{edge === 'intro' ? 'Intro' : 'Záver'}</span>
       <select value={wish[edge] ?? edges[edge]} disabled={edges.busy !== null} onChange={(e) => choose(e.target.value)}>
         <option value={NO_EDGE}>Bez</option>
+        {edges[edge] !== NO_EDGE && !own.some((r) => r.id === edges[edge]) && <option value={edges[edge]}>Ako teraz</option>}
         {own.map((r) => (
           <option key={r.id} value={r.id} title={r.about}>
             {r.name}
