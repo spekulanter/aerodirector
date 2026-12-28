@@ -44,6 +44,7 @@ fn segment(media: u64, at: i64, frames: i64) -> RenderSegment {
         duration: SeqTime(frames * FrameRate::Fps29_97.frame_flicks()),
         source_first_frame: 60,
         source_end_frame: 60 + frames,
+        source_spare: ExactTime::ZERO,
         sequence_first_frame: at,
         frame_count: frames.unsigned_abs(),
         speed_pct: 100,

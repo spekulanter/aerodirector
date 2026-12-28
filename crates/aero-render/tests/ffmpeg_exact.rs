@@ -2,6 +2,7 @@ use aero_api::{MediaDescriptor, Resolution};
 use aero_core::{
     ids::{ClipId, MediaId},
     source::ExactTime,
+    style::{SpeedCurve, SpeedRamp},
     time::{FrameRate, Rational32, SeqTime, SrcTime},
 };
 use aero_media::runner::ProcessSpec;
@@ -161,6 +162,7 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
         duration: SeqTime(count * FrameRate::Fps30.frame_flicks()),
         source_first_frame: first,
         source_end_frame: first + count,
+        source_spare: ExactTime::ZERO,
         sequence_first_frame: first,
         frame_count: count as u64,
         speed_pct: 100,
@@ -269,6 +271,7 @@ fn ffmpeg_dissolve_after_a_plain_cut_keeps_matching_timebases() {
         duration: SeqTime(count * FrameRate::Fps30.frame_flicks()),
         source_first_frame: first,
         source_end_frame: first + count,
+        source_spare: ExactTime::ZERO,
         sequence_first_frame: first,
         frame_count: count as u64,
         speed_pct: 100,
@@ -406,6 +409,7 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
                 duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
                 source_first_frame: 0,
                 source_end_frame: 30,
+                source_spare: ExactTime::ZERO,
                 sequence_first_frame: i * 24,
                 frame_count: 30,
                 speed_pct: 100,
@@ -573,6 +577,7 @@ fn ffmpeg_cut_reorder_is_frame_exact() {
             duration: SeqTime(10 * ffps),
             source_first_frame: first,
             source_end_frame: first + 10,
+            source_spare: ExactTime::ZERO,
             sequence_first_frame: seq,
             frame_count: 10,
             speed_pct: 100,
@@ -714,6 +719,7 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
         duration: SeqTime(frames * FrameRate::Fps29_97.frame_flicks()),
         source_first_frame: 0,
         source_end_frame: 60,
+        source_spare: ExactTime::ZERO,
         sequence_first_frame: 0,
         frame_count: 30,
         speed_pct: 100,
@@ -846,6 +852,7 @@ fn ffmpeg_deep_seek_is_frame_exact() {
         duration: SeqTime(count * rate.frame_flicks()),
         source_first_frame: first,
         source_end_frame: first + count,
+        source_spare: ExactTime::ZERO,
         sequence_first_frame: 0,
         frame_count: count as u64,
         speed_pct: 100,
@@ -960,7 +967,22 @@ fn export_speed(
     seq_frames: i64,
     speed_pct: u32,
 ) -> Vec<String> {
+    let frames = (first, span, seq_frames);
+    export_ramp(ff, dir, source, name, frames, speed_pct, SpeedRamp::None)
+}
+
+/// `span` is rounded up when the clip ends inside a frame of the video.
+fn export_ramp(
+    ff: &Path,
+    dir: &Path,
+    source: &Path,
+    name: &str,
+    (first, span, seq_frames): (i64, i64, i64),
+    speed_pct: u32,
+    ramp: SpeedRamp,
+) -> Vec<String> {
     let rate = FrameRate::Fps30;
+    let used = i128::from(seq_frames) * i128::from(speed_pct);
     let segment = RenderSegment {
         clip_id: ClipId(1),
         media_id: MediaId(1),
@@ -970,6 +992,7 @@ fn export_speed(
         duration: SeqTime(seq_frames * rate.frame_flicks()),
         source_first_frame: first,
         source_end_frame: first + span,
+        source_spare: ExactTime::new(i128::from(span) * 100 - used, 100).unwrap(),
         sequence_first_frame: 0,
         frame_count: seq_frames as u64,
         speed_pct,
@@ -980,7 +1003,7 @@ fn export_speed(
         transition_in_frames: 0,
         transition_kind: aero_core::model::TransitionKind::Fade,
         look: Default::default(),
-        ramp: Default::default(),
+        ramp,
         motion: Default::default(),
         effect: Default::default(),
         adjust: Default::default(),
@@ -1103,6 +1126,82 @@ fn ffmpeg_constant_speed_selects_the_expected_source_frames() {
     }
 }
 
+/// Most speeds end a clip inside a frame of its video. The film still has its
+/// exact number of frames and shows what the preview shows, a frame at most
+/// away from it.
+#[test]
+fn ffmpeg_plays_any_speed() {
+    let Some(ff) = ffmpeg() else { return };
+    if Command::new(&ff).arg("-version").output().is_err() {
+        return;
+    }
+    let dir = tmp();
+    let source = dir.join("any-speed.nut");
+    let mut args: Vec<String> = ["-v", "error", "-f", "lavfi", "-i"]
+        .map(String::from)
+        .to_vec();
+    args.push("color=c=gray:size=32x32:rate=30,geq=lum=16+mod(N*3\\,200):cb=128:cr=128".into());
+    args.extend(
+        [
+            "-frames:v",
+            "300",
+            "-c:v",
+            "ffv1",
+            "-g",
+            "30",
+            "-pix_fmt",
+            "yuv420p",
+        ]
+        .map(String::from),
+    );
+    args.push(source.to_string_lossy().into_owned());
+    run(&ff, &args);
+    let all = export_speed(&ff, &dir, &source, "every", 0, 300, 300, 100);
+    let own = SpeedRamp::Own(SpeedCurve([100, 100, 60, 40, 35, 40, 60, 100, 100]));
+    let first = 60_i64;
+    for (percent, ramp) in [
+        (135_u32, SpeedRamp::None),
+        (85, SpeedRamp::None),
+        (25, SpeedRamp::None),
+        (220, SpeedRamp::None),
+        (220, own),
+        (135, SpeedRamp::SpeedUp),
+        (135, SpeedRamp::Freeze),
+    ] {
+        let frames = 31_i64;
+        let span = (frames * i64::from(percent) + 99) / 100;
+        let name = format!("any{percent}{}", ramp == own);
+        let got = export_ramp(
+            &ff,
+            &dir,
+            &source,
+            &name,
+            (first, span, frames),
+            percent,
+            ramp,
+        );
+        assert_eq!(got.len(), frames as usize, "{percent} {ramp:?}");
+        let seen: Vec<i64> = got
+            .iter()
+            .map(|g| all.iter().position(|a| a == g).unwrap() as i64 - first)
+            .collect();
+        assert!(seen.is_sorted(), "{percent} {ramp:?}: {seen:?}");
+        assert!(seen[0] <= 1, "{percent} {ramp:?}: {seen:?}");
+        let last = *seen.last().unwrap();
+        let step = (i64::from(percent) + 99) / 100 * 2;
+        assert!(
+            last < span && last + step >= span - 1,
+            "{percent} {ramp:?}: {seen:?}"
+        );
+        if ramp == SpeedRamp::None {
+            for (i, frame) in (0_i64..).zip(&seen) {
+                let wanted = i * i64::from(percent) / 100;
+                assert!((frame - wanted).abs() <= 1, "{percent}: {seen:?}");
+            }
+        }
+    }
+}
+
 /// Every transition and every look must produce a valid FFmpeg graph that
 /// renders the model's frame count; a wrong filter name or option fails here.
 #[test]
@@ -1143,6 +1242,7 @@ fn ffmpeg_renders_every_transition_and_look() {
             duration: SeqTime(count * FrameRate::Fps30.frame_flicks()),
             source_first_frame: first,
             source_end_frame: first + count,
+            source_spare: ExactTime::ZERO,
             sequence_first_frame: first,
             frame_count: count as u64,
             speed_pct: 100,

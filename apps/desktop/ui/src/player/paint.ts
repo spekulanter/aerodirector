@@ -2,7 +2,7 @@
 // subtitle file.
 
 import { GLOW, isWords, SHADOW, SHADOW_BLUR, tallOf } from './draw.ts';
-import type { Mark, Rgb, Shape, Words } from './draw.ts';
+import type { Mark, Point, Rgb, Shape, Words } from './draw.ts';
 
 const css = ([r, g, b]: Rgb, opacity = 1) => `rgb(${r} ${g} ${b} / ${opacity})`;
 
@@ -40,6 +40,36 @@ function shape(pen: CanvasRenderingContext2D, { rings, color, opacity, blur, sha
   pen.fill(path);
 }
 
+const drafts = new WeakMap<HTMLCanvasElement, CanvasRenderingContext2D>();
+
+/** The browser makes light letters a quarter bolder than they are, black ones
+ * not. So they are written in black beside the picture and coloured there. */
+function letters(pen: CanvasRenderingContext2D, scale: number, color: string, opacity: number, text: string, at: Point) {
+  const { canvas } = pen;
+  const draft = drafts.get(canvas) ?? document.createElement('canvas').getContext('2d');
+  if (!draft) return;
+  drafts.set(canvas, draft);
+  const { width, height } = canvas;
+  // Setting the size clears it.
+  draft.canvas.width = width;
+  draft.canvas.height = height;
+  draft.setTransform(scale, 0, 0, scale, 0, 0);
+  draft.font = pen.font;
+  draft.letterSpacing = pen.letterSpacing;
+  draft.fontKerning = pen.fontKerning;
+  draft.textAlign = pen.textAlign;
+  draft.fillText(text, at[0], at[1]);
+  draft.setTransform(1, 0, 0, 1, 0, 0);
+  draft.globalCompositeOperation = 'source-in';
+  draft.fillStyle = color;
+  draft.fillRect(0, 0, width, height);
+  pen.save();
+  pen.setTransform(1, 0, 0, 1, 0, 0);
+  pen.globalAlpha = opacity;
+  pen.drawImage(draft.canvas, 0, 0);
+  pen.restore();
+}
+
 function words(pen: CanvasRenderingContext2D, mark: Words, scale: number) {
   const { text, font, size, spacing, at, align, color, opacity, glow, window } = mark;
   pen.save();
@@ -60,12 +90,11 @@ function words(pen: CanvasRenderingContext2D, mark: Words, scale: number) {
     soft(pen, scale, 0.85 * Math.min(60, tall * 0.3), css([0, 0, 0], GLOW * opacity), () => {
       pen.lineJoin = 'round';
       pen.lineWidth = tall * 0.6;
+      // So wide that it covers the letters, too: a second shadow would double it.
       pen.strokeText(text, at[0], at[1]);
-      pen.fillText(text, at[0], at[1]);
     });
   }
-  pen.fillStyle = css(color, opacity);
-  pen.fillText(text, at[0], at[1]);
+  letters(pen, scale, css(color), opacity, text, at);
   pen.restore();
 }
 

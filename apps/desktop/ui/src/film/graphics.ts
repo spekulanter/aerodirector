@@ -188,6 +188,16 @@ export function withoutWaiting(was: Film, seen: Film, next: Film, waiting: reado
 /** Whether it goes with the picture. */
 export const isHeld = ({ place }: Graphic) => place.kind === 'shot' && place.keys.length > 0;
 
+/** Whether both mark the same spots of the same part of a video. */
+export const isSamePlace = (a: Graphic, b: Graphic) =>
+  a.place.kind === 'shot' &&
+  b.place.kind === 'shot' &&
+  a.place.video === b.place.video &&
+  a.place.from === b.place.from &&
+  a.place.to === b.place.to &&
+  a.spots.length === b.spots.length &&
+  a.spots.every((s, i) => s.x === b.spots[i]!.x && s.y === b.spots[i]!.y);
+
 /** Whether its places are not known for all of its time. */
 export function needsHold({ place }: Graphic, source: Video | undefined): boolean {
   if (place.kind !== 'shot' || place.keys.length === 0) return false;

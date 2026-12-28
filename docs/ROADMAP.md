@@ -148,8 +148,14 @@ and an AI director that can do everything both can.
       A breath comes only where the music is strong after the cut (energy of the beats), and muffled
       music goes with its cut when the film changes.
 - [x] Padding in the sound mix has a fixed end; without one FFmpeg now and then never finished.
-- [ ] Own speed curves with several points, moving graphics (arrows, place markers, lines),
-      stabilisation, frame interpolation for slow motion.
+- [x] Moving graphics: 19 kinds (labels, pins, arrows, routes, areas, counters and more) that the
+      app keeps on their place while the drone moves (`crates/aero-analysis/src/follow.rs`), drawn
+      from the same numbers in the preview and the export.
+- [x] Own speed curves with nine points, drawn with the mouse or by the AI.
+- [x] Any speed from 25 to 400 percent exports, also when the clip ends inside a frame of its video.
+- [x] Fourteen kinds of music for drone films, each tied to the film styles that suit it; the quick
+      cut orders the track, waits for it and cuts the film to it.
+- [ ] Stabilisation, frame interpolation for slow motion.
 - [ ] Installer, shortcuts, accessibility.
 
 ## Status

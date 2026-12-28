@@ -352,6 +352,18 @@ test('a mark is put on a place, follows it, is written over and removed', async 
   await waitFor(() => expect(graphicsOnLane()).toHaveLength(0));
   await user.click(screen.getByRole('button', { name: /Ctrl\+Z/ }));
   await waitFor(() => expect(graphicsOnLane()).toHaveLength(1));
+  expect(graphicsOnLane()[0]).toHaveAccessibleName(/Kostol/);
+}, 10_000);
+
+test('a mark deleted while it is still being followed comes back with one step', async () => {
+  const user = await studio();
+  await user.click(screen.getByRole('radio', { name: 'Grafika' }));
+  await user.click(screen.getByRole('button', { name: /^Špendlík/ }));
+  await waitFor(() => expect(graphicsOnLane()).toHaveLength(1));
+  await user.click(within(screen.getByRole('region', { name: 'Vlastnosti' })).getByRole('button', { name: 'Odstrániť' }));
+  await waitFor(() => expect(graphicsOnLane()).toHaveLength(0));
+  await user.click(screen.getByRole('button', { name: /Ctrl\+Z/ }));
+  await waitFor(() => expect(graphicsOnLane()).toHaveLength(1));
 }, 10_000);
 
 test('the speed of a clip is drawn by hand', async () => {

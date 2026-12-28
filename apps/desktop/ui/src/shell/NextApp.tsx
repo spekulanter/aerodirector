@@ -302,7 +302,7 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
       {atStake > 0 && (
         <Window
           title="Nahradiť aj tvoje úpravy?"
-          about={`Vo filme ${atStake === 1 ? 'je 1 záber alebo nápis, ktorý si upravil' : `sú úpravy na ${atStake} miestach, ktoré si spravil`} ručne. Nový film ich nahradí, vrátiť sa dá cez Späť.`}
+          about={`Vo filme ${atStake === 1 ? 'je 1 úprava, ktorú si spravil' : `sú úpravy na ${atStake} miestach, ktoré si spravil`} ručne. Nový film ich nahradí, vrátiť sa dá cez Späť.`}
           onClose={() => setAtStake(0)}
         >
           <footer className="answers">

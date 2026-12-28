@@ -4,12 +4,13 @@ use aero_api::{
     MediaRole, ProjectSession, Resolution, SessionError,
 };
 use aero_core::{
+    graphic::{Graphic, GraphicKind, GraphicPlace},
     history::Rev,
     ids::{ClipId, MediaId, ProjectId},
     model::{CreativeLook, TransitionKind},
     sound::{MusicPart, MusicShape, Sound, SoundPlace, VolumePoint},
     source::ExactTime,
-    style::{ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign, TitlePosition},
+    style::{ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign, TitlePosition, TitleStyle},
     time::{FrameRate, Rational32, SeqTime, SrcTime},
 };
 
@@ -294,6 +295,43 @@ fn an_opening_and_a_closing_stand_around_a_film_that_can_be_made_anew() {
         (vec![20], vec![30], vec![0])
     );
     assert_eq!(body.own_work(), 0);
+    let mut marked = body.clone();
+    let graphic = |id, kind, place| Graphic {
+        id,
+        kind,
+        text: "Dvor".into(),
+        subtitle: String::new(),
+        style: TitleStyle::Caption,
+        font: String::new(),
+        size: Default::default(),
+        color: Default::default(),
+        reach: 600,
+        spots: Vec::new(),
+        place,
+        protected: true,
+    };
+    // A mark in a video goes with it, a name over the film is in danger.
+    marked.graphics = vec![
+        graphic(
+            1,
+            GraphicKind::Pin,
+            GraphicPlace::Shot {
+                media_id: MediaId(1),
+                from: 0,
+                to: 30,
+                keys: Vec::new(),
+            },
+        ),
+        graphic(
+            2,
+            GraphicKind::Bar,
+            GraphicPlace::Film {
+                at_ms: 0,
+                length_ms: 500,
+            },
+        ),
+    ];
+    assert_eq!(marked.own_work(), 1);
 
     // A shorter film between the same edges.
     let mut other = film(vec![shot(12, 1, 0, 50)]);

@@ -234,7 +234,7 @@ impl Layout<'_> {
             let frames = segment.frame_count + tail_frames(&self.graph.segments, index);
             let hits = effects::hits(self.beats, first, frames, self.rate());
             let start = segment.source_first_frame as f64;
-            let span = (segment.source_end_frame - segment.source_first_frame) as f64;
+            let span = segment.source_length();
             let shown = |local: u64| {
                 start + span * shown_part(segment.ramp, local as f64 / segment.frame_count as f64)
             };
@@ -416,7 +416,7 @@ pub fn under(
     let canvas = layout.canvas();
     let local = first - u64::try_from(segment.sequence_first_frame).unwrap_or(0);
     let end = (local + frames.max(1)).min(segment.frame_count);
-    let span = (segment.source_end_frame - segment.source_first_frame) as f64;
+    let span = segment.source_length();
     let shown = |local: u64| {
         segment.source_first_frame as f64
             + span * shown_part(segment.ramp, local as f64 / segment.frame_count as f64)

@@ -11,13 +11,17 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
 };
 
 /// Pictures of one shot, from its start to its end.
 const PICTURES: u64 = 4;
 const PICTURE_WORKERS: usize = 6;
+static TAKING: Mutex<()> = Mutex::new(());
 
 /// One usable part of a video.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -173,6 +177,9 @@ impl Studio {
             // Without pictures the cards still work.
             let _ = std::fs::create_dir_all(folder);
         }
+        // While videos arrive the screen may ask twice at once. The second one
+        // waits, or it would be told about pictures that are not there yet.
+        let _one_at_a_time = TAKING.lock().unwrap_or_else(PoisonError::into_inner);
         let next = AtomicUsize::new(0);
         thread::scope(|scope| {
             for _ in 0..PICTURE_WORKERS.min(wanted.len()) {
@@ -180,7 +187,9 @@ impl Studio {
                     while let Some((video, time, picture)) =
                         wanted.get(next.fetch_add(1, Ordering::Relaxed))
                     {
-                        take_picture(&self.places.ffmpeg, video, time, picture);
+                        if !picture.is_file() {
+                            take_picture(&self.places.ffmpeg, video, time, picture);
+                        }
                     }
                 });
             }

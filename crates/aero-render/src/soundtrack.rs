@@ -139,7 +139,7 @@ pub fn shown(graph: &RenderGraph, at: u32) -> Option<(MediaId, u32)> {
         .find(|s| span(graph, s).contains(&at))?;
     let here = span(graph, segment);
     let u = f64::from(at - here.start) / f64::from(here.end - here.start);
-    let long = (segment.source_end_frame - segment.source_first_frame) as f64;
+    let long = segment.source_length();
     let frame = segment.source_first_frame + (shown_part(segment.ramp, u) * long) as i64;
     let last = segment.source_end_frame - 1;
     Some((segment.media_id, u32::try_from(frame.min(last)).ok()?))
@@ -184,7 +184,7 @@ fn shown_at(graph: &RenderGraph, segment: &RenderSegment, frame: u32) -> Option<
     if !(segment.source_first_frame..segment.source_end_frame).contains(&frame) {
         return None;
     }
-    let long = (segment.source_end_frame - segment.source_first_frame) as f64;
+    let long = segment.source_length();
     let v = (frame - segment.source_first_frame) as f64 / long;
     let here = span(graph, segment);
     let length = f64::from(here.end - here.start);

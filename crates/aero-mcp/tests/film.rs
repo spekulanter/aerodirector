@@ -589,7 +589,27 @@ async fn an_ai_marks_places_and_draws_its_own_speed() {
     .await;
     assert!(!seen.failed && is_jpeg(&seen.pictures[0]), "{}", seen.value);
 
+    // Speeds at which a clip ends inside a frame of its video.
+    let uneven = good(
+        &c,
+        "edit_film",
+        json!({"steps": [
+            {"do": "speed", "clip": "c1", "percent": 85},
+            {"do": "replace", "clip": "c1", "shot": "S1-01", "from": 0.5, "percent": 135},
+            {"do": "add", "shot": "S2-01", "seconds": 1.1, "percent": 85, "from": 0},
+        ]}),
+    )
+    .await;
+    assert_eq!(uneven["clips"][0]["percent"], 135);
+    assert_eq!(uneven["clips"][2]["percent"], 85);
+    let seen = ask(&c, "look_at_film", json!({"pictures": 3})).await;
+    assert!(!seen.failed && is_jpeg(&seen.pictures[0]), "{}", seen.value);
+
     for (step, part) in [
+        (
+            json!({"do": "speed", "clip": "c1", "percent": 800}),
+            "percent fit",
+        ),
         (
             json!({"do": "graphic", "kind": "label", "text": "A", "at": 1}),
             "x and y",

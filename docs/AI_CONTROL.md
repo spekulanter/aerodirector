@@ -23,18 +23,18 @@ it, change what is wrong. The server's own instructions and the `guide` tool say
 
 | Tool | What it does |
 |---|---|
-| `guide` | Short guides: directing, editing, templates, music, sounds, checking |
+| `guide` | Short guides: directing, editing, graphics, templates, music, sounds, checking |
 | `get_project` | Videos, film clip by clip, titles, colours, music, `revision` |
 | `look_at_footage` | A sheet with one picture per shot; with `shots`, several pictures of each |
 | `note_shots` | Rating, role and subject per shot, kept in the project |
 | `make_film` | The whole film: shots, template, length, title, music, cuts on the beat |
 | `set_intro` | A ready-made opening or closing with a drone and its own sound around the film, one the person added, or none |
-| `look_at_film` | Pictures of the film exactly as it will be exported |
+| `look_at_film` | Pictures of the film exactly as it will be exported; `grid` draws numbered lines over them for placing graphics |
 | `check_film` | Measures the film and says what was expected and what was found |
 | `edit_film` | Every edit the Studio has, many steps at once; `dry_run` tries them |
 | `undo`, `redo`, `protect_clips` | |
 | `list_music`, `compose_music` | The person's tracks with tempo and high point; a simple synthesiser |
-| `make_music` | New music written by GPT or ElevenLabs for this film (length, high point, mood); in the background |
+| `make_music` | New music written by GPT or ElevenLabs for this film (length, high point, `genre`, mood); in the background |
 | `save_template` | Keeps a template the AI wrote, after the app checked it |
 | `export_film`, `wait` | Exports in the background |
 
@@ -59,6 +59,20 @@ directly. Requests with a browser `Origin` or a foreign `Host` header are refuse
 The library is the music folder of the app (Settings, "Open music folder"): mp3, wav, m4a, flac, ogg
 and aac. The app finds the beats, bars and the high point of every track, and `make_film` puts the
 strongest shot there. The AI chooses tracks by file name, never by path.
+
+A track that is made new has a `genre`: fourteen kinds that suit drone footage, in
+`crates/aero-planner/genres.json`. Each has a tempo, a description for the composer and the film
+styles that go with it, so the window for new music, the quick cut and `make_music` all say the same.
+
+## Moving graphics
+
+Nineteen kinds, from a label or a pin to a route, an area, a counter or confetti. The step
+`graphic` of `edit_film` takes a place in percent of the picture at a moment of the film. The app
+finds that place in the video, follows it through the shot and keeps the graphic on it, also when
+the clip is moved, cut or played at another speed. With few details in the picture it says so.
+Six kinds (`bar`, `counter`, `viewfinder`, `frame`, `confetti`, `progress`) stand on the screen instead.
+
+`curve` of the step `speed` is a speed ramp of three to nine points.
 
 ## Sounds of the edit
 
@@ -135,4 +149,7 @@ the request changed.
 - **Codex through the panel "Režisér" of the app** (2026-12-28): "shorten the film to 12 seconds,
   calmer start, a title" ended with a film of 11.98 s, the new title, and the person's own titles
   untouched.
+- **Codex through the same panel** (2026-12-28): "put a circle around the building with the blue
+  roof, call it Dielňa, and let the shot from above run fast, slow, fast" ended with the circle on
+  the right roof, following it, and a curve of its own. It used `grid` to find the place.
 - **Not tried yet:** Claude Code in any way (it was not signed in), and Codex through `--mcp`.

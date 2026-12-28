@@ -98,9 +98,16 @@ impl Arrangement {
         self
     }
 
-    /// Shots and titles a person made or changed, without the edges.
+    /// Shots, titles and graphics at a time of the film that a person made or
+    /// changed, without the edges. A graphic on a place in a video is not in
+    /// danger: it goes where that video goes.
     pub fn own_work(&self) -> usize {
         self.clips.iter().filter(|c| c.protected).count()
             + self.titles.iter().filter(|t| t.protected).count()
+            + self
+                .graphics
+                .iter()
+                .filter(|g| g.protected && g.media().is_none())
+                .count()
     }
 }

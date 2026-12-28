@@ -323,7 +323,9 @@ pub enum FilmError {
         "shot {shot} was filmed at {rate} fps, which does not divide into this film's frame rate"
     )]
     FrameRate { shot: String, rate: String },
-    #[error("{0} clips on the timeline are protected because a person made or changed them")]
+    #[error(
+        "{0} clips, titles or graphics of the film are protected because a person made or changed them"
+    )]
     Protected(usize),
     #[error("clip ids are used up")]
     Ids,
@@ -1300,10 +1302,11 @@ pub fn apply_film(
 }
 
 /// The moving graphics that a new film keeps: marks of places in the videos,
-/// which are seen wherever it shows them, and what the person made.
+/// which are seen wherever it shows them. The others belong to a time of the
+/// film that is gone, like titles.
 pub fn settle_graphics(before: Vec<Graphic>) -> Vec<Graphic> {
     let mut kept = before;
-    kept.retain(|g| g.protected || g.media().is_some());
+    kept.retain(|g| g.media().is_some());
     kept
 }
 

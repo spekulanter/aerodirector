@@ -12,7 +12,7 @@ use aero_core::{
         Bars, ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedCurve, SpeedRamp, THEME_FONTS,
         TitleAnimation, TitleColor, TitleDesign, TitlePosition, TitleSize, TitleStyle,
     },
-    time::{FrameRate, SeqTime},
+    time::{FrameRate, Rational32, SeqTime},
 };
 use aero_planner::{FilmShot, PlannedAccent, eaten, next_clip_id};
 use aero_render::soundtrack::{cut_ms, music_span};
@@ -168,6 +168,15 @@ pub(crate) fn theme_font(name: &str) -> Result<String, String> {
         .ok_or_else(|| format!("unknown font {name:?}; guide \"editing\" lists the names"))
 }
 
+/// Frames of the video that `frames` of the film need at this speed, with a
+/// last one that is only partly played.
+fn used(frames: u64, speed: u16, source: Rational32, film: FrameRate) -> i128 {
+    let (num, den) = film.fps();
+    let over = i128::from(frames) * i128::from(speed) * i128::from(source.num) * i128::from(den);
+    let unit = 100 * i128::from(source.den) * i128::from(num);
+    (over + unit - 1) / unit
+}
+
 pub(crate) fn needed<'a, T>(value: &'a Option<T>, what: &str) -> Result<&'a T, String> {
     value.as_ref().ok_or_else(|| format!("needs {what}"))
 }
@@ -320,14 +329,29 @@ impl Desk<'_> {
                 let clip = self.clip(step)?;
                 let (shot, media) = self.shot(step)?;
                 let frames = self.frames_of(clip.duration)?;
-                let source = eaten(frames, clip.speed_pct, media.frame_rate, self.rate())
-                    .ok_or("the frame rates do not fit")?;
+                // Another shot begins at normal speed, as in the app.
+                let speed = step.percent.unwrap_or(100);
+                let source = used(frames, speed, media.frame_rate, self.rate());
                 let start = self.source_start(step, shot, media, source)?;
-                vec![EditRequest::ReplaceSource {
+                let mut out = vec![EditRequest::ReplaceSource {
                     clip_id: clip.clip_id,
                     media_id: media.id,
                     source_in: source_time(media, start)?,
-                }]
+                }];
+                if speed != 100 {
+                    out.push(EditRequest::SetSpeed {
+                        clip_id: clip.clip_id,
+                        speed_pct: speed,
+                    });
+                }
+                let ramp = ramp_of(step)?.unwrap_or_default();
+                if ramp != clip.ramp {
+                    out.push(EditRequest::SetSpeedRamp {
+                        clip_id: clip.clip_id,
+                        ramp,
+                    });
+                }
+                out
             }
             "trim" => self.trim(step)?,
             "split" => {
@@ -348,6 +372,7 @@ impl Desk<'_> {
                     return Err("needs percent, ramp or curve".into());
                 }
                 if let Some(speed_pct) = step.percent.filter(|p| *p != clip.speed_pct) {
+                    self.enough_video(&clip, speed_pct)?;
                     out.push(EditRequest::SetSpeed {
                         clip_id: clip.clip_id,
                         speed_pct,
@@ -408,6 +433,39 @@ impl Desk<'_> {
         })
     }
 
+    /// A clip keeps its length at another speed, so a faster one needs more of
+    /// its video.
+    fn enough_video(&self, clip: &TimelineClip, speed: u16) -> Result<(), String> {
+        let Some(media) = self
+            .session
+            .media_list()
+            .iter()
+            .find(|m| m.id == clip.media_id)
+        else {
+            return Ok(());
+        };
+        let frames = self.frames_of(clip.duration)?;
+        let rate = media.frame_rate;
+        let (num, den) = (i128::from(rate.num), i128::from(rate.den));
+        let start = clip.source_in.num * num / (clip.source_in.den * den);
+        let left = i128::from(media.frame_count) - start;
+        let needed = used(frames, speed, rate, self.rate());
+        if needed <= left {
+            return Ok(());
+        }
+        let normal = used(frames, 100, rate, self.rate()).max(1);
+        let tenths = |frames: i128| {
+            let tenths = frames * den * 10 / num;
+            format!("{}.{}", tenths / 10, tenths % 10)
+        };
+        Err(format!(
+            "at {speed} percent this clip needs {} s of its video, but only {} s are left after its start. At most {} percent fit; or trim it shorter first, or replace it with an earlier from",
+            tenths(needed),
+            tenths(left),
+            left * 100 / normal
+        ))
+    }
+
     fn frames_of(&self, length: SeqTime) -> Result<u64, String> {
         self.rate()
             .seq_to_frame_exact(length)
@@ -432,8 +490,7 @@ impl Desk<'_> {
             .ok()
             .filter(|f| *f > 0)
             .ok_or("the clip would have no length")?;
-        let source = eaten(frames, speed, media.frame_rate, rate)
-            .ok_or("this speed and length do not fit the frame rates; try another length")?;
+        let source = used(frames, speed, media.frame_rate, rate);
         let start = self.source_start(step, shot, media, source)?;
         // Placed at normal speed; the speed step then takes in the rest.
         let plain =

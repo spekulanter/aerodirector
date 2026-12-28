@@ -18,6 +18,7 @@ use aero_api::{MediaDescriptor, MediaRole, edge_counts};
 use aero_core::{
     ids::MediaId,
     model::CreativeLook,
+    source::ExactTime,
     style::{Bars, ClipEffect, ClipMotion, ColorAdjust, SpeedRamp},
     time::Rational32,
 };
@@ -165,7 +166,8 @@ pub(crate) fn build(
     if decode_mode == DecodeMode::Cuda
         && (needs_software_frames(graph, &videos)
             || settings.output().is_some()
-            || videos.iter().any(|m| m.frame_rate != graph.frame_rate))
+            || videos.iter().any(|m| m.frame_rate != graph.frame_rate)
+            || graph.segments.iter().any(RenderSegment::is_uneven))
     {
         return Err(RenderError::IncompatibleDecodeMode(decode_mode));
     }
@@ -408,6 +410,9 @@ fn picture_chain(
     } else {
         tail
     };
+    // A clip that ends inside a frame of its video would play all of that
+    // frame, at quarter speed four frames of the film.
+    let held = held + if s.is_uneven() { 4 } else { 0 };
     if held > 0 {
         // The last frame is held when the source ends before the transition.
         chain.push_str(&format!(
@@ -448,7 +453,10 @@ fn extra_source_frames(s: &RenderSegment, m: &MediaDescriptor, rate: Rational32,
 /// unevenly.
 fn video_setpts(s: &RenderSegment, source: Rational32) -> String {
     let (num, den, speed) = (source.num, source.den, s.speed_pct);
-    let span = s.source_end_frame - s.source_first_frame;
+    let span = match s.source_span() {
+        ExactTime { num, den: 1 } => num.to_string(),
+        ExactTime { num, den } => format!("({num}/{den})"),
+    };
     let length = format!("({span}*{den}*100/({num}*{speed}))");
     if s.ramp == SpeedRamp::Freeze {
         // Faster than the average, so that there is time to stand still.
@@ -677,12 +685,9 @@ fn bar_height(bars: Bars, width: u32, height: u32) -> u32 {
 fn sound_chain(i: usize, s: &RenderSegment, m: &MediaDescriptor, own_sound: bool) -> String {
     if !m.has_audio || !own_sound {
         // No audio in source: synthesize silence of matching duration.
-        let duration_us = (i128::from(s.source_end_frame - s.source_first_frame)
-            * i128::from(m.frame_rate.den)
-            * 1_000_000
-            * 100
-            / i128::from(m.frame_rate.num)
-            / i128::from(s.speed_pct))
+        let span = s.source_span();
+        let duration_us = (span.num * i128::from(m.frame_rate.den) * 1_000_000 * 100
+            / (span.den * i128::from(m.frame_rate.num) * i128::from(s.speed_pct)))
         .max(1);
         return format!(
             "anullsrc=r=48000:cl=stereo,atrim=0:{}.{:04}[a{i}]",
@@ -696,7 +701,9 @@ fn sound_chain(i: usize, s: &RenderSegment, m: &MediaDescriptor, own_sound: bool
         i128::from(frame) * i128::from(m.frame_rate.den) * 1_000_000 / i128::from(m.frame_rate.num)
     };
     let start = at(s.source_first_frame).max(0);
-    let end = at(s.source_end_frame).max(1);
+    let spare = s.source_spare.num * i128::from(m.frame_rate.den) * 1_000_000
+        / (s.source_spare.den * i128::from(m.frame_rate.num));
+    let end = (at(s.source_end_frame) - spare).max(1);
     let mut filters = format!(
         "atrim=start={}.{:04}:end={}.{:04},asetpts=PTS-STARTPTS",
         start / 1_000_000,

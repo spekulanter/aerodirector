@@ -16,7 +16,7 @@ use aero_core::{
     ids::{ClipId, MediaId},
     source::ExactTime,
     style::{ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp},
-    time::{FLICKS_PER_SECOND, FrameRate, Rational32, SeqTime},
+    time::{FrameRate, Rational32, SeqTime},
 };
 use aero_media::runner::{ProcessRunner, ProcessSpec};
 use std::{
@@ -50,6 +50,9 @@ pub struct RenderSegment {
     pub duration: SeqTime,
     pub source_first_frame: i64,
     pub source_end_frame: i64,
+    /// Frames of the video from the first to the end that the clip does not
+    /// need. At most speeds it ends inside a frame, so this is a part of one.
+    pub source_spare: ExactTime,
     pub sequence_first_frame: i64,
     pub frame_count: u64,
     /// Constant playback speed in percent (100 = normal).
@@ -151,36 +154,10 @@ impl RenderGraph {
             let descriptor = media
                 .get(&clip.media_id)
                 .ok_or(RenderError::MissingMedia(clip.media_id))?;
-            let source_first = source_frame(
-                clip.source_in,
-                i64::from(descriptor.frame_rate.num),
-                i64::from(descriptor.frame_rate.den),
-            )?;
-            let source_end = source_frame(
-                clip.source_out,
-                i64::from(descriptor.frame_rate.num),
-                i64::from(descriptor.frame_rate.den),
-            )?;
-            if source_end <= source_first || seq_end <= seq_first {
+            if seq_end <= seq_first {
                 return Err(RenderError::InexactBoundary);
             }
-            let source_rate_num = i128::from(descriptor.frame_rate.num);
-            let source_rate_den = i128::from(descriptor.frame_rate.den);
-            let source_duration = i128::from(source_end - source_first)
-                .checked_mul(source_rate_den)
-                .and_then(|v| v.checked_mul(i128::from(FLICKS_PER_SECOND)))
-                .ok_or(RenderError::InexactBoundary)?;
-            // The source span is the sequence span times speed/100.
-            let sequence_duration = i128::from(clip.duration.0)
-                .checked_mul(source_rate_num)
-                .and_then(|v| v.checked_mul(i128::from(clip.speed_pct)))
-                .ok_or(RenderError::InexactBoundary)?;
-            let source_duration = source_duration
-                .checked_mul(100)
-                .ok_or(RenderError::InexactBoundary)?;
-            if source_duration != sequence_duration {
-                return Err(RenderError::InexactBoundary);
-            }
+            let cut = SourceCut::of(&clip, descriptor)?;
             let count =
                 u64::try_from(seq_end - seq_first).map_err(|_| RenderError::NonContiguous)?;
             total_frames = total_frames
@@ -193,8 +170,9 @@ impl RenderGraph {
                 source_out: clip.source_out,
                 seq_start: clip.sequence_start,
                 duration: clip.duration,
-                source_first_frame: source_first,
-                source_end_frame: source_end,
+                source_first_frame: cut.first,
+                source_end_frame: cut.end,
+                source_spare: cut.spare,
                 sequence_first_frame: seq_first,
                 frame_count: count,
                 speed_pct: u32::from(clip.speed_pct),
@@ -233,20 +211,71 @@ impl RenderGraph {
     }
 }
 
-fn source_frame(t: ExactTime, fps_num: i64, fps_den: i64) -> Result<i64, RenderError> {
-    t.validate().map_err(|_| RenderError::InexactBoundary)?;
-    let n = t
-        .num
-        .checked_mul(i128::from(fps_num))
-        .ok_or(RenderError::InexactBoundary)?;
-    let d = t
-        .den
-        .checked_mul(i128::from(fps_den))
-        .ok_or(RenderError::InexactBoundary)?;
-    if n % d != 0 {
-        return Err(RenderError::InexactBoundary);
+impl RenderSegment {
+    /// Frames of the video the clip plays, often with a part of a last one.
+    pub fn source_span(&self) -> ExactTime {
+        let whole = i128::from(self.source_end_frame - self.source_first_frame);
+        let ExactTime { num, den } = self.source_spare;
+        ExactTime::new(whole * den - num, den).unwrap_or(ExactTime { num: whole, den: 1 })
     }
-    i64::try_from(n / d).map_err(|_| RenderError::InexactBoundary)
+
+    /// Whether the clip ends inside a frame of its video.
+    pub(crate) fn is_uneven(&self) -> bool {
+        self.source_spare != ExactTime::ZERO
+    }
+
+    /// Its length as a decimal number.
+    #[allow(
+        clippy::float_arithmetic,
+        reason = "where a picture is, not when it is shown"
+    )]
+    pub(crate) fn source_length(&self) -> f64 {
+        let ExactTime { num, den } = self.source_span();
+        num as f64 / den as f64
+    }
+}
+
+/// Whole frames of a video that hold a clip.
+struct SourceCut {
+    first: i64,
+    end: i64,
+    spare: ExactTime,
+}
+
+impl SourceCut {
+    /// A clip may begin and end between two frames of its video: 100 frames of
+    /// the film at 135 percent are 135 frames, but 101 are 136.35.
+    fn of(clip: &aero_api::TimelineClip, video: &MediaDescriptor) -> Result<Self, RenderError> {
+        let inexact = || RenderError::InexactBoundary;
+        let (num, den) = (
+            i128::from(video.frame_rate.num),
+            i128::from(video.frame_rate.den),
+        );
+        let length = ExactTime::from_seq(clip.duration)
+            .scaled(i128::from(clip.speed_pct), 100)
+            .map_err(|_| inexact())?;
+        if clip.source_in.checked_add(length) != Ok(clip.source_out) {
+            return Err(inexact());
+        }
+        let start = clip.source_in.scaled(num, den).map_err(|_| inexact())?;
+        let span = length.scaled(num, den).map_err(|_| inexact())?;
+        // To the nearest frame, like the editor.
+        let first = (start.num * 2 + start.den).div_euclid(start.den * 2);
+        let mut end = first - (-span.num).div_euclid(span.den);
+        if first * start.den > start.num {
+            // Rounded up at the very end of the video there is one frame less.
+            end = end.min(i128::from(video.frame_count).max(first + 1));
+        }
+        if first < 0 || end <= first {
+            return Err(inexact());
+        }
+        Ok(Self {
+            first: i64::try_from(first).map_err(|_| inexact())?,
+            end: i64::try_from(end).map_err(|_| inexact())?,
+            spare: ExactTime::new((end - first) * span.den - span.num, span.den)
+                .map_err(|_| inexact())?,
+        })
+    }
 }
 
 fn midpoint_seek(frame: i64, fps_num: i32, fps_den: i32) -> Result<String, RenderError> {
@@ -1298,6 +1327,48 @@ mod tests {
         assert_eq!(g.segments[0].source_end_frame, 120);
     }
     #[test]
+    fn a_clip_may_end_inside_a_frame_of_its_video() {
+        let rate = Rational32::new(1, 30_000);
+        let (mut s, _) = session(FrameRate::Fps29_97, (30_000, 1001), rate);
+        s.apply_batch(
+            Rev(0),
+            vec![
+                append(1, 1, 30, 31, (30_000, 1001), rate),
+                EditRequest::SetSpeed {
+                    clip_id: ClipId(1),
+                    speed_pct: 135,
+                },
+            ],
+        )
+        .unwrap();
+        let size = OutputResolution {
+            width: 1,
+            height: 1,
+        };
+        let film = RenderGraph::from_session(&s, FrameRate::Fps29_97, size).unwrap();
+        let clip = &film.segments[0];
+        // 31 frames at 135 percent are 41.85 frames of the video.
+        assert_eq!((clip.source_first_frame, clip.source_end_frame), (30, 72));
+        assert_eq!(clip.source_spare, ExactTime::new(15, 100).unwrap());
+        assert_eq!(clip.source_span(), ExactTime::new(4185, 100).unwrap());
+        assert_eq!(clip.frame_count, 31);
+        // Cut in two, the second part begins inside a frame as well.
+        s.apply(
+            s.revision_state().revision,
+            EditRequest::Split {
+                clip_id: ClipId(1),
+                at: SeqTime(11 * FrameRate::Fps29_97.frame_flicks()),
+                right_clip_id: ClipId(2),
+            },
+        )
+        .unwrap();
+        let film = RenderGraph::from_session(&s, FrameRate::Fps29_97, size).unwrap();
+        // 14.85 frames later is nearest to the fifteenth.
+        assert_eq!(film.segments[1].source_first_frame, 45);
+        assert_eq!(film.segments[1].source_end_frame, 72);
+        assert_eq!(film.segments[1].frame_count, 20);
+    }
+    #[test]
     fn rejects_gap_and_inexact_source_frame() {
         let (mut s, descriptors) = session(
             FrameRate::Fps29_97,
@@ -1475,6 +1546,7 @@ mod tests {
                 duration: SeqTime(30 * FrameRate::Fps29_97.frame_flicks()),
                 source_first_frame: 0,
                 source_end_frame: 30,
+                source_spare: ExactTime::ZERO,
                 sequence_first_frame: 0,
                 frame_count: 30,
                 speed_pct: 100,
@@ -1684,6 +1756,7 @@ mod tests {
                 duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
                 source_first_frame: 0,
                 source_end_frame: 30,
+                source_spare: ExactTime::ZERO,
                 sequence_first_frame: 0,
                 frame_count: 30,
                 speed_pct: 100,

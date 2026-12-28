@@ -7,7 +7,7 @@ import { Desk } from './desk.ts';
 import type { Change } from './desk.ts';
 import { copyOf, keepTitlesInside, paste, split, startIn } from './edit.ts';
 import type { Copied } from './edit.ts';
-import { copiedGraphic, needsHold, putGraphic, withoutWaiting } from './graphics.ts';
+import { copiedGraphic, isSamePlace, needsHold, putGraphic, withoutWaiting } from './graphics.ts';
 import { codeOf } from './engine.ts';
 import type { Engine, Ideas, Mix, Screen, Shelf } from './engine.ts';
 import { linkShots } from './fromEngine.ts';
@@ -247,6 +247,16 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
 
   const apply = useCallback<FilmTools['apply']>(
     (label, change, options = {}) => {
+      // One that is taken away while it waits comes into the film first, so
+      // that a step back brings it again.
+      const waits = [...newest.current.values()];
+      const after = waits.length > 0 ? change(waits.reduce(putGraphic, desk.film)) : null;
+      for (const graphic of after ? waits : []) {
+        if (after?.graphics.some((g) => g.id === graphic.id)) continue;
+        newest.current.delete(graphic.id);
+        forgetDraft(graphic.id);
+        desk.apply('Grafika', (f) => putGraphic(f, graphic));
+      }
       desk.apply(
         label,
         (f) => {
@@ -258,10 +268,7 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
           const { film: settled, changed } = withoutWaiting(f, seen, next, onTheWay);
           for (const { id } of onTheWay) {
             const now = changed.get(id);
-            if (now === null) {
-              newest.current.delete(id);
-              forgetDraft(id);
-            } else if (now) {
+            if (now) {
               newest.current.set(id, now);
               draftGraphic(now);
             }
@@ -295,7 +302,14 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
       }
       // It may have been dragged on or taken away, and its words changed.
       const now = newest.current.get(graphic.id);
-      if (now?.place !== place || now.spots !== graphic.spots) return;
+      if (!now) {
+        // Taken away and brought back meanwhile, it still needs its place.
+        const back = desk.film.graphics.find((g) => g.id === graphic.id);
+        if (back && place.kind === 'shot' && isSamePlace(back, graphic) && needsHold(back, video(place.video)))
+          apply(label, (f) => putGraphic(f, { ...back, place: { ...place, keys } }), { join: true });
+        return;
+      }
+      if (now.place !== place || now.spots !== graphic.spots) return;
       newest.current.delete(graphic.id);
       apply(label, (f) => putGraphic(f, place.kind === 'shot' ? { ...now, place: { ...place, keys } } : now), { join: true });
       forgetDraft(graphic.id);

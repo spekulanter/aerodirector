@@ -24,6 +24,7 @@ pub(crate) fn segment(index: i64, transition: u64) -> RenderSegment {
         duration: SeqTime(30 * FRAME),
         source_first_frame: 100,
         source_end_frame: 130,
+        source_spare: ExactTime::ZERO,
         sequence_first_frame: index * 30,
         frame_count: 30,
         speed_pct: 100,

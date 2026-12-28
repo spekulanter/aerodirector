@@ -7,7 +7,7 @@ Send all steps of one idea in one call. Either every step happens (one undo) or 
 | add | shot | position (1 = first; default last), seconds, from (seconds into the shot), percent, ramp, motion, effect, transition, transition_seconds |
 | delete | clip (also a title) | |
 | move | clip, position | |
-| replace | clip, shot | from |
+| replace | clip, shot | from, percent, ramp, curve; without them the new shot plays at normal speed |
 | trim | clip, seconds (new length) | edge: end (default) or start |
 | split | clip, at (film time) | |
 | speed | clip, percent (25 to 800) | ramp: none, speed_up, slow_down, dip, surge, freeze; or curve: 3 to 9 numbers |
@@ -47,6 +47,7 @@ The day of filming: `filmed` of a video in the first page of `look_at_footage`. 
 Rules of the film:
 - Trimming, deleting and adding shift everything after it, so cuts leave the beat. Rebuild with `make_film` and `shots` when the music matters.
 - Slow motion needs enough frames: footage at 30 fps in a 30 fps film cannot go below 100. 60 fps footage can go to 50.
+- Another `percent` keeps the clip's length and start, so a faster clip needs more of its video: 5 s at 220 percent use 11 s. When too little is left, `replace` it with an earlier `from` and that `percent`, or `trim` it first.
 - A ramp keeps the clip's length and average speed: at 200 percent speed_up runs from 100 to 300. dip is the classic speed ramp (fast, slow on the subject, fast): at 250 percent it runs 400, 100, 400. surge is its opposite. freeze plays the clip and holds its last picture for the final third.
 - `curve` is a speed ramp of your own: numbers from the start of the clip to its end, 100 where it is fastest. `[100, 100, 15, 15, 100]` races in, floats over the subject in the middle and races out. Put the slow part where the subject is best. The clip keeps its length and average speed, so set a high `percent` (200 to 400) as well, or the slow part has too few pictures and jerks.
 - `motion` is a digital move for shots where the camera stands still. snap_in is a sudden zoom at the start, for a beat; the rolls tilt the horizon slowly.
