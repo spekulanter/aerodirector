@@ -116,24 +116,16 @@ fn letters(text: &str) -> i64 {
     i64::try_from(text.chars().count()).unwrap_or(i64::MAX)
 }
 
-/// A soft pool of shade behind the whole title. White letters need it over
-/// blossoms, clouds and white walls; over dark ground nobody notices it.
-fn shade(
-    out: &mut String,
-    times: &str,
-    fade: &str,
-    (left, right): (i64, i64),
-    (top, bottom): (i64, i64),
-) {
+/// One line drawn three times: a wide soft halo that follows the letters and
+/// keeps them readable over blossoms, clouds and white walls, a small shadow for
+/// a clean edge, then the text itself.
+fn line(out: &mut String, times: &str, tags: &str, size: i64, text: &str) {
+    let halo = size * 30 / 100;
     let _ = writeln!(
         out,
-        "Dialogue: 0,{times},T,,0,0,0,,{{\\an7\\pos(0,0)\\c&H000000&\\1a&H86&\\bord0\\blur60{fade}\\p1}}m {left} {top} l {right} {top} {right} {bottom} {left} {bottom}"
+        "Dialogue: 0,{times},T,,0,0,0,,{{{tags}\\1a&HFF&\\3c&H000000&\\3a&H78&\\bord{halo}\\blur{}}}{text}",
+        halo.min(60)
     );
-}
-
-/// One line drawn twice: a soft shadow that keeps it readable over bright sky,
-/// then the text itself.
-fn line(out: &mut String, times: &str, tags: &str, text: &str) {
     let _ = writeln!(
         out,
         "Dialogue: 1,{times},T,,0,0,0,,{{{tags}\\c&H000000&\\1a&H48&\\blur9}}{text}"
@@ -226,29 +218,7 @@ fn block(out: &mut String, title: &TimelineTitle, times: &str, length: i64) {
             )
         }
     };
-    let half = wide.min(room) / 2 + 30;
-    let middle = match align {
-        1 | 7 => x + half - 30,
-        _ => x,
-    };
-    let (top, bottom) = match align {
-        1 | 2 => (y - size, y),
-        7 => (y, y + size),
-        _ => (y - size / 2, y + size / 2),
-    };
-    let bottom = if sub.is_empty() {
-        bottom
-    } else {
-        sub_y.max(bottom)
-    };
-    shade(
-        out,
-        times,
-        &fade,
-        (middle - half, middle + half),
-        (top + size / 8, bottom - size / 8),
-    );
-    line(out, times, &tags, &literal(&main));
+    line(out, times, &tags, size, &literal(&main));
     if !sub.is_empty() {
         let late = (fade_in / 2).min(length / 6);
         let tags = format!(
@@ -261,7 +231,7 @@ fn block(out: &mut String, title: &TimelineTitle, times: &str, length: i64) {
             late + fade_in,
             length - fade_out,
         );
-        line(out, times, &tags, &literal(sub));
+        line(out, times, &tags, sub_size, &literal(sub));
     }
 }
 
@@ -291,8 +261,8 @@ mod tests {
         assert!(file.contains("0:01:01.50,0:01:04.50"), "{file}");
         assert!(file.contains("ZÁPAD NAD JAZEROM"));
         assert!(file.contains("leto 2026"));
-        // The shade, then a shadow and the letters for each line.
-        assert_eq!(file.matches("Dialogue:").count(), 5);
+        // A halo, a shadow and the letters for each line.
+        assert_eq!(file.matches("Dialogue:").count(), 6);
     }
 
     #[test]

@@ -10,7 +10,7 @@
 use crate::template::{Act, Template};
 use aero_analysis::{
     AnalysisReport,
-    shots::{ShotKind, likeness},
+    shots::{ShotKind, likeness, sample_quality},
 };
 use aero_api::{EditRequest, MediaDescriptor, ProjectSession, SessionError, ShotNote, ShotRole};
 use aero_core::{
@@ -26,8 +26,13 @@ use std::{borrow::Borrow, collections::BTreeSet};
 
 /// Most shots in one film.
 pub const MAX_FILM_SHOTS: usize = 80;
-/// Alike enough (0 to 1000) that a viewer sees the same shot twice.
-pub const SAME_PICTURE: u16 = 930;
+/// Alike enough (0 to 1000) that a viewer sees the same shot twice. Set by
+/// looking at pairs from real flights: over one place in one recording a much
+/// lower likeness already means the same view.
+pub const SAME_PICTURE: u16 = 740;
+const SAME_PICTURE_IN_ONE_VIDEO: u16 = 620;
+/// A moment of a shot below this quality (0 to 1000) is not worth showing.
+const POOR: u16 = 500;
 /// A digital move is added to shots slower than this at the picture edge
 /// (hundredths of a percent of the frame per second).
 const STANDS_STILL: u32 = 90;
@@ -51,6 +56,9 @@ pub struct FilmShot {
     pub issues: Vec<&'static str>,
     #[serde(skip)]
     pub fingerprint: String,
+    /// Quality (0 to 1000) of each measured moment, with its source frame.
+    #[serde(skip)]
+    pub moments: Vec<(u64, u16)>,
     pub note: Option<ShotNote>,
 }
 
@@ -78,6 +86,65 @@ impl FilmShot {
     fn frames(&self) -> i128 {
         i128::from(self.out_frame) - i128::from(self.in_frame)
     }
+
+    /// Whether a viewer would take the two for the same view.
+    pub fn looks_like(&self, other: &Self) -> bool {
+        let limit = if self.media_id == other.media_id {
+            SAME_PICTURE_IN_ONE_VIDEO
+        } else {
+            SAME_PICTURE
+        };
+        likeness(&self.fingerprint, &other.fingerprint) > limit
+    }
+
+    /// Where `source` frames of this shot look best: around its key frame, but
+    /// away from moments when the camera jerks. The start lies in `first..=latest`.
+    pub fn best_start(&self, source: i128, first: i128, latest: i128) -> i128 {
+        let latest = latest.max(first);
+        let middle = (i128::from(self.key_frame) - source / 2).clamp(first, latest);
+        let cost = |start: i128| -> i128 {
+            let bad: i128 = self
+                .moments
+                .iter()
+                .filter(|(frame, _)| (start..start + source).contains(&i128::from(*frame)))
+                .map(|(_, quality)| match *quality {
+                    ..POOR => 2000,
+                    quality => i128::from(820u16.saturating_sub(quality)),
+                })
+                .sum();
+            bad + (start - middle).abs()
+        };
+        // The cost changes only where a moment enters or leaves.
+        self.moments
+            .iter()
+            .flat_map(|(frame, _)| {
+                let frame = i128::from(*frame);
+                [frame, frame + 1, frame - source]
+            })
+            .filter(|start| (first..=latest).contains(start))
+            .chain([middle])
+            .min_by_key(|start| (cost(*start), (start - middle).abs()))
+            .unwrap_or(middle)
+    }
+
+    /// The longest stretch of `from..to` where the camera jerks or races, when
+    /// it is long enough to be seen.
+    pub fn rough_part(&self, from: u64, to: u64) -> Option<(u64, u64)> {
+        let inside: Vec<&(u64, u16)> = self
+            .moments
+            .iter()
+            .filter(|(frame, _)| (from..to).contains(frame))
+            .collect();
+        inside
+            .chunk_by(|a, b| (a.1 < POOR) == (b.1 < POOR))
+            .filter(|run| run.len() > 1 && run[0].1 < POOR)
+            .max_by_key(|run| run.len())
+            .map(|run| {
+                let last = run[run.len() - 1].0;
+                let step = (last - run[0].0) / (run.len() as u64 - 1);
+                (run[0].0, (last + step).min(to))
+            })
+    }
 }
 
 /// Every shot of the footage with its note, in the order it was filmed.
@@ -91,6 +158,15 @@ pub fn film_shots<R: Borrow<AnalysisReport>>(
         let Some((_, report)) = reports.iter().find(|(id, _)| *id == video.id) else {
             continue;
         };
+        let quality: Vec<(u64, u16)> = report
+            .borrow()
+            .samples
+            .iter()
+            .map(|s| {
+                let score = sample_quality(s).0.clamp(0, 1000);
+                (s.frame_index, u16::try_from(score).unwrap_or(0))
+            })
+            .collect();
         for (index, shot) in report.borrow().shots.iter().enumerate() {
             let (from, to) = (shot.source_in_frame, shot.source_out_frame);
             // The note that covers most of the shot, if it covers half of it.
@@ -120,6 +196,11 @@ pub fn film_shots<R: Borrow<AnalysisReport>>(
                 score: shot.score,
                 issues: shot.issues.iter().map(|i| i.name()).collect(),
                 fingerprint: shot.fingerprint.clone(),
+                moments: quality
+                    .iter()
+                    .filter(|(frame, _)| (from..to).contains(frame))
+                    .copied()
+                    .collect(),
                 note,
             });
         }
@@ -638,11 +719,8 @@ fn choose(
                 let Some((taken, _)) = taken else { continue };
                 let near = other.abs_diff(slot) == 1;
                 let taken = &shots[*taken];
-                let alike = likeness(&shot.fingerprint, &taken.fingerprint);
-                if alike > SAME_PICTURE {
+                if shot.looks_like(taken) {
                     value -= 700;
-                } else if near && alike > 850 {
-                    value -= 250;
                 }
                 if taken.media_id == shot.media_id {
                     value -= if near { 160 } else { 60 };
@@ -851,7 +929,7 @@ fn cut(
             }
         };
 
-        // The part around the key frame, leaving frames for the next
+        // The best part, leaving frames for the next
         // transition when the shot has them.
         let (first, last) = (i128::from(shot.in_frame), i128::from(shot.out_frame));
         let tail = eaten(usual_beat.min(30), speed, shot.rate, request.rate).unwrap_or(0);
@@ -861,8 +939,8 @@ fn cut(
         } else {
             last - source
         };
-        let in_frame = (i128::from(shot.key_frame) - source / 2)
-            .clamp(first, latest.max(first))
+        let in_frame = shot
+            .best_start(source, first, latest)
             // A shot shorter than its slot may borrow from the video itself.
             .min(i128::from(shot.media_frames) - source)
             .max(0);

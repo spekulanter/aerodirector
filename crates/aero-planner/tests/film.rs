@@ -1,5 +1,6 @@
 use aero_analysis::{
-    AnalysisReport, REPORT_VERSION,
+    AnalysisReport, REPORT_VERSION, SampleMetrics,
+    motion::{CameraMotion, Track},
     shots::{Shot, ShotKind},
 };
 use aero_api::{EditRequest, MediaDescriptor, ProjectSession, Resolution, ShotNote, ShotRole};
@@ -388,6 +389,36 @@ fn a_second_take_of_the_same_view_is_left_out() {
         })
         .count();
     assert!(twins <= 1, "{twins} times the same picture");
+}
+
+#[test]
+fn a_clip_avoids_the_moment_when_the_camera_jerks() {
+    let (clips, mut reports) = footage(1);
+    let calm = CameraMotion {
+        pan: 300,
+        ..CameraMotion::default()
+    };
+    // The first shot starts with two seconds of a whipped camera.
+    reports[0].1.samples = (0..120)
+        .map(|n| SampleMetrics {
+            frame_index: n * 15,
+            mean_luma: 120,
+            clipped_per_mille: 0,
+            sharpness: 900,
+            motion: 10,
+            track: if n < 4 { Track::Lost } else { Track::Ok(calm) },
+            telemetry: None,
+        })
+        .collect();
+    let shots = film_shots(&clips, &reports, &[]);
+    let shot = &shots[0];
+    // Eight of ten seconds are wanted; centred they would begin in the whip.
+    let start = shot.best_start(240, 0, 60);
+    assert!(start > 45, "{start}");
+    assert_eq!(shot.rough_part(30, 270), Some((30, 60)));
+    assert_eq!(shot.rough_part(u64::try_from(start).unwrap(), 300), None);
+    // A calm shot keeps its clearest picture in the middle.
+    assert_eq!(shots[1].best_start(120, 300, 480), 390);
 }
 
 #[test]

@@ -35,7 +35,6 @@ function TitleView({ title, at, length }: { title: Title; at: number; length: nu
   const size = Math.max(24, face.size * shrink);
   return (
     <div className={`title-place ${title.place}`} style={{ opacity }}>
-      <div className="title-shade" />
       <strong
         style={{
           fontFamily: `"${face.font}"`,

@@ -194,7 +194,12 @@ pub(crate) fn build(
         ));
         // Mix music with clip audio: duration=first uses clip audio length,
         // normalize=0 preserves original levels without renormalization.
-        steps.push("[outa][bgm]amix=inputs=2:duration=first:normalize=0[outa]".into());
+        // The limiter keeps loud tracks from distorting; the last bit of room is
+        // for what AAC adds.
+        steps.push(
+            "[outa][bgm]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.84:level=0:latency=1[outa]"
+                .into(),
+        );
     }
     if !finishing.is_empty() {
         steps.push(format!("[film]{}[outv]", finishing.join(",")));

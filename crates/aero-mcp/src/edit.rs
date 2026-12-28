@@ -153,8 +153,8 @@ impl Desk<'_> {
         Ok((shot, media))
     }
 
-    /// First source frame for `frames` film frames of a shot: as asked, or so
-    /// that the clearest frame is in the middle.
+    /// First source frame for `frames` film frames of a shot: as asked, or the
+    /// best part of the shot.
     fn source_start(
         &self,
         step: &Step,
@@ -168,9 +168,10 @@ impl Desk<'_> {
                 i128::from(shot.in_frame)
                     + i128::from(from.0) * i128::from(rate.num) / (1000 * i128::from(rate.den))
             }
-            None => (i128::from(shot.key_frame) - source / 2)
-                .min(i128::from(shot.out_frame) - source)
-                .max(i128::from(shot.in_frame)),
+            None => {
+                let first = i128::from(shot.in_frame);
+                shot.best_start(source, first, i128::from(shot.out_frame) - source)
+            }
         };
         if start < 0 || start + source > i128::from(media.frame_count) {
             return Err(format!(

@@ -108,8 +108,22 @@ Creative library, built so far (the original "dissolve only, one look" list is o
 - Creative One Tap ("Surprise me"): a seeded director with five recipes (pace, transition family,
   look, slow motion, music mood), cuts on a beat grid with an intro/build/peak/outro arc, and music
   composed for the cut by `aero-music`, applied as one undoable edit. Same seed, same film.
-- Not built yet: titles and text overlays (the model has the type; no renderer or UI), speed ramps
-  inside a clip, beat detection of user-supplied music, MCP access to creative One Tap.
+
+## Rebuild (branch `prestavba`, from 2026-12-27)
+
+One project makes one short 16:9 film. Two modes over the same film, **quick cut** and **Studio**,
+and an AI director that can do everything both can.
+
+- [x] The app sees the footage: camera moves, shots, sharpness, exposure, look-alikes, without
+      telemetry, so any drone works.
+- [x] AI tools that look, choose, assemble and check (see [`AI_CONTROL.md`](AI_CONTROL.md)).
+- [x] Eight film templates as data, beats and high point of the person's own music, one colour
+      table for preview and export, titles, speed ramps, soft picture motion, grain, vignette, bars.
+- [x] New look to click through on demo data: open the interface with `?novy`.
+- [ ] The owner approves the look.
+- [ ] The new look runs on the real project; the old screens and calculators go.
+- [ ] Missing Studio functions: multi-select, copy, several titles at once.
+- [ ] Installer, shortcuts, accessibility.
 
 ## Status
 

@@ -151,13 +151,11 @@ html.next #storage-calc-root { display: none; }
 
 .titles { position: absolute; inset: 0; pointer-events: none; }
 .title-place { position: absolute; display: flex; flex-direction: column; color: #fcfaf6; white-space: nowrap; }
-.title-place strong { position: relative; font-weight: 400; text-shadow: 0 0 0.12em rgb(0 0 0 / 60%), 0 0 0.3em rgb(0 0 0 / 45%); }
-.title-place span { position: relative; font-family: 'Barlow'; font-weight: 500; text-shadow: 0 0 0.25em rgb(0 0 0 / 70%); }
-.title-shade { position: absolute; inset: 0 -2%; background: rgb(0 0 0 / 47%); filter: blur(3.1cqw); }
+/* The same halo, shadow and letters as in the export. */
+.title-place strong { position: relative; font-weight: 400; text-shadow: 0 0 0.1em rgb(0 0 0 / 62%), 0 0 0.45em rgb(0 0 0 / 50%), 0 0 0.9em rgb(0 0 0 / 42%); }
+.title-place span { position: relative; font-family: 'Barlow'; font-weight: 500; text-shadow: 0 0 0.2em rgb(0 0 0 / 62%), 0 0 0.7em rgb(0 0 0 / 55%); }
 .title-place.center { inset: 0; align-items: center; justify-content: center; }
-.title-place.center .title-shade { inset: 42% 26%; }
 .title-place.lower_center { left: 0; right: 0; bottom: 14%; align-items: center; }
-.title-place.lower_center .title-shade { inset: 0 28%; }
 .title-place.lower_left { left: 6.8%; bottom: 14%; }
 .title-place.upper_left { left: 6.8%; top: 16.7%; }
 

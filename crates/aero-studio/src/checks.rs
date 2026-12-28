@@ -2,11 +2,10 @@
 //! so a director can fix exactly what is wrong.
 
 use crate::Studio;
-use aero_analysis::shots::likeness;
 use aero_api::{ProjectSession, ShotRole};
 use aero_core::time::{FrameRate, SeqTime};
 use aero_media::runner::quiet_command;
-use aero_planner::{FilmShot, SAME_PICTURE, is_smooth};
+use aero_planner::{FilmShot, is_smooth};
 use aero_render::{OutputResolution, RenderGraph, RenderSegment};
 use serde::Serialize;
 use std::{collections::BTreeMap, path::Path};
@@ -153,7 +152,7 @@ pub fn check_film(
             if a.media_id == b.media_id && shared > 0 {
                 repeated.push(format!("{} and {}", names[i], names[j]));
             } else if let (Some(x), Some(y)) = (shot_of(shots, a), shot_of(shots, b))
-                && likeness(&x.fingerprint, &y.fingerprint) > SAME_PICTURE
+                && x.looks_like(y)
                 && x.id != y.id
             {
                 alike.push(format!("{} and {}", names[i], names[j]));
@@ -172,7 +171,7 @@ pub fn check_film(
         alike.is_empty(),
         "none alike",
         list(&alike),
-        "replace one of the two clips with another view",
+        "replace one of the two clips with another view; when the footage has no other, make the film shorter",
     ));
 
     let jerky = which(&|_, s| {
@@ -213,14 +212,27 @@ pub fn check_film(
         "replace these clips",
     ));
 
-    let unsteady =
-        which(&|_, s| shot_of(shots, s).is_some_and(|shot| shot.issues.contains(&"shaky")));
+    // Only the part that is shown counts, not the whole shot.
+    let unsteady: Vec<String> = segments
+        .iter()
+        .zip(&names)
+        .filter_map(|(s, name)| {
+            let from = u64::try_from(s.source_first_frame).ok()?;
+            let to = u64::try_from(s.source_end_frame).ok()?;
+            let shot = shot_of(shots, s)?;
+            let (start, end) = shot.rough_part(from, to)?;
+            // From source frames to the time inside the clip.
+            let long = (to - from).max(1);
+            let inside = |frame: u64| seconds(rate, s.frame_count * (frame - from) / long);
+            Some(format!("{name} ({} to {})", inside(start), inside(end)))
+        })
+        .collect();
     checks.push(Check::new(
         "camera is steady",
         unsteady.is_empty(),
-        "no shaky shots",
+        "no part where the camera shakes, jerks or races",
         list(&unsteady),
-        "replace these clips, or play them faster",
+        "replace these clips with the same shot and another `from`, or with another shot",
     ));
 
     let hidden: Vec<String> = view

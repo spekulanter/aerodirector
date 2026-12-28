@@ -229,6 +229,29 @@ fn answers() -> bool {
     .is_ok()
 }
 
+/// Open the app the way a click on its icon does. Started directly it would be a
+/// part of the AI program: it would hold that program's pipes open, close
+/// together with it and, under a packaged one, see another settings folder.
+fn start_app() -> Result<(), String> {
+    let app = std::env::current_exe().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let mut command = {
+        let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        let mut explorer = std::process::Command::new(PathBuf::from(windows).join("explorer.exe"));
+        explorer.arg(app);
+        explorer
+    };
+    #[cfg(not(windows))]
+    let mut command = std::process::Command::new(app);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| "AeroDirector is closed and could not be started".into())
+}
+
 fn find_app() -> Result<AppAddress, String> {
     let settings = std::env::var_os("APPDATA")
         .map(|dir| PathBuf::from(dir).join(IDENTIFIER).join("mcp.json"))
@@ -240,13 +263,7 @@ fn find_app() -> Result<AppAddress, String> {
              the AI connection in the AI panel, then call again.",
         )?;
     if !answers() {
-        let app = std::env::current_exe().map_err(|e| e.to_string())?;
-        std::process::Command::new(app)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "AeroDirector is closed and could not be started")?;
+        start_app()?;
         let until = Instant::now() + Duration::from_secs(20);
         while !answers() {
             if Instant::now() > until {
