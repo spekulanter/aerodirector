@@ -1,0 +1,793 @@
+//! What the interface shows and does: the films on this computer, the open
+//! film, its footage, its music and changes of it.
+//!
+//! The interface hands over the whole film as it should be; the session turns
+//! what differs into one undo step. The AI's tools work on the same session and
+//! the interface hears about it through `project-changed`.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::Ordering,
+    time::{Duration, UNIX_EPOCH},
+};
+
+use aero_api::{
+    ArrangedClip, ArrangedTitle, Arrangement, MediaDescriptor, ProjectSession, Resolution,
+    RevisionState, ShotNote, ShotRole, TimelineView,
+};
+use aero_core::{
+    history::Rev,
+    ids::{MediaId, ProjectId},
+    style::ColorAdjust,
+    time::{FrameRate, SeqTime},
+};
+use aero_planner::FilmPlan;
+use aero_studio::{
+    FilmBase, FilmOrder, FootageCards, MusicChoice, TemplateCard, TemplateChoice, TrackCard,
+};
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use tauri::{AppHandle, Manager, State};
+
+use super::{ApiError, AppState, OpenProject, PROJECT_IDS, autosave, jobs, lock, mcp, open_error};
+
+/// File of a film inside its own folder.
+const FILE: &str = "film.aero.json";
+/// Films offered on the first screen.
+const MOST_FILMS: usize = 24;
+/// Films opened from elsewhere that are remembered.
+const MOST_KNOWN: usize = 40;
+/// How long one look at the footage waits for something new.
+const PATIENCE: Duration = Duration::from_millis(900);
+
+pub(crate) fn fail(code: &str, message: impl Into<String>) -> ApiError {
+    ApiError {
+        code: code.into(),
+        message: message.into(),
+    }
+}
+
+pub(crate) fn no_project() -> ApiError {
+    fail("no_project", "no project is open")
+}
+
+/// The open film, everything that is quick to tell.
+#[derive(Serialize, Type)]
+pub struct FilmScreen {
+    pub name: String,
+    pub path: Option<String>,
+    pub revision: RevisionState,
+    /// Steps that can be taken back.
+    pub undo_depth: u32,
+    pub timeline: TimelineView,
+    pub media: Vec<MediaDescriptor>,
+    pub sequence: (FrameRate, Resolution),
+    pub music: Option<ScreenMusic>,
+    /// Videos that are not where they used to be.
+    pub missing_media: Vec<MediaId>,
+}
+
+#[derive(Serialize, Type)]
+pub struct ScreenMusic {
+    pub file_path: String,
+    pub volume_db: f64,
+    pub start: SeqTime,
+}
+
+pub(crate) fn name_of(session: &ProjectSession, path: Option<&Path>) -> String {
+    session
+        .ui_state()
+        .get("name")
+        .and_then(|n| n.as_str())
+        .map(str::to_owned)
+        .or_else(|| {
+            // Older projects have only a file name.
+            let path = path?;
+            let stem = path.file_stem()?.to_string_lossy().replace(".aero", "");
+            if stem == "film" {
+                Some(path.parent()?.file_name()?.to_string_lossy().into_owned())
+            } else {
+                Some(stem)
+            }
+        })
+        .unwrap_or_else(|| "Nový film".into())
+}
+
+fn set_name(session: &mut ProjectSession, name: &str) {
+    let mut ui = session.ui_state().clone();
+    if !ui.is_object() {
+        ui = serde_json::json!({});
+    }
+    ui["name"] = name.into();
+    session.set_ui_state(ui);
+}
+
+fn screen_of(project: &OpenProject) -> Result<FilmScreen, ApiError> {
+    let session = &project.session;
+    Ok(FilmScreen {
+        name: name_of(session, project.path.as_deref()),
+        path: project
+            .path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
+        revision: session.revision_state(),
+        undo_depth: u32::try_from(session.undo_depth()).unwrap_or(u32::MAX),
+        timeline: session.timeline_view()?,
+        media: session.media_list().to_vec(),
+        sequence: session.sequence_settings(),
+        music: session.background_music().map(|m| ScreenMusic {
+            file_path: m.file_path.to_string_lossy().into_owned(),
+            volume_db: m.volume_db,
+            start: m.start,
+        }),
+        missing_media: session
+            .media_list()
+            .iter()
+            .filter(|m| !m.original_path.is_file())
+            .map(|m| m.id)
+            .collect(),
+    })
+}
+
+/// Videos without a small copy are played as they are.
+fn allow_videos(app: &AppHandle, session: &ProjectSession) {
+    for media in session.media_list() {
+        let shown = media.proxy_path.as_ref().unwrap_or(&media.original_path);
+        let _ = app.asset_protocol_scope().allow_file(shown);
+    }
+    if let Some(music) = session.background_music() {
+        let _ = app.asset_protocol_scope().allow_file(&music.file_path);
+    }
+}
+
+pub(crate) fn with_project<T>(
+    state: &AppState,
+    work: impl FnOnce(&mut OpenProject) -> Result<T, ApiError>,
+) -> Result<T, ApiError> {
+    let mut guard = lock(state)?;
+    work(guard.as_mut().ok_or_else(no_project)?)
+}
+
+/// Runs work that takes a while away from the window.
+pub(crate) async fn aside<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
+) -> Result<T, ApiError> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|_| fail("internal", "the work stopped unexpectedly"))?
+}
+
+// ---- Films on this computer
+
+#[derive(Serialize, Type)]
+pub struct FilmEntry {
+    pub path: String,
+    pub name: String,
+    pub shots: u32,
+    pub milliseconds: u32,
+    /// Seconds since 1970.
+    pub changed: u32,
+    pub picture: Option<String>,
+}
+
+fn films_folder(app: &AppHandle) -> Result<PathBuf, ApiError> {
+    app.path()
+        .video_dir()
+        .or_else(|_| app.path().document_dir())
+        .map(|dir| dir.join("AeroDirector"))
+        .map_err(|_| fail("internal", "videos folder"))
+}
+
+fn known_file(app: &AppHandle) -> Result<PathBuf, ApiError> {
+    app.path()
+        .app_config_dir()
+        .map(|dir| dir.join("films.json"))
+        .map_err(|_| fail("internal", "config dir"))
+}
+
+fn known(app: &AppHandle) -> Vec<PathBuf> {
+    known_file(app)
+        .ok()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// Remember films that are not in the usual folder.
+fn remember(app: &AppHandle, path: &Path) {
+    let usual = films_folder(app).is_ok_and(|dir| path.starts_with(dir));
+    if usual {
+        return;
+    }
+    let mut all = known(app);
+    all.retain(|p| p != path);
+    all.insert(0, path.to_path_buf());
+    all.truncate(MOST_KNOWN);
+    if let (Ok(file), Ok(text)) = (known_file(app), serde_json::to_vec(&all)) {
+        let _ = file.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(file, text);
+    }
+}
+
+fn changed(path: &Path) -> u32 {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .and_then(|d| u32::try_from(d.as_secs()).ok())
+        .unwrap_or(0)
+}
+
+fn entry(app: &AppHandle, path: &Path) -> Option<FilmEntry> {
+    let session = ProjectSession::open(path).ok()?;
+    let view = session.timeline_view().ok()?;
+    let length: i64 = view.clips.iter().map(|c| c.duration.0).sum();
+    // The first shot without a title over it says most about the film.
+    let shown = view.clips.get(1).or(view.clips.first());
+    let picture = shown
+        .and_then(|c| {
+            let media = session.media_list().iter().find(|m| m.id == c.media_id)?;
+            mcp::studio(app).ok()?.picture_near(media, c.source_in)
+        })
+        .or_else(|| {
+            let thumbnails = jobs::thumbnails(session.media_list());
+            thumbnails.first().map(|t| PathBuf::from(&t.path))
+        })
+        .filter(|p| p.is_file());
+    Some(FilmEntry {
+        name: name_of(&session, Some(path)),
+        path: path.to_string_lossy().into_owned(),
+        shots: u32::try_from(view.clips.len()).unwrap_or(0),
+        milliseconds: u32::try_from(length / 705_600).unwrap_or(0),
+        changed: changed(path),
+        picture: picture.map(|p| p.to_string_lossy().into_owned()),
+    })
+}
+
+/// The films of this computer, the last changed first.
+#[tauri::command]
+#[specta::specta]
+pub async fn films(app: AppHandle) -> Result<Vec<FilmEntry>, ApiError> {
+    aside(move || {
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(films_folder(&app)?)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|e| e.path().join(FILE))
+            .chain(known(&app))
+            .filter(|p| p.is_file())
+            .collect();
+        paths.sort_by_key(|p| std::cmp::Reverse(changed(p)));
+        paths.dedup();
+        paths.truncate(MOST_FILMS);
+        Ok(paths.iter().filter_map(|p| entry(&app, p)).collect())
+    })
+    .await
+}
+
+/// A folder name Windows accepts.
+pub(crate) fn folder_name(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let short: String = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = short.chars().take(60).collect();
+    let short = short.trim_matches(['.', ' ']).to_owned();
+    if short.is_empty() {
+        "Film".into()
+    } else {
+        short
+    }
+}
+
+/// The folder the videos come from often says what the film is about.
+fn first_name(paths: &[PathBuf]) -> String {
+    let folder = paths.first().and_then(|p| {
+        if p.is_dir() {
+            p.file_name()
+        } else {
+            p.parent().and_then(Path::file_name)
+        }
+    });
+    folder
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| {
+            let camera = n.to_ascii_uppercase();
+            // Folders a drone or a card makes itself.
+            !(camera.contains("DCIM")
+                || camera.contains("MEDIA")
+                || camera.starts_with("DJI")
+                || camera.starts_with("DRON")
+                || n.chars().all(|c| !c.is_alphabetic()))
+        })
+        .unwrap_or_else(|| "Nový film".into())
+}
+
+fn first_video(paths: &[PathBuf]) -> Option<PathBuf> {
+    jobs::discover_folders(paths).ok()?.into_iter().next()
+}
+
+/// The film keeps the rhythm of the footage: its frame rate up to 30 pictures
+/// per second, so that faster footage can be slowed down.
+fn film_rate(video: Option<&Path>) -> FrameRate {
+    let Some(facts) = video.and_then(|v| aero_media::import::probe_facts(v).ok()) else {
+        return FrameRate::Fps29_97;
+    };
+    let (num, den) = (
+        i64::from(facts.frame_rate.num),
+        i64::from(facts.frame_rate.den),
+    );
+    let near = |rate: FrameRate, times: i64| {
+        let (n, d) = rate.fps();
+        n * den * times == num * d
+    };
+    for rate in [
+        FrameRate::Fps23_976,
+        FrameRate::Fps24,
+        FrameRate::Fps25,
+        FrameRate::Fps29_97,
+        FrameRate::Fps30,
+    ] {
+        if [1, 2, 4].iter().any(|times| near(rate, *times)) {
+            return rate;
+        }
+    }
+    FrameRate::Fps29_97
+}
+
+/// Start a film and save it at once, so nothing is ever lost.
+#[tauri::command]
+#[specta::specta]
+pub async fn film_new(app: AppHandle, paths: Vec<String>) -> Result<FilmScreen, ApiError> {
+    aside(move || {
+        let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        let rate = film_rate(first_video(&paths).as_deref());
+        let name = first_name(&paths);
+        let films = films_folder(&app)?;
+        let cannot = |_| fail("io", "the film could not be saved");
+        std::fs::create_dir_all(&films).map_err(cannot)?;
+        let base = folder_name(&name);
+        let (folder, name) = (1..1000)
+            .map(|n| {
+                if n == 1 {
+                    (films.join(&base), name.clone())
+                } else {
+                    (films.join(format!("{base} {n}")), format!("{name} {n}"))
+                }
+            })
+            // Creating it is the only sure way to know that it is free.
+            .find(|(folder, _)| std::fs::create_dir(folder).is_ok())
+            .ok_or_else(|| fail("io", "the film could not be saved"))?;
+        let mut session = ProjectSession::new(
+            ProjectId(PROJECT_IDS.fetch_add(1, Ordering::Relaxed)),
+            rate,
+            Resolution {
+                width: 1920,
+                height: 1080,
+            },
+        );
+        set_name(&mut session, &name);
+        let path = folder.join(FILE);
+        session.save(&path)?;
+        show(&app, session, path)
+    })
+    .await
+}
+
+fn show(app: &AppHandle, session: ProjectSession, path: PathBuf) -> Result<FilmScreen, ApiError> {
+    allow_videos(app, &session);
+    let state = app.state::<AppState>();
+    let mut guard = lock(&state)?;
+    state.jobs.cancel_all();
+    let project = guard.insert(OpenProject {
+        epoch: PROJECT_IDS.fetch_add(1, Ordering::Relaxed),
+        session,
+        path: Some(path),
+        dirty: false,
+    });
+    screen_of(project)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn film_open(app: AppHandle, path: String) -> Result<FilmScreen, ApiError> {
+    aside(move || {
+        let session = ProjectSession::open(&path).map_err(|e| open_error(&path, e))?;
+        let path = PathBuf::from(path);
+        remember(&app, &path);
+        show(&app, session, path)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn film_screen(app: AppHandle, state: State<'_, AppState>) -> Result<FilmScreen, ApiError> {
+    with_project(&state, |project| {
+        allow_videos(&app, &project.session);
+        screen_of(project)
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn film_rename(state: State<'_, AppState>, name: String) -> Result<FilmScreen, ApiError> {
+    let name: String = name.trim().chars().take(80).collect();
+    if name.is_empty() {
+        return Err(fail("invalid_edit", "a film needs a name"));
+    }
+    with_project(&state, |project| {
+        set_name(&mut project.session, &name);
+        autosave(project)?;
+        screen_of(project)
+    })
+}
+
+// ---- Footage, music and templates
+
+/// The shots found so far. Waits a moment for news, so the interface can ask
+/// again and again while `pending` has something.
+#[tauri::command]
+#[specta::specta]
+pub async fn film_footage(app: AppHandle) -> Result<FootageCards, ApiError> {
+    aside(move || {
+        let state = app.state::<AppState>();
+        let base = with_project(&state, |p| Ok(FilmBase::of(&p.session)?))?;
+        let studio = mcp::studio(&app)?;
+        let footage = studio.footage(&base.media, PATIENCE);
+        Ok(studio.footage_cards(&base, &footage))
+    })
+    .await
+}
+
+/// How good the person finds a shot, from 1 (leave it out) to 5.
+#[tauri::command]
+#[specta::specta]
+pub async fn film_rate_shot(app: AppHandle, shot: String, rating: u8) -> Result<(), ApiError> {
+    aside(move || {
+        let state = app.state::<AppState>();
+        let base = with_project(&state, |p| Ok(FilmBase::of(&p.session)?))?;
+        let studio = mcp::studio(&app)?;
+        let footage = studio.footage(&base.media, Duration::ZERO);
+        let found = base
+            .shots(&footage.reports)
+            .into_iter()
+            .find(|s| s.id == shot)
+            .ok_or_else(|| fail("unknown_shot", "there is no such shot"))?;
+        let old = found.note;
+        let note = ShotNote {
+            media_id: found.media_id,
+            source_in_frame: found.in_frame,
+            source_out_frame: found.out_frame,
+            rating: rating.clamp(1, 5),
+            role: old.as_ref().map_or(ShotRole::Build, |n| n.role),
+            subject: old.as_ref().map(|n| n.subject.clone()).unwrap_or_default(),
+            note: old.map(|n| n.note).unwrap_or_default(),
+        };
+        with_project(&state, |project| {
+            project.session.note_shots(vec![note])?;
+            autosave(project)
+        })
+    })
+    .await
+}
+
+#[derive(Serialize, Type)]
+pub struct FilmLibrary {
+    pub tracks: Vec<TrackCard>,
+    pub templates: Vec<TemplateCard>,
+}
+
+/// The music of the library and the styles. The first time every track is
+/// listened to, which takes a while.
+#[tauri::command]
+#[specta::specta]
+pub async fn film_library(app: AppHandle) -> Result<FilmLibrary, ApiError> {
+    aside(move || {
+        let studio = mcp::studio(&app)?;
+        Ok(FilmLibrary {
+            tracks: studio.track_cards(),
+            templates: studio.template_cards(),
+        })
+    })
+    .await
+}
+
+/// Put copies of songs into the library. The originals stay as they are.
+#[tauri::command]
+#[specta::specta]
+pub async fn music_add(app: AppHandle, paths: Vec<String>) -> Result<Vec<String>, ApiError> {
+    aside(move || {
+        let studio = mcp::studio(&app)?;
+        paths
+            .iter()
+            .map(|p| {
+                studio
+                    .add_music(Path::new(p))
+                    .map_err(|e| fail("music_failed", e.to_string()))
+            })
+            .collect()
+    })
+    .await
+}
+
+// ---- Changes
+
+/// Make the film exactly this. `film.music.file_path` is a name from the
+/// library, or the name of the music that already plays.
+#[tauri::command]
+#[specta::specta]
+pub fn film_arrange(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    expected_revision: Rev,
+    mut film: Arrangement,
+) -> Result<FilmScreen, ApiError> {
+    let studio = mcp::studio(&app)?;
+    with_project(&state, |project| {
+        if let Some(music) = &mut film.music {
+            let playing = project.session.background_music().map(|m| &m.file_path);
+            music.file_path = match playing {
+                Some(path) if path.file_name() == music.file_path.file_name() => path.clone(),
+                _ => studio
+                    .music_path(&music.file_path.to_string_lossy())
+                    .map_err(|e| fail("music_failed", e.to_string()))?,
+            };
+            let _ = app.asset_protocol_scope().allow_file(&music.file_path);
+        }
+        let revision = project.session.arrange(expected_revision, &film)?;
+        if revision != expected_revision {
+            autosave(project)?;
+        }
+        screen_of(project)
+    })
+}
+
+/// What the person wants when no AI directs.
+#[derive(Deserialize, Type)]
+pub struct FilmWish {
+    pub template: String,
+    pub seconds: u32,
+    pub title: String,
+    /// "auto", "none", "compose" or a file of the library.
+    pub music: String,
+    /// Another number gives another film.
+    pub variant: u32,
+    /// Also give up shots and titles the person changed.
+    pub replace_own: bool,
+}
+
+fn arrangement(plan: &FilmPlan) -> Arrangement {
+    let short = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
+    Arrangement {
+        clips: plan
+            .clips
+            .iter()
+            .map(|c| ArrangedClip {
+                clip_id: c.clip_id,
+                media_id: c.media_id,
+                from: short(c.in_frame),
+                frames: short(c.frames),
+                speed_pct: c.speed_pct,
+                ramp: c.ramp,
+                motion: c.motion,
+                look: aero_core::model::CreativeLook::None,
+                adjust: ColorAdjust::default(),
+                transition_frames: short(c.transition_frames),
+                transition_kind: c.transition,
+                protected: false,
+            })
+            .collect(),
+        titles: plan
+            .title
+            .iter()
+            .map(|t| ArrangedTitle {
+                clip_id: t.clip_id,
+                text: t.text.clone(),
+                design: t.design.clone(),
+                at: short(t.at_frame),
+                frames: short(t.frames),
+            })
+            .collect(),
+        look: plan.template.look,
+        adjust: ColorAdjust::default(),
+        finish: plan.finish,
+        music: None,
+    }
+}
+
+/// Make a whole film without an AI: the measured quality, the person's stars
+/// and the style decide.
+#[tauri::command]
+#[specta::specta]
+pub async fn film_make(app: AppHandle, wish: FilmWish) -> Result<FilmScreen, ApiError> {
+    aside(move || {
+        let state = app.state::<AppState>();
+        let (base, own) = with_project(&state, |p| {
+            let view = p.session.timeline_view()?;
+            let own = view.clips.iter().filter(|c| c.protected).count()
+                + view.titles.iter().filter(|t| t.protected).count();
+            Ok((FilmBase::of(&p.session)?, own))
+        })?;
+        if own > 0 && !wish.replace_own {
+            return Err(fail("own_changes", own.to_string()));
+        }
+        let studio = mcp::studio(&app)?;
+        let footage = studio.footage(&base.media, Duration::from_secs(600));
+        let shots = base.shots(&footage.reports);
+        let order = FilmOrder {
+            template: TemplateChoice::Id(wish.template),
+            seconds: Some(wish.seconds),
+            picks: Vec::new(),
+            title: wish.title.trim().to_owned(),
+            subtitle: String::new(),
+            music: match wish.music.as_str() {
+                "" | "auto" => MusicChoice::Auto,
+                "none" => MusicChoice::Silent,
+                "compose" => MusicChoice::Compose,
+                file => MusicChoice::Track(file.to_owned()),
+            },
+            seed: u64::from(wish.variant),
+        };
+        let plan = studio
+            .plan(&order, &base, &shots, false)
+            .map_err(|e| fail("make_failed", e))?;
+        let mut film = arrangement(&plan);
+        film.music = plan
+            .music
+            .as_ref()
+            .map(|(file, start_ms, volume)| aero_api::ArrangedMusic {
+                file_path: file.into(),
+                volume_db: decibels(*volume),
+                start_ms: *start_ms,
+            });
+        with_project(&state, |project| {
+            let revision = project.session.arrange(base.revision, &film)?;
+            if revision != base.revision {
+                autosave(project)?;
+            }
+            allow_videos(&app, &project.session);
+            screen_of(project)
+        })
+    })
+    .await
+}
+
+#[allow(clippy::float_arithmetic, reason = "decibels, not time")]
+fn decibels(tenths: i32) -> f64 {
+    f64::from(tenths) / 10.0
+}
+
+/// Take back or repeat steps, whoever made them.
+#[tauri::command]
+#[specta::specta]
+pub fn film_history(state: State<'_, AppState>, steps: i32) -> Result<FilmScreen, ApiError> {
+    with_project(&state, |project| {
+        for _ in 0..steps.unsigned_abs() {
+            let now = project.session.revision_state();
+            if steps < 0 && now.can_undo {
+                project.session.undo(now.revision)?;
+            } else if steps > 0 && now.can_redo {
+                project.session.redo(now.revision)?;
+            } else {
+                break;
+            }
+        }
+        autosave(project)?;
+        screen_of(project)
+    })
+}
+
+/// Find videos that were moved: every missing one that lies somewhere in
+/// `folder` under its old name and is the same footage. Says how many.
+#[tauri::command]
+#[specta::specta]
+pub async fn film_find_videos(app: AppHandle, folder: String) -> Result<u32, ApiError> {
+    aside(move || {
+        let state = app.state::<AppState>();
+        let missing: Vec<MediaDescriptor> = with_project(&state, |p| {
+            Ok(p.session
+                .media_list()
+                .iter()
+                .filter(|m| !m.original_path.is_file())
+                .cloned()
+                .collect())
+        })?;
+        let files = jobs::discover_folders(&[PathBuf::from(folder)])
+            .map_err(|_| fail("io", "the folder could not be read"))?;
+        let mut found = 0;
+        for mut media in missing {
+            let Some(file) = files.iter().find(|f| {
+                f.file_name() == media.original_path.file_name()
+                    && aero_media::import::probe_facts(f).is_ok_and(|facts| {
+                        facts.frame_rate == media.frame_rate
+                            && facts.frame_count == media.frame_count
+                            && facts.width == media.resolution.width
+                    })
+            }) else {
+                continue;
+            };
+            media.original_path.clone_from(file);
+            with_project(&state, |project| {
+                project.session.register_media(media)?;
+                autosave(project)
+            })?;
+            found += 1;
+        }
+        Ok(found)
+    })
+    .await
+}
+
+/// The film exactly as it will be exported, for checking what the live player
+/// only comes close to. Empty until it is rendered; ask again.
+#[tauri::command]
+#[specta::specta]
+pub async fn film_exact(app: AppHandle) -> Result<ExactFilm, ApiError> {
+    aside(move || {
+        let state = app.state::<AppState>();
+        let session = with_project(&state, |p| Ok(p.session.clone()))?;
+        let video = mcp::studio(&app)?
+            .film_video(&session, PATIENCE)
+            .map_err(|e| fail("render_failed", e.to_string()))?;
+        Ok(match video {
+            aero_studio::FilmVideo::Ready(path) => ExactFilm {
+                percent: 100,
+                path: Some(path.to_string_lossy().into_owned()),
+            },
+            aero_studio::FilmVideo::Rendering(percent) => ExactFilm {
+                percent,
+                path: None,
+            },
+        })
+    })
+    .await
+}
+
+#[derive(Serialize, Type)]
+pub struct ExactFilm {
+    pub percent: u8,
+    pub path: Option<String>,
+}
+
+/// Folders the window may show files from.
+pub(crate) fn allow_folders(app: &AppHandle) {
+    let scope = app.asset_protocol_scope();
+    if let Ok(studio) = mcp::studio(app) {
+        for folder in [&studio.places().cache, &studio.places().music] {
+            let _ = std::fs::create_dir_all(folder);
+            let _ = scope.allow_directory(folder, true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_film_is_named_after_its_folder_unless_a_camera_named_it() {
+        let name = |path: &str| first_name(&[PathBuf::from(path)]);
+        assert_eq!(
+            name("D:/Videa/Dovolenka 2026/DJI_0001.MP4"),
+            "Dovolenka 2026"
+        );
+        for folder in ["DCIM", "100MEDIA", "DJI_001", "2026-04-14", "DRON"] {
+            assert_eq!(name(&format!("H:/{folder}/a.mp4")), "Nový film");
+        }
+    }
+
+    #[test]
+    fn folder_names_are_safe() {
+        assert_eq!(folder_name("Jar: na/dedine?"), "Jar na dedine");
+        assert_eq!(folder_name(" ..  "), "Film");
+        assert_eq!(folder_name("Kráľova hoľa"), "Kráľova hoľa");
+    }
+}

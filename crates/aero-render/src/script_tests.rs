@@ -36,6 +36,7 @@ fn segment(index: i64, transition: u64) -> RenderSegment {
         ramp: SpeedRamp::None,
         motion: ClipMotion::None,
         adjust: ColorAdjust::default(),
+        focus: 500,
     }
 }
 
@@ -282,4 +283,48 @@ fn music_starts_where_it_is_told_and_fades_with_the_picture() {
         script.contains("[4:a:0]atrim=12.000000:22.000000,asetpts=PTS-STARTPTS,apad,atrim=0:10.000000,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.05,afade=t=out:st=7.000000:d=3.000000[bgm]"),
         "{script}"
     );
+}
+
+#[test]
+fn an_upright_film_is_cut_out_around_the_subject() {
+    use crate::{Codec, DescriptorResolver, Fit, Output, Quality};
+    let mut film = graph(vec![segment(0, 0)]);
+    film.resolution = OutputResolution {
+        width: 1080,
+        height: 1920,
+    };
+    film.segments[0].focus = 720;
+    film.finish.bars = Bars::Cinema;
+    let output = Output {
+        codec: Codec::H265,
+        quality: Quality::Balanced,
+        frame_rate: Some(Rational32::new(60, 1)),
+        audio_kbps: 320,
+        fit: Fit::Fill,
+    };
+    let made = |output| {
+        filter_script(
+            &film,
+            &media(false),
+            &DescriptorResolver,
+            RenderSettings::Custom(output),
+            AudioMode::Silent,
+        )
+        .unwrap()
+    };
+    let text = made(output);
+    assert!(text.contains("force_original_aspect_ratio=increase,crop=1080:1920:"));
+    assert!(text.contains("iw*720/1000-ow/2") && !text.contains("pad="));
+    assert!(text.contains("format=yuv420p10le"));
+    // Bars would take most of an upright picture.
+    assert!(!text.contains("drawbox"));
+    assert!(text.trim_end().ends_with("fps=60/1[outv]"));
+    let bars = made(Output {
+        fit: Fit::Bars,
+        codec: Codec::H264,
+        frame_rate: None,
+        ..output
+    });
+    assert!(bars.contains("pad=1080:1920") && bars.contains("format=yuv420p"));
+    assert!(!bars.contains("10le") && !bars.contains("crop="));
 }

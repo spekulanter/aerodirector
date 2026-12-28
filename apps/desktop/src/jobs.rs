@@ -49,6 +49,7 @@ pub enum JobKind {
     Export,
     OneTap,
     Regenerate,
+    Music,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
 pub enum JobState {
@@ -278,6 +279,8 @@ impl Jobs {
             Self::cancel_entry(e);
         }
     }
+    /// Jobs use the whole computer and wait for each other. Music is made
+    /// elsewhere, so it holds nobody up.
     fn submit(
         &self,
         project: Arc<Mutex<Option<OpenProject>>>,
@@ -313,9 +316,9 @@ impl Jobs {
             },
         );
         let jobs = self.clone();
-        self.queue.submit(move |_, _| {
+        let run = move || {
             if cancel.load(Ordering::Acquire) {
-                return Ok(());
+                return;
             }
             jobs.update(id, |s| s.state = JobState::Running);
             let mut result = work(id, cancel.clone(), token);
@@ -356,8 +359,15 @@ impl Jobs {
                     }
                 }
             });
-            Ok(())
-        });
+        };
+        if kind == JobKind::Music {
+            std::thread::spawn(run);
+        } else {
+            self.queue.submit(move |_, _| {
+                run();
+                Ok(())
+            });
+        }
         id
     }
 }
@@ -428,10 +438,30 @@ fn start_import(
             if paths.is_empty() {
                 return Err(error("import_failed"));
             }
-            for path in paths {
+            // A video that is already in the film is not taken twice.
+            let known: Vec<PathBuf> = {
+                let mut guard = project.lock().map_err(|_| error("import_failed"))?;
+                let p = live(&mut guard, epoch, &cancel)?;
+                let media = p.session.media_list().iter();
+                media.map(|m| m.original_path.clone()).collect()
+            };
+            let paths: Vec<PathBuf> = paths.into_iter().filter(|p| !known.contains(p)).collect();
+            let total = paths.len();
+            let mut skipped = 0;
+            for (n, path) in paths.into_iter().enumerate() {
                 if cancel.load(Ordering::Acquire) {
                     return Err(error("job_cancelled"));
                 }
+                // `frames` count videos here; percent is of the whole import.
+                let report = |percent: u8| {
+                    jobs.update(id, |s| {
+                        let part = (n * 100 + usize::from(percent)) / total;
+                        s.percent = Some(u8::try_from(part).unwrap_or(100));
+                        s.frames_done = Some(n as u64);
+                        s.total_frames = Some(total as u64);
+                    });
+                };
+                report(0);
                 let media = import::import_one_cancellable(
                     &path,
                     &cache,
@@ -442,15 +472,16 @@ fn start_import(
                         "libx264".into(),
                     ],
                     &cancel,
-                    &|percent| jobs.update(id, |s| s.percent = Some(percent)),
-                )
-                .map_err(|_| {
+                    &report,
+                );
+                let Ok(media) = media else {
                     if cancel.load(Ordering::Acquire) {
-                        error("job_cancelled")
-                    } else {
-                        error("import_failed")
+                        return Err(error("job_cancelled"));
                     }
-                })?;
+                    // One damaged file does not stop the others.
+                    skipped += 1;
+                    continue;
+                };
                 let mut guard = project.lock().map_err(|_| error("import_failed"))?;
                 let p = live(&mut guard, epoch, &cancel)?;
                 let media_id = MediaId(
@@ -484,6 +515,9 @@ fn start_import(
                 autosave(p)?;
                 imported.push(media_id);
             }
+            if skipped > 0 && imported.is_empty() {
+                return Err(error("import_failed"));
+            }
             let mut guard = project.lock().map_err(|_| error("import_failed"))?;
             let p = live(&mut guard, epoch, &cancel)?;
             Ok(Completion {
@@ -494,7 +528,7 @@ fn start_import(
                 imported,
                 one_tap: None,
                 regeneration: None,
-                warning: None,
+                warning: (skipped > 0).then(|| format!("{skipped}")),
                 creative: None,
             })
         },
@@ -528,15 +562,36 @@ pub fn export_preset(
     start_render(
         &state,
         None,
-        Some((preset, PathBuf::from(out_path), overwrite, include_audio)),
+        Some((preset, PathBuf::from(out_path), overwrite, include_audio).into()),
         cache_root(&app)?,
         emitter(app),
     )
 }
+/// An export with its settings and its place.
+struct Export {
+    as_what: AsWhat,
+    path: PathBuf,
+    replace: bool,
+    sound: bool,
+}
+impl From<(ExportPreset, PathBuf, bool, bool)> for Export {
+    fn from((preset, path, replace, sound): (ExportPreset, PathBuf, bool, bool)) -> Self {
+        Self {
+            as_what: AsWhat::Preset(preset),
+            path,
+            replace,
+            sound,
+        }
+    }
+}
+enum AsWhat {
+    Preset(ExportPreset),
+    Wish(crate::export::ExportWish, Arc<aero_studio::Studio>),
+}
 fn start_render(
     state: &AppState,
     expected: Option<Rev>,
-    export: Option<(ExportPreset, PathBuf, bool, bool)>,
+    export: Option<Export>,
     root: PathBuf,
     emit: Emit,
 ) -> Result<u32, ApiError> {
@@ -548,14 +603,22 @@ fn start_render(
     }
     let epoch = p.epoch;
     let (rate, resolution) = p.session.sequence_settings();
-    let settings = match export.as_ref().map(|e| e.0) {
+    let mut chosen = None;
+    let settings = match export.as_ref().map(|e| &e.as_what) {
         None => RenderSettings::Preview,
-        Some(ExportPreset::ExportSource) => RenderSettings::ExportSource,
-        Some(ExportPreset::Export720p) => RenderSettings::Export720p,
-        Some(ExportPreset::Export1080p) => RenderSettings::Export1080p,
-        Some(ExportPreset::Export4K30) => RenderSettings::Export4K30,
-        Some(ExportPreset::Export1080pVertical) => RenderSettings::Export1080pVertical,
-        Some(ExportPreset::Export4KVertical) => RenderSettings::Export4KVertical,
+        Some(AsWhat::Wish(wish, _)) => {
+            let (output, size, _) = wish.checked()?;
+            chosen = Some(size);
+            RenderSettings::Custom(output)
+        }
+        Some(AsWhat::Preset(preset)) => match preset {
+            ExportPreset::ExportSource => RenderSettings::ExportSource,
+            ExportPreset::Export720p => RenderSettings::Export720p,
+            ExportPreset::Export1080p => RenderSettings::Export1080p,
+            ExportPreset::Export4K30 => RenderSettings::Export4K30,
+            ExportPreset::Export1080pVertical => RenderSettings::Export1080pVertical,
+            ExportPreset::Export4KVertical => RenderSettings::Export4KVertical,
+        },
     };
     if matches!(
         settings,
@@ -568,10 +631,12 @@ fn start_render(
         });
     }
     let resolution = match settings {
-        RenderSettings::Preview | RenderSettings::ExportSource => OutputResolution {
-            width: resolution.width,
-            height: resolution.height,
-        },
+        RenderSettings::Preview | RenderSettings::ExportSource | RenderSettings::Custom(_) => {
+            chosen.unwrap_or(OutputResolution {
+                width: resolution.width,
+                height: resolution.height,
+            })
+        }
         RenderSettings::Export720p => OutputResolution {
             width: 1280,
             height: 720,
@@ -593,8 +658,9 @@ fn start_render(
             height: 3840,
         },
     };
-    let graph = RenderGraph::from_session(&p.session, rate, resolution)
+    let mut graph = RenderGraph::from_session(&p.session, rate, resolution)
         .map_err(|_| error("render_failed"))?;
+    let session = p.session.clone();
     let media = p.session.media_list().to_vec();
     // Keep the soundtrack paired with the same revision as the graph and
     // media snapshot used by this render job.
@@ -637,7 +703,18 @@ fn start_render(
                     s.total_frames = Some(r.total_frames);
                 })
             };
-            let (path, elapsed) = if let Some((_, path, overwrite, include_audio)) = export {
+            let (path, elapsed) = if let Some(Export {
+                as_what,
+                path,
+                replace: overwrite,
+                sound: include_audio,
+            }) = export
+            {
+                if let AsWhat::Wish(wish, studio) = &as_what
+                    && !wish.bars
+                {
+                    find_subjects(studio, &session, &mut graph);
+                }
                 let parent = path
                     .parent()
                     .filter(|p| !p.as_os_str().is_empty())
@@ -664,7 +741,7 @@ fn start_render(
                 // Exclusive directory ownership ensures cleanup cannot remove a preexisting file.
                 std::fs::create_dir(&stage_dir).map_err(|_| error("render_failed"))?;
                 let stage_dir = TemporaryDirectory(stage_dir);
-                let stage = TemporaryOutput::new(stage_dir.0.join("export.mp4"));
+                let stage = TemporaryOutput::new(stage_dir.0.join("export.tmp"));
                 let audio_mode = if include_audio {
                     AudioMode::SourceAudio
                 } else {
@@ -764,6 +841,34 @@ fn start_render(
         },
     ))
 }
+/// A picture of another shape is cut out around the subject of every clip.
+fn find_subjects(
+    studio: &aero_studio::Studio,
+    session: &aero_api::ProjectSession,
+    graph: &mut RenderGraph,
+) {
+    let (width, height) = (
+        u64::from(graph.resolution.width),
+        u64::from(graph.resolution.height),
+    );
+    // Footage is 16:9. What part of it stays, in thousandths?
+    let (cut, visible) = if width * 9 < height * 16 {
+        (aero_studio::Cut::Sides, width * 9 * 1000 / (height * 16))
+    } else {
+        (
+            aero_studio::Cut::TopAndBottom,
+            height * 16 * 1000 / (width * 9),
+        )
+    };
+    if visible > 985 {
+        return;
+    }
+    let found = studio.subjects(session, cut, u16::try_from(visible).unwrap_or(1000));
+    for (segment, focus) in graph.segments.iter_mut().zip(found) {
+        segment.focus = focus;
+    }
+}
+
 /// Keep the renderer's detail (FFmpeg's own message) in the log; the UI only
 /// gets the short code.
 fn log_render_failure(e: aero_render::RenderError) -> ApiError {
@@ -1294,44 +1399,57 @@ pub fn cancel_job(state: State<'_, AppState>, id: u32) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Export the film into the project's exports folder under a new name.
-pub(crate) fn mcp_export(
+/// Export the film with everything chosen by the person or the AI.
+pub(crate) fn start_export(
     app: &tauri::AppHandle,
-    size: aero_mcp::ExportSize,
+    wish: crate::export::ExportWish,
+    path: PathBuf,
+    replace: bool,
 ) -> Result<u32, ApiError> {
-    let state = app.state::<AppState>();
-    let dir = {
-        let guard = state.project.lock().map_err(|_| error("render_failed"))?;
-        guard
-            .as_ref()
-            .ok_or_else(|| error("no_project"))?
-            .path
-            .as_ref()
-            .and_then(|p| p.parent())
-            .map(|p| p.join("exports"))
-            .ok_or_else(|| error("project_not_saved"))?
-    };
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let preset = match size {
-        aero_mcp::ExportSize::P720 => ExportPreset::Export720p,
-        aero_mcp::ExportSize::P1080 => ExportPreset::Export1080p,
-        aero_mcp::ExportSize::K4 => ExportPreset::Export4K30,
-    };
     start_render(
-        &state,
+        &app.state::<AppState>(),
         None,
-        Some((
-            preset,
-            dir.join(format!("AeroDirector-{stamp}.mp4")),
-            false,
-            true,
-        )),
+        Some(Export {
+            as_what: AsWhat::Wish(wish, crate::mcp::studio(app)?),
+            path,
+            replace,
+            sound: wish.audio_kbps > 0,
+        }),
         cache_root(app)?,
         emitter(app.clone()),
     )
+}
+
+/// Make a track beside everything else. `make` returns its name in the library.
+pub(crate) fn start_music(
+    app: &tauri::AppHandle,
+    make: impl FnOnce(&AtomicBool) -> Result<String, ApiError> + Send + 'static,
+) -> Result<u32, ApiError> {
+    let state = app.state::<AppState>();
+    let epoch = lock(&state)?
+        .as_ref()
+        .ok_or_else(|| error("no_project"))?
+        .epoch;
+    let started = Instant::now();
+    Ok(state.jobs.submit(
+        state.project.clone(),
+        epoch,
+        JobKind::Music,
+        emitter(app.clone()),
+        move |_, cancel, _| {
+            Ok(Completion {
+                path: Some(make(&cancel)?),
+                revision: None,
+                wall_time_ms: started.elapsed().as_millis() as u64,
+                imported: vec![],
+                thumbnails: vec![],
+                one_tap: None,
+                regeneration: None,
+                warning: None,
+                creative: None,
+            })
+        },
+    ))
 }
 
 /// Job state for the AI: progress and a file name, never a path.
@@ -1356,7 +1474,11 @@ pub(crate) fn mcp_job_json(state: &AppState, id: u32) -> Result<serde_json::Valu
         },
         "percent": status.frames_done.zip(status.total_frames)
             .map(|(done, total)| done * 100 / total.max(1)),
-        "error": status.error.as_ref().map(|e| e.code.clone()),
+        "error": status.error.as_ref().map(|e| match e.code.as_str() {
+            // Says what to tell the person; never holds a path.
+            "helper_limit" | "helper_signed_out" | "helper_missing" => e.message.clone(),
+            code => code.to_owned(),
+        }),
         "file": done.and_then(|c| c.path.as_deref())
             .and_then(|p| std::path::Path::new(p).file_name())
             .map(|n| n.to_string_lossy().into_owned()),
@@ -1472,7 +1594,7 @@ impl Drop for TemporaryDirectory {
 }
 
 // Keep the existing discoverer, including nested DJI directories under a DCIM root.
-fn discover_folders(inputs: &[PathBuf]) -> Result<Vec<PathBuf>, import::ImportError> {
+pub(crate) fn discover_folders(inputs: &[PathBuf]) -> Result<Vec<PathBuf>, import::ImportError> {
     let mut paths = import::discover(inputs)?;
     for input in inputs.iter().filter(|p| p.is_dir()) {
         for entry in std::fs::read_dir(input)? {

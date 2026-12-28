@@ -1,7 +1,9 @@
 //! Canonical, path-free render graph and FFmpeg adapter.
 pub mod color;
+mod output;
 mod script;
 mod titles;
+pub use output::{Codec, Fit, Output, Quality};
 
 use aero_api::{MediaDescriptor, ProjectSession, TimelineTitle, TimelineView};
 use aero_core::{
@@ -29,6 +31,9 @@ pub struct OutputResolution {
     pub height: u32,
 }
 
+/// `RenderSegment::focus` when nothing is known about the subject.
+pub const MIDDLE: u16 = 500;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderSegment {
     pub media_id: MediaId,
@@ -52,6 +57,9 @@ pub struct RenderSegment {
     pub ramp: SpeedRamp,
     pub motion: ClipMotion,
     pub adjust: ColorAdjust,
+    /// Where the subject is, from the left or upper edge in thousandths. Used
+    /// when a picture of another shape has to be cut out.
+    pub focus: u16,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +87,8 @@ pub enum RenderError {
     MissingPath,
     #[error("decode mode {0:?} is incompatible with the render graph")]
     IncompatibleDecodeMode(DecodeMode),
+    #[error("{0:?} has no encoder for this codec")]
+    NoEncoder(Encoder),
     #[error("render was cancelled")]
     Cancelled,
     #[error("render process failed: {0}")]
@@ -185,6 +195,7 @@ impl RenderGraph {
                 ramp: clip.ramp,
                 motion: clip.motion,
                 adjust: clip.adjust,
+                focus: MIDDLE,
             });
             expected_seq = sequence_end;
         }
@@ -249,6 +260,17 @@ pub enum RenderSettings {
     Export4K30,
     Export1080pVertical,
     Export4KVertical,
+    /// Everything chosen by the person.
+    Custom(Output),
+}
+
+impl RenderSettings {
+    pub(crate) fn output(self) -> Option<Output> {
+        match self {
+            Self::Custom(output) => Some(output),
+            _ => None,
+        }
+    }
 }
 
 /// Audio inclusion mode for export.
@@ -302,7 +324,7 @@ impl Encoder {
         Encoder::Qsv,
         Encoder::Libx264,
     ];
-    pub fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             Self::Nvenc => "h264_nvenc",
             Self::MediaFoundation => "h264_mf",
@@ -521,27 +543,29 @@ fn build_spec_with_decode(
     ]);
 
     if sound {
-        args.extend([
-            "-map".into(),
-            "[outa]".into(),
-            "-c:a".into(),
-            "aac".into(),
-            "-b:a".into(),
-            "192k".into(),
-        ]);
+        args.extend(["-map".into(), "[outa]".into()]);
+        match settings.output() {
+            Some(output) => args.extend(output.sound_args().into_iter().map(Into::into)),
+            None => args.extend(["-c:a", "aac", "-b:a", "192k"].map(OsString::from)),
+        }
     } else {
         args.extend(["-an".into()]);
     }
 
+    let (rate, frames) =
+        settings
+            .output()
+            .map_or((graph.frame_rate, graph.total_frames), |output| {
+                (
+                    output.frame_rate.unwrap_or(graph.frame_rate),
+                    output.frames(graph.frame_rate, graph.total_frames),
+                )
+            });
     args.extend([
         "-r".into(),
-        format!("{}/{}", graph.frame_rate.num, graph.frame_rate.den).into(),
+        format!("{}/{}", rate.num, rate.den).into(),
         "-frames:v".into(),
-        graph.total_frames.to_string().into(),
-        "-c:v".into(),
-        encoder.name().into(),
-        "-pix_fmt".into(),
-        "yuv420p".into(),
+        frames.to_string().into(),
         "-color_primaries".into(),
         "bt709".into(),
         "-color_trc".into(),
@@ -550,19 +574,38 @@ fn build_spec_with_decode(
         "bt709".into(),
         "-movflags".into(),
         "+faststart".into(),
-        "-b:v".into(),
-        bitrate(settings).into(),
     ]);
-    if encoder != Encoder::MediaFoundation {
-        let preset = match (encoder, settings) {
-            (Encoder::Nvenc, RenderSettings::Preview) => "p1",
-            (Encoder::Qsv, RenderSettings::Preview) => "veryfast",
-            (Encoder::Libx264, RenderSettings::Preview) => "ultrafast",
-            _ => "fast",
-        };
-        args.extend(["-preset".into(), preset.into()]);
-    }
-    args.extend(["-f".into(), "mp4".into(), absolute(output).into_os_string()]);
+    let container = if let Some(output) = settings.output() {
+        let picture = output
+            .picture_args(encoder, graph.resolution, graph.frame_rate)
+            .ok_or(RenderError::NoEncoder(encoder))?;
+        args.extend(picture.into_iter().map(Into::into));
+        output.codec.extension()
+    } else {
+        args.extend([
+            "-c:v".into(),
+            encoder.name().into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+            "-b:v".into(),
+            bitrate(settings).into(),
+        ]);
+        if encoder != Encoder::MediaFoundation {
+            let preset = match (encoder, settings) {
+                (Encoder::Nvenc, RenderSettings::Preview) => "p1",
+                (Encoder::Qsv, RenderSettings::Preview) => "veryfast",
+                (Encoder::Libx264, RenderSettings::Preview) => "ultrafast",
+                _ => "fast",
+            };
+            args.extend(["-preset".into(), preset.into()]);
+        }
+        "mp4"
+    };
+    args.extend([
+        "-f".into(),
+        container.into(),
+        absolute(output).into_os_string(),
+    ]);
     let program = ffmpeg.into();
     Ok(ProcessSpec {
         // A bare name is looked up in PATH; anything longer is a place.
@@ -605,7 +648,7 @@ fn absolute(path: &Path) -> PathBuf {
 fn bitrate(s: RenderSettings) -> &'static str {
     match s {
         RenderSettings::Preview => "4M",
-        RenderSettings::ExportSource => "16M",
+        RenderSettings::ExportSource | RenderSettings::Custom(_) => "16M",
         RenderSettings::Export720p => "8M",
         RenderSettings::Export1080p => "16M",
         RenderSettings::Export4K30 => "60M",
@@ -795,7 +838,9 @@ fn export_with_bgm_inner<R: ProcessRunner>(
                 bgm,
             ) {
                 Ok(spec) => spec,
-                Err(RenderError::IncompatibleDecodeMode(_)) => continue,
+                Err(RenderError::IncompatibleDecodeMode(_) | RenderError::NoEncoder(_)) => {
+                    continue;
+                }
                 Err(error) => return Err(error),
             };
             progress(RenderProgress {
@@ -963,7 +1008,9 @@ fn export_preview_inner<R: ProcessRunner>(
                 music,
             ) {
                 Ok(spec) => spec,
-                Err(RenderError::IncompatibleDecodeMode(_)) => continue,
+                Err(RenderError::IncompatibleDecodeMode(_) | RenderError::NoEncoder(_)) => {
+                    continue;
+                }
                 Err(error) => return Err(error),
             };
             let mut on_line = |line: &str| {
@@ -1363,6 +1410,7 @@ mod tests {
                 ramp: Default::default(),
                 motion: Default::default(),
                 adjust: Default::default(),
+                focus: 500,
             }],
             total_frames: 30,
             look: Default::default(),
@@ -1561,6 +1609,7 @@ mod tests {
                 ramp: Default::default(),
                 motion: Default::default(),
                 adjust: Default::default(),
+                focus: 500,
             }],
             total_frames: 30,
             look: Default::default(),

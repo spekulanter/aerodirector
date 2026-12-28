@@ -20,6 +20,8 @@ use crate::{host::Host, server::AeroMcp};
 pub struct ServeConfig {
     /// Secret every request must present as `Authorization: Bearer <token>`.
     pub token: String,
+    /// Offer only the tools that look and check, for an AI that gives advice.
+    pub only_looking: bool,
 }
 
 fn same(a: &[u8], b: &[u8]) -> bool {
@@ -53,7 +55,13 @@ pub async fn serve_http(
     ct: CancellationToken,
 ) -> std::io::Result<()> {
     let service: StreamableHttpService<AeroMcp, LocalSessionManager> = StreamableHttpService::new(
-        move || Ok(AeroMcp::new(host.clone())),
+        move || {
+            Ok(if config.only_looking {
+                AeroMcp::looking(host.clone())
+            } else {
+                AeroMcp::new(host.clone())
+            })
+        },
         Default::default(),
         StreamableHttpServerConfig::default()
             .enforce_origin_validation()

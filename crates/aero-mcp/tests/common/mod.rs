@@ -6,7 +6,7 @@ use aero_core::{
     ids::{MediaId, ProjectId},
     time::{FrameRate, Rational32, SrcTime},
 };
-use aero_mcp::{Activity, ExportSize, Host, HostResult, ServeConfig, serve_http};
+use aero_mcp::{Activity, ExportOrder, Host, HostResult, MusicOrder, ServeConfig, serve_http};
 use aero_studio::{Places, Studio};
 use rmcp::{
     RoleClient, ServiceExt,
@@ -53,7 +53,7 @@ pub struct TestHost {
     pub session: Mutex<Option<ProjectSession>>,
     pub studio: Arc<Studio>,
     pub saved: Mutex<u32>,
-    pub exports: Mutex<Vec<ExportSize>>,
+    pub exports: Mutex<Vec<ExportOrder>>,
     pub seen: Mutex<Vec<Activity>>,
     pub folder: Folder,
 }
@@ -94,10 +94,13 @@ impl Host for TestHost {
     fn studio(&self) -> Result<Arc<Studio>, String> {
         Ok(self.studio.clone())
     }
-    fn export(&self, size: ExportSize) -> Result<Value, String> {
+    fn export(&self, order: ExportOrder) -> Result<Value, String> {
         let mut exports = self.exports.lock().unwrap();
-        exports.push(size);
+        exports.push(order);
         Ok(json!({ "job": exports.len() }))
+    }
+    fn make_music(&self, order: MusicOrder) -> Result<Value, String> {
+        Ok(json!({ "job": 7, "seconds": order.seconds, "peak": order.peak }))
     }
     fn job_status(&self, job: u32) -> Result<Value, String> {
         Ok(json!({ "job": job, "state": "done" }))
@@ -216,6 +219,7 @@ pub async fn start(host: Arc<dyn Host>) -> (String, CancellationToken) {
         listener,
         ServeConfig {
             token: TOKEN.into(),
+            only_looking: false,
         },
         ct.clone(),
     ));

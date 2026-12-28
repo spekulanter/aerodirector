@@ -8,6 +8,7 @@
 
 mod client;
 mod director;
+pub mod helpers;
 pub mod music;
 
 pub use client::{AiConfig, OpenAiCompatible};

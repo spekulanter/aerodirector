@@ -30,9 +30,33 @@ pub(crate) const FONT_FILES: [(&str, &[u8]); 4] = [
     ),
 ];
 
-/// The title canvas; FFmpeg scales it to the picture.
-const WIDTH: i64 = 1920;
-const HEIGHT: i64 = 1080;
+/// Short side of the title canvas; FFmpeg scales it to the picture.
+const SIDE: i64 = 1080;
+
+/// The canvas has the shape of the picture: 1920 x 1080 for a wide film,
+/// 1080 x 1920 for an upright one.
+#[derive(Clone, Copy)]
+struct Canvas {
+    width: i64,
+    height: i64,
+}
+
+impl Canvas {
+    fn of((width, height): (u32, u32)) -> Self {
+        let (w, h) = (i64::from(width.max(1)), i64::from(height.max(1)));
+        if w >= h {
+            Self {
+                width: SIDE * w / h,
+                height: SIDE,
+            }
+        } else {
+            Self {
+                width: SIDE,
+                height: SIDE * h / w,
+            }
+        }
+    }
+}
 
 struct Face {
     font: &'static str,
@@ -134,9 +158,11 @@ fn line(out: &mut String, times: &str, tags: &str, size: i64, text: &str) {
 }
 
 /// The subtitle file for these titles.
-pub(crate) fn subtitles(titles: &[TimelineTitle]) -> String {
+pub(crate) fn subtitles(titles: &[TimelineTitle], size: (u32, u32)) -> String {
+    let canvas = Canvas::of(size);
     let mut out = format!(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: {WIDTH}\nPlayResY: {HEIGHT}\nWrapStyle: 2\nScaledBorderAndShadow: yes\nYCbCr Matrix: TV.709\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: T,Marcellus,96,&H00F6FAFC,&H00F6FAFC,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n"
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: {}\nPlayResY: {}\nWrapStyle: 2\nScaledBorderAndShadow: yes\nYCbCr Matrix: TV.709\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: T,Marcellus,96,&H00F6FAFC,&H00F6FAFC,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n",
+        canvas.width, canvas.height
     );
     for title in titles {
         let Some(end) = title.sequence_start.checked_add(title.duration) else {
@@ -146,12 +172,14 @@ pub(crate) fn subtitles(titles: &[TimelineTitle]) -> String {
         let length =
             i64::try_from(i128::from(title.duration.0) * 1000 / i128::from(FLICKS_PER_SECOND))
                 .unwrap_or(0);
-        block(&mut out, title, &times, length);
+        block(&mut out, title, canvas, &times, length);
     }
     out
 }
 
-fn block(out: &mut String, title: &TimelineTitle, times: &str, length: i64) {
+fn block(out: &mut String, title: &TimelineTitle, canvas: Canvas, times: &str, length: i64) {
+    let (width, height) = (canvas.width, canvas.height);
+    let (side, low) = (width * 130 / 1920, height * 19 / 108);
     let face = face(title.design.style);
     let main = if face.capitals {
         title.text.trim().to_uppercase()
@@ -162,7 +190,7 @@ fn block(out: &mut String, title: &TimelineTitle, times: &str, length: i64) {
     // Long titles shrink so that they stay on one line inside the picture.
     let count = letters(&main).max(1);
     let wide = count.saturating_mul(face.size * face.letter / 1000 + face.spacing);
-    let room = WIDTH * 82 / 100;
+    let room = width * 82 / 100;
     let shrink = if wide > room {
         room * 1000 / wide
     } else {
@@ -178,10 +206,10 @@ fn block(out: &mut String, title: &TimelineTitle, times: &str, length: i64) {
 
     // The anchor of the main line, and the way the second line hangs from it.
     let (align, x, y) = match title.design.position {
-        TitlePosition::Center => (5, WIDTH / 2, HEIGHT / 2 - 10),
-        TitlePosition::LowerCenter => (2, WIDTH / 2, HEIGHT - 190),
-        TitlePosition::LowerLeft => (1, 130, HEIGHT - 190),
-        TitlePosition::UpperLeft => (7, 130, 180),
+        TitlePosition::Center => (5, width / 2, height / 2 - 10),
+        TitlePosition::LowerCenter => (2, width / 2, height - low),
+        TitlePosition::LowerLeft => (1, side, height - low),
+        TitlePosition::UpperLeft => (7, side, height / 6),
     };
     let sub_y = match title.design.position {
         TitlePosition::Center => y + size * 62 / 100 + sub_size,
@@ -257,7 +285,10 @@ mod tests {
 
     #[test]
     fn titles_have_their_times_and_slovak_capitals() {
-        let file = subtitles(&[title("Západ nad jazerom", TitleStyle::Cinematic)]);
+        let file = subtitles(
+            &[title("Západ nad jazerom", TitleStyle::Cinematic)],
+            (3840, 2160),
+        );
         assert!(file.contains("0:01:01.50,0:01:04.50"), "{file}");
         assert!(file.contains("ZÁPAD NAD JAZEROM"));
         assert!(file.contains("leto 2026"));
@@ -267,7 +298,10 @@ mod tests {
 
     #[test]
     fn title_text_cannot_give_orders() {
-        let file = subtitles(&[title(r"{\fs900}Ahoj\Nsvet", TitleStyle::Caption)]);
+        let file = subtitles(
+            &[title(r"{\fs900}Ahoj\Nsvet", TitleStyle::Caption)],
+            (3840, 2160),
+        );
         assert!(
             file.contains("\\{\\\u{2060}fs900\\}Ahoj\\\u{2060}Nsvet"),
             "{file}"
@@ -277,11 +311,18 @@ mod tests {
     #[test]
     fn long_titles_shrink() {
         let size = |text: &str| -> i64 {
-            let file = subtitles(&[title(text, TitleStyle::Bold)]);
+            let file = subtitles(&[title(text, TitleStyle::Bold)], (3840, 2160));
             let after = file.split("\\fnBebas Neue\\fs").nth(1).unwrap();
             after.split('\\').next().unwrap().parse().unwrap()
         };
         assert_eq!(size("Tatry"), 210);
         assert!(size(&"Vysoké Tatry ".repeat(6)) < 80);
+    }
+
+    #[test]
+    fn an_upright_picture_gets_an_upright_canvas() {
+        let file = subtitles(&[title("Nad strechami", TitleStyle::Bold)], (1080, 1920));
+        assert!(file.contains("PlayResX: 1080\nPlayResY: 1920"));
+        assert!(file.contains("\\pos(540,"));
     }
 }

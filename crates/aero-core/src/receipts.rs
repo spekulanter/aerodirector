@@ -526,6 +526,10 @@ enum ReceiptCommand {
     SetFinish {
         finish: crate::style::Finish,
     },
+    Arrange {
+        track: TrackId,
+        clips: Vec<crate::model::Clip>,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -609,6 +613,7 @@ impl From<Command> for ReceiptCommand {
             Command::SetLook { look } => Self::SetLook { look },
             Command::SetAdjust { adjust } => Self::SetAdjust { adjust },
             Command::SetFinish { finish } => Self::SetFinish { finish },
+            Command::Arrange { track, clips } => Self::Arrange { track, clips },
         }
     }
 }
@@ -693,6 +698,7 @@ impl From<ReceiptCommand> for Command {
             ReceiptCommand::SetLook { look } => Self::SetLook { look },
             ReceiptCommand::SetAdjust { adjust } => Self::SetAdjust { adjust },
             ReceiptCommand::SetFinish { finish } => Self::SetFinish { finish },
+            ReceiptCommand::Arrange { track, clips } => Self::Arrange { track, clips },
         }
     }
 }

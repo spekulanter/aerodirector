@@ -11,6 +11,7 @@ mod footage;
 mod making;
 mod music;
 mod sheets;
+mod subject;
 mod video;
 
 pub use cards::{ActCard, FootageCards, ShotCard, TemplateCard, TrackCard};
@@ -19,6 +20,7 @@ pub use footage::Footage;
 pub use making::{FilmBase, FilmOrder, MusicChoice, TemplateChoice};
 pub use music::{MusicError, Track, store_in_library};
 pub use sheets::Picture;
+pub use subject::Cut;
 pub use video::{FilmVideo, VideoError};
 
 use std::path::{Path, PathBuf};

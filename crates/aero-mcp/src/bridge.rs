@@ -65,7 +65,7 @@ impl Bridge {
 
 impl ServerHandler for Bridge {
     fn get_info(&self) -> ServerConfig {
-        server_config()
+        server_config(false)
     }
 
     async fn list_tools(
@@ -73,7 +73,7 @@ impl ServerHandler for Bridge {
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(list())
+        Ok(list(false))
     }
 
     async fn call_tool(

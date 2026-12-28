@@ -3,9 +3,9 @@
 
 mod common;
 
-use aero_mcp::ExportSize;
+use aero_mcp::{ExportOrder, ExportQuality, ExportShape, ExportSize};
 use common::{Folder, TestHost, client, good, paper_session, refused, start};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn paper_host() -> std::sync::Arc<TestHost> {
@@ -58,6 +58,7 @@ async fn a_client_gets_instructions_and_a_small_set_of_tools() {
             "protect_clips",
             "list_music",
             "compose_music",
+            "make_music",
             "save_template",
             "export_film",
             "wait",
@@ -66,7 +67,12 @@ async fn a_client_gets_instructions_and_a_small_set_of_tools() {
     for tool in &tools {
         let hints = tool.annotations.as_ref().unwrap();
         assert_eq!(hints.destructive_hint, Some(false), "{}", tool.name);
-        assert_eq!(hints.open_world_hint, Some(false), "{}", tool.name);
+        assert_eq!(
+            hints.open_world_hint,
+            Some(tool.name == "make_music"),
+            "{}",
+            tool.name
+        );
     }
     ct.cancel();
 }
@@ -103,7 +109,7 @@ async fn export_is_a_typed_job_without_paths() {
     let (uri, ct) = start(host.clone()).await;
     let c = client(&uri).await;
     assert_eq!(
-        good(&c, "export_film", json!({"size": "4k"})).await["job"],
+        good(&c, "export_film", json!({"size": "4k", "shape": "9:16"})).await["job"],
         1
     );
     assert_eq!(good(&c, "wait", json!({"job": 1})).await["state"], "done");
@@ -111,7 +117,16 @@ async fn export_is_a_typed_job_without_paths() {
     assert_eq!(stopped["cancel_requested"], true);
     refused(&c, "export_film", json!({"size": "C:/somewhere/out.mp4"})).await;
     refused(&c, "export_film", json!({"size": "4k", "path": "C:/x.mp4"})).await;
-    assert_eq!(*host.exports.lock().unwrap(), [ExportSize::K4]);
+    refused(&c, "export_film", json!({"size": "4k", "codec": "-c copy"})).await;
+    assert_eq!(
+        *host.exports.lock().unwrap(),
+        [ExportOrder {
+            size: ExportSize::K4,
+            shape: ExportShape::Upright,
+            codec: None,
+            quality: ExportQuality::Balanced,
+        }]
+    );
     ct.cancel();
 }
 
@@ -214,4 +229,59 @@ fn the_director_inside_the_app_gets_the_same_tools() {
             .unwrap_err()
             .starts_with("unknown tool")
     );
+}
+
+#[test]
+fn an_adviser_can_look_but_not_change() {
+    let mcp = aero_mcp::AeroMcp::looking(paper_host());
+    let names: Vec<String> = mcp
+        .tool_definitions()
+        .iter()
+        .map(|t| t["function"]["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "guide",
+            "get_project",
+            "look_at_footage",
+            "look_at_film",
+            "check_film",
+            "list_music"
+        ]
+    );
+    assert!(mcp.call_tool("get_project", json!({})).is_ok());
+    for tool in [
+        "undo",
+        "make_film",
+        "export_film",
+        "make_music",
+        "note_shots",
+    ] {
+        let why = mcp.call_tool(tool, json!({})).err().unwrap();
+        assert!(why.contains("unknown tool"), "{tool}: {why}");
+    }
+}
+
+#[test]
+fn new_music_is_ordered_in_words_and_numbers_only() {
+    let mcp = aero_mcp::AeroMcp::new(paper_host());
+    let order = |more: Value| {
+        let mut args = json!({"brief": "calm piano, 80 bpm", "seconds": 40, "name": "pokoj"});
+        for (key, value) in more.as_object().unwrap() {
+            args[key] = value.clone();
+        }
+        mcp.call_tool("make_music", args)
+    };
+    let made: Value = serde_json::from_str(&order(json!({"peak": 20})).unwrap().text).unwrap();
+    assert_eq!(made, json!({"job": 7, "seconds": 40, "peak": 20}));
+    for bad in [
+        json!({"seconds": 181}),
+        json!({"seconds": 5}),
+        json!({"peak": 40}),
+        json!({"brief": " "}),
+        json!({"path": "C:/x.wav"}),
+    ] {
+        assert!(order(bad.clone()).is_err(), "{bad}");
+    }
 }

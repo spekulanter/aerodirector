@@ -15,7 +15,7 @@ use aero_core::{
     ids::{MediaId, ProjectId},
     time::{FrameRate, Rational32, SrcTime},
 };
-use aero_mcp::{Activity, AeroMcp, ExportSize, Host, HostResult};
+use aero_mcp::{Activity, AeroMcp, ExportOrder, Host, HostResult};
 use aero_studio::{Places, Studio};
 use serde_json::{Value, json};
 
@@ -31,7 +31,7 @@ impl Host for TestHost {
     fn studio(&self) -> Result<Arc<Studio>, String> {
         Ok(self.studio.clone())
     }
-    fn export(&self, _: ExportSize) -> Result<Value, String> {
+    fn export(&self, _: ExportOrder) -> Result<Value, String> {
         Err("no exports in this test".into())
     }
     fn job_status(&self, _: u32) -> Result<Value, String> {

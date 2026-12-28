@@ -20,6 +20,9 @@ use std::{
 };
 use tauri::{Manager, State};
 mod ai;
+mod crew;
+mod export;
+mod film;
 mod jobs;
 mod mcp;
 mod musicgen;
@@ -586,7 +589,33 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         ai::ai_cancel,
         mcp::open_music_folder,
         mcp::mcp_status,
-        mcp::mcp_set_enabled
+        mcp::mcp_set_enabled,
+        film::films,
+        film::film_new,
+        film::film_open,
+        film::film_screen,
+        film::film_rename,
+        film::film_footage,
+        film::film_rate_shot,
+        film::film_library,
+        film::music_add,
+        film::film_arrange,
+        film::film_make,
+        film::film_history,
+        film::film_find_videos,
+        film::film_exact,
+        export::export_plan,
+        export::film_export,
+        crew::crew,
+        crew::crew_set,
+        crew::crew_talk,
+        crew::crew_forget,
+        crew::crew_ask,
+        crew::crew_review,
+        crew::crew_stop,
+        crew::crew_music,
+        crew::crew_sign_in,
+        crew::crew_open
     ])
 }
 fn main() {
@@ -603,11 +632,13 @@ fn main() {
         .manage(mcp::McpState::default())
         .manage(mcp::StudioState::default())
         .manage(ai::AiState::default())
+        .manage(crew::CrewState::default())
         .manage(musicgen::MusicState::default())
         .setup(|app| {
             let root = app.path().app_cache_dir()?.join("jobs");
             std::fs::create_dir_all(&root)?;
             app.asset_protocol_scope().allow_directory(&root, true)?;
+            film::allow_folders(app.handle());
             mcp::start_if_enabled(app.handle());
             Ok(())
         })

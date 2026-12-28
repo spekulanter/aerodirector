@@ -1,0 +1,299 @@
+//! The whole film in one piece: an editor shows it, changes it and hands it
+//! back. What differs becomes one undo step.
+
+use crate::{ProjectSession, SessionError};
+use aero_core::{
+    command::Command,
+    history::{BatchError, Rev},
+    ids::{ClipId, DraftId, MediaId},
+    model::{AUDIO_GRID, Clip, ClipContent, CreativeLook, Project, T1, TransitionKind, V1},
+    source::{ExactTime, SourceMap},
+    style::{ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign},
+    time::{Rational32, SeqRange, SeqTime, SrcTime},
+};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// One shot of the film. Shots follow each other without gaps.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(deny_unknown_fields)]
+pub struct ArrangedClip {
+    pub clip_id: ClipId,
+    pub media_id: MediaId,
+    /// First frame, counted in the video.
+    pub from: u32,
+    /// Length, counted in frames of the film.
+    pub frames: u32,
+    pub speed_pct: u16,
+    pub ramp: SpeedRamp,
+    pub motion: ClipMotion,
+    pub look: CreativeLook,
+    pub adjust: ColorAdjust,
+    pub transition_frames: u32,
+    pub transition_kind: TransitionKind,
+    pub protected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(deny_unknown_fields)]
+pub struct ArrangedTitle {
+    pub clip_id: ClipId,
+    pub text: String,
+    pub design: TitleDesign,
+    /// Frames of the film.
+    pub at: u32,
+    pub frames: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(deny_unknown_fields)]
+pub struct ArrangedMusic {
+    #[cfg_attr(feature = "specta", specta(type = String))]
+    pub file_path: PathBuf,
+    pub volume_db: f64,
+    /// Milliseconds into the track where the film starts.
+    pub start_ms: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(deny_unknown_fields)]
+pub struct Arrangement {
+    pub clips: Vec<ArrangedClip>,
+    pub titles: Vec<ArrangedTitle>,
+    pub look: CreativeLook,
+    pub adjust: ColorAdjust,
+    pub finish: Finish,
+    pub music: Option<ArrangedMusic>,
+}
+
+const FLICKS_PER_MS: i64 = aero_core::time::FLICKS_PER_SECOND / 1000;
+
+/// The frame of the video that is nearest to this moment.
+fn frame_at(time: ExactTime, rate: Rational32) -> Option<i128> {
+    let top = time.num.checked_mul(i128::from(rate.num))?;
+    let bottom = time.den.checked_mul(i128::from(rate.den))?;
+    Some((top.checked_mul(2)?.checked_add(bottom)?).div_euclid(bottom.checked_mul(2)?))
+}
+
+impl ProjectSession {
+    /// Make the film exactly this, as one undo step by the person. A shot the
+    /// person changed is theirs from then on: it becomes protected. Nothing
+    /// happens when the film already is like this.
+    pub fn arrange(&mut self, expected: Rev, film: &Arrangement) -> Result<Rev, SessionError> {
+        self.check_revision(expected)?;
+        let now = self.branch.project();
+        let mut wanted = Vec::new();
+        let clips = self.arranged_clips(now, &film.clips)?;
+        if now.track(V1).is_some_and(|t| t.ordered() != refs(&clips)) {
+            wanted.push(Command::Arrange { track: V1, clips });
+        }
+        let titles = arranged_titles(now, &film.titles)?;
+        if now
+            .track(T1)
+            .is_some_and(|t| sorted(t.clips.values().collect()) != sorted(refs(&titles)))
+        {
+            wanted.push(Command::Arrange {
+                track: T1,
+                clips: titles,
+            });
+        }
+        if now.look != film.look {
+            wanted.push(Command::SetLook { look: film.look });
+        }
+        if now.adjust != film.adjust {
+            wanted.push(Command::SetAdjust {
+                adjust: film.adjust,
+            });
+        }
+        if now.finish != film.finish {
+            wanted.push(Command::SetFinish {
+                finish: film.finish,
+            });
+        }
+        let music = film
+            .music
+            .as_ref()
+            .map(|m| (&m.file_path, m.volume_db, i64::from(m.start_ms)));
+        let playing = now.background_music.as_ref();
+        // A start between two milliseconds counts as the same one.
+        if music != playing.map(|m| (&m.file_path, m.volume_db, m.start.0 / FLICKS_PER_MS)) {
+            let (path, volume_db, start) = music.map_or((None, 0.0, 0), |(p, v, s)| {
+                (Some(p.clone()), v, s * FLICKS_PER_MS)
+            });
+            wanted.push(Command::SetBackgroundMusic {
+                file_path: path,
+                volume_db,
+                start: SeqTime(start),
+            });
+        }
+        if wanted.is_empty() {
+            return Ok(expected);
+        }
+        let mut draft = self
+            .branch
+            .create_draft(DraftId(self.branch.id().0 ^ expected.0.wrapping_add(1)));
+        for (index, command) in wanted.into_iter().enumerate() {
+            draft
+                .execute(command, &self.registry)
+                .map_err(|error| SessionError::Batch(BatchError::Command { index, error }))?;
+        }
+        self.branch
+            .accept(&draft, &self.registry)
+            .map_err(|e| SessionError::InvalidProject(e.to_string()))?;
+        Ok(self.branch.head())
+    }
+
+    fn arranged_clips(
+        &self,
+        now: &Project,
+        clips: &[ArrangedClip],
+    ) -> Result<Vec<Clip>, SessionError> {
+        let frame = now.frame_rate.frame_flicks();
+        let mut at = 0;
+        let mut out = Vec::with_capacity(clips.len());
+        for wanted in clips {
+            let media = self
+                .media
+                .iter()
+                .find(|m| m.id == wanted.media_id)
+                .ok_or(SessionError::UnknownMedia(wanted.media_id))?;
+            let before = now.find_clip(wanted.clip_id).map(|(_, c)| c);
+            let end = at + i64::from(wanted.frames) * frame;
+            let seq = SeqRange {
+                start: SeqTime(at),
+                end: SeqTime(end),
+            };
+            at = end;
+            let content = ClipContent::Media {
+                media: media.id,
+                source: source_from(before, media.id, media.frame_rate, media.time_base, wanted)?,
+            };
+            let mut clip = before
+                .cloned()
+                .unwrap_or_else(|| new_clip(wanted.clip_id, seq, content.clone()));
+            clip.seq = seq;
+            clip.content = content;
+            clip.ramp = wanted.ramp;
+            clip.motion = wanted.motion;
+            clip.look = wanted.look;
+            clip.adjust = wanted.adjust;
+            clip.transition_in_frames = u64::from(wanted.transition_frames);
+            if wanted.transition_frames > 0 {
+                clip.transition_kind = wanted.transition_kind;
+            }
+            // Sound fades never meet, however short the shot gets.
+            let grid = AUDIO_GRID.sample_flicks();
+            let most = SeqTime(clip.duration().0 / 2 / grid * grid);
+            clip.audio_fade_in = clip.audio_fade_in.min(most);
+            clip.audio_fade_out = clip.audio_fade_out.min(most);
+            // Only being pushed along by others is no change of the shot.
+            let changed = before.is_some_and(|old| {
+                old.duration() != clip.duration()
+                    || *old
+                        != Clip {
+                            seq: old.seq,
+                            ..clip.clone()
+                        }
+            });
+            clip.protected = wanted.protected || changed;
+            out.push(clip);
+        }
+        Ok(out)
+    }
+}
+
+fn refs(clips: &[Clip]) -> Vec<&Clip> {
+    clips.iter().collect()
+}
+
+fn sorted(mut clips: Vec<&Clip>) -> Vec<&Clip> {
+    clips.sort_by_key(|c| c.id);
+    clips
+}
+
+fn new_clip(id: ClipId, seq: SeqRange, content: ClipContent) -> Clip {
+    Clip {
+        id,
+        seq,
+        content,
+        protected: true,
+        muted: false,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
+        transition_in_frames: 0,
+        transition_kind: TransitionKind::default(),
+        look: CreativeLook::None,
+        ramp: SpeedRamp::None,
+        motion: ClipMotion::None,
+        adjust: ColorAdjust::default(),
+    }
+}
+
+/// Where in the video the shot starts. A start that has not moved keeps its
+/// exact place, even one between two frames.
+fn source_from(
+    before: Option<&Clip>,
+    media: MediaId,
+    rate: Rational32,
+    time_base: Rational32,
+    wanted: &ArrangedClip,
+) -> Result<SourceMap, SessionError> {
+    if let Some(ClipContent::Media { media: old, source }) = before.map(|c| &c.content)
+        && *old == media
+        && source
+            .mapped_time(SeqTime::ZERO)
+            .ok()
+            .and_then(|t| frame_at(t, rate))
+            == Some(i128::from(wanted.from))
+    {
+        return Ok(SourceMap {
+            speed_pct: wanted.speed_pct,
+            ..*source
+        });
+    }
+    Ok(SourceMap {
+        anchor: SrcTime::new(0, time_base),
+        offset: ExactTime::new(
+            i128::from(wanted.from) * i128::from(rate.den),
+            i128::from(rate.num),
+        )
+        .map_err(|_| SessionError::InvalidSourceRange)?,
+        speed_pct: wanted.speed_pct,
+    })
+}
+
+fn arranged_titles(now: &Project, titles: &[ArrangedTitle]) -> Result<Vec<Clip>, SessionError> {
+    let frame = now.frame_rate.frame_flicks();
+    titles
+        .iter()
+        .map(|wanted| {
+            let start = i64::from(wanted.at) * frame;
+            let seq = SeqRange {
+                start: SeqTime(start),
+                end: SeqTime(start + i64::from(wanted.frames) * frame),
+            };
+            let content = ClipContent::Title {
+                text: wanted.text.clone(),
+                design: wanted.design.clone(),
+            };
+            match now.find_clip(wanted.clip_id) {
+                None => Ok(new_clip(wanted.clip_id, seq, content)),
+                Some((_, old)) if matches!(old.content, ClipContent::Title { .. }) => {
+                    let same = old.seq == seq && old.content == content;
+                    Ok(Clip {
+                        seq,
+                        content,
+                        protected: old.protected || !same,
+                        ..old.clone()
+                    })
+                }
+                Some(_) => Err(SessionError::NotATitle(wanted.clip_id)),
+            }
+        })
+        .collect()
+}

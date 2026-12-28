@@ -171,6 +171,7 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
         ramp: Default::default(),
         motion: Default::default(),
         adjust: Default::default(),
+        focus: 500,
     };
     let graph = RenderGraph {
         frame_rate: rate,
@@ -274,6 +275,7 @@ fn ffmpeg_dissolve_after_a_plain_cut_keeps_matching_timebases() {
         ramp: Default::default(),
         motion: Default::default(),
         adjust: Default::default(),
+        focus: 500,
     };
     let graph = RenderGraph {
         frame_rate: rate,
@@ -406,6 +408,7 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
                 ramp: Default::default(),
                 motion: Default::default(),
                 adjust: Default::default(),
+                focus: 500,
             })
             .collect(),
         total_frames: 90,
@@ -566,6 +569,7 @@ fn ffmpeg_cut_reorder_is_frame_exact() {
             ramp: Default::default(),
             motion: Default::default(),
             adjust: Default::default(),
+            focus: 500,
         });
         let _ = index;
     }
@@ -702,6 +706,7 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
         ramp: Default::default(),
         motion: Default::default(),
         adjust: Default::default(),
+        focus: 500,
     };
     let graph = RenderGraph {
         frame_rate: Rational32::new(30_000, 1001),
@@ -829,6 +834,7 @@ fn ffmpeg_deep_seek_is_frame_exact() {
         ramp: Default::default(),
         motion: Default::default(),
         adjust: Default::default(),
+        focus: 500,
     };
     let graph = RenderGraph {
         frame_rate: Rational32::new(30_000, 1001),
@@ -948,6 +954,7 @@ fn export_speed(
         ramp: Default::default(),
         motion: Default::default(),
         adjust: Default::default(),
+        focus: 500,
     };
     let graph = RenderGraph {
         frame_rate: Rational32::new(30, 1),
@@ -1115,6 +1122,7 @@ fn ffmpeg_renders_every_transition_and_look() {
             ramp: Default::default(),
             motion: Default::default(),
             adjust: Default::default(),
+            focus: 500,
         };
         let graph = RenderGraph {
             frame_rate: rate,

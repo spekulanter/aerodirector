@@ -13,7 +13,9 @@ use aero_core::{
     style::{ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign},
     time::{FLICKS_PER_SECOND, FrameRate, Rational32, SeqRange, SeqTime, SrcTime},
 };
+mod arrange;
 mod notes;
+pub use arrange::{ArrangedClip, ArrangedMusic, ArrangedTitle, Arrangement};
 use notes::ShotNotes;
 pub use notes::{NoteError, ShotNote, ShotRole};
 
@@ -967,6 +969,10 @@ impl ProjectSession {
     }
     pub fn set_ui_state(&mut self, ui: serde_json::Value) {
         self.ui = ui;
+    }
+    /// What the interface keeps with the project, such as the film's name.
+    pub fn ui_state(&self) -> &serde_json::Value {
+        &self.ui
     }
     pub fn save(&self, path: impl AsRef<Path>) -> Result<(), SessionError> {
         let path = path.as_ref();

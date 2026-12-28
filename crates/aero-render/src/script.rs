@@ -6,7 +6,7 @@
 //! FFmpeg runs in that folder.
 
 use crate::{
-    AudioMode, BackgroundMusicSpec, DecodeMode, MediaQuality, MediaResolver, RenderError,
+    AudioMode, BackgroundMusicSpec, DecodeMode, Fit, MediaQuality, MediaResolver, RenderError,
     RenderGraph, RenderSegment, RenderSettings, color::Grade, titles,
 };
 use aero_api::MediaDescriptor;
@@ -31,6 +31,15 @@ pub(crate) struct Script {
     /// File name beside the script and its content.
     pub files: Vec<(String, Vec<u8>)>,
     pub needs_fonts: bool,
+}
+
+/// What every picture of the film has in common.
+struct Style {
+    size: (u32, u32),
+    rate: Rational32,
+    /// Cut off what does not fit instead of adding bars.
+    fill: bool,
+    pixels: &'static str,
 }
 
 /// Size of the picture being made.
@@ -110,13 +119,27 @@ pub(crate) fn build(
             .ok_or(RenderError::MissingPath)?;
         videos.push(video);
     }
+    // The card's own filters only shrink and pad 8-bit pictures.
     if decode_mode == DecodeMode::Cuda
-        && (needs_software_frames(graph) || videos.iter().any(|m| m.frame_rate != graph.frame_rate))
+        && (needs_software_frames(graph)
+            || settings.output().is_some()
+            || videos.iter().any(|m| m.frame_rate != graph.frame_rate))
     {
         return Err(RenderError::IncompatibleDecodeMode(decode_mode));
     }
 
     let size = output_size(graph, settings);
+    let output = settings.output();
+    let style = Style {
+        size,
+        rate: graph.frame_rate,
+        fill: output.is_some_and(|o| o.fit == Fit::Fill),
+        pixels: if output.is_some_and(|o| o.codec.ten_bits()) {
+            "yuv420p10le"
+        } else {
+            "yuv420p"
+        },
+    };
     let sound = has_sound(settings, audio, bgm);
     let seconds = |frames: u64| {
         frames as f64 * f64::from(graph.frame_rate.den) / f64::from(graph.frame_rate.num)
@@ -143,8 +166,7 @@ pub(crate) fn build(
             picture_chain(
                 segment,
                 video,
-                size,
-                graph.frame_rate,
+                &style,
                 tail_frames(&graph.segments, i),
                 table.as_deref(),
             )
@@ -160,7 +182,13 @@ pub(crate) fn build(
         }
     }
 
-    let finishing = finishing(graph, size, &mut files);
+    let mut finishing = finishing(graph, &style, &mut files);
+    if let Some(rate) = output
+        .and_then(|o| o.frame_rate)
+        .filter(|r| *r != graph.frame_rate)
+    {
+        finishing.push(format!("fps={}/{}", rate.num, rate.den));
+    }
     let film = if finishing.is_empty() {
         "[outv]"
     } else {
@@ -234,11 +262,11 @@ fn cuda_chain(s: &RenderSegment, m: &MediaDescriptor, (width, height): (u32, u32
 fn picture_chain(
     s: &RenderSegment,
     m: &MediaDescriptor,
-    (width, height): (u32, u32),
-    rate: Rational32,
+    style: &Style,
     tail: u64,
     table: Option<&str>,
 ) -> String {
+    let ((width, height), rate, pixels) = (style.size, style.rate, style.pixels);
     let span = s.source_end_frame - s.source_first_frame;
     let extra = extra_source_frames(s, m, rate, tail);
     // A digital move enlarges the picture, so it starts from more pixels when
@@ -249,8 +277,24 @@ fn picture_chain(
     } else {
         (width, height)
     };
+    let fitted = if style.fill {
+        let focus = format!("{}/1000", s.focus.min(1000));
+        // The subject comes to the middle as far as the picture reaches.
+        let around = |inside: &str, outside: &str| {
+            format!("max(0\\,min({inside}-{outside}\\,{inside}*{focus}-{outside}/2))")
+        };
+        format!(
+            "scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}:{}:{},setsar=1",
+            around("iw", "ow"),
+            around("ih", "oh")
+        )
+    } else {
+        format!(
+            "scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
+        )
+    };
     let mut chain = format!(
-        "trim=end_frame={},setpts={},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps={}/{},format=yuv420p",
+        "trim=end_frame={},setpts={},{fitted},fps={}/{},format={pixels}",
         span + extra,
         video_setpts(s, m.frame_rate),
         rate.num,
@@ -271,7 +315,7 @@ fn picture_chain(
     }
     if let Some(name) = table {
         chain.push_str(&format!(
-            ",setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709,format=gbrp16le,lut3d=file={name}:interp=tetrahedral,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"
+            ",setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709,format=gbrp16le,lut3d=file={name}:interp=tetrahedral,scale=out_color_matrix=bt709:out_range=tv,format={pixels}"
         ));
     }
     chain
@@ -388,9 +432,10 @@ fn join_with_transitions(
 )]
 fn finishing(
     graph: &RenderGraph,
-    (width, height): (u32, u32),
+    style: &Style,
     files: &mut Vec<(String, Vec<u8>)>,
 ) -> Vec<String> {
+    let (width, height) = style.size;
     let finish = graph.finish;
     let mut filters = Vec::new();
     if finish.vignette > 0 {
@@ -401,7 +446,12 @@ fn finishing(
             dark_corners(finish.vignette, width / 4, height / 4),
         ));
         filters.push(format!(
-            "null[bright];movie=filename=corners.pam,scale={width}:{height}:flags=bicubic,format=yuva420p[corners];[bright][corners]overlay=format=yuv420"
+            "null[bright];movie=filename=corners.pam,scale={width}:{height}:flags=bicubic,format=yuva420p[corners];[bright][corners]overlay=format={}",
+            if style.pixels == "yuv420p" {
+                "yuv420"
+            } else {
+                "yuv420p10"
+            }
         ));
     }
     if finish.grain > 0 {
@@ -429,7 +479,7 @@ fn finishing(
     if !graph.titles.is_empty() {
         files.push((
             "titles.ass".into(),
-            titles::subtitles(&graph.titles).into_bytes(),
+            titles::subtitles(&graph.titles, style.size).into_bytes(),
         ));
         filters.push(format!("ass=filename=titles.ass:fontsdir={FONTS}"));
     }
@@ -463,6 +513,10 @@ fn dark_corners(strength: u8, width: u32, height: u32) -> Vec<u8> {
 
 /// Height of one black bar in pixels, always even.
 fn bar_height(bars: Bars, width: u32, height: u32) -> u32 {
+    // Bars make a wide picture wider; an upright one would only lose its height.
+    if width * 9 < height * 16 {
+        return 0;
+    }
     let visible = match bars {
         Bars::None => return 0,
         Bars::Wide => width / 2,

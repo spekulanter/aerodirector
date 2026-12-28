@@ -23,8 +23,78 @@ pub enum ExportSize {
     P720,
     #[serde(rename = "1080p")]
     P1080,
+    #[serde(rename = "1440p")]
+    P1440,
     #[serde(rename = "4k")]
     K4,
+}
+
+/// Shape of the exported picture. Another shape than the film's is cut out
+/// around the subject of every clip.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema,
+)]
+pub enum ExportShape {
+    #[default]
+    #[serde(rename = "16:9")]
+    Wide,
+    #[serde(rename = "9:16")]
+    Upright,
+    #[serde(rename = "1:1")]
+    Square,
+    #[serde(rename = "4:5")]
+    Portrait,
+    #[serde(rename = "21:9")]
+    Cinema,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportCodec {
+    /// Plays everywhere.
+    H264,
+    /// Half the size, 10-bit colour.
+    H265,
+    /// Smallest, for new players.
+    Av1,
+    /// Huge, for other editors.
+    ProRes,
+}
+
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportQuality {
+    Small,
+    #[default]
+    Balanced,
+    Best,
+}
+
+/// The file the AI wants. The app chooses where it goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportOrder {
+    pub size: ExportSize,
+    #[serde(default)]
+    pub shape: ExportShape,
+    /// Default: h264, and h265 for 4k.
+    pub codec: Option<ExportCodec>,
+    #[serde(default)]
+    pub quality: ExportQuality,
+}
+
+/// Music to be made by the service the person chose. Only these words and
+/// numbers leave the computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MusicOrder {
+    pub brief: String,
+    pub seconds: u32,
+    /// Second on which the music should reach its high point.
+    pub peak: Option<u32>,
+    /// Name for the library, without an extension.
+    pub name: String,
 }
 
 /// Something the AI did, for the person watching.
@@ -50,8 +120,13 @@ pub trait Host: Send + Sync + 'static {
     fn studio(&self) -> Result<Arc<Studio>, String>;
 
     /// Start exporting the film under a new name; the value holds its `job`.
-    fn export(&self, _size: ExportSize) -> Result<Value, String> {
+    fn export(&self, _order: ExportOrder) -> Result<Value, String> {
         Err("exporting is not available".into())
+    }
+
+    /// Start making a new track for the library; the value holds its `job`.
+    fn make_music(&self, _order: MusicOrder) -> Result<Value, String> {
+        Err("making new music is not available; use compose_music or the library".into())
     }
 
     /// State, progress and result of a job started earlier.

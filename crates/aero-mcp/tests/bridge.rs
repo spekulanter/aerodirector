@@ -31,7 +31,7 @@ async fn a_started_program_reaches_the_running_app() {
         .unwrap();
 
     // The client starts and lists the tools even when the app is closed.
-    assert_eq!(c.list_all_tools().await.unwrap().len(), 16);
+    assert_eq!(c.list_all_tools().await.unwrap().len(), 17);
     let why = refused(&c, "get_project", json!({})).await;
     assert_eq!(why, "open AeroDirector first");
 

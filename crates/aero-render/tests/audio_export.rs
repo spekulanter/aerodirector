@@ -509,6 +509,7 @@ fn default_export_is_silent() {
         ramp: Default::default(),
         motion: Default::default(),
         adjust: Default::default(),
+        focus: 500,
     };
 
     let graph = RenderGraph {
@@ -618,6 +619,7 @@ fn source_audio_export_includes_audio_stream() {
         ramp: Default::default(),
         motion: Default::default(),
         adjust: Default::default(),
+        focus: 500,
     };
 
     let graph = RenderGraph {
@@ -751,6 +753,7 @@ fn mixed_audio_timeline_synthesizes_silence() {
         ramp: Default::default(),
         motion: Default::default(),
         adjust: Default::default(),
+        focus: 500,
     };
 
     let segment2 = RenderSegment {
@@ -774,6 +777,7 @@ fn mixed_audio_timeline_synthesizes_silence() {
         ramp: Default::default(),
         motion: Default::default(),
         adjust: Default::default(),
+        focus: 500,
     };
 
     let graph = RenderGraph {
@@ -1001,6 +1005,7 @@ fn audio_trim_matches_video_trim() {
         ramp: Default::default(),
         motion: Default::default(),
         adjust: Default::default(),
+        focus: 500,
     };
 
     let graph = RenderGraph {
@@ -1131,6 +1136,7 @@ fn audio_trim_with_offset_over_one_second() {
         ramp: Default::default(),
         motion: Default::default(),
         adjust: Default::default(),
+        focus: 500,
     };
 
     let graph = RenderGraph {
@@ -1283,6 +1289,7 @@ fn render_with_audio_params(
         ramp: Default::default(),
         motion: Default::default(),
         adjust: Default::default(),
+        focus: 500,
     };
 
     let graph = RenderGraph {
@@ -1537,6 +1544,7 @@ fn sub_millisecond_fade_preserved_in_filter_script() {
         ramp: Default::default(),
         motion: Default::default(),
         adjust: Default::default(),
+        focus: 500,
     };
 
     let graph = RenderGraph {

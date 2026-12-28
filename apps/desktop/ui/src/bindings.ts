@@ -354,6 +354,279 @@ async mcpSetEnabled(enabled: boolean) : Promise<Result<McpStatus, ApiError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * The films of this computer, the last changed first.
+ */
+async films() : Promise<Result<FilmEntry[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("films") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Start a film and save it at once, so nothing is ever lost.
+ */
+async filmNew(paths: string[]) : Promise<Result<FilmScreen, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_new", { paths }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async filmOpen(path: string) : Promise<Result<FilmScreen, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_open", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async filmScreen() : Promise<Result<FilmScreen, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_screen") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async filmRename(name: string) : Promise<Result<FilmScreen, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_rename", { name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The shots found so far. Waits a moment for news, so the interface can ask
+ * again and again while `pending` has something.
+ */
+async filmFootage() : Promise<Result<FootageCards, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_footage") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * How good the person finds a shot, from 1 (leave it out) to 5.
+ */
+async filmRateShot(shot: string, rating: number) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_rate_shot", { shot, rating }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The music of the library and the styles. The first time every track is
+ * listened to, which takes a while.
+ */
+async filmLibrary() : Promise<Result<FilmLibrary, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_library") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Put copies of songs into the library. The originals stay as they are.
+ */
+async musicAdd(paths: string[]) : Promise<Result<string[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("music_add", { paths }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Make the film exactly this. `film.music.file_path` is a name from the
+ * library, or the name of the music that already plays.
+ */
+async filmArrange(expectedRevision: string, film: Arrangement) : Promise<Result<FilmScreen, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_arrange", { expectedRevision, film }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Make a whole film without an AI: the measured quality, the person's stars
+ * and the style decide.
+ */
+async filmMake(wish: FilmWish) : Promise<Result<FilmScreen, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_make", { wish }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Take back or repeat steps, whoever made them.
+ */
+async filmHistory(steps: number) : Promise<Result<FilmScreen, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_history", { steps }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Find videos that were moved: every missing one that lies somewhere in
+ * `folder` under its old name and is the same footage. Says how many.
+ */
+async filmFindVideos(folder: string) : Promise<Result<number, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_find_videos", { folder }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The film exactly as it will be exported, for checking what the live player
+ * only comes close to. Empty until it is rendered; ask again.
+ */
+async filmExact() : Promise<Result<ExactFilm, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_exact") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * How big the file would be, without making it.
+ */
+async exportPlan(wish: ExportWish) : Promise<Result<ExportPlan, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("export_plan", { wish }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Write the film to a new file. Without `path` it goes beside the film.
+ */
+async filmExport(wish: ExportWish, path: string | null) : Promise<Result<number, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_export", { wish, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Who does what and who could. Asks the programs, not a model: it costs
+ * nothing.
+ */
+async crew() : Promise<Result<CrewCard, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("crew") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async crewSet(crew: Crew) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("crew_set", { crew }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async crewTalk() : Promise<Result<Word[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("crew_talk") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Begin a new conversation. The film stays as it is.
+ */
+async crewForget() : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("crew_forget") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Tell the director what to do. Every change is an undo step of its own.
+ */
+async crewAsk(text: string, place: Place) : Promise<Result<CrewAnswer, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("crew_ask", { text, place }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Let the reviewer look at the finished film and say what would help.
+ */
+async crewReview() : Promise<Result<CrewAnswer, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("crew_review") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stop whoever works. What was already changed stays and can be taken back.
+ */
+async crewStop() : Promise<void> {
+    await TAURI_INVOKE("crew_stop");
+},
+/**
+ * Have a new track made. Returns a job; its result is a file of the library.
+ */
+async crewMusic(wish: MusicWish) : Promise<Result<number, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("crew_music", { wish }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Let the person sign in to their own program, in its own window.
+ */
+async crewSignIn(who: Who) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("crew_sign_in", { who }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Work with the helper in its own window instead of the panel.
+ */
+async crewOpen(who: Who) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("crew_open", { who }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -367,6 +640,7 @@ async mcpSetEnabled(enabled: boolean) : Promise<Result<McpStatus, ApiError>> {
 
 /** user-defined types **/
 
+export type ActCard = { name: string; share: number; beats: number[]; peak: boolean }
 export type AiResult = { reply: string; tool_calls: number;
 /**
  * Undoable edits the request added; undo this many to revert it.
@@ -378,6 +652,29 @@ export type AiSettings = { base_url: string; model: string;
  */
 has_key: boolean }
 export type ApiError = { code: string; message: string }
+/**
+ * One shot of the film. Shots follow each other without gaps.
+ */
+export type ArrangedClip = { clip_id: string; media_id: string;
+/**
+ * First frame, counted in the video.
+ */
+from: number;
+/**
+ * Length, counted in frames of the film.
+ */
+frames: number; speed_pct: number; ramp: SpeedRamp; motion: ClipMotion; look: CreativeLook; adjust: ColorAdjust; transition_frames: number; transition_kind: TransitionKind; protected: boolean }
+export type ArrangedMusic = { file_path: string; volume_db: number;
+/**
+ * Milliseconds into the track where the film starts.
+ */
+start_ms: number }
+export type ArrangedTitle = { clip_id: string; text: string; design: TitleDesign;
+/**
+ * Frames of the film.
+ */
+at: number; frames: number }
+export type Arrangement = { clips: ArrangedClip[]; titles: ArrangedTitle[]; look: CreativeLook; adjust: ColorAdjust; finish: Finish; music: ArrangedMusic | null }
 export type BackgroundMusicState = { file_path: string; volume_db: number }
 /**
  * Black bars that give the picture a wider, cinema-like shape.
@@ -395,6 +692,7 @@ export type Bars = "none" |
  * A slow digital camera move inside the frame, for shots that stand still.
  */
 export type ClipMotion = "none" | "push_in" | "pull_out" | "drift_left" | "drift_right" | "drift_up" | "drift_down"
+export type CodecName = "h264" | "h265" | "av_1" | "pro_res"
 /**
  * Manual colour adjustments, each from -100 to 100 with 0 meaning untouched.
  */
@@ -477,6 +775,17 @@ export type CreativeSummary = { recipe: string; seed: number; bpm: number; mood:
  * The soundtrack came from the local AI music model, not the built-in composer.
  */
 ai_music: boolean }
+/**
+ * One AI directs. Two that change the same film would undo each other's work,
+ * so the others only make music and give advice.
+ */
+export type Crew = { director: Role; music: Role; review: Role }
+export type CrewAnswer = { word: Word }
+export type CrewCard = { crew: Crew; helpers: HelperCard[];
+/**
+ * Model of the person's own endpoint, when it is set up.
+ */
+own_model: string | null }
 export type Edge = "in" | "out"
 export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange } |
 /**
@@ -564,22 +873,93 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
  * Set or clear the project-level background music track.
  */
 { type: "set_background_music"; file_path: string | null; volume_db: number; start?: number }
+export type ExactFilm = { percent: number; path: string | null }
 /**
  * Exact seconds, used for offsets and mapped instants. Public fields permit
  * typed validation of untrusted input. Canonical form is reduced, den > 0;
  * zero is 0/1. Both components serialize as canonical decimal strings.
  */
 export type ExactTime = { num: string; den: string }
+/**
+ * What the wish comes to.
+ */
+export type ExportPlan = { width: number; height: number; megabytes: number; megabits: number;
+/**
+ * The footage has fewer lines than the file: it gets bigger, not sharper.
+ */
+enlarged: boolean;
+/**
+ * Where it would be saved.
+ */
+path: string }
 export type ExportPreset = "ExportSource" | "Export720p" | "Export1080p" | "Export4K30" | "Export1080pVertical" | "Export4KVertical"
+/**
+ * The file as the person wants it.
+ */
+export type ExportWish = { shape: Shape;
+/**
+ * Lines of a wide film: 720, 1080, 1440, 2160 or any other even number.
+ */
+lines: number; codec: CodecName; quality: QualityName;
+/**
+ * Megabits per second instead of a named quality.
+ */
+megabits: number | null;
+/**
+ * `None` keeps the rate of the film.
+ */
+frame_rate: FrameRate | null;
+/**
+ * Kilobits per second; 0 is a file without sound.
+ */
+audio_kbps: number;
+/**
+ * Show the whole picture between black bars instead of cutting it.
+ */
+bars: boolean }
+export type FilmEntry = { path: string; name: string; shots: number; milliseconds: number;
+/**
+ * Seconds since 1970.
+ */
+changed: number; picture: string | null }
+export type FilmLibrary = { tracks: TrackCard[]; templates: TemplateCard[] }
 export type FilmMusic = {
 /**
  * File name in the music library.
  */
 file: string; volume_db: number; start: number }
 /**
+ * The open film, everything that is quick to tell.
+ */
+export type FilmScreen = { name: string; path: string | null; revision: RevisionState;
+/**
+ * Steps that can be taken back.
+ */
+undo_depth: number; timeline: TimelineView; media: MediaDescriptor[]; sequence: [FrameRate, Resolution]; music: ScreenMusic | null;
+/**
+ * Videos that are not where they used to be.
+ */
+missing_media: string[] }
+/**
  * What applies to the whole film.
  */
 export type FilmStyle = { look: CreativeLook; adjust: ColorAdjust; finish: Finish; music: FilmMusic | null }
+/**
+ * What the person wants when no AI directs.
+ */
+export type FilmWish = { template: string; seconds: number; title: string;
+/**
+ * "auto", "none", "compose" or a file of the library.
+ */
+music: string;
+/**
+ * Another number gives another film.
+ */
+variant: number;
+/**
+ * Also give up shots and titles the person changed.
+ */
+replace_own: boolean }
 /**
  * The finishing pass over the whole film.
  */
@@ -605,6 +985,15 @@ fade_in_frames: number;
  */
 fade_out_frames: number }
 export type Fit = "Recommended" | "Possible" | "TooHeavy"
+export type FootageCards = { shots: ShotCard[];
+/**
+ * Videos still being looked at.
+ */
+pending: string[];
+/**
+ * Videos that could not be read.
+ */
+failed: string[] }
 /**
  * Supported sequence frame rates, all exact rationals (PROJECT_FORMAT).
  */
@@ -615,7 +1004,12 @@ export type Hardware = { gpu_name: string | null;
  * Video memory in megabytes (NVIDIA cards only).
  */
 vram_mb: number | null; ram_mb: number | null }
-export type JobKind = "Import" | "Preview" | "Export" | "OneTap" | "Regenerate"
+export type HelperCard = { who: Who; installed: boolean; signed_in: boolean; models: ModelCard[];
+/**
+ * How much of the plan's allowance is used, in percent.
+ */
+used_percent: number | null }
+export type JobKind = "Import" | "Preview" | "Export" | "OneTap" | "Regenerate" | "Music"
 export type JobState = "Queued" | "Running" | "Done" | "Failed" | "Cancelled"
 export type JobStatus = { id: number; kind: JobKind; state: JobState; percent: number | null; frames_done: number | null; total_frames: number | null; completion: Completion | null; error: ApiError | null }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
@@ -629,6 +1023,7 @@ url: string;
  */
 token: string; error: string | null }
 export type MediaDescriptor = { id: string; original_path: string; proxy_path: string | null; frame_rate: Rational32; time_base: Rational32; frame_count: number; duration: SrcTime; resolution: Resolution; has_audio: boolean; dji_summary: JsonValue | null; srt_path: string | null }
+export type ModelCard = { id: string; name: string; efforts: string[]; default_effort: string | null; is_default: boolean }
 export type MusicOption = { id: string; name: string;
 /**
  * `local`, `cloud` or `built_in`.
@@ -644,6 +1039,15 @@ export type MusicSettings = { has_elevenlabs_key: boolean; local_url: string;
  * The local server answered `/health` just now.
  */
 local_online: boolean }
+export type MusicWish = {
+/**
+ * The music in words. Only this and the numbers leave the computer.
+ */
+brief: string; seconds: number;
+/**
+ * Second of the high point.
+ */
+peak: number | null; name: string }
 export type OneTapBookendFade = "None" | "Short" | "Normal" | "Long"
 export type OneTapShortfall = "InsufficientCandidates" | "BatchLimit"
 export type OneTapStyle = "Cinematic" | "Highlight"
@@ -666,6 +1070,14 @@ skipped_media: string[]; candidates: number; skipped_candidates: number }
  */
 export type PinnedRange = { track: string; seq: SeqRange }
 /**
+ * Where the person is on the screen, so that \"this clip\" means something.
+ */
+export type Place = {
+/**
+ * Clips and titles that are marked, such as `c5`.
+ */
+marked: string[]; at_ms: number }
+/**
  * Read-only project settings, straight from the open session.
  */
 export type ProjectSettings = {
@@ -678,6 +1090,7 @@ export type ProjectState = { revision: RevisionState; timeline: TimelineView; me
  * Media whose original file is no longer at its recorded path.
  */
 missing_media: string[] }
+export type QualityName = "small" | "balanced" | "best"
 /**
  * A positive rational number `num / den`, used for stream time bases.
  */
@@ -696,10 +1109,61 @@ export type RegenSummary = { style: OneTapStyle; scope: RegenScope; requested_se
 changed: boolean; anchor_frames: number; target_frames: number; achieved_frames: number; shortfall_frames: number; anchor: ExactTime; target: ExactTime; achieved: ExactTime; shortfall: ExactTime; shortfall_reason: RegenShortfallReason | null; deleted_clips: number; added_clips: number; gaps_filled: number; analyzed_media: string[]; skipped_media: string[] }
 export type Resolution = { width: number; height: number }
 export type RevisionState = { revision: string; can_undo: boolean; can_redo: boolean }
+export type Role = { who: Who;
+/**
+ * `None` is the program's own choice.
+ */
+model?: string | null; effort?: string | null }
+export type ScreenMusic = { file_path: string; volume_db: number; start: number }
 /**
  * Half-open sequence range `[start, end)`.
  */
 export type SeqRange = { start: number; end: number }
+export type Shape = "wide" | "upright" | "square" | "portrait" | "cinema"
+/**
+ * One usable part of a video.
+ */
+export type ShotCard = { id: string; media_id: string; from: number; frames: number;
+/**
+ * The camera move, such as `push_in`.
+ */
+kind: string;
+/**
+ * 0 to 100.
+ */
+quality: number; problems: string[];
+/**
+ * 1 to 5, or 0 when nobody rated it.
+ */
+rating: number; role: ShotRole | null; subject: string; pictures: string[] }
+/**
+ * What a shot is good for in a film.
+ */
+export type ShotRole =
+/**
+ * Sets the scene.
+ */
+"opening" |
+/**
+ * Carries the film forward.
+ */
+"build" |
+/**
+ * The best moment, for the peak of the music.
+ */
+"hero" |
+/**
+ * A short look at one thing.
+ */
+"detail" |
+/**
+ * Lets the film end.
+ */
+"closing" |
+/**
+ * Leave it out.
+ */
+"skip"
 /**
  * Exact half-open rational source interval `[start, end)` in seconds.
  */
@@ -733,6 +1197,7 @@ export type SpeedRamp = "none" |
  * Ticks may exceed 2^53, so they serialize as a decimal string.
  */
 export type SrcTime = { ticks: string; time_base: Rational32 }
+export type TemplateCard = { id: string; name: string; about: string; look: CreativeLook; look_strength: number; bars: Bars; tempo: [number, number]; acts: ActCard[] }
 export type Thumbnail = { media_id: string; path: string }
 export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime;
 /**
@@ -768,6 +1233,18 @@ export type TitleStyle =
  */
 "caption"
 /**
+ * A track of the library.
+ */
+export type TrackCard = { file: string; path: string;
+/**
+ * Hundredths of beats per minute; 0 without a beat.
+ */
+bpm_x100: number; length_ms: number; beats_ms: number[]; first_bar: number; peak_ms: number;
+/**
+ * Loudness from 0 to 100, evenly spread over the track.
+ */
+wave: number[] }
+/**
  * Per-clip transition style. Every variant maps to a fixed renderer filter name.
  */
 export type TransitionKind = "fade" | "wipeleft" | "wiperight" | "wipeup" | "wipedown" | "slideleft" | "slideright" | "slideup" | "slidedown" | "fadeblack" | "fadewhite" | "dissolve" | "circleopen" | "circleclose" | "radial" | "zoomin" | "pixelize" | "smoothleft" | "smoothright"
@@ -780,6 +1257,28 @@ peaks: number[];
  * Length of the audio in milliseconds.
  */
 duration_ms: number }
+export type Who = "gpt" | "claude" |
+/**
+ * The person's own endpoint: a key or a model on this computer.
+ */
+"own" |
+/**
+ * The simple composer inside the app.
+ */
+"built_in" | "nobody"
+export type Word = {
+/**
+ * `None` is the person.
+ */
+who: Who | null;
+/**
+ * Advice about the film, not work on it.
+ */
+advice?: boolean; text: string;
+/**
+ * Undo steps the answer made.
+ */
+steps?: number }
 
 /** tauri-specta globals **/
 

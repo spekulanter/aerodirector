@@ -128,6 +128,9 @@ pub enum Command {
     SetAdjust { adjust: ColorAdjust },
     /// Set the finishing pass of the whole film.
     SetFinish { finish: Finish },
+    /// Make these the items of a track, whatever was on it before. For an
+    /// editor that shows the whole film and hands it back changed.
+    Arrange { track: TrackId, clips: Vec<Clip> },
 }
 
 impl Command {
@@ -158,6 +161,7 @@ impl Command {
             Command::SetClipAdjust { .. } => "set_clip_adjust",
             Command::SetAdjust { .. } => "set_adjust",
             Command::SetFinish { .. } => "set_finish",
+            Command::Arrange { .. } => "arrange",
         }
     }
 }
@@ -658,6 +662,40 @@ impl Compiler {
                     before,
                     after: *finish,
                 });
+                Ok(())
+            }
+            Command::Arrange { track, clips } => {
+                let mut old = self
+                    .work
+                    .track(*track)
+                    .ok_or(CommandError::UnknownTrack(*track))?
+                    .clips
+                    .clone();
+                for (index, clip) in clips.iter().enumerate() {
+                    if clips[..index].iter().any(|c| c.id == clip.id) {
+                        return Err(CommandError::ClipIdInUse(clip.id));
+                    }
+                }
+                let kept: Vec<(Option<Clip>, &Clip)> =
+                    clips.iter().map(|c| (old.remove(&c.id), c)).collect();
+                for clip in old.into_values() {
+                    self.emit(Op::DeleteClip {
+                        track: *track,
+                        clip,
+                    });
+                }
+                for (before, after) in kept {
+                    match before {
+                        Some(before) => self.update(*track, &before, after.clone()),
+                        None if self.work.find_clip(after.id).is_some() => {
+                            return Err(CommandError::ClipIdInUse(after.id));
+                        }
+                        None => self.emit(Op::InsertClip {
+                            track: *track,
+                            clip: after.clone(),
+                        }),
+                    }
+                }
                 Ok(())
             }
         }

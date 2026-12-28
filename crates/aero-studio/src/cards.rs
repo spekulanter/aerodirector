@@ -187,6 +187,31 @@ impl Studio {
         });
     }
 
+    /// A picture taken earlier near this moment of the video, if there is one.
+    pub fn picture_near(
+        &self,
+        media: &MediaDescriptor,
+        at: aero_core::source::ExactTime,
+    ) -> Option<PathBuf> {
+        let folder = self
+            .places
+            .cache
+            .join("pictures")
+            .join(file_fingerprint(&working_video(media)));
+        let wanted = u64::try_from(
+            at.num * i128::from(media.frame_rate.num)
+                / (at.den * i128::from(media.frame_rate.den)).max(1),
+        )
+        .ok()?;
+        std::fs::read_dir(folder)
+            .ok()?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter_map(|p| Some((p.file_stem()?.to_str()?.parse::<u64>().ok()?, p)))
+            .min_by_key(|(frame, _)| frame.abs_diff(wanted))
+            .map(|(_, picture)| picture)
+    }
+
     pub fn track_cards(&self) -> Vec<TrackCard> {
         self.tracks(&self.music_files())
             .into_iter()

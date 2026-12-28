@@ -67,6 +67,13 @@ fn load(app: &AppHandle) -> Result<Option<AiConfig>, ApiError> {
         .and_then(|text| serde_json::from_str(&text).ok()))
 }
 
+/// The endpoint when it is ready to be used.
+pub(crate) fn configured(app: &AppHandle) -> Option<AiConfig> {
+    load(app)
+        .ok()?
+        .filter(|c| !c.base_url.is_empty() && !c.model.is_empty())
+}
+
 fn settings_of(config: Option<&AiConfig>) -> AiSettings {
     AiSettings {
         base_url: config.map(|c| c.base_url.clone()).unwrap_or_default(),

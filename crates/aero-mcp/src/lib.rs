@@ -19,7 +19,10 @@ mod server;
 mod view;
 
 pub use bridge::{AppAddress, FindApp, bridge_between, serve_bridge, serve_stdio};
-pub use host::{Activity, ExportSize, Host, HostResult, Outcome};
+pub use host::{
+    Activity, ExportCodec, ExportOrder, ExportQuality, ExportShape, ExportSize, Host, HostResult,
+    MusicOrder, Outcome,
+};
 pub use http::{ServeConfig, serve_http};
 pub use music::music_prompt;
 pub use server::{AeroMcp, Reply};

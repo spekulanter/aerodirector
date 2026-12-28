@@ -204,6 +204,22 @@ impl Studio {
         Some(heard)
     }
 
+    /// Copy a song into the library. The original is only read. A song that is
+    /// already there is not copied again. Returns its name there.
+    pub fn add_music(&self, song: &Path) -> Result<String, MusicError> {
+        let name = song
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        let unreadable = || MusicError::Unreadable(name.to_owned());
+        let bytes = std::fs::read(song).map_err(|_| unreadable())?;
+        if std::fs::read(self.places.music.join(name)).is_ok_and(|there| there == bytes) {
+            return Ok(name.to_owned());
+        }
+        self.listen(song).ok_or_else(unreadable)?;
+        self.store_music(name, &bytes)
+    }
+
     /// Save a new track in the library. Returns the name it got.
     pub fn store_music(&self, name: &str, bytes: &[u8]) -> Result<String, MusicError> {
         store_in_library(&self.places.music, name, bytes)

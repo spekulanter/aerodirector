@@ -13,14 +13,16 @@ use std::{
 };
 
 use aero_api::ProjectSession;
-use aero_mcp::{Activity, AppAddress, ExportSize, Host, HostResult, ServeConfig, serve_http};
+use aero_mcp::{
+    Activity, AppAddress, ExportOrder, Host, HostResult, MusicOrder, ServeConfig, serve_http,
+};
 use aero_studio::{Places, Studio};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio_util::sync::CancellationToken;
 
-use super::{ApiError, AppState, IDENTIFIER, OpenProject, autosave, jobs};
+use super::{ApiError, AppState, IDENTIFIER, OpenProject, autosave, crew, export, jobs};
 
 /// Fixed so a client configuration keeps working between runs.
 const PORT: u16 = 37411;
@@ -87,8 +89,13 @@ impl Host for DesktopHost {
         studio(&self.app).map_err(|e| e.message)
     }
 
-    fn export(&self, size: ExportSize) -> Result<serde_json::Value, String> {
-        let job = jobs::mcp_export(&self.app, size).map_err(|e| e.code)?;
+    fn export(&self, order: ExportOrder) -> Result<serde_json::Value, String> {
+        let job = export::order(&self.app, order).map_err(|e| e.message)?;
+        Ok(serde_json::json!({ "job": job }))
+    }
+
+    fn make_music(&self, order: MusicOrder) -> Result<serde_json::Value, String> {
+        let job = crew::start_music(&self.app, order).map_err(|e| e.message)?;
         Ok(serde_json::json!({ "job": job }))
     }
 
@@ -162,7 +169,7 @@ fn internal(what: &str) -> ApiError {
     }
 }
 
-fn new_token() -> Result<String, ApiError> {
+pub(crate) fn new_token() -> Result<String, ApiError> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|_| internal("no randomness for the token"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
@@ -291,7 +298,16 @@ fn start(app: &AppHandle, mcp: &McpState, token: String) -> Result<(), String> {
     let serve_ct = ct.clone();
     tauri::async_runtime::spawn(async move {
         if let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) {
-            let _ = serve_http(host, listener, ServeConfig { token }, serve_ct).await;
+            let _ = serve_http(
+                host,
+                listener,
+                ServeConfig {
+                    token,
+                    only_looking: false,
+                },
+                serve_ct,
+            )
+            .await;
         }
     });
     *mcp.running.lock().map_err(|_| "busy".to_string())? = Some(Running { ct });

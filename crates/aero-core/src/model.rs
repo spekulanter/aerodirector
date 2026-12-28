@@ -705,13 +705,19 @@ pub fn validate(project: &Project, media: &MediaRegistry) -> Result<(), Validati
             validate_clip(track, clip, grid, media)?;
         }
         let ordered = track.ordered();
-        for pair in ordered.windows(2) {
-            if pair[0].seq.overlaps(pair[1].seq) {
-                return Err(ValidationError::Overlap {
-                    track: track.id,
-                    a: pair[0].id,
-                    b: pair[1].id,
-                });
+        for (index, a) in ordered.iter().enumerate() {
+            // Sorted by start, so the first one that starts later ends the search.
+            for b in ordered[index + 1..]
+                .iter()
+                .take_while(|b| a.seq.overlaps(b.seq))
+            {
+                if !side_by_side(a, b) {
+                    return Err(ValidationError::Overlap {
+                        track: track.id,
+                        a: a.id,
+                        b: b.id,
+                    });
+                }
             }
         }
         if track.magnetic {
@@ -793,6 +799,16 @@ fn validate_rules(project: &Project, media: &MediaRegistry) -> Result<(), Valida
         return Err(ValidationError::NonCanonicalRules("source_rules"));
     }
     Ok(())
+}
+
+/// Two titles may be on screen together when they stand in different places.
+fn side_by_side(a: &Clip, b: &Clip) -> bool {
+    match (&a.content, &b.content) {
+        (ClipContent::Title { design: a, .. }, ClipContent::Title { design: b, .. }) => {
+            a.position != b.position
+        }
+        _ => false,
+    }
 }
 
 fn validate_clip(

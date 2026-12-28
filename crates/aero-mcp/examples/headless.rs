@@ -15,7 +15,7 @@ use aero_core::{
     ids::{MediaId, ProjectId},
     time::FrameRate,
 };
-use aero_mcp::{Activity, ExportSize, Host, HostResult, serve_stdio};
+use aero_mcp::{Activity, ExportOrder, ExportSize, Host, HostResult, serve_stdio};
 use aero_media::{import::probe_facts, runner::SystemRunner};
 use aero_render::{
     AudioMode, BackgroundMusicSpec, CancellationToken, DescriptorResolver, OutputResolution,
@@ -53,11 +53,11 @@ impl Host for Headless {
     fn studio(&self) -> Result<Arc<Studio>, String> {
         Ok(self.studio.clone())
     }
-    fn export(&self, size: ExportSize) -> Result<Value, String> {
+    fn export(&self, order: ExportOrder) -> Result<Value, String> {
         let session = self.session.lock().map_err(|_| "busy")?.clone();
-        let (width, height, settings) = match size {
+        let (width, height, settings) = match order.size {
             ExportSize::P720 => (1280, 720, RenderSettings::Export720p),
-            ExportSize::P1080 => (1920, 1080, RenderSettings::Export1080p),
+            ExportSize::P1080 | ExportSize::P1440 => (1920, 1080, RenderSettings::Export1080p),
             ExportSize::K4 => (3840, 2160, RenderSettings::Export4K30),
         };
         let graph = RenderGraph::from_session(
