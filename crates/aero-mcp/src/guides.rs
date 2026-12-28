@@ -1,13 +1,14 @@
 //! The guides an AI reads before it works.
 
-use aero_planner::Template;
+use aero_planner::{Genre, Template};
 
-const TOPICS: [(&str, &str); 6] = [
+const TOPICS: [(&str, &str); 7] = [
     ("directing", include_str!("../guides/directing.md")),
     ("editing", include_str!("../guides/editing.md")),
     ("templates", include_str!("../guides/templates.md")),
     ("music", include_str!("../guides/music.md")),
     ("sounds", include_str!("../guides/sounds.md")),
+    ("graphics", include_str!("../guides/graphics.md")),
     ("checking", include_str!("../guides/checking.md")),
 ];
 
@@ -28,11 +29,25 @@ pub fn text(topic: &str, templates: &[Template]) -> Result<String, String> {
             )
         })
         .collect();
+    let genres: String = Genre::all()
+        .iter()
+        .map(|g| {
+            let (from, to) = g.tempo;
+            format!(
+                "- `{}` ({}): {} {from} to {to} bpm. Suits {}.\n",
+                g.id,
+                g.name,
+                g.about,
+                g.templates.join(", ")
+            )
+        })
+        .collect();
     let example = templates
         .first()
         .and_then(|t| serde_json::to_string(t).ok())
         .unwrap_or_default();
     Ok(text
         .replace("{{templates}}\n", &list)
+        .replace("{{genres}}\n", &genres)
         .replace("{{example}}", &example))
 }

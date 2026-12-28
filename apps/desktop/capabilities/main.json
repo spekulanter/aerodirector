@@ -89,6 +89,7 @@
     "allow-crew-tune-music",
     "allow-crew-make-sounds",
     "allow-sound-library",
+    "allow-graphic-hold",
     "allow-accent-library",
     "allow-sound-add",
     "allow-film-sound"

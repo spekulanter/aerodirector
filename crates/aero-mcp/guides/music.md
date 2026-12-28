@@ -10,6 +10,10 @@
 
 `make_music` has a real-sounding track made by the music AI the person chose. Use it only when they ask for new or AI music. Describe mood, instruments, an exact tempo and what happens when: a quiet start, the build, the second of the high point, a ringing end; no vocals. Order a few seconds more than the film. It takes about two minutes: `wait` for the job, call `list_music` to see where the high point really is, then make or adjust the film so that the hero shot starts there.
 
+`genre` of `make_music` is a kind of music that suits drone films, with its own instruments and tempo; `brief` then only says what should be special here. Take one when the person names a kind of music, or when you choose the music yourself:
+{{genres}}
+Genre and template belong together: take a template from the list behind the genre, or a genre whose list has the template. Make the music first and cut the film to it: `make_music` with `peak` at about two thirds, `wait`, then `make_film` with the new file as `music`.
+
 ## Music in the course of the film
 
 - Quieter or louder for a while: `{"do":"music_volume","at":20,"seconds":6,"volume_db":-8}`. Changes of 3 dB are felt, 10 dB is half as loud. `blend` is how long the change takes: 0.5 is quick, 2 is soft.

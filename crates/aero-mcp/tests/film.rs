@@ -510,3 +510,121 @@ async fn a_persons_own_opening_is_used_changed_and_deleted() {
     assert!(card("svetlo").is_some());
     ct.cancel();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ai_marks_places_and_draws_its_own_speed() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let host = real_host();
+    let (uri, ct) = start(host.clone()).await;
+    let c = client(&uri).await;
+    ask(&c, "look_at_footage", json!({})).await;
+    let made = good(
+        &c,
+        "edit_film",
+        json!({"steps": [
+            {"do": "add", "shot": "S1-01", "seconds": 3, "from": 0},
+            {"do": "add", "shot": "S2-01", "seconds": 3, "from": 0, "motion": "push_in"},
+            {"do": "speed", "clip": "c2", "curve": [100, 10, 100]},
+            {"do": "graphic", "kind": "label", "text": "Kostol", "at": 3.5, "seconds": 2, "x": 40, "y": 30.5},
+            {"do": "graphic", "kind": "route", "text": "Cieľ", "at": 0, "seconds": 2, "points": [[20, 70], [50, 50], [80, 30]], "color": "red"},
+            {"do": "graphic", "kind": "bar", "text": "Dvor", "at": 1, "seconds": 2},
+        ]}),
+    )
+    .await;
+    assert_eq!(
+        made["clips"][1]["curve"],
+        json!([100, 78, 55, 33, 10, 33, 55, 78, 100])
+    );
+    let graphics = &made["graphics"];
+    assert_eq!(graphics[0]["seen"][0][0], json!(3.5), "{graphics}");
+    assert!(
+        (number(&graphics[0]["seen"][0][1]) - 5.5).abs() < 0.1,
+        "{graphics}"
+    );
+    assert_eq!(graphics[0]["tied"], "picture");
+    // The digital move is taken out and put in again.
+    let near =
+        |v: &Value| (number(&v[0][0]) - 40.0).abs() < 0.3 && (number(&v[0][1]) - 30.5).abs() < 0.3;
+    assert!(near(&graphics[0]["points"]), "{graphics}");
+    assert_eq!(graphics[1]["points"].as_array().unwrap().len(), 3);
+    assert_eq!(graphics[1]["color"], "red");
+    assert_eq!(graphics[2]["seen"], json!([[1, 3]]));
+    assert!(graphics[2].get("tied").is_none());
+
+    // Changed, moved to the other shot, left on the screen, taken away.
+    let changed = good(
+        &c,
+        "edit_film",
+        json!({"steps": [
+            {"do": "graphic", "graphic": 1, "text": "Veža", "size": 130},
+            {"do": "graphic", "graphic": 2, "at": 4},
+            {"do": "graphic", "graphic": 1, "at": 0.5, "seconds": 1, "tied": "screen"},
+            {"do": "delete", "graphic": 3},
+        ]}),
+    )
+    .await;
+    let graphics = changed["graphics"].as_array().unwrap();
+    assert_eq!(graphics.len(), 2);
+    assert_eq!(graphics[0]["text"], "Veža");
+    assert_eq!(graphics[0]["seen"], json!([[0.5, 1.5]]));
+    assert_eq!(graphics[0]["tied"], "screen");
+    assert!(near(&graphics[0]["points"]), "{graphics:?}");
+    let seen = &graphics[1]["seen"][0];
+    assert!(
+        (number(&seen[0]) - 4.0).abs() < 0.1 && (number(&seen[1]) - 6.0).abs() < 0.1,
+        "{seen}"
+    );
+    assert_eq!(
+        good(&c, "get_project", json!({})).await["graphics"],
+        changed["graphics"]
+    );
+
+    let seen = ask(
+        &c,
+        "look_at_film",
+        json!({"from": 0.8, "to": 1, "pictures": 1, "grid": true}),
+    )
+    .await;
+    assert!(!seen.failed && is_jpeg(&seen.pictures[0]), "{}", seen.value);
+
+    for (step, part) in [
+        (
+            json!({"do": "graphic", "kind": "label", "text": "A", "at": 1}),
+            "x and y",
+        ),
+        (
+            json!({"do": "graphic", "kind": "label", "at": 1, "x": 5, "y": 5}),
+            "needs text",
+        ),
+        (
+            json!({"do": "graphic", "kind": "area", "at": 1, "x": 5, "y": 5}),
+            "3 to 12",
+        ),
+        (
+            json!({"do": "graphic", "kind": "pin", "at": 1, "x": 105, "y": 5}),
+            "0 to 100",
+        ),
+        (
+            json!({"do": "graphic", "kind": "pin", "at": 99, "x": 5, "y": 5}),
+            "shorter",
+        ),
+        (
+            json!({"do": "graphic", "kind": "bar", "text": "A", "at": 1, "tied": "picture"}),
+            "always stands",
+        ),
+        (
+            json!({"do": "graphic", "graphic": 9, "text": "A"}),
+            "no graphic 9",
+        ),
+        (
+            json!({"do": "speed", "clip": "c1", "curve": [1, 2, 3]}),
+            "curve is",
+        ),
+    ] {
+        let why = refused(&c, "edit_film", json!({"steps": [step]})).await;
+        assert!(why.contains(part), "{why}");
+    }
+    ct.cancel();
+}

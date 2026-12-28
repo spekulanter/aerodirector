@@ -10,7 +10,7 @@ Send all steps of one idea in one call. Either every step happens (one undo) or 
 | replace | clip, shot | from |
 | trim | clip, seconds (new length) | edge: end (default) or start |
 | split | clip, at (film time) | |
-| speed | clip, percent (25 to 800) | ramp: none, speed_up, slow_down, dip, surge, freeze |
+| speed | clip, percent (25 to 800) | ramp: none, speed_up, slow_down, dip, surge, freeze; or curve: 3 to 9 numbers |
 | motion | clip, motion: none, push_in, pull_out, drift_left, drift_right, drift_up, drift_down, snap_in, roll_left, roll_right | |
 | effect | clip, effect: none, pulse, shake, miniature, dream, sunlight | |
 | transition | clip (the one that comes in), transition | transition_seconds, 0 = hard cut |
@@ -26,8 +26,9 @@ Send all steps of one idea in one call. Either every step happens (one undo) or 
 | sound | file from list_sounds and at; or sound (its number) to change it | tied: moment, shot, film; name, seconds, volume_db, side (-100 left to 100), duck_db (music quieter under it), fade_in, fade_out |
 | accent | clip (the one that comes in), accent: whoosh, swish, riser, reverse, drop, impact, boom, shimmer, glitch, none | volume_db, seconds (a riser of this length) |
 | breath | clip (the one with the drop) | seconds (default one bar of the music) |
+| graphic | kind, at and what the kind needs; or graphic (its number) to change it | see guide "graphics" |
 
-`delete` with `sound` takes a sound away. Guides "music" and "sounds" say how to use these well.
+`delete` with `sound` takes a sound away, with `graphic` a graphic. Guides "music", "sounds" and "graphics" say how to use these well.
 
 A ready-made opening or closing is not a step: call `set_intro`, or give `intro` and `outro` to `make_film`. Openings: svetlo (light sweeps over the drone and it lights up), nalet (it flies at the camera), objektiv (zoom into the lens, shutter click), start (propellers spin up, take-off from above), prelet (it races past and leaves a trail of light). Closings: odlet (it flies away), zotmenie (propellers stop, lights go out). They carry the film's name and their own sound, last 6.5 s on top of the wanted length and are ordinary clips afterwards: trim or delete them. Use them when the person asks for an intro. Ones the person added are listed by `get_project` as `own_intros`; use their id the same way.
 
@@ -40,13 +41,14 @@ Accents are the sounds of the edit itself; they stay on their cut when the film 
 Looks: none, natural_pop, warm_cinematic, golden_hour, cool_teal, moody, faded, vivid, black_white.
 Title styles: cinematic, elegant, bold, caption. Places: center, lower_left, lower_center, upper_left.
 Title animations: own (quiet, belongs to the style), typing (as if typed; places, dates), letters and words (one after the other, soft), rise (from behind an invisible edge), focus (blurred to sharp; drama), slam (lands large to small; on a beat), wipe (uncovered from the left). One kind per film is enough.
-Title fonts: own (belongs to the style; take it when nothing asks for more), script (a neat hand: family, travel diary), handwriting (light and loose: summer, children), festive (weddings, celebrations), typewriter (places, dates, documentary), poster (sport, action), modern (cities, technology), heavy (one loud word), light (quiet landscapes), classic (history, castles). Choose by what the film is about, one font for all its titles. Colours: white, gold, coral, sky, mint; white reads best, a colour only for the name of the film. Raise `size` when a name is hard to read over the picture.
+Title fonts: own (belongs to the style; take it when nothing asks for more), script (a neat hand: family, travel diary), handwriting (light and loose: summer, children), festive (weddings, celebrations), typewriter (places, dates, documentary), poster (sport, action), modern (cities, technology), heavy (one loud word), light (quiet landscapes), classic (history, castles). Choose by what the film is about, one font for all its titles. Colours: white, gold, coral, sky, mint, red; white reads best, a colour only for the name of the film. Raise `size` when a name is hard to read over the picture.
 The day of filming: `filmed` of a video in the first page of `look_at_footage`. Write it the way the person's language does, as the subtitle under the name or as a small caption with typing. Only when they ask for it or when the film is about one day, a trip or a celebration.
 
 Rules of the film:
 - Trimming, deleting and adding shift everything after it, so cuts leave the beat. Rebuild with `make_film` and `shots` when the music matters.
 - Slow motion needs enough frames: footage at 30 fps in a 30 fps film cannot go below 100. 60 fps footage can go to 50.
 - A ramp keeps the clip's length and average speed: at 200 percent speed_up runs from 100 to 300. dip is the classic speed ramp (fast, slow on the subject, fast): at 250 percent it runs 400, 100, 400. surge is its opposite. freeze plays the clip and holds its last picture for the final third.
+- `curve` is a speed ramp of your own: numbers from the start of the clip to its end, 100 where it is fastest. `[100, 100, 15, 15, 100]` races in, floats over the subject in the middle and races out. Put the slow part where the subject is best. The clip keeps its length and average speed, so set a high `percent` (200 to 400) as well, or the slow part has too few pictures and jerks.
 - `motion` is a digital move for shots where the camera stands still. snap_in is a sudden zoom at the start, for a beat; the rolls tilt the horizon slowly.
 - Clips the person changed are protected. You cannot change them; say so instead of working around it.
 

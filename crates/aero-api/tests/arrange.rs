@@ -91,6 +91,7 @@ fn film(clips: Vec<ArrangedClip>) -> Arrangement {
         finish: Finish::default(),
         music: None,
         sounds: Vec::new(),
+        graphics: Vec::new(),
     }
 }
 

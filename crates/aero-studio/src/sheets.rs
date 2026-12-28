@@ -21,7 +21,7 @@ pub struct Picture {
 /// Widest sheet; AI clients shrink anything larger.
 const SHEET_WIDTH: usize = 1560;
 
-fn layout(count: usize) -> Layout {
+fn layout(count: usize, grid: bool) -> Layout {
     let columns = match count {
         0..=1 => 1,
         2..=4 => 2,
@@ -32,6 +32,7 @@ fn layout(count: usize) -> Layout {
     Layout {
         columns,
         tile_width: (SHEET_WIDTH / columns).min(960),
+        grid,
     }
 }
 
@@ -42,7 +43,7 @@ impl Studio {
         media: &[MediaDescriptor],
         pictures: &[Picture],
     ) -> Result<Vec<u8>, String> {
-        self.sheet(media, pictures, layout(pictures.len()))
+        self.sheet(media, pictures, layout(pictures.len(), false))
     }
 
     /// A JPEG with four pictures in a row.
@@ -54,6 +55,7 @@ impl Studio {
         let layout = Layout {
             columns: 4,
             tile_width: SHEET_WIDTH / 4,
+            grid: false,
         };
         self.sheet(media, pictures, layout)
     }
@@ -79,12 +81,14 @@ impl Studio {
         contact_sheet(&tiles, layout, self.ffmpeg()).map(|s| s.jpeg)
     }
 
-    /// A JPEG with the given frames of the rendered film.
+    /// A JPEG with the given frames of the rendered film. A `grid` tells where
+    /// in the picture something is.
     pub fn film_sheet(
         &self,
         film: &Path,
         rate: FrameRate,
         frames: &[(u64, String)],
+        grid: bool,
     ) -> Result<Vec<u8>, String> {
         let (num, den) = rate.fps();
         let rate = u32::try_from(num)
@@ -101,6 +105,6 @@ impl Studio {
                 label: label.clone(),
             })
             .collect();
-        contact_sheet(&tiles, layout(tiles.len()), self.ffmpeg()).map(|s| s.jpeg)
+        contact_sheet(&tiles, layout(tiles.len(), grid), self.ffmpeg()).map(|s| s.jpeg)
     }
 }

@@ -4,6 +4,7 @@
 use crate::{ProjectSession, SessionError};
 use aero_core::{
     command::Command,
+    graphic::Graphic,
     history::{BatchError, Rev},
     ids::{ClipId, DraftId, MediaId},
     model::{AUDIO_GRID, Clip, ClipContent, CreativeLook, Project, T1, TransitionKind, V1},
@@ -76,6 +77,8 @@ pub struct Arrangement {
     pub music: Option<ArrangedMusic>,
     #[serde(default)]
     pub sounds: Vec<Sound>,
+    #[serde(default)]
+    pub graphics: Vec<Graphic>,
 }
 
 const FLICKS_PER_MS: i64 = aero_core::time::FLICKS_PER_SECOND / 1000;
@@ -141,6 +144,7 @@ impl ProjectSession {
                 shape: m.shape.clone(),
             }),
             sounds: project.sounds.clone(),
+            graphics: project.graphics.clone(),
         })
     }
 
@@ -222,6 +226,20 @@ impl ProjectSession {
             .collect();
         if now.sounds != sounds {
             wanted.push(Command::SetSounds { sounds });
+        }
+        let graphics: Vec<Graphic> = film
+            .graphics
+            .iter()
+            .map(|wanted| {
+                let before = now.graphics.iter().find(|g| g.id == wanted.id);
+                Graphic {
+                    protected: wanted.protected || before.is_some_and(|b| b != wanted),
+                    ..wanted.clone()
+                }
+            })
+            .collect();
+        if now.graphics != graphics {
+            wanted.push(Command::SetGraphics { graphics });
         }
         if wanted.is_empty() {
             return Ok(expected);

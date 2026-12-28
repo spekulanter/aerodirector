@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::graphic::Graphic;
 use crate::ids::{ClipId, MediaId, ProjectId, TrackId};
 use crate::sound::{MusicShape, Sound};
 use crate::style::{
@@ -543,6 +544,9 @@ pub struct Project {
     /// Sounds of what happens in the picture.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sounds: Vec<Sound>,
+    /// Moving graphics over the picture.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub graphics: Vec<Graphic>,
 }
 
 /// Fixed MVP track IDs: V1, V2, T1, A1, A2, A3.
@@ -574,6 +578,7 @@ impl Project {
             adjust: ColorAdjust::default(),
             finish: Finish::default(),
             sounds: Vec::new(),
+            graphics: Vec::new(),
         }
     }
 
@@ -726,8 +731,14 @@ pub enum ValidationError {
     InvalidSound,
     #[error("sound {0} belongs to a video that is not in the project")]
     SoundWithoutVideo(u32),
+    #[error("a moving graphic of the film is outside its limits")]
+    InvalidGraphic,
+    #[error("graphic {0} belongs to a video that is not in the project")]
+    GraphicWithoutVideo(u32),
     #[error("{clip} title text is empty, too long or has control characters")]
     InvalidTitle { clip: ClipId },
+    #[error("the speed curve of {clip} is outside its limits")]
+    InvalidSpeedCurve { clip: ClipId },
     #[error("{clip} colour adjustment is outside -100 to 100")]
     InvalidClipAdjust { clip: ClipId },
     #[error("film colour adjustment is outside -100 to 100")]
@@ -794,6 +805,14 @@ pub fn validate(project: &Project, media: &MediaRegistry) -> Result<(), Validati
     for sound in &project.sounds {
         if sound.media().is_some_and(|id| media.get(id).is_none()) {
             return Err(ValidationError::SoundWithoutVideo(sound.id));
+        }
+    }
+    if !crate::graphic::are_valid(&project.graphics) {
+        return Err(ValidationError::InvalidGraphic);
+    }
+    for graphic in &project.graphics {
+        if graphic.media().is_some_and(|id| media.get(id).is_none()) {
+            return Err(ValidationError::GraphicWithoutVideo(graphic.id));
         }
     }
     if !project.adjust.is_valid() {
@@ -895,6 +914,9 @@ fn validate_clip(
         if !at.is_multiple_of(grid) {
             return Err(ValidationError::Misaligned { clip: id, at });
         }
+    }
+    if !clip.ramp.is_valid() {
+        return Err(ValidationError::InvalidSpeedCurve { clip: id });
     }
     if !clip.adjust.is_valid() {
         return Err(ValidationError::InvalidClipAdjust { clip: id });

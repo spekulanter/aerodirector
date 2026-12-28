@@ -1,6 +1,8 @@
 import type { MusicOrder } from '../ai/MusicWindow.tsx';
 import { Animations } from './Animations.tsx';
+import { GraphicPanel } from './GraphicPanel.tsx';
 import { MusicPanel, SoundPanel } from './SoundPanels.tsx';
+import { SpeedEditor } from './SpeedEditor.tsx';
 import { Lock, LockOpen, Trash2 } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Clip, FilmStyle, Title, Video } from '../film/model.ts';
@@ -17,7 +19,6 @@ import {
   effects,
   motions,
   moves,
-  ramps,
   shotsText,
   titlePlaces,
   transitions,
@@ -129,7 +130,7 @@ function ClipPanel({ clip, source }: { clip: Clip; source: Video }) {
           {clip.percent < least && (
             <p className="hint warn">Pod {least} % sa bude obraz trhať, záber na to nemá dosť snímok.</p>
           )}
-          <Pick label="Priebeh rýchlosti" value={clip.ramp} options={choices(ramps)} onChange={(ramp) => set('Priebeh rýchlosti', { ramp })} />
+          <SpeedEditor clip={clip} least={least} onChange={(ramp) => set('Priebeh rýchlosti', { ramp })} />
           <Pick label="Pohyb obrazu" value={clip.motion} options={choices(motions)} onChange={(motion) => set('Pohyb obrazu', { motion })} />
           <Pick label="Efekt" value={clip.effect} options={choices(effects)} onChange={(effect) => set('Efekt', { effect })} />
           <Slider
@@ -389,6 +390,7 @@ export function Inspector({ onMusic }: { onMusic: (order: MusicOrder) => void })
   const clip = film.clips.find((c) => c.id === selected);
   const title = film.titles.find((x) => x.id === selected);
   const sound = film.sounds.find((x) => x.id === selected);
+  const graphic = film.graphics.find((x) => x.id === selected);
   const source = clip && video(clip.video);
   return (
     <section className="inspector" aria-label="Vlastnosti">
@@ -400,6 +402,8 @@ export function Inspector({ onMusic }: { onMusic: (order: MusicOrder) => void })
         <TitlePanel key={title.id} title={title} />
       ) : sound ? (
         <SoundPanel key={sound.id} sound={sound} />
+      ) : graphic ? (
+        <GraphicPanel key={graphic.id} graphic={graphic} />
       ) : film.music && selected?.startsWith('m') ? (
         <MusicPanel music={film.music} index={Number(selected.slice(1))} onMusic={onMusic} />
       ) : (

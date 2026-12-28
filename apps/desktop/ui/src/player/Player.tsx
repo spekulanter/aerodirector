@@ -9,6 +9,7 @@ import { hits } from './effects.ts';
 import { NO_ADJUST } from './grade.ts';
 import { Stage } from './stage.ts';
 import type { Layer } from './stage.ts';
+import { GraphicHandles, GraphicLayer, lightAt } from './GraphicLayer.tsx';
 import { TitleLayer } from './TitleLayer.tsx';
 
 /** Videos kept open: the clips around the playhead. */
@@ -179,11 +180,6 @@ class Projector {
     this.tidy(here, blending);
     if (!now) return;
     const { style } = film;
-    const total = film.clips.reduce((sum, c) => sum + c.frames, 0);
-    let light = 1;
-    // A resting film shows its first shot, not the black it opens from.
-    if (style.fadeIn > 0 && (playing || frame > 0)) light = Math.min(light, frame / style.fadeIn);
-    if (style.fadeOut > 0) light = Math.min(light, (total - 1 - frame) / style.fadeOut);
     this.stage.draw({
       now,
       before,
@@ -192,7 +188,7 @@ class Projector {
       frames: here.clip.transitionFrames,
       vignette: style.vignette,
       grain: style.grain,
-      light: Math.max(0, light),
+      light: lightAt(film, frame, playing),
       bar: barHeight(style.bars),
     });
     this.shown();
@@ -385,7 +381,9 @@ export function Player() {
         <canvas ref={canvas} key={attempt} />
         {!shown && first && <img src={first} alt="" />}
         {broken && <p className="player-note">Grafická karta nevie ukázať živý náhľad.</p>}
+        {film.graphics.length > 0 && <GraphicLayer bar={barHeight(film.style.bars)} />}
         <TitleLayer />
+        <GraphicHandles />
       </div>
     </div>
   );

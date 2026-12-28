@@ -5,7 +5,7 @@ import { applyRecipe, nearestCut, RECIPES } from '../film/effects.ts';
 import type { Recipe, RecipeId } from '../film/effects.ts';
 import { slowest } from '../film/edit.ts';
 import { clipAt, placed, progress, RAMPS, toFrames } from '../film/model.ts';
-import type { Clip, Film, Ramp } from '../film/model.ts';
+import type { Clip, Film, ReadyRamp } from '../film/model.ts';
 import { EFFECTS, MOTIONS } from '../player/effects.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import type { Look } from '../player/grade.ts';
@@ -180,7 +180,7 @@ const MOTION_TILES = MOTIONS.map((motion) => ({ motion, recipe: { motion } }));
 const SPEED_TILES = [50, 100, 150, 200, 400].map((percent) => ({ percent, recipe: { percent } }));
 const EFFECT_TILES = EFFECTS.map((effect) => ({ effect, recipe: { effect } }));
 const RAMP_TILES = RAMPS.map((ramp) => ({ ramp, recipe: { ramp } }));
-const RAMP_SIGNS: Record<Ramp, string> = { none: '→', speed_up: '↗', slow_down: '↘', dip: '↘↗', surge: '↗↘', freeze: '❚❚' };
+const RAMP_SIGNS: Record<ReadyRamp, string> = { none: '→', speed_up: '↗', slow_down: '↘', dip: '↘↗', surge: '↗↘', freeze: '❚❚' };
 const RECIPE_IDS = Object.keys(RECIPES) as RecipeId[];
 
 const KINDS = [

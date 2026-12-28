@@ -38,6 +38,9 @@ Look at the footage and choose one. Mixing both makes a film without character.
 4. Breathe before the high point, then the best shots.
 5. Come home: a long, wide, slow picture of the place where the film began, best in another light, with the name over it (`sign_off`). It may be three or four times as long as the others.
 
+## Names and marks in the picture
+When the film is about a place, a trip, a building or a piece of land, moving graphics tell more than a title: a label on the house, a route over the valley, the outline of a plot. Read guide "graphics" before the first one. A film about light and mood needs none.
+
 ## Length
 15 to 30 s is a teaser, 45 to 75 s a short film, 90 to 150 s only with really varied footage. A shorter film of strong shots beats a longer one. About one shot per 3 to 5 s for calm films, 1 to 2 s for energetic ones.
 

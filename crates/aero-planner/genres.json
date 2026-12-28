@@ -1,0 +1,114 @@
+[
+  {
+    "id": "filmova",
+    "name": "Filmová",
+    "about": "Orchester, ktorý pomaly rastie k veľkému vrcholu. Hory, hrady, veľké výhľady.",
+    "tempo": [84, 98],
+    "templates": ["odhalenie", "filmova-drama"],
+    "brief": "Cinematic orchestral score for wide aerial views: soft strings and a lone horn at the start, pulsing low strings in the build, then full orchestra with deep drums at the high point, and a long ringing last chord."
+  },
+  {
+    "id": "pokojna-priroda",
+    "name": "Pokojná príroda",
+    "about": "Klavír, jemné sláčiky a veľa priestoru. Lúky, jazerá, hmla.",
+    "tempo": [66, 80],
+    "templates": ["pokojna-krajina", "zlata-hodina"],
+    "brief": "Quiet nature music: felt piano with long reverb, soft strings, a little harp, slow harmony and a lot of space. It opens up gently at the high point, never loud, no drums, and fades like breath."
+  },
+  {
+    "id": "ambientna",
+    "name": "Vzdušná",
+    "about": "Dlhé plochy bez bicích, ako let v oblakoch. More, sneh, inverzia.",
+    "tempo": [60, 76],
+    "templates": ["pokojna-krajina", "filmova-drama"],
+    "brief": "Airy ambient music like gliding above the clouds: wide warm synthesizer pads, distant glassy bells, slow swells, soft low drone, no drums. The high point is one bright wide swell, then it thins out to silence."
+  },
+  {
+    "id": "chillout",
+    "name": "Chillout",
+    "about": "Mäkký pomalý rytmus a teplé elektrické piano. Podvečer, dvor, voda.",
+    "tempo": [80, 94],
+    "templates": ["zlata-hodina", "spomienky"],
+    "brief": "Warm chillout for a summer evening: mellow electric piano, round bass, soft laid-back drums with brushed hats, a gentle guitar phrase, vinyl warmth. Relaxed groove that gets a little fuller at the high point and ends softly."
+  },
+  {
+    "id": "melodicky-house",
+    "name": "Melodický house",
+    "about": "Plynulý tanečný rytmus a zasnená melódia. Západ slnka nad krajinou.",
+    "tempo": [116, 124],
+    "templates": ["speed-ramp", "letny-den"],
+    "brief": "Melodic organic house for a sunset flight: steady soft kick, warm rolling bass, dreamy plucked melody, wide pads. A filtered start, a short breakdown before the high point, then the full melody with the beat, and a calm outro."
+  },
+  {
+    "id": "letna",
+    "name": "Letná",
+    "about": "Slnečná a ľahká, s marimbou a gitarou. More, kúpalisko, dovolenka.",
+    "tempo": [100, 114],
+    "templates": ["letny-den", "miniaturny-svet", "cestovatelsky-dennik"],
+    "brief": "Sunny tropical summer music: bright marimba and muted guitar, light percussion with shakers and claps, bouncy soft bass, happy but not childish. The melody comes complete at the high point and it ends on a clean ringing note."
+  },
+  {
+    "id": "cestovatelska",
+    "name": "Cestovateľská",
+    "about": "Akustická gitara, tlieskanie a dobrá nálada. Výlety a cesty.",
+    "tempo": [98, 112],
+    "templates": ["cestovatelsky-dennik", "letny-den"],
+    "brief": "Uplifting acoustic travel music: strummed acoustic guitar, hand claps, light foot-stomp drums, glockenspiel, warm bass, a feeling of setting out. It starts with one guitar, everybody joins at the high point, and it ends with the guitar alone."
+  },
+  {
+    "id": "dobrodruzna",
+    "name": "Dobrodružná",
+    "about": "Veľké bubny a napätie objavovania. Lesy, skaly, kaňony, divočina.",
+    "tempo": [96, 112],
+    "templates": ["odhalenie", "energia"],
+    "brief": "Adventurous exploration music: big hand drums and toms, low strings in a driving pattern, wooden flute calls, growing excitement. Sparse and curious at the start, thundering drums and a broad heroic melody at the high point, one last hit at the end."
+  },
+  {
+    "id": "hory-a-dedina",
+    "name": "Hory a dedina",
+    "about": "Drevená píšťala, husle a gitara. Naše dediny, salaše a kopce.",
+    "tempo": [74, 96],
+    "templates": ["cestovatelsky-dennik", "pokojna-krajina"],
+    "brief": "Gentle Central European folk colours in a modern film setting: a deep wooden shepherd's flute, solo violin, cimbalom touches, fingerpicked guitar and warm strings. Homely and wide, a simple singable melody that blooms at the high point, a quiet flute at the end."
+  },
+  {
+    "id": "dojemna",
+    "name": "Dojemná",
+    "about": "Klavír a violončelo, nežná melódia. Rodina, spomienky, svadba.",
+    "tempo": [66, 82],
+    "templates": ["spomienky", "zlata-hodina"],
+    "brief": "Emotional, tender music for memories: intimate piano, a singing cello, soft strings that carry the melody at the high point, no drums or only a distant pulse, honest and warm rather than sad, a quiet last piano note."
+  },
+  {
+    "id": "nocne-mesto",
+    "name": "Nočné mesto",
+    "about": "Synťáky z osemdesiatych rokov a pulzujúca basa. Svetlá, cesty, mosty.",
+    "tempo": [88, 106],
+    "templates": ["mesto-a-stavby", "do-rytmu"],
+    "brief": "Modern synthwave for a flight above a city at night: pulsing analog bass, gated drums, shimmering arpeggios, wide neon pads. A dark humming start, the lead melody and full drums at the high point, an arpeggio fading away at the end."
+  },
+  {
+    "id": "moderna",
+    "name": "Čistá moderná",
+    "about": "Presný ľahký rytmus bez pátosu. Stavby, domy na predaj, firma.",
+    "tempo": [102, 116],
+    "templates": ["mesto-a-stavby", "cisty-strih"],
+    "brief": "Clean modern music for architecture and property: precise light electronic beat, muted plucks, soft piano chords, tidy bass, confident and optimistic without pathos. It adds one layer at a time, is fullest at the high point and stops cleanly."
+  },
+  {
+    "id": "basova",
+    "name": "Basová s dropom",
+    "about": "Napätý začiatok, drop a mohutné basy. Showreel a rýchle prelety.",
+    "tempo": [94, 104],
+    "templates": ["showreel", "speed-ramp"],
+    "brief": "Dark modern cinematic bass music for an aerial showreel: a tense, quiet start with a distant texture, then a drop with very deep sub bass and massive slow hits. In the middle one bar without any bass like a held breath, then a second, stronger drop at the high point. Calm ending without drums."
+  },
+  {
+    "id": "drum-and-bass",
+    "name": "Drum and bass",
+    "about": "Veľmi rýchle bicie pod širokou melódiou. FPV, autá, šport.",
+    "tempo": [168, 176],
+    "templates": ["energia", "do-rytmu"],
+    "brief": "Liquid drum and bass for fast low flights: rolling crisp breakbeat, deep smooth sub bass, wide emotional pads and a bright melody. A floating start without drums, a riser, the full beat and melody at the high point, and pads alone at the end."
+  }
+]

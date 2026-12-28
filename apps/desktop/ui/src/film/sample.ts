@@ -4,7 +4,7 @@
 import { PLAIN } from './sounds.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import type { Loaded } from './fromEngine.ts';
-import type { Film, Move, Role, Shot, Template, Track, Video } from './model.ts';
+import type { Film, Move, Role, Shot, Template, Track, Video, Genre } from './model.ts';
 
 const rate = { num: 30_000, den: 1001 };
 
@@ -145,6 +145,7 @@ export function sample(): Loaded {
     titles: [{ id: 'c8', text: 'Ráno v doline', subtitle: '', style: 'cinematic', place: 'center', animation: 'own', font: '', size: 100, color: 'white', at: 24, frames: 130, protected: false }],
     music: { file: tracks[0]!.file, start: 46_956, volume: 0, shape: PLAIN },
     sounds: [],
+    graphics: [],
     style: {
       look: 'warm_cinematic',
       strength: 90,
@@ -168,3 +169,13 @@ export function sample(): Loaded {
     ],
   };
 }
+
+/** Some of the kinds of music in `crates/aero-planner/genres.json`. */
+export const SAMPLE_GENRES: Genre[] = [
+  { id: 'filmova', name: 'Filmová', about: 'Orchester, ktorý pomaly rastie k veľkému vrcholu. Hory, hrady, veľké výhľady.', tempo: [84, 98], templates: ['odhalenie', 'filmova-drama'] },
+  { id: 'pokojna-priroda', name: 'Pokojná príroda', about: 'Klavír, jemné sláčiky a veľa priestoru. Lúky, jazerá, hmla.', tempo: [66, 80], templates: ['pokojna-krajina', 'zlata-hodina'] },
+  { id: 'melodicky-house', name: 'Melodický house', about: 'Plynulý tanečný rytmus a zasnená melódia. Západ slnka nad krajinou.', tempo: [116, 124], templates: ['speed-ramp', 'letny-den'] },
+  { id: 'cestovatelska', name: 'Cestovateľská', about: 'Akustická gitara, tlieskanie a dobrá nálada. Výlety a cesty.', tempo: [98, 112], templates: ['cestovatelsky-dennik', 'letny-den'] },
+  { id: 'hory-a-dedina', name: 'Hory a dedina', about: 'Drevená píšťala, husle a gitara. Naše dediny, salaše a kopce.', tempo: [74, 96], templates: ['cestovatelsky-dennik', 'pokojna-krajina'] },
+  { id: 'basova', name: 'Basová s dropom', about: 'Napätý začiatok, drop a mohutné basy. Showreel a rýchle prelety.', tempo: [94, 104], templates: ['showreel', 'speed-ramp'] },
+];

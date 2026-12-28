@@ -18,6 +18,7 @@ use aero_api::{
     SessionError, ShotNote, ShotRole,
 };
 use aero_core::{
+    graphic::Graphic,
     history::Rev,
     ids::{ClipId, MediaId},
     model::{CreativeLook, TransitionKind},
@@ -1273,6 +1274,7 @@ impl FilmPlan {
                     },
                 }),
             sounds: self.sounds.clone(),
+            graphics: Vec::new(),
         }
     }
 }
@@ -1293,7 +1295,16 @@ pub fn apply_film(
     }
     let mut film = plan.arrangement().with_edges(edges);
     film.sounds = settle_sounds(now.sounds, film.sounds);
+    film.graphics = settle_graphics(now.graphics);
     Ok(session.arrange(expected, &film)?)
+}
+
+/// The moving graphics that a new film keeps: marks of places in the videos,
+/// which are seen wherever it shows them, and what the person made.
+pub fn settle_graphics(before: Vec<Graphic>) -> Vec<Graphic> {
+    let mut kept = before;
+    kept.retain(|g| g.protected || g.media().is_some());
+    kept
 }
 
 /// The sounds of a film that replaces another. What happens in the videos stays

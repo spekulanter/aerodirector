@@ -776,6 +776,18 @@ async soundLibrary() : Promise<Result<SoundCard[], ApiError>> {
 }
 },
 /**
+ * Where the places of a graphic are while its shot plays. It is not changed;
+ * the interface puts the answer into the film.
+ */
+async graphicHold(graphic: Graphic) : Promise<Result<Held, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("graphic_hold", { graphic }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The sounds of the edit: whooshes, risers and hits the app makes itself.
  */
 async accentLibrary() : Promise<Result<AccentCard[], ApiError>> {
@@ -903,7 +915,7 @@ export type ArrangedTitle = { clip_id: string; text: string; design: TitleDesign
  * Frames of the film.
  */
 at: number; frames: number; protected: boolean }
-export type Arrangement = { clips: ArrangedClip[]; titles: ArrangedTitle[]; look: CreativeLook; adjust: ColorAdjust; finish: Finish; music: ArrangedMusic | null; sounds?: Sound[] }
+export type Arrangement = { clips: ArrangedClip[]; titles: ArrangedTitle[]; look: CreativeLook; adjust: ColorAdjust; finish: Finish; music: ArrangedMusic | null; sounds?: Sound[]; graphics?: Graphic[] }
 export type BackgroundMusicState = { file_path: string; volume_db: number }
 /**
  * Black bars that give the picture a wider, cinema-like shape.
@@ -1141,7 +1153,11 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
 /**
  * Make these the sounds of the film, whatever it had before.
  */
-{ type: "set_sounds"; sounds: Sound[] }
+{ type: "set_sounds"; sounds: Sound[] } |
+/**
+ * Make these the moving graphics of the film, whatever it had before.
+ */
+{ type: "set_graphics"; graphics: Graphic[] }
 export type ElevenCard = { has_key: boolean;
 /**
  * The service does not know this key any more.
@@ -1208,7 +1224,11 @@ export type FilmLibrary = { tracks: TrackCard[]; templates: TemplateCard[]; intr
 /**
  * Built-in openings the person does not want to see.
  */
-hidden_intros: number }
+hidden_intros: number;
+/**
+ * Kinds of new music.
+ */
+genres: GenreCard[] }
 export type FilmMusic = {
 /**
  * File name in the music library.
@@ -1305,11 +1325,142 @@ failed: string[] }
  */
 export type FrameRate = "24000/1001" | "24/1" | "25/1" | "30000/1001" | "30/1" | "48/1" | "50/1" | "60000/1001" | "60/1" | "100/1" | "120000/1001" | "120/1" | "240/1"
 export type GeneratedMusic = { file_name: string; seconds: number }
+export type GenreCard = { id: string; name: string; about: string; tempo: [number, number];
+/**
+ * Styles that suit it, the best one first.
+ */
+templates: string[] }
+/**
+ * One moving graphic over the film.
+ */
+export type Graphic = { id: number; kind: GraphicKind; text: string;
+/**
+ * A smaller second line.
+ */
+subtitle: string;
+/**
+ * Which letters it uses.
+ */
+style?: TitleStyle;
+/**
+ * Another font of this computer instead of that of the style.
+ */
+font: string; size: TitleSize; color: TitleColor;
+/**
+ * Half the width of a circle, corners or a light, against the width of
+ * the picture.
+ */
+reach?: number;
+/**
+ * Its places as they were marked.
+ */
+spots: Spot[]; place: GraphicPlace;
+/**
+ * The person's own work; automatic edits leave it alone.
+ */
+protected: boolean }
+/**
+ * What is drawn.
+ */
+export type GraphicKind =
+/**
+ * A dot with a line to a name.
+ */
+"label" |
+/**
+ * A map pin that falls on its place.
+ */
+"pin" |
+/**
+ * Rings that spread from a place.
+ */
+"beacon" |
+/**
+ * A speech bubble.
+ */
+"bubble" |
+/**
+ * A drawn arrow that points at a place.
+ */
+"arrow" |
+/**
+ * A circle drawn by hand around a place.
+ */
+"circle" |
+/**
+ * Corners that close in on a place.
+ */
+"target" |
+/**
+ * A frame around something, from corner to corner.
+ */
+"box" |
+/**
+ * Everything around a place goes dark.
+ */
+"spotlight" |
+/**
+ * A path that draws itself through places.
+ */
+"route" |
+/**
+ * The outline of a piece of land with a light fill.
+ */
+"area" |
+/**
+ * A measure between two places.
+ */
+"distance" |
+/**
+ * A measure from the ground up, with a number that rises.
+ */
+"height" |
+/**
+ * A strip with a name in the lower corner.
+ */
+"bar" |
+/**
+ * A big number that counts up.
+ */
+"counter" |
+/**
+ * The view through a camera that records.
+ */
+"viewfinder" |
+/**
+ * A thin frame along the edges.
+ */
+"frame" | "confetti" |
+/**
+ * A thin line at the lower edge that fills while the film plays.
+ */
+"progress"
+/**
+ * When a graphic is seen.
+ */
+export type GraphicPlace =
+/**
+ * As long as the film shows this part of a video, so it follows its shot.
+ */
+{ kind: "shot"; media_id: string; from: number; to: number; keys: Key[] } |
+/**
+ * At a fixed time, whatever the picture shows. Counted from the end of a
+ * ready-made opening, like the music.
+ */
+{ kind: "film"; at_ms: number; length_ms: number }
 export type Hardware = { gpu_name: string | null;
 /**
  * Video memory in megabytes (NVIDIA cards only).
  */
 vram_mb: number | null; ram_mb: number | null }
+/**
+ * Where the places of a graphic are while its shot plays.
+ */
+export type Held = { keys: Key[];
+/**
+ * Whether there was enough to hold on to.
+ */
+sure: boolean }
 export type HelperCard = { who: Who; installed: boolean; signed_in: boolean; models: ModelCard[];
 /**
  * How much of the plan's allowance is used, in percent.
@@ -1336,6 +1487,16 @@ export type JobKind = "Import" | "Preview" | "Export" | "OneTap" | "Regenerate" 
 export type JobState = "Queued" | "Running" | "Done" | "Failed" | "Cancelled"
 export type JobStatus = { id: number; kind: JobKind; state: JobState; percent: number | null; frames_done: number | null; total_frames: number | null; completion: Completion | null; error: ApiError | null }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
+/**
+ * Where the places are in one frame of a video. Between two keys they move
+ * evenly.
+ */
+export type Key = { frame: number; spots: Spot[];
+/**
+ * How much bigger the place looks than where it was marked, in
+ * thousandths.
+ */
+zoom: number }
 export type McpStatus = { enabled: boolean; running: boolean;
 /**
  * Address to give the AI client, e.g. `http://127.0.0.1:37411/mcp`.
@@ -1421,6 +1582,10 @@ volume: VolumePoint[]; muffled: Muffled[];
  */
 fade_in_ms?: number | null; fade_out_ms?: number | null }
 export type MusicWish = {
+/**
+ * Id of a kind of music; `brief` then only adds to it.
+ */
+genre: string | null;
 /**
  * The music in words. Only this and the numbers leave the computer.
  */
@@ -1668,6 +1833,12 @@ export type SourceRuleKind =
  */
 "prefer"
 /**
+ * How fast a clip is at evenly spaced moments from its start to its end. The
+ * numbers only compare the moments with each other: the clip's own speed stays
+ * the average.
+ */
+export type SpeedCurve = [number, number, number, number, number, number, number, number, number]
+/**
  * How the speed changes inside one clip. The clip's own speed stays the
  * average, so the ramp never changes which part of the source is used, only
  * how its frames are spread over the clip.
@@ -1692,7 +1863,15 @@ export type SpeedRamp = "none" |
 /**
  * Plays through the clip and holds its last picture for the rest.
  */
-"freeze"
+"freeze" |
+/**
+ * Drawn by hand.
+ */
+{ own: SpeedCurve }
+/**
+ * A place in the picture.
+ */
+export type Spot = { x: number; y: number }
 /**
  * A native source timestamp: `ticks * time_base` seconds.
  *
@@ -1723,7 +1902,7 @@ export type TimelineClip = { clip_id: string; media_id: string; sequence_start: 
  */
 speed_pct: number; protected: boolean; muted: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number; transition_kind: TransitionKind; look?: CreativeLook; ramp?: SpeedRamp; motion?: ClipMotion; effect: ClipEffect; adjust?: ColorAdjust }
 export type TimelineTitle = { clip_id: string; text: string; design: TitleDesign; sequence_start: number; duration: number; protected: boolean }
-export type TimelineView = { clips: TimelineClip[]; titles?: TimelineTitle[]; style?: FilmStyle; sounds?: Sound[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
+export type TimelineView = { clips: TimelineClip[]; titles?: TimelineTitle[]; style?: FilmStyle; sounds?: Sound[]; graphics?: Graphic[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
 /**
  * How the letters of a title arrive. All of them leave by fading out.
  */
@@ -1763,7 +1942,7 @@ export type TitleAnimation =
 /**
  * Colour of the main line. The second one stays white.
  */
-export type TitleColor = "white" | "gold" | "coral" | "sky" | "mint"
+export type TitleColor = "white" | "gold" | "coral" | "sky" | "mint" | "red"
 /**
  * Everything about a title except its main text.
  */

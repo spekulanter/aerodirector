@@ -4,7 +4,7 @@
 import { NO_ADJUST } from '../player/grade.ts';
 import { filmFrames, placed } from './model.ts';
 import { joinPart } from './sounds.ts';
-import type { Clip, Film, FilmSound, Shot, Title, TitleAnimation, TitlePlace, TitleStyle, Track, Video } from './model.ts';
+import type { Clip, Film, FilmSound, Graphic, Shot, Title, TitleAnimation, TitlePlace, TitleStyle, Track, Video } from './model.ts';
 
 /** Shortest clip that can still be grabbed and seen. */
 export const SHORTEST = 6;
@@ -95,6 +95,7 @@ export function remove(film: Film, ids: string[]): Film {
     sounds: film.sounds.filter((s) => !ids.includes(s.id) && !(s.place.kind === 'cut' && ids.includes(s.place.clip))),
     clips: firstWithoutTransition(film.clips.filter((c) => !ids.includes(c.id))),
     titles: film.titles.filter((t) => !ids.includes(t.id)),
+    graphics: film.graphics.filter((g) => !ids.includes(g.id)),
   };
 }
 
@@ -282,17 +283,19 @@ export interface Copied {
   clips: Clip[];
   titles: Title[];
   sounds: FilmSound[];
+  graphics: Graphic[];
 }
 
 export function copyOf(film: Film, ids: string[]): Copied | null {
   const clips = film.clips.filter((c) => ids.includes(c.id));
   const titles = film.titles.filter((t) => ids.includes(t.id));
   const sounds = film.sounds.filter((s) => ids.includes(s.id));
-  return clips.length + titles.length + sounds.length > 0 ? { clips, titles, sounds } : null;
+  const graphics = film.graphics.filter((g) => ids.includes(g.id));
+  return clips.length + titles.length + sounds.length + graphics.length > 0 ? { clips, titles, sounds, graphics } : null;
 }
 
-/** Clips go before the `gap`th clip, titles begin at `at`. Sounds need to know
- * what the film shows, see `pasteSounds`. */
+/** Clips go before the `gap`th clip, titles begin at `at`. Sounds and graphics
+ * need to know what the film shows, see `pasteSounds` and `copiedGraphic`. */
 export function paste(film: Film, copied: Copied, gap: number, at: number): { film: Film; ids: string[] } {
   let next = film;
   const ids: string[] = [];

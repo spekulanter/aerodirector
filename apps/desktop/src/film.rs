@@ -496,6 +496,31 @@ pub struct FilmLibrary {
     pub intros: Vec<IntroCard>,
     /// Built-in openings the person does not want to see.
     pub hidden_intros: u32,
+    /// Kinds of new music.
+    pub genres: Vec<GenreCard>,
+}
+
+#[derive(Serialize, Type)]
+pub struct GenreCard {
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    pub tempo: (u32, u32),
+    /// Styles that suit it, the best one first.
+    pub templates: Vec<String>,
+}
+
+fn genre_cards() -> Vec<GenreCard> {
+    aero_planner::Genre::all()
+        .into_iter()
+        .map(|g| GenreCard {
+            id: g.id,
+            name: g.name,
+            about: g.about,
+            tempo: g.tempo,
+            templates: g.templates,
+        })
+        .collect()
 }
 
 /// The music of the library and the styles. The first time every track is
@@ -511,6 +536,7 @@ pub async fn film_library(app: AppHandle) -> Result<FilmLibrary, ApiError> {
             templates: studio.template_cards(),
             intros,
             hidden_intros: u32::try_from(hidden).unwrap_or(0),
+            genres: genre_cards(),
         })
     })
     .await

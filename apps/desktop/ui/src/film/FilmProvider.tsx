@@ -7,13 +7,14 @@ import { Desk } from './desk.ts';
 import type { Change } from './desk.ts';
 import { copyOf, keepTitlesInside, paste, split, startIn } from './edit.ts';
 import type { Copied } from './edit.ts';
+import { copiedGraphic, needsHold, putGraphic, withoutWaiting } from './graphics.ts';
 import { codeOf } from './engine.ts';
 import type { Engine, Ideas, Mix, Screen, Shelf } from './engine.ts';
 import { linkShots } from './fromEngine.ts';
 import { clipAt, filmFrames, milliseconds, musicSpan } from './model.ts';
 import { cutMusicAt, followCuts, needsMix, pasteSounds, PLAIN, putPart, stretches } from './sounds.ts';
 import type { AccentItem, SoundItem } from './sounds.ts';
-import type { ClipPart, Film, Ready, Shot, Span, Template, Track, Video } from './model.ts';
+import type { ClipPart, Film, Genre, Graphic, Ready, Shot, Span, Template, Track, Video } from './model.ts';
 
 /** Something the person should know, shown for a moment. */
 export interface Notice {
@@ -36,6 +37,7 @@ export interface FilmTools {
   analysing: number;
   tracks: Track[];
   templates: Template[];
+  genres: Genre[];
   /** Ready-made openings and closings. */
   ready: Ready[];
   hiddenReady: number;
@@ -60,6 +62,15 @@ export interface FilmTools {
   cut: () => void;
   canPaste: boolean;
   apply: (label: string, change: Change, options?: { join?: boolean }) => void;
+  /** Show a graphic that is still being dragged. */
+  draftGraphic: (graphic: Graphic) => void;
+  /** Put a graphic into the film. Its place is followed in the video first. */
+  keepGraphic: (label: string, graphic: Graphic) => Promise<void>;
+  /** Whether a place is being followed right now. */
+  following: boolean;
+  /** The graphic whose place the next click in the picture chooses. */
+  aim: string | null;
+  setAim: (graphic: string | null) => void;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;
@@ -76,6 +87,8 @@ export interface FilmTools {
   /** Use a finished track in the film as soon as it is there, all through it
    * or between two milliseconds of the music. */
   useWhenMade: (job: number, part: Span | null) => void;
+  /** Told the new track, or null when nothing came of it. */
+  whenMade: (job: number, then: (file: string | null) => void) => void;
   /** The library of sounds. */
   sounds: SoundItem[];
   /** The sounds of the edit itself. */
@@ -167,6 +180,7 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
   const [notes, setNotes] = useState(0);
   const [part, openPart] = useState<ClipPart>('clip');
   const wanted = useRef(new Map<number, Span | null>());
+  const waiting = useRef(new Map<number, (file: string | null) => void>());
   const [sounds, setSounds] = useState<SoundItem[]>([]);
   const [accents, setAccents] = useState<AccentItem[]>([]);
   const [ideas, setIdeas] = useState<Ideas>(NO_IDEAS);
@@ -175,7 +189,12 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
   const { shots } = footage;
 
   const bare = desk.film;
-  const film = useMemo(() => linkShots(bare, shots, videos), [bare, shots, videos]);
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, Graphic>>(new Map());
+  const [aim, setAim] = useState<string | null>(null);
+  const film = useMemo(
+    () => [...drafts.values()].reduce(putGraphic, linkShots(bare, shots, videos)),
+    [bare, shots, videos, drafts],
+  );
   const length = filmFrames(film);
   const mix = useMix(engine, needsMix(desk.truth.film), revision, say);
 
@@ -213,18 +232,75 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
   latestVideos.current = videos;
   const video = useCallback((id: number) => latestVideos.current.find((v) => v.id === id), []);
 
+  const draftGraphic = useCallback((graphic: Graphic) => setDrafts((all) => new Map(all).set(graphic.id, graphic)), []);
+  const forgetDraft = useCallback(
+    (id: string) =>
+      setDrafts((all) => {
+        const left = new Map(all);
+        left.delete(id);
+        return left;
+      }),
+    [],
+  );
+  /** The newest version of every graphic that is on its way into the film. */
+  const newest = useRef(new Map<string, Graphic>());
+
   const apply = useCallback<FilmTools['apply']>(
     (label, change, options = {}) => {
       desk.apply(
         label,
         (f) => {
-          const next = change(f);
-          return next && followCuts(f, keepTitlesInside(next), video);
+          // An edit sees the graphics that still wait for their place, too.
+          const onTheWay = [...newest.current.values()];
+          const seen = onTheWay.reduce(putGraphic, f);
+          const next = change(seen);
+          if (!next) return null;
+          const { film: settled, changed } = withoutWaiting(f, seen, next, onTheWay);
+          for (const { id } of onTheWay) {
+            const now = changed.get(id);
+            if (now === null) {
+              newest.current.delete(id);
+              forgetDraft(id);
+            } else if (now) {
+              newest.current.set(id, now);
+              draftGraphic(now);
+            }
+          }
+          return settled && followCuts(f, keepTitlesInside(settled), video);
         },
         options.join ?? false,
       );
     },
-    [desk, video],
+    [desk, video, draftGraphic, forgetDraft],
+  );
+
+  const [holds, setHolds] = useState(0);
+  const keepGraphic = useCallback(
+    async (label: string, graphic: Graphic) => {
+      draftGraphic(graphic);
+      newest.current.set(graphic.id, graphic);
+      const { place } = graphic;
+      let keys = place.kind === 'shot' ? place.keys : [];
+      if (place.kind === 'shot' && needsHold(graphic, video(place.video))) {
+        setHolds((n) => n + 1);
+        try {
+          const held = await engine.hold(graphic);
+          if (held.keys.length > 0) keys = held.keys;
+          if (!held.sure) say({ text: 'V obraze je tam málo detailov, grafika sa nemusí držať presne.', tone: 'warn' });
+        } catch {
+          say({ text: 'Miesto sa nepodarilo sledovať, grafika sa v zábere nepohne.', tone: 'warn' });
+        } finally {
+          setHolds((n) => n - 1);
+        }
+      }
+      // It may have been dragged on or taken away, and its words changed.
+      const now = newest.current.get(graphic.id);
+      if (now?.place !== place || now.spots !== graphic.spots) return;
+      newest.current.delete(graphic.id);
+      apply(label, (f) => putGraphic(f, place.kind === 'shot' ? { ...now, place: { ...place, keys } } : now), { join: true });
+      forgetDraft(graphic.id);
+    },
+    [engine, video, apply, draftGraphic, forgetDraft],
   );
 
   // What the app tells, as long as this film is open.
@@ -260,12 +336,19 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
       if (job.kind === 'Music' && job.state === 'Done') {
         const file = job.completion?.path;
         const part = wanted.current.get(job.id);
+        const then = waiting.current.get(job.id);
         if (file && part !== undefined) {
           wanted.current.delete(job.id);
           void useTrack(file, part);
-        }
-        else void refreshShelf();
+        } else if (file && then) {
+          waiting.current.delete(job.id);
+          void refreshShelf().finally(() => then(file));
+        } else void refreshShelf();
         say({ text: 'Nová hudba je hotová.' });
+      }
+      if (job.kind === 'Music' && !running(job)) {
+        waiting.current.get(job.id)?.(null);
+        waiting.current.delete(job.id);
       }
       if (job.kind === 'Sounds' && !running(job)) void refreshSounds().catch(() => undefined);
       if (job.kind === 'Sounds' && job.state === 'Done') {
@@ -284,6 +367,7 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
 
   const select = useCallback<FilmTools['select']>(
     (id, how = 'only') => {
+      setAim(null);
       if (id === null) mark([]);
       else if (how === 'only') mark([id]);
       else {
@@ -301,7 +385,7 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
   );
 
   const tools = useMemo<FilmTools>(() => {
-    const here = [...film.clips, ...film.titles, ...film.sounds].map((c) => c.id);
+    const here = [...film.clips, ...film.titles, ...film.sounds, ...film.graphics].map((c) => c.id);
     if (film.music) here.push(...stretches(film.music, Infinity).map((s) => `m${s.index}`));
     const alive = marked.filter((id) => here.includes(id));
     const put = (what: Copied, gap: number, at: number) => {
@@ -312,6 +396,13 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
         ids = [...made.ids, ...heard.ids];
         return ids.length > 0 ? heard.film : null;
       });
+      let next = desk.film;
+      for (const graphic of what.graphics) {
+        const made = copiedGraphic(next, video, graphic, film, clock.frame);
+        next = putGraphic(next, made);
+        ids.push(made.id);
+        void keepGraphic('Vložiť', made);
+      }
       if (ids.length > 0) mark(ids);
     };
     const step = (n: number) =>
@@ -325,6 +416,7 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
       analysing: footage.pending,
       tracks: shelf?.tracks ?? [],
       templates: shelf?.templates ?? [],
+      genres: shelf?.genres ?? [],
       ready: shelf?.ready ?? [],
       hiddenReady: shelf?.hidden ?? 0,
       shelfReady: shelf !== null,
@@ -362,6 +454,11 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
         });
       },
       apply,
+      draftGraphic,
+      keepGraphic,
+      following: holds > 0,
+      aim,
+      setAim,
       undo: () => step(-1),
       redo: () => step(1),
       canUndo: canUndo || !desk.saved,
@@ -380,6 +477,9 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
       refreshShelf,
       useWhenMade: (job, part) => {
         wanted.current.set(job, part);
+      },
+      whenMade: (job, then) => {
+        waiting.current.set(job, then);
       },
       sounds,
       accents,
@@ -416,6 +516,7 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
   }, [
     engine, film, videos, missing, shots, part, footage.pending, shelf, clock, length, video, marked, select, copied, apply,
     canUndo, canRedo, revision, desk, desk.version, setFootage, jobs, refreshShelf, notice, sounds, accents, refreshSounds, ideas, refreshIdeas, mix,
+    draftGraphic, keepGraphic, holds, aim,
   ]);
   return <Context.Provider value={tools}>{children}</Context.Provider>;
 }

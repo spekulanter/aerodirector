@@ -3,20 +3,12 @@ import { Music } from 'lucide-react';
 import { codeOf } from '../film/engine.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { milliseconds, placed } from '../film/model.ts';
-import type { Span } from '../film/model.ts';
+import type { Genre, Span } from '../film/model.ts';
 import { madeHere } from '../film/sounds.ts';
 import { secondText, troubleText, whoNames } from '../i18n/sk.ts';
 import { Button, Pick } from '../ui/parts.tsx';
 import { Window } from '../ui/Window.tsx';
 import { composer, useCrew } from './crew.tsx';
-
-const MOODS: { name: string; brief: string }[] = [
-  { name: 'Pokojná', brief: 'Pokojná filmová hudba, klavír a jemné sláčiky, pomalý nástup, veľa priestoru' },
-  { name: 'Veľkolepá', brief: 'Veľkolepá filmová hudba, orchester, rastúce napätie a silný vrchol s bubnami' },
-  { name: 'Energická', brief: 'Energická elektronická hudba, výrazný rytmus, jasné doby na strih, svieža nálada' },
-  { name: 'Cestovateľská', brief: 'Ľahká cestovateľská hudba, akustická gitara, tlieskanie, dobrá nálada' },
-  { name: 'Dojemná', brief: 'Dojemná hudba, klavír a violončelo, nežná melódia, tichý koniec' },
-];
 
 export interface MusicOrder {
   /** A track to start from; the words then say what should be different. */
@@ -32,7 +24,7 @@ const MAKERS = {
 
 /** Order a new track, as long as the film and with its high point. */
 export function MusicWindow({ order, onClose }: { order: MusicOrder; onClose: () => void }) {
-  const { engine, film, length, shot, say, useWhenMade, tracks } = useFilm();
+  const { engine, film, length, shot, say, useWhenMade, tracks, genres } = useFilm();
   const { card } = useCrew();
   const who = composer(card) ?? 'gpt';
   const maker = MAKERS[who];
@@ -45,6 +37,8 @@ export function MusicWindow({ order, onClose }: { order: MusicOrder; onClose: ()
   // The best shot of the film is where the music should be strongest.
   const hero = placed(film).find((p) => shot(p.clip.shot)?.role === 'hero');
   const [brief, setBrief] = useState('');
+  const [kind, setKind] = useState<Genre | null>(null);
+  const genre = like ? null : kind;
   const [seconds, setSeconds] = useState(length > 0 ? whole : 60);
   const [peak, setPeak] = useState(hero && !part ? inSeconds(hero.at) : Math.round(seconds * 0.6));
   const [name, setName] = useState('');
@@ -53,7 +47,7 @@ export function MusicWindow({ order, onClose }: { order: MusicOrder; onClose: ()
   const make = async () => {
     setBusy(true);
     try {
-      const job = await engine.music({ brief, seconds, peak: Math.min(peak, seconds - 1), like: like || null, name: name || film.name });
+      const job = await engine.music({ genre: genre?.id ?? null, brief, seconds, peak: Math.min(peak, seconds - 1), like: like || null, name: name || [film.name, genre?.name].filter(Boolean).join(' ') });
       if (use) useWhenMade(job, part ?? null);
       say({ text: `${whoNames[who]} skladá hudbu. ${maker.takes} môžeš strihať ďalej.` });
       onClose();
@@ -63,7 +57,7 @@ export function MusicWindow({ order, onClose }: { order: MusicOrder; onClose: ()
     }
   };
   return (
-    <Window title={`Nová hudba od ${whoNames[who]}`} about={maker.about} onClose={onClose}>
+    <Window className="compose" title={`Nová hudba od ${whoNames[who]}`} about={maker.about} onClose={onClose}>
       {earlier.length > 0 && (
         <Pick
           label="Vychádzať z"
@@ -72,17 +66,20 @@ export function MusicWindow({ order, onClose }: { order: MusicOrder; onClose: ()
           onChange={setLike}
         />
       )}
-      <div className="moods">
-        {MOODS.map((mood) => (
-          <button key={mood.name} type="button" aria-pressed={brief === mood.brief} onClick={() => setBrief(mood.brief)}>
-            {mood.name}
-          </button>
-        ))}
-      </div>
+      {!like && (
+        <div className="genres" role="radiogroup" aria-label="Žáner">
+          {genres.map((g) => (
+            <button key={g.id} type="button" role="radio" aria-checked={kind?.id === g.id} onClick={() => setKind(kind?.id === g.id ? null : g)}>
+              <strong>{g.name}</strong>
+              <span>{g.about}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <label className="field">
-        <span>{like ? 'Čo má byť iné' : 'Aká má byť'}</span>
+        <span>{like ? 'Čo má byť iné' : genre ? 'Čo k tomu ešte (nemusíš)' : 'Alebo vlastnými slovami'}</span>
         <textarea
-          rows={3}
+          rows={2}
           maxLength={1500}
           value={brief}
           placeholder={
@@ -118,7 +115,7 @@ export function MusicWindow({ order, onClose }: { order: MusicOrder; onClose: ()
         tone="ai"
         icon={<Music />}
         onClick={() => void make()}
-        disabled={busy || !brief.trim() || !(seconds >= 10 && seconds <= maker.longest)}
+        disabled={busy || !(brief.trim() || genre) || !(seconds >= 10 && seconds <= maker.longest)}
       >
         Zložiť hudbu
       </Button>

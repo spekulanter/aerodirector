@@ -23,7 +23,7 @@ const clip = (id: string, values: Partial<Clip> = {}): Clip => ({
 });
 /** Three seconds; every clip shows frames 100 to 130 of the video. */
 const film = (sounds: FilmSound[] = [], clips = [clip('c1'), clip('c2'), clip('c3')]): Film => ({
-  name: 'Skúška', rate, clips, titles: [], music: null, sounds,
+  name: 'Skúška', rate, clips, titles: [], graphics: [], music: null, sounds,
   style: { look: 'none', strength: 100, adjust: NO_ADJUST, grain: 0, vignette: 0, bars: 'none', fadeIn: 0, fadeOut: 0 },
 });
 const sound = (place: SoundPlace, length: number, cue = 0): FilmSound => ({

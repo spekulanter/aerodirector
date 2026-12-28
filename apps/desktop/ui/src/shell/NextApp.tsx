@@ -1,7 +1,7 @@
 import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
-import { CrewProvider } from '../ai/crew.tsx';
+import { composer, CrewProvider, useCrew } from '../ai/crew.tsx';
 import { CrewWindow } from '../ai/CrewWindow.tsx';
 import { Director, useDirector } from '../ai/Director.tsx';
 import { MusicWindow } from '../ai/MusicWindow.tsx';
@@ -16,12 +16,13 @@ import { codeOf, EngineError } from '../film/engine.ts';
 import type { Engine, FilmCard, Screen } from '../film/engine.ts';
 import { FilmProvider, useFilm } from '../film/FilmProvider.tsx';
 import type { Notice } from '../film/FilmProvider.tsx';
+import type { Genre } from '../film/model.ts';
 import { allDays } from '../film/titles.ts';
-import { troubleText, videosText } from '../i18n/sk.ts';
+import { troubleText, videosText, whoNames } from '../i18n/sk.ts';
 import { Player } from '../player/Player.tsx';
 import { Transport } from '../player/Transport.tsx';
 import { ClipTools } from '../quick/ClipTools.tsx';
-import { MakePanel } from '../quick/MakePanel.tsx';
+import { genreOf, MakePanel } from '../quick/MakePanel.tsx';
 import type { Wish } from '../quick/MakePanel.tsx';
 import { ShotList } from '../quick/ShotList.tsx';
 import { DraggedShot } from '../ui/drag.tsx';
@@ -123,13 +124,16 @@ function NoticeView({ notice, onClose }: { notice: Notice; onClose: () => void }
 type Open = 'export' | 'exact' | 'crew' | 'music' | null;
 
 function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
-  const { engine, film, desk, videos, tracks, say } = useFilm();
+  const { engine, film, desk, videos, tracks, templates, genres, whenMade, say } = useFilm();
+  const { card } = useCrew();
   const day = allDays(videos);
   const [mode, setMode] = useState<Mode>('quick');
   const [open, setOpen] = useState<Open>(null);
   const [order, setOrder] = useState<MusicOrder>({});
   const [exporting, setExporting] = useState<number | null>(null);
   const [making, setMaking] = useState(false);
+  /** The film is made as soon as its new music is there. */
+  const [waiting, setWaiting] = useState(false);
   /** Own work in the film that a new film would throw away. */
   const [atStake, setAtStake] = useState(0);
   const variant = useRef(0);
@@ -177,12 +181,14 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
     [engine, take],
   );
 
+  const genre = genreOf(wish, genres);
   const direct = () => {
     const parts = [`Sprav ${wish.seconds}-sekundový film${wish.title ? ` s názvom ${wish.title}` : ''}. Štýl vyber podľa záberov.`];
     if (wish.pace !== 'style') parts.push(wish.pace === 'calm' ? 'Nech má pokojné tempo a dlhšie zábery.' : 'Nech je svižný, s krátkymi zábermi.');
     if (wish.effects !== 'style') parts.push(wish.effects === 'none' ? 'Len čisté strihy, bez efektov.' : 'Použi viac efektov: prechody, zmeny rýchlosti a pohyb obrazu.');
     if (wish.music === 'none') parts.push('Bez hudby.');
     else if (wish.music === 'compose') parts.push('Hudbu zlož novú.');
+    else if (genre) parts.push(`Najprv daj cez make_music zložiť novú hudbu, žáner ${genre.id}, a film nastrihaj na ňu.`);
     else if (wish.music !== 'auto') parts.push(`Použi skladbu ${wish.music}.`);
     if (wish.intro && wish.intro !== 'none') parts.push(`Na začiatok daj intro ${wish.intro}.`);
     if (wish.outro && wish.outro !== 'none') parts.push(`Na koniec daj záver ${wish.outro}.`);
@@ -192,11 +198,35 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
     if (wish.signOff.trim()) parts.push(`Na konci nech je podpis „${wish.signOff.trim()}“.`);
     director.ask(parts.join(' '));
   };
-  const make = async (replace_own: boolean) => {
+  /** New music first: the film is cut to its beats and its high point. */
+  const makeWithNewMusic = async (kind: Genre) => {
+    const acts = templates.find((t) => t.id === wish.template)?.acts ?? [];
+    const share = acts.slice(0, Math.max(0, acts.findIndex((a) => a.peak))).reduce((sum, a) => sum + a.share, 0);
+    const who = composer(card) ?? 'gpt';
+    const seconds = Math.min(who === 'gpt' ? 180 : 600, Math.max(10, wish.seconds + 3));
+    setWaiting(true);
+    try {
+      const job = await engine.music({
+        genre: kind.id,
+        brief: '',
+        seconds,
+        peak: Math.min(seconds - 1, Math.round((wish.seconds * (share || 60)) / 100)),
+        like: null,
+        name: `${wish.title || film.name} ${kind.name}`,
+      });
+      say({ text: `${whoNames[who]} skladá hudbu, trvá to asi dve minúty. Film sa potom zloží sám.` });
+      whenMade(job, (file) => setMade(file));
+    } catch (error) {
+      say({ text: troubleText(codeOf(error)), tone: 'warn' });
+      setWaiting(false);
+    }
+  };
+  const make = async (replace_own: boolean, newTrack: string | null = null) => {
     if (wish.template === null) return direct();
+    if (genre && !newTrack) return makeWithNewMusic(genre);
     const { template } = wish;
     // Nothing starts again from a track that is gone.
-    const music = tracks.some((t) => t.file === wish.music) || !wish.music.includes('.') ? wish.music : 'auto';
+    const music = newTrack ?? (tracks.some((t) => t.file === wish.music) || !wish.music.includes('.') ? wish.music : 'auto');
     setMaking(true);
     setAtStake(0);
     const { signOff, date, ...rest } = wish;
@@ -216,6 +246,17 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
       setMaking(false);
     }
   };
+  // Undefined while nobody waits, null when no track came.
+  const [made, setMade] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (made === undefined) return;
+    setMade(undefined);
+    setWaiting(false);
+    if (!made) return;
+    setWish((w) => ({ ...w, music: made }));
+    void make(false, made);
+    // Once for every new track, with the wish as it is then.
+  }, [made]);
 
   return (
     <div className={`workspace in-${mode}`}>
@@ -243,7 +284,8 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
           onWish={setWish}
           onMake={() => void make(false)}
           onMusic={() => orderMusic()}
-          busy={director.busy || making}
+          busy={director.busy || making || waiting}
+          waiting={waiting}
         />
       ) : (
         <Timeline />

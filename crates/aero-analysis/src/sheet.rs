@@ -29,6 +29,9 @@ pub struct Layout {
     pub columns: usize,
     /// Width of one picture; the height follows as 16:9.
     pub tile_width: usize,
+    /// Lines at every tenth of a picture, with their percent, so that a place
+    /// can be named.
+    pub grid: bool,
 }
 
 /// A finished sheet.
@@ -127,6 +130,46 @@ impl Canvas {
         }
     }
 
+    /// Lines at every tenth of the picture at `x`, `y`.
+    fn grid(&mut self, x: usize, y: usize, width: usize, height: usize) {
+        let mut line = |x: usize, y: usize, wide: usize, tall: usize, strong: bool| {
+            for py in y..(y + tall).min(self.height) {
+                for px in x..(x + wide).min(self.width) {
+                    let at = (py * self.width + px) * 3;
+                    for value in &mut self.pixels[at..at + 3] {
+                        let light = if strong { 2 } else { 1 };
+                        *value = u8::try_from((u16::from(*value) * (4 - light) + 255 * light) / 4)
+                            .unwrap_or(255);
+                    }
+                }
+            }
+        };
+        for tenth in 1..10 {
+            line(x + width * tenth / 10, y, 1, height, tenth == 5);
+            line(x, y + height * tenth / 10, width, 1, tenth == 5);
+        }
+        // Narrow pictures have room for every second number.
+        let step = if width >= 500 { 1 } else { 2 };
+        for tenth in (step..10).step_by(step) {
+            let number = (tenth * 10).to_string();
+            let half = 8 * TEXT_SCALE;
+            self.boxed(&number, x + width * tenth / 10 - half, y);
+            self.boxed(&number, x, y + height * tenth / 10 - 4 * TEXT_SCALE);
+        }
+    }
+
+    /// Text on a dark ground.
+    fn boxed(&mut self, text: &str, x: usize, y: usize) {
+        let wide = text.len() * 8 * TEXT_SCALE;
+        for py in y..(y + 8 * TEXT_SCALE).min(self.height) {
+            for px in x..(x + wide).min(self.width) {
+                let at = (py * self.width + px) * 3;
+                self.pixels[at..at + 3].copy_from_slice(&BACKGROUND);
+            }
+        }
+        self.write(text, x, y, wide);
+    }
+
     fn jpeg(&self, ffmpeg: Ffmpeg) -> Result<Vec<u8>, String> {
         let mut child = quiet_command(ffmpeg.program)
             .args(["-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24"])
@@ -207,6 +250,9 @@ pub fn contact_sheet(tiles: &[Tile], layout: Layout, ffmpeg: Ffmpeg) -> Result<S
         let y = GAP + i / columns * (tile_height + CAPTION);
         if let Ok(pixels) = picture {
             canvas.paste(&pixels, tile_width, x, y);
+            if layout.grid {
+                canvas.grid(x, y, tile_width, tile_height);
+            }
         }
         canvas.write(&tiles[i].label, x + 2, y + tile_height + 3, tile_width);
     }
@@ -235,5 +281,18 @@ mod tests {
         canvas.write("S1-01 a very long label", 40, 10, 640);
         let lit = canvas.pixels.chunks(3).filter(|p| *p == INK).count();
         assert!(lit > 20, "{lit}");
+    }
+
+    #[test]
+    fn the_grid_stays_inside_its_picture() {
+        let mut canvas = Canvas::new(700, 400);
+        canvas.paste(&[60; 640 * 360 * 3], 640, 20, 10);
+        canvas.grid(20, 10, 640, 360);
+        let at = |x: usize, y: usize| canvas.pixels[(y * 700 + x) * 3];
+        assert_eq!(at(20 + 64, 10 + 100), 108);
+        assert_eq!(at(20 + 320, 10 + 100), 157);
+        assert_eq!(at(20 + 66, 10 + 100), 60);
+        assert_eq!(at(10, 100), BACKGROUND[0]);
+        assert_eq!(at(670, 100), BACKGROUND[0]);
     }
 }

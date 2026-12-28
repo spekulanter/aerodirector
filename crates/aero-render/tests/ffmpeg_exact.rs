@@ -192,6 +192,7 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
         finish: Default::default(),
         titles: Vec::new(),
         sounds: Vec::new(),
+        graphics: Vec::new(),
     };
     let media = vec![descriptor(&source, rate, Rational32::new(1, 30))];
     let script = dir.join("dissolve.filter");
@@ -299,6 +300,7 @@ fn ffmpeg_dissolve_after_a_plain_cut_keeps_matching_timebases() {
         finish: Default::default(),
         titles: Vec::new(),
         sounds: Vec::new(),
+        graphics: Vec::new(),
     };
     let media = vec![descriptor(&source, rate, Rational32::new(1, 30))];
     let script = dir.join("mixed.filter");
@@ -427,6 +429,7 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
         finish: Default::default(),
         titles: Vec::new(),
         sounds: Vec::new(),
+        graphics: Vec::new(),
     };
     let mut media_descriptor = descriptor(&source, rate, Rational32::new(1, 30));
     // Deliberately silent source audio verifies that the BGM still makes it
@@ -601,6 +604,7 @@ fn ffmpeg_cut_reorder_is_frame_exact() {
         finish: Default::default(),
         titles: Vec::new(),
         sounds: Vec::new(),
+        graphics: Vec::new(),
     };
     let media = vec![descriptor(
         &source,
@@ -739,6 +743,7 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
         finish: Default::default(),
         titles: Vec::new(),
         sounds: Vec::new(),
+        graphics: Vec::new(),
     };
     let media = vec![descriptor(
         &source,
@@ -870,6 +875,7 @@ fn ffmpeg_deep_seek_is_frame_exact() {
         finish: Default::default(),
         titles: Vec::new(),
         sounds: Vec::new(),
+        graphics: Vec::new(),
     };
     let mut media = vec![descriptor(
         &source,
@@ -993,6 +999,7 @@ fn export_speed(
         finish: Default::default(),
         titles: Vec::new(),
         sounds: Vec::new(),
+        graphics: Vec::new(),
     };
     let mut media = vec![descriptor(
         source,
@@ -1165,6 +1172,7 @@ fn ffmpeg_renders_every_transition_and_look() {
             finish: Default::default(),
             titles: Vec::new(),
             sounds: Vec::new(),
+            graphics: Vec::new(),
         };
         change(&mut graph.segments[1]);
         let media = vec![descriptor(&source, rate, Rational32::new(1, 30))];

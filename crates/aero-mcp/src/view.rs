@@ -1,12 +1,16 @@
 //! The project as an AI reads it: seconds, short names, only what differs
 //! from the usual.
 
-use crate::clock::{decimal, seconds, seconds_of};
+use crate::{
+    clock::{decimal, seconds, seconds_of},
+    edit::name_of_font,
+    graphics::graphics_json,
+};
 use aero_api::{MediaDescriptor, ProjectSession, ShotNote};
 use aero_core::{
     model::CreativeLook,
     sound::SoundPlace,
-    style::{ClipEffect, ClipMotion, ColorAdjust, SpeedRamp, THEME_FONTS, TitleColor, TitleSize},
+    style::{ClipEffect, ClipMotion, ColorAdjust, SpeedRamp, TitleColor, TitleSize},
     time::FrameRate,
 };
 use aero_planner::FilmShot;
@@ -99,8 +103,14 @@ pub fn clips_json(session: &ProjectSession, shots: &[FilmShot]) -> Result<Vec<Va
             if c.speed_pct != 100 {
                 row.insert("percent".into(), json!(c.speed_pct));
             }
-            if c.ramp != SpeedRamp::None {
-                row.insert("ramp".into(), name_of(c.ramp));
+            match c.ramp {
+                SpeedRamp::None => {}
+                SpeedRamp::Own(curve) => {
+                    row.insert("curve".into(), json!(curve.0));
+                }
+                ramp => {
+                    row.insert("ramp".into(), name_of(ramp));
+                }
             }
             if c.effect != ClipEffect::None {
                 row.insert("effect".into(), name_of(c.effect));
@@ -211,8 +221,7 @@ pub fn film_json(session: &ProjectSession, shots: &[FilmShot]) -> Result<Value, 
             });
             let design = &t.design;
             if !design.font.is_empty() {
-                let theme = THEME_FONTS.iter().find(|f| f.family == design.font);
-                row["font"] = json!(theme.map_or(design.font.as_str(), |f| f.name));
+                row["font"] = json!(name_of_font(&design.font));
             }
             if design.size != TitleSize::default() {
                 row["size"] = json!(design.size.0);
@@ -237,6 +246,7 @@ pub fn film_json(session: &ProjectSession, shots: &[FilmShot]) -> Result<Value, 
         "style": style_json(session, rate),
         "music": music_json(session)?,
         "sounds": sounds_json(session)?,
+        "graphics": graphics_json(session),
     }))
 }
 

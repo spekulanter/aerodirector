@@ -24,6 +24,7 @@ mod crew;
 mod eleven;
 mod export;
 mod film;
+mod graphics;
 mod jobs;
 mod mcp;
 mod musicgen;
@@ -632,6 +633,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         sounds::crew_tune_music,
         sounds::crew_make_sounds,
         sounds::sound_library,
+        graphics::graphic_hold,
         sounds::accent_library,
         sounds::sound_add,
         sounds::film_sound

@@ -80,6 +80,7 @@ const APP_COMMANDS: &[&str] = &[
     "crew_tune_music",
     "crew_make_sounds",
     "sound_library",
+    "graphic_hold",
     "accent_library",
     "sound_add",
     "film_sound",

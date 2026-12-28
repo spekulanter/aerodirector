@@ -526,6 +526,9 @@ enum ReceiptCommand {
     SetSounds {
         sounds: Vec<crate::sound::Sound>,
     },
+    SetGraphics {
+        graphics: Vec<crate::graphic::Graphic>,
+    },
     SetLook {
         look: crate::model::CreativeLook,
     },
@@ -623,6 +626,7 @@ impl From<Command> for ReceiptCommand {
                 shape,
             },
             Command::SetSounds { sounds } => Self::SetSounds { sounds },
+            Command::SetGraphics { graphics } => Self::SetGraphics { graphics },
             Command::SetLook { look } => Self::SetLook { look },
             Command::SetAdjust { adjust } => Self::SetAdjust { adjust },
             Command::SetFinish { finish } => Self::SetFinish { finish },
@@ -712,6 +716,7 @@ impl From<ReceiptCommand> for Command {
                 shape,
             },
             ReceiptCommand::SetSounds { sounds } => Self::SetSounds { sounds },
+            ReceiptCommand::SetGraphics { graphics } => Self::SetGraphics { graphics },
             ReceiptCommand::SetLook { look } => Self::SetLook { look },
             ReceiptCommand::SetAdjust { adjust } => Self::SetAdjust { adjust },
             ReceiptCommand::SetFinish { finish } => Self::SetFinish { finish },

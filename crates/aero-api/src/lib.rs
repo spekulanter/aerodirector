@@ -1,6 +1,7 @@
 //! The only mutable project API: revision checked edits, registry and project files.
 use aero_core::{
     command::{Command, Edge},
+    graphic::Graphic,
     history::{BatchError, Branch, HistoryError, MAX_BATCH_COMMANDS, Rev},
     ids::{ClipId, DraftId, MediaId, ProjectId, TrackId},
     model::{
@@ -255,6 +256,10 @@ pub enum EditRequest {
     SetSounds {
         sounds: Vec<Sound>,
     },
+    /// Make these the moving graphics of the film, whatever it had before.
+    SetGraphics {
+        graphics: Vec<Graphic>,
+    },
 }
 
 impl EditRequest {
@@ -333,6 +338,8 @@ pub struct TimelineView {
     pub style: FilmStyle,
     #[serde(default)]
     pub sounds: Vec<Sound>,
+    #[serde(default)]
+    pub graphics: Vec<Graphic>,
     pub pinned_ranges: Vec<PinnedRange>,
     pub source_rules: Vec<SourceRule>,
 }
@@ -768,6 +775,7 @@ impl ProjectSession {
                 shape,
             },
             EditRequest::SetSounds { sounds } => Command::SetSounds { sounds },
+            EditRequest::SetGraphics { graphics } => Command::SetGraphics { graphics },
         })
     }
     fn add(
@@ -958,6 +966,10 @@ impl ProjectSession {
     pub fn sounds(&self) -> &[Sound] {
         &self.branch.project().sounds
     }
+    /// Moving graphics over the picture.
+    pub fn graphics(&self) -> &[Graphic] {
+        &self.branch.project().graphics
+    }
     pub fn timeline_view(&self) -> Result<TimelineView, SessionError> {
         let mut clips = Vec::new();
         let mut titles = Vec::new();
@@ -1010,6 +1022,7 @@ impl ProjectSession {
             titles,
             style: self.style(),
             sounds: project.sounds.clone(),
+            graphics: project.graphics.clone(),
             pinned_ranges: project.pinned_ranges.clone(),
             source_rules: project.source_rules.clone(),
         })

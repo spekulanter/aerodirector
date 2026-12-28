@@ -23,7 +23,7 @@ const TRIES = 4;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function changedParts(before: Film, now: Film): Set<string> {
-  const parts = (f: Film) => [...f.clips, ...f.titles, ...f.sounds];
+  const parts = (f: Film) => [...f.clips, ...f.titles, ...f.sounds, ...f.graphics];
   const old = new Map(parts(before).map((c) => [c.id, c]));
   // Which shot a clip is from is found out here, it is no change of the film.
   const bare = (c: object | undefined) => ({ ...c, shot: null });
@@ -34,7 +34,7 @@ export class Desk {
   /** Grows with everything that is to be drawn again. */
   version = 0;
   film: Film;
-  /** Clips, titles and sounds that the AI changed last. */
+  /** Clips, titles, sounds and graphics that the AI changed last. */
   touched = new Set<string>();
   private waiting: Step[] = [];
   private beforeAi: Film | null = null;

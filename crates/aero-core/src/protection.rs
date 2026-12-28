@@ -15,6 +15,8 @@ pub enum ProtectionViolation {
     ProtectedClipChanged(ClipId),
     #[error("protected sound {0} was changed or removed")]
     ProtectedSoundChanged(u32),
+    #[error("protected graphic {0} was changed or removed")]
+    ProtectedGraphicChanged(u32),
     #[error("pinned range {0} on track {1} was changed")]
     PinnedRangeChanged(usize, TrackId),
     #[error("{clip} uses a never-use source interval")]
@@ -58,6 +60,11 @@ pub fn check_automatic_result(
     for sound in before.sounds.iter().filter(|s| s.protected) {
         if !after.sounds.contains(sound) {
             return Err(ProtectionViolation::ProtectedSoundChanged(sound.id));
+        }
+    }
+    for graphic in before.graphics.iter().filter(|g| g.protected) {
+        if !after.graphics.contains(graphic) {
+            return Err(ProtectionViolation::ProtectedGraphicChanged(graphic.id));
         }
     }
     for (index, pin) in before.pinned_ranges.iter().enumerate() {

@@ -182,6 +182,97 @@ pub(crate) fn camera(motion: ClipMotion, effect: ClipEffect, shown: &Shown<'_>) 
     ))
 }
 
+/// What the digital camera sees in one frame: the same numbers as `camera`
+/// gives FFmpeg.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct View {
+    /// The visible part of the picture: left, top, width, height.
+    pub window: [f64; 4],
+    /// How far the picture is turned, in radians.
+    pub turn: f64,
+}
+
+impl View {
+    /// Where a place of the picture is on the screen, both from 0 to 1.
+    pub(crate) fn seen(&self, (x, y): (f64, f64), aspect: f64) -> (f64, f64) {
+        let [left, top, width, height] = self.window;
+        let dx = (x - left - width / 2.0) / width * aspect;
+        let dy = (y - top - height / 2.0) / height;
+        let (sin, cos) = self.turn.sin_cos();
+        (
+            (cos * dx - sin * dy) / aspect + 0.5,
+            sin * dx + cos * dy + 0.5,
+        )
+    }
+
+    /// The other way: which place of the picture is at a place of the screen.
+    pub(crate) fn under(&self, (x, y): (f64, f64), aspect: f64) -> (f64, f64) {
+        let [left, top, width, height] = self.window;
+        let (dx, dy) = ((x - 0.5) * aspect, y - 0.5);
+        let (sin, cos) = self.turn.sin_cos();
+        (
+            (cos * dx + sin * dy) / aspect * width + left + width / 2.0,
+            (cos * dy - sin * dx) * height + top + height / 2.0,
+        )
+    }
+}
+
+/// `part` is how much of the clip has been shown, `beat` the seconds since the
+/// last beat in it.
+pub(crate) fn view(
+    motion: ClipMotion,
+    effect: ClipEffect,
+    part: f64,
+    seconds: f64,
+    beat: Option<f64>,
+) -> View {
+    let p = part.clamp(0.0, 1.0);
+    let most = f64::from(MOTION_PERCENT) / f64::from(100 + MOTION_PERCENT);
+    let (mut cut, x, y, turn) = match motion {
+        ClipMotion::None => (0.0, 0.5, 0.5, 0.0),
+        ClipMotion::PushIn => (most * p, 0.5, 0.5, 0.0),
+        ClipMotion::PullOut => (most * (1.0 - p), 0.5, 0.5, 0.0),
+        ClipMotion::DriftLeft => (most, 1.0 - p, 0.5, 0.0),
+        ClipMotion::DriftRight => (most, p, 0.5, 0.0),
+        ClipMotion::DriftUp => (most, 0.5, 1.0 - p, 0.0),
+        ClipMotion::DriftDown => (most, 0.5, p, 0.0),
+        ClipMotion::SnapIn => (
+            0.2 * (1.0 - (1.0 - (seconds / 0.4).min(1.0)).powi(3)),
+            0.5,
+            0.5,
+            0.0,
+        ),
+        ClipMotion::RollLeft => (0.1, 0.5, 0.5, (1.0 - 2.0 * p) * ROLL),
+        ClipMotion::RollRight => (0.1, 0.5, 0.5, (2.0 * p - 1.0) * ROLL),
+    };
+    let (mut aside, mut down) = (0.0, 0.0);
+    match effect {
+        ClipEffect::Pulse => {
+            let near = beat.map_or(0.0, |t| (-6.0 * t).exp());
+            cut = 1.0 - (1.0 - cut) / (1.0 + 0.07 * near);
+        }
+        ClipEffect::Shake => {
+            let room = 0.03 * (1.0 - cut);
+            aside = room * (0.5 - x);
+            down = room * (0.5 - y);
+            cut += room;
+            if let Some(t) = beat {
+                let left = 0.012 * (-7.0 * t).exp();
+                aside += left * (69.0 * t).sin();
+                down += left * (50.0 * t + 1.0).sin();
+            }
+        }
+        _ => {}
+    }
+    View {
+        window: [cut * x + aside, cut * y + down, 1.0 - cut, 1.0 - cut],
+        turn,
+    }
+}
+
+/// How far the horizon tilts, in radians.
+const ROLL: f64 = 0.0611;
+
 /// Into and out of the colours that light is added in.
 pub(crate) const TO_LIGHT: &str =
     "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709,format=gbrp10le";

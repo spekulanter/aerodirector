@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as Press, WheelEvent } from 'react';
-import { ClipboardPaste, Copy, Film as FilmIcon, Lock, AudioLines, Magnet, Music, Scissors, Trash2, Type, Waves, ZoomIn, ZoomOut } from 'lucide-react';
+import { ClipboardPaste, Copy, Film as FilmIcon, Lock, AudioLines, Magnet, MapPin, Music, Scissors, Trash2, Type, Waves, ZoomIn, ZoomOut } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Choose } from '../film/FilmProvider.tsx';
 import { musicSpan, placed, toFrames } from '../film/model.ts';
@@ -9,6 +9,7 @@ import { changeTitle, clipOf, insert, move, remove, trim } from '../film/edit.ts
 import { beatFrames } from '../film/sounds.ts';
 import { clockText, secondsText, useFrame } from '../player/clock.ts';
 import { follow, useShotZone } from '../ui/drag.tsx';
+import { graphicRows, GraphicsLane } from './GraphicsLane.tsx';
 import { MusicLane, SoundsLane, soundRows } from './SoundLanes.tsx';
 import { ClipMarks, marksText, SpeedCurve } from './ClipMarks.tsx';
 import { readyPictures } from '../film/ready.ts';
@@ -97,6 +98,7 @@ export function Timeline() {
   );
   const heardRows = useMemo(() => soundRows(film, video, false), [film, video]);
   const accentRows = useMemo(() => soundRows(film, video, true), [film, video]);
+  const drawnRows = useMemo(() => graphicRows(film, video), [film, video]);
 
   const frameAt = (x: number) => {
     const box = scroller.current;
@@ -244,6 +246,7 @@ export function Timeline() {
   const lanes = {
     '--title-rows': Math.max(1, ...[...rows.values()].map((r) => r + 1)),
     '--extra': extra.join(' '),
+    ...(drawnRows.length > 0 ? { '--graphics': `${Math.max(...drawnRows.map((g) => g.row + 1)) * 25 + 3}px` } : {}),
   } as CSSProperties;
   const ruler = { scale, pulled, frameAt };
   const stepSeconds = [1, 2, 5, 10, 30, 60].find((s) => toFrames(s, film.rate) * scale > 64) ?? 120;
@@ -256,7 +259,7 @@ export function Timeline() {
 
   let x = 0;
   return (
-    <section className={`timeline ${extra.length > 0 ? 'with-sounds' : ''} ${extra.length > 1 ? 'with-both' : ''}`} aria-label="Časová os" onWheel={onWheel} style={lanes}>
+    <section className={`timeline ${extra.length > 0 ? 'with-sounds' : ''} ${extra.length > 1 ? 'with-both' : ''} ${drawnRows.length > 0 ? 'with-graphics' : ''}`} aria-label="Časová os" onWheel={onWheel} style={lanes}>
       <div className="timeline-tools">
         <IconButton name="Rozdeliť tu (S)" onClick={cut}>
           <Scissors />
@@ -303,6 +306,11 @@ export function Timeline() {
         <span title={t.titles}>
           <Type />
         </span>
+        {drawnRows.length > 0 && (
+          <span title="Grafika">
+            <MapPin />
+          </span>
+        )}
         <span title={t.video}>
           <FilmIcon />
         </span>
@@ -354,6 +362,7 @@ export function Timeline() {
               );
             })}
           </div>
+          {drawnRows.length > 0 && <GraphicsLane ruler={ruler} rows={drawnRows} how={how} />}
           <div className="lane video-lane">
             {clips.map(({ clip, at, index }) => {
               const frames = shown(clip);

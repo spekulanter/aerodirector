@@ -13,7 +13,7 @@ const film = (name: string, volume = 0): Film => ({
   clips: [],
   titles: [],
   music: { file: 'a.wav', start: 0, volume, shape: PLAIN },
-  sounds: [],
+  sounds: [], graphics: [],
   style: { look: 'none', strength: 100, adjust: NO_ADJUST, grain: 0, vignette: 0, bars: 'none', fadeIn: 0, fadeOut: 0 },
 });
 const louder = (f: Film) => ({ ...f, music: f.music && { ...f.music, volume: f.music.volume + 1 } });

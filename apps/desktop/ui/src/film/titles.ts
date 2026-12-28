@@ -55,6 +55,7 @@ export const COLORS: { value: TitleColor; name: string; css: string }[] = [
   { value: 'coral', name: 'Koralová', css: '#ff9a7a' },
   { value: 'sky', name: 'Nebeská', css: '#9fd4f5' },
   { value: 'mint', name: 'Mätová', css: '#a8e6c1' },
+  { value: 'red', name: 'Červená', css: '#ff4b3e' },
 ];
 
 /** Whether the engine takes this as the name of a font. */

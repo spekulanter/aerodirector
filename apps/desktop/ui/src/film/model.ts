@@ -63,8 +63,15 @@ export interface Shot {
 }
 
 export const RAMPS = ['none', 'speed_up', 'slow_down', 'dip', 'surge', 'freeze'] as const;
-/** How the speed changes inside a clip. */
-export type Ramp = (typeof RAMPS)[number];
+/** The ready-made ways the speed changes inside a clip. */
+export type ReadyRamp = (typeof RAMPS)[number];
+/** Drawn by hand: how fast the clip is at nine evenly spaced moments, compared
+ * with each other. Its percent stays the average. */
+export interface OwnRamp {
+  own: number[];
+}
+export type Ramp = ReadyRamp | OwnRamp;
+export const isOwnRamp = (ramp: Ramp): ramp is OwnRamp => typeof ramp !== 'string';
 
 export interface Clip {
   id: string;
@@ -93,7 +100,7 @@ export type ClipPart = 'clip' | 'colour' | 'cut';
 export type TitleStyle = 'cinematic' | 'elegant' | 'bold' | 'caption';
 /** How the letters arrive; `own` is the quiet way of the style. */
 export type TitleAnimation = 'own' | 'typing' | 'letters' | 'words' | 'rise' | 'focus' | 'slam' | 'wipe';
-export type TitleColor = 'white' | 'gold' | 'coral' | 'sky' | 'mint';
+export type TitleColor = 'white' | 'gold' | 'coral' | 'sky' | 'mint' | 'red';
 export type TitlePlace = 'center' | 'lower_center' | 'lower_left' | 'upper_left';
 
 export interface Title {
@@ -194,6 +201,69 @@ export interface FilmSound {
   protected: boolean;
 }
 
+export const GRAPHICS = [
+  'label',
+  'pin',
+  'beacon',
+  'bubble',
+  'arrow',
+  'circle',
+  'target',
+  'box',
+  'spotlight',
+  'route',
+  'area',
+  'distance',
+  'height',
+  'bar',
+  'counter',
+  'viewfinder',
+  'frame',
+  'confetti',
+  'progress',
+] as const;
+/** A moving graphic: marks in the picture first, then what stands on the
+ * screen. */
+export type GraphicKind = (typeof GRAPHICS)[number];
+
+/** A place in the picture, in ten-thousandths of its width and height. */
+export interface Spot {
+  x: number;
+  y: number;
+}
+
+/** Where the places are in one frame of the video. */
+export interface GraphicKey {
+  frame: number;
+  spots: Spot[];
+  /** How much bigger the place looks, in thousandths. */
+  zoom: number;
+}
+
+/** With a part of a video, so it follows its shot, or at a fixed time of the
+ * film in milliseconds. Without keys it stands still on the screen. */
+export type GraphicPlace =
+  | { kind: 'shot'; video: number; from: number; to: number; keys: GraphicKey[] }
+  | { kind: 'film'; at: number; length: number };
+
+export interface Graphic {
+  id: string;
+  kind: GraphicKind;
+  text: string;
+  subtitle: string;
+  style: TitleStyle;
+  font: string;
+  /** Percent of the usual size. */
+  size: number;
+  color: TitleColor;
+  /** Half the width of a circle or a light, in ten-thousandths of the picture. */
+  reach: number;
+  spots: Spot[];
+  place: GraphicPlace;
+  /** The person's own work. */
+  protected: boolean;
+}
+
 export type Bars = 'none' | 'wide' | 'cinema';
 
 export interface FilmStyle {
@@ -230,6 +300,7 @@ export interface Film {
   titles: Title[];
   music: FilmMusic | null;
   sounds: FilmSound[];
+  graphics: Graphic[];
   style: FilmStyle;
 }
 
@@ -249,6 +320,15 @@ export interface Template {
   bars: Bars;
   tempo: [number, number];
   acts: TemplateAct[];
+}
+
+/** A kind of new music and the styles of film that suit it. */
+export interface Genre {
+  id: string;
+  name: string;
+  about: string;
+  tempo: [number, number];
+  templates: string[];
 }
 
 export function filmFrames(film: Film): number {
@@ -297,28 +377,47 @@ export function clipAt(film: Film, frame: number): Placed | null {
   return placed(film).findLast((p) => p.at <= frame) ?? null;
 }
 
-/** Parts of equal length: how much faster than the average each one ends. */
-const BENDS: Partial<Record<Ramp, readonly number[]>> = {
-  speed_up: [0.5],
-  slow_down: [-0.5],
-  dip: [-0.6, 0.6],
-  surge: [0.6, -0.6],
+/** Speeds at evenly spaced moments of a clip, compared with each other. The
+ * same as `SpeedRamp::speeds`. */
+const SPEEDS: Partial<Record<ReadyRamp, readonly number[]>> = {
+  speed_up: [50, 150],
+  slow_down: [150, 50],
+  dip: [160, 40, 160],
+  surge: [40, 160, 40],
 };
 /** How much of the clip moves before it freezes. */
 const FREEZE_MOVES = 0.7;
+
+export const speedsOf = (ramp: Ramp): readonly number[] => (isOwnRamp(ramp) ? ramp.own : (SPEEDS[ramp] ?? []));
+
+/** Speed after the part `u` of a clip, 1 is its average. */
+function paceOf(speeds: readonly number[], u: number): number {
+  const parts = speeds.length - 1;
+  let sum = 0;
+  for (let i = 0; i < parts; i += 1) sum += (speeds[i]! + speeds[i + 1]!) / 2;
+  const at = Math.min(1, Math.max(0, u)) * parts;
+  const i = Math.min(parts - 1, Math.floor(at));
+  return ((speeds[i]! + (speeds[i + 1]! - speeds[i]!) * (at - i)) * parts) / sum;
+}
 
 /** Which part of its video a clip shows after the part `u` of its length. */
 export function progress(ramp: Ramp, u: number): number {
   if (u <= 0) return 0;
   if (ramp === 'freeze') return Math.min(1, u / FREEZE_MOVES);
-  const bends = BENDS[ramp];
-  if (!bends) return u;
+  const speeds = speedsOf(ramp);
+  if (speeds.length < 2) return u;
   // After the out point a clip keeps its final speed.
-  if (u > 1) return 1 + (u - 1) * (1 + bends.at(-1)!);
-  const i = Math.min(bends.length - 1, Math.floor(u * bends.length));
-  const v = u * bends.length - i;
-  const k = bends[i]!;
-  return (i + (1 - k) * v + k * v * v) / bends.length;
+  if (u > 1) return 1 + (u - 1) * paceOf(speeds, 1);
+  const at = u * (speeds.length - 1);
+  let seen = 0;
+  let sum = 0;
+  for (let i = 0; i + 1 < speeds.length; i += 1) {
+    const [a, b] = [speeds[i]!, speeds[i + 1]!];
+    const x = Math.min(1, Math.max(0, at - i));
+    seen += 2 * a * x + (b - a) * x * x;
+    sum += a + b;
+  }
+  return seen / sum;
 }
 
 /** Frame of the video shown `local` frames into the clip (may be fractional
@@ -333,11 +432,8 @@ export function speedAt(clip: Clip, local: number): number {
   const average = clip.percent / 100;
   const u = Math.min(1, Math.max(0, clip.frames > 0 ? local / clip.frames : 0));
   if (clip.ramp === 'freeze') return u < FREEZE_MOVES ? average / FREEZE_MOVES : 0;
-  const bends = BENDS[clip.ramp];
-  if (!bends) return average;
-  const i = Math.min(bends.length - 1, Math.floor(u * bends.length));
-  const k = bends[i]!;
-  return average * (1 - k + 2 * k * (u * bends.length - i));
+  const speeds = speedsOf(clip.ramp);
+  return speeds.length < 2 ? average : average * paceOf(speeds, u);
 }
 
 export const seconds = (frames: number, rate: Rate) => (frames * rate.den) / rate.num;

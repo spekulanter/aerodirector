@@ -629,8 +629,13 @@ pub fn crew_stop(state: State<'_, CrewState>) {
 
 // ---- Music
 
+/// Characters of the words for a new track, with those of its kind.
+const LONGEST_BRIEF: usize = 2000;
+
 #[derive(Clone, Debug, Deserialize, Type)]
 pub struct MusicWish {
+    /// Id of a kind of music; `brief` then only adds to it.
+    pub genre: Option<String>,
     /// The music in words. Only this and the numbers leave the computer.
     pub brief: String,
     pub seconds: u32,
@@ -645,9 +650,14 @@ pub struct MusicWish {
 #[tauri::command]
 #[specta::specta]
 pub fn crew_music(app: AppHandle, wish: MusicWish) -> Result<u32, ApiError> {
-    let brief = wish.brief.trim();
+    let brief = match &wish.genre {
+        None => wish.brief.trim().to_owned(),
+        Some(id) => aero_planner::Genre::find(id)
+            .ok_or_else(|| fail("invalid_music", "there is no such kind of music"))?
+            .words(&wish.brief),
+    };
     if brief.is_empty()
-        || brief.chars().count() > 1500
+        || brief.chars().count() > LONGEST_BRIEF
         || wish.peak.is_some_and(|p| p >= wish.seconds)
     {
         return Err(fail("invalid_music", "a few words, the peak inside"));
@@ -655,7 +665,7 @@ pub fn crew_music(app: AppHandle, wish: MusicWish) -> Result<u32, ApiError> {
     start_music(
         &app,
         MusicOrder {
-            brief: brief.to_owned(),
+            brief,
             seconds: wish.seconds,
             peak: wish.peak,
             sections: Vec::new(),

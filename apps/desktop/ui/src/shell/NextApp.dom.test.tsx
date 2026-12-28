@@ -132,7 +132,7 @@ test('one model directs, and the choice of who does what is kept', async () => {
 test('ElevenLabs makes music only when it is chosen and has a key', async () => {
   const user = await open();
   const music = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Hudba' });
-  await screen.findByRole('option', { name: 'Nová od GPT…' });
+  await screen.findByRole('group', { name: 'Nová od GPT' });
   await user.click(screen.getByRole('button', { name: /GPT/ }));
   const box = screen.getByRole('dialog', { name: 'Kto čo robí' });
   expect(within(box).queryByLabelText('Kľúč ElevenLabs')).not.toBeInTheDocument();
@@ -149,7 +149,8 @@ test('ElevenLabs makes music only when it is chosen and has a key', async () => 
   // It is never shown again.
   expect(key).toHaveValue('');
   await user.click(within(box).getByRole('button', { name: 'Zavrieť' }));
-  await user.selectOptions(music(), 'Nová od ElevenLabs…');
+  expect(screen.getByRole('group', { name: 'Nová od ElevenLabs' })).toBeInTheDocument();
+  await user.selectOptions(music(), 'Vlastnými slovami…');
   const order = screen.getByRole('dialog', { name: 'Nová hudba od ElevenLabs' });
   expect(within(order).getByRole('spinbutton', { name: 'Dĺžka v sekundách' })).toHaveAttribute('max', '600');
 });
@@ -334,3 +335,48 @@ test('the music breathes in before a cut, and every step can be taken back', asy
   await user.click(screen.getByRole('button', { name: /Ctrl\+Z/ }));
   await waitFor(() => expect(soundsOnLane()).toHaveLength(before));
 }, 10_000);
+
+const graphicsOnLane = () => within(screen.getByRole('region', { name: 'Časová os' })).queryAllByRole('button', { name: /^Grafika/ });
+
+test('a mark is put on a place, follows it, is written over and removed', async () => {
+  const user = await studio();
+  await user.click(screen.getByRole('radio', { name: 'Grafika' }));
+  await user.click(screen.getByRole('button', { name: /^Značka s názvom/ }));
+  await waitFor(() => expect(graphicsOnLane()).toHaveLength(1));
+  const text = screen.getByRole('textbox', { name: 'Text' });
+  await user.clear(text);
+  await user.type(text, 'Kostol');
+  await waitFor(() => expect(graphicsOnLane()[0]).toHaveAccessibleName(/Kostol/));
+  expect(screen.getByRole('checkbox', { name: 'Držať sa miesta, keď sa dron hýbe' })).toBeChecked();
+  await user.click(within(screen.getByRole('region', { name: 'Vlastnosti' })).getByRole('button', { name: 'Odstrániť' }));
+  await waitFor(() => expect(graphicsOnLane()).toHaveLength(0));
+  await user.click(screen.getByRole('button', { name: /Ctrl\+Z/ }));
+  await waitFor(() => expect(graphicsOnLane()).toHaveLength(1));
+}, 10_000);
+
+test('the speed of a clip is drawn by hand', async () => {
+  const user = await studio();
+  within(screen.getByRole('region', { name: 'Časová os' })).getByRole('button', { name: /^Záber 2:/ }).focus();
+  await user.keyboard('{Enter}');
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Priebeh rýchlosti' }), 'Vlastná krivka');
+  const points = await screen.findAllByRole('slider', { name: /^Rýchlosť v bode/ });
+  expect(points).toHaveLength(9);
+  const before = points[4]!.getAttribute('aria-valuetext');
+  points[4]!.focus();
+  await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}');
+  await waitFor(() => expect(screen.getAllByRole('slider', { name: /^Rýchlosť v bode/ })[4]!.getAttribute('aria-valuetext')).not.toBe(before));
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Priebeh rýchlosti' }), 'Rovnomerne');
+  expect(screen.queryByRole('slider', { name: /^Rýchlosť v bode/ })).not.toBeInTheDocument();
+});
+
+test('a kind of music chooses a style that suits it, and the film waits for the track', async () => {
+  const user = await open();
+  await user.click(await screen.findByRole('radio', { name: 'Energia' }));
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Hudba' }), 'Pokojná príroda');
+  const style = await screen.findByRole('radio', { name: /^Zlatá hodina/ });
+  await waitFor(() => expect(screen.getAllByText('K hudbe').length).toBeGreaterThan(0));
+  expect(style).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Vytvoriť nanovo' }));
+  expect(await screen.findByRole('button', { name: 'Čaká na hudbu…' })).toBeDisabled();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Vytvoriť nanovo' })).toBeEnabled(), { timeout: 8000 });
+}, 15_000);

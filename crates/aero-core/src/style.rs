@@ -29,9 +29,27 @@ pub enum SpeedRamp {
     Surge,
     /// Plays through the clip and holds its last picture for the rest.
     Freeze,
+    /// Drawn by hand.
+    Own(SpeedCurve),
+}
+
+/// How fast a clip is at evenly spaced moments from its start to its end. The
+/// numbers only compare the moments with each other: the clip's own speed stays
+/// the average.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(transparent)]
+pub struct SpeedCurve(pub [u8; SpeedCurve::POINTS]);
+
+impl SpeedCurve {
+    pub const POINTS: usize = 9;
+    /// Slower would need more pictures than any drone takes.
+    pub const LEAST: u8 = 5;
+    pub const MOST: u8 = 100;
 }
 
 impl SpeedRamp {
+    /// The ready-made ones.
     pub const ALL: [Self; 6] = [
         Self::None,
         Self::SpeedUp,
@@ -44,27 +62,56 @@ impl SpeedRamp {
     /// How much of the clip `Freeze` moves, in percent.
     pub const FREEZE_MOVES_PCT: u16 = 70;
 
-    /// The clip in parts of equal length and equal average speed. Each number
-    /// is the change of speed from the average to the end of its part, in
-    /// percent of the average. The start differs by the same amount the other
-    /// way.
-    pub const fn bends_pct(self) -> &'static [i32] {
+    /// Speeds at evenly spaced moments of the clip, compared with each other.
+    /// Between them the speed changes evenly. Empty when it stays the same or
+    /// the picture freezes.
+    pub fn speeds(&self) -> &[u8] {
         match self {
             Self::None | Self::Freeze => &[],
-            Self::SpeedUp => &[50],
-            Self::SlowDown => &[-50],
-            Self::Dip => &[-60, 60],
-            Self::Surge => &[60, -60],
+            Self::SpeedUp => &[50, 150],
+            Self::SlowDown => &[150, 50],
+            Self::Dip => &[160, 40, 160],
+            Self::Surge => &[40, 160, 40],
+            Self::Own(curve) => &curve.0,
+        }
+    }
+
+    /// `(speed, average)` in the same unit, for the speed at one of those
+    /// moments.
+    fn against_average(&self, speed: u8) -> (u32, u32) {
+        let speeds = self.speeds();
+        let parts = u32::try_from(speeds.len().saturating_sub(1)).unwrap_or(0);
+        let sum: u32 = speeds
+            .windows(2)
+            .map(|w| u32::from(w[0]) + u32::from(w[1]))
+            .sum();
+        if parts == 0 || sum == 0 {
+            (1, 1)
+        } else {
+            (u32::from(speed) * 2 * parts, sum)
         }
     }
 
     /// Slowest speed of moving pictures inside a clip with this average speed,
     /// in percent.
-    pub const fn slowest_pct(self, average: u16) -> u16 {
+    pub fn slowest_pct(self, average: u16) -> u16 {
+        let slowest = self.speeds().iter().copied().min().unwrap_or(1);
+        let (speed, usual) = self.against_average(slowest);
+        u16::try_from(u32::from(average) * speed / usual).unwrap_or(average)
+    }
+
+    /// Speed at the end of the clip, as a fraction of its average speed.
+    pub fn last(&self) -> (u32, u32) {
+        self.against_average(self.speeds().last().copied().unwrap_or(1))
+    }
+
+    pub fn is_valid(&self) -> bool {
         match self {
-            Self::None | Self::Freeze => average,
-            Self::SpeedUp | Self::SlowDown => average / 2,
-            Self::Dip | Self::Surge => average / 5 * 2,
+            Self::Own(curve) => curve
+                .0
+                .iter()
+                .all(|v| (SpeedCurve::LEAST..=SpeedCurve::MOST).contains(v)),
+            _ => true,
         }
     }
 }
@@ -319,10 +366,18 @@ pub enum TitleColor {
     Coral,
     Sky,
     Mint,
+    Red,
 }
 
 impl TitleColor {
-    pub const ALL: [Self; 5] = [Self::White, Self::Gold, Self::Coral, Self::Sky, Self::Mint];
+    pub const ALL: [Self; 6] = [
+        Self::White,
+        Self::Gold,
+        Self::Coral,
+        Self::Sky,
+        Self::Mint,
+        Self::Red,
+    ];
 
     /// Red, green and blue. The preview has the same numbers.
     pub const fn rgb(self) -> [u8; 3] {
@@ -332,6 +387,7 @@ impl TitleColor {
             Self::Coral => [0xff, 0x9a, 0x7a],
             Self::Sky => [0x9f, 0xd4, 0xf5],
             Self::Mint => [0xa8, 0xe6, 0xc1],
+            Self::Red => [0xff, 0x4b, 0x3e],
         }
     }
 }

@@ -1,6 +1,7 @@
 //! Canonical, path-free render graph and FFmpeg adapter.
 pub mod color;
 mod effects;
+pub mod graphics;
 mod joins;
 mod output;
 mod script;
@@ -82,6 +83,8 @@ pub struct RenderGraph {
     pub titles: Vec<TimelineTitle>,
     /// Sounds of what happens in the picture.
     pub sounds: Vec<aero_core::sound::Sound>,
+    /// Moving graphics over the picture.
+    pub graphics: Vec<aero_core::graphic::Graphic>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -225,6 +228,7 @@ impl RenderGraph {
             finish: timeline.style.finish,
             titles: timeline.titles.clone(),
             sounds: timeline.sounds.clone(),
+            graphics: timeline.graphics.clone(),
         })
     }
 }
@@ -1493,6 +1497,7 @@ mod tests {
             finish: Default::default(),
             titles: Vec::new(),
             sounds: vec![],
+            graphics: Vec::new(),
         };
 
         let media_with_audio = vec![MediaDescriptor {
@@ -1701,6 +1706,7 @@ mod tests {
             finish: Default::default(),
             titles: Vec::new(),
             sounds: vec![],
+            graphics: Vec::new(),
         };
 
         let media = vec![MediaDescriptor {

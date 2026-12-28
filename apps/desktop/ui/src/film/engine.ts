@@ -21,7 +21,7 @@ import type {
 } from '../bindings.ts';
 import type { Activity } from '../ai/activity.ts';
 import type { AccentItem, SoundItem } from './sounds.ts';
-import type { Film, Ready, ReadyTitle, Shot, Template, Track, Video } from './model.ts';
+import type { Film, Genre, Graphic, GraphicKey, Ready, ReadyTitle, Shot, Template, Track, Video } from './model.ts';
 
 /** The open film as the app has it. */
 export interface Screen {
@@ -46,6 +46,7 @@ export interface Footage {
 export interface Shelf {
   tracks: Track[];
   templates: Template[];
+  genres: Genre[];
   ready: Ready[];
   /** Built-in openings the person does not want to see. */
   hidden: number;
@@ -141,6 +142,8 @@ export interface Engine {
   /** Whooshes, risers and hits the app has itself. */
   accents: () => Promise<AccentItem[]>;
   addSounds: (paths: string[]) => Promise<string[]>;
+  /** Follow the places of a graphic while its shot plays. */
+  hold: (graphic: Graphic) => Promise<{ keys: GraphicKey[]; sure: boolean }>;
   /** Null when one plain track is all there is to hear. */
   mix: () => Promise<Mix | null>;
 

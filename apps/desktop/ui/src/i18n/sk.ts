@@ -5,7 +5,7 @@ import type { Tie, Who } from '../bindings.ts';
 import type { Look } from '../player/grade.ts';
 import type { Effect, Motion, Transition } from '../player/stage.ts';
 import type { RecipeId } from '../film/effects.ts';
-import type { Bars, Move, Ramp, Role, TitleAnimation, TitlePlace, TitleStyle } from '../film/model.ts';
+import type { Bars, GraphicKind, Move, Ramp, ReadyRamp, Role, TitleAnimation, TitlePlace, TitleStyle } from '../film/model.ts';
 
 /** 1 záber, 2 zábery, 5 záberov. */
 export function many(n: number, one: string, few: string, more: string): string {
@@ -113,7 +113,7 @@ export const effects: Record<Effect, string> = {
   sunlight: 'Slnko do objektívu',
 };
 
-export const ramps: Record<Ramp, string> = {
+export const ramps: Record<ReadyRamp, string> = {
   none: 'Rovnomerne',
   speed_up: 'Zrýchľuje',
   slow_down: 'Spomaľuje',
@@ -121,6 +121,7 @@ export const ramps: Record<Ramp, string> = {
   surge: 'Pomaly, rýchlo, pomaly',
   freeze: 'Na konci zastane',
 };
+export const rampName = (ramp: Ramp) => (typeof ramp === 'string' ? ramps[ramp] : 'Vlastná krivka');
 
 export const transitions: Record<Transition, string> = {
   none: 'Strih',
@@ -172,6 +173,29 @@ export const recipes: Record<RecipeId, { name: string; about: string }> = {
   arrive: { name: 'Dojazd', about: 'Rýchly začiatok, pokojný koniec.' },
   flash: { name: 'Záblesk', about: 'Krátky biely záblesk, dobrý na úder hudby.' },
   chapter: { name: 'Nová kapitola', about: 'Kruh sa otvorí do ďalšieho miesta.' },
+};
+
+/** Moving graphics over the picture. */
+export const graphicNames: Record<GraphicKind, { name: string; about: string }> = {
+  label: { name: 'Značka s názvom', about: 'Bodka, čiara a názov miesta.' },
+  pin: { name: 'Špendlík', about: 'Dopadne na miesto ako na mape.' },
+  beacon: { name: 'Maják', about: 'Kruhy sa šíria z miesta.' },
+  bubble: { name: 'Bublina', about: 'Niekto alebo niečo hovorí.' },
+  arrow: { name: 'Šípka', about: 'Nakreslí sa a ukáže na miesto.' },
+  circle: { name: 'Krúžok', about: 'Ako zakrúžkované fixkou.' },
+  target: { name: 'Zameranie', about: 'Rohy sa zatvoria okolo miesta.' },
+  box: { name: 'Rámik', about: 'Orámuje dom, auto alebo strechu.' },
+  spotlight: { name: 'Svetlo na miesto', about: 'Okolie stmavne.' },
+  route: { name: 'Trasa', about: 'Cesta sa postupne vykreslí.' },
+  area: { name: 'Plocha', about: 'Hranice pozemku alebo poľa.' },
+  distance: { name: 'Vzdialenosť', about: 'Čiara medzi dvoma miestami.' },
+  height: { name: 'Výška', about: 'Mierka od zeme a rastúce číslo.' },
+  bar: { name: 'Menovka', about: 'Pás s názvom v rohu.' },
+  counter: { name: 'Počítadlo', about: 'Veľké číslo, ktoré narastie.' },
+  viewfinder: { name: 'Hľadáčik', about: 'Pohľad cez kameru, ktorá nahráva.' },
+  frame: { name: 'Tenký rám', about: 'Obkreslí celý obraz.' },
+  confetti: { name: 'Konfety', about: 'Na oslavu alebo na záver.' },
+  progress: { name: 'Priebeh filmu', about: 'Tenká čiara dole sa plní.' },
 };
 
 export const bars: Record<Bars, string> = { none: 'Bez pásov', wide: '2 : 1', cinema: 'Kino 2,39 : 1' };

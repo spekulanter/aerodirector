@@ -70,6 +70,7 @@ fn make_project_with_magnetic(clip: Clip, magnetic: bool) -> Project {
         source_rules: vec![],
         background_music: None,
         sounds: Vec::new(),
+        graphics: Vec::new(),
         look: aero_core::model::CreativeLook::None,
         adjust: Default::default(),
         finish: Default::default(),

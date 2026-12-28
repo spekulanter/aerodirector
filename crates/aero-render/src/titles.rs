@@ -163,7 +163,7 @@ fn clock(at: SeqTime) -> String {
 
 /// Text that ASS shows as written: override blocks and escapes are defused and
 /// line breaks (already refused by validation) become spaces.
-fn literal(text: &str) -> String {
+pub(crate) fn literal(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {

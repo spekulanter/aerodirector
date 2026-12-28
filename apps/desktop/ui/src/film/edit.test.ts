@@ -29,7 +29,7 @@ function film(): Film {
     clips: [],
     titles: [],
     music: null,
-    sounds: [],
+    sounds: [], graphics: [],
     style: {
       look: 'none',
       strength: 100,

@@ -16,7 +16,7 @@ use aero_core::{
     time::FrameRate,
 };
 use aero_media::runner::quiet_command;
-use aero_planner::{FilmApplyError, FilmError, FilmPlan, settle_sounds};
+use aero_planner::{FilmApplyError, FilmError, FilmPlan, settle_graphics, settle_sounds};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
@@ -472,6 +472,7 @@ impl ReadyEdges {
         }
         let mut film = self.around(session, plan.arrangement(), edges, true)?;
         film.sounds = settle_sounds(now.sounds, film.sounds);
+        film.graphics = settle_graphics(now.graphics);
         Ok(session.arrange(expected, &film)?)
     }
 

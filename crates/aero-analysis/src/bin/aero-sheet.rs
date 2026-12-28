@@ -33,6 +33,7 @@ fn main() -> Result<(), String> {
     let layout = Layout {
         columns: columns.parse().map_err(|_| "columns")?,
         tile_width: width.parse().map_err(|_| "width")?,
+        grid: false,
     };
     let sheet = contact_sheet(&tiles, layout, Ffmpeg::path())?;
     println!(

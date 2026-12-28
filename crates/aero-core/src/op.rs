@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::graphic::Graphic;
 use crate::ids::{ClipId, TrackId};
 use crate::model::{BackgroundMusic, Clip, CreativeLook, PinnedRange, Project, SourceRule};
 use crate::sound::Sound;
@@ -55,6 +56,10 @@ pub enum Op {
         before: Vec<Sound>,
         after: Vec<Sound>,
     },
+    UpdateGraphics {
+        before: Vec<Graphic>,
+        after: Vec<Graphic>,
+    },
 }
 
 impl Op {
@@ -102,6 +107,10 @@ impl Op {
                 after: *before,
             },
             Op::UpdateSounds { before, after } => Op::UpdateSounds {
+                before: after.clone(),
+                after: before.clone(),
+            },
+            Op::UpdateGraphics { before, after } => Op::UpdateGraphics {
                 before: after.clone(),
                 after: before.clone(),
             },
@@ -184,6 +193,12 @@ impl Op {
                     return Err(OpError::ProjectMetaPrecondition);
                 }
                 project.sounds = after.clone();
+            }
+            Op::UpdateGraphics { before, after } => {
+                if project.graphics != *before {
+                    return Err(OpError::ProjectMetaPrecondition);
+                }
+                project.graphics = after.clone();
             }
         }
         Ok(())

@@ -76,6 +76,10 @@ fn rush(clip: &FilmClip, shot: &FilmShot, leaving: bool) -> u64 {
         (SpeedRamp::SpeedUp | SpeedRamp::Dip, true)
         | (SpeedRamp::SlowDown | SpeedRamp::Dip, false) => 160,
         (SpeedRamp::None, _) => 100,
+        (SpeedRamp::Own(_), true) => {
+            let (speed, average) = clip.ramp.last();
+            u64::from(speed) * 100 / u64::from(average)
+        }
         _ => 50,
     };
     u64::from(shot.speed) * u64::from(clip.speed_pct) * bend / 10_000

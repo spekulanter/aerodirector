@@ -10,6 +10,7 @@ use crate::{
     RenderGraph, RenderSegment, RenderSettings,
     color::Grade,
     effects::{self, Shown},
+    graphics::Layout,
     joins::{Join, LEAST_FRAMES},
     titles,
 };
@@ -65,7 +66,7 @@ pub(crate) fn has_sound(
 
 /// Frames the clip at `index` plays past its own end, under the transition
 /// into the next clip.
-fn tail_frames(segments: &[RenderSegment], index: usize) -> u64 {
+pub(crate) fn tail_frames(segments: &[RenderSegment], index: usize) -> u64 {
     segments
         .get(index + 1)
         .map_or(0, |next| next.transition_in_frames.min(next.frame_count))
@@ -116,6 +117,7 @@ fn grade(graph: &RenderGraph, segment: &RenderSegment, role: MediaRole) -> Grade
 /// Whether the graph needs filters that work on frames in main memory.
 fn needs_software_frames(graph: &RenderGraph, videos: &[&MediaDescriptor]) -> bool {
     !graph.titles.is_empty()
+        || !graph.graphics.is_empty()
         || graph.finish != aero_core::style::Finish::default()
         || graph
             .segments
@@ -230,7 +232,15 @@ pub(crate) fn build(
         }
     }
 
-    let mut finishing = finishing(graph, &style, &mut files);
+    let graphics = Layout {
+        graph,
+        media,
+        size,
+        fill: style.fill,
+        beats: &beats,
+    }
+    .subtitles();
+    let mut finishing = finishing(graph, &style, graphics, &mut files);
     if let Some(rate) = output
         .and_then(|o| o.frame_rate)
         .filter(|r| *r != graph.frame_rate)
@@ -288,7 +298,7 @@ pub(crate) fn build(
     Ok(Script {
         graph: text,
         files,
-        needs_fonts: !graph.titles.is_empty(),
+        needs_fonts: !graph.titles.is_empty() || !graph.graphics.is_empty(),
     })
 }
 
@@ -423,10 +433,10 @@ fn extra_source_frames(s: &RenderSegment, m: &MediaDescriptor, rate: Rational32,
     if tail == 0 || s.ramp == SpeedRamp::Freeze {
         return 0;
     }
-    let bend = s.ramp.bends_pct().last().copied().unwrap_or(0);
-    let end_speed = i128::from(s.speed_pct) * i128::from(100 + bend) / 100;
+    let (last, average) = s.ramp.last();
+    let end_speed = i128::from(s.speed_pct) * i128::from(last);
     let wanted = i128::from(tail) * end_speed * i128::from(m.frame_rate.num) * i128::from(rate.den)
-        / (100 * i128::from(m.frame_rate.den) * i128::from(rate.num))
+        / (100 * i128::from(average) * i128::from(m.frame_rate.den) * i128::from(rate.num))
         + 1;
     let left = i128::from(m.frame_count) - i128::from(s.source_end_frame);
     i64::try_from(wanted.min(left).max(0)).unwrap_or(0)
@@ -444,20 +454,30 @@ fn video_setpts(s: &RenderSegment, source: Rational32) -> String {
         // Faster than the average, so that there is time to stand still.
         return format!("N*{}*{length}/(100*{span}*TB)", SpeedRamp::FREEZE_MOVES_PCT);
     }
-    let bends = s.ramp.bends_pct();
-    if let Some(end) = bends.last() {
-        // Inside a part the speed runs in a straight line from 1-k to 1+k of
-        // the average, so the source position is (1-k)u + ku² of the part at
-        // the fraction u of its length. This is that curve solved for u. After
-        // the out point the clip keeps its final speed.
-        let parts = bends.len();
-        let mut curve = format!("1+(N-{span})/({span}*(1+({end}/100)))");
-        for (i, bend) in bends.iter().enumerate().rev() {
-            let k = format!("({bend}/100)");
-            let inside = format!("(N*{parts}/{span}-{i})");
+    let speeds = s.ramp.speeds();
+    if speeds.len() > 1 {
+        // The speed runs in a straight line from one moment to the next, so
+        // the part of the source seen after the part x of such a stretch is
+        // ax + (b-a)x²/2. This is that solved for x: in units where the whole
+        // source is `sum`, N frames are N*sum/span of it. After the out point
+        // the clip keeps its final speed.
+        let parts = speeds.len() - 1;
+        let sum: u32 = speeds
+            .windows(2)
+            .map(|w| u32::from(w[0]) + u32::from(w[1]))
+            .sum();
+        let (last, average) = s.ramp.last();
+        let mut curve = format!("1+(N-{span})*{average}/({span}*{last})");
+        let mut before = sum;
+        for (i, pair) in speeds.windows(2).enumerate().rev() {
+            let (a, b) = (i64::from(pair[0]), i64::from(pair[1]));
+            let end = before;
+            before -= u32::from(pair[0]) + u32::from(pair[1]);
+            let inside = format!("(N*{sum}/{span}-{before})");
             curve = format!(
-                "if(lt(N*{parts},{span}*{}),({i}+(sqrt((1-{k})*(1-{k})+4*{k}*{inside})-(1-{k}))/(2*{k}))/{parts},{curve})",
-                i + 1
+                "if(lt(N*{sum},{span}*{end}),({i}+{inside}/({a}+sqrt({}+({})*{inside})))/{parts},{curve})",
+                a * a,
+                b - a
             );
         }
         return format!("'({curve})*{length}/TB'");
@@ -556,6 +576,7 @@ fn join_with_transitions(
 fn finishing(
     graph: &RenderGraph,
     style: &Style,
+    graphics: Option<String>,
     files: &mut Vec<(String, Vec<u8>)>,
 ) -> Vec<String> {
     let (width, height) = style.size;
@@ -582,6 +603,11 @@ fn finishing(
             "noise=c0s={}:c0f=t+u",
             (u32::from(finish.grain) * 24).div_ceil(100)
         ));
+    }
+    // They belong to the picture: they go dark with it and end at the bars.
+    if let Some(graphics) = graphics {
+        files.push(("graphics.ass".into(), graphics.into_bytes()));
+        filters.push(format!("ass=filename=graphics.ass:fontsdir={FONTS}"));
     }
     if finish.fade_in_frames > 0 {
         filters.push(format!("fade=t=in:s=0:n={}", finish.fade_in_frames));

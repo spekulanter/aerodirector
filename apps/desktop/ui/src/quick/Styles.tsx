@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Sparkles } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Template } from '../film/model.ts';
@@ -32,7 +32,8 @@ export function CutPattern({ template }: { template: Template }) {
   );
 }
 
-export function Styles({ value, onChange }: { value: string | null; onChange: (id: string | null) => void }) {
+/** `suits` are the styles that go with the chosen music. */
+export function Styles({ value, suits, onChange }: { value: string | null; suits: string[]; onChange: (id: string | null) => void }) {
   const { templates, shots, film, shot } = useFilm();
   /** Each style is shown on another good picture of this very footage. */
   const samples = useMemo(() => {
@@ -42,8 +43,13 @@ export function Styles({ value, onChange }: { value: string | null; onChange: (i
     return [...inFilm, ...best].filter((s) => !videos.has(s.id) && videos.add(s.id)).map((s) => s.pictures[2]);
     // The pictures stay while the film changes, so the cards do not jump.
   }, [shots.length]);
+  // A style chosen by the music may lie outside the visible part of the row.
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    row.current?.querySelector('[aria-checked=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [value]);
   return (
-    <div className="styles" role="radiogroup" aria-label={t.style}>
+    <div className="styles" role="radiogroup" aria-label={t.style} ref={row}>
       <button
         type="button"
         role="radio"
@@ -70,6 +76,7 @@ export function Styles({ value, onChange }: { value: string | null; onChange: (i
           <Graded src={samples[i % Math.max(1, samples.length)]} look={template.look} strength={template.strength} />
           <CutPattern template={template} />
           <strong>{template.name}</strong>
+          {suits.includes(template.id) && <em>K hudbe</em>}
         </button>
       ))}
     </div>

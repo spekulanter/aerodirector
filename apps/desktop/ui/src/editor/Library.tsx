@@ -8,6 +8,7 @@ import { filmedTexts, THEMES } from '../film/titles.ts';
 import { Animations } from './Animations.tsx';
 import { Faces } from './Faces.tsx';
 import { EffectsTab } from './Effects.tsx';
+import { GraphicsTab } from './Graphics.tsx';
 import { IntrosTab } from './Intros.tsx';
 import { MusicTab } from './Music.tsx';
 import { SoundsTab } from './Sounds.tsx';
@@ -83,7 +84,7 @@ export function Library({
   const { tracks, shelfReady, film } = useFilm();
   // A film without music and nothing to choose from: that comes first.
   const silent = shelfReady && tracks.length === 0 && film.clips.length > 0;
-  const [tab, setTab] = useState<'shots' | 'music' | 'sounds' | 'titles' | 'effects' | 'intros'>(silent ? 'music' : 'shots');
+  const [tab, setTab] = useState<'shots' | 'music' | 'sounds' | 'titles' | 'graphics' | 'effects' | 'intros'>(silent ? 'music' : 'shots');
   return (
     <aside className="library" aria-label={t.library}>
       <Segment
@@ -95,6 +96,7 @@ export function Library({
           { value: 'music', text: t.music },
           { value: 'sounds', text: t.sounds },
           { value: 'titles', text: t.titles },
+          { value: 'graphics', text: 'Grafika' },
           { value: 'effects', text: 'Efekty' },
           { value: 'intros', text: 'Intro' },
         ]}
@@ -103,6 +105,7 @@ export function Library({
       {tab === 'music' && <MusicTab director={director} onMusic={onMusic} />}
       {tab === 'sounds' && <SoundsTab director={director} />}
       {tab === 'titles' && <TitleTab />}
+      {tab === 'graphics' && <GraphicsTab />}
       {tab === 'effects' && <EffectsTab />}
       {tab === 'intros' && <IntrosTab />}
     </aside>

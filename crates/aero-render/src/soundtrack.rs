@@ -83,35 +83,50 @@ fn ms(frames: u64, graph: &RenderGraph) -> u32 {
 
 /// Which part of its length a clip has played when it shows the part `v` of
 /// its video. The opposite of what the ramp does.
-fn played(ramp: SpeedRamp, v: f64) -> f64 {
+pub(crate) fn played(ramp: SpeedRamp, v: f64) -> f64 {
     if ramp == SpeedRamp::Freeze {
         return v * f64::from(SpeedRamp::FREEZE_MOVES_PCT) / 100.0;
     }
-    let bends = ramp.bends_pct();
-    let parts = bends.len() as f64;
-    let Some(bend) = bends.get((v * parts) as usize) else {
+    let speeds = ramp.speeds();
+    if speeds.len() < 2 {
         return v;
-    };
-    let (i, k) = ((v * parts).floor(), f64::from(*bend) / 100.0);
-    let y = v * parts - i;
-    let slow = 1.0 - k;
-    let x = (-slow + (slow * slow + 4.0 * k * y).max(0.0).sqrt()) / (2.0 * k);
-    (i + x) / parts
+    }
+    let sum: f64 = speeds
+        .windows(2)
+        .map(|w| f64::from(w[0]) + f64::from(w[1]))
+        .sum();
+    let (mut left, mut done) = (v.clamp(0.0, 1.0) * sum, 0.0);
+    for pair in speeds.windows(2) {
+        let (a, b) = (f64::from(pair[0]), f64::from(pair[1]));
+        if left < a + b {
+            done += left / (a + (a * a + (b - a) * left).max(0.0).sqrt());
+            break;
+        }
+        left -= a + b;
+        done += 1.0;
+    }
+    done / (speeds.len() - 1) as f64
 }
 
 /// Which part of its video a clip shows after the part `u` of its length.
-fn shown_part(ramp: SpeedRamp, u: f64) -> f64 {
+pub(crate) fn shown_part(ramp: SpeedRamp, u: f64) -> f64 {
     if ramp == SpeedRamp::Freeze {
         return (u * 100.0 / f64::from(SpeedRamp::FREEZE_MOVES_PCT)).min(1.0);
     }
-    let bends = ramp.bends_pct();
-    let parts = bends.len() as f64;
-    let Some(bend) = bends.get((u * parts) as usize) else {
+    let speeds = ramp.speeds();
+    if speeds.len() < 2 {
         return u;
-    };
-    let (i, k) = ((u * parts).floor(), f64::from(*bend) / 100.0);
-    let x = u * parts - i;
-    (i + (1.0 - k) * x + k * x * x) / parts
+    }
+    let parts = speeds.len() - 1;
+    let at = u.clamp(0.0, 1.0) * parts as f64;
+    let (mut seen, mut sum) = (0.0, 0.0);
+    for (i, pair) in speeds.windows(2).enumerate() {
+        let (a, b) = (f64::from(pair[0]), f64::from(pair[1]));
+        let x = (at - i as f64).clamp(0.0, 1.0);
+        seen += 2.0 * a * x + (b - a) * x * x;
+        sum += a + b;
+    }
+    seen / sum
 }
 
 /// The video and its frame the film shows at `at`. Where two clips overlap it

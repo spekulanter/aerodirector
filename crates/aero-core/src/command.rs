@@ -12,6 +12,7 @@ use crate::source::SourceMapError;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
+use crate::graphic::Graphic;
 use crate::ids::{ClipId, TrackId};
 use crate::model::{
     AUDIO_GRID, BackgroundMusic, Clip, ClipContent, CreativeLook, MediaRegistry, Project,
@@ -130,6 +131,8 @@ pub enum Command {
     },
     /// Make these the sounds of the film, whatever it had before.
     SetSounds { sounds: Vec<Sound> },
+    /// Make these the moving graphics of the film, whatever it had before.
+    SetGraphics { graphics: Vec<Graphic> },
     /// Set the project-wide creative look.
     SetLook { look: CreativeLook },
     /// Set the project-wide colour adjustments.
@@ -164,6 +167,7 @@ impl Command {
             Command::SetClipLook { .. } => "set_clip_look",
             Command::SetBackgroundMusic { .. } => "set_background_music",
             Command::SetSounds { .. } => "set_sounds",
+            Command::SetGraphics { .. } => "set_graphics",
             Command::SetLook { .. } => "set_look",
             Command::SetSpeedRamp { .. } => "set_speed_ramp",
             Command::SetMotion { .. } => "set_motion",
@@ -660,6 +664,16 @@ impl Compiler {
                 self.emit(Op::UpdateSounds {
                     before: self.work.sounds.clone(),
                     after: sounds.clone(),
+                });
+                Ok(())
+            }
+            Command::SetGraphics { graphics } => {
+                if self.work.graphics == *graphics {
+                    return Err(CommandError::NoChange);
+                }
+                self.emit(Op::UpdateGraphics {
+                    before: self.work.graphics.clone(),
+                    after: graphics.clone(),
                 });
                 Ok(())
             }

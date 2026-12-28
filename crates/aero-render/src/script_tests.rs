@@ -56,6 +56,7 @@ pub(crate) fn graph(segments: Vec<RenderSegment>) -> RenderGraph {
         finish: Finish::default(),
         titles: Vec::new(),
         sounds: vec![],
+        graphics: Vec::new(),
     }
 }
 

@@ -9,23 +9,27 @@ import type {
   FilmLibrary,
   FilmScreen,
   FootageCards,
+  Graphic as EngineGraphic,
+  Key,
   MusicShape as EngineShape,
   Sound,
   SoundCard,
   SoundPlace as EnginePlace,
+  SpeedCurve,
   TimelineView,
   TransitionKind,
 } from '../bindings.ts';
+import { isOwnRamp } from './model.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import type { Transition } from '../player/stage.ts';
 import { TRANSITIONS } from '../player/transitions.ts';
-import type { Clip, Film, FilmSound, Move, MusicShape, Rate, Ready, Shot, SoundPlace, Template, Track, Video } from './model.ts';
+import type { Clip, Film, FilmSound, Genre, Graphic, GraphicKey, Move, MusicShape, Rate, Ready, Shot, SoundPlace, Template, Track, Video } from './model.ts';
 import type { AccentItem, SoundItem } from './sounds.ts';
 
 /** The parts of what the engine sends that a film is made of. It leaves out
  * what has its usual value. */
 export type EngineScreen = Pick<FilmScreen, 'media' | 'sequence' | 'music'> & {
-  timeline: Pick<TimelineView, 'clips' | 'titles' | 'style'> & Partial<Pick<TimelineView, 'sounds'>>;
+  timeline: Pick<TimelineView, 'clips' | 'titles' | 'style'> & Partial<Pick<TimelineView, 'sounds' | 'graphics'>>;
 };
 
 /** One file of the demo folder: the screen, the footage and the shelf. */
@@ -102,7 +106,7 @@ export function shotsOf(footage: FootageCards, url: Url): Shot[] {
 export function shelfOf(
   library: FilmLibrary,
   url: Url,
-): { tracks: Track[]; templates: Template[]; ready: Ready[]; hidden: number } {
+): { tracks: Track[]; templates: Template[]; genres: Genre[]; ready: Ready[]; hidden: number } {
   return {
     // The demo folder is older than the openings.
     ready: (library.intros ?? []).flatMap(({ id, name, about, role, own }) =>
@@ -111,6 +115,7 @@ export function shelfOf(
         : [{ id, name, about, role, own: own && { ...own, pictures: own.pictures.map(url), preview: url(own.preview) } }],
     ),
     hidden: library.hidden_intros ?? 0,
+    genres: library.genres ?? [],
     tracks: library.tracks.map((t) => ({
       file: t.file,
       url: url(t.path),
@@ -201,6 +206,36 @@ const soundTo = (s: FilmSound): Sound => ({
   protected: s.protected,
 });
 
+const graphicOf = (g: EngineGraphic): Graphic => ({
+  id: `g${g.id}`,
+  kind: g.kind,
+  text: g.text ?? '',
+  subtitle: g.subtitle ?? '',
+  style: g.style ?? 'caption',
+  font: g.font ?? '',
+  size: g.size ?? 100,
+  color: g.color ?? 'white',
+  reach: g.reach ?? 600,
+  spots: g.spots ?? [],
+  place:
+    g.place.kind === 'film'
+      ? { kind: 'film', at: g.place.at_ms, length: g.place.length_ms }
+      : { kind: 'shot', video: number(g.place.media_id), from: g.place.from, to: g.place.to, keys: keysOf(g.place.keys ?? []) },
+  protected: g.protected ?? false,
+});
+
+/** A key says how much bigger things look only when they do. */
+export const keysOf = (keys: Key[]): GraphicKey[] => keys.map((k) => ({ ...k, zoom: k.zoom ?? 1000 }));
+
+export const graphicTo = ({ place, ...g }: Graphic): EngineGraphic => ({
+  ...g,
+  id: Number(g.id.slice(1)),
+  place:
+    place.kind === 'film'
+      ? { kind: 'film', at_ms: place.at, length_ms: place.length }
+      : { kind: 'shot', media_id: engineId('med', place.video), from: place.from, to: place.to, keys: place.keys },
+});
+
 export const accentItem = (a: AccentCard, url: Url): AccentItem => ({ ...soundItem(a.sound, url), accent: a.accent, name: a.name });
 
 export const soundItem = (s: SoundCard, url: Url): SoundItem => ({
@@ -265,6 +300,7 @@ export function filmOf(screen: EngineScreen, name: string, videos: Video[]): Fil
       shape: shapeOf(screen.music.shape),
     },
     sounds: (screen.timeline.sounds ?? []).map(soundOf),
+    graphics: (screen.timeline.graphics ?? []).map(graphicOf),
     style: {
       look: style?.look ?? plain,
       strength: finish?.look_strength ?? 100,
@@ -288,7 +324,7 @@ export function arrangementOf(film: Film): Arrangement {
       from: c.from,
       frames: c.frames,
       speed_pct: c.percent,
-      ramp: c.ramp,
+      ramp: isOwnRamp(c.ramp) ? { own: c.ramp.own as SpeedCurve } : c.ramp,
       motion: c.motion,
       effect: c.effect,
       look: c.look,
@@ -328,6 +364,7 @@ export function arrangementOf(film: Film): Arrangement {
       },
     },
     sounds: film.sounds.map(soundTo),
+    graphics: film.graphics.map(graphicTo),
   };
 }
 

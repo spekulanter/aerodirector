@@ -6,6 +6,7 @@ import { planDemo } from '../film/demoPlan.ts';
 import { keepTitlesInside, nextId, trim } from '../film/edit.ts';
 import { EngineError } from '../film/engine.ts';
 import type { Engine, Ideas, News, Screen } from '../film/engine.ts';
+import { SAMPLE_GENRES } from '../film/sample.ts';
 import { filmOf, linkShots, placeOf, placeTo, shelfOf, shotsOf, videosOf } from '../film/fromEngine.ts';
 import type { DemoFile, Loaded } from '../film/fromEngine.ts';
 import { edgesOf, filmFrames, milliseconds, toFrames } from '../film/model.ts';
@@ -396,7 +397,7 @@ export function demoEngine(start: Loaded): Engine {
       shots = shots.map((s) => (s.id === id ? { ...s, rating } : s));
       return Promise.resolve();
     },
-    shelf: () => Promise.resolve({ tracks: loaded.tracks, templates: loaded.templates, ready: ready.filter((r) => !hidden.has(r.id)), hidden: hidden.size }),
+    shelf: () => Promise.resolve({ tracks: loaded.tracks, templates: loaded.templates, genres: SAMPLE_GENRES, ready: ready.filter((r) => !hidden.has(r.id)), hidden: hidden.size }),
     addMusic: () => Promise.resolve([]),
 
     crew: () => Promise.resolve({ crew, helpers: HELPERS, own_model: null, eleven }),
@@ -434,6 +435,14 @@ export function demoEngine(start: Loaded): Engine {
     sounds: () => Promise.resolve(shelfSounds),
     accents: () => Promise.resolve(demoAccents),
     addSounds: () => Promise.resolve([]),
+    // The place moves a little, so that following can be seen.
+    hold: async ({ place }) => {
+      await new Promise((done) => setTimeout(done, 500));
+      const [known] = place.kind === 'shot' ? place.keys : [];
+      if (place.kind !== 'shot' || !known) return { keys: [], sure: false };
+      const at = (frame: number) => ({ ...known, frame, spots: known.spots.map((s) => ({ ...s, x: s.x + (known.frame - frame) * 4 })) });
+      return { keys: [at(Math.max(0, place.from - 60)), at(place.to + 60)], sure: true };
+    },
     mix: () => Promise.resolve(null),
     ideas: () => Promise.resolve(ideas),
     dropIdeas: (edit) => {

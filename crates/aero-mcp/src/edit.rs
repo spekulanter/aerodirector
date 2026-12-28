@@ -9,8 +9,8 @@ use aero_core::{
     sound::{Accent, MusicShape, Sound, SoundPlace, Tune},
     source::ExactTime,
     style::{
-        Bars, ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, THEME_FONTS, TitleAnimation,
-        TitleColor, TitleDesign, TitlePosition, TitleSize, TitleStyle,
+        Bars, ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedCurve, SpeedRamp, THEME_FONTS,
+        TitleAnimation, TitleColor, TitleDesign, TitlePosition, TitleSize, TitleStyle,
     },
     time::{FrameRate, SeqTime},
 };
@@ -26,7 +26,7 @@ use std::ops::Range;
 #[derive(Clone, Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Step {
-    /// add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent or breath.
+    /// add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent, breath or graphic.
     #[serde(rename = "do")]
     #[schemars(required)]
     pub action: String,
@@ -48,6 +48,9 @@ pub struct Step {
     pub percent: Option<u16>,
     /// How the speed changes inside the clip: none, speed_up, slow_down, dip, surge or freeze.
     pub ramp: Option<String>,
+    /// Instead of `ramp` a course of the speed of its own: 3 to 9 numbers from the start of the
+    /// clip to its end, 100 where it is fastest, at least 5. The clip keeps its average speed.
+    pub curve: Option<Vec<u8>>,
     /// Digital camera move.
     pub motion: Option<String>,
     /// What happens to the picture: none, pulse, shake, miniature, dream or sunlight.
@@ -88,7 +91,7 @@ pub struct Step {
     pub font: Option<String>,
     /// Size of the title in percent of the usual one, 50 to 250.
     pub size: Option<u16>,
-    /// Colour of the title: white, gold, coral, sky or mint.
+    /// Colour of the title or graphic: white, gold, coral, sky, mint or red.
     pub color: Option<String>,
     /// Music file from list_music, or "none".
     pub file: Option<String>,
@@ -99,6 +102,7 @@ pub struct Step {
     /// Number of a sound of the film, for example 2.
     pub sound: Option<u32>,
     /// What a sound belongs to: moment (default; what happens at `at`), shot (all of the shot at `at`) or film.
+    /// A graphic: picture (default; stays on its place while the camera flies) or screen.
     pub tied: Option<String>,
     /// Name of a sound for the person.
     pub name: Option<String>,
@@ -112,6 +116,18 @@ pub struct Step {
     pub muffled: Option<bool>,
     /// Sound of the cut into the clip: whoosh, swish, riser, reverse, drop, impact, boom, shimmer, glitch, or none.
     pub accent: Option<String>,
+    /// Number of a graphic of the film, to change or delete it.
+    pub graphic: Option<u32>,
+    /// Kind of graphic, see guide "graphics".
+    pub kind: Option<String>,
+    /// Where a graphic is in the picture at `at`, in percent from the left.
+    pub x: Option<Seconds>,
+    /// The same in percent from the top.
+    pub y: Option<Seconds>,
+    /// Several places [x, y] in percent, for a route, area, distance, height or box.
+    pub points: Option<Vec<Vec<Seconds>>>,
+    /// Size of a circle, target or spotlight in percent of the width of the picture, 1 to 60.
+    pub reach: Option<Seconds>,
 }
 
 /// Whole milliseconds that are not negative.
@@ -137,13 +153,13 @@ pub fn clip_id(text: &str) -> Result<ClipId, String> {
 }
 
 /// One of the fixed names of `T`.
-fn named<T: serde::de::DeserializeOwned>(text: &str, what: &str) -> Result<T, String> {
+pub(crate) fn named<T: serde::de::DeserializeOwned>(text: &str, what: &str) -> Result<T, String> {
     serde_json::from_value(Value::String(text.trim().to_lowercase()))
         .map_err(|_| format!("unknown {what} {text:?}; guide \"editing\" lists the names"))
 }
 
 /// The family behind a theme. Any other font is the person's choice.
-fn theme_font(name: &str) -> Result<String, String> {
+pub(crate) fn theme_font(name: &str) -> Result<String, String> {
     let name = name.trim().to_lowercase();
     THEME_FONTS
         .iter()
@@ -152,8 +168,47 @@ fn theme_font(name: &str) -> Result<String, String> {
         .ok_or_else(|| format!("unknown font {name:?}; guide \"editing\" lists the names"))
 }
 
-fn needed<'a, T>(value: &'a Option<T>, what: &str) -> Result<&'a T, String> {
+pub(crate) fn needed<'a, T>(value: &'a Option<T>, what: &str) -> Result<&'a T, String> {
     value.as_ref().ok_or_else(|| format!("needs {what}"))
+}
+
+/// The name of a theme font, or the font itself when the person chose another.
+pub(crate) fn name_of_font(family: &str) -> &str {
+    THEME_FONTS
+        .iter()
+        .find(|f| f.family == family)
+        .map_or(family, |f| f.name)
+}
+
+/// A course of the speed with any number of points, at the nine a clip keeps.
+fn curve(points: &[u8]) -> Result<SpeedRamp, String> {
+    let fits = SpeedCurve::LEAST..=SpeedCurve::MOST;
+    if !(3..=SpeedCurve::POINTS).contains(&points.len()) || !points.iter().all(|p| fits.contains(p))
+    {
+        return Err(format!(
+            "curve is 3 to {} numbers from {} to {}",
+            SpeedCurve::POINTS,
+            SpeedCurve::LEAST,
+            SpeedCurve::MOST
+        ));
+    }
+    let parts = SpeedCurve::POINTS - 1;
+    let value = |i: usize| usize::from(points[i.min(points.len() - 1)]);
+    Ok(SpeedRamp::Own(SpeedCurve(std::array::from_fn(|i| {
+        let at = i * (points.len() - 1);
+        let (n, rest) = (at / parts, at % parts);
+        let mixed = (value(n) * (parts - rest) + value(n + 1) * rest + parts / 2) / parts;
+        u8::try_from(mixed).unwrap_or(SpeedCurve::MOST)
+    }))))
+}
+
+fn ramp_of(step: &Step) -> Result<Option<SpeedRamp>, String> {
+    match (&step.ramp, &step.curve) {
+        (Some(_), Some(_)) => Err("give either ramp or curve".into()),
+        (Some(name), None) => named(name, "ramp").map(Some),
+        (None, Some(points)) => curve(points).map(Some),
+        (None, None) => Ok(None),
+    }
 }
 
 pub struct Desk<'a> {
@@ -166,10 +221,12 @@ pub struct Desk<'a> {
 pub struct Built {
     pub requests: Vec<EditRequest>,
     pub created: Vec<ClipId>,
+    /// What the AI should know about the result.
+    pub notes: Vec<String>,
 }
 
 impl Desk<'_> {
-    fn rate(&self) -> FrameRate {
+    pub(crate) fn rate(&self) -> FrameRate {
         self.session.sequence_settings().0
     }
 
@@ -239,9 +296,11 @@ impl Desk<'_> {
 
     pub fn build(&self, step: &Step) -> Result<Built, String> {
         let mut created = Vec::new();
+        let mut notes = Vec::new();
         let requests = match step.action.trim() {
             "add" => self.add(step, &mut created)?,
             "delete" if step.sound.is_some() => vec![self.delete_sound(step)?],
+            "delete" if step.graphic.is_some() => vec![self.delete_graphic(step)?],
             "delete" => vec![EditRequest::Delete {
                 clip_id: clip_id(needed(&step.clip, "clip")?)?,
             }],
@@ -284,8 +343,9 @@ impl Desk<'_> {
             "speed" => {
                 let clip = self.clip(step)?;
                 let mut out = Vec::new();
-                if step.percent.is_none() && step.ramp.is_none() {
-                    return Err("needs percent or ramp".into());
+                let ramp = ramp_of(step)?;
+                if step.percent.is_none() && ramp.is_none() {
+                    return Err("needs percent, ramp or curve".into());
                 }
                 if let Some(speed_pct) = step.percent.filter(|p| *p != clip.speed_pct) {
                     out.push(EditRequest::SetSpeed {
@@ -293,14 +353,11 @@ impl Desk<'_> {
                         speed_pct,
                     });
                 }
-                if let Some(name) = &step.ramp {
-                    let ramp: SpeedRamp = named(name, "ramp")?;
-                    if ramp != clip.ramp {
-                        out.push(EditRequest::SetSpeedRamp {
-                            clip_id: clip.clip_id,
-                            ramp,
-                        });
-                    }
+                if let Some(ramp) = ramp.filter(|r| *r != clip.ramp) {
+                    out.push(EditRequest::SetSpeedRamp {
+                        clip_id: clip.clip_id,
+                        ramp,
+                    });
                 }
                 out
             }
@@ -337,13 +394,18 @@ impl Desk<'_> {
             "sound" => vec![self.sound(step)?],
             "accent" => vec![self.accent(step)?],
             "breath" => self.breath(step)?,
+            "graphic" => vec![self.graphic(step, &mut notes)?],
             other => {
                 return Err(format!(
-                    "unknown step {other:?}; use add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent or breath"
+                    "unknown step {other:?}; use add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent, breath or graphic"
                 ));
             }
         };
-        Ok(Built { requests, created })
+        Ok(Built {
+            requests,
+            created,
+            notes,
+        })
     }
 
     fn frames_of(&self, length: SeqTime) -> Result<u64, String> {
@@ -409,11 +471,8 @@ impl Desk<'_> {
                 speed_pct: speed,
             });
         }
-        if let Some(ramp) = &step.ramp {
-            let ramp: SpeedRamp = named(ramp, "ramp")?;
-            if ramp != SpeedRamp::None {
-                out.push(EditRequest::SetSpeedRamp { clip_id, ramp });
-            }
+        if let Some(ramp) = ramp_of(step)?.filter(|r| *r != SpeedRamp::None) {
+            out.push(EditRequest::SetSpeedRamp { clip_id, ramp });
         }
         if let Some(motion) = &step.motion {
             let motion: ClipMotion = named(motion, "motion")?;

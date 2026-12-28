@@ -11,6 +11,7 @@ mod bridge;
 mod clock;
 mod edit;
 mod frames;
+mod graphics;
 mod guides;
 mod host;
 mod http;

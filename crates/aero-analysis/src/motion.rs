@@ -95,7 +95,10 @@ fn transpose(block: &mut [Complex<f32>]) {
 }
 
 /// Map `items` on a few threads, keeping their order.
-fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
+pub(crate) fn in_parallel<T: Sync, R: Send>(
+    items: &[T],
+    work: impl Fn(usize, &T) -> R + Sync,
+) -> Vec<R> {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get().div_ceil(2));
     let size = items.len().div_ceil(threads).max(1);
     let work = &work;

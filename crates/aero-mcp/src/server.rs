@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use aero_api::{ProjectSession, ShotNote, ShotRole};
 use aero_core::history::Rev;
-use aero_planner::{Accents, FilmShot, Pick, Template};
+use aero_planner::{Accents, FilmShot, Genre, Pick, Template};
 use aero_studio::{
     EdgeOrder, FilmBase, FilmOrder, FilmVideo, Footage, MusicChoice, Picture, SoundIdea, Studio,
     TemplateChoice, Tie, check_film, film_graph, place_at,
@@ -27,6 +27,7 @@ use std::time::Duration;
 use crate::{
     clock::{Seconds, frame, seconds, seconds_of},
     edit::{Desk, Step, clip_id},
+    graphics::graphics_json,
     guides,
     host::{Activity, EditIdea, ExportOrder, Host, Ideas, MusicOrder, Outcome},
     music::{self, ComposeParams},
@@ -108,7 +109,7 @@ struct Nothing {}
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct GuideParams {
-    /// directing, editing, templates, music, sounds or checking.
+    /// directing, editing, graphics, templates, music, sounds or checking.
     topic: String,
 }
 
@@ -237,8 +238,11 @@ struct SeeParams {
     from: Option<Seconds>,
     /// End of the part to see.
     to: Option<Seconds>,
-    /// Number of pictures for a part, 2 to 30.
+    /// Number of pictures for a part, 1 to 30.
     pictures: Option<usize>,
+    /// Lines with percent over every picture, to tell x and y of a place.
+    #[serde(default)]
+    grid: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -258,8 +262,11 @@ struct ProtectParams {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct MakeMusicParams {
+    /// Kind of music, see guide "music"; `brief` then only adds what should be special.
+    genre: Option<String>,
     /// The music in words: mood, instruments, tempo in bpm, how it develops.
     /// Never names of people, bands, songs, places or files.
+    #[serde(default)]
     brief: String,
     /// Length, 10 to 180, or up to 600 with ElevenLabs. Take a few seconds more than the film.
     seconds: u32,
@@ -355,7 +362,7 @@ const TOOLS: &[Spec] = &[
     Spec {
         name: "guide",
         title: "Read a guide",
-        about: "Short guides for making a good film with these tools: directing (choosing and ordering shots; read it before the first film), editing (all steps of edit_film), templates (the list and how to write one), music, sounds, checking.",
+        about: "Short guides for making a good film with these tools: directing (choosing and ordering shots; read it before the first film), editing (all steps of edit_film), graphics (moving marks, arrows, routes and numbers), templates (the list and how to write one), music, sounds, checking.",
         read_only: true,
         schema: schema_of::<GuideParams>,
         run: |s, a| s.guide(&read::<GuideParams>(a)?),
@@ -406,7 +413,7 @@ const TOOLS: &[Spec] = &[
     Spec {
         name: "look_at_film",
         title: "Look at the film",
-        about: "See the finished film exactly as it will be exported: one picture per clip and title, or `pictures` evenly between `from` and `to`. Renders first when needed; if it answers that rendering goes on, call again.",
+        about: "See the finished film exactly as it will be exported: one picture per clip and title, or `pictures` evenly between `from` and `to`. `grid` shows where in the picture something is; use it with one to four pictures before placing a graphic. Renders first when needed; if it answers that rendering goes on, call again.",
         read_only: true,
         schema: schema_of::<SeeParams>,
         run: |s, a| s.look_at_film(&read::<SeeParams>(a)?),
@@ -422,7 +429,7 @@ const TOOLS: &[Spec] = &[
     Spec {
         name: "edit_film",
         title: "Edit the film",
-        about: "Change the film with one or more steps, all or nothing, as one undo step. Steps: add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent, breath. Example: {\"steps\":[{\"do\":\"trim\",\"clip\":\"c5\",\"seconds\":3},{\"do\":\"title\",\"text\":\"Nad jazerom\"}]}. Guide \"editing\" has every field.",
+        about: "Change the film with one or more steps, all or nothing, as one undo step. Steps: add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent, breath, graphic. Example: {\"steps\":[{\"do\":\"trim\",\"clip\":\"c5\",\"seconds\":3},{\"do\":\"title\",\"text\":\"Nad jazerom\"}]}. Guide \"editing\" has every field.",
         read_only: false,
         schema: schema_of::<EditParams>,
         run: |s, a| s.edit_film(&read::<EditParams>(a)?),
@@ -999,9 +1006,9 @@ impl AeroMcp {
             let to =
                 p.to.map_or(end - 1, |s| frame(rate, s))
                     .clamp(from, end - 1);
-            let count = p.pictures.unwrap_or(12).clamp(2, 30) as i64;
+            let count = p.pictures.unwrap_or(12).clamp(1, 30) as i64;
             (0..count)
-                .map(|i| from + (to - from) * i / (count - 1))
+                .map(|i| from + (to - from) * i / (count - 1).max(1))
                 .map(|f| (f.cast_unsigned(), format!("{}s", seconds(rate, f))))
                 .collect()
         } else {
@@ -1035,7 +1042,7 @@ impl AeroMcp {
             frames.sort_by_key(|(at, _)| *at);
             frames
         };
-        let sheet = studio.film_sheet(&video, rate, &frames)?;
+        let sheet = studio.film_sheet(&video, rate, &frames, p.grid)?;
         Ok(Reply {
             text: json!({
                 "revision": session.revision_state().revision.0,
@@ -1092,6 +1099,7 @@ impl AeroMcp {
             let mut trial = session.clone();
             let mut requests = Vec::new();
             let mut created = Vec::new();
+            let mut notes = Vec::new();
             for (n, step) in p.steps.iter().enumerate() {
                 let failed = |why: String| {
                     format!("step {} ({}) failed: {why}. Nothing was changed.", n + 1, step.action)
@@ -1103,6 +1111,7 @@ impl AeroMcp {
                     studio: &studio,
                 };
                 let built = desk.build(step).map_err(failed)?;
+                notes.extend(built.notes);
                 if built.requests.is_empty() {
                     continue;
                 }
@@ -1143,6 +1152,12 @@ impl AeroMcp {
                 "clips": clips,
                 "created": created,
             });
+            if p.steps.iter().any(|s| s.graphic.is_some() || s.action.trim() == "graphic") {
+                value["graphics"] = json!(graphics_json(&trial));
+            }
+            if !notes.is_empty() {
+                value["notes"] = json!(notes);
+            }
             let changed = !p.dry_run && !requests.is_empty();
             if changed {
                 session
@@ -1265,10 +1280,16 @@ impl AeroMcp {
     }
 
     fn make_music(&self, p: MakeMusicParams) -> Answer {
-        let brief = p.brief.trim();
-        if brief.is_empty() || brief.chars().count() > 1500 {
-            return Err("brief needs 1 to 1500 characters".into());
+        let wish = p.brief.trim();
+        if wish.chars().count() > 1500 || (wish.is_empty() && p.genre.is_none()) {
+            return Err("give a genre, a brief of 1 to 1500 characters, or both".into());
         }
+        let brief = match &p.genre {
+            None => wish.to_owned(),
+            Some(id) => Genre::find(id.trim())
+                .ok_or("unknown genre; guide \"music\" lists them")?
+                .words(wish),
+        };
         if !(10..=600).contains(&p.seconds) {
             return Err("seconds must be 10 to 180, or up to 600 with ElevenLabs".into());
         }
@@ -1283,7 +1304,7 @@ impl AeroMcp {
         sections_fit(&sections, p.seconds)?;
         self.host
             .make_music(MusicOrder {
-                brief: brief.to_owned(),
+                brief,
                 seconds: p.seconds,
                 peak: p.peak,
                 sections,
