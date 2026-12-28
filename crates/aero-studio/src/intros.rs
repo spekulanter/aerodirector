@@ -469,24 +469,26 @@ impl ReadyEdges {
         if own > 0 && !replace_own {
             return Err(FilmError::Protected(own).into());
         }
-        let film = self.around(session, plan.arrangement(), edges)?;
+        let film = self.around(session, plan.arrangement(), edges, true)?;
         Ok(session.arrange(expected, &film)?)
     }
 
     /// Put the opening and the closing around the film as it is now.
     pub fn put(&self, session: &mut ProjectSession, expected: Rev) -> Result<Rev, SessionError> {
         let (film, edges) = session.arrangement()?.without_edges(session.media_list());
-        let film = self.around(session, film, edges)?;
+        let film = self.around(session, film, edges, false)?;
         session.arrange(expected, &film)
     }
 
     /// Change what stands around `film`. New videos become part of the project
-    /// here; the film itself changes only when it is handed back.
+    /// here; the film itself changes only when it is handed back. A `fresh`
+    /// film was just made and has its own name, unless the opening shows it.
     fn around(
         &self,
         session: &mut ProjectSession,
         mut film: Arrangement,
         mut edges: Edges,
+        fresh: bool,
     ) -> Result<Arrangement, SessionError> {
         let rate = session.sequence_settings().0;
         let (num, den) = rate.fps();
@@ -503,13 +505,17 @@ impl ReadyEdges {
             Wanted::Without => {
                 // The name of the film goes back into the film.
                 if let Some(title) = edges.intro_titles.first()
-                    && !film.titles.iter().any(early)
+                    && !film
+                        .titles
+                        .iter()
+                        .any(|t| early(t) && (fresh || t.text == title.text))
                 {
-                    film.titles.push(ArrangedTitle {
-                        at: frames(800),
-                        frames: title.frames.max(frames(2500)),
-                        ..title.clone()
-                    });
+                    into_film(
+                        &mut film,
+                        title.clone(),
+                        frames(800),
+                        title.frames.max(frames(2500)),
+                    );
                 }
                 edges.intro.clear();
                 edges.intro_titles.clear();
@@ -563,11 +569,8 @@ impl ReadyEdges {
                 if !new && title.frames > 0 {
                     edges.intro_titles.push(title);
                 } else if title.frames > 0 || self.title.is_some() {
-                    film.titles.push(ArrangedTitle {
-                        at: frames(800),
-                        frames: title.frames.max(frames(2500)),
-                        ..title
-                    });
+                    let length = title.frames.max(frames(2500));
+                    into_film(&mut film, title, frames(800), length);
                 }
             }
         }
@@ -591,6 +594,36 @@ impl ReadyEdges {
         let id = ready_id(video)?;
         self.all.iter().find(|i| i.id == id)?.title
     }
+}
+
+/// Put the film's name into the film: where it was on the picture, or at the
+/// place where the other titles leave it the most time.
+fn into_film(film: &mut Arrangement, mut title: ArrangedTitle, at: u32, length: u32) {
+    let end = at.saturating_add(length);
+    let free = |place: TitlePosition| {
+        film.titles
+            .iter()
+            .filter(|t| t.design.position == place && t.at.saturating_add(t.frames) > at)
+            .map(|t| t.at.max(at))
+            .fold(end, u32::min)
+            - at
+    };
+    let best = [
+        TitlePosition::UpperLeft,
+        TitlePosition::LowerLeft,
+        TitlePosition::LowerCenter,
+        TitlePosition::Center,
+        title.design.position,
+    ]
+    .into_iter()
+    .max_by_key(|place| free(*place));
+    let Some((place, frames)) = best.map(|p| (p, free(p))).filter(|(_, f)| *f > 0) else {
+        return;
+    };
+    title.design.position = place;
+    title.at = at;
+    title.frames = frames;
+    film.titles.push(title);
 }
 
 fn name_title(clip_id: ClipId, text: String) -> Option<ArrangedTitle> {

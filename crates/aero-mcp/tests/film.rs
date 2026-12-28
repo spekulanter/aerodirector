@@ -464,6 +464,23 @@ async fn a_persons_own_opening_is_used_changed_and_deleted() {
         (number(&project["titles"][0]["at"]) - 4.8).abs() < 0.1,
         "{project}"
     );
+
+    // Another title already stands where the name would come back.
+    good(&c, "set_intro", json!({"intro": "nalet"})).await;
+    good(
+        &c,
+        "edit_film",
+        json!({"steps": [{"do": "title", "text": "Dvor", "at": 8, "seconds": 3}]}),
+    )
+    .await;
+    for intro in [id.as_str(), "none"] {
+        good(&c, "set_intro", json!({"intro": "nalet"})).await;
+        good(&c, "set_intro", json!({"intro": intro})).await;
+        let project = good(&c, "get_project", json!({})).await;
+        let titles = project["titles"].as_array().unwrap();
+        assert_eq!(titles.len(), 2, "{project}");
+        assert!(titles.iter().any(|t| t["text"] == "Leto"), "{project}");
+    }
     studio.delete_intro(&id).unwrap();
     assert!(card(&id).is_none());
     assert_eq!(studio.delete_intro(&id), Err(IntroTrouble::Unknown));
