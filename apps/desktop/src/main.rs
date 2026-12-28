@@ -29,6 +29,7 @@ mod jobs;
 mod mcp;
 mod musicgen;
 mod sounds;
+mod update;
 mod waveform;
 
 /// Folder name of the app's settings, the same as in `tauri.conf.json`.
@@ -636,7 +637,13 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         graphics::graphic_hold,
         sounds::accent_library,
         sounds::sound_add,
-        sounds::film_sound
+        sounds::film_sound,
+        update::about_app,
+        update::update_look,
+        update::update_fetch,
+        update::update_install,
+        update::update_automatic,
+        update::ffmpeg_install
     ])
 }
 fn main() {
@@ -649,6 +656,15 @@ fn main() {
         return;
     }
     tauri::Builder::default()
+        // Two copies would write into the same film: a second start only
+        // brings the open window to the front.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .manage(AppState::default())
         .manage(mcp::McpState::default())
         .manage(mcp::StudioState::default())
@@ -656,12 +672,14 @@ fn main() {
         .manage(crew::CrewState::default())
         .manage(sounds::IdeasState::default())
         .manage(musicgen::MusicState::default())
+        .manage(update::UpdateState::default())
         .setup(|app| {
             let root = app.path().app_cache_dir()?.join("jobs");
             std::fs::create_dir_all(&root)?;
             app.asset_protocol_scope().allow_directory(&root, true)?;
             film::allow_folders(app.handle());
             mcp::start_if_enabled(app.handle());
+            update::tidy(app.handle());
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())

@@ -141,6 +141,12 @@ export const appEngine: Engine = {
   exportPlan: (wish) => told(commands.exportPlan(wish)),
   export: (wish, path) => told(commands.filmExport(wish, path)),
   exact: () => told(commands.filmExact()),
+  about: () => commands.aboutApp(),
+  lookForUpdate: () => told(commands.updateLook()),
+  fetchUpdate: () => told(commands.updateFetch()),
+  installUpdate: () => nothing(commands.updateInstall()),
+  setAutomaticUpdate: (on) => nothing(commands.updateAutomatic(on)),
+  installFfmpeg: () => nothing(commands.ffmpegInstall()),
   cancel: (job) => nothing(commands.cancelJob(job)),
   reveal: (path) => nothing(commands.revealInExplorer(path)),
 

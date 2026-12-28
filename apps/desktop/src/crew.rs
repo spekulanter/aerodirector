@@ -415,6 +415,11 @@ impl Drop for Seat<'_> {
     }
 }
 
+/// Someone sits there now.
+pub(crate) fn at_work(state: &CrewState) -> bool {
+    state.at_work.lock().is_ok_and(|seat| seat.is_some())
+}
+
 pub(crate) fn sit(state: &CrewState) -> Result<(Seat<'_>, Arc<AtomicBool>), ApiError> {
     let mut at_work = state.at_work.lock().map_err(|_| fail("internal", "busy"))?;
     if at_work.is_some() {

@@ -329,6 +329,14 @@ const TROUBLES: Record<string, string> = {
   invalid_edit: 'Túto zmenu film nedovolí, vrátil som ju.',
   source_window_too_short: 'Video na to nemá dosť materiálu, zmenu som vrátil.',
   reveal_failed: 'Priečinok sa nepodarilo otvoriť.',
+  update_unreachable: 'GitHub sa neozýva. Skontroluj internet a skús to znova.',
+  update_broken: 'Sťahovanie sa prerušilo. Skús to znova.',
+  update_damaged: 'Stiahnutý súbor je poškodený, preto som ho zahodil. Skús to znova.',
+  update_no_room: 'Novú verziu nebolo kam uložiť. Skontroluj miesto na disku.',
+  update_busy: 'Najprv nechaj dokončiť export alebo prácu AI, potom klikni znova.',
+  update_blocked: 'Windows nedovolil spustiť inštalátor. Skús to znova.',
+  no_update: 'Novšia verzia zatiaľ nie je.',
+  no_winget: 'Windows nemá svoj inštalátor programov (winget). FFmpeg si stiahni zo stránky ffmpeg.org.',
 };
 export const troubleText = (code: string) => TROUBLES[code] ?? 'Toto sa nepodarilo. Skús to znova.';
 

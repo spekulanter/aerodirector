@@ -3,11 +3,13 @@ import { FileVideo, FolderOpen, FolderPlus, Play } from 'lucide-react';
 import type { FilmCard } from '../film/engine.ts';
 import { shotsText, whenText } from '../i18n/sk.ts';
 import { Button } from '../ui/parts.tsx';
+import { AboutCard, AboutWindow } from './About.tsx';
+import type { About } from './About.tsx';
 import { Mark } from './TopBar.tsx';
 
 const lengthText = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 
-function about(film: FilmCard): string {
+function aboutFilm(film: FilmCard): string {
   const when = whenText(film.changed);
   return film.shots === 0 ? `Zatiaľ bez strihu, ${when}` : `${lengthText(film.milliseconds)}, ${shotsText(film.shots)}, ${when}`;
 }
@@ -21,6 +23,7 @@ export function Home({
   onFolder,
   onFile,
   onOldLook,
+  about,
 }: {
   films: FilmCard[];
   /** Files are held over the window. */
@@ -31,7 +34,9 @@ export function Home({
   onFolder: () => void;
   onFile: () => void;
   onOldLook: (() => void) | null;
+  about: About;
 }) {
+  const [more, setMore] = useState(false);
   const [picture, setPicture] = useState(true);
   const [latest, ...older] = films;
   useEffect(() => setPicture(true), [latest?.id]);
@@ -42,7 +47,7 @@ export function Home({
           {latest.picture && picture && <img src={latest.picture} alt="" onError={() => setPicture(false)} />}
           <div>
             <h1>{latest.name}</h1>
-            <p>{about(latest)}</p>
+            <p>{aboutFilm(latest)}</p>
             <Button tone="main" icon={<Play />} onClick={() => onOpen(latest.id)} disabled={busy}>
               Pokračovať
             </Button>
@@ -78,7 +83,7 @@ export function Home({
           <button key={film.id} type="button" className="home-film" onClick={() => onOpen(film.id)} disabled={busy}>
             {film.picture ? <img src={film.picture} alt="" loading="lazy" /> : <span className="no-picture" />}
             <strong>{film.name}</strong>
-            <span>{about(film)}</span>
+            <span>{aboutFilm(film)}</span>
           </button>
         ))}
       </section>
@@ -91,7 +96,14 @@ export function Home({
             Starý vzhľad
           </Button>
         )}
+        {about.app && (
+          <Button tone="quiet" className="home-version" onClick={() => setMore(true)}>
+            Verzia {about.app.version}
+          </Button>
+        )}
       </footer>
+      <AboutCard about={about} onMore={() => setMore(true)} />
+      {more && <AboutWindow about={about} onClose={() => setMore(false)} />}
     </main>
   );
 }

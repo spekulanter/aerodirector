@@ -609,6 +609,25 @@ html.next #storage-calc-root { display: none; }
 .home-films > * > span { color: var(--faint); font-size: 13px; }
 .home-film .no-picture { display: block; aspect-ratio: 16 / 9; margin-bottom: 9px; border-radius: 9px; background: var(--raised); }
 .home-foot { display: flex; gap: 4px; padding: 0 38px 16px; }
+.home-version { margin-left: auto; font-variant-numeric: tabular-nums; }
+.about-card { position: absolute; z-index: 2; top: 18px; right: 24px; width: 340px; padding: 14px 16px 16px; border: 1px solid var(--line); border-radius: 12px; background: rgb(20 22 24 / 94%); box-shadow: 0 16px 50px rgb(0 0 0 / 45%); }
+.about-card.warn { border-color: rgb(229 133 59 / 55%); }
+.about-card strong { display: block; padding-right: 30px; font-size: 16px; font-weight: 600; }
+.about-card p { margin-top: 4px; color: var(--dim); }
+.about-card p[role='alert'] { color: var(--warn); }
+.about-card > div:not(.update-going) { display: flex; gap: 6px; margin-top: 12px; }
+.about-card > .icon-button { position: absolute; top: 9px; right: 9px; }
+.update-going { display: grid; gap: 6px; margin-top: 10px; color: var(--dim); font-size: 13px; }
+.update-going progress { width: 100%; height: 6px; appearance: none; border: 0; }
+.update-going progress::-webkit-progress-bar { background: var(--line); border-radius: 3px; }
+.update-going progress::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
+.about-look { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; color: var(--dim); }
+.window.about > .switch { margin: 0; } .window.about > .hint { margin: -6px 0 14px; }
+.about-new { display: grid; gap: 12px; margin-bottom: 18px; padding-bottom: 18px; border-bottom: 1px solid var(--line-soft); }
+.about-new h3 { font-size: 16px; } .about-new > .button { justify-self: start; height: 36px; }
+.about-notes { max-height: 38vh; overflow-y: auto; color: var(--dim); }
+.about-notes h4 { margin: 10px 0 4px; color: var(--ink); font-size: 14px; } .about-notes h4:first-child { margin-top: 0; }
+.about-notes p + p { margin-top: 5px; } .about-notes .item { padding-left: 14px; text-indent: -14px; } .about-notes .item::before { content: '•'; display: inline-block; width: 14px; text-indent: 0; color: var(--faint); }
 .home-film img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 9px; margin-bottom: 9px; }
 .home-film strong { display: block; font-size: 15px; }
 .home-film:hover img { box-shadow: 0 0 0 2px var(--accent); }

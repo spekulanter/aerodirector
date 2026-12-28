@@ -820,6 +820,63 @@ async filmSound() : Promise<Result<FilmSound | null, ApiError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+async aboutApp() : Promise<AboutApp> {
+    return await TAURI_INVOKE("about_app");
+},
+/**
+ * Ask GitHub now.
+ */
+async updateLook() : Promise<Result<AboutApp, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_look") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Fetch the new version. `about_app` tells how far it is.
+ */
+async updateFetch() : Promise<Result<AboutApp, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_fetch") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Start the installer and close. It shows only its progress, keeps films and
+ * settings, and opens the new version.
+ */
+async updateInstall() : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_install") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async updateAutomatic(on: boolean) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_automatic", { on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Let Windows' own package manager install FFmpeg, in a window of its own
+ * where the person sees and confirms what it does.
+ */
+async ffmpegInstall() : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ffmpeg_install") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -833,6 +890,23 @@ async filmSound() : Promise<Result<FilmSound | null, ApiError>> {
 
 /** user-defined types **/
 
+/**
+ * What the person sees about this program.
+ */
+export type AboutApp = { version: string;
+/**
+ * Started from where the installer put it. Any other copy does not look
+ * for new versions by itself.
+ */
+installed: boolean;
+/**
+ * Look for a new version at every start.
+ */
+automatic: boolean;
+/**
+ * FFmpeg was found; without it no video can be read.
+ */
+has_ffmpeg: boolean; newer: NewVersion | null }
 /**
  * Sounds of the edit itself, made by the app.
  */
@@ -1602,6 +1676,15 @@ like: string | null; name: string }
  * Where the name of the film stands in an opening of the person.
  */
 export type NamePlace = { from_ms: number; place: TitlePosition }
+export type NewVersion = { version: string; notes: string; bytes: number;
+/**
+ * How much of it is here, while it is being fetched.
+ */
+done: number | null;
+/**
+ * Fetched and checked.
+ */
+ready: boolean; trouble: string | null }
 export type OneTapBookendFade = "None" | "Short" | "Normal" | "Long"
 export type OneTapShortfall = "InsufficientCandidates" | "BatchLimit"
 export type OneTapStyle = "Cinematic" | "Highlight"

@@ -2,7 +2,8 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
-import { demoEngine, loadDemo } from './demo.ts';
+import { EngineError } from '../film/engine.ts';
+import { DEMO_APP, demoEngine, loadDemo } from './demo.ts';
 import { NextApp } from './NextApp.tsx';
 
 beforeAll(() => {
@@ -392,3 +393,51 @@ test('a kind of music chooses a style that suits it, and the film waits for the 
   expect(await screen.findByRole('button', { name: 'Čaká na hudbu…' })).toBeDisabled();
   await waitFor(() => expect(screen.getByRole('button', { name: 'Vytvoriť nanovo' })).toBeEnabled(), { timeout: 8000 });
 }, 15_000);
+
+const NEWER = { version: '0.3.0', notes: '### Pridané\n- **Mapa letu**\n\n---\nWindows', bytes: 40_000_000, done: null, ready: false, trouble: null };
+
+test('a new version is offered at the start, fetched and installed with one click', async () => {
+  const user = userEvent.setup();
+  const engine = demoEngine(await loadDemo(), { ...DEMO_APP, newer: NEWER });
+  const install = vi.spyOn(engine, 'installUpdate');
+  render(<NextApp engine={engine} />);
+  const card = await screen.findByRole('complementary', { name: 'Nová verzia' });
+  await user.click(within(card).getByRole('button', { name: 'Čo je nové' }));
+  const about = screen.getByRole('dialog', { name: 'O appke' });
+  expect(within(about).getByText('Mapa letu')).toBeInTheDocument();
+  expect(within(about).queryByText('Windows')).not.toBeInTheDocument();
+  await user.click(within(about).getByRole('button', { name: 'Zavrieť' }));
+  await user.click(within(card).getByRole('button', { name: 'Aktualizovať' }));
+  expect(await within(card).findByRole('progressbar')).toBeInTheDocument();
+  await waitFor(() => expect(install).toHaveBeenCalledTimes(1), { timeout: 5000 });
+}, 10_000);
+
+test('an update waits for work that still goes on', async () => {
+  const user = userEvent.setup();
+  const engine = demoEngine(await loadDemo(), { ...DEMO_APP, newer: { ...NEWER, ready: true } });
+  engine.fetchUpdate = engine.about;
+  engine.installUpdate = () => Promise.reject(new EngineError('update_busy', ''));
+  render(<NextApp engine={engine} />);
+  await user.click(await screen.findByRole('button', { name: 'Aktualizovať' }));
+  expect(await screen.findByText(/Najprv nechaj dokončiť/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Aktualizovať' })).toBeEnabled();
+});
+
+test('without the internet the start stays quiet, a copy outside the installation never looks by itself', async () => {
+  const engine = demoEngine(await loadDemo(), { ...DEMO_APP, installed: false });
+  const look = vi.spyOn(engine, 'lookForUpdate').mockRejectedValue(new EngineError('update_unreachable', ''));
+  const user = userEvent.setup();
+  render(<NextApp engine={engine} />);
+  await user.click(await screen.findByRole('button', { name: 'Verzia 0.2.0' }));
+  expect(look).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Skontrolovať novú verziu' }));
+  expect(await screen.findByText(/GitHub sa neozýva/)).toBeInTheDocument();
+  expect(screen.queryByText('Máš najnovšiu verziu.')).not.toBeInTheDocument();
+});
+
+test('a missing FFmpeg is said at the start, not at the first video', async () => {
+  const user = userEvent.setup();
+  render(<NextApp engine={demoEngine(await loadDemo(), { ...DEMO_APP, has_ffmpeg: false })} />);
+  await user.click(await screen.findByRole('button', { name: 'Nainštalovať FFmpeg' }));
+  await waitFor(() => expect(screen.queryByText('Chýba program FFmpeg')).not.toBeInTheDocument(), { timeout: 5000 });
+}, 10_000);

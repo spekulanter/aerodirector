@@ -2,6 +2,7 @@
 // in a browser answer the same questions, so every screen has one way to work.
 
 import type {
+  AboutApp,
   AiSettings,
   Crew,
   CrewCard,
@@ -177,6 +178,16 @@ export interface Engine {
   exportPlan: (wish: ExportWish) => Promise<ExportPlan>;
   export: (wish: ExportWish, path: string | null) => Promise<number>;
   exact: () => Promise<ExactFilm>;
+  /** The program itself: its version, a newer one, FFmpeg. */
+  about: () => Promise<AboutApp>;
+  lookForUpdate: () => Promise<AboutApp>;
+  /** Starts fetching; `about` tells how far it is. */
+  fetchUpdate: () => Promise<AboutApp>;
+  /** Closes the program when it works. */
+  installUpdate: () => Promise<void>;
+  setAutomaticUpdate: (on: boolean) => Promise<void>;
+  installFfmpeg: () => Promise<void>;
+
   cancel: (job: number) => Promise<void>;
   reveal: (path: string) => Promise<void>;
 

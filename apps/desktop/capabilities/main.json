@@ -92,6 +92,12 @@
     "allow-graphic-hold",
     "allow-accent-library",
     "allow-sound-add",
-    "allow-film-sound"
+    "allow-film-sound",
+    "allow-about-app",
+    "allow-update-look",
+    "allow-update-fetch",
+    "allow-update-install",
+    "allow-update-automatic",
+    "allow-ffmpeg-install"
   ]
 }

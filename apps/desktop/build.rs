@@ -84,6 +84,12 @@ const APP_COMMANDS: &[&str] = &[
     "accent_library",
     "sound_add",
     "film_sound",
+    "about_app",
+    "update_look",
+    "update_fetch",
+    "update_install",
+    "update_automatic",
+    "ffmpeg_install",
 ];
 
 fn main() {

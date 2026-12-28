@@ -28,6 +28,7 @@ import { ShotList } from '../quick/ShotList.tsx';
 import { DraggedShot } from '../ui/drag.tsx';
 import { Button, IconButton } from '../ui/parts.tsx';
 import { Window } from '../ui/Window.tsx';
+import { useAbout } from './About.tsx';
 import { Home } from './Home.tsx';
 import { TopBar } from './TopBar.tsx';
 import type { Mode } from './TopBar.tsx';
@@ -353,6 +354,7 @@ function Rooms({ engine, onOldLook }: { engine: Engine; onOldLook: (() => void) 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const count = useRef(0);
+  const about = useAbout(engine);
 
   const show = useCallback(async (find: () => Promise<Screen>, bring: string[] = []) => {
     setBusy(true);
@@ -410,6 +412,7 @@ function Rooms({ engine, onOldLook }: { engine: Engine; onOldLook: (() => void) 
           })
         }
         onOldLook={onOldLook}
+        about={about}
       />
       {notice && <NoticeView notice={notice} onClose={() => setNotice(null)} />}
     </>

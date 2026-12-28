@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "AeroDirector",
-  "version": "0.1.0",
   "identifier": "studio.aerodirector.desktop",
   "build": {
     "frontendDist": "ui/dist",
@@ -11,7 +10,7 @@
       "cwd": "ui"
     },
     "beforeBuildCommand": {
-      "script": "pnpm build",
+      "script": "npm run build",
       "cwd": "ui"
     }
   },
@@ -92,6 +91,10 @@
       "icons/icon.ico"
     ],
     "license": "Apache-2.0",
+    "publisher": "AeroDirector",
+    "copyright": "Copyright 2026 Maros Abel and AeroDirector contributors",
+    "category": "Video",
+    "shortDescription": "Strih videí z dronu s AI",
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper",
@@ -100,7 +103,14 @@
       "minimumWebview2Version": "110.0.1531.0",
       "nsis": {
         "installMode": "currentUser",
-        "displayLanguageSelector": false
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "languages": [
+          "Slovak"
+        ],
+        "customLanguageFiles": {
+          "Slovak": "installer/Slovak.nsh"
+        }
       }
     },
     "resources": [

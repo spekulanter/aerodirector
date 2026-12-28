@@ -881,9 +881,16 @@ fn log_render_failure(e: aero_render::RenderError) -> ApiError {
     error("render_failed")
 }
 
-/// The FFmpeg program every job runs: `AERO_FFMPEG`, else `ffmpeg` on PATH.
+/// The FFmpeg program every job runs.
 pub(crate) fn ffmpeg_program() -> PathBuf {
-    std::env::var_os("AERO_FFMPEG").map_or_else(|| "ffmpeg".into(), PathBuf::from)
+    aero_media::tools::ffmpeg()
+}
+/// Something is being read, made or exported.
+pub(crate) fn at_work(state: &AppState) -> bool {
+    let entries = state.jobs.entries.lock().expect("jobs lock");
+    entries
+        .values()
+        .any(|e| matches!(e.status.state, JobState::Queued | JobState::Running))
 }
 /// Build and apply a One Tap initial timeline. The plan is applied by the
 /// backend only (never replayed by the UI), as one revision on an empty timeline.

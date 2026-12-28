@@ -1,5 +1,6 @@
 //! Import, probe, poster and editorially frame-exact proxy generation.
 use crate::runner::{ProcessRunner, ProcessSpec, SystemRunner};
+use crate::tools;
 use aero_core::time::{Rational32, SrcTime};
 use aero_dji::{
     ReadBudget, ResolveInput, UserOverrides, boxes, build_telemetry_series, parse_ffprobe_json,
@@ -306,11 +307,6 @@ fn poster_timestamp(facts: &ProbeFacts) -> String {
     )
 }
 
-fn tool(env: &str, fallback: &str) -> PathBuf {
-    std::env::var_os(env)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| fallback.into())
-}
 fn run(program: &Path, args: &[OsString]) -> Result<String, ImportError> {
     let out = SystemRunner
         .run(&ProcessSpec::new(program, Duration::from_secs(3600)).args(args))
@@ -326,7 +322,7 @@ pub fn probe_facts(path: &Path) -> Result<ProbeFacts, ImportError> {
 }
 
 fn probe(path: &Path) -> Result<(ProbeFacts, Vec<u8>), ImportError> {
-    let ffprobe = tool("AERO_FFPROBE", "ffprobe");
+    let ffprobe = tools::ffprobe();
     let args: Vec<OsString> = ["-v", "error", "-show_streams", "-show_format"]
         .into_iter()
         .map(Into::into)
@@ -500,7 +496,7 @@ fn import_one_with_progress(
     );
     let proxy = cache.join("proxies").join(format!("{id}.mp4"));
     let thumb = cache.join("thumbs").join(format!("{id}.jpg"));
-    let ffmpeg = tool("AERO_FFMPEG", "ffmpeg");
+    let ffmpeg = tools::ffmpeg();
     let seek = poster_timestamp(&facts);
     let thumb_args: Vec<OsString> = ["-hide_banner", "-y", "-ss"]
         .into_iter()

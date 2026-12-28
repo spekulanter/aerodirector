@@ -156,7 +156,9 @@ and an AI director that can do everything both can.
 - [x] Fourteen kinds of music for drone films, each tied to the film styles that suit it; the quick
       cut orders the track, waits for it and cuts the film to it.
 - [ ] Stabilisation, frame interpolation for slow motion.
-- [ ] Installer, shortcuts, accessibility.
+- [x] An installer for one person without administrator rights, one running copy, and updates from the
+      normal releases on GitHub (`apps/desktop/src/update.rs`, `.github/workflows/release.yml`).
+- [ ] A signed installer, so that Windows does not warn. Shortcuts, accessibility.
 
 ## Status
 

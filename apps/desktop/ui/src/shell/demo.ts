@@ -1,7 +1,7 @@
 // The interface without the app: data from the demo folder or painted
 // landscapes, a director that follows a script and an export that only counts.
 
-import type { Accent, Crew, CrewCard, ElevenCard, ExportWish, JobKind, JobStatus, SoundIdea, Word } from '../bindings.ts';
+import type { AboutApp, Accent, Crew, CrewCard, ElevenCard, ExportWish, JobKind, JobStatus, SoundIdea, Word } from '../bindings.ts';
 import { planDemo } from '../film/demoPlan.ts';
 import { keepTitlesInside, nextId, trim } from '../film/edit.ts';
 import { EngineError } from '../film/engine.ts';
@@ -147,7 +147,10 @@ const HELPERS: CrewCard['helpers'] = [
   },
 ];
 
-export function demoEngine(start: Loaded): Engine {
+/** Nothing newer, and all there is. */
+export const DEMO_APP: AboutApp = { version: '0.2.0', installed: true, automatic: true, has_ffmpeg: true, newer: null };
+
+export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP): Engine {
   const loaded: Loaded = { ...start, videos: [...start.videos, ...readyVideos] };
   const steps: Film[] = [linkShots(loaded.film, loaded.shots, loaded.videos)];
   let at = 0;
@@ -518,6 +521,31 @@ export function demoEngine(start: Loaded): Engine {
     },
     export: (wish, path) => job('Export', 2400, path ?? file(wish)),
     exact: () => Promise.resolve({ percent: 0, path: null }),
+    about: () => Promise.resolve(app),
+    lookForUpdate: () => Promise.resolve(app),
+    fetchUpdate: () => {
+      if (!app.newer) return Promise.reject(new EngineError('no_update', ''));
+      const { newer } = app;
+      const go = (done: number) => {
+        app = { ...app, newer: { ...newer, done: done < newer.bytes ? done : null, ready: done >= newer.bytes } };
+        if (done < newer.bytes) setTimeout(() => go(done + newer.bytes / 8), 250);
+      };
+      go(0);
+      return Promise.resolve(app);
+    },
+    installUpdate: () => {
+      app = { ...app, version: app.newer?.version ?? app.version, newer: null };
+      return Promise.resolve();
+    },
+    setAutomaticUpdate: (on) => {
+      app = { ...app, automatic: on };
+      return Promise.resolve();
+    },
+    installFfmpeg: () => {
+      app = { ...app, has_ffmpeg: true };
+      return Promise.resolve();
+    },
+
     cancel: (id) => {
       stoppers.get(id)?.abort();
       return Promise.resolve();
