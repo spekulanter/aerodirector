@@ -1,6 +1,11 @@
 # Text is stored and checked out with LF; the DJI parser fixtures are compared byte for byte.
-* text=auto
-crates/aero-dji/tests/fixtures/*.srt text eol=lf
-*.rs text eol=lf
+* text=auto eol=lf
 *.mp4 binary
 *.bin binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.ps1 text eol=crlf
+# Kept exactly as written.
+Hlavny?Prompt.txt -text
+*.log -text
