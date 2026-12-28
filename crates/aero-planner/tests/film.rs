@@ -1,0 +1,416 @@
+use aero_analysis::{
+    AnalysisReport, REPORT_VERSION,
+    shots::{Shot, ShotKind},
+};
+use aero_api::{EditRequest, MediaDescriptor, ProjectSession, Resolution, ShotNote, ShotRole};
+use aero_core::{
+    ids::{ClipId, MediaId, ProjectId},
+    time::{FrameRate, Rational32, SrcTime},
+};
+use aero_planner::{
+    Beats, FilmApplyError, FilmError, FilmMusicChoice, FilmPlan, FilmRequest, FilmShot, Pick,
+    SAME_PICTURE, Template, apply_film, film_shots, next_clip_id, plan_film,
+};
+use aero_render::{OutputResolution, RenderGraph};
+
+const HD: Resolution = Resolution {
+    width: 1920,
+    height: 1080,
+};
+const RATE: FrameRate = FrameRate::Fps29_97;
+
+fn media(id: u64, (num, den): (i32, i32), frames: u64) -> MediaDescriptor {
+    MediaDescriptor {
+        id: MediaId(id),
+        original_path: "original.mp4".into(),
+        proxy_path: None,
+        frame_rate: Rational32::new(num, den),
+        time_base: Rational32::new(den, num),
+        frame_count: frames,
+        duration: SrcTime::new(frames as i64, Rational32::new(den, num)),
+        resolution: HD,
+        has_audio: false,
+        dji_summary: None,
+        srt_path: None,
+    }
+}
+
+/// A picture unlike the others: bright cells in a pattern that depends on `n`.
+fn picture(n: u64) -> String {
+    let mut state = n.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    (0..144)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            format!("{:02x}", state % 256)
+        })
+        .collect()
+}
+
+const KINDS: [ShotKind; 5] = [
+    ShotKind::Still,
+    ShotKind::Forward,
+    ShotKind::PanLeft,
+    ShotKind::PullOut,
+    ShotKind::PushIn,
+];
+
+/// `videos` recordings with six shots of ten seconds each.
+fn footage(videos: u64) -> (Vec<MediaDescriptor>, Vec<(MediaId, AnalysisReport)>) {
+    let clips: Vec<_> = (1..=videos)
+        .map(|id| media(id, (30_000, 1001), 1800))
+        .collect();
+    let reports = clips
+        .iter()
+        .map(|m| {
+            let shots = (0..6u64)
+                .map(|n| Shot {
+                    source_in_frame: n * 300,
+                    source_out_frame: (n + 1) * 300,
+                    kind: KINDS[((m.id.0 + n) % 5) as usize],
+                    speed: if (m.id.0 + n).is_multiple_of(5) {
+                        10
+                    } else {
+                        600
+                    },
+                    score: 900 - (n * 40) as u16,
+                    issues: vec![],
+                    key_frame: n * 300 + 150,
+                    fingerprint: picture(m.id.0 * 100 + n),
+                })
+                .collect();
+            let report = AnalysisReport {
+                version: REPORT_VERSION,
+                frame_rate: aero_analysis::FrameRate::new(30_000, 1001).unwrap(),
+                frame_count: 1800,
+                samples: vec![],
+                shots,
+                candidates: vec![],
+            };
+            (m.id, report)
+        })
+        .collect();
+    (clips, reports)
+}
+
+fn session(clips: &[MediaDescriptor]) -> ProjectSession {
+    let mut s = ProjectSession::new(ProjectId(1), RATE, HD);
+    for m in clips {
+        s.register_media(m.clone()).unwrap();
+    }
+    s
+}
+
+fn template(id: &str) -> Template {
+    Template::bundled()
+        .into_iter()
+        .find(|t| t.id == id)
+        .unwrap()
+}
+
+fn request(id: &str, seconds: u32) -> FilmRequest {
+    FilmRequest {
+        template: template(id),
+        seconds: Some(seconds),
+        rate: RATE,
+        seed: 7,
+        first_clip_id: ClipId(1),
+        picks: vec![],
+        title: String::new(),
+        subtitle: String::new(),
+        music: None,
+    }
+}
+
+/// 100 beats per minute, bars from the second beat, the high point at beat 65.
+fn music() -> FilmMusicChoice {
+    FilmMusicChoice {
+        file: "song.mp3".into(),
+        volume_db_tenths: -60,
+        beats: Beats {
+            at_ms: (0..200).map(|b| 200 + b * 600).collect(),
+            first_bar: 1,
+            peak_ms: 200 + 65 * 600,
+        },
+    }
+}
+
+fn seconds(frames: u64) -> f64 {
+    frames as f64 * 1001.0 / 30_000.0
+}
+
+fn check_clips(plan: &FilmPlan, shots: &[FilmShot]) {
+    for clip in &plan.clips {
+        let shot = shots.iter().find(|s| s.id == clip.shot).unwrap();
+        let end = clip.in_frame + clip.frames * u64::from(clip.speed_pct) / 100;
+        assert!(
+            clip.in_frame >= shot.in_frame && end <= shot.out_frame,
+            "{} leaves its shot: {}..{end} of {}..{}",
+            clip.shot,
+            clip.in_frame,
+            shot.in_frame,
+            shot.out_frame
+        );
+        assert!(clip.transition_frames * 2 <= clip.frames);
+    }
+    assert_eq!(plan.clips[0].transition_frames, 0);
+}
+
+#[test]
+fn every_template_makes_a_film_that_can_be_rendered_and_undone() {
+    let (clips, reports) = footage(8);
+    let shots = film_shots(&clips, &reports, &[]);
+    assert_eq!(shots.len(), 48);
+    assert_eq!(shots[7].id, "S2-02");
+    for template in Template::bundled() {
+        for (length, tune) in [(20, None), (45, Some(music())), (90, Some(music()))] {
+            let mut request = request(&template.id, length);
+            request.title = "Pod Tatrami".into();
+            request.music = tune;
+            let plan = plan_film(&request, &shots).unwrap();
+            let name = format!("{} {length}", template.id);
+            check_clips(&plan, &shots);
+            let off = (seconds(plan.frames) - f64::from(length)).abs();
+            assert!(off < 1.6, "{name}: {} s", seconds(plan.frames));
+
+            // No shot twice.
+            let mut used: Vec<_> = plan.clips.iter().map(|c| &c.shot).collect();
+            used.sort();
+            used.dedup();
+            assert_eq!(used.len(), plan.clips.len(), "{name}");
+
+            let mut s = session(&clips);
+            let before = s.revision_state().revision;
+            let after = apply_film(&mut s, before, &plan).unwrap();
+            assert_eq!(s.undo_depth(), 1, "{name}: one undo step");
+            let graph = RenderGraph::from_session(
+                &s,
+                RATE,
+                OutputResolution {
+                    width: 1920,
+                    height: 1080,
+                },
+            )
+            .unwrap();
+            assert_eq!(graph.total_frames, plan.frames, "{name}");
+            assert_eq!(graph.titles.len(), 1);
+            assert_eq!(graph.look, template.look);
+            s.undo(after).unwrap();
+            assert!(s.timeline_view().unwrap().clips.is_empty());
+        }
+    }
+}
+
+#[test]
+fn the_same_request_gives_the_same_film_and_a_new_seed_another_one() {
+    let (clips, reports) = footage(8);
+    let shots = film_shots(&clips, &reports, &[]);
+    let mut request = request("odhalenie", 45);
+    let first = plan_film(&request, &shots).unwrap();
+    assert_eq!(first, plan_film(&request, &shots).unwrap());
+    request.seed = 8;
+    assert_ne!(first.clips, plan_film(&request, &shots).unwrap().clips);
+}
+
+#[test]
+fn cuts_fall_on_beats_and_the_peak_shot_on_the_high_point_of_the_music() {
+    let (clips, reports) = footage(8);
+    let shots = film_shots(&clips, &reports, &[]);
+    let mut request = request("odhalenie", 45);
+    request.music = Some(music());
+    let plan = plan_film(&request, &shots).unwrap();
+    let (file, start_ms, _) = plan.music.clone().unwrap();
+    assert_eq!(file, "song.mp3");
+    let mut at = 0;
+    let mut peak = None;
+    for clip in &plan.clips {
+        let ms = f64::from(start_ms) + seconds(at) * 1000.0;
+        let off = (ms - 200.0).rem_euclid(600.0);
+        assert!(
+            off.min(600.0 - off) < 18.0,
+            "cut at {ms} ms misses the beat"
+        );
+        if clip.act == "peak" && peak.is_none() {
+            peak = Some(ms);
+        }
+        at += clip.frames;
+    }
+    let peak = peak.unwrap();
+    assert!((peak - 39_200.0).abs() < 18.0, "peak shot at {peak} ms");
+}
+
+#[test]
+fn the_directors_ratings_and_roles_decide() {
+    let (clips, reports) = footage(8);
+    let note = |shot: &FilmShot, rating, role| ShotNote {
+        media_id: shot.media_id,
+        source_in_frame: shot.in_frame,
+        source_out_frame: shot.out_frame,
+        rating,
+        role,
+        subject: "lake".into(),
+        note: String::new(),
+    };
+    let plain = film_shots(&clips, &reports, &[]);
+    let notes = vec![
+        note(&plain[11], 5, ShotRole::Hero),
+        note(&plain[23], 5, ShotRole::Opening),
+        note(&plain[35], 5, ShotRole::Closing),
+        note(&plain[0], 5, ShotRole::Skip),
+        note(&plain[6], 1, ShotRole::Build),
+    ];
+    let shots = film_shots(&clips, &reports, &notes);
+    assert!(shots[11].note.is_some() && shots[12].note.is_none());
+    let plan = plan_film(&request("odhalenie", 40), &shots).unwrap();
+    assert_eq!(plan.clips[0].shot, shots[23].id);
+    assert_eq!(plan.clips.last().unwrap().shot, shots[35].id);
+    let peak = plan.clips.iter().find(|c| c.act == "peak").unwrap();
+    assert_eq!(peak.shot, shots[11].id);
+    for unwanted in [0, 6] {
+        assert!(plan.clips.iter().all(|c| c.shot != shots[unwanted].id));
+    }
+}
+
+#[test]
+fn chosen_shots_keep_their_order_length_and_speed() {
+    let (clips, reports) = footage(4);
+    let shots = film_shots(&clips, &reports, &[]);
+    let pick = |shot: &str, milliseconds, speed_pct| Pick {
+        shot: shot.into(),
+        milliseconds,
+        speed_pct,
+    };
+    let mut request = request("cisty-strih", 20);
+    request.seconds = None;
+    request.picks = vec![
+        pick("S3-02", Some(4000), None),
+        pick("s1-04", Some(2000), Some(200)),
+        pick("S2-01", Some(60_000), Some(50)),
+    ];
+    let plan = plan_film(&request, &shots).unwrap();
+    let ids: Vec<_> = plan.clips.iter().map(|c| c.shot.as_str()).collect();
+    assert_eq!(ids, ["S3-02", "S1-04", "S2-01"]);
+    assert!((seconds(plan.clips[0].frames) - 4.0).abs() < 0.4);
+    assert_eq!(plan.clips[1].speed_pct, 200);
+    // 30 fps footage cannot be slowed down, and the shot has only ten seconds.
+    assert_eq!(plan.clips[2].speed_pct, 100);
+    assert_eq!(plan.remarks.len(), 2, "{:?}", plan.remarks);
+    check_clips(&plan, &shots);
+
+    request.picks = vec![pick("S9-01", None, None)];
+    assert_eq!(
+        plan_film(&request, &shots),
+        Err(FilmError::UnknownShot("S9-01".into()))
+    );
+    request.picks = vec![pick("S1-01", None, None), pick("S1-01", None, None)];
+    assert_eq!(
+        plan_film(&request, &shots),
+        Err(FilmError::ChosenTwice("S1-01".into()))
+    );
+}
+
+#[test]
+fn a_new_film_replaces_the_generated_one_but_never_a_persons_work() {
+    let (clips, reports) = footage(6);
+    let shots = film_shots(&clips, &reports, &[]);
+    let mut s = session(&clips);
+    let mut request = request("energia", 30);
+    request.title = "Prvý".into();
+    request.music = Some(music());
+    let plan = plan_film(&request, &shots).unwrap();
+    let rev = s.revision_state().revision;
+    let rev = apply_film(&mut s, rev, &plan).unwrap();
+
+    request.first_clip_id = next_clip_id(&s).unwrap();
+    request.template = template("pokojna-krajina");
+    request.title = "Druhý".into();
+    let second = plan_film(&request, &shots).unwrap();
+    let rev = apply_film(&mut s, rev, &second).unwrap();
+    let view = s.timeline_view().unwrap();
+    assert_eq!(view.clips.len(), second.clips.len());
+    assert_eq!(view.titles.len(), 1);
+    assert_eq!(view.titles[0].text, "Druhý");
+
+    let first = view.clips[0].clip_id;
+    let rev = s
+        .apply(
+            rev,
+            EditRequest::SetSpeed {
+                clip_id: first,
+                speed_pct: 110,
+            },
+        )
+        .unwrap();
+    request.first_clip_id = next_clip_id(&s).unwrap();
+    let third = plan_film(&request, &shots).unwrap();
+    assert!(matches!(
+        apply_film(&mut s, rev, &third),
+        Err(FilmApplyError::Film(FilmError::Protected(1)))
+    ));
+    assert_eq!(s.revision_state().revision, rev);
+}
+
+#[test]
+fn little_footage_makes_a_shorter_film_and_none_makes_an_error() {
+    let (clips, reports) = footage(1);
+    let shots = film_shots(&clips, &reports, &[]);
+    let plan = plan_film(&request("zlata-hodina", 120), &shots).unwrap();
+    assert!(plan.clips.len() <= 6 && seconds(plan.frames) <= 60.1);
+    check_clips(&plan, &shots);
+    assert_eq!(
+        plan_film(&request("zlata-hodina", 30), &[]),
+        Err(FilmError::NoShots)
+    );
+    assert_eq!(
+        plan_film(&request("zlata-hodina", 4), &shots),
+        Err(FilmError::BadLength(4))
+    );
+}
+
+#[test]
+fn a_second_take_of_the_same_view_is_left_out() {
+    let (clips, mut reports) = footage(6);
+    let same = reports[0].1.shots[0].fingerprint.clone();
+    for (_, report) in &mut reports {
+        report.shots[0].fingerprint.clone_from(&same);
+        report.shots[0].score = 1000;
+    }
+    let shots = film_shots(&clips, &reports, &[]);
+    let plan = plan_film(&request("cestovatelsky-dennik", 30), &shots).unwrap();
+    let twins = plan
+        .clips
+        .iter()
+        .filter(|c| {
+            let shot = shots.iter().find(|s| s.id == c.shot).unwrap();
+            aero_analysis::shots::likeness(&shot.fingerprint, &same) > SAME_PICTURE
+        })
+        .count();
+    assert!(twins <= 1, "{twins} times the same picture");
+}
+
+#[test]
+fn templates_are_checked() {
+    let good = serde_json::to_value(template("energia")).unwrap();
+    let with = |key: &str, value: serde_json::Value| {
+        let mut changed = good.clone();
+        changed[key] = value;
+        Template::from_json(&changed.to_string())
+    };
+    assert_eq!(
+        Template::from_json(&good.to_string()).unwrap(),
+        template("energia")
+    );
+    for (key, value) in [
+        ("id", serde_json::json!("../x")),
+        ("name", serde_json::json!("")),
+        ("mood", serde_json::json!("loud")),
+        ("tempo", serde_json::json!([10, 20])),
+        ("grain", serde_json::json!(101)),
+        ("acts", serde_json::json!([])),
+        ("look", serde_json::json!("lut3d=x.cube")),
+        ("filter", serde_json::json!("x")),
+    ] {
+        assert!(with(key, value).is_err(), "{key}");
+    }
+}

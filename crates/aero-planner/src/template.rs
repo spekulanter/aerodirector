@@ -1,0 +1,211 @@
+//! A film template: how a kind of film is built, as plain data.
+//!
+//! The bundled templates are JSON files; an AI director or a person can write
+//! more. A template only holds closed choices and bounded numbers, so a wrong
+//! one is refused with a reason and can never do anything unexpected.
+
+use aero_analysis::shots::ShotKind;
+use aero_api::ShotRole;
+use aero_core::{
+    model::{CreativeLook, TransitionKind},
+    style::{Bars, TitlePosition, TitleStyle},
+};
+use serde::{Deserialize, Serialize};
+
+/// One part of the film.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Act {
+    pub name: String,
+    /// Percent of the film.
+    pub share: u32,
+    /// Shot lengths to choose from, in beats.
+    pub beats: Vec<u32>,
+    pub roles: Vec<ShotRole>,
+    /// Camera moves that suit this part, best first.
+    pub moves: Vec<ShotKind>,
+    /// Percent of the cuts inside this part without a transition.
+    pub hard_cuts: u32,
+    pub transitions: Vec<TransitionKind>,
+    /// Playback speeds to try, best first, in percent.
+    #[serde(default = "normal_speed")]
+    pub speeds: Vec<u16>,
+    /// The first cut of this part is always hard.
+    #[serde(default)]
+    pub enter_hard: bool,
+    /// The high point of the music belongs to the start of this part.
+    #[serde(default)]
+    pub peak: bool,
+}
+
+fn normal_speed() -> Vec<u16> {
+    vec![100]
+}
+
+fn full() -> u8 {
+    100
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TitlePlan {
+    pub style: TitleStyle,
+    pub position: TitlePosition,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Template {
+    /// Lower-case letters, digits and dashes.
+    pub id: String,
+    pub name: String,
+    /// One sentence for people.
+    #[serde(default)]
+    pub about: String,
+    /// When and how to use it, for an AI director.
+    #[serde(default)]
+    pub guide: String,
+    /// Tempo of composed music, from and to, in beats per minute.
+    pub tempo: (u32, u32),
+    /// Mood of composed music: epic, calm, warm, dark or bright.
+    pub mood: String,
+    /// Fastest movement at the picture edge that still suits the film, in
+    /// hundredths of a percent of the frame per second.
+    pub max_motion: u32,
+    /// Keep the shots in the order they were filmed.
+    #[serde(default)]
+    pub in_order: bool,
+    pub acts: Vec<Act>,
+    #[serde(default)]
+    pub look: CreativeLook,
+    #[serde(default = "full")]
+    pub look_strength: u8,
+    #[serde(default)]
+    pub grain: u8,
+    #[serde(default)]
+    pub vignette: u8,
+    #[serde(default)]
+    pub bars: Bars,
+    #[serde(default)]
+    pub fade_in_ms: u32,
+    #[serde(default)]
+    pub fade_out_ms: u32,
+    /// Give shots that stand still a slow digital move.
+    #[serde(default)]
+    pub still_motion: bool,
+    /// Speed up through the last shot before the peak.
+    #[serde(default)]
+    pub ramp_into_peak: bool,
+    pub title: TitlePlan,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum TemplateError {
+    #[error("not a template: {0}")]
+    Json(String),
+    #[error("template {0}")]
+    Bad(String),
+}
+
+const MOODS: [&str; 5] = ["epic", "calm", "warm", "dark", "bright"];
+
+const BUNDLED: [&str; 8] = [
+    include_str!("../templates/odhalenie.json"),
+    include_str!("../templates/zlata-hodina.json"),
+    include_str!("../templates/pokojna-krajina.json"),
+    include_str!("../templates/cestovatelsky-dennik.json"),
+    include_str!("../templates/energia.json"),
+    include_str!("../templates/filmova-drama.json"),
+    include_str!("../templates/mesto-a-stavby.json"),
+    include_str!("../templates/cisty-strih.json"),
+];
+
+impl Template {
+    /// The templates that come with the app, in display order.
+    pub fn bundled() -> Vec<Self> {
+        BUNDLED
+            .iter()
+            .map(|text| Self::from_json(text).expect("bundled templates are tested"))
+            .collect()
+    }
+
+    pub fn from_json(text: &str) -> Result<Self, TemplateError> {
+        let template: Self =
+            serde_json::from_str(text).map_err(|e| TemplateError::Json(e.to_string()))?;
+        template.check()?;
+        Ok(template)
+    }
+
+    pub fn check(&self) -> Result<(), TemplateError> {
+        let bad = |why: &str| Err(TemplateError::Bad(why.to_owned()));
+        if self.id.is_empty()
+            || self.id.len() > 60
+            || !self
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return bad("id must be 1 to 60 lower-case letters, digits or dashes");
+        }
+        let text =
+            |s: &str, limit: usize| s.chars().count() <= limit && !s.chars().any(char::is_control);
+        if self.name.trim().is_empty() || !text(&self.name, 60) {
+            return bad("name must have 1 to 60 characters");
+        }
+        if !text(&self.about, 300) || !text(&self.guide, 600) {
+            return bad("about may have 300 characters and guide 600, on one line");
+        }
+        let (from, to) = self.tempo;
+        if from < 50 || to > 180 || from > to {
+            return bad("tempo must be a range between 50 and 180");
+        }
+        if !MOODS.contains(&self.mood.as_str()) {
+            return bad("mood must be epic, calm, warm, dark or bright");
+        }
+        if !(100..=20_000).contains(&self.max_motion) {
+            return bad("max_motion must be 100 to 20000");
+        }
+        if self.look_strength > 100 || self.grain > 100 || self.vignette > 100 {
+            return bad("look_strength, grain and vignette go from 0 to 100");
+        }
+        if self.fade_in_ms > 8000 || self.fade_out_ms > 8000 {
+            return bad("fades may last up to 8000 ms");
+        }
+        if !(1..=8).contains(&self.acts.len()) {
+            return bad("needs 1 to 8 acts");
+        }
+        if self.acts.iter().map(|a| u64::from(a.share)).sum::<u64>() != 100 {
+            return bad("act shares must add up to 100");
+        }
+        if self.acts.iter().filter(|a| a.peak).count() > 1 {
+            return bad("may have one act with the peak");
+        }
+        for act in &self.acts {
+            if act.name.trim().is_empty() || !text(&act.name, 40) || act.share == 0 {
+                return bad("acts need a name and a share");
+            }
+            if act.beats.is_empty()
+                || act.beats.len() > 12
+                || act.beats.iter().any(|b| !(1..=32).contains(b))
+            {
+                return bad("act beats must be 1 to 12 lengths of 1 to 32 beats");
+            }
+            if act.speeds.is_empty()
+                || act.speeds.len() > 6
+                || act.speeds.iter().any(|s| {
+                    !(aero_core::source::SPEED_MIN_PCT..=aero_core::source::SPEED_MAX_PCT)
+                        .contains(s)
+                })
+            {
+                return bad("act speeds must be 1 to 6 values from 25 to 800");
+            }
+            if act.hard_cuts > 100 {
+                return bad("hard_cuts is a percentage");
+            }
+            if act.hard_cuts < 100 && act.transitions.is_empty() {
+                return bad("acts with soft cuts need transitions");
+            }
+        }
+        Ok(())
+    }
+}

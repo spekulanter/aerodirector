@@ -23,9 +23,13 @@ use aero_core::{
 use std::collections::BTreeSet;
 
 mod creative;
+mod film;
 mod regen;
+mod template;
 pub use creative::*;
+pub use film::*;
 pub use regen::*;
+pub use template::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {

@@ -113,6 +113,8 @@ dependencies = [
  "aero-api",
  "aero-core",
  "aero-render",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

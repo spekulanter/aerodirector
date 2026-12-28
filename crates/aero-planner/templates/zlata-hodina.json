@@ -1,0 +1,15 @@
+{
+  "id": "zlata-hodina", "name": "Zlatá hodina",
+  "about": "Teplé svetlo, dlhšie zábery a mäkké prelínania. Na západy a rána.",
+  "guide": "For low sun, long shadows, water and warm light. Prefer slow lateral moves and silhouettes, let shots breathe, and end on the sun or the last light.",
+  "tempo": [76, 90], "mood": "warm", "max_motion": 1700,
+  "acts": [
+    {"name": "opening", "share": 20, "beats": [8], "roles": ["opening"], "moves": ["still", "pan_left", "pan_right"], "hard_cuts": 0, "transitions": ["fade"]},
+    {"name": "build", "share": 34, "beats": [8, 4], "roles": ["build", "detail"], "moves": ["pan_left", "pan_right", "forward", "push_in"], "hard_cuts": 25, "transitions": ["dissolve", "fade"]},
+    {"name": "peak", "share": 28, "beats": [8], "roles": ["hero"], "moves": ["forward", "pull_out", "pan_left", "pan_right"], "hard_cuts": 20, "transitions": ["dissolve"], "peak": true},
+    {"name": "closing", "share": 18, "beats": [8], "roles": ["closing"], "moves": ["still", "pull_out", "backward"], "hard_cuts": 0, "transitions": ["fade"]}
+  ],
+  "look": "golden_hour", "look_strength": 85, "grain": 12, "vignette": 26, "bars": "none",
+  "fade_in_ms": 1600, "fade_out_ms": 2600, "still_motion": true, "ramp_into_peak": false,
+  "title": {"style": "elegant", "position": "center"}
+}

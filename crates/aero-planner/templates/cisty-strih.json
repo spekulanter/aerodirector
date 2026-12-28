@@ -1,0 +1,14 @@
+{
+  "id": "cisty-strih", "name": "Čistý strih",
+  "about": "Len dobré zábery za sebou, bez efektov a úprav farieb.",
+  "guide": "A plain, honest cut of the best material in the order it was filmed: hard cuts, no grading, no digital moves. Good as a base for editing by hand.",
+  "tempo": [88, 100], "mood": "calm", "max_motion": 2400, "in_order": true,
+  "acts": [
+    {"name": "opening", "share": 20, "beats": [8], "roles": ["opening"], "moves": ["still", "forward", "push_in"], "hard_cuts": 100, "transitions": ["fade"]},
+    {"name": "middle", "share": 60, "beats": [8, 4], "roles": ["build", "detail", "hero"], "moves": ["forward", "push_in", "pan_left", "pan_right", "pull_out"], "hard_cuts": 100, "transitions": ["fade"], "peak": true},
+    {"name": "closing", "share": 20, "beats": [8], "roles": ["closing"], "moves": ["pull_out", "still", "backward"], "hard_cuts": 100, "transitions": ["fade"]}
+  ],
+  "look": "none", "look_strength": 100, "grain": 0, "vignette": 0, "bars": "none",
+  "fade_in_ms": 400, "fade_out_ms": 800, "still_motion": false, "ramp_into_peak": false,
+  "title": {"style": "caption", "position": "lower_left"}
+}
