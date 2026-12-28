@@ -1,0 +1,130 @@
+name: Installer
+
+# A tag like v0.2.0 builds the installer, tries it and publishes it as a release.
+# Every installed copy offers the newest normal release by itself; pre-releases are
+# never offered. Write "(skúšobná)" after the date in CHANGELOG.md to publish a
+# pre-release, and untick "pre-release" on GitHub once it has proved itself.
+# A manual run only builds and tries the installer.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: The tag, the program and the changelog name the same version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          $ver = $env:GITHUB_REF_NAME.Substring(1)
+          $cargo = (Select-String -Path apps/desktop/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ($cargo -ne $ver) { throw "apps/desktop/Cargo.toml says $cargo but the tag is v$ver" }
+          if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "A version is three numbers, not $ver" }
+          $text = Get-Content CHANGELOG.md -Raw -Encoding UTF8
+          if ($text -notmatch "(?m)^## \[$([regex]::Escape($ver))\]") { throw "CHANGELOG.md has no section [$ver]" }
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # What a person who installs FFmpeg today gets; the owner tries the app with 8.0.1.
+      - name: Tools
+        run: |
+          choco install ffmpeg --version 9.1.0 -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg was not installed' }
+          rustc --version
+          ffmpeg -hide_banner -version | Select-Object -First 1
+
+      - name: Interface
+        working-directory: apps/desktop/ui
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          npx --yes pnpm@12.9.1 install --frozen-lockfile
+          npm run lint
+          npm run test:logic
+          npm run test:dom
+          npm run build
+
+      - name: Engine
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+
+      - name: Licences
+        run: |
+          python scripts/notices.py --check
+          if ($LASTEXITCODE -ne 0) { throw 'THIRD_PARTY_NOTICES.txt is not complete' }
+
+      - name: Installer
+        working-directory: apps/desktop
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          node ui/node_modules/@tauri-apps/cli/tauri.js build --bundles nsis --ci -- --locked
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $name = "AeroDirector-$ver-setup.exe"
+          $out = New-Item -ItemType Directory -Force ../../release
+          Copy-Item "../../target/release/bundle/nsis/AeroDirector_${ver}_x64-setup.exe" "$out/$name"
+          $sum = (Get-FileHash "$out/$name" -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$out/$name.sha256", "$sum  $name`n")
+          Get-ChildItem $out | Format-Table Name, Length
+
+      - name: Install, start, update over it, uninstall
+        run: ./scripts/try-installer.ps1 -Setup (Get-ChildItem release/*-setup.exe).FullName
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer
+          path: release/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer
+          path: release
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $ver = $env:GITHUB_REF_NAME.Substring(1)
+          $text = Get-Content CHANGELOG.md -Raw -Encoding UTF8
+          $found = [regex]::Match($text, "(?ms)^## \[$([regex]::Escape($ver))\]([^\r\n]*)\r?\n(.*?)(?=^## \[|\z)")
+          if (-not $found.Success) { throw "CHANGELOG.md has no section [$ver]" }
+          $kind = if ($found.Groups[1].Value -match 'skúšobná') { '--prerelease' } else { '--latest' }
+          # The app shows only what stands before the line of dashes.
+          $foot = @'
+
+          ---
+          **Inštalácia:** stiahni `AeroDirector-*-setup.exe` a spusti ho. Potrebuje Windows 11 alebo 10 (64-bit) a
+          program FFmpeg, ktorý ti appka pomôže nainštalovať. Inštalátor nie je podpísaný, preto Windows pri prvom
+          spustení upozorní: klikni na „Ďalšie informácie“ a „Aj tak spustiť“. Ďalšie verzie si appka stiahne sama.
+          '@
+          Set-Content notes.md ($found.Groups[2].Value.Trim() + "`n" + $foot) -Encoding UTF8
+          $files = (Get-ChildItem release -File).FullName
+          gh release create $env:GITHUB_REF_NAME @files --verify-tag --title "AeroDirector $ver" --notes-file notes.md $kind
+          if ($LASTEXITCODE -ne 0) { throw 'The release was not created' }
