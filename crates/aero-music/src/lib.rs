@@ -10,6 +10,7 @@
 
 use serde::Deserialize;
 
+pub mod beats;
 mod compose;
 pub use compose::{ComposeSpec, Mood, compose};
 

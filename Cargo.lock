@@ -100,6 +100,7 @@ dependencies = [
 name = "aero-music"
 version = "0.1.0"
 dependencies = [
+ "rustfft",
  "serde",
  "serde_json",
 ]

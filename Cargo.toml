@@ -26,6 +26,8 @@ opt-level = 3
 opt-level = 2
 [profile.dev.package.aero-core]
 opt-level = 2
+[profile.dev.package.aero-music]
+opt-level = 3
 [profile.dev.package.rustfft]
 opt-level = 3
 [profile.dev.package.num-complex]
