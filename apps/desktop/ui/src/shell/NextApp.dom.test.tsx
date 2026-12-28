@@ -251,3 +251,19 @@ test('a suggestion for the music changes nothing until it is taken', async () =>
   await user.click(within(ideas).getByRole('button', { name: 'Nechať tak' }));
   await waitFor(() => expect(screen.queryByRole('region', { name: 'Návrhy úprav' })).not.toBeInTheDocument());
 }, 10_000);
+
+test('the music breathes in before a cut, and every step can be taken back', async () => {
+  const user = await studio();
+  await user.click(screen.getByRole('radio', { name: 'Zvuky' }));
+  const accents = screen.getByRole('region', { name: 'Zvuky strihu' });
+  await user.click(await within(accents).findByRole('button', { name: 'Nádych pred dropom' }));
+  await waitFor(() => expect(soundsOnLane().length).toBeGreaterThanOrEqual(2));
+  const before = soundsOnLane().length;
+  await user.click(within(accents).getByRole('button', { name: 'Trblietanie' }));
+  await waitFor(() => expect(soundsOnLane()).toHaveLength(before + 1));
+  // The one just added is chosen and can be put a little beside its cut.
+  expect(screen.getByRole('slider', { name: 'Posun od strihu' })).toBeInTheDocument();
+  expect(screen.getAllByTitle('Tlmená hudba')).toHaveLength(1);
+  await user.click(screen.getByRole('button', { name: /Ctrl\+Z/ }));
+  await waitFor(() => expect(soundsOnLane()).toHaveLength(before));
+}, 10_000);

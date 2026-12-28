@@ -23,7 +23,7 @@ it, change what is wrong. The server's own instructions and the `guide` tool say
 
 | Tool | What it does |
 |---|---|
-| `guide` | Short guides: directing, editing, templates, music |
+| `guide` | Short guides: directing, editing, templates, music, sounds, checking |
 | `get_project` | Videos, film clip by clip, titles, colours, music, `revision` |
 | `look_at_footage` | A sheet with one picture per shot; with `shots`, several pictures of each |
 | `note_shots` | Rating, role and subject per shot, kept in the project |
@@ -59,6 +59,13 @@ directly. Requests with a browser `Origin` or a foreign `Host` header are refuse
 The library is the music folder of the app (Settings, "Open music folder"): mp3, wav, m4a, flac, ogg
 and aac. The app finds the beats, bars and the high point of every track, and `make_film` puts the
 strongest shot there. The AI chooses tracks by file name, never by path.
+
+## Sounds of the edit
+
+Whooshes, risers and hits are made by the app itself, so they need no AI and cost nothing. An
+accent belongs to a cut, not to a time: it moves when the film changes and goes when its clip goes.
+`make_film` places them when the template asks for them (`accents`: none, style or full), `edit_film`
+has the steps `accent`, `breath` and `music_muffle`.
 
 ## Who does what
 

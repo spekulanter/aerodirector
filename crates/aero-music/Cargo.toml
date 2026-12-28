@@ -7,6 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+aero-core = { path = "../aero-core" }
 rustfft = "6"
 serde = { version = "1", features = ["derive"] }
 

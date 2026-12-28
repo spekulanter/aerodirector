@@ -59,6 +59,34 @@ fn a_moment_is_heard_wherever_the_film_shows_it() {
 }
 
 #[test]
+fn an_accent_stays_on_its_cut() {
+    let accent = |clip: u64, offset_ms: i32, cue: u32| {
+        let place = SoundPlace::Cut {
+            clip_id: ClipId(clip),
+            offset_ms,
+        };
+        sound(place, 900, cue)
+    };
+    let mut film_ = film(vec![accent(2, 0, 600)]);
+    for (segment, id) in film_.segments.iter_mut().zip(1..) {
+        segment.clip_id = ClipId(id);
+    }
+    assert_eq!(places(&film_), [(400, 900, 1000)]);
+    film_.sounds = vec![accent(2, -300, 0)];
+    assert_eq!(places(&film_), [(700, 900, 1000)]);
+    // The first cut is the start of the film: what rises into it is not heard.
+    film_.sounds = vec![accent(1, 0, 600)];
+    assert_eq!(places(&film_), [(0, 300, 1600)]);
+    // The film ends before the sound does, and a clip that is gone is silent.
+    film_.sounds = vec![accent(3, 400, 0), accent(9, 0, 0)];
+    assert_eq!(places(&film_), [(2400, 600, 1000)]);
+    // In a transition it is loudest in the middle.
+    film_.segments[1].transition_in_frames = 12;
+    film_.sounds = vec![accent(2, 0, 600)];
+    assert_eq!(places(&film_), [(600, 900, 1000)]);
+}
+
+#[test]
 fn a_sound_ends_with_its_shot() {
     let film = film(vec![sound(moment(115), 4000, 2000)]);
     // The film begins at 0, later shots let a little through at their edges.
@@ -316,4 +344,64 @@ fn the_mix_sounds_as_planned() {
     assert_eq!(missing, 1);
     near(loudness(&wav, 200, 900), -21.0);
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn music_behind_a_wall_keeps_only_its_bass() {
+    let folder = std::env::temp_dir().join(format!("aero-wall-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let tune = folder.join("tune.wav");
+    let made = quiet_command("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("aevalsrc='0.2*sin(2*PI*3000*t)|0.2*sin(2*PI*80*t)':s=48000:d=5")
+        .arg(&tune)
+        .status();
+    if !made.is_ok_and(|s| s.success()) {
+        return; // no FFmpeg on this computer
+    }
+    let mut shape = MusicShape {
+        fade_out_ms: Some(0),
+        ..MusicShape::default()
+    };
+    shape.set_muffled(1000, 2000, true);
+    let music = BackgroundMusicSpec {
+        file_path: tune,
+        shape,
+        ..BackgroundMusicSpec::default()
+    };
+    let out = folder.join("film.wav");
+    let missing = render_soundtrack(
+        &SystemRunner,
+        &film(Vec::new()),
+        &media(false),
+        Some(&music),
+        Path::new("ffmpeg"),
+        &out,
+        &CancellationToken::default(),
+    )
+    .unwrap();
+    assert_eq!(missing, 0);
+    let wav = std::fs::read(&out).unwrap();
+    // High on the left, deep on the right.
+    let ear = |side: usize, from_ms: usize, to_ms: usize| {
+        let data = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
+        let part = &wav[data + from_ms * 192..data + to_ms * 192];
+        let sum: f64 = part
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|f| f64::from(i16::from_le_bytes([f[side * 2], f[side * 2 + 1]])) / 32768.0)
+            .map(|v| v * v)
+            .sum();
+        10.0 * (sum / (part.len() / 4) as f64 + 1e-12).log10()
+    };
+    let (open, behind, drop) = (ear(0, 300, 900), ear(0, 1300, 1950), ear(0, 2010, 2300));
+    assert!(open - behind > 25.0, "{open} {behind}");
+    assert!(
+        (open - drop).abs() < 1.0,
+        "it is back at once: {open} {drop}"
+    );
+    let deep = (ear(1, 300, 900), ear(1, 1300, 1950));
+    assert!((deep.0 - deep.1).abs() < 2.0, "{deep:?}");
+    let _ = std::fs::remove_dir_all(folder);
 }

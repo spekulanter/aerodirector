@@ -91,7 +91,8 @@ export function remove(film: Film, ids: string[]): Film {
   return {
     ...film,
     music: cuts.reduce((music, i) => music && (music.shape.parts.length === 0 ? null : joinPart(music, i)), film.music),
-    sounds: film.sounds.filter((s) => !ids.includes(s.id)),
+    // An accent goes with its cut.
+    sounds: film.sounds.filter((s) => !ids.includes(s.id) && !(s.place.kind === 'cut' && ids.includes(s.place.clip))),
     clips: firstWithoutTransition(film.clips.filter((c) => !ids.includes(c.id))),
     titles: film.titles.filter((t) => !ids.includes(t.id)),
   };

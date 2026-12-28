@@ -764,6 +764,17 @@ async soundLibrary() : Promise<Result<SoundCard[], ApiError>> {
 }
 },
 /**
+ * The sounds of the edit: whooshes, risers and hits the app makes itself.
+ */
+async accentLibrary() : Promise<Result<AccentCard[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("accent_library") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Copy sounds into the library. The originals are only read.
  */
 async soundAdd(paths: string[]) : Promise<Result<string[], ApiError>> {
@@ -798,6 +809,50 @@ async filmSound() : Promise<Result<FilmSound | null, ApiError>> {
 
 /** user-defined types **/
 
+/**
+ * Sounds of the edit itself, made by the app.
+ */
+export type Accent =
+/**
+ * Air rushing past.
+ */
+"whoosh" |
+/**
+ * A short, sharp whoosh.
+ */
+"swish" |
+/**
+ * Rises for seconds and stops at the cut.
+ */
+"riser" |
+/**
+ * A cymbal played backwards into the cut.
+ */
+"reverse" |
+/**
+ * The ground falls away: a deep tone that sinks.
+ */
+"drop" |
+/**
+ * A hard hit.
+ */
+"impact" |
+/**
+ * A soft, distant, deep hit with a long tail.
+ */
+"boom" |
+/**
+ * Light bells for titles and light.
+ */
+"shimmer" |
+/**
+ * A broken signal.
+ */
+"glitch"
+/**
+ * An accent and what is known about its sound.
+ */
+export type AccentCard = { accent: Accent; name: string; sound: SoundCard }
 export type ActCard = { name: string; share: number; beats: number[]; peak: boolean }
 export type AiResult = { reply: string; tool_calls: number;
 /**
@@ -1167,6 +1222,10 @@ export type FilmWish = { template: string; seconds: number; title: string;
  */
 music: string; pace: WishedPace; effects: WishedEffects;
 /**
+ * A name over the last picture; empty for none.
+ */
+sign_off: string; accents: WishedAccents;
+/**
  * A ready-made opening, "none", or nothing to keep what the film has.
  */
 intro: string | null; outro: string | null;
@@ -1275,6 +1334,11 @@ export type MediaRole =
  */
 "outro"
 export type ModelCard = { id: string; name: string; efforts: string[]; default_effort: string | null; is_default: boolean }
+/**
+ * A stretch where the music sounds as if from behind a wall. It comes back at
+ * once at the end, which is what makes a drop feel like one.
+ */
+export type Muffled = { from_ms: number; to_ms: number }
 export type MusicOption = { id: string; name: string;
 /**
  * `local`, `cloud` or `built_in`.
@@ -1318,7 +1382,7 @@ parts: MusicPart[];
 /**
  * Added to the level of the music.
  */
-volume: VolumePoint[];
+volume: VolumePoint[]; muffled: Muffled[];
 /**
  * `None` leaves it to the app.
  */
@@ -1506,6 +1570,11 @@ from_ms: number; to_ms: number;
  */
 cue_ms: number;
 /**
+ * Fades that let it come and go as something that happens. Short when the
+ * recording does it by itself.
+ */
+rise_ms: number; fall_ms: number;
+/**
  * Loudness from 0 to 100, evenly spread over the file.
  */
 wave: number[] }
@@ -1546,7 +1615,12 @@ export type SoundPlace =
  * At a fixed time, whatever the picture shows. Counted from the end of a
  * ready-made opening, like the music.
  */
-{ kind: "film"; at_ms: number; length_ms: number }
+{ kind: "film"; at_ms: number; length_ms: number } |
+/**
+ * An accent of the edit: at the cut on which this clip begins, or in the
+ * middle of its transition. It follows the cut.
+ */
+{ kind: "cut"; clip_id: string; offset_ms: number }
 /**
  * Exact half-open rational source interval `[start, end)` in seconds.
  */
@@ -1741,6 +1815,10 @@ export type Who = "gpt" | "claude" |
  * The simple composer inside the app.
  */
 "built_in" | "nobody"
+/**
+ * How much the edit itself is heard.
+ */
+export type WishedAccents = "none" | "style" | "full"
 export type WishedEffects = "none" | "style" | "many"
 export type WishedPace = "calm" | "style" | "fast"
 export type Word = {

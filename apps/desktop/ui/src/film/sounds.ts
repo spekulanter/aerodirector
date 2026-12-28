@@ -4,13 +4,14 @@
 // Times are whole milliseconds, levels tenths of a decibel.
 
 import { edgesOf, filmFrames, milliseconds, musicSpan, placed, progress, sourceFrame } from './model.ts';
+import type { Accent } from '../bindings.ts';
 import type { Clip, Film, FilmMusic, FilmSound, MusicShape, Ramp, SoundPlace, Span, Track, Video, VolumePoint } from './model.ts';
 
 type Videos = (id: number) => Video | undefined;
 
-export const PLAIN: MusicShape = { parts: [], volume: [], fadeIn: null, fadeOut: null };
+export const PLAIN: MusicShape = { parts: [], volume: [], muffled: [], fadeIn: null, fadeOut: null };
 export const isPlain = (s: MusicShape) =>
-  s.parts.length === 0 && s.volume.length === 0 && s.fadeIn === null && s.fadeOut === null;
+  s.parts.length === 0 && s.volume.length === 0 && s.muffled.length === 0 && s.fadeIn === null && s.fadeOut === null;
 
 /** Whether one plain track is not all there is to hear. */
 export const needsMix = (film: Film) => film.sounds.length > 0 || (film.music !== null && !isPlain(film.music.shape));
@@ -77,6 +78,48 @@ export const dropPoint = (shape: MusicShape, index: number): MusicShape => ({
   volume: tidy(shape.volume.filter((_, i) => i !== index)),
 });
 
+// ---- Behind a wall
+
+/** Muffle the music from `from` to `to`, or clear what is muffled there. */
+export function setMuffled(shape: MusicShape, from: number, to: number, muffled: boolean): MusicShape {
+  let whole: Span = { from: Math.round(from), to: Math.round(Math.max(from, to)) };
+  const left: Span[] = [];
+  for (const old of shape.muffled) {
+    if (old.to < whole.from || old.from > whole.to) left.push(old);
+    else if (muffled) whole = { from: Math.min(whole.from, old.from), to: Math.max(whole.to, old.to) };
+    else left.push({ from: old.from, to: whole.from }, { from: whole.to, to: old.to });
+  }
+  if (muffled) left.push(whole);
+  return { ...shape, muffled: left.filter((m) => m.to >= m.from + 100).sort((a, b) => a.from - b.from) };
+}
+
+/** Music that was muffled up to an accent on a cut goes with that cut when an
+ * edit moves it, and is clear again when the clip or its accents are gone. */
+export function followCuts(before: Film, after: Film, video: Videos): Film {
+  const old = before.music?.shape.muffled ?? [];
+  if (old.length === 0 || !after.music || after.music.shape.muffled !== old) return after;
+  const accented = (film: Film) => new Set(film.sounds.flatMap((s) => (s.place.kind === 'cut' ? [s.place.clip] : [])));
+  const [held, still] = [accented(before), accented(after)];
+  const [was, now] = [begins(before), begins(after)];
+  const [began, begin] = [musicTimes(before, video).from, musicTimes(after, video).from];
+  let shape: MusicShape = { ...after.music.shape, muffled: [] };
+  for (const m of old) {
+    const cut = was.find((c) => held.has(c.clip) && Math.abs(c.ms - began - m.to) <= 50);
+    const next = cut && now.find((c) => c.clip === cut.clip && still.has(c.clip));
+    if (cut && !next) continue;
+    const by = cut && next ? next.ms - begin - (cut.ms - began) : 0;
+    shape = setMuffled(shape, Math.max(0, m.from + by), Math.max(0, m.to + by), true);
+  }
+  const same = shape.muffled.length === old.length && shape.muffled.every((m, i) => m.from === old[i]!.from && m.to === old[i]!.to);
+  return same ? after : { ...after, music: { ...after.music, shape } };
+}
+
+/** Whether most of a stretch is muffled. */
+export function isMuffled(shape: MusicShape, { from, to }: Span): boolean {
+  const under = shape.muffled.reduce((sum, m) => sum + Math.max(0, Math.min(to, m.to) - Math.max(from, m.from)), 0);
+  return under * 2 > to - from;
+}
+
 // ---- Parts of the music
 
 /** One stretch of the music: a file, or silence. */
@@ -134,6 +177,20 @@ export function beatFrames(film: Film, tracks: Track[], { from, to }: Span): num
 export function playingAt(music: FilmMusic, ms: number): { file: string | null; start: number } {
   const part = music.shape.parts.findLast((p) => p.at <= ms);
   return part ? { file: part.file, start: part.start + ms - part.at } : { file: music.file, start: music.start + ms };
+}
+
+/** Whether the music is strong in the two seconds after a moment of the film;
+ * a drop into quiet music hits nothing. */
+export function isStrongAfter(film: Film, tracks: Track[], ms: number): boolean {
+  if (!film.music) return true;
+  const { file, start } = playingAt(film.music, Math.max(0, ms));
+  if (file === null) return false;
+  const track = tracks.find((t) => t.file === file);
+  if (!track || track.wave.length === 0) return true;
+  const at = (time: number) => Math.floor((time / track.milliseconds) * track.wave.length);
+  const after = track.wave.slice(at(start), Math.max(at(start) + 1, at(start + 2000)));
+  const mean = after.reduce((sum, v) => sum + v, 0) / Math.max(1, after.length);
+  return mean >= 0.4 * Math.max(...track.wave);
 }
 
 /** Cut the music without changing what is heard. */
@@ -256,16 +313,46 @@ function seen(film: Film, video: Videos): Seen[] {
   });
 }
 
+export interface CutAt {
+  /** The clip that begins there. */
+  clip: string;
+  /** Milliseconds of the film; the middle of a transition. */
+  ms: number;
+}
+
+/** Where every clip begins; the first one begins the film. */
+const begins = (film: Film): CutAt[] =>
+  placed(film).map(({ clip, at }) => ({
+    clip: clip.id,
+    ms: Math.round(milliseconds(at + Math.floor(clip.transition === 'none' ? 0 : clip.transitionFrames / 2), film.rate)),
+  }));
+
+/** Every cut of the film. */
+export const cuts = (film: Film): CutAt[] => begins(film).slice(1);
+
+/** The cut nearest to a moment of the film. */
+export const nearestCut = (film: Film, ms: number): CutAt | null =>
+  cuts(film).reduce<CutAt | null>((best, c) => (best && Math.abs(best.ms - ms) <= Math.abs(c.ms - ms) ? best : c), null);
+
 /** When each sound is heard. A sound whose moment is not in the film is not. */
 export function heard(film: Film, video: Videos): Heard[] {
   const clips = seen(film, video);
   const total = clips.at(-1)?.to ?? 0;
-  const begins = musicTimes(film, video).from;
+  const music = musicTimes(film, video).from;
+  const starts = begins(film);
   const all: Heard[] = [];
   for (const sound of film.sounds) {
     const { place } = sound;
-    if (place.kind === 'film') {
-      const at = Math.min(total, begins + place.at);
+    if (place.kind === 'cut') {
+      const cut = starts.find((c) => c.clip === place.clip);
+      if (!cut) continue;
+      const moment = cut.ms + place.offset;
+      const skipped = Math.max(0, sound.cue - moment);
+      const at = Math.max(0, moment - sound.cue);
+      const end = Math.min(total, at + Math.max(0, sound.length - skipped));
+      if (skipped < sound.length && end >= at + SHORTEST) all.push({ sound, at, length: end - at, cue: moment });
+    } else if (place.kind === 'film') {
+      const at = Math.min(total, music + place.at);
       const length = Math.min(total, at + place.length) - at;
       if (length >= SHORTEST) all.push({ sound, at, length, cue: null });
     } else if (place.kind === 'moment') {
@@ -301,6 +388,12 @@ export function heard(film: Film, video: Videos): Heard[] {
 
 /** What the film shows at `ms`, for a sound of this kind. */
 export function placeAt(film: Film, video: Videos, kind: SoundPlace['kind'], ms: number, length = 0): SoundPlace | null {
+  if (kind === 'cut') {
+    const cut = nearestCut(film, ms);
+    const offset = cut ? Math.round(ms - cut.ms) : 0;
+    // Near enough means on it.
+    return cut && { kind, clip: cut.clip, offset: Math.abs(offset) < 90 ? 0 : Math.max(-9000, Math.min(9000, offset)) };
+  }
   const s = seen(film, video).findLast((c) => c.from <= ms && ms < c.to);
   if (!s) return null;
   if (kind === 'shot') return { kind, video: s.clip.video, from: s.first, to: s.end };
@@ -321,7 +414,70 @@ export interface SoundItem {
   from: number;
   to: number;
   cue: number;
+  /** Fades that let it come and go when it is something that happens. */
+  rise: number;
+  fall: number;
   wave: number[];
+}
+
+/** A sound of the edit itself, made by the app. */
+export interface AccentItem extends SoundItem {
+  accent: Accent;
+  name: string;
+}
+
+/** An accent on a cut; `length` keeps only what comes right before the cut. */
+function accentSound(film: Film, item: AccentItem, clip: string, offset = 0, length: number | null = null, tenths = 0): FilmSound {
+  const start = length === null ? 0 : Math.max(0, Math.round(item.cue - length));
+  return {
+    id: nextSound(film),
+    name: item.name,
+    file: item.file,
+    whole: item.milliseconds,
+    start,
+    length: item.milliseconds - start,
+    cue: item.cue - start,
+    place: { kind: 'cut', clip, offset },
+    tenths,
+    side: 0,
+    fadeIn: start > 0 ? Math.floor((item.cue - start) / 2) : 0,
+    fadeOut: 0,
+    duck: 0,
+    protected: true,
+  };
+}
+
+/** Put an accent on the cut into `clip`, instead of the same one there. */
+export function addAccent(film: Film, item: AccentItem, clip: string): { film: Film; id: string } {
+  const others = film.sounds.filter((s) => !(s.place.kind === 'cut' && s.place.clip === clip && s.file === item.file));
+  const made = accentSound(film, item, clip);
+  return { film: { ...film, sounds: [...others, made] }, id: made.id };
+}
+
+/** The moment before a drop: one bar of muffled music, a rise into the cut and
+ * a hit on it. The same as `breath` in the engine. */
+export function addBreath(film: Film, video: Videos, tracks: Track[], items: AccentItem[], clip: string): Film | null {
+  const cut = cuts(film).find((c) => c.clip === clip);
+  if (!cut) return null;
+  const under = musicTimes(film, video);
+  const beats = beatsUnder(film.music, tracks, under.to - under.from).map((b) => b.ms + under.from);
+  const next = beats.filter((b) => b + 120 < cut.ms).length;
+  const from = Math.max(under.from, Math.round(beats[next - 4] ?? cut.ms - 2000));
+  const long = cut.ms - from;
+  if (long < 500) return null;
+  const wanted: [Accent, number, number | null, number][] = [
+    ['riser', 0, Math.min(4000, Math.max(700, long)), 0],
+    ['impact', 0, null, 0],
+    ...(long >= 1500 ? [['drop', -long, null, -30] as [Accent, number, null, number]] : []),
+  ];
+  let made: Film = { ...film, sounds: film.sounds.filter((s) => !(s.place.kind === 'cut' && s.place.clip === clip)) };
+  for (const [accent, offset, length, tenths] of wanted) {
+    const item = items.find((i) => i.accent === accent);
+    if (item) made = { ...made, sounds: [...made.sounds, accentSound(made, item, clip, offset, length, tenths)] };
+  }
+  if (!film.music) return made;
+  const shape = setMuffled(film.music.shape, from - under.from, cut.ms - under.from, true);
+  return { ...made, music: { ...film.music, shape } };
 }
 
 export const soundName = (file: string) => file.replace(/\.\w+$/, '').split(' (GPT)')[0] || file;
@@ -354,8 +510,8 @@ export function addSound(
     place,
     tenths: 0,
     side: 0,
-    fadeIn: moment ? 30 : 600,
-    fadeOut: moment ? 250 : 900,
+    fadeIn: moment ? item.rise : 600,
+    fadeOut: moment ? item.fall : 900,
     duck: moment ? 30 : 0,
     protected: true,
   };
@@ -365,10 +521,14 @@ export function addSound(
 /** Another recording for the same thing. */
 export function swapSound(film: Film, video: Videos, id: string, item: SoundItem): Film {
   const old = film.sounds.find((s) => s.id === id);
+  if (old?.place.kind === 'cut' && 'accent' in item) {
+    const made = accentSound(film, item as AccentItem, old.place.clip);
+    return changeSound(film, id, { ...made, id, place: old.place, tenths: old.tenths, side: old.side });
+  }
   const made = old && addSound(film, video, item, old.place.kind, 0)?.film.sounds.at(-1);
   if (!old || !made) return film;
-  const { file, whole, start, length, cue } = made;
-  return changeSound(film, id, { file, whole, start, length, cue });
+  const { file, whole, start, length, cue, fadeIn, fadeOut } = made;
+  return changeSound(film, id, { file, whole, start, length, cue, fadeIn, fadeOut });
 }
 
 export function changeSound(film: Film, id: string, values: Partial<FilmSound>): Film {
@@ -414,6 +574,10 @@ export function moveSound(film: Film, video: Videos, here: Heard, by: number): F
   if (sound.place.kind === 'film') {
     const at = Math.max(0, Math.round(sound.place.at + by));
     return changeSound(film, sound.id, { place: { ...sound.place, at } });
+  }
+  if (here.sound.place.kind === 'cut' && here.cue !== null) {
+    const place = placeAt(film, video, 'cut', here.cue + by);
+    return place && changeSound(film, sound.id, { place });
   }
   const from = here.cue ?? here.at + here.length / 2;
   const place = placeAt(film, video, sound.place.kind, from + by);

@@ -9,7 +9,7 @@ import type { ApiError, ExportWish, FilmScreen, JobStatus, Result } from '../bin
 import type { Activity } from '../ai/activity.ts';
 import { EngineError } from '../film/engine.ts';
 import type { Engine, Screen } from '../film/engine.ts';
-import { arrangementOf, filmOf, shelfOf, shotsOf, soundItem, videoNumber, videosOf } from '../film/fromEngine.ts';
+import { accentItem, arrangementOf, filmOf, shelfOf, shotsOf, soundItem, videoNumber, videosOf } from '../film/fromEngine.ts';
 
 const url = (path: string) => convertFileSrc(path);
 
@@ -105,6 +105,7 @@ export const appEngine: Engine = {
   shelf: async () => shelfOf(await told(commands.filmLibrary()), url),
   addMusic: (paths) => told(commands.musicAdd(paths)),
   sounds: async () => (await told(commands.soundLibrary())).map((s) => soundItem(s, url)),
+  accents: async () => (await told(commands.accentLibrary())).map((a) => accentItem(a, url)),
   addSounds: (paths) => told(commands.soundAdd(paths)),
   mix: async () => {
     const mix = await told(commands.filmSound());

@@ -21,8 +21,11 @@ Send all steps of one idea in one call. Either every step happens (one undo) or 
 | music | file from list_music, or "none" | volume_db, start (seconds into the track), fade_in, fade_out |
 | music_part | at, file from list_music or "none" for silence | seconds (without it to the next cut), start (seconds into the track), blend (default 0.3) |
 | music_volume | at, volume_db (added to the level of the music, 0 is as it was) | seconds (without it to the end), blend (default 0.5) |
+| music_muffle | at, seconds | muffled: false lets the music out again |
 | music_plain | takes away all parts, levels and fades of the music | |
 | sound | file from list_sounds and at; or sound (its number) to change it | tied: moment, shot, film; name, seconds, volume_db, side (-100 left to 100), duck_db (music quieter under it), fade_in, fade_out |
+| accent | clip (the one that comes in), accent: whoosh, swish, riser, reverse, drop, impact, boom, shimmer, glitch, none | volume_db, seconds (a riser of this length) |
+| breath | clip (the one with the drop) | seconds (default one bar of the music) |
 
 `delete` with `sound` takes a sound away. Guides "music" and "sounds" say how to use these well.
 
@@ -31,6 +34,8 @@ A ready-made opening or closing is not a step: call `set_intro`, or give `intro`
 Transitions: fade, dissolve, fadeblack, fadewhite, smoothleft, smoothright, slideleft, slideright, slideup, slidedown, wipeleft, wiperight, wipeup, wipedown, circleopen, circleclose, radial, zoomin, pixelize, whipleft, whipright, whipup, whipdown, zoomthrough, spin, blur, lightleak, glitch. Most cuts are hard cuts; use at most two kinds in one film. Dissolve and fade suit calm films, smoothleft/right suit sideways moves, the whips (the camera is thrown into the next shot), zoomthrough and spin have motion blur and suit energy: 0.3 to 0.6 seconds, and let a whip follow the movement of the shot. lightleak suits sun and travel (0.7 to 1 second), blur memories, glitch a hard beat (0.3 to 0.4).
 
 Effects of a clip: pulse (a small zoom on every beat) and shake (a jolt on every beat) for the peak of a rhythmic film; miniature (tilt-shift, the land looks like a model) for views from above, best at 200 to 400 percent; dream (soft glow) for memories; sunlight (sun in the corner of the lens) for bright shots. They are spice: a few clips, not the whole film, unless the film is about it.
+
+Accents are the sounds of the edit itself; they stay on their cut when the film changes. whoosh for whips and spins, swish for zooms and fast hard cuts, shimmer for light and titles, glitch for glitches, impact for a hard hit, boom for a soft deep one, reverse (a cymbal played backwards) or riser to lead into a cut, drop when the ground falls away. A sound needs a reason in the picture or in the music: three to six in a minute, none in a calm film. `breath` is the strongest trick of all: the bar before a drop the music goes behind a wall, something rises, and on the cut everything is back at once. Once or twice in a film, before its best moment; the cut has to be hard and the music strong after it.
 
 Looks: none, natural_pop, warm_cinematic, golden_hour, cool_teal, moody, faded, vivid, black_white.
 Title styles: cinematic, elegant, bold, caption. Places: center, lower_left, lower_center, upper_left.

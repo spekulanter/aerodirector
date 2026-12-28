@@ -22,10 +22,12 @@ use aero_core::{
 };
 use std::collections::BTreeSet;
 
+mod accents;
 mod creative;
 mod film;
 mod regen;
 mod template;
+pub use accents::{PlannedAccent, breath, sound_of};
 pub use creative::*;
 pub use film::*;
 pub use regen::*;

@@ -1,7 +1,7 @@
 // The interface without the app: data from the demo folder or painted
 // landscapes, a director that follows a script and an export that only counts.
 
-import type { Crew, CrewCard, ExportWish, JobKind, JobStatus, SoundIdea, Word } from '../bindings.ts';
+import type { Accent, Crew, CrewCard, ExportWish, JobKind, JobStatus, SoundIdea, Word } from '../bindings.ts';
 import { planDemo } from '../film/demoPlan.ts';
 import { keepTitlesInside, nextId, trim } from '../film/edit.ts';
 import { EngineError } from '../film/engine.ts';
@@ -11,7 +11,7 @@ import type { DemoFile, Loaded } from '../film/fromEngine.ts';
 import { edgesOf, filmFrames, milliseconds, toFrames } from '../film/model.ts';
 import type { Clip, Film, Ready, Template, Track, Video } from '../film/model.ts';
 import { addSound, changeSound, musicTimes, placeAt, setLevel } from '../film/sounds.ts';
-import type { SoundItem } from '../film/sounds.ts';
+import type { AccentItem, SoundItem } from '../film/sounds.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import { clockText } from '../player/clock.ts';
 
@@ -107,8 +107,20 @@ function demoSound(name: string, seconds: number, cue: number, air: boolean): So
     return Math.round(100 * Math.min(1, swell * (0.75 + 0.25 * Math.abs(Math.sin(i * 2.3))) + 0.02));
   });
   const whole = seconds * 1000;
-  return { file: `${name} (GPT).wav`, url: '', milliseconds: whole, from: 0, to: whole, cue: cue * 1000, wave };
+  return { file: `${name} (GPT).wav`, url: '', milliseconds: whole, from: 0, to: whole, cue: cue * 1000, rise: 30, fall: 250, wave };
 }
+
+const ACCENTS: [Accent, string, number, number][] = [
+  ['whoosh', 'Švih', 1.3, 0.62],
+  ['swish', 'Rýchly švih', 0.55, 0.24],
+  ['riser', 'Nábeh', 4.03, 4],
+  ['reverse', 'Spätný činel', 2.03, 2],
+  ['drop', 'Hlboký pád', 2.6, 0.03],
+  ['impact', 'Náraz', 2.4, 0.01],
+  ['boom', 'Vzdialený úder', 4, 0.03],
+  ['shimmer', 'Trblietanie', 2.4, 0.12],
+  ['glitch', 'Porucha', 0.42, 0.06],
+];
 
 const HELPERS: CrewCard['helpers'] = [
   {
@@ -142,6 +154,12 @@ export function demoEngine(start: Loaded): Engine {
   let crew: Crew = { director: { who: 'gpt' }, music: { who: 'gpt' }, review: { who: 'nobody' } };
   let ready = READY;
   let shelfSounds = [demoSound('Prejazd auta', 5, 2.4, false), demoSound('Vietor v tráve', 20, 0, true)];
+  const demoAccents: AccentItem[] = ACCENTS.map(([accent, name, seconds, cue]) => ({
+    ...demoSound(name, seconds, cue, false),
+    file: `accent-${accent}-1.wav`,
+    accent,
+    name,
+  }));
   let ideas: Ideas = { sounds: [], edits: [] };
   let ideaIds = 0;
   const hidden = new Set<string>();
@@ -412,6 +430,7 @@ export function demoEngine(start: Loaded): Engine {
     },
     music: () => job('Music', 4000, loaded.tracks[0]?.file ?? ''),
     sounds: () => Promise.resolve(shelfSounds),
+    accents: () => Promise.resolve(demoAccents),
     addSounds: () => Promise.resolve([]),
     mix: () => Promise.resolve(null),
     ideas: () => Promise.resolve(ideas),

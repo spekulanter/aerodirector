@@ -1,9 +1,11 @@
 //! The music library: which tracks there are and where their beats fall.
 
 use crate::{Studio, file_fingerprint};
+use aero_api::ProjectSession;
 use aero_core::{sound::MusicShape, style::ClipEffect};
 use aero_media::runner::quiet_command;
 use aero_music::beats::{BEAT_SAMPLE_RATE, Rhythm, find_rhythm};
+use aero_planner::Beats;
 use aero_render::{BackgroundMusicSpec, RenderGraph};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -135,6 +137,41 @@ impl Studio {
         }
         let start = u32::try_from(music.start.0 / FLICKS_PER_MS).unwrap_or(0);
         self.beats_of(&music.file_path, start, &music.shape)
+    }
+
+    /// Where the bar before `ms` begins, both from the start of the music. Four
+    /// beats; `None` when the music has no beat there.
+    pub fn bar_before(&self, session: &ProjectSession, ms: u32) -> Option<u32> {
+        let music = session.background_music()?;
+        let start = u32::try_from(music.start.0 / FLICKS_PER_MS).unwrap_or(0);
+        let beats = self.beats_of(&music.file_path, start, &music.shape);
+        let next = beats.partition_point(|b| *b + 120 < ms);
+        beats.get(next.checked_sub(4)?).copied()
+    }
+
+    /// Whether the music is strong in the bar after `ms` from its start, so
+    /// that a drop there hits something. Unknown music counts as strong.
+    pub fn is_strong_after(&self, session: &ProjectSession, ms: u32) -> bool {
+        let Some(music) = session.background_music() else {
+            return true;
+        };
+        let part = music.shape.parts.iter().rev().find(|p| p.at_ms <= ms);
+        let start = u32::try_from(music.start.0 / FLICKS_PER_MS).unwrap_or(0);
+        let (file, from) = part.map_or((Some(&music.file_path), start + ms), |p| {
+            (p.file_path.as_ref(), p.start_ms + ms - p.at_ms)
+        });
+        let Some(file) = file else { return false };
+        let Some(rhythm) = self.listen(file).and_then(|h| h.rhythm) else {
+            return true;
+        };
+        let beat = rhythm.beats_ms.partition_point(|b| *b + 120 < from);
+        let beats = Beats {
+            at_ms: rhythm.beats_ms,
+            first_bar: rhythm.first_bar,
+            peak_ms: rhythm.peak_ms,
+            energy: rhythm.energy,
+        };
+        beats.is_strong(beat)
     }
 
     /// Beats of the music with its cuts, in milliseconds from where it begins.

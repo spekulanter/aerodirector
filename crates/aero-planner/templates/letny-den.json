@@ -11,5 +11,6 @@
   ],
   "look": "vivid", "look_strength": 65, "grain": 0, "vignette": 8, "bars": "none",
   "fade_in_ms": 700, "fade_out_ms": 1600, "still_motion": true, "ramp_into_peak": true,
+  "accents": "soft",
   "title": {"style": "bold", "position": "lower_left", "animation": "rise"}
 }

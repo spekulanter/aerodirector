@@ -5,6 +5,7 @@
 //! plans, renders the exact preview and checks the result. It never changes a
 //! source file and its replies never contain a path.
 
+mod accents;
 mod cards;
 mod checks;
 mod footage;
@@ -17,6 +18,7 @@ mod sounds;
 mod subject;
 mod video;
 
+pub use accents::AccentCard;
 pub use cards::{ActCard, FootageCards, ShotCard, TemplateCard, TrackCard};
 pub use checks::{Check, check_film, shot_of};
 pub use footage::Footage;

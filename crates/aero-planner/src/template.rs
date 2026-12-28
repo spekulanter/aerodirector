@@ -42,6 +42,41 @@ pub struct Act {
     /// What happens to the picture of every clip in this part.
     #[serde(default, skip_serializing_if = "is_default")]
     pub effect: ClipEffect,
+    /// The bar before this part holds its breath: the music goes behind a wall,
+    /// then it drops on the first cut. Needs `accents`.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub breath: bool,
+    /// The light this part starts with.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub light: Light,
+    /// Let the horizon of some moving shots lean, as a racing drone's does.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub lean: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Light {
+    #[default]
+    Any,
+    Dark,
+    Bright,
+}
+
+/// How much the edit itself is heard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Accents {
+    #[default]
+    None,
+    /// The high point and the transitions that move, quietly.
+    Soft,
+    /// Also fast hard cuts.
+    Full,
+}
+
+fn some_contrast() -> u8 {
+    35
 }
 
 fn normal_speed() -> Vec<u16> {
@@ -104,6 +139,15 @@ pub struct Template {
     /// Speed up through the last shot before the peak.
     #[serde(default)]
     pub ramp_into_peak: bool,
+    /// How much neighbours should differ in light, colour and place: 0 flows
+    /// from like to like, 100 jumps from night to snow.
+    #[serde(default = "some_contrast")]
+    pub contrast: u8,
+    /// End where the film began, so that the story closes.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub ring: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub accents: Accents,
     pub title: TitlePlan,
 }
 
@@ -139,11 +183,12 @@ pub enum TemplateError {
 
 const MOODS: [&str; 5] = ["epic", "calm", "warm", "dark", "bright"];
 
-const BUNDLED: [&str; 13] = [
+const BUNDLED: [&str; 14] = [
     include_str!("../templates/odhalenie.json"),
     include_str!("../templates/zlata-hodina.json"),
     include_str!("../templates/pokojna-krajina.json"),
     include_str!("../templates/cestovatelsky-dennik.json"),
+    include_str!("../templates/showreel.json"),
     include_str!("../templates/energia.json"),
     include_str!("../templates/speed-ramp.json"),
     include_str!("../templates/do-rytmu.json"),
@@ -211,12 +256,16 @@ impl Template {
         }
         match effects {
             Effects::None => {
+                self = self.with_accents(Accents::None);
                 self.still_motion = false;
                 self.ramp_into_peak = false;
                 self.title.animation = TitleAnimation::Own;
             }
             Effects::AsTemplate => {}
             Effects::Many => {
+                if self.accents == Accents::Soft {
+                    self.accents = Accents::Full;
+                }
                 self.still_motion = true;
                 self.ramp_into_peak = true;
                 if self.title.animation == TitleAnimation::Own {
@@ -226,6 +275,24 @@ impl Template {
                         TitleStyle::Bold => TitleAnimation::Slam,
                         TitleStyle::Caption => TitleAnimation::Typing,
                     };
+                }
+            }
+        }
+        self
+    }
+
+    /// The same film with the sounds of the edit as the person wants them.
+    #[must_use]
+    pub fn with_accents(mut self, accents: Accents) -> Self {
+        self.accents = accents;
+        match accents {
+            Accents::None => self.acts.iter_mut().for_each(|a| a.breath = false),
+            Accents::Soft => {}
+            Accents::Full => {
+                if self.acts.iter().all(|a| !a.breath) {
+                    for act in self.acts.iter_mut().skip(1).filter(|a| a.peak) {
+                        act.breath = true;
+                    }
                 }
             }
         }
@@ -263,6 +330,15 @@ impl Template {
         }
         if self.look_strength > 100 || self.grain > 100 || self.vignette > 100 {
             return bad("look_strength, grain and vignette go from 0 to 100");
+        }
+        if self.contrast > 100 {
+            return bad("contrast goes from 0 to 100");
+        }
+        if self.acts.first().is_some_and(|a| a.breath) {
+            return bad("the first act has nothing before it to hold its breath");
+        }
+        if self.accents == Accents::None && self.acts.iter().any(|a| a.breath) {
+            return bad("a breath needs accents soft or full");
         }
         if self.fade_in_ms > 8000 || self.fade_out_ms > 8000 {
             return bad("fades may last up to 8000 ms");

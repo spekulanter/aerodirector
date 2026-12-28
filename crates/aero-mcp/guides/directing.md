@@ -19,6 +19,25 @@ Roles: `opening` sets the scene (calm, wide or mysterious), `build` carries forw
 - Do not show the same place from the same height twice.
 - Keep people only when the film is about them.
 
+## Decide first: does it flow or does it hit?
+Look at the footage and choose one. Mixing both makes a film without character.
+
+**It flows** (nature, water, sunset, memories): neighbours are alike in light and colour, movement goes on across the cut, shots are 4 to 8 seconds, dissolves are fine, the edit itself is silent (`accents` none).
+
+**It hits** (city, cars, sport, many different places): what a professional showreel does, measured:
+- Only hard cuts. No transition effect at all. The power comes from what stands next to each other.
+- One shot is one bar of the music, about 2.5 seconds; now and then two beats or two bars. The important cuts are on the first beat of a bar.
+- Neighbours are opposites: night then snow, fire then ice, inside then summit, fast then still. `look_at_footage` says `light` for this ("dark", "bright, cold"). Never two of the same place in a row, except on purpose near the end.
+- The shot is already moving when it comes in and still moving when it goes; cut away before the move ends. A shot that gets faster (`ramp` speed_up) leads into the cut.
+- After three or four fast shots give one calm wide shot, or nothing feels fast any more.
+
+## A story, also without people
+1. Open with a question: something dark, half hidden or close, quiet music, one bar. Not the best picture.
+2. The first drop answers it: the music comes in with the brightest or strongest shot (`breath` on that clip).
+3. Travel: each shot goes somewhere new. Let a motif come back two or three times (the tower, the river, the road); it ties the film together.
+4. Breathe before the high point, then the best shots.
+5. Come home: a long, wide, slow picture of the place where the film began, best in another light, with the name over it (`sign_off`). It may be three or four times as long as the others.
+
 ## Length
 15 to 30 s is a teaser, 45 to 75 s a short film, 90 to 150 s only with really varied footage. A shorter film of strong shots beats a longer one. About one shot per 3 to 5 s for calm films, 1 to 2 s for energetic ones.
 

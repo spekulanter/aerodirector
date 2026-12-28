@@ -16,7 +16,7 @@ use aero_core::{
     time::FrameRate,
 };
 use aero_media::runner::quiet_command;
-use aero_planner::{FilmApplyError, FilmError, FilmPlan};
+use aero_planner::{FilmApplyError, FilmError, FilmPlan, settle_sounds};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
@@ -470,8 +470,7 @@ impl ReadyEdges {
             return Err(FilmError::Protected(own).into());
         }
         let mut film = self.around(session, plan.arrangement(), edges, true)?;
-        // Sounds belong to what the videos show, not to one film.
-        film.sounds = now.sounds;
+        film.sounds = settle_sounds(now.sounds, film.sounds);
         Ok(session.arrange(expected, &film)?)
     }
 

@@ -38,6 +38,7 @@ fn rhythm(file: &str) -> Option<Beats> {
         at_ms: found.beats_ms,
         first_bar: found.first_bar,
         peak_ms: found.peak_ms,
+        energy: found.energy,
     })
 }
 
@@ -93,6 +94,7 @@ fn main() {
         picks: vec![],
         title: title.clone(),
         subtitle: String::new(),
+        sign_off: String::new(),
         music: (music != "-").then(|| FilmMusicChoice {
             file: music.clone(),
             volume_db_tenths: 0,

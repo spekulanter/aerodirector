@@ -134,8 +134,18 @@ and an AI director that can do everything both can.
       effects (beat pulse, beat shake, miniature, dream, sunlight), five speed ramps with a freeze
       frame, snap zoom and horizon roll, five more templates (13 in all). The preview draws the same
       formulas as the export (`player/effects.ts` and `aero-render/src/effects.rs`, `joins.rs`).
-- [ ] Own speed curves with several points, moving graphics (arrows, place markers, lines), sound
-      effects, stabilisation, frame interpolation for slow motion.
+- [x] Music in parts with a volume curve, and a second track with the sounds of what the pictures
+      show, suggested by the AI and made by GPT.
+- [x] A third track with the sounds of the edit itself: nine accents made by the app
+      (`crates/aero-music/src/accents.rs`) that stay on their cuts, and the breath before a drop
+      (music behind a wall, a rise, a hit). Learnt from a professional showreel together with
+      cutting by contrast, ending where the film began and a name over the last picture; the
+      Showreel template does all of it, the others as much as suits them (14 templates in all).
+      A breath comes only where the music is strong after the cut (energy of the beats), and muffled
+      music goes with its cut when the film changes.
+- [x] Padding in the sound mix has a fixed end; without one FFmpeg now and then never finished.
+- [ ] Own speed curves with several points, moving graphics (arrows, place markers, lines),
+      stabilisation, frame interpolation for slow motion.
 - [ ] Installer, shortcuts, accessibility.
 
 ## Status

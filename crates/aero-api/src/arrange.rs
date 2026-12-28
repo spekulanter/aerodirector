@@ -207,6 +207,11 @@ impl ProjectSession {
         let sounds: Vec<Sound> = film
             .sounds
             .iter()
+            // An accent without its cut would be heard no more.
+            .filter(|s| {
+                s.cut()
+                    .is_none_or(|id| film.clips.iter().any(|c| c.clip_id == id))
+            })
             .map(|wanted| {
                 let before = now.sounds.iter().find(|s| s.id == wanted.id);
                 Sound {

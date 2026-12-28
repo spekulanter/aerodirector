@@ -13,7 +13,7 @@
 
 use aero_api::{MediaDescriptor, Resolution};
 use aero_core::{
-    ids::MediaId,
+    ids::{ClipId, MediaId},
     source::ExactTime,
     time::{FrameRate, Rational32, SeqTime, SrcTime},
 };
@@ -489,6 +489,7 @@ fn default_export_is_silent() {
     create_video_with_audio(&ff, &source, 30, true);
 
     let segment = RenderSegment {
+        clip_id: ClipId(1),
         media_id: MediaId(1),
         source_in: ExactTime::ZERO,
         source_out: ExactTime::new(30 * 1001, 30_000).unwrap(),
@@ -602,6 +603,7 @@ fn source_audio_export_includes_audio_stream() {
     create_video_with_audio(&ff, &source, 30, true);
 
     let segment = RenderSegment {
+        clip_id: ClipId(1),
         media_id: MediaId(1),
         source_in: ExactTime::ZERO,
         source_out: ExactTime::new(30 * 1001, 30_000).unwrap(),
@@ -739,6 +741,7 @@ fn mixed_audio_timeline_synthesizes_silence() {
 
     // Build timeline: 30 frames with audio + 30 frames silent
     let segment1 = RenderSegment {
+        clip_id: ClipId(1),
         media_id: MediaId(1),
         source_in: ExactTime::ZERO,
         source_out: ExactTime::new(30 * 1001, 30_000).unwrap(),
@@ -764,6 +767,7 @@ fn mixed_audio_timeline_synthesizes_silence() {
     };
 
     let segment2 = RenderSegment {
+        clip_id: ClipId(1),
         media_id: MediaId(2),
         source_in: ExactTime::ZERO,
         source_out: ExactTime::new(30 * 1001, 30_000).unwrap(),
@@ -996,6 +1000,7 @@ fn audio_trim_matches_video_trim() {
 
     // Trim to frames 30-60 (middle third = ~1 second)
     let segment = RenderSegment {
+        clip_id: ClipId(1),
         media_id: MediaId(1),
         source_in: ExactTime::new(30 * 1001, 30_000).unwrap(),
         source_out: ExactTime::new(60 * 1001, 30_000).unwrap(),
@@ -1130,6 +1135,7 @@ fn audio_trim_with_offset_over_one_second() {
     // This should produce atrim=start=2.0020:end=3.0030
     // But the buggy format produces atrim=start=0.20020:end=0.30030
     let segment = RenderSegment {
+        clip_id: ClipId(1),
         media_id: MediaId(1),
         source_in: ExactTime::new(60 * 1001, 30_000).unwrap(), // ~2 seconds
         source_out: ExactTime::new(90 * 1001, 30_000).unwrap(), // ~3 seconds
@@ -1286,6 +1292,7 @@ fn render_with_audio_params(
     create_video_with_audio(ff, &source, frames, true);
 
     let segment = RenderSegment {
+        clip_id: ClipId(1),
         media_id: MediaId(1),
         source_in: ExactTime::ZERO,
         source_out: ExactTime::new((frames * 1001).into(), 30_000).unwrap(),
@@ -1544,6 +1551,7 @@ fn sub_millisecond_fade_preserved_in_filter_script() {
     create_video_with_audio(&ff, &source, frames, true);
 
     let segment = RenderSegment {
+        clip_id: ClipId(1),
         media_id: MediaId(1),
         source_in: ExactTime::ZERO,
         source_out: ExactTime::new((frames * 1001).into(), 30_000).unwrap(),

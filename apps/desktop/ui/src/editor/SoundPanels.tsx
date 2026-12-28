@@ -10,11 +10,13 @@ import {
   changePart,
   changeSound,
   heard,
+  isMuffled,
   levelOf,
   LOUDEST,
   playIn,
   QUIETEST,
   setLevel,
+  setMuffled,
   soundName,
   stretches,
   swapSound,
@@ -129,6 +131,24 @@ export function MusicPanel({ music, index, onMusic }: { music: FilmMusic; index:
           value={fadeOut === null ? closing : Math.round(fadeOut / 100)}
           onChange={(v) => set('Stíšenie hudby', (m) => ({ ...m, shape: { ...m.shape, fadeOut: v === closing ? null : v * 100 } }))}
         />
+        {here.file !== null && (
+          <label className="field check">
+            <input
+              type="checkbox"
+              checked={isMuffled(music.shape, here)}
+              onChange={(e) => {
+                const on = e.target.checked;
+                set('Tlmená hudba', (m) => ({ ...m, shape: setMuffled(m.shape, here.from, here.to, on) }));
+              }}
+            />
+            <span>Tlmená, ako spoza steny</span>
+          </label>
+        )}
+        {music.shape.muffled.length > 0 && !isMuffled(music.shape, here) && (
+          <Button tone="quiet" onClick={() => set('Tlmená hudba', (m) => ({ ...m, shape: { ...m.shape, muffled: [] } }))}>
+            Zrušiť tlmené miesta
+          </Button>
+        )}
         {volume.length > 0 && (
           <Button tone="quiet" onClick={() => set('Hlasitosť hudby', (m) => ({ ...m, shape: { ...m.shape, volume: [] } }))}>
             Zrušiť zmeny hlasitosti v čase
@@ -171,7 +191,9 @@ export function MusicPanel({ music, index, onMusic }: { music: FilmMusic; index:
 }
 
 export function SoundPanel({ sound }: { sound: FilmSound }) {
-  const { film, video, sounds, apply, clock, duplicate, say } = useFilm();
+  const { film, video, sounds: library, accents, apply, clock, duplicate, say } = useFilm();
+  const ofEdit = sound.place.kind === 'cut';
+  const sounds = ofEdit ? accents : library;
   const set = (values: Partial<FilmSound>) => apply('Zvuk', (f) => changeSound(f, sound.id, values), { join: true });
   const times = heard(film, video).filter((h) => h.sound.id === sound.id);
   const [first] = times;
@@ -187,7 +209,7 @@ export function SoundPanel({ sound }: { sound: FilmSound }) {
   return (
     <>
       <header className="inspector-head">
-        <h2>Zvuk</h2>
+        <h2>{ofEdit ? 'Zvuk strihu' : 'Zvuk'}</h2>
         <p>
           {first
             ? `Počuť ho od ${secondText(first.at)} do ${secondText(first.at + first.length)}${times.length > 1 ? `, spolu ${times.length}-krát` : ''}.`
@@ -232,7 +254,18 @@ export function SoundPanel({ sound }: { sound: FilmSound }) {
           value={sound.side}
           onChange={(side) => set({ side })}
         />
-        <Pick
+        {place.kind === 'cut' && (
+          <Slider
+            label="Posun od strihu"
+            min={-30}
+            max={30}
+            neutral={0}
+            text={(v) => (v === 0 ? 'presne na ňom' : secondsOf(v))}
+            value={Math.round(place.offset / 100)}
+            onChange={(v) => set({ place: { ...place, offset: v * 100 } })}
+          />
+        )}
+        {place.kind !== 'cut' && <Pick
           label="Patrí"
           value={place.kind}
           options={(Object.keys(ties) as Tie[]).map((value) => ({ value, text: ties[value].text }))}
@@ -240,8 +273,10 @@ export function SoundPanel({ sound }: { sound: FilmSound }) {
             if (first) apply('Zvuk', (f) => tieSound(f, video, sound.id, kind));
             else say({ text: 'Najprv vráť do filmu záber, ku ktorému zvuk patrí.', tone: 'warn' });
           }}
-        />
-        <p className="hint">{ties[place.kind].about}</p>
+        />}
+        <p className="hint">
+          {place.kind === 'cut' ? 'Drží sa strihu, aj keď film skrátiš alebo zábery presunieš.' : ties[place.kind].about}
+        </p>
         {place.kind === 'moment' && sound.length > 200 && (
           <Slider
             label="Moment v nahrávke"
@@ -269,7 +304,7 @@ export function SoundPanel({ sound }: { sound: FilmSound }) {
         <Pick
           label="Nahrávka"
           value={sound.file}
-          options={files.map((file) => ({ value: file, text: soundName(file) }))}
+          options={files.map((file) => ({ value: file, text: accents.find((a) => a.file === file)?.name ?? soundName(file) }))}
           onChange={(file) => {
             const item = sounds.find((s) => s.file === file);
             if (item) apply('Iný zvuk', (f) => swapSound(f, video, sound.id, item));

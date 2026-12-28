@@ -289,7 +289,13 @@ impl Studio {
             let sound = if has_sound { "0:a:0" } else { "1:a:0" };
             command
                 .args(["-map", "0:v:0", "-map", sound, "-vf", &filter])
-                .args(["-af", "aresample=48000,apad", "-ac", "2", "-shortest"])
+                .args([
+                    "-af",
+                    "aresample=48000,apad=whole_dur=60",
+                    "-ac",
+                    "2",
+                    "-shortest",
+                ])
                 .arg("-c:v")
                 .args(encoder)
                 .args(["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"])

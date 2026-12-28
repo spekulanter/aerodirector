@@ -122,6 +122,58 @@ async fn music_and_sounds_follow_the_film() {
     assert_eq!(film["sounds"].as_array().unwrap().len(), 1);
     assert_eq!(film["sounds"][0]["volume_db"], json!(-4));
     assert!(film["music"].get("parts").is_none() && film["music"].get("fade_out").is_none());
+
+    // The music holds its breath and drops at the second clip, one more accent
+    // comes and goes, and all of it goes with the clip.
+    let quiet = json!({"steps": [{"do": "breath", "clip": "c1"}]});
+    let quiet = ask(&c, "edit_film", quiet).await;
+    assert!(quiet.failed && quiet.value.to_string().contains("quiet"));
+    good(
+        &c,
+        "edit_film",
+        json!({"steps": [
+            // The recording is loud around its twentieth second.
+            {"do": "music", "file": "jazero.wav", "start": 15.2},
+            {"do": "breath", "clip": "c1", "seconds": 2},
+            {"do": "accent", "clip": "c1", "accent": "shimmer", "volume_db": -3},
+        ]}),
+    )
+    .await;
+    let film = good(&c, "get_project", json!({})).await;
+    assert_eq!(film["music"]["muffled"], json!([[2.004, 4.004]]));
+    let accents = |film: &serde_json::Value| -> Vec<String> {
+        let all = film["sounds"].as_array().unwrap().iter();
+        all.filter(|s| s["tied"] == "cut" && s["clip"] == "c1")
+            .map(|s| s["file"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(accents(&film).len(), 4, "{film}");
+    let session = host.session.lock().unwrap().clone().unwrap();
+    let (_, missing) = host.studio.film_sound(&session).unwrap().unwrap();
+    assert_eq!(missing, 0);
+
+    // A shorter film: the breath goes with its cut.
+    let shorter = json!({"steps": [{"do": "trim", "clip": "c2", "seconds": 3}]});
+    good(&c, "edit_film", shorter).await;
+    let film = good(&c, "get_project", json!({})).await;
+    assert_eq!(film["music"]["muffled"], json!([[1.003, 3.003]]));
+    good(
+        &c,
+        "edit_film",
+        json!({"steps": [
+            {"do": "accent", "clip": "c1", "accent": "none"},
+        ]}),
+    )
+    .await;
+    let film = good(&c, "get_project", json!({})).await;
+    assert!(accents(&film).is_empty() && film["music"].get("muffled").is_none());
+    let unknown = ask(
+        &c,
+        "edit_film",
+        json!({"steps": [{"do": "accent", "clip": "c1", "accent": "bum"}]}),
+    )
+    .await;
+    assert!(unknown.failed);
     ct.cancel();
 }
 
@@ -153,7 +205,9 @@ async fn ideas_are_shown_and_change_nothing() {
     assert!(refused.failed && refused.value.to_string().contains("sound 2"));
 
     let trim = json!({"title": "Kratší koniec", "why": "Záber stojí.", "steps": [{"do": "trim", "clip": "c1", "seconds": 3}]});
-    good(&c, "suggest_edits", json!({"ideas": [trim]})).await;
+    // A client that writes its steps as text is understood too.
+    let written = json!({"title": "Tichšie", "why": "Pokoj.", "steps": [r#"{"do": "speed", "clip": "c1", "percent": 80}"#]});
+    good(&c, "suggest_edits", json!({"ideas": [trim, written]})).await;
     let wrong =
         json!({"title": "x", "why": "y", "steps": [{"do": "trim", "clip": "c9", "seconds": 3}]});
     let refused = ask(&c, "suggest_edits", json!({"ideas": [trim, wrong]})).await;
@@ -169,6 +223,8 @@ async fn ideas_are_shown_and_change_nothing() {
         (sounds[0].at_ms, sounds[0].length_ms, sounds[1].db_tenths),
         (2500, 5000, -30)
     );
-    assert!(matches!(&ideas[1], Ideas::Edits(e) if e[0].title == "Kratší koniec"));
+    assert!(
+        matches!(&ideas[1], Ideas::Edits(e) if e[0].title == "Kratší koniec" && e[1].steps[0]["do"] == "speed")
+    );
     ct.cancel();
 }

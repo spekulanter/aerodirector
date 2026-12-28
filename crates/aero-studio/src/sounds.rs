@@ -1,7 +1,9 @@
 //! The sound library, and which sound belongs to which moment of the film.
 
 use crate::{
-    Studio, file_fingerprint,
+    Studio,
+    accents::ACCENTS,
+    file_fingerprint,
     music::{MusicError, is_music_name, store_in_library},
 };
 use aero_api::{MediaDescriptor, ProjectSession};
@@ -59,6 +61,10 @@ pub struct SoundCard {
     pub to_ms: u32,
     /// The loudest moment, or where a bang begins.
     pub cue_ms: u32,
+    /// Fades that let it come and go as something that happens. Short when the
+    /// recording does it by itself.
+    pub rise_ms: u32,
+    pub fall_ms: u32,
     /// Loudness from 0 to 100, evenly spread over the file.
     pub wave: Vec<u8>,
 }
@@ -88,6 +94,8 @@ struct Heard {
     from_ms: u32,
     to_ms: u32,
     cue_ms: u32,
+    rise_ms: u32,
+    fall_ms: u32,
     /// Loudest four tenths of a second, in tenths of a decibel.
     loud_tenths: i32,
     wave: Vec<u8>,
@@ -129,7 +137,8 @@ fn hear(samples: &[f32]) -> Option<Heard> {
     }
     // A bang is much louder than what is around it, a passing car is not.
     let (bang, peak) = loudest(power.iter().copied());
-    let cue = if peak > 6.0 * around(&power, bang, 30) {
+    let is_bang = peak > 6.0 * around(&power, bang, 30);
+    let cue = if is_bang {
         let start = power[..=bang]
             .iter()
             .rposition(|p| *p < peak / 30.0)
@@ -142,6 +151,15 @@ fn hear(samples: &[f32]) -> Option<Heard> {
     let audible = |i: &usize| decibels(around(&power, *i, 2)) > quiet;
     let first = (0..power.len()).find(audible).unwrap_or(0);
     let last = (0..power.len()).rev().find(audible).unwrap_or(0);
+    // A recording that begins or ends almost as loud as it gets has no moment
+    // of its own: it passes in its middle, and fades make it come and go.
+    let open = |at: usize| !is_bang && decibels(around(&power, at, 10)) > decibels(loud) - 9.0;
+    let (rises, falls) = (!open(first + 10), !open(last.saturating_sub(10)));
+    let audible = last.saturating_sub(first);
+    let cue = match (rises, falls) {
+        (true, true) => cue,
+        _ => cue.clamp(first + audible * 7 / 20, first + audible * 13 / 20),
+    };
     let length_ms = u32::try_from(samples.len() as u64 * 1000 / u64::from(RATE)).ok()?;
     let ms = |step: usize| (step as u32 * 10).min(length_ms);
     let points = power.len().div_ceil(WAVE_POINTS).max(1);
@@ -150,6 +168,8 @@ fn hear(samples: &[f32]) -> Option<Heard> {
         from_ms: ms(first.saturating_sub(4)),
         to_ms: ms(last + 12),
         cue_ms: ms(cue),
+        rise_ms: if rises { 30 } else { ms(cue - first) * 4 / 5 },
+        fall_ms: if falls { 250 } else { ms(last - cue) * 4 / 5 },
         loud_tenths: (decibels(loud) * 10.0).round() as i32,
         wave: power
             .chunks(points)
@@ -178,12 +198,12 @@ impl Studio {
 
     /// Where a sound is. Only plain names of files in the library are taken.
     pub fn sound_path(&self, name: &str) -> Result<PathBuf, MusicError> {
-        let path = self.places().sounds.join(name);
-        if is_music_name(name) && path.is_file() {
-            Ok(path)
-        } else {
-            Err(MusicError::Unknown(name.to_owned()))
-        }
+        let library = &self.places().sounds;
+        [library.clone(), library.join(ACCENTS)]
+            .into_iter()
+            .map(|folder| folder.join(name))
+            .find(|path| is_music_name(name) && path.is_file())
+            .ok_or_else(|| MusicError::Unknown(name.to_owned()))
     }
 
     pub fn sound(&self, name: &str) -> Result<SoundCard, MusicError> {
@@ -198,6 +218,8 @@ impl Studio {
             from_ms: heard.from_ms,
             to_ms: heard.to_ms,
             cue_ms: heard.cue_ms,
+            rise_ms: heard.rise_ms,
+            fall_ms: heard.fall_ms,
             wave: heard.wave,
         })
     }
@@ -210,6 +232,11 @@ impl Studio {
             .collect()
     }
 
+    /// Loudness over the file, or nothing when it cannot be read.
+    pub(crate) fn wave_of(&self, path: &Path) -> Vec<u8> {
+        self.hear_file(path).map_or_else(Vec::new, |h| h.wave)
+    }
+
     /// Listen to a sound, or remember what was heard last time. `None` when it
     /// cannot be read or is silent.
     fn hear_file(&self, path: &Path) -> Option<Heard> {
@@ -217,7 +244,7 @@ impl Studio {
             .places()
             .cache
             .join("sound")
-            .join(format!("{}-1.json", file_fingerprint(path)));
+            .join(format!("{}-2.json", file_fingerprint(path)));
         if let Some(known) = std::fs::read(&store)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Heard>(&bytes).ok())
@@ -390,8 +417,8 @@ pub fn sound_from(
         place,
         db_tenths: db_tenths.clamp(QUIETEST, LOUDEST),
         side: 0,
-        fade_in_ms: if moment { 30 } else { 600 },
-        fade_out_ms: if moment { 250 } else { 900 },
+        fade_in_ms: if moment { card.rise_ms } else { 600 },
+        fade_out_ms: if moment { card.fall_ms } else { 900 },
         duck_tenths: if moment { 30 } else { 0 },
         protected: false,
     }
@@ -436,6 +463,7 @@ mod tests {
         assert!(heard.cue_ms.abs_diff(5000) < 250, "{heard:?}");
         assert!((2500..3700).contains(&heard.from_ms), "{heard:?}");
         assert!((6300..7500).contains(&heard.to_ms), "{heard:?}");
+        assert_eq!((heard.rise_ms, heard.fall_ms), (30, 250));
     }
 
     #[test]
@@ -450,6 +478,16 @@ mod tests {
         });
         let heard = hear(&bang).unwrap();
         assert!(heard.cue_ms.abs_diff(2000) <= 20, "{heard:?}");
+        assert_eq!((heard.rise_ms, heard.fall_ms), (30, 250));
+    }
+
+    #[test]
+    fn a_car_that_never_leaves_is_made_to_pass() {
+        // Ever louder until the recording stops.
+        let car = noise(4.0, |t| 0.05 + 0.04 * t);
+        let heard = hear(&car).unwrap();
+        assert!((2400..2700).contains(&heard.cue_ms), "{heard:?}");
+        assert!((900..1200).contains(&heard.fall_ms), "{heard:?}");
     }
 
     #[test]

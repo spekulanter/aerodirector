@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import type { WishedEffects, WishedPace } from '../bindings.ts';
+import type { WishedAccents, WishedEffects, WishedPace } from '../bindings.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { roleText, useCrew } from '../ai/crew.tsx';
 import { Button, Segment } from '../ui/parts.tsx';
@@ -19,6 +19,10 @@ export interface Wish {
   music: string;
   pace: WishedPace;
   effects: WishedEffects;
+  /** Whooshes, risers and hits on the cuts. */
+  accents: WishedAccents;
+  /** A name over the last picture. */
+  signOff: string;
   /** Null keeps what the film has. */
   intro: string | null;
   outro: string | null;
@@ -33,6 +37,11 @@ const EFFECTS: { value: WishedEffects; text: string }[] = [
   { value: 'none', text: 'Žiadne' },
   { value: 'style', text: 'Podľa štýlu' },
   { value: 'many', text: 'Veľa' },
+];
+const ACCENTS: { value: WishedAccents; text: string }[] = [
+  { value: 'style', text: 'Podľa štýlu' },
+  { value: 'full', text: 'Výrazné' },
+  { value: 'none', text: 'Bez' },
 ];
 
 const LENGTHS = ['15', '30', '60', '90', '180'] as const;
@@ -123,6 +132,16 @@ export function MakePanel({
           <span>Efekty</span>
           <Segment label="Efekty" value={wish.effects} options={EFFECTS} onChange={(effects) => onWish({ ...wish, effects })} />
         </div>
+        <label className="field row" title="Švihy, nábehy a nárazy presne na strihoch">
+          <span>Zvuky</span>
+          <select value={wish.accents} onChange={(e) => onWish({ ...wish, accents: e.target.value as WishedAccents })}>
+            {ACCENTS.map((a) => (
+              <option key={a.value} value={a.value}>
+                {a.text}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
       <div className="make-bar">
         <label className="field row">
@@ -152,6 +171,16 @@ export function MakePanel({
             placeholder={t.titleHint}
             value={wish.title}
             onChange={(e) => onWish({ ...wish, title: e.target.value })}
+          />
+        </label>
+        <label className="field row grow">
+          <span>Podpis</span>
+          <input
+            type="text"
+            maxLength={60}
+            placeholder="Na konci filmu"
+            value={wish.signOff}
+            onChange={(e) => onWish({ ...wish, signOff: e.target.value })}
           />
         </label>
         <Button

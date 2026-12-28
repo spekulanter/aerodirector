@@ -6,12 +6,14 @@ use aero_analysis::{
 use aero_api::{EditRequest, MediaDescriptor, ProjectSession, Resolution, ShotNote, ShotRole};
 use aero_core::{
     ids::{ClipId, MediaId, ProjectId},
+    sound::Accent,
     style::{ClipEffect, SpeedRamp},
     time::{FrameRate, Rational32, SrcTime},
 };
 use aero_planner::{
     Beats, Effects, FilmApplyError, FilmError, FilmMusicChoice, FilmPlan, FilmRequest, FilmShot,
     Pace, Pick, SAME_PICTURE, Template, apply_film, film_shots, is_smooth, next_clip_id, plan_film,
+    sound_of,
 };
 use aero_render::{OutputResolution, RenderGraph};
 
@@ -79,6 +81,8 @@ fn footage(videos: u64) -> (Vec<MediaDescriptor>, Vec<(MediaId, AnalysisReport)>
                     },
                     score: 900 - (n * 40) as u16,
                     issues: vec![],
+                    light: 60 + ((m.id.0 * 37 + n * 53) % 140) as u8,
+                    warmth: ((m.id.0 * 13 + n * 17) % 40) as i16 - 20,
                     key_frame: n * 300 + 150,
                     fingerprint: picture(m.id.0 * 100 + n),
                 })
@@ -122,6 +126,7 @@ fn request(id: &str, seconds: u32) -> FilmRequest {
         picks: vec![],
         title: String::new(),
         subtitle: String::new(),
+        sign_off: String::new(),
         music: None,
     }
 }
@@ -135,6 +140,7 @@ fn music() -> FilmMusicChoice {
             at_ms: (0..200).map(|b| 200 + b * 600).collect(),
             first_bar: 1,
             peak_ms: 200 + 65 * 600,
+            energy: vec![],
         },
     }
 }
@@ -408,6 +414,7 @@ fn a_clip_avoids_the_moment_when_the_camera_jerks() {
             clipped_per_mille: 0,
             sharpness: 900,
             motion: 10,
+            warmth: 0,
             track: if n < 4 { Track::Lost } else { Track::Ok(calm) },
             telemetry: None,
         })
@@ -504,6 +511,98 @@ fn templates_bring_ramps_and_effects_where_the_footage_allows_them() {
     );
     let plain = film("miniaturny-svet", Effects::None);
     assert!(plain.clips.iter().all(|c| c.effect == ClipEffect::None));
+}
+
+/// Mean difference between neighbours in light and colour.
+fn jumps(plan: &FilmPlan, shots: &[FilmShot]) -> i64 {
+    let find = |id: &str| shots.iter().find(|s| s.id == id).unwrap();
+    let pairs = plan.clips.windows(2);
+    let count = pairs.len() as i64;
+    pairs
+        .map(|w| find(&w[0].shot).contrast_to(find(&w[1].shot)))
+        .sum::<i64>()
+        / count
+}
+
+#[test]
+fn a_showreel_hits_by_contrast_and_holds_its_breath_before_a_drop() {
+    let (clips, reports) = footage(8);
+    let shots = film_shots(&clips, &reports, &[]);
+    let mut wish = request("showreel", 45);
+    wish.music = Some(music());
+    wish.sign_off = "Moje lety".into();
+    let plan = plan_film(&wish, &shots).unwrap();
+    check_clips(&plan, &shots);
+    assert!(plan.clips.iter().all(|c| c.transition_frames == 0));
+
+    // Two drops: a bar of muffled music that ends exactly at a cut, with a
+    // rise into it and a hit on it.
+    assert_eq!(plan.muffled.len(), 2, "{:?}", plan.muffled);
+    let mut at = 0u64;
+    let cuts: Vec<(ClipId, u64)> = plan
+        .clips
+        .iter()
+        .map(|c| {
+            let here = at;
+            at += c.frames;
+            (c.clip_id, here * 1001 / 30)
+        })
+        .collect();
+    for (from, to) in &plan.muffled {
+        let (clip, _) = cuts
+            .iter()
+            .find(|(_, ms)| ms.abs_diff(u64::from(*to)) <= 2)
+            .expect("the music comes back at a cut");
+        assert!((1000..4000).contains(&(to - from)));
+        let here: Vec<Accent> = plan
+            .accents
+            .iter()
+            .filter(|a| a.clip_id == *clip)
+            .map(|a| a.accent)
+            .collect();
+        assert!(here.contains(&Accent::Riser) && here.contains(&Accent::Impact));
+    }
+    let end = plan.sign_off.as_ref().unwrap();
+    assert_eq!(end.at_frame + end.frames, plan.frames);
+    assert!(end.at_frame > plan.frames - plan.clips.last().unwrap().frames);
+
+    // A drop into quiet music would hit nothing, there the edit only knocks.
+    let mut quiet = wish.clone();
+    if let Some(m) = &mut quiet.music {
+        m.beats.energy = (0..200).map(|b| if b < 65 { 80 } else { 900 }).collect();
+    }
+    let quiet = plan_film(&quiet, &shots).unwrap();
+    assert_eq!(quiet.muffled.len(), 1, "{:?}", quiet.muffled);
+    let first = quiet.accents.first().unwrap().accent;
+    assert_eq!(first, Accent::Reverse);
+
+    // The same footage flows in a calm film, which stays silent at its cuts.
+    let calm = plan_film(&request("pokojna-krajina", 45), &shots).unwrap();
+    assert!(calm.accents.is_empty() && calm.muffled.is_empty());
+    let (hits, flows) = (jumps(&plan, &shots), jumps(&calm, &shots));
+    assert!(hits > flows + 40, "{hits} and {flows}");
+
+    // Nobody hears an edit that was asked to be plain.
+    let mut plain = request("showreel", 45);
+    plain.template = plain.template.tuned(Pace::AsTemplate, Effects::None);
+    let plain = plan_film(&plain, &shots).unwrap();
+    assert!(plain.accents.is_empty() && plain.muffled.is_empty());
+}
+
+#[test]
+fn moving_transitions_are_heard_and_soft_ones_are_not() {
+    use aero_core::model::TransitionKind as T;
+    assert_eq!(sound_of(T::WhipLeft), Some(Accent::Whoosh));
+    assert_eq!(sound_of(T::LightLeak), Some(Accent::Shimmer));
+    assert_eq!(sound_of(T::Fade), None);
+    let (clips, reports) = footage(8);
+    let shots = film_shots(&clips, &reports, &[]);
+    let plan = plan_film(&request("speed-ramp", 60), &shots).unwrap();
+    for (clip, before) in plan.clips.iter().skip(1).zip(&plan.clips) {
+        let heard = plan.accents.iter().any(|a| a.clip_id == clip.clip_id);
+        let wanted = clip.transition_frames > 0 && sound_of(clip.transition).is_some();
+        assert!(heard || !wanted, "{} after {}", clip.shot, before.shot);
+    }
 }
 
 #[test]

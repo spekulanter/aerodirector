@@ -2,6 +2,7 @@
 // shape comes from the app and from the demo folder.
 
 import type {
+  AccentCard,
   Arrangement,
   CreativeLook,
   ExactTime,
@@ -19,7 +20,7 @@ import { NO_ADJUST } from '../player/grade.ts';
 import type { Transition } from '../player/stage.ts';
 import { TRANSITIONS } from '../player/transitions.ts';
 import type { Clip, Film, FilmSound, Move, MusicShape, Rate, Ready, Shot, SoundPlace, Template, Track, Video } from './model.ts';
-import type { SoundItem } from './sounds.ts';
+import type { AccentItem, SoundItem } from './sounds.ts';
 
 /** The parts of what the engine sends that a film is made of. It leaves out
  * what has its usual value. */
@@ -141,6 +142,7 @@ function shapeOf(shape: EngineShape | undefined): MusicShape {
       blend: p.blend_ms ?? 0,
     })),
     volume: (shape?.volume ?? []).map((p) => ({ at: p.at_ms, tenths: p.db_tenths })),
+    muffled: (shape?.muffled ?? []).map((m) => ({ from: m.from_ms, to: m.to_ms })),
     fadeIn: shape?.fade_in_ms ?? null,
     fadeOut: shape?.fade_out_ms ?? null,
   };
@@ -148,6 +150,7 @@ function shapeOf(shape: EngineShape | undefined): MusicShape {
 
 export function placeOf(place: EnginePlace): SoundPlace {
   if (place.kind === 'film') return { kind: 'film', at: place.at_ms, length: place.length_ms };
+  if (place.kind === 'cut') return { kind: 'cut', clip: `c${number(place.clip_id)}`, offset: place.offset_ms ?? 0 };
   const video = number(place.media_id);
   return place.kind === 'moment'
     ? { kind: 'moment', video, frame: place.frame }
@@ -156,6 +159,7 @@ export function placeOf(place: EnginePlace): SoundPlace {
 
 export function placeTo(place: SoundPlace): EnginePlace {
   if (place.kind === 'film') return { kind: 'film', at_ms: place.at, length_ms: place.length };
+  if (place.kind === 'cut') return { kind: 'cut', clip_id: engineId('clp', Number(place.clip.slice(1))), offset_ms: place.offset };
   const media_id = engineId('med', place.video);
   return place.kind === 'moment'
     ? { kind: 'moment', media_id, frame: place.frame }
@@ -196,6 +200,8 @@ const soundTo = (s: FilmSound): Sound => ({
   protected: s.protected,
 });
 
+export const accentItem = (a: AccentCard, url: Url): AccentItem => ({ ...soundItem(a.sound, url), accent: a.accent, name: a.name });
+
 export const soundItem = (s: SoundCard, url: Url): SoundItem => ({
   file: s.file,
   url: url(s.path),
@@ -203,6 +209,8 @@ export const soundItem = (s: SoundCard, url: Url): SoundItem => ({
   from: s.from_ms,
   to: s.to_ms,
   cue: s.cue_ms,
+  rise: s.rise_ms,
+  fall: s.fall_ms,
   wave: s.wave,
 });
 
@@ -310,6 +318,7 @@ export function arrangementOf(film: Film): Arrangement {
       shape: {
         parts: music.shape.parts.map((p) => ({ at_ms: p.at, file_path: p.file, start_ms: p.start, blend_ms: p.blend })),
         volume: music.shape.volume.map((p) => ({ at_ms: p.at, db_tenths: p.tenths })),
+        muffled: music.shape.muffled.map((m) => ({ from_ms: m.from, to_ms: m.to })),
         fade_in_ms: music.shape.fadeIn,
         fade_out_ms: music.shape.fadeOut,
       },

@@ -138,6 +138,8 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
     music: 'auto',
     pace: 'style',
     effects: 'style',
+    accents: 'style',
+    signOff: '',
     intro: null,
     outro: null,
   });
@@ -181,6 +183,9 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
     else if (wish.music !== 'auto') parts.push(`Použi skladbu ${wish.music}.`);
     if (wish.intro && wish.intro !== 'none') parts.push(`Na začiatok daj intro ${wish.intro}.`);
     if (wish.outro && wish.outro !== 'none') parts.push(`Na koniec daj záver ${wish.outro}.`);
+    if (wish.accents === 'none') parts.push('Bez zvukov strihu.');
+    if (wish.accents === 'full') parts.push('Použi výrazné zvuky strihu.');
+    if (wish.signOff.trim()) parts.push(`Na konci nech je podpis „${wish.signOff.trim()}“.`);
     director.ask(parts.join(' '));
   };
   const make = async (replace_own: boolean) => {
@@ -190,9 +195,10 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
     const music = tracks.some((t) => t.file === wish.music) || !wish.music.includes('.') ? wish.music : 'auto';
     setMaking(true);
     setAtStake(0);
+    const { signOff, ...rest } = wish;
     try {
       await desk.take(() =>
-        engine.make({ ...wish, template, music, variant: variant.current, replace_own }),
+        engine.make({ ...rest, sign_off: signOff, template, music, variant: variant.current, replace_own }),
       );
       variant.current += 1;
       if (wish.music === 'auto' && tracks.length === 0) {

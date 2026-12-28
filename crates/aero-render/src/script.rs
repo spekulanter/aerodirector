@@ -266,7 +266,7 @@ pub(crate) fn build(
         let place = (seconds(under.start), seconds(under.end - under.start));
         let total = seconds(graph.total_frames);
         let chain = if music.mixed {
-            format!("asetpts=PTS-STARTPTS,apad,atrim=0:{total:.6}")
+            format!("asetpts=PTS-STARTPTS,apad=whole_dur={total:.6},atrim=0:{total:.6}")
         } else {
             music_chain(music, place, total, closing_fade(graph, &under))
         };
@@ -751,7 +751,9 @@ fn music_chain(
     }
     // Pad with silence if the music is shorter than its part, then trim to the
     // exact length because apad may extend beyond it.
-    filters.push_str(&format!(",apad,atrim=0:{long:.6},asetpts=PTS-STARTPTS"));
+    filters.push_str(&format!(
+        ",apad=whole_dur={long:.6},atrim=0:{long:.6},asetpts=PTS-STARTPTS"
+    ));
     if start > 0.0 {
         // Starting inside a track would click.
         filters.push_str(",afade=t=in:st=0:d=0.05");
@@ -762,11 +764,11 @@ fn music_chain(
     }
     if after > 0.0 {
         filters.push_str(&format!(
-            ",adelay={:.0}:all=1,apad,atrim=0:{total:.6}",
+            ",adelay={:.0}:all=1,apad=whole_dur={total:.6},atrim=0:{total:.6}",
             after * 1000.0
         ));
     } else if long < total {
-        filters.push_str(&format!(",apad,atrim=0:{total:.6}"));
+        filters.push_str(&format!(",apad=whole_dur={total:.6},atrim=0:{total:.6}"));
     }
     filters
 }

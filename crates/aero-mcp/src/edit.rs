@@ -6,7 +6,7 @@ use aero_core::{
     command::Edge,
     ids::ClipId,
     model::{CreativeLook, TransitionKind},
-    sound::{MusicShape, SoundPlace, Tune},
+    sound::{Accent, MusicShape, Sound, SoundPlace, Tune},
     source::ExactTime,
     style::{
         Bars, ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleAnimation, TitleDesign,
@@ -14,8 +14,8 @@ use aero_core::{
     },
     time::{FrameRate, SeqTime},
 };
-use aero_planner::{FilmShot, eaten, next_clip_id};
-use aero_render::soundtrack::music_span;
+use aero_planner::{FilmShot, PlannedAccent, eaten, next_clip_id};
+use aero_render::soundtrack::{cut_ms, music_span};
 use aero_studio::{Studio, Tie, film_graph, next_sound_id, place_at, sound_from};
 use rmcp::schemars;
 use serde::Deserialize;
@@ -26,7 +26,7 @@ use std::ops::Range;
 #[derive(Clone, Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Step {
-    /// add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music, music_part, music_volume, music_plain or sound.
+    /// add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent or breath.
     #[serde(rename = "do")]
     #[schemars(required)]
     pub action: String,
@@ -101,6 +101,10 @@ pub struct Step {
     pub duck_db: Option<Seconds>,
     /// music_part, music_volume: seconds of the change from one to the other.
     pub blend: Option<Seconds>,
+    /// music_muffle: false lets the music out again.
+    pub muffled: Option<bool>,
+    /// Sound of the cut into the clip: whoosh, swish, riser, reverse, drop, impact, boom, shimmer, glitch, or none.
+    pub accent: Option<String>,
 }
 
 /// Whole milliseconds that are not negative.
@@ -312,10 +316,13 @@ impl Desk<'_> {
                 tune.shape = MusicShape::default();
                 Ok(())
             })?],
+            "music_muffle" => vec![self.music_muffle(step)?],
             "sound" => vec![self.sound(step)?],
+            "accent" => vec![self.accent(step)?],
+            "breath" => self.breath(step)?,
             other => {
                 return Err(format!(
-                    "unknown step {other:?}; use add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music, music_part, music_volume, music_plain or sound"
+                    "unknown step {other:?}; use add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent or breath"
                 ));
             }
         };
@@ -737,6 +744,127 @@ impl Desk<'_> {
         })
     }
 
+    fn music_muffle(&self, step: &Step) -> Result<EditRequest, String> {
+        self.shaped(|tune, under| {
+            let (from, to) = Self::stretch(step, under)?;
+            let to = to.unwrap_or(under.end - under.start);
+            tune.shape
+                .set_muffled(from, to, step.muffled.unwrap_or(true));
+            Ok(())
+        })
+    }
+
+    /// Put a sound of the edit on the cut into a clip, or take all away.
+    fn accent(&self, step: &Step) -> Result<EditRequest, String> {
+        let clip_id = self.clip(step)?.clip_id;
+        let kind = needed(&step.accent, "accent")?.trim().to_lowercase();
+        if kind == "none" {
+            let mut sounds = self.session.sounds().to_vec();
+            sounds.retain(|s| s.cut() != Some(clip_id));
+            return Ok(EditRequest::SetSounds { sounds });
+        }
+        let planned = PlannedAccent {
+            clip_id,
+            accent: Accent::from_name(&kind)
+                .ok_or("unknown accent; guide \"editing\" lists them")?,
+            offset_ms: 0,
+            length_ms: step.seconds.map(|s| millis(s, "seconds")).transpose()?,
+            db_tenths: step.volume_db.map_or(Ok(0), tenths)?,
+        };
+        let sounds = self.studio.with_accent(self.session.sounds(), &planned)?;
+        Ok(EditRequest::SetSounds { sounds })
+    }
+
+    /// The moment before a drop: muffled music, a rise into the cut and a hit.
+    fn breath(&self, step: &Step) -> Result<Vec<EditRequest>, String> {
+        let clip_id = self.clip(step)?.clip_id;
+        let graph = film_graph(self.session)?;
+        let cut = cut_ms(&graph, clip_id).ok_or("the film does not show this clip")?;
+        let under = music_span(&graph, self.session.media_list());
+        let from = match step.seconds {
+            Some(length) => cut.saturating_sub(millis(length, "seconds")?),
+            // One bar of the music.
+            None => self
+                .studio
+                .bar_before(self.session, cut.saturating_sub(under.start))
+                .map_or_else(|| cut.saturating_sub(2000), |ms| ms + under.start),
+        }
+        .max(under.start);
+        if cut < from + 500 {
+            return Err("there is no room for a breath before this cut".into());
+        }
+        if !self
+            .studio
+            .is_strong_after(self.session, cut.saturating_sub(under.start))
+        {
+            return Err("the music is quiet after this cut, so the drop would hit nothing; take a cut where the music opens up (list_music tells the high point), or use the accents reverse and boom here".into());
+        }
+        let sounds = self
+            .studio
+            .with_breath(self.session.sounds(), clip_id, from, cut)?;
+        let mut requests = vec![EditRequest::SetSounds { sounds }];
+        if self.session.background_music().is_some() {
+            requests.push(self.shaped(|tune, under| {
+                tune.shape
+                    .set_muffled(from - under.start, cut - under.start, true);
+                Ok(())
+            })?);
+        }
+        Ok(requests)
+    }
+
+    /// Music that was muffled up to an accent on a cut goes with that cut when
+    /// the film `after` this edit has it somewhere else, and is clear again when
+    /// the clip or its accents are gone.
+    pub fn follow(&self, after: &ProjectSession) -> Result<Option<EditRequest>, String> {
+        let muffled = |s: &ProjectSession| s.background_music().map(|m| m.shape.muffled.clone());
+        let Some(old) = muffled(self.session).filter(|m| !m.is_empty()) else {
+            return Ok(None);
+        };
+        if muffled(after).as_ref() != Some(&old) {
+            return Ok(None);
+        }
+        let (before, now) = (film_graph(self.session)?, film_graph(after)?);
+        let begins =
+            |graph, session: &ProjectSession| music_span(graph, session.media_list()).start;
+        let (began, begin) = (begins(&before, self.session), begins(&now, after));
+        let mut moved = MusicShape::default();
+        for m in &old {
+            let held = self
+                .session
+                .sounds()
+                .iter()
+                .filter_map(Sound::cut)
+                .find(|c| cut_ms(&before, *c).is_some_and(|ms| ms.abs_diff(m.to_ms + began) <= 50));
+            let (from, to) = match held {
+                None => (m.from_ms, m.to_ms),
+                Some(clip) => match cut_ms(&now, clip).filter(|_| {
+                    let mut left = after.sounds().iter().filter_map(Sound::cut);
+                    left.any(|c| c == clip)
+                }) {
+                    None => continue,
+                    Some(ms) => {
+                        let to = ms.saturating_sub(begin);
+                        (to.saturating_sub(m.to_ms - m.from_ms), to)
+                    }
+                },
+            };
+            moved.set_muffled(from, to, true);
+        }
+        if moved.muffled == old {
+            return Ok(None);
+        }
+        let desk = Desk {
+            session: after,
+            ..*self
+        };
+        let set = desk.shaped(|tune, _| {
+            tune.shape.muffled = moved.muffled;
+            Ok(())
+        });
+        set.map(Some)
+    }
+
     fn delete_sound(&self, step: &Step) -> Result<EditRequest, String> {
         let id = *needed(&step.sound, "sound")?;
         let mut sounds = self.session.sounds().to_vec();
@@ -764,7 +892,7 @@ impl Desk<'_> {
             (Some(name), _) => named::<Tie>(name, "tied")?,
             (None, None | Some(SoundPlace::Moment { .. })) => Tie::Moment,
             (None, Some(SoundPlace::Shot { .. })) => Tie::Shot,
-            (None, Some(SoundPlace::Film { .. })) => Tie::Film,
+            (None, Some(SoundPlace::Film { .. } | SoundPlace::Cut { .. })) => Tie::Film,
         };
         let length = step.seconds.map(|s| millis(s, "seconds")).transpose()?;
         let place = match (step.at, old) {

@@ -630,6 +630,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         sounds::crew_tune_music,
         sounds::crew_make_sounds,
         sounds::sound_library,
+        sounds::accent_library,
         sounds::sound_add,
         sounds::film_sound
     ])

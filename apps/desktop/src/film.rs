@@ -21,7 +21,7 @@ use aero_core::{
     sound::MusicShape,
     time::{FrameRate, SeqTime},
 };
-use aero_planner::{Effects, FilmApplyError, Pace};
+use aero_planner::{Accents, Effects, FilmApplyError, Pace};
 use aero_studio::{
     EdgeOrder, FilmBase, FilmOrder, FootageCards, IntroAbout, IntroCard, IntroTrouble, MusicChoice,
     TemplateCard, TemplateChoice, TrackCard,
@@ -620,6 +620,15 @@ pub enum WishedEffects {
     Many,
 }
 
+/// How much the edit itself is heard.
+#[derive(Clone, Copy, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum WishedAccents {
+    None,
+    Style,
+    Full,
+}
+
 /// What the person wants when no AI directs.
 #[derive(Deserialize, Type)]
 pub struct FilmWish {
@@ -630,6 +639,9 @@ pub struct FilmWish {
     pub music: String,
     pub pace: WishedPace,
     pub effects: WishedEffects,
+    /// A name over the last picture; empty for none.
+    pub sign_off: String,
+    pub accents: WishedAccents,
     /// A ready-made opening, "none", or nothing to keep what the film has.
     pub intro: Option<String>,
     pub outro: Option<String>,
@@ -697,6 +709,12 @@ pub async fn film_make(app: AppHandle, wish: FilmWish) -> Result<FilmScreen, Api
             // It stands in the opening when there is one.
             title: if opens { String::new() } else { title },
             subtitle: String::new(),
+            sign_off: wish.sign_off.trim().to_owned(),
+            accents: match wish.accents {
+                WishedAccents::None => Some(Accents::None),
+                WishedAccents::Style => None,
+                WishedAccents::Full => Some(Accents::Full),
+            },
             music: match wish.music.as_str() {
                 "" | "auto" => MusicChoice::Auto,
                 "none" => MusicChoice::Silent,

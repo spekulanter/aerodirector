@@ -11,8 +11,8 @@ import { codeOf } from './engine.ts';
 import type { Engine, Ideas, Mix, Screen, Shelf } from './engine.ts';
 import { linkShots } from './fromEngine.ts';
 import { clipAt, filmFrames, milliseconds, musicSpan } from './model.ts';
-import { cutMusicAt, needsMix, pasteSounds, PLAIN, putPart, stretches } from './sounds.ts';
-import type { SoundItem } from './sounds.ts';
+import { cutMusicAt, followCuts, needsMix, pasteSounds, PLAIN, putPart, stretches } from './sounds.ts';
+import type { AccentItem, SoundItem } from './sounds.ts';
 import type { Film, Ready, Shot, Span, Template, Track, Video } from './model.ts';
 
 /** Something the person should know, shown for a moment. */
@@ -75,6 +75,8 @@ export interface FilmTools {
   useWhenMade: (job: number, part: Span | null) => void;
   /** The library of sounds. */
   sounds: SoundItem[];
+  /** The sounds of the edit itself. */
+  accents: AccentItem[];
   refreshSounds: () => Promise<void>;
   /** What the AI suggested and nobody decided about. */
   ideas: Ideas;
@@ -162,6 +164,7 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
   const [notes, setNotes] = useState(0);
   const wanted = useRef(new Map<number, Span | null>());
   const [sounds, setSounds] = useState<SoundItem[]>([]);
+  const [accents, setAccents] = useState<AccentItem[]>([]);
   const [ideas, setIdeas] = useState<Ideas>(NO_IDEAS);
   const { videos, missing, revision, canUndo, canRedo } = desk.truth;
   const [footage, setFootage] = useFootage(engine, videos.length, `${notes}`);
@@ -197,8 +200,14 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
   const refreshIdeas = useCallback(() => engine.ideas().then(setIdeas), [engine]);
   useEffect(() => {
     void refreshSounds().catch(() => undefined);
+    void engine.accents().then(setAccents).catch(() => undefined);
     void refreshIdeas().catch(() => undefined);
   }, [refreshSounds, refreshIdeas]);
+
+  // The player keeps its open videos for as long as this function lives.
+  const latestVideos = useRef(videos);
+  latestVideos.current = videos;
+  const video = useCallback((id: number) => latestVideos.current.find((v) => v.id === id), []);
 
   const apply = useCallback<FilmTools['apply']>(
     (label, change, options = {}) => {
@@ -206,18 +215,13 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
         label,
         (f) => {
           const next = change(f);
-          return next && keepTitlesInside(next);
+          return next && followCuts(f, keepTitlesInside(next), video);
         },
         options.join ?? false,
       );
     },
-    [desk],
+    [desk, video],
   );
-
-  // The player keeps its open videos for as long as this function lives.
-  const latestVideos = useRef(videos);
-  latestVideos.current = videos;
-  const video = useCallback((id: number) => latestVideos.current.find((v) => v.id === id), []);
 
   // What the app tells, as long as this film is open.
   useEffect(() => {
@@ -372,6 +376,7 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
         wanted.current.set(job, part);
       },
       sounds,
+      accents,
       refreshSounds,
       ideas,
       dropIdeas: (edit) => {
@@ -404,7 +409,7 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
     // `desk.version` stands for everything the desk holds.
   }, [
     engine, film, videos, missing, shots, footage.pending, shelf, clock, length, video, marked, select, copied, apply,
-    canUndo, canRedo, revision, desk, desk.version, setFootage, jobs, refreshShelf, notice, sounds, refreshSounds, ideas, refreshIdeas, mix,
+    canUndo, canRedo, revision, desk, desk.version, setFootage, jobs, refreshShelf, notice, sounds, accents, refreshSounds, ideas, refreshIdeas, mix,
   ]);
   return <Context.Provider value={tools}>{children}</Context.Provider>;
 }

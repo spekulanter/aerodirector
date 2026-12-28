@@ -4,7 +4,7 @@
 //! All times are whole milliseconds and all levels tenths of a decibel. A
 //! moment in a video is a frame of that video.
 
-use crate::ids::MediaId;
+use crate::ids::{ClipId, MediaId};
 use crate::style::is_default;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -20,6 +20,10 @@ pub const QUIETEST: i16 = -600;
 pub const LOUDEST: i16 = 200;
 /// Longest blend or fade.
 const LONGEST_FADE_MS: u32 = 30_000;
+/// Furthest an accent may be from its cut.
+const FURTHEST_MS: i32 = 10_000;
+const MOST_MUFFLED: usize = 40;
+const SHORTEST_MUFFLED_MS: u32 = 100;
 
 fn level(db_tenths: i16) -> bool {
     (QUIETEST..=LOUDEST).contains(&db_tenths)
@@ -51,6 +55,16 @@ pub struct VolumePoint {
     pub db_tenths: i16,
 }
 
+/// A stretch where the music sounds as if from behind a wall. It comes back at
+/// once at the end, which is what makes a drop feel like one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct Muffled {
+    pub from_ms: u32,
+    pub to_ms: u32,
+}
+
 /// What happens to the music in the course of the film. The default is one
 /// track from the start to the end at one level.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +77,8 @@ pub struct MusicShape {
     /// Added to the level of the music.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub volume: Vec<VolumePoint>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub muffled: Vec<Muffled>,
     /// `None` leaves it to the app.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fade_in_ms: Option<u32>,
@@ -125,6 +141,38 @@ impl MusicShape {
         self.volume = points;
     }
 
+    /// Muffle the music from `from` to `to`, or clear what is muffled there.
+    pub fn set_muffled(&mut self, from: u32, to: u32, muffled: bool) {
+        let mut left: Vec<Muffled> = Vec::new();
+        let mut whole = Muffled {
+            from_ms: from,
+            to_ms: to.max(from),
+        };
+        for old in self.muffled.drain(..) {
+            if old.to_ms < whole.from_ms || old.from_ms > whole.to_ms {
+                left.push(old);
+            } else if muffled {
+                whole.from_ms = whole.from_ms.min(old.from_ms);
+                whole.to_ms = whole.to_ms.max(old.to_ms);
+            } else {
+                left.push(Muffled {
+                    to_ms: whole.from_ms,
+                    ..old
+                });
+                left.push(Muffled {
+                    from_ms: whole.to_ms,
+                    ..old
+                });
+            }
+        }
+        if muffled {
+            left.push(whole);
+        }
+        left.retain(|m| m.to_ms >= m.from_ms + SHORTEST_MUFFLED_MS);
+        left.sort_by_key(|m| m.from_ms);
+        self.muffled = left;
+    }
+
     pub fn is_valid(&self) -> bool {
         let rising = |times: Vec<u32>| times.windows(2).all(|w| w[0] < w[1]);
         self.parts.len() <= MOST_PARTS
@@ -144,6 +192,12 @@ impl MusicShape {
                 .volume
                 .iter()
                 .all(|p| p.at_ms <= LONGEST_MS && level(p.db_tenths))
+            && self.muffled.len() <= MOST_MUFFLED
+            && self
+                .muffled
+                .iter()
+                .all(|m| m.from_ms < m.to_ms && m.to_ms <= LONGEST_MS)
+            && self.muffled.windows(2).all(|w| w[0].to_ms < w[1].from_ms)
             && [self.fade_in_ms, self.fade_out_ms]
                 .into_iter()
                 .flatten()
@@ -240,6 +294,70 @@ pub enum SoundPlace {
     /// At a fixed time, whatever the picture shows. Counted from the end of a
     /// ready-made opening, like the music.
     Film { at_ms: u32, length_ms: u32 },
+    /// An accent of the edit: at the cut on which this clip begins, or in the
+    /// middle of its transition. It follows the cut.
+    Cut {
+        clip_id: ClipId,
+        #[serde(default, skip_serializing_if = "is_default")]
+        offset_ms: i32,
+    },
+}
+
+/// Sounds of the edit itself, made by the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum Accent {
+    /// Air rushing past.
+    Whoosh,
+    /// A short, sharp whoosh.
+    Swish,
+    /// Rises for seconds and stops at the cut.
+    Riser,
+    /// A cymbal played backwards into the cut.
+    Reverse,
+    /// The ground falls away: a deep tone that sinks.
+    Drop,
+    /// A hard hit.
+    Impact,
+    /// A soft, distant, deep hit with a long tail.
+    Boom,
+    /// Light bells for titles and light.
+    Shimmer,
+    /// A broken signal.
+    Glitch,
+}
+
+impl Accent {
+    pub const ALL: [Self; 9] = [
+        Self::Whoosh,
+        Self::Swish,
+        Self::Riser,
+        Self::Reverse,
+        Self::Drop,
+        Self::Impact,
+        Self::Boom,
+        Self::Shimmer,
+        Self::Glitch,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Whoosh => "whoosh",
+            Self::Swish => "swish",
+            Self::Riser => "riser",
+            Self::Reverse => "reverse",
+            Self::Drop => "drop",
+            Self::Impact => "impact",
+            Self::Boom => "boom",
+            Self::Shimmer => "shimmer",
+            Self::Glitch => "glitch",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.name() == name)
+    }
 }
 
 /// One sound under the film.
@@ -285,6 +403,7 @@ impl Sound {
             SoundPlace::Moment { .. } => true,
             SoundPlace::Shot { from, to, .. } => from < to,
             SoundPlace::Film { at_ms, length_ms } => at_ms <= LONGEST_MS && length_ms > 0,
+            SoundPlace::Cut { offset_ms, .. } => (-FURTHEST_MS..=FURTHEST_MS).contains(&offset_ms),
         };
         place
             && !name.is_empty()
@@ -310,7 +429,15 @@ impl Sound {
             SoundPlace::Moment { media_id, .. } | SoundPlace::Shot { media_id, .. } => {
                 Some(media_id)
             }
-            SoundPlace::Film { .. } => None,
+            SoundPlace::Film { .. } | SoundPlace::Cut { .. } => None,
+        }
+    }
+
+    /// The clip whose cut this accent belongs to.
+    pub fn cut(&self) -> Option<ClipId> {
+        match self.place {
+            SoundPlace::Cut { clip_id, .. } => Some(clip_id),
+            _ => None,
         }
     }
 }
@@ -326,6 +453,26 @@ pub fn are_valid(sounds: &[Sound]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn muffled_stretches_join_and_split() {
+        let mut shape = MusicShape::default();
+        let as_pairs = |s: &MusicShape| -> Vec<(u32, u32)> {
+            s.muffled.iter().map(|m| (m.from_ms, m.to_ms)).collect()
+        };
+        shape.set_muffled(4000, 6000, true);
+        shape.set_muffled(5000, 8000, true);
+        shape.set_muffled(10_000, 11_000, true);
+        assert_eq!(as_pairs(&shape), [(4000, 8000), (10_000, 11_000)]);
+        assert!(shape.is_valid() && !shape.is_plain());
+        shape.set_muffled(5000, 6000, false);
+        assert_eq!(
+            as_pairs(&shape),
+            [(4000, 5000), (6000, 8000), (10_000, 11_000)]
+        );
+        shape.set_muffled(0, 20_000, false);
+        assert!(shape.is_plain());
+    }
 
     #[test]
     fn the_curve_goes_straight_between_its_points() {

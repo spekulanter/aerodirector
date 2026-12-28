@@ -21,3 +21,5 @@
 You do not hear the music. You know its tempo, length and high point; say so when somebody asks how it sounds.
 
 Calm landscapes 65 to 85 bpm, travel 95 to 115, energy 120 to 140. Quiet music feels bigger than loud music under slow pictures.
+
+Before a drop let the music hold its breath: `breath` on the clip that comes with the drop, or `music_muffle` alone for a passage that should sound far away.

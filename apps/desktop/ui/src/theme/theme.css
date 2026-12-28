@@ -121,6 +121,7 @@ html.next #storage-calc-root { display: none; }
 .in-quick { grid: 'top top top' 48px 'left stage right' minmax(0, 1fr) 'bottom bottom right' auto / 276px minmax(0, 1fr) 316px; }
 .in-studio { grid: 'top top top' 48px 'left stage right' minmax(0, 1fr) 'bottom bottom bottom' 272px / 316px minmax(0, 1fr) 316px; }
 .in-studio:has(.with-sounds) { grid-template-rows: 48px minmax(0, 1fr) 312px; }
+.in-studio:has(.with-both) { grid-template-rows: 48px minmax(0, 1fr) 352px; }
 .workspace > .topbar { grid-area: top; }
 .workspace > :is(.shots, .library) { grid-area: left; }
 .workspace > .stage { grid-area: stage; }
@@ -319,6 +320,12 @@ html.next #storage-calc-root { display: none; }
 .progress { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .progress svg { flex: none; width: 15px; height: 15px; color: var(--ai); }
 .progress span { flex: 1; } .progress .button { height: 26px; }
+.accents { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.accents ul { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; list-style: none; }
+.accents li { display: flex; align-items: center; min-width: 0; border-radius: var(--round); background: var(--raised); }
+.accents .accent { flex: 1; min-width: 0; padding: 8px 0 8px 10px; overflow: hidden; color: inherit; font-size: 13.5px; text-align: left; text-overflow: ellipsis; white-space: nowrap; background: none; border: 0; cursor: pointer; }
+.accents .accent:hover:not(:disabled) { color: var(--accent); } .accents .accent:disabled { color: var(--faint); cursor: default; }
+.field.check { display: flex; flex-direction: row; align-items: center; gap: 10px; cursor: pointer; }
 .found { display: flex; flex-direction: column; gap: 8px; }
 .found ul { display: flex; flex-direction: column; gap: 2px; list-style: none; }
 .found li { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 2px 5px 8px; border-radius: var(--round); background: var(--raised); }
@@ -422,7 +429,7 @@ html.next #storage-calc-root { display: none; }
 .timeline-tools input[type='range'] { width: 110px; height: 2px; appearance: none; background: var(--line); }
 .timeline-tools input[type='range']::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; border-radius: 50%; background: var(--dim); }
 .timeline { --title-rows: 1; --lanes: 24px calc(var(--title-rows) * 28px + 6px) minmax(56px, 86px) minmax(26px, 54px); }
-.timeline.with-sounds { --lanes: 24px calc(var(--title-rows) * 28px + 6px) minmax(50px, 86px) minmax(40px, 54px) calc(var(--sound-rows) * 25px + 3px); }
+.timeline.with-sounds { --lanes: 24px calc(var(--title-rows) * 28px + 6px) minmax(50px, 86px) minmax(40px, 54px) var(--extra); }
 .timeline-heads { display: grid; min-height: 0; grid-template-rows: var(--lanes); gap: 4px; border-right: 1px solid var(--line-soft); }
 .timeline-heads span { display: grid; place-items: center; color: var(--faint); }
 .timeline-scroll { overflow-x: auto; overflow-y: hidden; padding: 0 12px; }
@@ -469,6 +476,9 @@ html.next #storage-calc-root { display: none; }
 .curve-point:is(:hover, .held, :focus-visible)::before { inset: 3px; background: var(--accent); }
 .curve-point output { position: absolute; left: 20px; top: -4px; padding: 2px 7px; border-radius: 5px; background: var(--ground); font: 500 12.5px/18px var(--numbers); white-space: nowrap; color: var(--ink); }
 .sound-block { position: absolute; top: calc(2px + var(--row, 0) * 25px); height: 23px; overflow: hidden; border-radius: 5px; background: #242a3b; color: #c3cdea; font-size: 12.5px; line-height: 23px; cursor: grab; touch-action: none; }
+.accents-lane .sound-block { top: calc(1px + var(--row, 0) * 20px); height: 18px; background: #33283b; color: #e0cbea; font-size: 12px; line-height: 18px; }
+.accents-lane .sound-block .wave path { fill: #7c5a8c; } .accents-lane .sound-block > b { background: #e0cbea; }
+.music-block > u { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(115deg, #0b1412c0 0 5px, #0b141270 5px 10px); pointer-events: none; }
 .sound-block:hover { background: #2c3348; }
 .sound-block.chosen { box-shadow: 0 0 0 2px var(--accent); }
 .sound-block .wave { position: absolute; inset: 0; opacity: 0.55; } .sound-block .wave path { fill: #4a5a8c; }

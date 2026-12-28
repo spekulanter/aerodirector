@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use aero_api::{ProjectSession, ShotNote, ShotRole};
 use aero_core::history::Rev;
-use aero_planner::{FilmShot, Pick, Template};
+use aero_planner::{Accents, FilmShot, Pick, Template};
 use aero_studio::{
     EdgeOrder, FilmBase, FilmOrder, FilmVideo, Footage, MusicChoice, Picture, SoundIdea, Studio,
     TemplateChoice, Tie, check_film, film_graph, place_at,
@@ -165,6 +165,11 @@ struct FilmParams {
     /// Name of the film, shown at the start. Two to four words.
     title: Option<String>,
     subtitle: Option<String>,
+    /// A name over the last picture, for example who made the film.
+    sign_off: Option<String>,
+    /// Sounds of the edit itself (whooshes, risers, hits): none, soft or full. Default: what suits the template.
+    #[schemars(with = "Option<String>")]
+    accents: Option<Accents>,
     /// "auto" (default), a file from list_music, "compose" or "none".
     music: Option<String>,
     /// Ready-made opening with a drone and its own sound, or "none"; see guide "editing". Default: what the film has.
@@ -317,6 +322,7 @@ struct IdeaParams {
     /// Why it helps, one short sentence in the person's language.
     why: String,
     /// Steps of edit_film that do it. Every idea has to work on the film as it is now.
+    #[schemars(with = "Vec<Step>")]
     steps: Vec<Value>,
 }
 
@@ -416,7 +422,7 @@ const TOOLS: &[Spec] = &[
     Spec {
         name: "edit_film",
         title: "Edit the film",
-        about: "Change the film with one or more steps, all or nothing, as one undo step. Steps: add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music, music_part, music_volume, music_plain, sound. Example: {\"steps\":[{\"do\":\"trim\",\"clip\":\"c5\",\"seconds\":3},{\"do\":\"title\",\"text\":\"Nad jazerom\"}]}. Guide \"editing\" has every field.",
+        about: "Change the film with one or more steps, all or nothing, as one undo step. Steps: add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent, breath. Example: {\"steps\":[{\"do\":\"trim\",\"clip\":\"c5\",\"seconds\":3},{\"do\":\"title\",\"text\":\"Nad jazerom\"}]}. Guide \"editing\" has every field.",
         read_only: false,
         schema: schema_of::<EditParams>,
         run: |s, a| s.edit_film(&read::<EditParams>(a)?),
@@ -733,6 +739,9 @@ impl AeroMcp {
             row.insert("seconds".into(), length);
             row.insert("move".into(), json!(shot.kind.name()));
             row.insert("quality".into(), json!(shot.score / 10));
+            if let Some(light) = light_of(shot) {
+                row.insert("light".into(), json!(light));
+            }
             if !shot.issues.is_empty() {
                 row.insert("problems".into(), json!(shot.issues));
             }
@@ -875,6 +884,8 @@ impl AeroMcp {
                 .collect::<Result<_, String>>()?,
             title: if opens { String::new() } else { title },
             subtitle: p.subtitle.unwrap_or_default(),
+            sign_off: p.sign_off.unwrap_or_default(),
+            accents: p.accents,
             music: match p.music.as_deref().map(str::trim) {
                 None | Some("" | "auto") => MusicChoice::Auto,
                 Some("none") => MusicChoice::Silent,
@@ -900,6 +911,15 @@ impl AeroMcp {
                 }
                 if c.transition_frames > 0 {
                     row["transition"] = json!(c.transition);
+                }
+                let heard: Vec<&str> = plan
+                    .accents
+                    .iter()
+                    .filter(|a| a.clip_id == c.clip_id)
+                    .map(|a| a.accent.name())
+                    .collect();
+                if !heard.is_empty() {
+                    row["accents"] = json!(heard);
                 }
                 *at += c.frames;
                 Some(row)
@@ -1076,21 +1096,28 @@ impl AeroMcp {
                 let failed = |why: String| {
                     format!("step {} ({}) failed: {why}. Nothing was changed.", n + 1, step.action)
                 };
-                let built = Desk {
-                    session: &trial,
+                let before = trial.clone();
+                let desk = Desk {
+                    session: &before,
                     shots: &shots,
                     studio: &studio,
-                }
-                .build(step)
-                .map_err(failed)?;
+                };
+                let built = desk.build(step).map_err(failed)?;
                 if built.requests.is_empty() {
                     continue;
                 }
-                let at = trial.revision_state().revision;
-                trial
-                    .apply_automatic_batch(at, built.requests.clone())
-                    .map_err(|e| failed(explain(&e.to_string())))?;
-                requests.extend(built.requests);
+                let mut take = |trial: &mut ProjectSession, wanted: Vec<aero_api::EditRequest>| {
+                    let at = trial.revision_state().revision;
+                    trial
+                        .apply_automatic_batch(at, wanted.clone())
+                        .map_err(|e| failed(explain(&e.to_string())))?;
+                    requests.extend(wanted);
+                    Ok::<_, String>(())
+                };
+                take(&mut trial, built.requests)?;
+                if let Some(music) = desk.follow(&trial).map_err(failed)? {
+                    take(&mut trial, vec![music])?;
+                }
                 created.extend(built.created.iter().map(|c| format!("c{}", c.0)));
             }
             let clips = clips_json(&trial, &shots)?;
@@ -1360,7 +1387,12 @@ impl AeroMcp {
         }
         let mut ideas = Vec::with_capacity(p.ideas.len());
         for (n, idea) in p.ideas.into_iter().enumerate() {
-            let steps = Value::Array(idea.steps);
+            // Some clients write a step as text.
+            let steps = idea.steps.into_iter().map(|step| match &step {
+                Value::String(text) => serde_json::from_str(text).unwrap_or(step),
+                _ => step,
+            });
+            let steps = Value::Array(steps.collect());
             let trial: EditParams = read(json!({"steps": steps, "dry_run": true}))
                 .map_err(|e| format!("idea {}: {e}", n + 1))?;
             self.edit_film(&trial)
@@ -1452,6 +1484,23 @@ fn explain(error: &str) -> String {
 }
 
 /// The best shot of every video first, then every second best, and so on.
+/// What stands out about the light of a shot, for putting neighbours together.
+fn light_of(shot: &FilmShot) -> Option<&'static str> {
+    let warm = shot.warmth >= 14;
+    let cold = shot.warmth <= -14;
+    match shot.light {
+        ..=62 if warm => Some("dark, warm"),
+        ..=62 if cold => Some("dark, cold"),
+        ..=62 => Some("dark"),
+        150.. if warm => Some("bright, warm"),
+        150.. if cold => Some("bright, cold"),
+        150.. => Some("bright"),
+        _ if warm => Some("warm"),
+        _ if cold => Some("cold"),
+        _ => None,
+    }
+}
+
 fn best_first(shots: &mut Vec<&FilmShot>) {
     let rated = |s: &FilmShot| s.note.as_ref().map_or(0, |n| n.rating);
     shots.sort_by_key(|s| {
@@ -1526,6 +1575,7 @@ fn look_closer(studio: &Studio, base: &FilmBase, shots: &[FilmShot], wanted: &[S
             "seconds": seconds_of(length.cast_signed(), rate),
             "move": shot.kind.name(),
             "quality": shot.score / 10,
+            "light": light_of(shot),
             "problems": shot.issues,
             "noted": shot.note.as_ref().map(note_json),
         }));

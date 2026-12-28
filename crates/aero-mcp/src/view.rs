@@ -278,6 +278,13 @@ fn music_json(session: &ProjectSession) -> Result<Value, String> {
             .map(|p| json!({"at": ms(begins + p.at_ms), "db": db(i32::from(p.db_tenths))}))
             .collect();
     }
+    if !shape.muffled.is_empty() {
+        row["muffled"] = shape
+            .muffled
+            .iter()
+            .map(|m| json!([ms(begins + m.from_ms), ms(begins + m.to_ms)]))
+            .collect();
+    }
     for (name, fade) in [
         ("fade_in", shape.fade_in_ms),
         ("fade_out", shape.fade_out_ms),
@@ -314,12 +321,16 @@ fn sounds_json(session: &ProjectSession) -> Result<Vec<Value>, String> {
                     SoundPlace::Moment { .. } => "moment",
                     SoundPlace::Shot { .. } => "shot",
                     SoundPlace::Film { .. } => "film",
+                    SoundPlace::Cut { .. } => "cut",
                 },
                 "heard": at,
                 "volume_db": db(i32::from(s.db_tenths)),
             });
             if s.duck_tenths > 0 {
                 row["duck_db"] = db(i32::from(s.duck_tenths));
+            }
+            if let Some(clip) = s.cut() {
+                row["clip"] = json!(format!("c{}", clip.0));
             }
             if s.side != 0 {
                 row["side"] = json!(s.side);

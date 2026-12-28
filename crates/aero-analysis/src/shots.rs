@@ -101,6 +101,12 @@ pub struct Shot {
     /// Technical quality from 0 to 1000. Beauty is for the person or the AI.
     pub score: u16,
     pub issues: Vec<Issue>,
+    /// Mean brightness, 0 to 255.
+    #[serde(default)]
+    pub light: u8,
+    /// Positive for red and yellow light, negative for blue; 0 is gray.
+    #[serde(default)]
+    pub warmth: i16,
     /// Sharp frame that represents the shot.
     pub key_frame: u64,
     /// Coarse 16 x 9 gray picture of the key frame, two hex digits per cell.
@@ -301,6 +307,9 @@ fn rate_shot(samples: &[SampleMetrics], fingerprints: &[String], from: u64, to: 
         })
         .collect();
     speeds.sort_unstable();
+    let mean_of = |value: fn(&SampleMetrics) -> i64| {
+        inside.iter().map(|(_, s)| value(s)).sum::<i64>() / count as i64
+    };
     let middle = from + (to - from) / 2;
     // Among the frames around the middle, the sharpest one is the picture.
     let window = (to - from) / 4;
@@ -324,6 +333,8 @@ fn rate_shot(samples: &[SampleMetrics], fingerprints: &[String], from: u64, to: 
             .unwrap_or(0),
         score: u16::try_from(mean.clamp(0, 1000)).unwrap_or(0),
         issues,
+        light: u8::try_from(mean_of(|s| i64::from(s.mean_luma))).unwrap_or(0),
+        warmth: i16::try_from(mean_of(|s| i64::from(s.warmth))).unwrap_or(0),
         key_frame: key.map_or(from, |(_, s)| s.frame_index),
         fingerprint: key
             .and_then(|(i, _)| fingerprints.get(*i))

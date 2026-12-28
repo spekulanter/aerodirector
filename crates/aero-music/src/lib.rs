@@ -10,8 +10,10 @@
 
 use serde::Deserialize;
 
+mod accents;
 pub mod beats;
 mod compose;
+pub use accents::{AccentSound, AccentTimes, accent_times, render_accent};
 pub use compose::{ComposeSpec, Mood, compose};
 
 pub const SAMPLE_RATE: u32 = 44_100;

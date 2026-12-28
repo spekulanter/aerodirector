@@ -13,7 +13,7 @@ use aero_ai::helpers::codex::{self, SoundOrder};
 use aero_api::{EditRequest, ProjectSession};
 use aero_core::sound::Sound;
 use aero_mcp::{AeroMcp, EditIdea, Ideas};
-use aero_studio::{SoundCard, SoundIdea, Studio, Tie, next_sound_id, sound_from};
+use aero_studio::{AccentCard, SoundCard, SoundIdea, Studio, Tie, next_sound_id, sound_from};
 use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, Emitter, Manager};
@@ -269,6 +269,20 @@ pub async fn sound_library(app: AppHandle) -> Result<Vec<SoundCard>, ApiError> {
         let sounds = mcp::studio(&app)?.sounds();
         sounds.iter().for_each(|s| allow(&app, &s.path));
         Ok(sounds)
+    })
+    .await
+}
+
+/// The sounds of the edit: whooshes, risers and hits the app makes itself.
+#[tauri::command]
+#[specta::specta]
+pub async fn accent_library(app: AppHandle) -> Result<Vec<AccentCard>, ApiError> {
+    aside(move || {
+        let accents = mcp::studio(&app)?
+            .accents()
+            .map_err(|e| fail("accents_failed", e))?;
+        accents.iter().for_each(|a| allow(&app, &a.sound.path));
+        Ok(accents)
     })
     .await
 }

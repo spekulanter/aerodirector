@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as Press, WheelEvent } from 'react';
-import { ClipboardPaste, Copy, Film as FilmIcon, Lock, AudioLines, Magnet, Music, Scissors, Trash2, Type, ZoomIn, ZoomOut } from 'lucide-react';
+import { ClipboardPaste, Copy, Film as FilmIcon, Lock, AudioLines, Magnet, Music, Scissors, Trash2, Type, Waves, ZoomIn, ZoomOut } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Choose } from '../film/FilmProvider.tsx';
 import { musicSpan, placed, toFrames } from '../film/model.ts';
@@ -94,7 +94,8 @@ export function Timeline() {
     () => beatFrames(film, tracks, { from: musicFrom, to: musicTo }),
     [film, tracks, musicFrom, musicTo],
   );
-  const heardRows = useMemo(() => soundRows(film, video), [film, video]);
+  const heardRows = useMemo(() => soundRows(film, video, false), [film, video]);
+  const accentRows = useMemo(() => soundRows(film, video, true), [film, video]);
 
   const frameAt = (x: number) => {
     const box = scroller.current;
@@ -232,9 +233,16 @@ export function Timeline() {
     setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z * (e.deltaY < 0 ? 1.2 : 1 / 1.2))));
   };
 
+  /** Heights of the lanes for sounds and for accents, when there are any. */
+  const extra = [
+    { rows: heardRows, each: 25 },
+    { rows: accentRows, each: 20 },
+  ]
+    .filter((lane) => lane.rows.length > 0)
+    .map((lane) => `${Math.max(...lane.rows.map((h) => h.row + 1)) * lane.each + 3}px`);
   const lanes = {
     '--title-rows': Math.max(1, ...[...rows.values()].map((r) => r + 1)),
-    '--sound-rows': Math.max(1, ...heardRows.map((h) => h.row + 1)),
+    '--extra': extra.join(' '),
   } as CSSProperties;
   const ruler = { scale, pulled, frameAt };
   const stepSeconds = [1, 2, 5, 10, 30, 60].find((s) => toFrames(s, film.rate) * scale > 64) ?? 120;
@@ -247,7 +255,7 @@ export function Timeline() {
 
   let x = 0;
   return (
-    <section className={`timeline ${film.sounds.length > 0 ? 'with-sounds' : ''}`} aria-label="Časová os" onWheel={onWheel} style={lanes}>
+    <section className={`timeline ${extra.length > 0 ? 'with-sounds' : ''} ${extra.length > 1 ? 'with-both' : ''}`} aria-label="Časová os" onWheel={onWheel} style={lanes}>
       <div className="timeline-tools">
         <IconButton name="Rozdeliť tu (S)" onClick={cut}>
           <Scissors />
@@ -300,9 +308,14 @@ export function Timeline() {
         <span title={t.music}>
           <Music />
         </span>
-        {film.sounds.length > 0 && (
+        {heardRows.length > 0 && (
           <span title={t.sounds}>
             <AudioLines />
+          </span>
+        )}
+        {accentRows.length > 0 && (
+          <span title="Zvuky strihu">
+            <Waves />
           </span>
         )}
       </div>
@@ -391,7 +404,8 @@ export function Timeline() {
             })}
           </div>
           <MusicLane ruler={ruler} />
-          {film.sounds.length > 0 && <SoundsLane ruler={ruler} rows={heardRows} />}
+          {heardRows.length > 0 && <SoundsLane ruler={ruler} rows={heardRows} />}
+          {accentRows.length > 0 && <SoundsLane ruler={ruler} rows={accentRows} accents />}
           <Playhead wide={wide} />
         </div>
       </div>

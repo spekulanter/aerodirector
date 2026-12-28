@@ -8,7 +8,7 @@
 
 use aero_api::{MediaDescriptor, Resolution};
 use aero_core::{
-    ids::MediaId,
+    ids::{ClipId, MediaId},
     model::TransitionKind,
     source::ExactTime,
     style::{ClipEffect, ClipMotion, SpeedRamp},
@@ -36,6 +36,7 @@ impl MediaResolver for Resolver {
 fn segment(media: u64, at: i64, frames: i64) -> RenderSegment {
     let exact = |frame: i64| ExactTime::new(i128::from(frame) * 1_001, 30_000).unwrap();
     RenderSegment {
+        clip_id: ClipId(1),
         media_id: MediaId(media),
         source_in: exact(60),
         source_out: exact(60 + frames),

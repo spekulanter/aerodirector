@@ -19,7 +19,7 @@ import type {
   Word,
 } from '../bindings.ts';
 import type { Activity } from '../ai/activity.ts';
-import type { SoundItem } from './sounds.ts';
+import type { AccentItem, SoundItem } from './sounds.ts';
 import type { Film, Ready, ReadyTitle, Shot, Template, Track, Video } from './model.ts';
 
 /** The open film as the app has it. */
@@ -137,6 +137,8 @@ export interface Engine {
   shelf: () => Promise<Shelf>;
   addMusic: (paths: string[]) => Promise<string[]>;
   sounds: () => Promise<SoundItem[]>;
+  /** Whooshes, risers and hits the app has itself. */
+  accents: () => Promise<AccentItem[]>;
   addSounds: (paths: string[]) => Promise<string[]>;
   /** Null when one plain track is all there is to hear. */
   mix: () => Promise<Mix | null>;

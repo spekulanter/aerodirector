@@ -145,6 +145,8 @@ export interface VolumePoint {
 export interface MusicShape {
   parts: MusicPart[];
   volume: VolumePoint[];
+  /** Where the music sounds as if from behind a wall. */
+  muffled: Span[];
   /** Null leaves it to the app. */
   fadeIn: number | null;
   fadeOut: number | null;
@@ -155,7 +157,9 @@ export interface MusicShape {
 export type SoundPlace =
   | { kind: 'moment'; video: number; frame: number }
   | { kind: 'shot'; video: number; from: number; to: number }
-  | { kind: 'film'; at: number; length: number };
+  | { kind: 'film'; at: number; length: number }
+  /** An accent on the cut at which this clip begins. */
+  | { kind: 'cut'; clip: string; offset: number };
 
 /** A sound under the film. Milliseconds, tenths of a decibel. */
 export interface FilmSound {

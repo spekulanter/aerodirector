@@ -16,6 +16,7 @@ const FRAME: i64 = 23_520_000;
 pub(crate) fn segment(index: i64, transition: u64) -> RenderSegment {
     assert_eq!(FRAME, FrameRate::Fps30.frame_flicks());
     RenderSegment {
+        clip_id: ClipId(1),
         media_id: MediaId(1),
         source_in: ExactTime::new(100, 30).unwrap(),
         source_out: ExactTime::new(130, 30).unwrap(),
@@ -285,7 +286,7 @@ fn music_starts_where_it_is_told_and_fades_with_the_picture() {
     )
     .unwrap();
     assert!(
-        script.contains("[4:a:0]atrim=12.000000:22.000000,asetpts=PTS-STARTPTS,apad,atrim=0:10.000000,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.05,afade=t=out:st=7.000000:d=3.000000[bgm]"),
+        script.contains("[4:a:0]atrim=12.000000:22.000000,asetpts=PTS-STARTPTS,apad=whole_dur=10.000000,atrim=0:10.000000,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.05,afade=t=out:st=7.000000:d=3.000000[bgm]"),
         "{script}"
     );
 }
@@ -324,7 +325,7 @@ fn music_waits_for_the_end_of_the_opening_and_stops_before_the_closing() {
     )
     .unwrap();
     assert!(
-        script.contains("[4:a:0]atrim=0:2.000000,asetpts=PTS-STARTPTS,apad,atrim=0:2.000000,asetpts=PTS-STARTPTS,afade=t=out:st=1.000000:d=1.000000,adelay=1000:all=1,apad,atrim=0:4.000000[bgm]"),
+        script.contains("[4:a:0]atrim=0:2.000000,asetpts=PTS-STARTPTS,apad=whole_dur=2.000000,atrim=0:2.000000,asetpts=PTS-STARTPTS,afade=t=out:st=1.000000:d=1.000000,adelay=1000:all=1,apad=whole_dur=4.000000,atrim=0:4.000000[bgm]"),
         "{script}"
     );
     // Only the ready-made parts are heard in a preview, and they keep their colours.

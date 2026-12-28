@@ -16,6 +16,9 @@ fn main() {
         .collect();
     match aero_music::beats::find_rhythm(&samples) {
         None => println!("no rhythm"),
+        Some(r) if std::env::args().any(|a| a == "beats") => {
+            println!("{} {:?} {:?}", r.first_bar, r.beats_ms, r.energy);
+        }
         Some(r) => {
             let bar = |i: usize| r.beats_ms.get(r.first_bar + i * 4).copied().unwrap_or(0);
             let gaps: Vec<u32> = r.beats_ms.windows(2).map(|w| w[1] - w[0]).collect();

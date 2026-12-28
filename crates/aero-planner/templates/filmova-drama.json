@@ -11,5 +11,7 @@
   ],
   "look": "moody", "look_strength": 90, "grain": 24, "vignette": 38, "bars": "cinema",
   "fade_in_ms": 2200, "fade_out_ms": 3000, "still_motion": true, "ramp_into_peak": false,
+  "accents": "soft",
+  "contrast": 55,
   "title": {"style": "cinematic", "position": "center", "animation": "focus"}
 }

@@ -12,7 +12,7 @@ pub use soundtrack::render_soundtrack;
 
 use aero_api::{MediaDescriptor, ProjectSession, TimelineTitle, TimelineView};
 use aero_core::{
-    ids::MediaId,
+    ids::{ClipId, MediaId},
     source::ExactTime,
     style::{ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp},
     time::{FLICKS_PER_SECOND, FrameRate, Rational32, SeqTime},
@@ -41,6 +41,7 @@ pub const MIDDLE: u16 = 500;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderSegment {
+    pub clip_id: ClipId,
     pub media_id: MediaId,
     pub source_in: ExactTime,
     pub source_out: ExactTime,
@@ -183,6 +184,7 @@ impl RenderGraph {
                 .checked_add(count)
                 .ok_or(RenderError::NonContiguous)?;
             segments.push(RenderSegment {
+                clip_id: clip.clip_id,
                 media_id: clip.media_id,
                 source_in: clip.source_in,
                 source_out: clip.source_out,
@@ -1145,11 +1147,7 @@ impl PreviewCoordinator {
 mod tests {
     use super::*;
     use aero_api::{EditRequest, Resolution};
-    use aero_core::{
-        history::Rev,
-        ids::{ClipId, ProjectId},
-        time::SrcTime,
-    };
+    use aero_core::{history::Rev, ids::ProjectId, time::SrcTime};
 
     #[test]
     fn export_resolution_presets_use_expected_bitrates() {
@@ -1464,6 +1462,7 @@ mod tests {
                 height: 64,
             },
             segments: vec![RenderSegment {
+                clip_id: ClipId(1),
                 media_id: MediaId(1),
                 source_in: ExactTime::ZERO,
                 source_out: ExactTime::new(30 * 1001, 30_000).unwrap(),
@@ -1668,6 +1667,7 @@ mod tests {
                 height: 64,
             },
             segments: vec![RenderSegment {
+                clip_id: ClipId(1),
                 media_id: MediaId(1),
                 source_in: ExactTime::new(0, 30).unwrap(),
                 source_out: ExactTime::new(30, 30).unwrap(),
@@ -1744,7 +1744,7 @@ mod tests {
 
         assert_eq!(
             script,
-            "[0:v:0]trim=end_frame=30,setpts=PTS-STARTPTS,scale=64:64:force_original_aspect_ratio=decrease,pad=64:64:(ow-iw)/2:(oh-ih)/2,fps=30/1,format=yuv420p[v0];\n[0:a:0]atrim=start=0.0000:end=1.0000,asetpts=PTS-STARTPTS[a0];\n[v0][a0]concat=n=1:v=1:a=1[outv][outa];\n[1:a:0]atrim=0:1.000000,asetpts=PTS-STARTPTS,volume=-6.0dB,apad,atrim=0:1.000000,asetpts=PTS-STARTPTS,afade=t=out:st=0.500000:d=0.500000[bgm];\n[outa][bgm]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.84:level=0:latency=1[outa]\n",
+            "[0:v:0]trim=end_frame=30,setpts=PTS-STARTPTS,scale=64:64:force_original_aspect_ratio=decrease,pad=64:64:(ow-iw)/2:(oh-ih)/2,fps=30/1,format=yuv420p[v0];\n[0:a:0]atrim=start=0.0000:end=1.0000,asetpts=PTS-STARTPTS[a0];\n[v0][a0]concat=n=1:v=1:a=1[outv][outa];\n[1:a:0]atrim=0:1.000000,asetpts=PTS-STARTPTS,volume=-6.0dB,apad=whole_dur=1.000000,atrim=0:1.000000,asetpts=PTS-STARTPTS,afade=t=out:st=0.500000:d=0.500000[bgm];\n[outa][bgm]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.84:level=0:latency=1[outa]\n",
             "Complete BGM filter script must retain valid separators, labels, and indices"
         );
 

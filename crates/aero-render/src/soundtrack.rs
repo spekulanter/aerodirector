@@ -15,7 +15,7 @@ use crate::{
 };
 use aero_api::MediaDescriptor;
 use aero_core::{
-    ids::MediaId,
+    ids::{ClipId, MediaId},
     sound::{MusicShape, Sound, SoundPlace},
     style::SpeedRamp,
 };
@@ -42,6 +42,11 @@ const GIVE_WAY: u32 = 300;
 const COME_BACK: u32 = 500;
 /// How finely the level of the music follows its curve.
 const STEP: u32 = 50;
+/// Where a muffled stretch of the music begins, it goes behind the wall in this
+/// time. Its end is as sudden as a cut.
+const MUFFLE: u32 = 180;
+/// Hertz. Two filters after each other leave the bass and little else.
+const WALL: u32 = 380;
 /// Short enough not to be heard, long enough not to click.
 const CLICK: u32 = 15;
 
@@ -137,6 +142,13 @@ pub fn shot_shown(graph: &RenderGraph, at: u32) -> Option<(MediaId, u32, u32)> {
         u32::try_from(segment.source_first_frame).ok()?,
         u32::try_from(segment.source_end_frame).ok()?,
     ))
+}
+
+/// The cut into this clip, or the middle of its transition, in milliseconds.
+pub fn cut_ms(graph: &RenderGraph, clip_id: ClipId) -> Option<u32> {
+    let segment = graph.segments.iter().find(|s| s.clip_id == clip_id)?;
+    let first = u64::try_from(segment.sequence_first_frame).ok()?;
+    Some(ms(first + segment.transition_in_frames / 2, graph))
 }
 
 /// Where the music of the film begins and ends, without a ready-made opening
@@ -262,6 +274,28 @@ pub fn heard(graph: &RenderGraph, media: &[MediaDescriptor]) -> Vec<Heard> {
                     let one = piece(sound, skipped, start, end - start, fades);
                     add(start..end, vec![one]);
                 }
+            }
+            SoundPlace::Cut { clip_id, offset_ms } => {
+                let Some(cut) = cut_ms(graph, clip_id) else {
+                    continue;
+                };
+                let wanted = i64::from(cut) + i64::from(offset_ms) - i64::from(sound.cue_ms);
+                let start = u32::try_from(wanted.max(0)).unwrap_or(0);
+                let skipped = u32::try_from((-wanted).max(0)).unwrap_or(0);
+                let end = (start + sound.length_ms.saturating_sub(skipped)).min(total);
+                if skipped >= sound.length_ms || end < start + SHORTEST {
+                    continue;
+                }
+                let fades = (
+                    if skipped > 0 { own.0.max(EDGE) } else { own.0 },
+                    if start + sound.length_ms - skipped > total {
+                        own.1.max(EDGE)
+                    } else {
+                        own.1
+                    },
+                );
+                let one = piece(sound, skipped, start, end - start, fades);
+                add(start..end, vec![one]);
             }
             SoundPlace::Shot { media_id, from, to } => {
                 let shows = |s: &RenderSegment| {
@@ -408,6 +442,35 @@ fn volume(points: &[(u32, i32)]) -> Option<String> {
     ))
 }
 
+/// The music with its muffled stretches: the plain one and one from behind a
+/// wall, of which one is heard at a time. Reads `[from]`, ends with `out`.
+fn muffle(shape: &MusicShape, under: &Range<u32>, from: &str, out: &str) -> Option<String> {
+    let mut behind = String::new();
+    for m in &shape.muffled {
+        let start = (under.start + m.from_ms).min(under.end);
+        let end = (under.start + m.to_ms).min(under.end);
+        if end < start + SHORTEST {
+            continue;
+        }
+        let going = MUFFLE.min((end - start) / 3).max(1);
+        let _ = write!(
+            behind,
+            "+gte(t,{})*lt(t,{})*min(1,(t-{})/{})",
+            seconds(start),
+            seconds(end),
+            seconds(start),
+            seconds(going)
+        );
+    }
+    let behind = behind.strip_prefix('+')?;
+    Some(format!(
+        "[{from}]asetnsamples=n=256:p=0,asplit=2[open][wall];\n\
+         [open]volume='1-({behind})':eval=frame[front];\n\
+         [wall]lowpass=f={WALL},lowpass=f={WALL},volume='{behind}':eval=frame[behind];\n\
+         [front][behind]amix=inputs=2:duration=longest:normalize=0[{out}]"
+    ))
+}
+
 fn chain(piece: &Piece) -> String {
     let mut text = format!(
         "aformat=sample_rates=48000:channel_layouts=stereo,atrim={}:{},asetpts=PTS-STARTPTS",
@@ -508,7 +571,11 @@ fn build(
             format!("[{i}:a:0]asplit={}{out}", labels.len())
         })
         .collect();
-    let whole = format!("apad,atrim=0:{},asetpts=PTS-STARTPTS", seconds(total));
+    // Padding without an end keeps FFmpeg running for ever now and then.
+    let whole = format!(
+        "apad=whole_dur={0},atrim=0:{0},asetpts=PTS-STARTPTS",
+        seconds(total)
+    );
     let mix = |kind: char, count: usize| {
         let labels: String = (0..count).map(|i| format!("[{kind}{i}]")).collect();
         format!("{labels}amix=inputs={count}:duration=longest:normalize=0,{whole}")
@@ -546,7 +613,13 @@ fn build(
             seconds(under.end - fade_out),
             seconds(fade_out)
         );
-        steps.push(format!("{bus}[music]"));
+        match muffle(&music.shape, &under, "tune", "music") {
+            Some(wall) => {
+                steps.push(format!("{bus}[tune]"));
+                steps.push(wall);
+            }
+            None => steps.push(format!("{bus}[music]")),
+        }
         buses.push("[music]");
     }
     if !effects.is_empty() {

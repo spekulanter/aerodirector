@@ -1,0 +1,16 @@
+{
+  "id": "showreel", "name": "Showreel",
+  "about": "Tmavý úvod, drop a potom jeden záber na takt. Tvrdé strihy, veľké kontrasty a návrat na miesto, kde film začal.",
+  "guide": "A pilot's calling card. Only hard cuts; the power comes from contrast between neighbours (night and snow, fire and ice, speed and stillness), from one shot per bar and from the breath before each drop. Needs varied footage of several places. Open dark and mysterious, let the first cut hit, give a calm wide shot after a storm, end long and wide at the place where the film began with the name over it (sign_off).",
+  "tempo": [94, 128], "mood": "epic", "max_motion": 8000, "contrast": 100, "ring": true, "accents": "full",
+  "acts": [
+    {"name": "tease", "share": 7, "beats": [4], "roles": ["opening"], "moves": ["forward", "spin", "push_in", "still"], "hard_cuts": 100, "transitions": [], "speeds": [100], "light": "dark"},
+    {"name": "storm", "share": 31, "beats": [4, 4, 4, 2], "roles": ["hero", "build", "detail"], "moves": ["forward", "push_in", "pan_left", "pan_right", "spin"], "hard_cuts": 100, "transitions": [], "speeds": [200, 150, 100], "enter_hard": true, "breath": true, "ramp": "speed_up", "light": "bright", "lean": true},
+    {"name": "calm", "share": 14, "beats": [8], "roles": ["build", "detail"], "moves": ["pull_out", "pan_left", "pan_right", "backward"], "hard_cuts": 100, "transitions": [], "speeds": [100]},
+    {"name": "peak", "share": 32, "beats": [4, 4, 2, 4], "roles": ["hero", "detail"], "moves": ["forward", "push_in", "spin", "pull_out"], "hard_cuts": 100, "transitions": [], "speeds": [200, 150, 100], "enter_hard": true, "breath": true, "peak": true, "ramp": "speed_up", "lean": true},
+    {"name": "home", "share": 16, "beats": [16, 12], "roles": ["closing"], "moves": ["pull_out", "backward", "still"], "hard_cuts": 100, "transitions": [], "speeds": [100]}
+  ],
+  "look": "vivid", "look_strength": 70, "grain": 4, "vignette": 12, "bars": "none",
+  "fade_in_ms": 0, "fade_out_ms": 1800, "still_motion": true, "ramp_into_peak": true,
+  "title": {"style": "bold", "position": "center", "animation": "focus"}
+}

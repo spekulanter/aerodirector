@@ -536,7 +536,8 @@ fn sounds_text(orders: &[SoundOrder]) -> String {
         let kind = if order.air {
             "continuous ambience, even from start to end, no single events"
         } else {
-            "one single event, loudest near the middle, quiet at the start and at the end"
+            "one single event that comes and goes: silence at the start, loudest near the middle, \
+             silence again before the end"
         };
         text.push_str(&format!(
             "\n- {}, {} seconds, {kind}: {}",

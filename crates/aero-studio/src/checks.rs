@@ -2,6 +2,7 @@
 //! so a director can fix exactly what is wrong.
 
 use crate::Studio;
+use aero_analysis::shots::ShotKind;
 use aero_api::{ProjectSession, ShotRole};
 use aero_core::time::{FrameRate, SeqTime};
 use aero_media::runner::quiet_command;
@@ -161,12 +162,33 @@ pub fn check_film(
             }
         }
     }
+    let bounces: Vec<String> = segments
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| {
+            let kinds = (shot_of(shots, &pair[0]), shot_of(shots, &pair[1]));
+            pair[1].transition_in_frames == 0
+                && matches!(
+                    (kinds.0.map(|s| s.kind), kinds.1.map(|s| s.kind)),
+                    (Some(ShotKind::PanLeft), Some(ShotKind::PanRight))
+                        | (Some(ShotKind::PanRight), Some(ShotKind::PanLeft))
+                )
+        })
+        .map(|(i, _)| format!("{} into {}", names[i], names[i + 1]))
+        .collect();
     checks.push(Check::new(
         "no footage twice",
         repeated.is_empty(),
         "none",
         list(&repeated),
         "replace or trim one of the two clips",
+    ));
+    checks.push(Check::new(
+        "movement goes on across hard cuts",
+        bounces.is_empty(),
+        "no jump from one direction straight to the opposite",
+        list(&bounces),
+        "put another shot between them, or give the cut a transition",
     ));
     checks.push(Check::new(
         "views differ",

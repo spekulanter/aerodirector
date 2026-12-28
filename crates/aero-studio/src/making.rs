@@ -6,7 +6,7 @@ use aero_api::{MediaDescriptor, MediaRole, ProjectSession, SessionError, ShotNot
 use aero_core::{history::Rev, ids::ClipId, ids::MediaId, time::FrameRate};
 use aero_music::Mood;
 use aero_planner::{
-    Beats, FilmMusicChoice, FilmPlan, FilmRequest, FilmShot, Pick, Template, film_shots,
+    Accents, Beats, FilmMusicChoice, FilmPlan, FilmRequest, FilmShot, Pick, Template, film_shots,
     next_clip_id, plan_film,
 };
 use std::sync::Arc;
@@ -40,6 +40,10 @@ pub struct FilmOrder {
     pub picks: Vec<Pick>,
     pub title: String,
     pub subtitle: String,
+    /// A name over the last picture; empty for none.
+    pub sign_off: String,
+    /// How much the edit is heard; `None` leaves it to the template.
+    pub accents: Option<Accents>,
     pub music: MusicChoice,
     pub seed: u64,
 }
@@ -160,6 +164,10 @@ impl Studio {
                     .ok_or_else(|| format!("unknown template {id:?}; use {}", ids.join(", ")))?
             }
         };
+        let template = match order.accents {
+            Some(accents) => template.with_accents(accents),
+            None => template,
+        };
         let mut remarks = Vec::new();
         let music = match &order.music {
             MusicChoice::Silent | MusicChoice::Compose => None,
@@ -171,6 +179,7 @@ impl Studio {
                         at_ms: r.beats_ms,
                         first_bar: r.first_bar,
                         peak_ms: r.peak_ms,
+                        energy: r.energy,
                     }),
                 ))
             }
@@ -185,6 +194,7 @@ impl Studio {
             picks: order.picks.clone(),
             title: order.title.clone(),
             subtitle: order.subtitle.clone(),
+            sign_off: order.sign_off.clone(),
             music: None,
         };
         if let Some((name, beats)) = music {
@@ -225,6 +235,9 @@ impl Studio {
             let path = self.music_path(&name).map_err(|e| e.to_string())?;
             plan.music = Some((path.to_string_lossy().into_owned(), 0, 0));
         }
+        if !rehearsal {
+            self.dress(&mut plan)?;
+        }
         remarks.append(&mut plan.remarks);
         plan.remarks = remarks;
         Ok(plan)
@@ -258,6 +271,7 @@ impl Studio {
                             at_ms: r.beats_ms,
                             first_bar: r.first_bar,
                             peak_ms: r.peak_ms,
+                            energy: r.energy,
                         },
                     )
                 })
@@ -278,6 +292,7 @@ fn no_beats() -> Beats {
         at_ms: Vec::new(),
         first_bar: 0,
         peak_ms: 0,
+        energy: Vec::new(),
     }
 }
 

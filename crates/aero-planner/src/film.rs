@@ -7,7 +7,8 @@
 //!
 //! All time arithmetic is integer and the same request gives the same film.
 
-use crate::template::{Act, Template};
+use crate::accents::{self, Cut, PlannedAccent};
+use crate::template::{Act, Light, Template};
 use aero_analysis::{
     AnalysisReport,
     shots::{ShotKind, likeness, sample_quality},
@@ -20,7 +21,11 @@ use aero_core::{
     history::Rev,
     ids::{ClipId, MediaId},
     model::{CreativeLook, TransitionKind},
-    style::{ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign},
+    sound::{Muffled, MusicShape, Sound},
+    style::{
+        ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleAnimation, TitleDesign,
+        TitlePosition,
+    },
     time::{FrameRate, Rational32},
 };
 use serde::Serialize;
@@ -38,6 +43,8 @@ const POOR: u16 = 500;
 /// A digital move is added to shots slower than this at the picture edge
 /// (hundredths of a percent of the frame per second).
 const STANDS_STILL: u32 = 90;
+/// Percent of the moving shots whose horizon leans in an act that wants it.
+const LEANING: u32 = 40;
 
 /// One usable part of the footage.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -56,6 +63,10 @@ pub struct FilmShot {
     /// Technical quality, 0 to 1000.
     pub score: u16,
     pub issues: Vec<&'static str>,
+    /// Mean brightness, 0 to 255.
+    pub light: u8,
+    /// Positive for red and yellow light, negative for blue.
+    pub warmth: i16,
     #[serde(skip)]
     pub fingerprint: String,
     /// Quality (0 to 1000) of each measured moment, with its source frame.
@@ -87,6 +98,30 @@ impl FilmShot {
 
     fn frames(&self) -> i128 {
         i128::from(self.out_frame) - i128::from(self.in_frame)
+    }
+
+    /// How different two shots feel in light and colour, 0 to 300.
+    pub fn contrast_to(&self, other: &Self) -> i64 {
+        let light = i64::from(self.light.abs_diff(other.light));
+        let warmth = i64::from(self.warmth.abs_diff(other.warmth));
+        (light * 2).min(200) + (warmth * 4).min(100)
+    }
+
+    /// What it is worth to see `next` right after this shot.
+    pub(crate) fn leads_to(&self, next: &Self, contrast: u8) -> i64 {
+        // A film that flows loses by jumps, one that hits wins by them.
+        let mut value = self.contrast_to(next) * (i64::from(contrast) - 25) / 100;
+        value += match (self.kind, next.kind) {
+            // Movement goes on across the cut, or bounces off it.
+            (ShotKind::PanLeft, ShotKind::PanRight)
+            | (ShotKind::PanRight, ShotKind::PanLeft)
+            | (ShotKind::PushIn, ShotKind::PullOut)
+            | (ShotKind::PullOut, ShotKind::PushIn) => -90,
+            (ShotKind::PanLeft, ShotKind::PanLeft) | (ShotKind::PanRight, ShotKind::PanRight) => 40,
+            (a, b) if a == b => -40,
+            _ => 0,
+        };
+        value
     }
 
     /// Whether a viewer would take the two for the same view.
@@ -197,6 +232,8 @@ pub fn film_shots<R: Borrow<AnalysisReport>>(
                 speed: shot.speed,
                 score: shot.score,
                 issues: shot.issues.iter().map(|i| i.name()).collect(),
+                light: shot.light,
+                warmth: shot.warmth,
                 fingerprint: shot.fingerprint.clone(),
                 moments: quality
                     .iter()
@@ -210,6 +247,9 @@ pub fn film_shots<R: Borrow<AnalysisReport>>(
     shots
 }
 
+/// Average loudness of the beats of a bar from which a drop works.
+const STRONG: u32 = 400;
+
 /// Beats of the music in milliseconds from the start of the track.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Beats {
@@ -218,6 +258,18 @@ pub struct Beats {
     pub first_bar: usize,
     /// Where the music opens up most.
     pub peak_ms: u32,
+    /// How loud every beat is, 1000 is the loudest. Empty when unknown.
+    pub energy: Vec<u16>,
+}
+
+impl Beats {
+    /// Whether the music is strong in the bar that begins with `beat`. A drop
+    /// into quiet music would be a hit into nothing.
+    pub fn is_strong(&self, beat: usize) -> bool {
+        let bar = self.energy.iter().skip(beat).take(4);
+        let (count, sum) = bar.fold((0, 0), |(n, sum), e| (n + 1, sum + u32::from(*e)));
+        self.energy.is_empty() || (count > 0 && sum >= STRONG * count)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -249,6 +301,8 @@ pub struct FilmRequest {
     pub picks: Vec<Pick>,
     pub title: String,
     pub subtitle: String,
+    /// A name over the last picture; empty for none.
+    pub sign_off: String,
     pub music: Option<FilmMusicChoice>,
 }
 
@@ -313,6 +367,13 @@ pub struct FilmPlan {
     pub clips: Vec<FilmClip>,
     pub frames: u64,
     pub title: Option<FilmTitle>,
+    pub sign_off: Option<FilmTitle>,
+    /// Sounds of the edit. `sounds` are the same with their files, once
+    /// somebody has made them.
+    pub accents: Vec<PlannedAccent>,
+    pub sounds: Vec<Sound>,
+    /// Where the music is behind a wall, in milliseconds of the film.
+    pub muffled: Vec<(u32, u32)>,
     pub finish: Finish,
     /// Track, start in milliseconds and volume in tenths of a decibel.
     pub music: Option<(String, u32, i32)>,
@@ -502,7 +563,42 @@ pub fn plan_film(request: &FilmRequest, shots: &[FilmShot]) -> Result<FilmPlan, 
             .unwrap_or(0);
         (m.file.clone(), start, m.volume_db_tenths)
     });
+    let (accents, muffled) = {
+        let mut beat = 0;
+        let ms = |frames: u64| -> u32 {
+            let (num, den) = request.rate.fps();
+            let (num, den) = (i128::from(num), i128::from(den));
+            u32::try_from((i128::from(frames) * den * 2000 + num) / (2 * num)).unwrap_or(u32::MAX)
+        };
+        let cuts: Vec<Cut<'_>> = clips
+            .iter()
+            .zip(&slots)
+            .enumerate()
+            .map(|(i, (clip, slot))| {
+                let cut = Cut {
+                    clip,
+                    shot: &shots[slot.shot],
+                    act: &template.acts[slot.act],
+                    at_ms: ms(grid.frame(beat)),
+                    bar_before_ms: ms(grid.frame(beat.saturating_sub(4))),
+                    new_act: i > 0 && slots[i - 1].act != slot.act,
+                    // Music composed for the film opens up at its peak.
+                    strong: match &grid.music {
+                        Some(beats) => beats.is_strong(grid.start + beat),
+                        None => template.acts[slot.act].peak,
+                    },
+                };
+                beat += slot.beats;
+                cut
+            })
+            .collect();
+        accents::plan(template, &cuts)
+    };
     Ok(FilmPlan {
+        accents,
+        muffled,
+        sounds: Vec::new(),
+        sign_off: sign_off(request, &grid, &clips, frames),
         template: template.clone(),
         rate: request.rate,
         title: title(request, &grid, &clips, frames),
@@ -716,10 +812,30 @@ fn choose(
             if let Some(place) = act.moves.iter().position(|k| *k == shot.kind) {
                 value += 150 - 20 * i64::try_from(place).unwrap_or(0);
             }
+            if slot == 0 || act_starts(&lengths, slot) {
+                value += match act.light {
+                    Light::Any => 0,
+                    Light::Dark => (100 - i64::from(shot.light)) * 3,
+                    Light::Bright => (i64::from(shot.light) - 100) * 3,
+                }
+                .clamp(-300, 200);
+            }
             for (other, taken) in chosen.iter().enumerate() {
                 let Some((taken, _)) = taken else { continue };
                 let near = other.abs_diff(slot) == 1;
                 let taken = &shots[*taken];
+                if other + 1 == slot {
+                    value += taken.leads_to(shot, request.template.contrast);
+                } else if slot + 1 == other {
+                    value += shot.leads_to(taken, request.template.contrast);
+                }
+                if request.template.ring && slot == last && other == 0 && last > 2 {
+                    // Back where it began: the same place, best from afar.
+                    if taken.media_id == shot.media_id || shot.looks_like(taken) {
+                        value += 260;
+                    }
+                    continue;
+                }
                 if shot.looks_like(taken) {
                     value -= 700;
                 }
@@ -750,6 +866,10 @@ fn choose(
             fixed: false,
         })
         .collect())
+}
+
+fn act_starts(lengths: &[(usize, usize)], slot: usize) -> bool {
+    slot > 0 && lengths[slot - 1].0 != lengths[slot].0
 }
 
 /// The first of the act's speeds that suits this shot, and what the choice is
@@ -957,7 +1077,7 @@ fn cut(
         } else {
             let new_act = slots[i - 1].act != slot.act;
             let hard = if new_act {
-                act.enter_hard || act.hard_cuts == 100
+                act.enter_hard || act.breath || act.hard_cuts == 100
             } else {
                 rng.chance(act.hard_cuts)
             };
@@ -985,6 +1105,17 @@ fn cut(
                 ClipMotion::PushIn
             } else {
                 ClipMotion::PullOut
+            }
+        } else if act.lean
+            && !matches!(shot.kind, ShotKind::Still | ShotKind::Spin)
+            && rng.chance(LEANING)
+        {
+            moves += 1;
+            match shot.kind {
+                ShotKind::PanLeft => ClipMotion::RollLeft,
+                ShotKind::PanRight => ClipMotion::RollRight,
+                _ if moves.is_multiple_of(2) => ClipMotion::RollLeft,
+                _ => ClipMotion::RollRight,
             }
         } else {
             ClipMotion::None
@@ -1042,6 +1173,34 @@ fn title(request: &FilmRequest, grid: &Grid, clips: &[FilmClip], frames: u64) ->
     })
 }
 
+/// The name at the end, over the last picture until the film is over.
+fn sign_off(
+    request: &FilmRequest,
+    grid: &Grid,
+    clips: &[FilmClip],
+    frames: u64,
+) -> Option<FilmTitle> {
+    let text = request.sign_off.trim();
+    let last = clips.last()?.frames;
+    if text.is_empty() || clips.len() < 2 {
+        return None;
+    }
+    // The picture is seen alone first.
+    let length = (last * 3 / 4).min(grid.frames_at_ms(6500));
+    (length >= grid.frames_at_ms(1000)).then(|| FilmTitle {
+        clip_id: ClipId(request.first_clip_id.0 + clips.len() as u64 + 1),
+        text: text.to_owned(),
+        design: TitleDesign {
+            subtitle: String::new(),
+            style: request.template.title.style,
+            position: TitlePosition::Center,
+            animation: TitleAnimation::Focus,
+        },
+        at_frame: frames - length,
+        frames: length,
+    })
+}
+
 impl FilmPlan {
     /// The film in one piece, the way the project takes it.
     #[allow(clippy::float_arithmetic, reason = "decibels, not time")]
@@ -1070,6 +1229,7 @@ impl FilmPlan {
             titles: self
                 .title
                 .iter()
+                .chain(&self.sign_off)
                 .map(|t| ArrangedTitle {
                     clip_id: t.clip_id,
                     text: t.text.clone(),
@@ -1089,9 +1249,16 @@ impl FilmPlan {
                     file_path: file.into(),
                     volume_db: f64::from(*volume) / 10.0,
                     start_ms: *start_ms,
-                    ..ArrangedMusic::default()
+                    shape: MusicShape {
+                        muffled: self
+                            .muffled
+                            .iter()
+                            .map(|&(from_ms, to_ms)| Muffled { from_ms, to_ms })
+                            .collect(),
+                        ..MusicShape::default()
+                    },
                 }),
-            sounds: Vec::new(),
+            sounds: self.sounds.clone(),
         }
     }
 }
@@ -1111,9 +1278,23 @@ pub fn apply_film(
         return Err(FilmError::Protected(own).into());
     }
     let mut film = plan.arrangement().with_edges(edges);
-    // Sounds belong to what the videos show, not to one film.
-    film.sounds = now.sounds;
+    film.sounds = settle_sounds(now.sounds, film.sounds);
     Ok(session.arrange(expected, &film)?)
+}
+
+/// The sounds of a film that replaces another. What happens in the videos stays
+/// heard; accents belong to the cuts of one film and go with them.
+pub fn settle_sounds(before: Vec<Sound>, accents: Vec<Sound>) -> Vec<Sound> {
+    let highest = before.iter().map(|s| s.id).max().unwrap_or(0);
+    let mut all = before;
+    all.retain(|s| s.cut().is_none());
+    all.extend(
+        accents
+            .into_iter()
+            .zip(highest + 1..)
+            .map(|(s, id)| Sound { id, ..s }),
+    );
+    all
 }
 
 #[derive(Debug, thiserror::Error)]

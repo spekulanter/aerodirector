@@ -6,9 +6,10 @@ import { test } from 'node:test';
 import { NO_ADJUST } from '../player/grade.ts';
 import { remove } from './edit.ts';
 import type { Clip, Film, FilmMusic, FilmSound, SoundPlace, Track, Video } from './model.ts';
+import type { AccentItem } from './sounds.ts';
 import {
-  addPoint, beatFrames, cutMusic, cutMusicAt, dropPoint, heard, isPlain, joinPart, levelAt, moveCut, movePoint, moveSound,
-  PLAIN, placeAt, played, playIn, playingAt, putPart, setLevel, stretches, stretchSound,
+  addAccent, addBreath, addPoint, beatFrames, cutMusic, cutMusicAt, dropPoint, followCuts, heard, isMuffled, isPlain, joinPart, levelAt, moveCut, movePoint, moveSound,
+  PLAIN, placeAt, played, playIn, playingAt, putPart, setLevel, setMuffled, stretches, stretchSound,
 } from './sounds.ts';
 
 const rate = { num: 30, den: 1 };
@@ -127,4 +128,66 @@ test('beats come from the track that plays', () => {
   assert.equal(cutMusicAt(f, video, 0), null);
   assert.equal(remove(cut.film, ['m2']).music!.shape.parts.length, 1);
   assert.equal(remove(film(), ['m0']).music, null);
+});
+
+const accent = (name: AccentItem['accent'], milliseconds: number, cue: number): AccentItem => ({
+  accent: name, name, file: `accent-${name}-1.wav`, url: '', milliseconds, from: 0, to: milliseconds, cue, rise: 0, fall: 0, wave: [],
+});
+
+test('an accent stays on its cut', () => {
+  const on = (clip: string, offset: number, cue: number) => sound({ kind: 'cut', clip, offset }, 900, cue);
+  assert.deepEqual(places(film([on('c2', 0, 600)])), [[400, 900]]);
+  assert.deepEqual(places(film([on('c2', -300, 0)])), [[700, 900]]);
+  assert.deepEqual(places(film([on('c1', 0, 600)])), [[0, 300]]);
+  assert.deepEqual(places(film([on('c3', 400, 0), on('c9', 0, 0)])), [[2400, 600]]);
+  // In a transition it is loudest in the middle.
+  const faded = [clip('c1'), clip('c2', { transition: 'fade', transitionFrames: 12 }), clip('c3')];
+  assert.deepEqual(places(film([on('c2', 0, 600)], faded)), [[600, 900]]);
+});
+
+test('accents are put on a cut, moved to another and go with their clip', () => {
+  const whoosh = accent('whoosh', 1300, 620);
+  const one = addAccent(film(), whoosh, 'c2');
+  assert.deepEqual(one.film.sounds[0]!.place, { kind: 'cut', clip: 'c2', offset: 0 });
+  // The same one again replaces it.
+  assert.equal(addAccent(one.film, whoosh, 'c2').film.sounds.length, 1);
+  const [here] = heard(one.film, video);
+  assert.equal(here!.cue, 1000);
+  assert.deepEqual(moveSound(one.film, video, here!, 950)!.sounds[0]!.place, { kind: 'cut', clip: 'c3', offset: 0 });
+  assert.deepEqual(moveSound(one.film, video, here!, 300)!.sounds[0]!.place, { kind: 'cut', clip: 'c2', offset: 300 });
+  assert.equal(remove(one.film, ['c2']).sounds.length, 0);
+  assert.equal(remove(one.film, ['c3']).sounds.length, 1);
+});
+
+test('muffled stretches join and split', () => {
+  const pairs = (s: typeof PLAIN) => s.muffled.map((m) => [m.from, m.to]);
+  let shape = setMuffled(setMuffled(PLAIN, 4000, 6000, true), 5000, 8000, true);
+  shape = setMuffled(shape, 10_000, 11_000, true);
+  assert.deepEqual(pairs(shape), [[4000, 8000], [10_000, 11_000]]);
+  assert.ok(!isPlain(shape) && isMuffled(shape, { from: 4000, to: 7000 }) && !isMuffled(shape, { from: 7000, to: 12_000 }));
+  shape = setMuffled(shape, 5000, 6000, false);
+  assert.deepEqual(pairs(shape), [[4000, 5000], [6000, 8000], [10_000, 11_000]]);
+  assert.ok(isPlain(setMuffled(shape, 0, 20_000, false)));
+});
+
+test('the music holds its breath for one bar before a drop', () => {
+  const beats = Array.from({ length: 40 }, (_, i) => i * 500);
+  const tracks: Track[] = [{ file: 'a.mp3', url: null, bpm: 120, milliseconds: 60_000, beats, firstBar: 0, peak: 0, wave: [] }];
+  const items = [accent('riser', 4030, 4000), accent('impact', 2400, 10), accent('drop', 2600, 30)];
+  const long = { ...film([], [clip('c1', { frames: 120 }), clip('c2')]), music: { ...music(), start: 0 } };
+  const made = addBreath(long, video, tracks, items, 'c2')!;
+  assert.deepEqual(made.music!.shape.muffled, [{ from: 2000, to: 4000 }]);
+  const rows = heard(made, video).map((h) => [h.sound.name, h.at, h.cue]);
+  assert.deepEqual(rows, [['riser', 2000, 4000], ['impact', 3990, 4000], ['drop', 1970, 2000]]);
+  // Again it is the same, not twice.
+  assert.equal(addBreath(made, video, tracks, items, 'c2')!.sounds.length, 3);
+  // It goes with its cut: a second shorter film, a clip that is gone.
+  const shorter = { ...made, clips: [clip('c1', { frames: 90 }), made.clips[1]!] };
+  assert.deepEqual(followCuts(made, shorter, video).music!.shape.muffled, [{ from: 1000, to: 3000 }]);
+  assert.deepEqual(followCuts(made, remove(made, ['c2']), video).music!.shape.muffled, []);
+  const silent = remove(made, made.sounds.map((s) => s.id));
+  assert.deepEqual(followCuts(made, silent, video).music!.shape.muffled, []);
+  assert.equal(followCuts(made, { ...made, name: 'Iný' }, video).music, made.music);
+  // Nothing to hold before the first cut comes too soon.
+  assert.equal(addBreath({ ...long, clips: [clip('c1', { frames: 12 }), clip('c2')] }, video, tracks, items, 'c2'), null);
 });

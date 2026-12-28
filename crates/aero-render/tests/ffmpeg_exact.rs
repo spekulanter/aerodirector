@@ -1,6 +1,6 @@
 use aero_api::{MediaDescriptor, Resolution};
 use aero_core::{
-    ids::MediaId,
+    ids::{ClipId, MediaId},
     source::ExactTime,
     time::{FrameRate, Rational32, SeqTime, SrcTime},
 };
@@ -152,6 +152,7 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
     );
     let rate = Rational32::new(30, 1);
     let segment = |first: i64, count: i64, transition| RenderSegment {
+        clip_id: ClipId(1),
         media_id: MediaId(1),
         source_in: ExactTime::new(i128::from(first), 30).unwrap(),
         source_out: ExactTime::new(i128::from(first + count), 30).unwrap(),
@@ -258,6 +259,7 @@ fn ffmpeg_dissolve_after_a_plain_cut_keeps_matching_timebases() {
     );
     let rate = Rational32::new(30, 1);
     let segment = |first: i64, count: i64, transition| RenderSegment {
+        clip_id: ClipId(1),
         media_id: MediaId(1),
         source_in: ExactTime::new(i128::from(first), 30).unwrap(),
         source_out: ExactTime::new(i128::from(first + count), 30).unwrap(),
@@ -393,6 +395,7 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
         },
         segments: (0..3)
             .map(|i| RenderSegment {
+                clip_id: ClipId(1),
                 media_id: MediaId(1),
                 source_in: ExactTime::new(0, 30).unwrap(),
                 source_out: ExactTime::new(30, 30).unwrap(),
@@ -558,6 +561,7 @@ fn ffmpeg_cut_reorder_is_frame_exact() {
     let mut segs = Vec::new();
     for (index, (first, seq)) in [(10, 0), (40, 10), (0, 20)].into_iter().enumerate() {
         segs.push(RenderSegment {
+            clip_id: ClipId(1),
             media_id: MediaId(1),
             source_in: ExactTime::new(i128::from(first) * 1001, 30_000).unwrap(),
             source_out: ExactTime::new(i128::from(first + 10) * 1001, 30_000).unwrap(),
@@ -697,6 +701,7 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
     );
     let frames = 30i64;
     let segment = RenderSegment {
+        clip_id: ClipId(1),
         media_id: MediaId(1),
         source_in: ExactTime::ZERO,
         source_out: ExactTime::new(1001, 1000).unwrap(),
@@ -827,6 +832,7 @@ fn ffmpeg_deep_seek_is_frame_exact() {
     let first = 1700i64;
     let count = 15i64;
     let segment = RenderSegment {
+        clip_id: ClipId(1),
         media_id: MediaId(1),
         source_in: ExactTime::new(i128::from(first) * 1001, 30_000).unwrap(),
         source_out: ExactTime::new(i128::from(first + count) * 1001, 30_000).unwrap(),
@@ -949,6 +955,7 @@ fn export_speed(
 ) -> Vec<String> {
     let rate = FrameRate::Fps30;
     let segment = RenderSegment {
+        clip_id: ClipId(1),
         media_id: MediaId(1),
         source_in: ExactTime::new(i128::from(first), 30).unwrap(),
         source_out: ExactTime::new(i128::from(first + span), 30).unwrap(),
@@ -1120,6 +1127,7 @@ fn ffmpeg_renders_every_transition_and_look() {
                        change: &dyn Fn(&mut RenderSegment),
                        name: &str| {
         let segment = |first: i64, count: i64, transition| RenderSegment {
+            clip_id: ClipId(1),
             media_id: MediaId(1),
             source_in: ExactTime::new(i128::from(first), 30).unwrap(),
             source_out: ExactTime::new(i128::from(first + count), 30).unwrap(),

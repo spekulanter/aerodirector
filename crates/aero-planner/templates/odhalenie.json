@@ -11,5 +11,6 @@
   ],
   "look": "warm_cinematic", "look_strength": 90, "grain": 10, "vignette": 20, "bars": "cinema",
   "fade_in_ms": 1400, "fade_out_ms": 2200, "still_motion": true, "ramp_into_peak": true,
+  "accents": "soft",
   "title": {"style": "cinematic", "position": "center"}
 }

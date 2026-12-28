@@ -196,6 +196,9 @@ export function MusicLane({ ruler }: { ruler: Ruler }) {
             </div>
           );
         })}
+        {music.shape.muffled.map((m) => (
+          <u key={m.from} title="Tlmená hudba" style={{ left: x(m.from), width: x(Math.min(long, m.to) - m.from) }} />
+        ))}
         {beats.map((b) => (
           <i key={b.part} className={b.bar ? 'beat bar' : 'beat'} style={{ left: `${b.part * 100}%` }} />
         ))}
@@ -218,20 +221,22 @@ export interface InRow extends Heard {
 }
 
 /** Sounds heard at the same time lie in rows under each other. */
-export function soundRows(film: Film, video: (id: number) => Video | undefined): InRow[] {
+export function soundRows(film: Film, video: (id: number) => Video | undefined, accents: boolean): InRow[] {
   const ends: number[] = [];
   return heard(film, video)
+    .filter((h) => (h.sound.place.kind === 'cut') === accents)
     .sort((a, b) => a.at - b.at)
     .map((h) => {
-      const free = ends.findIndex((end) => end <= h.at);
+      // A rise and the hit it ends in share a row.
+      const free = ends.findIndex((end) => end <= h.at + 60);
       const row = free < 0 ? ends.length : free;
       ends[row] = h.at + h.length;
       return { ...h, row, key: `${h.sound.id}-${h.at}` };
     });
 }
 
-export function SoundsLane({ ruler, rows }: { ruler: Ruler; rows: InRow[] }) {
-  const { film, video, sounds, apply, select, marked, clock, touchedByAi } = useFilm();
+export function SoundsLane({ ruler, rows, accents: ofEdit = false }: { ruler: Ruler; rows: InRow[]; accents?: boolean }) {
+  const { film, video, sounds, accents, apply, select, marked, clock, touchedByAi } = useFilm();
   const [drag, setDrag] = useState<{ key: string; by: number; end: boolean } | null>(null);
   /** Pixels per millisecond. */
   const px = (ruler.scale * film.rate.num) / (1000 * film.rate.den);
@@ -258,11 +263,11 @@ export function SoundsLane({ ruler, rows }: { ruler: Ruler; rows: InRow[] }) {
     );
   };
   return (
-    <div className="lane sounds-lane">
+    <div className={`lane sounds-lane ${ofEdit ? 'accents-lane' : ''}`}>
       {rows.map((h) => {
         const { sound } = h;
         const now = drag?.key === h.key ? drag : { by: 0, end: false };
-        const item = sounds.find((s) => s.file === sound.file);
+        const item = (ofEdit ? accents : sounds).find((s) => s.file === sound.file);
         return (
           <div
             key={h.key}
@@ -282,7 +287,7 @@ export function SoundsLane({ ruler, rows }: { ruler: Ruler; rows: InRow[] }) {
             onPointerDown={(e) => press(e, h, false)}
             onKeyDown={(e) => e.key === 'Enter' && select(sound.id)}
           >
-            {sound.place.kind === 'moment' && item && (
+            {(sound.place.kind === 'moment' || ofEdit) && item && (
               <Wave
                 track={{ file: item.file, url: null, bpm: 0, milliseconds: item.milliseconds, beats: [], firstBar: 0, peak: 0, wave: item.wave }}
                 start={sound.start}
@@ -291,10 +296,10 @@ export function SoundsLane({ ruler, rows }: { ruler: Ruler; rows: InRow[] }) {
             )}
             {h.cue !== null && <b style={{ left: (h.cue - h.at) * px }} />}
             <span>
-              {sound.protected && <Lock />}
+              {sound.protected && !ofEdit && <Lock />}
               {sound.name || soundName(sound.file)}
             </span>
-            {sound.place.kind !== 'shot' && <i className="edge end" title={t.drag} onPointerDown={(e) => press(e, h, true)} />}
+            {sound.place.kind !== 'shot' && !ofEdit && <i className="edge end" title={t.drag} onPointerDown={(e) => press(e, h, true)} />}
           </div>
         );
       })}

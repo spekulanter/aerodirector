@@ -2,14 +2,14 @@
 // chosen it.
 
 import { useState } from 'react';
-import { AudioLines, FilePlus, Play, Sparkles, Trash2 } from 'lucide-react';
+import { AudioLines, FilePlus, Play, Sparkles, Square, Trash2, Waves } from 'lucide-react';
 import type { SoundIdea, Tie } from '../bindings.ts';
 import type { DirectorState } from '../ai/Director.tsx';
 import { remove } from '../film/edit.ts';
 import { runningJobs, useFilm } from '../film/FilmProvider.tsx';
 import { placeTo } from '../film/fromEngine.ts';
 import { milliseconds, toFrames } from '../film/model.ts';
-import { addSound, heard, placeAt, soundName } from '../film/sounds.ts';
+import { addAccent, addBreath, addSound, heard, isStrongAfter, musicTimes, nearestCut, placeAt, soundName } from '../film/sounds.ts';
 import type { SoundItem } from '../film/sounds.ts';
 import { many, secondText, soundsText, ties, troubleText } from '../i18n/sk.ts';
 import { useFrame } from '../player/clock.ts';
@@ -140,6 +140,61 @@ function Own() {
   );
 }
 
+/** The sounds of the edit itself: they go on the cut nearest to the player. */
+function Accents() {
+  const { film, video, tracks, accents, clock, apply, select, say } = useFilm();
+  const hearing = useHearing();
+  const frame = useFrame(clock);
+  const cut = nearestCut(film, milliseconds(frame, film.rate));
+  const breathe = () => {
+    const made = cut && addBreath(film, video, tracks, accents, cut.clip);
+    if (made) {
+      apply('Nádych pred dropom', () => made);
+      if (!isStrongAfter(film, tracks, cut.ms - musicTimes(film, video).from))
+        say({ text: 'Hudba je po tomto strihu tichá, drop bude slabý. Skús strih na vrchole hudby.', tone: 'warn' });
+    }
+    else say({ text: 'Pred týmto strihom je na nádych málo miesta.', tone: 'warn' });
+  };
+  return (
+    <section className="accents" aria-label="Zvuky strihu">
+      <h3>Zvuky strihu</h3>
+      <Button icon={<Waves />} disabled={!cut || accents.length === 0} onClick={breathe}>
+        Nádych pred dropom
+      </Button>
+      <p className="hint">
+        {cut
+          ? `Hudba pred strihom stíchne ako za stenou a na strihu udrie. Pôjde to na strih v čase ${secondText(cut.ms)}.`
+          : 'Zvuky strihu sa dávajú na strihy. Film ich zatiaľ nemá.'}
+      </p>
+      <ul>
+        {accents.map((item) => (
+          <li key={item.accent}>
+            <button
+              type="button"
+              className="accent"
+              disabled={!cut}
+              title={cut ? `Dať na strih v čase ${secondText(cut.ms)}` : undefined}
+              onClick={() =>
+                apply('Zvuk strihu', (f) => {
+                  if (!cut) return null;
+                  const made = addAccent(f, item, cut.clip);
+                  select(made.id);
+                  return made.film;
+                })
+              }
+            >
+              {item.name}
+            </button>
+            <IconButton name={`Vypočuť: ${item.name}`} onClick={() => hearing.hear(item.file, item.url, 0)}>
+              {hearing.file === item.file ? <Square /> : <Play />}
+            </IconButton>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function SoundsTab({ director }: { director: DirectorState }) {
   const { engine, film, video, sounds, refreshSounds, clock, apply, select, say } = useFilm();
   const hearing = useHearing();
@@ -171,6 +226,7 @@ export function SoundsTab({ director }: { director: DirectorState }) {
         AI si prejde malé náhľady filmu a vypíše, čo by v ňom bolo počuť. Vyrobí sa až to, čo si vyberieš.
       </p>
       <Own />
+      <Accents />
       {silent.length > 0 && (
         <section className="found" aria-label="Zvuky bez záberu">
           <h3>Nepočuť, ich záber si vystrihol</h3>

@@ -11,5 +11,6 @@
   ],
   "look": "natural_pop", "look_strength": 100, "grain": 0, "vignette": 12, "bars": "none",
   "fade_in_ms": 1800, "fade_out_ms": 3000, "still_motion": true, "ramp_into_peak": false,
+  "contrast": 5,
   "title": {"style": "elegant", "position": "lower_left"}
 }

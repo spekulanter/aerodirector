@@ -6,10 +6,12 @@
   "acts": [
     {"name": "hook", "share": 14, "beats": [4], "roles": ["hero", "opening"], "moves": ["forward", "push_in", "spin"], "hard_cuts": 100, "transitions": ["fade"], "effect": "pulse"},
     {"name": "build", "share": 32, "beats": [4, 4, 2, 2], "roles": ["build", "detail"], "moves": ["forward", "pan_left", "pan_right", "push_in"], "hard_cuts": 60, "transitions": ["zoomthrough", "whipleft", "whipright"], "speeds": [200, 100]},
-    {"name": "peak", "share": 38, "beats": [2, 2, 4], "roles": ["hero", "detail"], "moves": ["forward", "push_in", "spin", "pull_out"], "hard_cuts": 60, "transitions": ["glitch", "zoomthrough"], "speeds": [200, 100], "enter_hard": true, "peak": true, "effect": "pulse"},
+    {"name": "peak", "share": 38, "beats": [2, 2, 4], "roles": ["hero", "detail"], "moves": ["forward", "push_in", "spin", "pull_out"], "hard_cuts": 60, "transitions": ["glitch", "zoomthrough"], "speeds": [200, 100], "enter_hard": true, "peak": true, "breath": true, "effect": "pulse"},
     {"name": "closing", "share": 16, "beats": [8], "roles": ["closing"], "moves": ["pull_out", "backward", "still"], "hard_cuts": 100, "transitions": ["fade"]}
   ],
   "look": "moody", "look_strength": 70, "grain": 10, "vignette": 20, "bars": "none",
   "fade_in_ms": 0, "fade_out_ms": 1000, "still_motion": true, "ramp_into_peak": true,
+  "accents": "full",
+  "contrast": 70,
   "title": {"style": "bold", "position": "center", "animation": "slam"}
 }
