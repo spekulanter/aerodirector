@@ -1,0 +1,138 @@
+// What the interface needs from the app behind it. The real app and the demo
+// in a browser answer the same questions, so every screen has one way to work.
+
+import type {
+  AiSettings,
+  Crew,
+  CrewCard,
+  ExactFilm,
+  ExportPlan,
+  ExportWish,
+  FilmWish,
+  JobStatus,
+  McpStatus,
+  MusicWish,
+  Place,
+  Who,
+  Word,
+} from '../bindings.ts';
+import type { Activity } from '../ai/activity.ts';
+import type { Film, Ready, Shot, Template, Track, Video } from './model.ts';
+
+/** The open film as the app has it. */
+export interface Screen {
+  film: Film;
+  videos: Video[];
+  /** Videos that are not where they used to be. */
+  missing: number[];
+  revision: string;
+  /** Steps that can be taken back. */
+  depth: number;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+export interface Footage {
+  shots: Shot[];
+  /** Videos still being looked at. */
+  pending: number;
+  failed: number;
+}
+
+export interface Shelf {
+  tracks: Track[];
+  templates: Template[];
+  ready: Ready[];
+}
+
+export interface FilmCard {
+  id: string;
+  name: string;
+  shots: number;
+  milliseconds: number;
+  /** When it was changed, in milliseconds since 1970. */
+  changed: number;
+  picture: string | undefined;
+}
+
+export type News =
+  /** Somebody other than this window changed the film. */
+  | { what: 'changed' }
+  | { what: 'activity'; activity: Activity }
+  | { what: 'writes'; text: string }
+  | { what: 'job'; job: JobStatus }
+  /** Files from Windows over the window, and let go. */
+  | { what: 'over'; over: boolean }
+  | { what: 'dropped'; paths: string[] };
+
+export class EngineError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+    this.name = 'EngineError';
+  }
+}
+
+export const codeOf = (error: unknown) => (error instanceof EngineError ? error.code : 'internal');
+
+export interface Engine {
+  /** False in a browser, where everything is only shown. */
+  real: boolean;
+
+  films: () => Promise<FilmCard[]>;
+  create: (paths: string[]) => Promise<Screen>;
+  open: (id: string) => Promise<Screen>;
+  screen: () => Promise<Screen>;
+  rename: (name: string) => Promise<Screen>;
+  /** Take videos into the film; a job. */
+  bring: (paths: string[]) => Promise<number>;
+  findVideos: (folder: string) => Promise<number>;
+
+  /** Make the film exactly this: one step to take back. */
+  arrange: (revision: string, film: Film) => Promise<Screen>;
+  make: (wish: FilmWish) => Promise<Screen>;
+  /** Put a ready-made opening or closing around the film: null keeps what is
+   * there, `none` takes it away. */
+  edges: (revision: string, intro: string | null, outro: string | null) => Promise<Screen>;
+  /** Take back (negative) or repeat steps. */
+  history: (steps: number) => Promise<Screen>;
+
+  footage: () => Promise<Footage>;
+  rateShot: (shot: string, rating: number) => Promise<void>;
+  shelf: () => Promise<Shelf>;
+  addMusic: (paths: string[]) => Promise<string[]>;
+
+  crew: () => Promise<CrewCard>;
+  setCrew: (crew: Crew) => Promise<void>;
+  talk: () => Promise<Word[]>;
+  forgetTalk: () => Promise<void>;
+  ask: (text: string, place: Place) => Promise<Word>;
+  review: () => Promise<Word>;
+  stop: () => Promise<void>;
+  music: (wish: MusicWish) => Promise<number>;
+  signIn: (who: Who) => Promise<void>;
+  openWindow: (who: Who) => Promise<void>;
+  ownModel: () => Promise<AiSettings>;
+  /** Without a key the stored one stays. */
+  setOwnModel: (address: string, model: string, key: string | null) => Promise<AiSettings>;
+  outside: () => Promise<McpStatus>;
+  setOutside: (enabled: boolean) => Promise<McpStatus>;
+
+  exportPlan: (wish: ExportWish) => Promise<ExportPlan>;
+  export: (wish: ExportWish, path: string | null) => Promise<number>;
+  exact: () => Promise<ExactFilm>;
+  cancel: (job: number) => Promise<void>;
+  reveal: (path: string) => Promise<void>;
+
+  pickVideos: () => Promise<string[]>;
+  pickFolder: () => Promise<string | null>;
+  pickFilm: () => Promise<string | null>;
+  pickMusic: () => Promise<string[]>;
+  pickExport: (path: string) => Promise<string | null>;
+
+  /** An address the window can show a file from. */
+  url: (path: string) => string;
+  listen: (hear: (news: News) => void) => () => void;
+}

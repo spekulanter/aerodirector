@@ -472,6 +472,18 @@ async filmMake(wish: FilmWish) : Promise<Result<FilmScreen, ApiError>> {
 }
 },
 /**
+ * Put a ready-made opening or closing around the film. Nothing said keeps what
+ * is there, "none" takes it away.
+ */
+async filmEdges(expectedRevision: string, intro: string | null, outro: string | null) : Promise<Result<FilmScreen, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_edges", { expectedRevision, intro, outro }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Take back or repeat steps, whoever made them.
  */
 async filmHistory(steps: number) : Promise<Result<FilmScreen, ApiError>> {
@@ -673,7 +685,7 @@ export type ArrangedTitle = { clip_id: string; text: string; design: TitleDesign
 /**
  * Frames of the film.
  */
-at: number; frames: number }
+at: number; frames: number; protected: boolean }
 export type Arrangement = { clips: ArrangedClip[]; titles: ArrangedTitle[]; look: CreativeLook; adjust: ColorAdjust; finish: Finish; music: ArrangedMusic | null }
 export type BackgroundMusicState = { file_path: string; volume_db: number }
 /**
@@ -692,7 +704,7 @@ export type Bars = "none" |
  * A slow digital camera move inside the frame, for shots that stand still.
  */
 export type ClipMotion = "none" | "push_in" | "pull_out" | "drift_left" | "drift_right" | "drift_up" | "drift_down"
-export type CodecName = "h264" | "h265" | "av_1" | "pro_res"
+export type CodecName = "h264" | "h265" | "av1" | "pro_res"
 /**
  * Manual colour adjustments, each from -100 to 100 with 0 meaning untouched.
  */
@@ -922,7 +934,7 @@ export type FilmEntry = { path: string; name: string; shots: number; millisecond
  * Seconds since 1970.
  */
 changed: number; picture: string | null }
-export type FilmLibrary = { tracks: TrackCard[]; templates: TemplateCard[] }
+export type FilmLibrary = { tracks: TrackCard[]; templates: TemplateCard[]; intros: IntroCard[] }
 export type FilmMusic = {
 /**
  * File name in the music library.
@@ -951,7 +963,11 @@ export type FilmWish = { template: string; seconds: number; title: string;
 /**
  * "auto", "none", "compose" or a file of the library.
  */
-music: string;
+music: string; pace: WishedPace; effects: WishedEffects;
+/**
+ * A ready-made opening, "none", or nothing to keep what the film has.
+ */
+intro: string | null; outro: string | null;
 /**
  * Another number gives another film.
  */
@@ -1009,6 +1025,10 @@ export type HelperCard = { who: Who; installed: boolean; signed_in: boolean; mod
  * How much of the plan's allowance is used, in percent.
  */
 used_percent: number | null }
+/**
+ * An opening or closing the way the screen shows it.
+ */
+export type IntroCard = { id: string; name: string; about: string; role: MediaRole }
 export type JobKind = "Import" | "Preview" | "Export" | "OneTap" | "Regenerate" | "Music"
 export type JobState = "Queued" | "Running" | "Done" | "Failed" | "Cancelled"
 export type JobStatus = { id: number; kind: JobKind; state: JobState; percent: number | null; frames_done: number | null; total_frames: number | null; completion: Completion | null; error: ApiError | null }
@@ -1022,7 +1042,23 @@ url: string;
  * Secret the client sends as `Authorization: Bearer <token>`.
  */
 token: string; error: string | null }
-export type MediaDescriptor = { id: string; original_path: string; proxy_path: string | null; frame_rate: Rational32; time_base: Rational32; frame_count: number; duration: SrcTime; resolution: Resolution; has_audio: boolean; dji_summary: JsonValue | null; srt_path: string | null }
+export type MediaDescriptor = { id: string; original_path: string; proxy_path: string | null; frame_rate: Rational32; time_base: Rational32; frame_count: number; duration: SrcTime; resolution: Resolution; has_audio: boolean; dji_summary: JsonValue | null; srt_path: string | null; role: MediaRole }
+/**
+ * What a video is for the film.
+ */
+export type MediaRole =
+/**
+ * Filmed by the person; everything is made of it.
+ */
+"footage" |
+/**
+ * A ready-made opening with its own sound. The music waits for its end.
+ */
+"intro" |
+/**
+ * A ready-made closing with its own sound. The music ends before it.
+ */
+"outro"
 export type ModelCard = { id: string; name: string; efforts: string[]; default_effort: string | null; is_default: boolean }
 export type MusicOption = { id: string; name: string;
 /**
@@ -1207,13 +1243,49 @@ speed_pct: number; protected: boolean; muted: boolean; audio_gain_db: number; au
 export type TimelineTitle = { clip_id: string; text: string; design: TitleDesign; sequence_start: number; duration: number; protected: boolean }
 export type TimelineView = { clips: TimelineClip[]; titles?: TimelineTitle[]; style?: FilmStyle; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
 /**
+ * How the letters of a title arrive. All of them leave by fading out.
+ */
+export type TitleAnimation =
+/**
+ * The quiet movement that belongs to the style.
+ */
+"own" |
+/**
+ * Letter by letter, as if typed.
+ */
+"typing" |
+/**
+ * Each letter fades in after the one before.
+ */
+"letters" |
+/**
+ * Word by word.
+ */
+"words" |
+/**
+ * Rises from behind an invisible edge.
+ */
+"rise" |
+/**
+ * From blurred to sharp.
+ */
+"focus" |
+/**
+ * Lands from large to its size, for a beat.
+ */
+"slam" |
+/**
+ * Uncovered from left to right.
+ */
+"wipe"
+/**
  * Everything about a title except its main text.
  */
 export type TitleDesign = {
 /**
  * Smaller second line, may be empty.
  */
-subtitle: string; style: TitleStyle; position: TitlePosition }
+subtitle: string; style: TitleStyle; position: TitlePosition; animation: TitleAnimation }
 export type TitlePosition = "center" | "lower_left" | "lower_center" | "upper_left"
 export type TitleStyle =
 /**
@@ -1266,6 +1338,8 @@ export type Who = "gpt" | "claude" |
  * The simple composer inside the app.
  */
 "built_in" | "nobody"
+export type WishedEffects = "none" | "style" | "many"
+export type WishedPace = "calm" | "style" | "fast"
 export type Word = {
 /**
  * `None` is the person.

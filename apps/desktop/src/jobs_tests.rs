@@ -403,6 +403,7 @@ fn descriptor(id: u64, proxy_path: Option<PathBuf>) -> MediaDescriptor {
         has_audio: false,
         dji_summary: None,
         srt_path: None,
+        role: Default::default(),
     }
 }
 const THREE_SHOTS: &str = r#"{"source_in_frame":0,"source_out_frame":240,"score":800,"reasons":["a"]},

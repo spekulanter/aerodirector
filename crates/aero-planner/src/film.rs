@@ -12,14 +12,16 @@ use aero_analysis::{
     AnalysisReport,
     shots::{ShotKind, likeness, sample_quality},
 };
-use aero_api::{EditRequest, MediaDescriptor, ProjectSession, SessionError, ShotNote, ShotRole};
+use aero_api::{
+    ArrangedClip, ArrangedMusic, ArrangedTitle, Arrangement, MediaDescriptor, ProjectSession,
+    SessionError, ShotNote, ShotRole,
+};
 use aero_core::{
-    history::{MAX_BATCH_COMMANDS, Rev},
+    history::Rev,
     ids::{ClipId, MediaId},
     model::{CreativeLook, TransitionKind},
-    source::ExactTime,
-    style::{ClipMotion, Finish, SpeedRamp, TitleDesign},
-    time::{FrameRate, Rational32, SeqTime},
+    style::{ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign},
+    time::{FrameRate, Rational32},
 };
 use serde::Serialize;
 use std::{borrow::Borrow, collections::BTreeSet};
@@ -268,8 +270,6 @@ pub enum FilmError {
     FrameRate { shot: String, rate: String },
     #[error("{0} clips on the timeline are protected because a person made or changed them")]
     Protected(usize),
-    #[error("the film would need more than {MAX_BATCH_COMMANDS} edits")]
-    TooManyEdits,
     #[error("clip ids are used up")]
     Ids,
 }
@@ -1027,6 +1027,7 @@ fn title(request: &FilmRequest, grid: &Grid, clips: &[FilmClip], frames: u64) ->
             subtitle: request.subtitle.trim().to_owned(),
             style: request.template.title.style,
             position: request.template.title.position,
+            animation: request.template.title.animation,
         },
         at_frame: at,
         frames: length,
@@ -1034,123 +1035,71 @@ fn title(request: &FilmRequest, grid: &Grid, clips: &[FilmClip], frames: u64) ->
 }
 
 impl FilmPlan {
-    fn time(&self, frames: u64) -> SeqTime {
-        SeqTime(i64::try_from(frames).unwrap_or(0) * self.rate.frame_flicks())
-    }
-
-    /// The edits that put this film on an empty timeline, in order.
-    pub fn requests(&self) -> Option<Vec<EditRequest>> {
-        let mut out = Vec::new();
-        for clip in &self.clips {
-            let source = |frame: i128| {
-                ExactTime::new(frame * i128::from(clip.rate.den), i128::from(clip.rate.num)).ok()
-            };
-            let from = i128::from(clip.in_frame);
-            let span = eaten(clip.frames, 100, clip.rate, self.rate)?;
-            out.push(EditRequest::Append {
-                clip_id: clip.clip_id,
-                media_id: clip.media_id,
-                source_in: source(from)?,
-                source_out: source(from + span)?,
-            });
-            if clip.speed_pct != 100 {
-                out.push(EditRequest::SetSpeed {
-                    clip_id: clip.clip_id,
-                    speed_pct: clip.speed_pct,
-                });
-            }
-            if clip.ramp != SpeedRamp::None {
-                out.push(EditRequest::SetSpeedRamp {
-                    clip_id: clip.clip_id,
-                    ramp: clip.ramp,
-                });
-            }
-            if clip.motion != ClipMotion::None {
-                out.push(EditRequest::SetMotion {
-                    clip_id: clip.clip_id,
-                    motion: clip.motion,
-                });
-            }
-            if clip.transition_frames > 0 {
-                out.push(EditRequest::SetTransition {
-                    clip_id: clip.clip_id,
-                    frames: clip.transition_frames,
-                    kind: clip.transition,
-                });
-            }
+    /// The film in one piece, the way the project takes it.
+    #[allow(clippy::float_arithmetic, reason = "decibels, not time")]
+    pub fn arrangement(&self) -> Arrangement {
+        let short = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
+        Arrangement {
+            clips: self
+                .clips
+                .iter()
+                .map(|c| ArrangedClip {
+                    clip_id: c.clip_id,
+                    media_id: c.media_id,
+                    from: short(c.in_frame),
+                    frames: short(c.frames),
+                    speed_pct: c.speed_pct,
+                    ramp: c.ramp,
+                    motion: c.motion,
+                    look: CreativeLook::None,
+                    adjust: ColorAdjust::default(),
+                    transition_frames: short(c.transition_frames),
+                    transition_kind: c.transition,
+                    protected: false,
+                })
+                .collect(),
+            titles: self
+                .title
+                .iter()
+                .map(|t| ArrangedTitle {
+                    clip_id: t.clip_id,
+                    text: t.text.clone(),
+                    design: t.design.clone(),
+                    at: short(t.at_frame),
+                    frames: short(t.frames),
+                    protected: false,
+                })
+                .collect(),
+            look: self.template.look,
+            adjust: ColorAdjust::default(),
+            finish: self.finish,
+            music: self
+                .music
+                .as_ref()
+                .map(|(file, start_ms, volume)| ArrangedMusic {
+                    file_path: file.into(),
+                    volume_db: f64::from(*volume) / 10.0,
+                    start_ms: *start_ms,
+                }),
         }
-        if let Some(title) = &self.title {
-            out.push(EditRequest::AddTitle {
-                clip_id: title.clip_id,
-                text: title.text.clone(),
-                design: title.design.clone(),
-                at: self.time(title.at_frame),
-                duration: self.time(title.frames),
-            });
-        }
-        Some(out)
     }
 }
 
 /// Replace the generated film on the timeline by this one, as one undo step.
-/// Clips a person made or changed are never replaced; with any of those on the
-/// timeline nothing happens and the error says how many there are.
-#[allow(clippy::float_arithmetic, reason = "decibels, not time")]
+/// A ready-made opening and closing stay. Clips a person made or changed are
+/// never replaced; with any of those on the timeline nothing happens and the
+/// error says how many there are.
 pub fn apply_film(
     session: &mut ProjectSession,
     expected: Rev,
     plan: &FilmPlan,
 ) -> Result<Rev, FilmApplyError> {
-    let view = session.timeline_view()?;
-    let protected = view.clips.iter().filter(|c| c.protected).count()
-        + view.titles.iter().filter(|t| t.protected).count();
-    if protected > 0 {
-        return Err(FilmError::Protected(protected).into());
+    let (now, edges) = session.arrangement()?.without_edges(session.media_list());
+    let own = now.own_work();
+    if own > 0 {
+        return Err(FilmError::Protected(own).into());
     }
-    let mut requests: Vec<EditRequest> = view
-        .titles
-        .iter()
-        .map(|t| t.clip_id)
-        .chain(view.clips.iter().map(|c| c.clip_id))
-        .map(|clip_id| EditRequest::Delete { clip_id })
-        .collect();
-    requests.extend(plan.requests().ok_or(FilmError::NoShots)?);
-    // Only what differs: an edit that changes nothing is refused.
-    if view.style.look != plan.template.look {
-        requests.push(EditRequest::SetLook {
-            look: plan.template.look,
-        });
-    }
-    if view.style.adjust != Default::default() {
-        requests.push(EditRequest::SetAdjust {
-            adjust: Default::default(),
-        });
-    }
-    if view.style.finish != plan.finish {
-        requests.push(EditRequest::SetFinish {
-            finish: plan.finish,
-        });
-    }
-    if let Some((file, start_ms, volume)) = &plan.music {
-        let start = SeqTime(i64::from(*start_ms) * 705_600);
-        let volume_db = f64::from(*volume) / 10.0;
-        let same = session.background_music().is_some_and(|m| {
-            m.file_path == std::path::Path::new(file)
-                && m.start == start
-                && (m.volume_db - volume_db).abs() < f64::EPSILON
-        });
-        if !same {
-            requests.push(EditRequest::SetBackgroundMusic {
-                file_path: Some(file.clone()),
-                volume_db,
-                start,
-            });
-        }
-    }
-    if requests.len() > MAX_BATCH_COMMANDS {
-        return Err(FilmError::TooManyEdits.into());
-    }
-    Ok(session.apply_automatic_batch(expected, requests)?)
+    Ok(session.arrange(expected, &plan.arrangement().with_edges(edges))?)
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -541,6 +541,7 @@ fn default_export_is_silent() {
         has_audio: true,
         dji_summary: None,
         srt_path: None,
+        role: Default::default(),
     }];
 
     let output = dir.join("output.mp4");
@@ -651,6 +652,7 @@ fn source_audio_export_includes_audio_stream() {
         has_audio: true,
         dji_summary: None,
         srt_path: None,
+        role: Default::default(),
     }];
 
     let output = dir.join("output.mp4");
@@ -810,6 +812,7 @@ fn mixed_audio_timeline_synthesizes_silence() {
             has_audio: true,
             dji_summary: None,
             srt_path: None,
+            role: Default::default(),
         },
         MediaDescriptor {
             id: MediaId(2),
@@ -826,6 +829,7 @@ fn mixed_audio_timeline_synthesizes_silence() {
             has_audio: false,
             dji_summary: None,
             srt_path: None,
+            role: Default::default(),
         },
     ];
 
@@ -1037,6 +1041,7 @@ fn audio_trim_matches_video_trim() {
         has_audio: true,
         dji_summary: None,
         srt_path: None,
+        role: Default::default(),
     }];
 
     let output = dir.join("output.mp4");
@@ -1168,6 +1173,7 @@ fn audio_trim_with_offset_over_one_second() {
         has_audio: true,
         dji_summary: None,
         srt_path: None,
+        role: Default::default(),
     }];
 
     let output = dir.join("output.mp4");
@@ -1321,6 +1327,7 @@ fn render_with_audio_params(
         has_audio: true,
         dji_summary: None,
         srt_path: None,
+        role: Default::default(),
     }];
 
     let output = dir.join("output.mp4");
@@ -1576,6 +1583,7 @@ fn sub_millisecond_fade_preserved_in_filter_script() {
         has_audio: true,
         dji_summary: None,
         srt_path: None,
+        role: Default::default(),
     }];
 
     let output = dir.join("output.mp4");

@@ -1,16 +1,15 @@
 import { useMemo, useState } from 'react';
-import { Check, Plus, TriangleAlert } from 'lucide-react';
-import { useFilm } from '../film/FilmProvider.tsx';
+import { Check, FileVideo, FolderOpen, Plus, TriangleAlert } from 'lucide-react';
+import { runningJobs, useFilm } from '../film/FilmProvider.tsx';
 import type { Shot } from '../film/model.ts';
 import { clipOf, insert } from '../film/edit.ts';
 import { clipAt } from '../film/model.ts';
 import { secondsText } from '../player/clock.ts';
-import { Segment, Stars } from '../ui/parts.tsx';
+import { dragShot } from '../ui/drag.tsx';
+import { IconButton, Segment, Stars } from '../ui/parts.tsx';
 import { moves, problems, shotsText, t, videosText } from '../i18n/sk.ts';
 
 type Filter = 'best' | 'film' | 'all';
-
-export const SHOT_DRAG = 'application/x-aerodirector-shot';
 
 /** Rated shots first, then the measured quality. */
 function byWorth(a: Shot, b: Shot): number {
@@ -25,11 +24,6 @@ export function ShotTile({ shot, used, onAdd }: { shot: Shot; used: boolean; onA
   return (
     <article
       className={`shot ${used ? 'used' : ''} ${shot.rating === 1 ? 'out' : ''}`}
-      draggable
-      onDragStart={(e) => {
-        e.dataTransfer.setData(SHOT_DRAG, shot.id);
-        e.dataTransfer.effectAllowed = 'copy';
-      }}
       onMouseMove={(e) => {
         const box = e.currentTarget.getBoundingClientRect();
         const part = (e.clientX - box.left) / box.width;
@@ -37,7 +31,7 @@ export function ShotTile({ shot, used, onAdd }: { shot: Shot; used: boolean; onA
       }}
       onMouseLeave={() => setAt(1)}
     >
-      <div className="shot-picture">
+      <div className="shot-picture" onPointerDown={(e) => dragShot(e, shot.id, shot.pictures[at])}>
         {shot.pictures[at] && <img src={shot.pictures[at]} alt="" loading="lazy" draggable={false} />}
         {used && (
           <span className="shot-used">
@@ -50,7 +44,7 @@ export function ShotTile({ shot, used, onAdd }: { shot: Shot; used: boolean; onA
           </span>
         )}
         <span className="shot-length">{own && secondsText(shot.frames, own.rate)}</span>
-        <button type="button" className="shot-add" onClick={onAdd} aria-label={`Pridať do filmu: ${about}`}>
+        <button type="button" className="shot-add" onPointerDown={(e) => e.stopPropagation()} onClick={onAdd} aria-label={`Pridať do filmu: ${about}`}>
           <Plus />
         </button>
       </div>
@@ -60,8 +54,10 @@ export function ShotTile({ shot, used, onAdd }: { shot: Shot; used: boolean; onA
   );
 }
 
-export function ShotList() {
-  const { shots, film, videos, video, apply, clock, select } = useFilm();
+export function ShotList({ onBring }: { onBring: (paths: string[]) => void }) {
+  const { engine, shots, film, videos: all, video, apply, clock, select, analysing, jobs } = useFilm();
+  const videos = all.filter((v) => v.role === 'footage');
+  const bringing = runningJobs(jobs).some((job) => job.kind === 'Import');
   const [filter, setFilter] = useState<Filter>('best');
   const used = useMemo(() => new Set(film.clips.map((c) => c.shot)), [film.clips]);
   const listed = useMemo(() => {
@@ -89,6 +85,15 @@ export function ShotList() {
         <span>
           {shotsText(shots.length)}, {videosText(videos.length)}
         </span>
+        <IconButton name="Pridať videá" onClick={() => void engine.pickVideos().then(onBring)}>
+          <FileVideo />
+        </IconButton>
+        <IconButton
+          name="Pridať priečinok"
+          onClick={() => void engine.pickFolder().then((folder) => onBring(folder ? [folder] : []))}
+        >
+          <FolderOpen />
+        </IconButton>
       </header>
       <Segment
         label="Ktoré zábery"
@@ -100,6 +105,14 @@ export function ShotList() {
           { value: 'all', text: t.all },
         ]}
       />
+      {(bringing || analysing > 0) && (
+        <p className="hint shots-news">
+          {analysing > 0 ? `Hľadá zábery, ešte ${videosText(analysing)}.` : 'Pripravuje videá, zábery pribudnú samy.'}
+        </p>
+      )}
+      {!bringing && analysing === 0 && videos.length === 0 && (
+        <p className="hint shots-news">Potiahni sem videá alebo priečinok z dronu.</p>
+      )}
       <div className="shots-grid">
         {listed.map((s) => (
           <ShotTile key={s.id} shot={s} used={used.has(s.id)} onAdd={() => add(s)} />

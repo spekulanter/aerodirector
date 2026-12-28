@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use aero_api::{ProjectSession, ShotNote, ShotRole};
 use aero_core::history::Rev;
-use aero_planner::{FilmShot, Pick, Template, apply_film};
+use aero_planner::{FilmShot, Pick, Template};
 use aero_studio::{
-    FilmBase, FilmOrder, FilmVideo, Footage, MusicChoice, Picture, Studio, TemplateChoice,
-    check_film,
+    EdgeOrder, FilmBase, FilmOrder, FilmVideo, Footage, MusicChoice, Picture, Studio,
+    TemplateChoice, check_film,
 };
 use base64::Engine;
 use rmcp::{
@@ -165,11 +165,27 @@ struct FilmParams {
     subtitle: Option<String>,
     /// "auto" (default), a file from list_music, "compose" or "none".
     music: Option<String>,
+    /// Ready-made opening with a drone and its own sound, or "none"; see guide "editing". Default: what the film has.
+    intro: Option<String>,
+    /// Ready-made closing, or "none".
+    outro: Option<String>,
     /// Another number gives another variant.
     variant: Option<u64>,
     /// Only show the plan, change nothing.
     #[serde(default)]
     dry_run: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EdgeParams {
+    /// svetlo, nalet, objektiv, start, prelet, or "none" to take it away.
+    intro: Option<String>,
+    /// odlet, zotmenie, or "none" to take it away.
+    outro: Option<String>,
+    /// Name of the film over the opening. Without it the film's first title moves there.
+    title: Option<String>,
+    subtitle: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -200,8 +216,9 @@ struct EditParams {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Expect {
-    /// Shortest and longest film in seconds.
-    seconds: Option<(Seconds, Seconds)>,
+    /// Shortest and longest film in seconds, for example [28, 32].
+    #[schemars(length(equal = 2))]
+    seconds: Option<Vec<Seconds>>,
     /// Number of clips.
     clips: Option<usize>,
 }
@@ -313,6 +330,14 @@ const TOOLS: &[Spec] = &[
         read_only: false,
         schema: schema_of::<FilmParams>,
         run: |s, a| s.make_film(read::<FilmParams>(a)?),
+    },
+    Spec {
+        name: "set_intro",
+        title: "Opening and closing",
+        about: "Put a ready-made opening or closing around the film, or take it away: a drone on black with its own sound, 6.5 s, one undo step. The music waits for the end of the opening and stops before the closing. Only when the person wants one.",
+        read_only: false,
+        schema: schema_of::<EdgeParams>,
+        run: |s, a| s.set_intro(read::<EdgeParams>(a)?),
     },
     Spec {
         name: "look_at_film",
@@ -679,8 +704,43 @@ impl AeroMcp {
         })
     }
 
+    fn set_intro(&self, p: EdgeParams) -> Answer {
+        let studio = self.host.studio()?;
+        let order = EdgeOrder {
+            intro: p.intro,
+            outro: p.outro,
+            title: p.title,
+            subtitle: p.subtitle,
+        };
+        let rate = self.reading(|s| Ok(s.sequence_settings().0))?;
+        let ready = studio.ready_edges(&order, rate)?;
+        let mut value = json!({});
+        self.host.run(&mut |session| {
+            let before = session.revision_state().revision;
+            let after = ready.put(session, before).map_err(|e| e.to_string())?;
+            value["revision"] = json!(after.0);
+            value["seconds"] = crate::view::film_seconds(session);
+            Ok(Outcome {
+                value: Value::Null,
+                changed: after != before,
+            })
+        })?;
+        value["next"] = json!("look_at_film");
+        Ok(Reply::json(&value))
+    }
+
     fn make_film(&self, p: FilmParams) -> Answer {
         let (studio, base, shots) = self.whole_footage()?;
+        let title = p.title.unwrap_or_default();
+        let edges = EdgeOrder {
+            intro: p.intro,
+            outro: p.outro,
+            title: (!title.trim().is_empty()).then(|| title.clone()),
+            subtitle: p.subtitle.clone(),
+        };
+        let ready = studio.ready_edges(&edges, base.rate)?;
+        // The name of the film stands in the opening when there is one.
+        let opens = self.reading(|s| Ok(ready.opens(s)))?;
         let template = match (p.own_template, p.template) {
             (Some(_), Some(_)) => return Err("give template or own_template, not both".into()),
             (Some(own), None) => TemplateChoice::Own(Box::new(
@@ -709,7 +769,7 @@ impl AeroMcp {
                     })
                 })
                 .collect::<Result<_, String>>()?,
-            title: p.title.unwrap_or_default(),
+            title: if opens { String::new() } else { title },
             subtitle: p.subtitle.unwrap_or_default(),
             music: match p.music.as_deref().map(str::trim) {
                 None | Some("" | "auto") => MusicChoice::Auto,
@@ -757,7 +817,7 @@ impl AeroMcp {
             value["dry_run"] = json!(true);
         } else {
             self.host.run(&mut |session| {
-                let revision = apply_film(session, base.revision, &plan).map_err(|e| {
+                let revision = ready.put_film(session, base.revision, &plan, false).map_err(|e| {
                     format!("{e}. Nothing was changed. If clips are protected, tell the person; edit_film can still change the others.")
                 })?;
                 value["revision"] = json!(revision.0);
@@ -935,9 +995,12 @@ impl AeroMcp {
                 let length = film_seconds(&trial);
                 let frames = serde_json::from_value::<Seconds>(length.clone())
                     .map_or(0, |s| frame(rate, s));
-                if let Some((from, to)) = expect.seconds
-                    && !(frame(rate, from)..=frame(rate, to)).contains(&frames)
-                {
+                let wanted = match expect.seconds.as_deref() {
+                    None => None,
+                    Some(&[from, to]) => Some(frame(rate, from)..=frame(rate, to)),
+                    Some(_) => return Err("expect.seconds takes two numbers: the shortest and the longest film. Nothing was changed.".into()),
+                };
+                if wanted.is_some_and(|w| !w.contains(&frames)) {
                     return Err(format!("the film would last {length} s, which is not what you expected. Nothing was changed."));
                 }
                 if expect.clips.is_some_and(|n| n != clips.len()) {
@@ -1325,6 +1388,10 @@ mod tests {
             assert!(schema["properties"].is_object(), "{}", spec.name);
             let text = Value::Object(schema).to_string();
             assert!(!text.contains("$ref"), "{} {text}", spec.name);
+            // Codex silently leaves out a tool with a list of fixed shape.
+            for shape in ["\"items\":[", "prefixItems"] {
+                assert!(!text.contains(shape), "{} {text}", spec.name);
+            }
             assert!(spec.about.len() < 520, "{}", spec.name);
         }
         assert!(INSTRUCTIONS.len() < 1900);

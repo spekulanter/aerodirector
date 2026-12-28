@@ -6,7 +6,7 @@ import { t } from '../i18n/sk.ts';
 import { Inspector } from './Inspector.tsx';
 
 /** The right side of the Studio: properties, or the director. */
-export function Side({ director }: { director: DirectorState }) {
+export function Side({ director, onCrew }: { director: DirectorState; onCrew: () => void }) {
   const [side, setSide] = useState<'properties' | 'director'>('properties');
   return (
     <div className="studio-side">
@@ -19,7 +19,7 @@ export function Side({ director }: { director: DirectorState }) {
           { value: 'director', text: director.busy ? `${t.director} pracuje` : t.director },
         ]}
       />
-      {side === 'properties' ? <Inspector /> : <Director director={director} />}
+      {side === 'properties' ? <Inspector /> : <Director director={director} onCrew={onCrew} />}
     </div>
   );
 }

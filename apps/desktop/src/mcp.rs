@@ -135,6 +135,11 @@ pub(crate) fn studio(app: &AppHandle) -> Result<Arc<Studio>, ApiError> {
             .app_config_dir()
             .map_err(|_| internal("config dir"))?
             .join("templates"),
+        intros: app
+            .path()
+            .app_data_dir()
+            .map_err(|_| internal("data dir"))?
+            .join("intros"),
     };
     Ok(state
         .0

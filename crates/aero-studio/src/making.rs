@@ -2,7 +2,7 @@
 
 use crate::Studio;
 use aero_analysis::AnalysisReport;
-use aero_api::{MediaDescriptor, ProjectSession, SessionError, ShotNote};
+use aero_api::{MediaDescriptor, MediaRole, ProjectSession, SessionError, ShotNote};
 use aero_core::{history::Rev, ids::ClipId, ids::MediaId, time::FrameRate};
 use aero_music::Mood;
 use aero_planner::{
@@ -57,7 +57,12 @@ pub struct FilmBase {
 impl FilmBase {
     pub fn of(session: &ProjectSession) -> Result<Self, SessionError> {
         Ok(Self {
-            media: session.media_list().to_vec(),
+            media: session
+                .media_list()
+                .iter()
+                .filter(|m| m.role == MediaRole::Footage)
+                .cloned()
+                .collect(),
             notes: session.shot_notes().to_vec(),
             rate: session.sequence_settings().0,
             revision: session.revision_state().revision,

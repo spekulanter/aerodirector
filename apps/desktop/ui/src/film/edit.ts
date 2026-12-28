@@ -3,10 +3,11 @@
 
 import { NO_ADJUST } from '../player/grade.ts';
 import { filmFrames, placed } from './model.ts';
-import type { Clip, Film, Shot, Title, Video } from './model.ts';
+import type { Clip, Film, Shot, Title, TitleAnimation, TitlePlace, TitleStyle, Track, Video } from './model.ts';
 
 /** Shortest clip that can still be grabbed and seen. */
 export const SHORTEST = 6;
+export const SHORTEST_TITLE = 15;
 
 function withClip(film: Film, id: string, change: (clip: Clip) => Clip): Film {
   return { ...film, clips: film.clips.map((c) => (c.id === id ? tidy(change(c)) : c)) };
@@ -63,12 +64,16 @@ export function slip(film: Film, id: string, by: number, video: Video): Film {
   });
 }
 
-export function move(film: Film, id: string, to: number): Film {
-  const clip = film.clips.find((c) => c.id === id);
-  if (!clip) return film;
-  const rest = film.clips.filter((c) => c.id !== id);
-  rest.splice(Math.min(rest.length, Math.max(0, to)), 0, clip);
-  return { ...film, clips: firstWithoutTransition(rest) };
+/** Put clips, together and in their order, before the clip that is `gap`th now. */
+export function move(film: Film, ids: string[], gap: number): Film {
+  const stay = (c: Clip) => !ids.includes(c.id);
+  const clips = [
+    ...film.clips.slice(0, gap).filter(stay),
+    ...film.clips.filter((c) => !stay(c)),
+    ...film.clips.slice(gap).filter(stay),
+  ];
+  if (clips.every((c, i) => c === film.clips[i])) return film;
+  return { ...film, clips: firstWithoutTransition(clips) };
 }
 
 function firstWithoutTransition(clips: Clip[]): Clip[] {
@@ -174,30 +179,118 @@ export function change(film: Film, id: string, values: Partial<Clip>): Film {
   return withClip(film, id, (clip) => ({ ...clip, ...values }));
 }
 
-export function changeTitle(film: Film, id: string, values: Partial<Title>): Film {
-  const end = filmFrames(film);
-  return {
-    ...film,
-    titles: film.titles.map((t) => {
-      if (t.id !== id) return t;
-      const next = { ...t, ...values };
-      const frames = Math.min(end, Math.max(15, next.frames));
-      return { ...next, frames, at: Math.min(end - frames, Math.max(0, next.at)) };
-    }),
-  };
+/** The same change of several clips. */
+export function changeAll(film: Film, ids: string[], values: Partial<Clip>): Film {
+  return firstPlain({ ...film, clips: film.clips.map((c) => (ids.includes(c.id) ? tidy({ ...c, ...values }) : c)) });
 }
 
-export function addTitle(film: Film, at: number): { film: Film; id: string } {
-  const id = nextId(film);
-  const frames = Math.min(filmFrames(film), Math.round((3.5 * film.rate.num) / film.rate.den));
-  const title: Title = {
-    id,
-    text: 'Nový titulok',
+const firstPlain = (film: Film): Film => ({ ...film, clips: firstWithoutTransition(film.clips) });
+
+const PLACES: TitlePlace[] = ['center', 'lower_center', 'lower_left', 'upper_left'];
+
+/** Two titles may be seen together, but not on the same spot. A title that
+ * would lie on another one moves to a free place; null when there is none. */
+function placeFor(titles: Title[], title: Title): Title | null {
+  const free = (place: TitlePlace) =>
+    !titles.some(
+      (t) =>
+        t.id !== title.id && t.place === place && t.at < title.at + title.frames && title.at < t.at + t.frames,
+    );
+  const place = [title.place, ...PLACES].find(free);
+  return place ? { ...title, place } : null;
+}
+
+export function changeTitle(film: Film, id: string, values: Partial<Title>): Film {
+  const old = film.titles.find((t) => t.id === id);
+  if (!old) return film;
+  const end = filmFrames(film);
+  const next = { ...old, ...values, protected: true };
+  const frames = Math.min(end, Math.max(SHORTEST_TITLE, next.frames));
+  const placed = placeFor(film.titles, { ...next, frames, at: Math.min(end - frames, Math.max(0, next.at)) });
+  return placed ? { ...film, titles: film.titles.map((t) => (t.id === id ? placed : t)) } : film;
+}
+
+/** Titles stay inside a film that got shorter; without a film there are none. */
+export function keepTitlesInside(film: Film): Film {
+  const end = filmFrames(film);
+  if (film.titles.every((t) => t.at + t.frames <= end)) return film;
+  const titles: Title[] = [];
+  for (const t of film.titles) {
+    const frames = Math.min(t.frames, end);
+    const placed = frames >= SHORTEST_TITLE && placeFor(titles, { ...t, frames, at: Math.min(t.at, end - frames) });
+    if (placed) titles.push(placed);
+  }
+  return { ...film, titles };
+}
+
+export function addTitle(
+  film: Film,
+  at: number,
+  style: TitleStyle,
+  animation: TitleAnimation = 'own',
+): { film: Film; id: string } | null {
+  const end = filmFrames(film);
+  const frames = Math.min(end, Math.round((3.5 * film.rate.num) / film.rate.den));
+  if (frames < SHORTEST_TITLE) return null;
+  const title = placeFor(film.titles, {
+    id: nextId(film),
+    text: 'Nový nápis',
     subtitle: '',
-    style: 'cinematic',
-    place: 'center',
-    at: Math.max(0, Math.min(at, filmFrames(film) - frames)),
+    style,
+    place: style === 'caption' ? 'lower_left' : 'center',
+    animation,
+    at: Math.max(0, Math.min(at, end - frames)),
     frames,
-  };
-  return { film: { ...film, titles: [...film.titles, title] }, id };
+    protected: true,
+  });
+  return title && { film: { ...film, titles: [...film.titles, title] }, id: title.id };
+}
+
+/** Where the high point of the music lies best, as a part of the film. */
+const HIGH_POINT = 0.62;
+
+/** Latest millisecond of the track where a film this long may start. */
+export const latestStart = (track: Track, length: number) => Math.max(0, Math.round(track.milliseconds - length));
+
+/** The bar from which the track suits a film of `length` milliseconds: its high
+ * point falls into the film and it does not end too early. */
+export function startIn(track: Track, length: number): number {
+  const latest = latestStart(track, length);
+  const wanted = Math.min(latest, Math.max(0, track.peak - length * HIGH_POINT));
+  const bars = track.beats.filter((ms, i) => (i - track.firstBar) % 4 === 0 && ms <= latest);
+  return Math.round(bars.reduce((best, ms) => (Math.abs(ms - wanted) < Math.abs(best - wanted) ? ms : best), bars[0] ?? wanted));
+}
+
+/** What was copied, to be put anywhere in the same film. */
+export interface Copied {
+  clips: Clip[];
+  titles: Title[];
+}
+
+export function copyOf(film: Film, ids: string[]): Copied | null {
+  const clips = film.clips.filter((c) => ids.includes(c.id));
+  const titles = film.titles.filter((t) => ids.includes(t.id));
+  return clips.length + titles.length > 0 ? { clips, titles } : null;
+}
+
+/** Clips go before the `gap`th clip, titles begin at `at`. */
+export function paste(film: Film, copied: Copied, gap: number, at: number): { film: Film; ids: string[] } {
+  let next = film;
+  const ids: string[] = [];
+  copied.clips.forEach((clip, i) => {
+    const id = nextId(next);
+    ids.push(id);
+    next = insert(next, { ...clip, id, protected: true }, gap + i);
+  });
+  const first = Math.min(...copied.titles.map((t) => t.at));
+  const end = filmFrames(next);
+  for (const title of copied.titles) {
+    const frames = Math.min(title.frames, end);
+    const wanted = { ...title, id: nextId(next), protected: true, frames, at: Math.max(0, Math.min(at + title.at - first, end - frames)) };
+    const placed = frames >= SHORTEST_TITLE && placeFor(next.titles, wanted);
+    if (!placed) continue;
+    ids.push(placed.id);
+    next = { ...next, titles: [...next.titles, placed] };
+  }
+  return { film: firstPlain(next), ids };
 }

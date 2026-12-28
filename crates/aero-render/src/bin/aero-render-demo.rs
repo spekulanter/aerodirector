@@ -91,6 +91,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             has_audio: false,
             dji_summary: None,
             srt_path: None,
+            role: Default::default(),
         };
         session.register_media(desc.clone())?;
         descriptors.push(desc);

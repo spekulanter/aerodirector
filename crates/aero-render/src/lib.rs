@@ -4,6 +4,7 @@ mod output;
 mod script;
 mod titles;
 pub use output::{Codec, Fit, Output, Quality};
+pub use script::music_frames;
 
 use aero_api::{MediaDescriptor, ProjectSession, TimelineTitle, TimelineView};
 use aero_core::{
@@ -1121,6 +1122,7 @@ mod tests {
                 has_audio: false,
                 dji_summary: None,
                 srt_path: None,
+                role: Default::default(),
             };
             s.register_media(m.clone()).unwrap();
             ds.push(m);
@@ -1434,6 +1436,7 @@ mod tests {
             has_audio: true,
             dji_summary: None,
             srt_path: None,
+            role: Default::default(),
         }];
 
         let media_no_audio = vec![MediaDescriptor {
@@ -1451,6 +1454,7 @@ mod tests {
             has_audio: false,
             dji_summary: None,
             srt_path: None,
+            role: Default::default(),
         }];
 
         // Test 1: SourceAudio with audio source produces atrim filter
@@ -1555,6 +1559,7 @@ mod tests {
             has_audio: true,
             dji_summary: None,
             srt_path: None,
+            role: Default::default(),
         }];
 
         let script_preview = filter_script(
@@ -1633,6 +1638,7 @@ mod tests {
             has_audio: true,
             dji_summary: None,
             srt_path: None,
+            role: Default::default(),
         }];
 
         struct TestResolver;
@@ -1811,6 +1817,7 @@ mod tests {
             has_audio: true,
             dji_summary: None,
             srt_path: None,
+            role: Default::default(),
         }];
         let script_preview = filter_script_with_bgm(
             &g,

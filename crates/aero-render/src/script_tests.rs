@@ -72,6 +72,7 @@ fn media(has_audio: bool) -> Vec<MediaDescriptor> {
         has_audio,
         dji_summary: None,
         srt_path: None,
+        role: Default::default(),
     }]
 }
 
@@ -283,6 +284,56 @@ fn music_starts_where_it_is_told_and_fades_with_the_picture() {
         script.contains("[4:a:0]atrim=12.000000:22.000000,asetpts=PTS-STARTPTS,apad,atrim=0:10.000000,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.05,afade=t=out:st=7.000000:d=3.000000[bgm]"),
         "{script}"
     );
+}
+
+#[test]
+fn music_waits_for_the_end_of_the_opening_and_stops_before_the_closing() {
+    let [mut opening, mut closing] = [0, 3].map(|i| segment(i, 0));
+    (opening.media_id, closing.media_id) = (MediaId(8), MediaId(9));
+    let mut g = graph(vec![opening, segment(1, 0), segment(2, 0), closing]);
+    g.finish.fade_out_frames = 30;
+    g.look = CreativeLook::Vivid;
+    let mut videos = media(true);
+    for (id, role) in [(8, MediaRole::Intro), (9, MediaRole::Outro)] {
+        let ready = MediaDescriptor {
+            id: MediaId(id),
+            role,
+            ..videos[0].clone()
+        };
+        videos.push(ready);
+    }
+    assert_eq!(music_frames(&g, &videos), 30..90);
+    let music = BackgroundMusicSpec {
+        file_path: "song.mp3".into(),
+        volume_db: 0.0,
+        start: SeqTime::ZERO,
+    };
+    let script = filter_script_with_bgm(
+        &g,
+        &videos,
+        &Anywhere,
+        RenderSettings::Preview,
+        AudioMode::SourceAudio,
+        Some(&music),
+    )
+    .unwrap();
+    assert!(
+        script.contains("[4:a:0]atrim=0:2.000000,asetpts=PTS-STARTPTS,apad,atrim=0:2.000000,asetpts=PTS-STARTPTS,afade=t=out:st=1.000000:d=1.000000,adelay=1000:all=1,apad,atrim=0:4.000000[bgm]"),
+        "{script}"
+    );
+    // Only the ready-made parts are heard in a preview, and they keep their colours.
+    let line = |i: usize, kind: char| {
+        let end = format!("[{kind}{i}]");
+        script
+            .lines()
+            .find(|l| l.trim_end_matches(';').ends_with(&end))
+            .unwrap()
+            .to_owned()
+    };
+    for (i, ready) in [(0, true), (1, false), (2, false), (3, true)] {
+        assert_eq!(line(i, 'a').contains("anullsrc"), !ready, "{script}");
+        assert_eq!(line(i, 'v').contains("lut3d"), !ready, "{script}");
+    }
 }
 
 #[test]

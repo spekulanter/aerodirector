@@ -1,20 +1,68 @@
 import { useState } from 'react';
 import { Sparkles } from 'lucide-react';
+import type { WishedEffects, WishedPace } from '../bindings.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
+import { roleText, useCrew } from '../ai/crew.tsx';
 import { Button, Segment } from '../ui/parts.tsx';
+import { NO_EDGE, useEdges } from '../film/ready.ts';
+import type { Edge } from '../film/ready.ts';
 import { t } from '../i18n/sk.ts';
 import { FilmStrip } from './FilmStrip.tsx';
 import { Styles } from './Styles.tsx';
 
 export interface Wish {
+  /** Null leaves everything to the director. */
   template: string | null;
   seconds: number;
   title: string;
   /** A track of the library, or `auto`, `compose`, `none`. */
   music: string;
+  pace: WishedPace;
+  effects: WishedEffects;
+  /** Null keeps what the film has. */
+  intro: string | null;
+  outro: string | null;
 }
 
+const PACES: { value: WishedPace; text: string }[] = [
+  { value: 'calm', text: 'Pokojné' },
+  { value: 'style', text: 'Podľa štýlu' },
+  { value: 'fast', text: 'Svižné' },
+];
+const EFFECTS: { value: WishedEffects; text: string }[] = [
+  { value: 'none', text: 'Žiadne' },
+  { value: 'style', text: 'Podľa štýlu' },
+  { value: 'many', text: 'Veľa' },
+];
+
 const LENGTHS = ['15', '30', '60', '90', '180'] as const;
+/** Opens the window for a new track instead of choosing one. */
+const ORDER = '+gpt';
+
+function EdgeChoice({ edge, wish, onWish }: { edge: Edge; wish: Wish; onWish: (wish: Wish) => void }) {
+  const { film, ready } = useFilm();
+  const edges = useEdges();
+  // A film that is there gets it at once, a later one when it is made.
+  const choose = (id: string) => {
+    if (film.clips.length === 0) onWish({ ...wish, [edge]: id });
+    else void edges.put(edge, id).then((done) => done && onWish({ ...wish, [edge]: null }));
+  };
+  const own = ready.filter((r) => r.role === edge);
+  if (own.length === 0) return null;
+  return (
+    <label className="field row">
+      <span>{edge === 'intro' ? 'Intro' : 'Záver'}</span>
+      <select value={wish[edge] ?? edges[edge]} disabled={edges.busy !== null} onChange={(e) => choose(e.target.value)}>
+        <option value={NO_EDGE}>Bez</option>
+        {own.map((r) => (
+          <option key={r.id} value={r.id} title={r.about}>
+            {r.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
 
 /** Everything below the picture in the quick mode: the film, its style and the
  * one button. */
@@ -22,73 +70,99 @@ export function MakePanel({
   wish,
   onWish,
   onMake,
+  onMusic,
   busy,
 }: {
   wish: Wish;
   onWish: (wish: Wish) => void;
   onMake: () => void;
+  onMusic: () => void;
   busy: boolean;
 }) {
-  const { film, tracks } = useFilm();
+  const { film, tracks, shots, shelfReady } = useFilm();
+  const { card } = useCrew();
   const [own, setOwn] = useState(false);
   const length = String(wish.seconds) as (typeof LENGTHS)[number];
+  const byAi = wish.template === null;
   return (
-      <section className="make" aria-label="Rýchly strih">
-        <FilmStrip />
-        <Styles value={wish.template} onChange={(template) => onWish({ ...wish, template })} />
-        <div className="make-bar">
-          <div className="field row">
-            <span>{t.length}</span>
-            <Segment
-              label={t.length}
-              value={own || !LENGTHS.includes(length) ? 'own' : length}
-              onChange={(value) => {
-                setOwn(value === 'own');
-                if (value !== 'own') onWish({ ...wish, seconds: Number(value) });
-              }}
-              options={[
-                ...LENGTHS.map((l) => ({ value: l as string, text: Number(l) < 100 ? `${l} s` : `${Number(l) / 60} min` })),
-                { value: 'own', text: 'Iná' },
-              ]}
-            />
-            {(own || !LENGTHS.includes(length)) && (
-              <input
-                type="number"
-                min={5}
-                max={600}
-                value={wish.seconds}
-                aria-label="Dĺžka v sekundách"
-                onChange={(e) => onWish({ ...wish, seconds: Number(e.target.value) })}
-              />
-            )}
-          </div>
-          <label className="field row">
-            <span>{t.music}</span>
-            <select value={wish.music} onChange={(e) => onWish({ ...wish, music: e.target.value })}>
-              <option value="auto">{t.autoMusic}</option>
-              <option value="compose">{t.composeMusic}</option>
-              <option value="none">{t.noMusic}</option>
-              {tracks.map((track) => (
-                <option key={track.file} value={track.file}>
-                  {track.file.replace(/\.\w+$/, '')}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field row grow">
-            <span>{t.title}</span>
+    <section className="make" aria-label="Rýchly strih">
+      <FilmStrip />
+      <Styles value={wish.template} onChange={(template) => onWish({ ...wish, template })} />
+      <div className="make-bar">
+        <div className="field row">
+          <span>{t.length}</span>
+          <Segment
+            label={t.length}
+            value={own || !LENGTHS.includes(length) ? 'own' : length}
+            onChange={(value) => {
+              setOwn(value === 'own');
+              if (value !== 'own') onWish({ ...wish, seconds: Number(value) });
+            }}
+            options={[
+              ...LENGTHS.map((l) => ({ value: l as string, text: Number(l) < 100 ? `${l} s` : `${Number(l) / 60} min` })),
+              { value: 'own', text: 'Iná' },
+            ]}
+          />
+          {(own || !LENGTHS.includes(length)) && (
             <input
-              type="text"
-              maxLength={60}
-              placeholder={t.titleHint}
-              value={wish.title}
-              onChange={(e) => onWish({ ...wish, title: e.target.value })}
+              type="number"
+              min={5}
+              max={600}
+              value={wish.seconds}
+              aria-label="Dĺžka v sekundách"
+              onChange={(e) => onWish({ ...wish, seconds: Number(e.target.value) })}
             />
-          </label>
-          <Button tone={wish.template === null ? 'ai' : 'main'} icon={<Sparkles />} onClick={onMake} disabled={busy}>
-            {busy ? 'Skladá film…' : film.clips.length > 0 ? t.remakeFilm : t.makeFilm}
-          </Button>
+          )}
         </div>
-      </section>
+        <div className="field row">
+          <span>Tempo</span>
+          <Segment label="Tempo" value={wish.pace} options={PACES} onChange={(pace) => onWish({ ...wish, pace })} />
+        </div>
+        <div className="field row">
+          <span>Efekty</span>
+          <Segment label="Efekty" value={wish.effects} options={EFFECTS} onChange={(effects) => onWish({ ...wish, effects })} />
+        </div>
+      </div>
+      <div className="make-bar">
+        <label className="field row">
+          <span>{t.music}</span>
+          <select
+            value={wish.music}
+            onChange={(e) => (e.target.value === ORDER ? onMusic() : onWish({ ...wish, music: e.target.value }))}
+          >
+            <option value="auto">{shelfReady ? t.autoMusic : 'Počúva tvoju hudbu…'}</option>
+            {card?.crew.music.who === 'gpt' && <option value={ORDER}>Nová od GPT…</option>}
+            <option value="compose">{t.composeMusic}</option>
+            <option value="none">{t.noMusic}</option>
+            {tracks.map((track) => (
+              <option key={track.file} value={track.file}>
+                {track.file.replace(/\.\w+$/, '')}
+              </option>
+            ))}
+          </select>
+        </label>
+        <EdgeChoice edge="intro" wish={wish} onWish={onWish} />
+        <EdgeChoice edge="outro" wish={wish} onWish={onWish} />
+        <label className="field row grow">
+          <span>{t.title}</span>
+          <input
+            type="text"
+            maxLength={60}
+            placeholder={t.titleHint}
+            value={wish.title}
+            onChange={(e) => onWish({ ...wish, title: e.target.value })}
+          />
+        </label>
+        <Button
+          tone={byAi ? 'ai' : 'main'}
+          icon={<Sparkles />}
+          onClick={onMake}
+          disabled={busy || shots.length === 0 || !(wish.seconds >= 5 && wish.seconds <= 600)}
+          title={byAi ? `Film zloží ${roleText(card, card?.crew.director) || 'AI'}` : undefined}
+        >
+          {busy ? 'Skladá film…' : film.clips.length > 0 ? t.remakeFilm : t.makeFilm}
+        </Button>
+      </div>
+    </section>
   );
 }

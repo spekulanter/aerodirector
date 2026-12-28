@@ -1,9 +1,11 @@
 // Every text of the new interface. One place, so another language is one more
 // file.
 
+import type { Who } from '../bindings.ts';
 import type { Look } from '../player/grade.ts';
 import type { Motion, Transition } from '../player/stage.ts';
-import type { Bars, Move, Ramp, Role, TitlePlace, TitleStyle } from '../film/model.ts';
+import type { RecipeId } from '../film/effects.ts';
+import type { Bars, Move, Ramp, Role, TitleAnimation, TitlePlace, TitleStyle } from '../film/model.ts';
 
 /** 1 záber, 2 zábery, 5 záberov. */
 export function many(n: number, one: string, few: string, more: string): string {
@@ -76,8 +78,9 @@ export const ramps: Record<Ramp, string> = {
   slow_down: 'Spomaľuje',
 };
 
-export const transitions: Partial<Record<Transition, string>> = {
+export const transitions: Record<Transition, string> = {
   none: 'Strih',
+  fade: 'Mäkké prelínanie',
   dissolve: 'Prelínanie',
   fade_black: 'Cez čiernu',
   fade_white: 'Cez bielu',
@@ -89,11 +92,25 @@ export const transitions: Partial<Record<Transition, string>> = {
   slide_down: 'Posun nadol',
   wipe_left: 'Zotrieť doľava',
   wipe_right: 'Zotrieť doprava',
+  wipe_up: 'Zotrieť nahor',
+  wipe_down: 'Zotrieť nadol',
   circle_open: 'Kruh von',
   circle_close: 'Kruh dnu',
   radial: 'Hodiny',
   zoom_in: 'Prelet',
   pixelize: 'Kocky',
+};
+
+/** Ready-made effects: several settings of a clip at once. */
+export const recipes: Record<RecipeId, { name: string; about: string }> = {
+  calm: { name: 'Pokojné priblíženie', about: 'Dlhé prelínanie a pomalý zoom.' },
+  reveal: { name: 'Veľké odhalenie', about: 'Cez čiernu a obraz sa pomaly oddiali.' },
+  rush: { name: 'Nájazd', about: 'Záber zrýchľuje a približuje sa.' },
+  arrive: { name: 'Dojazd', about: 'Rýchly začiatok, pokojný koniec.' },
+  through: { name: 'Prelet', about: 'Zoom cez strih do zrýchleného záberu.' },
+  flash: { name: 'Záblesk', about: 'Krátky biely záblesk, dobrý na úder hudby.' },
+  sideways: { name: 'Let do strany', about: 'Mäkký posun a obraz pláva doľava.' },
+  chapter: { name: 'Nová kapitola', about: 'Kruh sa otvorí do ďalšieho miesta.' },
 };
 
 export const bars: Record<Bars, string> = { none: 'Bez pásov', wide: '2 : 1', cinema: 'Kino 2,39 : 1' };
@@ -103,6 +120,17 @@ export const titleStyles: Record<TitleStyle, string> = {
   elegant: 'Elegantný',
   bold: 'Výrazný',
   caption: 'Popis',
+};
+
+export const titleAnimations: Record<TitleAnimation, string> = {
+  own: 'Podľa štýlu',
+  typing: 'Písanie',
+  letters: 'Po písmenách',
+  words: 'Slovo za slovom',
+  rise: 'Vynorenie',
+  focus: 'Zaostrenie',
+  slam: 'Dopad',
+  wipe: 'Odkrytie',
 };
 
 export const titlePlaces: Record<TitlePlace, string> = {
@@ -142,5 +170,69 @@ export const t = {
   properties: 'Vlastnosti',
   library: 'Knižnica',
   video: 'Video',
-  titles: 'Titulky',
+  titles: 'Nápisy',
 };
+
+export const whoNames: Record<Who, string> = {
+  gpt: 'GPT',
+  claude: 'Claude',
+  own: 'Vlastný model',
+  built_in: 'Zabudovaná',
+  nobody: 'Nikto',
+};
+
+/** The program that answers for a model. */
+export const programs: Partial<Record<Who, string>> = { gpt: 'Codex', claude: 'Claude Code' };
+
+const EFFORTS: Record<string, string> = {
+  none: 'bez rozmýšľania',
+  minimal: 'veľmi rýchlo',
+  low: 'rýchlo',
+  medium: 'stredne',
+  high: 'dôkladne',
+  xhigh: 'veľmi dôkladne',
+  max: 'naplno',
+  ultra: 'naplno, najdlhšie',
+};
+export const effortText = (effort: string) => EFFORTS[effort] ?? effort;
+
+const TROUBLES: Record<string, string> = {
+  stopped: 'Zastavené. Čo je hotové, ostalo vo filme.',
+  busy: 'AI ešte pracuje. Počkaj, kým skončí, alebo ju zastav.',
+  helper_missing: 'Tento program v počítači nie je. Vyber iný v časti Kto čo robí.',
+  helper_signed_out: 'Program nie je prihlásený. Prihlás sa a skús to znova.',
+  helper_limit: 'Limit tvojho predplatného je vyčerpaný. Skús to neskôr alebo vyber iný model.',
+  helper_failed: 'AI neodpovedala. Skús to znova.',
+  invalid_crew: 'Tento model túto prácu nevie robiť. Vyber iný v časti Kto čo robí.',
+  music_off: 'Hudbu teraz skladá zabudovaný skladateľ. Zmeníš to v časti Kto čo robí.',
+  invalid_music: 'Napíš, aká má hudba byť, a zvoľ 10 až 180 sekúnd.',
+  music_failed: 'Hudba sa nepodarila. Skús to znova.',
+  make_failed: 'Film sa nepodarilo zložiť. Skús iný štýl, dĺžku alebo viac záberov.',
+  import_failed: 'Videá sa nepodarilo načítať. Appka číta súbory MP4 a MOV.',
+  render_failed: 'Video sa nepodarilo vytvoriť. Skontroluj miesto na disku a či sú videá na svojom mieste.',
+  invalid_export: 'S týmto nastavením sa video vytvoriť nedá.',
+  intro_failed: 'Intro sa nepodarilo pripraviť. Skontroluj miesto na disku a skús to znova.',
+  output_exists: 'Súbor s týmto názvom už existuje. Vyber iný názov.',
+  stale_revision: 'Film medzitým zmenil niekto iný. Skús to znova.',
+  no_project: 'Nie je otvorený žiadny film.',
+  autosave_failed: 'Zmena je vo filme, ale nepodarilo sa ju uložiť. Skontroluj miesto na disku.',
+  io: 'Súbor sa nepodarilo uložiť alebo prečítať.',
+  not_found: 'Film na tomto mieste už nie je.',
+  invalid_project: 'Tento súbor nie je film z AeroDirectora alebo je poškodený.',
+  unknown_format_version: 'Film je z novšej verzie AeroDirectora.',
+  invalid_edit: 'Túto zmenu film nedovolí, vrátil som ju.',
+  source_window_too_short: 'Video na to nemá dosť materiálu, zmenu som vrátil.',
+  reveal_failed: 'Priečinok sa nepodarilo otvoriť.',
+};
+export const troubleText = (code: string) => TROUBLES[code] ?? 'Toto sa nepodarilo. Skús to znova.';
+
+const DAY = 86_400_000;
+/** `dnes`, `včera`, `pred 5 dňami`, `12. 11. 2026`. */
+export function whenText(changed: number, now = Date.now()): string {
+  const midnight = (at: number) => new Date(at).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(now) - midnight(changed)) / DAY);
+  if (days <= 0) return 'dnes';
+  if (days === 1) return 'včera';
+  if (days < 14) return `pred ${days} dňami`;
+  return new Date(changed).toLocaleDateString('sk');
+}

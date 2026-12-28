@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
+import { demoEngine, loadDemo } from './demo.ts';
 import { NextApp } from './NextApp.tsx';
 
 beforeAll(() => {
@@ -16,6 +17,9 @@ beforeAll(() => {
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockReturnValue();
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockReturnValue();
   Element.prototype.scrollIntoView = () => undefined;
+  HTMLDialogElement.prototype.showModal = function open(this: HTMLDialogElement) {
+    this.open = true;
+  };
 });
 afterEach(cleanup);
 afterAll(() => {
@@ -25,7 +29,7 @@ afterAll(() => {
 
 async function open() {
   const user = userEvent.setup();
-  render(<NextApp />);
+  render(<NextApp engine={demoEngine(await loadDemo())} />);
   await user.click(await screen.findByRole('button', { name: 'Pokračovať' }));
   return user;
 }
@@ -35,14 +39,12 @@ const clips = () => within(screen.getByRole('region', { name: 'Film' })).getAllB
 test('one button makes a film in the chosen style and undo brings the old one back', async () => {
   const user = await open();
   expect(clips()).toHaveLength(7);
-  await user.click(screen.getByRole('radio', { name: 'Energia' }));
+  await user.click(await screen.findByRole('radio', { name: 'Energia' }));
   await user.click(screen.getByRole('radio', { name: '15 s' }));
   await user.click(screen.getByRole('button', { name: 'Vytvoriť nanovo' }));
-  const made = clips().length;
-  expect(made).toBeGreaterThan(0);
-  expect(clips()[0]).not.toHaveAccessibleName(/hmla nad lesom, 5,2 s/);
+  await waitFor(() => expect(clips()[0]).not.toHaveAccessibleName(/hmla nad lesom, 5,2 s/));
   await user.click(screen.getByRole('button', { name: /^Späť/ }));
-  expect(clips()).toHaveLength(7);
+  await waitFor(() => expect(clips()).toHaveLength(7));
   expect(clips()[0]).toHaveAccessibleName('Záber 1: hmla nad lesom, 5,2 s');
 });
 
@@ -53,8 +55,9 @@ test('a chosen clip can be made longer, locked and removed', async () => {
   const tools = screen.getByRole('toolbar', { name: 'Vybraný záber' });
   await user.click(within(tools).getByRole('button', { name: 'Dlhší o 0,5 s' }));
   expect(clips()[1]).toHaveAccessibleName(/3,1 s$/);
-  await user.click(within(tools).getByRole('button', { name: /^Zamknúť/ }));
-  expect(within(tools).getByRole('button', { name: 'Odomknúť pre AI' })).toBeInTheDocument();
+  // What a person changed is theirs; the AI may have it back.
+  await user.click(await within(tools).findByRole('button', { name: 'Odomknúť pre AI' }));
+  expect(within(tools).getByRole('button', { name: /^Zamknúť/ })).toBeInTheDocument();
   await user.click(within(tools).getByRole('button', { name: 'Odstrániť z filmu' }));
   expect(clips()).toHaveLength(6);
 });
@@ -65,7 +68,7 @@ test('the director works in the open and all its changes go back at once', async
   await waitFor(() => expect(screen.getByText('Kontrola prešla')).toBeInTheDocument(), { timeout: 5000 });
   expect(clips()[0]).toHaveAccessibleName(/3,5 s$/);
   await user.click(await screen.findByRole('button', { name: 'Vrátiť tieto zmeny' }));
-  expect(clips()[0]).toHaveAccessibleName(/5,2 s$/);
+  await waitFor(() => expect(clips()[0]).toHaveAccessibleName(/5,2 s$/));
   expect(screen.queryByRole('button', { name: 'Vrátiť tieto zmeny' })).not.toBeInTheDocument();
 }, 10_000);
 
@@ -81,9 +84,90 @@ test('the studio shows the same film and changes the look of a clip', async () =
   await user.click(within(panel).getByRole('radio', { name: 'Farby' }));
   await user.click(within(panel).getByRole('radio', { name: 'Temné' }));
   expect(within(panel).getByRole('radio', { name: 'Temné' })).toBeChecked();
-  await user.keyboard('{Escape}{Control>}z{/Control}');
-  third.focus();
+  await user.keyboard('{Control>}z{/Control}');
+  await waitFor(() => expect(within(panel).getByRole('radio', { name: 'Ako z kamery' })).toBeChecked());
+});
+
+test('several clips are copied, changed and removed together', async () => {
+  const user = await open();
+  await user.click(screen.getByRole('radio', { name: 'Štúdio' }));
+  const timeline = screen.getByRole('region', { name: 'Časová os' });
+  const shots = () => within(timeline).getAllByRole('button', { name: /^Záber/ });
+  const first = shots()[0]!;
+  first.focus();
+  await user.keyboard('{Control>}a{/Control}');
+  expect(screen.getByText(/označené 7/)).toBeInTheDocument();
+  await user.keyboard('{Control>}d{/Control}');
+  expect(shots()).toHaveLength(14);
+  const panel = screen.getByRole('region', { name: 'Vlastnosti' });
+  expect(within(panel).getByRole('heading', { name: '7 záberov' })).toBeInTheDocument();
+  await user.click(within(panel).getByRole('radio', { name: 'Temné' }));
+  await user.keyboard('{Delete}');
+  expect(shots()).toHaveLength(7);
+});
+
+test('own work is asked about before a new film replaces it', async () => {
+  const user = await open();
+  clips()[1]!.focus();
   await user.keyboard('{Enter}');
-  await user.click(within(panel).getByRole('radio', { name: 'Farby' }));
-  expect(within(panel).getByRole('radio', { name: 'Ako z kamery' })).toBeChecked();
+  await user.click(screen.getByRole('button', { name: 'Dlhší o 0,5 s' }));
+  await user.click(screen.getByRole('button', { name: 'Vytvoriť nanovo' }));
+  const question = await screen.findByRole('dialog', { name: 'Nahradiť aj tvoje úpravy?' });
+  await user.click(within(question).getByRole('button', { name: 'Nechať film tak' }));
+  expect(clips()[1]).toHaveAccessibleName(/3,1 s$/);
+});
+
+test('one model directs, and the choice of who does what is kept', async () => {
+  const user = await open();
+  await user.click(await screen.findByRole('button', { name: /GPT/ }));
+  const box = screen.getByRole('dialog', { name: 'Kto čo robí' });
+  const jobs = (name: string) => within(box).getByRole('radiogroup', { name });
+  await user.click(within(jobs('Kontrola')).getByRole('radio', { name: 'GPT' }));
+  await user.click(within(box).getByRole('button', { name: 'Zavrieť' }));
+  await user.click(screen.getByRole('button', { name: 'Skontrolovať film' }));
+  await user.click(await screen.findByRole('button', { name: 'Uprav podľa toho' }, { timeout: 4000 }));
+  expect(screen.getByText(/^Uprav film podľa týchto pripomienok/)).toBeInTheDocument();
+}, 10_000);
+
+test('an export says what it will be and ends with a file', async () => {
+  const user = await open();
+  await user.click(screen.getByRole('button', { name: 'Exportovať' }));
+  const box = screen.getByRole('dialog', { name: /^Export/ });
+  await user.click(within(box).getByRole('radio', { name: /^Reels/ }));
+  expect(await within(box).findByText(/1080 × 1920/)).toBeInTheDocument();
+  await user.click(within(box).getByRole('button', { name: 'Exportovať' }));
+  expect(await within(box).findByText('Film je hotový', undefined, { timeout: 6000 })).toBeInTheDocument();
+}, 10_000);
+
+test('an opening carries the name of the film and is taken away again', async () => {
+  const user = await open();
+  const intro = () => screen.getByRole('combobox', { name: 'Intro' });
+  await user.selectOptions(await screen.findByRole('combobox', { name: 'Intro' }), 'Nálet');
+  await waitFor(() => expect(clips()).toHaveLength(8));
+  expect(intro()).toHaveValue('nalet');
+  await user.click(screen.getByRole('radio', { name: 'Štúdio' }));
+  await user.click(screen.getByRole('radio', { name: 'Intro' }));
+  const library = screen.getByRole('complementary', { name: 'Knižnica' });
+  expect(within(library).getByRole('button', { name: /^Nálet/ })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(within(library).getByRole('button', { name: /^Odlet/ }));
+  const timeline = screen.getByRole('region', { name: 'Časová os' });
+  const shots = () => within(timeline).getAllByRole('button', { name: /^Záber/ });
+  await waitFor(() => expect(shots()).toHaveLength(9));
+  expect(shots()[0]).toHaveAccessibleName('Záber 1: Nálet');
+  expect(shots()[8]).toHaveAccessibleName('Záber 9: Odlet');
+  await user.click(within(library).getByRole('button', { name: 'Bez intra' }));
+  await waitFor(() => expect(shots()).toHaveLength(8));
+});
+
+test('a caption is added with an animation, which can be changed later', async () => {
+  const user = await open();
+  await user.click(screen.getByRole('radio', { name: 'Štúdio' }));
+  await user.click(screen.getByRole('radio', { name: 'Nápisy' }));
+  const library = screen.getByRole('complementary', { name: 'Knižnica' });
+  await user.click(within(library).getByRole('button', { name: 'Písanie' }));
+  const panel = screen.getByRole('region', { name: 'Vlastnosti' });
+  expect(within(panel).getByRole('heading', { name: 'Nápis' })).toBeInTheDocument();
+  expect(within(panel).getByRole('button', { name: 'Písanie' })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(within(panel).getByRole('button', { name: 'Dopad' }));
+  expect(within(library).getByRole('button', { name: 'Dopad' })).toHaveAttribute('aria-pressed', 'true');
 });

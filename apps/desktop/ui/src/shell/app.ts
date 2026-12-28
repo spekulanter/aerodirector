@@ -1,0 +1,122 @@
+// The real app behind the interface: the commands of `bindings.ts` with the
+// shapes the screens work with.
+
+import { convertFileSrc } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { open, save } from '@tauri-apps/plugin-dialog';
+import { commands } from '../bindings.ts';
+import type { ApiError, FilmScreen, JobStatus, Result } from '../bindings.ts';
+import type { Activity } from '../ai/activity.ts';
+import { EngineError } from '../film/engine.ts';
+import type { Engine, Screen } from '../film/engine.ts';
+import { arrangementOf, filmOf, shelfOf, shotsOf, videoNumber, videosOf } from '../film/fromEngine.ts';
+
+const url = (path: string) => convertFileSrc(path);
+
+async function told<T>(answer: Promise<Result<T, ApiError>>): Promise<T> {
+  const result = await answer;
+  if (result.status === 'ok') return result.data;
+  throw new EngineError(result.error.code, result.error.message);
+}
+
+const nothing = (answer: Promise<Result<null, ApiError>>) => told(answer).then(() => undefined);
+
+function screenOf(screen: FilmScreen): Screen {
+  const videos = videosOf(screen.media, url);
+  return {
+    film: filmOf(screen, screen.name, videos),
+    videos,
+    missing: screen.missing_media.map(videoNumber),
+    revision: screen.revision.revision,
+    depth: screen.undo_depth,
+    canUndo: screen.revision.can_undo,
+    canRedo: screen.revision.can_redo,
+  };
+}
+
+const VIDEOS = ['mp4', 'mov'];
+const SOUNDS = ['mp3', 'wav', 'flac', 'm4a', 'ogg', 'aac'];
+
+const many = (picked: string | string[] | null) => (picked === null ? [] : Array.isArray(picked) ? picked : [picked]);
+const one = (picked: string | string[] | null) => many(picked)[0] ?? null;
+
+export const appEngine: Engine = {
+  real: true,
+
+  films: async () =>
+    (await told(commands.films())).map((f) => ({
+      id: f.path,
+      name: f.name,
+      shots: f.shots,
+      milliseconds: f.milliseconds,
+      changed: f.changed * 1000,
+      picture: f.picture === null ? undefined : url(f.picture),
+    })),
+  create: async (paths) => screenOf(await told(commands.filmNew(paths))),
+  open: async (path) => screenOf(await told(commands.filmOpen(path))),
+  screen: async () => screenOf(await told(commands.filmScreen())),
+  rename: async (name) => screenOf(await told(commands.filmRename(name))),
+  bring: (paths) => told(commands.importMedia(paths)),
+  findVideos: (folder) => told(commands.filmFindVideos(folder)),
+
+  arrange: async (revision, film) => screenOf(await told(commands.filmArrange(revision, arrangementOf(film)))),
+  make: async (wish) => screenOf(await told(commands.filmMake(wish))),
+  edges: async (revision, intro, outro) => screenOf(await told(commands.filmEdges(revision, intro, outro))),
+  history: async (steps) => screenOf(await told(commands.filmHistory(steps))),
+
+  footage: async () => {
+    const footage = await told(commands.filmFootage());
+    return { shots: shotsOf(footage, url), pending: footage.pending.length, failed: footage.failed.length };
+  },
+  rateShot: (shot, rating) => nothing(commands.filmRateShot(shot, rating)),
+  shelf: async () => shelfOf(await told(commands.filmLibrary()), url),
+  addMusic: (paths) => told(commands.musicAdd(paths)),
+
+  crew: () => told(commands.crew()),
+  setCrew: (crew) => nothing(commands.crewSet(crew)),
+  talk: () => told(commands.crewTalk()),
+  forgetTalk: () => nothing(commands.crewForget()),
+  ask: async (text, place) => (await told(commands.crewAsk(text, place))).word,
+  review: async () => (await told(commands.crewReview())).word,
+  stop: () => commands.crewStop(),
+  music: (wish) => told(commands.crewMusic(wish)),
+  signIn: (who) => nothing(commands.crewSignIn(who)),
+  openWindow: (who) => nothing(commands.crewOpen(who)),
+  ownModel: () => told(commands.aiSettings()),
+  setOwnModel: (address, model, key) => told(commands.aiSetSettings(address, model, key)),
+  outside: () => told(commands.mcpStatus()),
+  setOutside: (enabled) => told(commands.mcpSetEnabled(enabled)),
+
+  exportPlan: (wish) => told(commands.exportPlan(wish)),
+  export: (wish, path) => told(commands.filmExport(wish, path)),
+  exact: () => told(commands.filmExact()),
+  cancel: (job) => nothing(commands.cancelJob(job)),
+  reveal: (path) => nothing(commands.revealInExplorer(path)),
+
+  pickVideos: async () => many(await open({ multiple: true, filters: [{ name: 'Videá', extensions: VIDEOS }] })),
+  pickFolder: async () => one(await open({ directory: true })),
+  pickFilm: async () => one(await open({ filters: [{ name: 'Film AeroDirector', extensions: ['json'] }] })),
+  pickMusic: async () => many(await open({ multiple: true, filters: [{ name: 'Hudba', extensions: SOUNDS }] })),
+  pickExport: (path) =>
+    save({ defaultPath: path, filters: [{ name: 'Video', extensions: [path.split('.').pop() ?? 'mp4'] }] }),
+
+  url,
+  listen: (hear) => {
+    const job = (status: JobStatus) => hear({ what: 'job', job: status });
+    const all = [
+      listen('project-changed', () => hear({ what: 'changed' })),
+      listen<Activity>('ai-activity', (e) => hear({ what: 'activity', activity: e.payload })),
+      listen<{ text: string }>('crew-writes', (e) => hear({ what: 'writes', text: e.payload.text })),
+      ...['progress', 'done', 'error', 'cancelled'].map((state) =>
+        listen<JobStatus>(`job://${state}`, (e) => job(e.payload)),
+      ),
+      listen('tauri://drag-enter', () => hear({ what: 'over', over: true })),
+      listen('tauri://drag-leave', () => hear({ what: 'over', over: false })),
+      listen<{ paths: string[] }>('tauri://drag-drop', (e) => {
+        hear({ what: 'over', over: false });
+        if (e.payload.paths.length > 0) hear({ what: 'dropped', paths: e.payload.paths });
+      }),
+    ];
+    return () => all.forEach((l) => void l.then((stop) => stop()));
+  },
+};

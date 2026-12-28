@@ -31,6 +31,8 @@ pub enum Shape {
 pub enum CodecName {
     H264,
     H265,
+    // The two code generators disagree on where a number begins.
+    #[serde(rename = "av1")]
     Av1,
     ProRes,
 }

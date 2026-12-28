@@ -72,6 +72,7 @@ impl Fixture {
                 has_audio: false,
                 dji_summary: None,
                 srt_path: None,
+                role: Default::default(),
             };
             session.register_media(descriptor.clone()).unwrap();
             session

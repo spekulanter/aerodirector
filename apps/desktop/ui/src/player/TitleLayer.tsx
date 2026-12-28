@@ -1,6 +1,9 @@
+import { useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { milliseconds } from '../film/model.ts';
-import type { Title, TitleStyle } from '../film/model.ts';
+import type { Title, TitleAnimation, TitleStyle } from '../film/model.ts';
+import { arrivalAt, partsOf } from './arrive.ts';
 import { useFrame } from './clock.ts';
 
 // The same faces as in `crates/aero-render/src/titles.rs`, on a canvas 1920
@@ -17,41 +20,92 @@ const FACES: Record<
 };
 
 const wide = (pixels: number) => `${(pixels / 1920) * 100}cqw`;
+const between = (value: number) => Math.max(0, Math.min(1, value));
 
-function TitleView({ title, at, length }: { title: Title; at: number; length: number }) {
+/** The letters of an animation the person chose. */
+function Letters({ text, animation, size, at, length }: { text: string; animation: TitleAnimation; size: number; at: number; length: number }) {
+  const parts = partsOf(text, animation);
+  const now = arrivalAt(animation, parts.length, at, length);
+  const p = between(at / now.ready);
+  const style: CSSProperties = {};
+  let frame: CSSProperties = {};
+  if (p < 1) {
+    if (animation === 'focus') {
+      style.opacity = between(at / ((now.ready * 2) / 3));
+      style.filter = `blur(${wide(Math.min(60, size / 4) * 0.85 * (1 - p ** 0.6))})`;
+    } else if (animation === 'slam') {
+      style.opacity = between(at / (now.ready / 3));
+      style.transform = `scale(${1 + 0.6 * (1 - p ** 0.3)})`;
+    } else if (animation === 'rise') {
+      style.transform = `translateY(${105 * (1 - p) ** 3}%)`;
+      frame = { clipPath: 'inset(-20% -10% -5%)' };
+    } else if (animation === 'wipe') {
+      const edge = -5 + 115 * p ** 0.7;
+      style.maskImage = `linear-gradient(90deg, #000 ${edge - 5}%, transparent ${edge}%)`;
+    }
+  }
+  return (
+    <>
+      <i className="title-halo" style={{ opacity: now.halo }}>
+        {text}
+      </i>
+      <i className="title-frame" style={frame}>
+        <i className="title-letters" style={style}>
+          {parts.length === 1
+            ? text
+            : parts.map((letter, i) => (
+                <i key={i} style={{ opacity: now.parts[i] }}>
+                  {letter}
+                </i>
+              ))}
+        </i>
+      </i>
+    </>
+  );
+}
+
+type Shown = Pick<Title, 'text' | 'subtitle' | 'style' | 'place' | 'animation'>;
+
+function TitleView({ title, at, length }: { title: Shown; at: number; length: number }) {
   const face = FACES[title.style];
   const text = face.capitals ? title.text.toLocaleUpperCase('sk') : title.text;
   const width = Math.max(1, text.length) * (face.size * face.letter + face.spacing);
   const shrink = Math.min(1, (1920 * 0.82) / width);
+  const size = Math.max(24, face.size * shrink);
   const fadeIn = Math.min(face.fade[0], length / 3);
   const fadeOut = Math.min(face.fade[1], length / 3);
-  const opacity = Math.max(0, Math.min(1, at / fadeIn, (length - at) / fadeOut));
-  const late = Math.max(0, Math.min(1, (at - fadeIn / 2) / fadeIn, (length - at) / fadeOut));
-  const drift = title.style === 'cinematic' ? 1 + (at / length) * 0.34 : 1;
-  const push = title.style === 'bold' ? 1 + 0.12 * Math.max(0, 1 - at / 420) ** 2 : 1;
-  const slide = Math.max(0, 1 - at / (fadeIn * 2));
-  const offset =
-    title.style === 'elegant' ? `0, ${wide(16 * slide)}` : title.style === 'caption' ? `${wide(-24 * slide)}, 0` : '0, 0';
-  const size = Math.max(24, face.size * shrink);
+  const leaving = (length - at) / fadeOut;
+  const letters: CSSProperties = {
+    fontFamily: `"${face.font}"`,
+    fontSize: wide(size * face.em),
+    lineHeight: wide(size),
+    letterSpacing: wide(face.spacing * shrink),
+  };
+  const own = title.animation === 'own';
+  let late = fadeIn / 2;
+  if (own) {
+    const drift = title.style === 'cinematic' ? 1 + (at / length) * 0.34 : 1;
+    const push = title.style === 'bold' ? 1 + 0.12 * Math.max(0, 1 - at / 420) ** 2 : 1;
+    const slide = Math.max(0, 1 - at / (fadeIn * 2));
+    const offset =
+      title.style === 'elegant' ? `0, ${wide(16 * slide)}` : title.style === 'caption' ? `${wide(-24 * slide)}, 0` : '0, 0';
+    letters.letterSpacing = wide(face.spacing * shrink * drift);
+    letters.transform = `translate(${offset}) scale(${push})`;
+  } else {
+    const parts = partsOf(text, title.animation).length;
+    late = arrivalAt(title.animation, parts, at, length).ready * 0.75;
+  }
   return (
-    <div className={`title-place ${title.place}`} style={{ opacity }}>
-      <strong
-        style={{
-          fontFamily: `"${face.font}"`,
-          fontSize: wide(size * face.em),
-          lineHeight: wide(size),
-          letterSpacing: wide(face.spacing * shrink * drift),
-          transform: `translate(${offset}) scale(${push})`,
-        }}
-      >
-        {text}
+    <div className={`title-place ${title.place}`} style={{ opacity: between(own ? Math.min(at / fadeIn, leaving) : leaving) }}>
+      <strong className={own ? 'own' : ''} style={letters}>
+        {own ? text : <Letters text={text} animation={title.animation} size={size} at={at} length={length} />}
       </strong>
       {title.subtitle && (
         <span
           style={{
             fontSize: wide((title.style === 'caption' ? 32 : Math.min(46, Math.max(30, size * 0.36))) * 0.7348),
             letterSpacing: wide(title.style === 'caption' ? 1 : 6),
-            opacity: late,
+            opacity: between((at - late) / fadeIn),
           }}
         >
           {title.subtitle}
@@ -76,6 +130,44 @@ export function TitleLayer() {
             length={milliseconds(t.frames, film.rate)}
           />
         ))}
+    </div>
+  );
+}
+
+const SAMPLE = 2600;
+/** Letters on a button are at most this tall. */
+const SAMPLE_LETTERS: Record<TitleStyle, number> = { cinematic: 20, elegant: 24, bold: 29, caption: 20 };
+
+/** Canvas width at which the text fits a button. */
+function sampleWidth(text: string, style: TitleStyle): number {
+  const face = FACES[style];
+  const long = text.length * (face.size * face.letter + face.spacing);
+  return Math.min((SAMPLE_LETTERS[style] / face.size) * 1920, (112 / long) * 1920);
+}
+
+/** A title on a button: it stands still, and moves while `moving`. */
+export function TitleSample({ text, style, animation, moving }: { text: string; style: TitleStyle; animation: TitleAnimation; moving: boolean }) {
+  const [at, setAt] = useState(SAMPLE / 2);
+  const start = useRef(0);
+  useEffect(() => {
+    if (!moving) return;
+    start.current = performance.now();
+    let next = 0;
+    const draw = () => {
+      setAt((performance.now() - start.current) % SAMPLE);
+      next = requestAnimationFrame(draw);
+    };
+    next = requestAnimationFrame(draw);
+    return () => {
+      cancelAnimationFrame(next);
+      setAt(SAMPLE / 2);
+    };
+  }, [moving]);
+  return (
+    <div className="title-sample" aria-hidden="true">
+      <div style={{ width: sampleWidth(text, style) }}>
+        <TitleView title={{ text, style, animation, place: 'center', subtitle: '' }} at={at} length={SAMPLE} />
+      </div>
     </div>
   );
 }

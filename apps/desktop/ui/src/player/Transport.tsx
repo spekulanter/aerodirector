@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react';
-import { Pause, Play, SkipBack, SkipForward } from 'lucide-react';
+import { Pause, Play, ScanEye, SkipBack, SkipForward } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { placed } from '../film/model.ts';
 import { IconButton } from '../ui/parts.tsx';
 import { t } from '../i18n/sk.ts';
 import { clockText, useFrame, usePlaying } from './clock.ts';
 
-export function Transport({ children }: { children?: ReactNode }) {
+export function Transport({ onExact, children }: { onExact: (() => void) | null; children?: ReactNode }) {
   const { clock, film, length } = useFilm();
   const frame = useFrame(clock);
   const playing = usePlaying(clock);
@@ -41,7 +41,14 @@ export function Transport({ children }: { children?: ReactNode }) {
           <SkipForward />
         </IconButton>
       </div>
-      {children}
+      <div className="transport-end">
+        {children}
+        {onExact && (
+          <IconButton name="Presný náhľad, ako po exporte" onClick={onExact}>
+            <ScanEye />
+          </IconButton>
+        )}
+      </div>
     </div>
   );
 }

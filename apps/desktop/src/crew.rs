@@ -213,6 +213,11 @@ pub async fn crew(app: AppHandle) -> Result<CrewCard, ApiError> {
             if !gpt.signed_in {
                 crew.music.who = Who::BuiltIn;
             }
+            // From now on it is what the person sees and what is asked. While
+            // nobody is signed in there is nothing to decide yet.
+            if gpt.signed_in || claude.signed_in {
+                let _ = store(&app, &crew);
+            }
             crew
         });
         Ok(CrewCard {

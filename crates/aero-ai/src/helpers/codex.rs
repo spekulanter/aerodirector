@@ -8,8 +8,11 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::Command,
-    sync::{atomic::AtomicBool, mpsc::Receiver},
-    time::Duration,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::Receiver,
+    },
+    time::{Duration, Instant},
 };
 
 /// Our server in Codex' settings. Its own name, so that it never mixes with an
@@ -290,16 +293,22 @@ fn used(limits: &Value) -> Option<u8> {
         .and_then(|percent| u8::try_from(percent.min(100)).ok())
 }
 
+/// The helper that comes with Codex; its Sound skill saves files only through
+/// it.
+const SAVER: &str = "node_repl";
+
 /// Settings of a conversation: our tools, and none of the servers the person
-/// uses for other things.
-fn config(others: &Value, access: Option<&Access>) -> Value {
+/// uses for other things, except `keep`.
+fn config(others: &Value, access: Option<&Access>, keep: Option<&str>) -> Value {
     let mut servers = Map::new();
     for name in others["config"]["mcp_servers"]
         .as_object()
         .into_iter()
         .flat_map(Map::keys)
     {
-        servers.insert(name.clone(), json!({"enabled": false}));
+        if Some(name.as_str()) != keep {
+            servers.insert(name.clone(), json!({"enabled": false}));
+        }
     }
     if let Some(access) = access {
         servers.insert(
@@ -334,7 +343,7 @@ pub fn ask(
             "sandbox": "read-only",
             "approvalPolicy": "never",
             "baseInstructions": request.role,
-            "config": config(&others, Some(request.access)),
+            "config": config(&others, Some(request.access), None),
         });
         if let Some(model) = request.model {
             start["model"] = model.into();
@@ -369,6 +378,44 @@ pub fn ask(
     })
 }
 
+/// Name of the skill that makes sound.
+const SOUND: &str = "audiogen:generate-audio";
+/// How long the skills that come with the account may take to arrive.
+const SKILLS_WAIT: Duration = Duration::from_secs(25);
+
+/// Codex loads the skills of the account a few seconds after it starts, and a
+/// conversation only knows those that were there when it was opened.
+fn wait_for_sound<W: Write>(
+    server: &mut Server<W>,
+    folder: &Path,
+    stop: &AtomicBool,
+) -> Result<(), Trouble> {
+    let end = Instant::now() + SKILLS_WAIT;
+    loop {
+        let list = json!({"cwds": [folder], "forceReload": true});
+        let there = server.ask("skills/list", &list, stop)?;
+        let known = there["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|one| one["skills"].as_array())
+            .flatten()
+            .any(|skill| skill["name"] == SOUND && skill["enabled"] != false);
+        if known {
+            return Ok(());
+        }
+        if Instant::now() >= end {
+            return Err(Trouble::Failed(
+                "Codex has no Sound skill on this computer".into(),
+            ));
+        }
+        if stop.load(Ordering::Relaxed) {
+            return Err(Trouble::Stopped);
+        }
+        std::thread::sleep(Duration::from_millis(700));
+    }
+}
+
 /// Have the Sound skill of Codex make one instrumental track. Only `brief` and
 /// the numbers leave the computer. The track is written into `folder`, which
 /// has to be empty.
@@ -380,7 +427,7 @@ pub fn make_music(
     stop: &AtomicBool,
 ) -> Result<PathBuf, Trouble> {
     let mut order = format!(
-        "Use the Sound skill ($audiogen:generate-audio) to generate exactly one instrumental \
+        "Use the Sound skill (${SOUND}) to generate exactly one instrumental \
          music track, {seconds} seconds long, and save the final WAV in the current folder as \
          music.wav. One generation only, no variations, no vocals. Clean, wide, high-fidelity \
          mix with a steady tempo."
@@ -402,12 +449,13 @@ pub fn make_music(
     ];
     with_server(&set, None, Some(folder), stop, |server| {
         let others = server.ask("config/read", &json!({}), stop)?;
+        wait_for_sound(server, folder, stop)?;
         let start = json!({
             "cwd": folder,
             "sandbox": "workspace-write",
             "approvalPolicy": "never",
             "ephemeral": true,
-            "config": config(&others, None),
+            "config": config(&others, None, Some(SAVER)),
         });
         let opened = server.ask("thread/start", &start, stop)?;
         let thread = text_of(&opened["thread"]["id"])
@@ -563,9 +611,9 @@ mod tests {
             token: "secret".into(),
         };
         let others = json!({"config": {"mcp_servers": {"Home - A": {"url": "x"}, "b": {}}}});
-        let config = config(&others, Some(&access));
+        let config = config(&others, Some(&access), Some("b"));
         assert_eq!(config["mcp_servers"]["Home - A"], json!({"enabled": false}));
-        assert_eq!(config["mcp_servers"]["b"], json!({"enabled": false}));
+        assert!(config["mcp_servers"].get("b").is_none(), "left as it is");
         assert_eq!(config["mcp_servers"][SERVER]["bearer_token_env_var"], TOKEN);
         assert!(!config.to_string().contains("secret"));
     }

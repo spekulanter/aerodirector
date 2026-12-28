@@ -9,10 +9,11 @@ use crate::{
     AudioMode, BackgroundMusicSpec, DecodeMode, Fit, MediaQuality, MediaResolver, RenderError,
     RenderGraph, RenderSegment, RenderSettings, color::Grade, titles,
 };
-use aero_api::MediaDescriptor;
+use aero_api::{MediaDescriptor, MediaRole, edge_counts};
 use aero_core::{
     ids::MediaId,
-    style::{Bars, ClipMotion, SpeedRamp},
+    model::CreativeLook,
+    style::{Bars, ClipMotion, ColorAdjust, SpeedRamp},
     time::Rational32,
 };
 use std::collections::BTreeMap;
@@ -68,8 +69,33 @@ fn tail_frames(segments: &[RenderSegment], index: usize) -> u64 {
         .map_or(0, |next| next.transition_in_frames.min(next.frame_count))
 }
 
-/// Colours of one clip together with the film's.
-fn grade(graph: &RenderGraph, segment: &RenderSegment) -> Grade {
+/// Frames of the film with music under them: a ready-made opening and closing
+/// bring their own sound.
+pub fn music_frames(graph: &RenderGraph, media: &[MediaDescriptor]) -> std::ops::Range<u64> {
+    let roles: Vec<MediaRole> = graph
+        .segments
+        .iter()
+        .map(|s| media.iter().find(|m| m.id == s.media_id))
+        .map(|m| m.map_or_else(Default::default, |m| m.role))
+        .collect();
+    let (intro, outro) = edge_counts(&roles);
+    let long = |part: &[RenderSegment]| part.iter().map(|s| s.frame_count).sum::<u64>();
+    let end = graph.segments.len() - outro;
+    long(&graph.segments[..intro])..graph.total_frames - long(&graph.segments[end..])
+}
+
+/// Colours of one clip together with the film's. Ready-made parts are graded
+/// already.
+fn grade(graph: &RenderGraph, segment: &RenderSegment, role: MediaRole) -> Grade {
+    if role != MediaRole::Footage {
+        return Grade::new(
+            segment.adjust,
+            segment.look,
+            ColorAdjust::default(),
+            CreativeLook::None,
+            100,
+        );
+    }
     Grade::new(
         segment.adjust,
         segment.look,
@@ -80,14 +106,19 @@ fn grade(graph: &RenderGraph, segment: &RenderSegment) -> Grade {
 }
 
 /// Whether the graph needs filters that work on frames in main memory.
-fn needs_software_frames(graph: &RenderGraph) -> bool {
+fn needs_software_frames(graph: &RenderGraph, videos: &[&MediaDescriptor]) -> bool {
     !graph.titles.is_empty()
         || graph.finish != aero_core::style::Finish::default()
-        || graph.segments.iter().enumerate().any(|(index, s)| {
-            (index > 0 && s.transition_in_frames > 0)
-                || s.motion != ClipMotion::None
-                || !grade(graph, s).is_neutral()
-        })
+        || graph
+            .segments
+            .iter()
+            .zip(videos)
+            .enumerate()
+            .any(|(index, (s, video))| {
+                (index > 0 && s.transition_in_frames > 0)
+                    || s.motion != ClipMotion::None
+                    || !grade(graph, s, video.role).is_neutral()
+            })
 }
 
 #[allow(
@@ -121,7 +152,7 @@ pub(crate) fn build(
     }
     // The card's own filters only shrink and pad 8-bit pictures.
     if decode_mode == DecodeMode::Cuda
-        && (needs_software_frames(graph)
+        && (needs_software_frames(graph, &videos)
             || settings.output().is_some()
             || videos.iter().any(|m| m.frame_rate != graph.frame_rate))
     {
@@ -149,7 +180,7 @@ pub(crate) fn build(
     let mut tables: BTreeMap<Grade, String> = BTreeMap::new();
 
     for (i, (segment, video)) in graph.segments.iter().zip(&videos).enumerate() {
-        let grade = grade(graph, segment);
+        let grade = grade(graph, segment, video.role);
         let table = if grade.is_neutral() {
             None
         } else {
@@ -177,7 +208,7 @@ pub(crate) fn build(
                 i,
                 segment,
                 video,
-                settings != RenderSettings::Preview,
+                settings != RenderSettings::Preview || video.role != MediaRole::Footage,
             ));
         }
     }
@@ -214,11 +245,17 @@ pub(crate) fn build(
     }
 
     if let Some(music) = bgm.filter(|_| sound) {
-        let closing_fade = seconds(u64::from(graph.finish.fade_out_frames));
-        let total = seconds(graph.total_frames);
+        let under = music_frames(graph, media);
+        // The film goes dark at its very end, which the closing may be.
+        let closing_fade = if under.end == graph.total_frames {
+            seconds(u64::from(graph.finish.fade_out_frames))
+        } else {
+            0.0
+        };
+        let place = (seconds(under.start), seconds(under.end - under.start));
         steps.push(format!(
             "[{count}:a:0]{}[bgm]",
-            music_chain(music, total, closing_fade)
+            music_chain(music, place, seconds(graph.total_frames), closing_fade)
         ));
         // Mix music with clip audio: duration=first uses clip audio length,
         // normalize=0 preserves original levels without renormalization.
@@ -605,31 +642,45 @@ fn gain_and_fades(s: &RenderSegment) -> String {
     filters
 }
 
-/// The music from its start point, as long as the film and faded out with it.
+/// The music from its start point, under the part of the film that has it and
+/// faded out with it. `place` is where that part begins and how long it is.
 #[allow(
     clippy::float_arithmetic,
     reason = "FFmpeg takes these times in seconds"
 )]
-fn music_chain(music: &BackgroundMusicSpec, total: f64, closing_fade: f64) -> String {
+fn music_chain(
+    music: &BackgroundMusicSpec,
+    (after, long): (f64, f64),
+    total: f64,
+    closing_fade: f64,
+) -> String {
     let start = music.start.0 as f64 / 705_600_000.0;
     let mut filters = if start > 0.0 {
-        format!("atrim={start:.6}:{:.6},asetpts=PTS-STARTPTS", start + total)
+        format!("atrim={start:.6}:{:.6},asetpts=PTS-STARTPTS", start + long)
     } else {
-        format!("atrim=0:{total:.6},asetpts=PTS-STARTPTS")
+        format!("atrim=0:{long:.6},asetpts=PTS-STARTPTS")
     };
     if music.volume_db.abs() > f64::EPSILON {
         filters.push_str(&format!(",volume={:.1}dB", music.volume_db));
     }
-    // Pad with silence if the music is shorter than the film, then trim to the
-    // exact film length because apad may extend beyond it.
-    filters.push_str(&format!(",apad,atrim=0:{total:.6},asetpts=PTS-STARTPTS"));
+    // Pad with silence if the music is shorter than its part, then trim to the
+    // exact length because apad may extend beyond it.
+    filters.push_str(&format!(",apad,atrim=0:{long:.6},asetpts=PTS-STARTPTS"));
     if start > 0.0 {
         // Starting inside a track would click.
         filters.push_str(",afade=t=in:st=0:d=0.05");
     }
-    let fade = BGM_FADE_OUT_SECS.max(closing_fade).min(total / 2.0);
+    let fade = BGM_FADE_OUT_SECS.max(closing_fade).min(long / 2.0);
     if fade > 0.0 {
-        filters.push_str(&format!(",afade=t=out:st={:.6}:d={fade:.6}", total - fade));
+        filters.push_str(&format!(",afade=t=out:st={:.6}:d={fade:.6}", long - fade));
+    }
+    if after > 0.0 {
+        filters.push_str(&format!(
+            ",adelay={:.0}:all=1,apad,atrim=0:{total:.6}",
+            after * 1000.0
+        ));
+    } else if long < total {
+        filters.push_str(&format!(",apad,atrim=0:{total:.6}"));
     }
     filters
 }

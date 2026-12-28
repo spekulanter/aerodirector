@@ -1,119 +1,29 @@
 // Turns what the engine sends into the film the interface works with. The same
 // shape comes from the app and from the demo folder.
 
-import { NO_ADJUST } from '../player/grade.ts';
-import type { ColorAdjust, Look } from '../player/grade.ts';
-import type { Motion, Transition } from '../player/stage.ts';
 import type {
-  Bars,
-  Film,
-  Move,
-  Ramp,
-  Rate,
-  Role,
-  Shot,
-  Template,
-  TitlePlace,
-  TitleStyle,
-  Track,
-  Video,
-} from './model.ts';
+  Arrangement,
+  CreativeLook,
+  ExactTime,
+  FilmLibrary,
+  FilmScreen,
+  FootageCards,
+  TimelineView,
+  TransitionKind,
+} from '../bindings.ts';
+import { NO_ADJUST } from '../player/grade.ts';
+import type { Transition } from '../player/stage.ts';
+import { TRANSITIONS } from '../player/transitions.ts';
+import type { Clip, Film, Move, Rate, Ready, Shot, Template, Track, Video } from './model.ts';
 
-interface Exact {
-  num: string;
-  den: string;
-}
+/** The parts of what the engine sends that a film is made of. It leaves out
+ * what has its usual value. */
+export type EngineScreen = Pick<FilmScreen, 'media' | 'sequence' | 'music'> & {
+  timeline: Pick<TimelineView, 'clips' | 'titles' | 'style'>;
+};
 
-export interface EngineClip {
-  clip_id: string;
-  media_id: string;
-  sequence_start: number;
-  duration: number;
-  source_in: Exact;
-  speed_pct: number;
-  ramp: Ramp;
-  motion: Motion;
-  look: Look;
-  adjust: Partial<ColorAdjust>;
-  transition_in_frames: number;
-  transition_kind: Transition;
-  protected: boolean;
-}
-
-/** The engine leaves out what has its usual value. */
-export interface EngineTitle {
-  clip_id: string;
-  text: string;
-  design: { subtitle?: string; style?: TitleStyle; position?: TitlePlace };
-  sequence_start: number;
-  duration: number;
-}
-
-export interface EngineScreen {
-  timeline: {
-    clips: EngineClip[];
-    titles: EngineTitle[];
-    style: {
-      look?: Look;
-      look_strength?: number;
-      adjust?: Partial<ColorAdjust>;
-      finish?: {
-        grain?: number;
-        vignette?: number;
-        bars?: Bars;
-        fade_in_frames?: number;
-        fade_out_frames?: number;
-      };
-    };
-  };
-  media: {
-    id: string;
-    original_path: string;
-    proxy_path: string | null;
-    frame_rate: Rate;
-    frame_count: number;
-    resolution: { width: number; height: number };
-  }[];
-  sequence: [string, { width: number; height: number }];
-  music: { file_path: string; volume_db: number; start: number } | null;
-  footage: {
-    shots: {
-      id: string;
-      media_id: string;
-      from: number;
-      frames: number;
-      kind: Move;
-      quality: number;
-      problems: string[];
-      rating: number;
-      role: Role | null;
-      subject: string;
-      pictures: string[];
-    }[];
-    pending: string[];
-    failed: string[];
-  };
-  tracks: {
-    file: string;
-    path: string;
-    bpm_x100: number;
-    length_ms: number;
-    beats_ms: number[];
-    first_bar: number;
-    peak_ms: number;
-    wave: number[];
-  }[];
-  templates: {
-    id: string;
-    name: string;
-    about: string;
-    look: Look;
-    look_strength: number;
-    bars: Bars;
-    tempo: [number, number];
-    acts: { name: string; share: number; beats: number[]; peak: boolean }[];
-  }[];
-}
+/** One file of the demo folder: the screen, the footage and the shelf. */
+export type DemoFile = EngineScreen & { footage: FootageCards } & FilmLibrary;
 
 export interface Loaded {
   film: Film;
@@ -132,7 +42,7 @@ export function framesOf(flicks: number, rate: Rate): number {
   return Number((top + bottom / 2n) / bottom);
 }
 
-function sourceFrameOf(at: Exact, rate: Rate): number {
+function sourceFrameOf(at: ExactTime, rate: Rate): number {
   const top = BigInt(at.num) * BigInt(rate.num);
   const bottom = BigInt(at.den) * BigInt(rate.den);
   return Number((top + bottom / 2n) / bottom);
@@ -140,26 +50,39 @@ function sourceFrameOf(at: Exact, rate: Rate): number {
 
 /** `med_000000000000000b` is video 11, `clp_…01` is clip 1. */
 const number = (id: string) => Number.parseInt(id.slice(id.indexOf('_') + 1), 16);
-const fileName = (path: string) => decodeURIComponent(path.split(/[\\/]/).pop() ?? path);
+const engineId = (kind: 'clp' | 'med', n: number) => `${kind}_${n.toString(16).padStart(16, '0')}`;
+/** `…/nalet-30-1.mp4` is the opening `nalet`. */
+const readyId = (path: string) => fileName(path).replace(/\.\w+$/, '').split('-')[0]!;
+export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
-export function fromEngine(screen: EngineScreen, name: string, url: (path: string) => string): Loaded {
-  const [num, den] = screen.sequence[0].split('/').map(Number);
-  const rate: Rate = { num: num ?? 30, den: den ?? 1 };
-  const videos: Video[] = screen.media.map((m) => ({
+/** `fadeblack` of the engine is `fade_black` here. */
+const kindOf = (transition: Transition) => transition.replaceAll('_', '') as TransitionKind;
+const FROM_KIND = new Map(TRANSITIONS.map((t) => [kindOf(t), t]));
+
+type Url = (path: string) => string;
+
+export function videosOf(media: FilmScreen['media'], url: Url): Video[] {
+  return media.map((m) => ({
     id: number(m.id),
-    name: fileName(m.original_path),
+    name: (m.role ?? 'footage') === 'footage' ? fileName(m.original_path) : readyId(m.original_path),
+    role: m.role ?? 'footage',
     rate: m.frame_rate,
     frames: m.frame_count,
     width: m.resolution.width,
     height: m.resolution.height,
     url: url(m.proxy_path ?? m.original_path),
   }));
-  const shots: Shot[] = screen.footage.shots.map((s) => ({
+}
+
+export const videoNumber = number;
+
+export function shotsOf(footage: FootageCards, url: Url): Shot[] {
+  return footage.shots.map((s) => ({
     id: s.id,
     video: number(s.media_id),
     from: s.from,
     frames: s.frames,
-    move: s.kind,
+    move: s.kind as Move,
     quality: s.quality,
     problems: s.problems,
     rating: s.rating,
@@ -167,32 +90,13 @@ export function fromEngine(screen: EngineScreen, name: string, url: (path: strin
     subject: s.subject,
     pictures: s.pictures.map(url),
   }));
-  const clips = screen.timeline.clips.map((c) => {
-    const video = videos.find((v) => v.id === number(c.media_id));
-    const from = sourceFrameOf(c.source_in, video?.rate ?? rate);
-    const shot = shots.find((s) => s.video === video?.id && from >= s.from && from < s.from + s.frames);
-    return {
-      id: `c${number(c.clip_id)}`,
-      video: video?.id ?? 0,
-      shot: shot?.id ?? null,
-      from,
-      frames: framesOf(c.duration, rate),
-      percent: c.speed_pct,
-      ramp: c.ramp,
-      motion: c.motion,
-      transition: c.transition_in_frames > 0 ? c.transition_kind : ('none' as const),
-      transitionFrames: c.transition_in_frames,
-      look: c.look,
-      adjust: { ...NO_ADJUST, ...c.adjust },
-      protected: c.protected,
-    };
-  });
-  const { style } = screen.timeline;
-  const finish = style.finish ?? {};
+}
+
+export function shelfOf(library: FilmLibrary, url: Url): { tracks: Track[]; templates: Template[]; ready: Ready[] } {
   return {
-    videos,
-    shots,
-    tracks: screen.tracks.map((t) => ({
+    // The demo folder is older than the openings.
+    ready: (library.intros ?? []).filter((i) => i.role !== 'footage') as Ready[],
+    tracks: library.tracks.map((t) => ({
       file: t.file,
       url: url(t.path),
       bpm: t.bpm_x100 / 100,
@@ -202,7 +106,7 @@ export function fromEngine(screen: EngineScreen, name: string, url: (path: strin
       peak: t.peak_ms,
       wave: t.wave,
     })),
-    templates: screen.templates.map((t) => ({
+    templates: library.templates.map((t) => ({
       id: t.id,
       name: t.name,
       about: t.about,
@@ -212,35 +116,124 @@ export function fromEngine(screen: EngineScreen, name: string, url: (path: strin
       tempo: t.tempo,
       acts: t.acts,
     })),
-    film: {
-      name,
-      rate,
-      template: null,
-      clips,
-      titles: screen.timeline.titles.map((t) => ({
-        id: `c${number(t.clip_id)}`,
-        text: t.text,
-        subtitle: t.design.subtitle ?? '',
-        style: t.design.style ?? 'cinematic',
-        place: t.design.position ?? 'center',
-        at: framesOf(t.sequence_start, rate),
-        frames: framesOf(t.duration, rate),
-      })),
-      music: screen.music && {
-        file: fileName(screen.music.file_path),
-        start: Number(BigInt(screen.music.start) / 705_600n),
-        volume: screen.music.volume_db,
-      },
-      style: {
-        look: style.look ?? 'none',
-        strength: style.look_strength ?? 100,
-        adjust: { ...NO_ADJUST, ...style.adjust },
-        grain: finish.grain ?? 0,
-        vignette: finish.vignette ?? 0,
-        bars: finish.bars ?? 'none',
-        fadeIn: finish.fade_in_frames ?? 0,
-        fadeOut: finish.fade_out_frames ?? 0,
-      },
+  };
+}
+
+export function filmOf(screen: EngineScreen, name: string, videos: Video[]): Film {
+  const [num, den] = screen.sequence[0].split('/').map(Number);
+  const rate: Rate = { num: num ?? 30, den: den ?? 1 };
+  const { style } = screen.timeline;
+  const finish = style?.finish;
+  const plain: CreativeLook = 'none';
+  return {
+    name,
+    rate,
+    clips: screen.timeline.clips.map((c) => {
+      const video = number(c.media_id);
+      return {
+        id: `c${number(c.clip_id)}`,
+        video,
+        shot: null,
+        from: sourceFrameOf(c.source_in, videos.find((v) => v.id === video)?.rate ?? rate),
+        frames: framesOf(c.duration, rate),
+        percent: c.speed_pct,
+        ramp: c.ramp ?? 'none',
+        motion: c.motion ?? 'none',
+        transition: c.transition_in_frames > 0 ? (FROM_KIND.get(c.transition_kind) ?? 'dissolve') : ('none' as const),
+        transitionFrames: c.transition_in_frames,
+        look: c.look ?? plain,
+        adjust: { ...NO_ADJUST, ...c.adjust },
+        protected: c.protected,
+      };
+    }),
+    titles: (screen.timeline.titles ?? []).map((t) => ({
+      id: `c${number(t.clip_id)}`,
+      text: t.text,
+      // Left out when they have their usual value.
+      subtitle: t.design.subtitle ?? '',
+      style: t.design.style ?? 'cinematic',
+      place: t.design.position ?? 'center',
+      animation: t.design.animation ?? 'own',
+      at: framesOf(t.sequence_start, rate),
+      frames: framesOf(t.duration, rate),
+      protected: t.protected ?? false,
+    })),
+    music: screen.music && {
+      file: fileName(screen.music.file_path),
+      start: Number(BigInt(screen.music.start) / 705_600n),
+      volume: screen.music.volume_db,
+    },
+    style: {
+      look: style?.look ?? plain,
+      strength: finish?.look_strength ?? 100,
+      adjust: { ...NO_ADJUST, ...style?.adjust },
+      grain: finish?.grain ?? 0,
+      vignette: finish?.vignette ?? 0,
+      bars: finish?.bars ?? 'none',
+      fadeIn: finish?.fade_in_frames ?? 0,
+      fadeOut: finish?.fade_out_frames ?? 0,
     },
   };
+}
+
+/** The film as the engine takes it. */
+export function arrangementOf(film: Film): Arrangement {
+  const { style, music } = film;
+  return {
+    clips: film.clips.map((c) => ({
+      clip_id: engineId('clp', Number(c.id.slice(1))),
+      media_id: engineId('med', c.video),
+      from: c.from,
+      frames: c.frames,
+      speed_pct: c.percent,
+      ramp: c.ramp,
+      motion: c.motion,
+      look: c.look,
+      adjust: c.adjust,
+      transition_frames: c.transition === 'none' ? 0 : c.transitionFrames,
+      transition_kind: c.transition === 'none' ? 'fade' : kindOf(c.transition),
+      protected: c.protected,
+    })),
+    titles: film.titles.map((t) => ({
+      clip_id: engineId('clp', Number(t.id.slice(1))),
+      text: t.text,
+      design: { subtitle: t.subtitle, style: t.style, position: t.place, animation: t.animation },
+      at: t.at,
+      frames: t.frames,
+      protected: t.protected,
+    })),
+    look: style.look,
+    adjust: style.adjust,
+    finish: {
+      look_strength: style.strength,
+      grain: style.grain,
+      vignette: style.vignette,
+      bars: style.bars,
+      fade_in_frames: style.fadeIn,
+      fade_out_frames: style.fadeOut,
+    },
+    music: music && { file_path: music.file, volume_db: music.volume, start_ms: music.start },
+  };
+}
+
+/** Say of which shot every clip is a part: the one it shares most with. */
+export function linkShots(film: Film, shots: Shot[], videos: Video[]): Film {
+  let changed = false;
+  const clips = film.clips.map((clip): Clip => {
+    const video = videos.find((v) => v.id === clip.video);
+    const used = video
+      ? (clip.frames * clip.percent * video.rate.num * film.rate.den) / (100 * film.rate.num * video.rate.den)
+      : clip.frames;
+    let best: { id: string; shared: number } | null = null;
+    for (const s of shots) {
+      if (s.video !== clip.video) continue;
+      const shared = Math.min(s.from + s.frames, clip.from + used) - Math.max(s.from, clip.from);
+      if (shared > (best?.shared ?? 0)) best = { id: s.id, shared };
+    }
+    const shot = best?.id ?? null;
+    if (shot === clip.shot) return clip;
+    changed = true;
+    return { ...clip, shot };
+  });
+  return changed ? { ...film, clips } : film;
 }

@@ -51,6 +51,7 @@ const APP_COMMANDS: &[&str] = &[
     "music_add",
     "film_arrange",
     "film_make",
+    "film_edges",
     "film_history",
     "film_find_videos",
     "film_exact",

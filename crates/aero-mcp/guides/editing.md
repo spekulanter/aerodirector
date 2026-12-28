@@ -16,13 +16,16 @@ Send all steps of one idea in one call. Either every step happens (one undo) or 
 | look | look | clip (without it the whole film), look_strength 0 to 100 for the film |
 | adjust | any of exposure, contrast, highlights, shadows, temperature, tint, saturation, vibrance (-100 to 100) | clip (without it the whole film) |
 | finish | any of grain, vignette, look_strength (0 to 100), bars: none, wide, cinema, fade_in, fade_out (seconds) | |
-| title | text | clip (change this title), at, seconds, subtitle, style, place |
+| title | text | clip (change this title), at, seconds, subtitle, style, place, animation |
 | music | file from list_music, or "none" | volume_db, start (seconds into the track) |
+
+A ready-made opening or closing is not a step: call `set_intro`, or give `intro` and `outro` to `make_film`. Openings: svetlo (light sweeps over the drone and it lights up), nalet (it flies at the camera), objektiv (zoom into the lens, shutter click), start (propellers spin up, take-off from above), prelet (it races past and leaves a trail of light). Closings: odlet (it flies away), zotmenie (propellers stop, lights go out). They carry the film's name and their own sound, last 6.5 s on top of the wanted length and are ordinary clips afterwards: trim or delete them. Use them when the person asks for an intro.
 
 Transitions: fade, dissolve, fadeblack, fadewhite, smoothleft, smoothright, slideleft, slideright, slideup, slidedown, wipeleft, wiperight, wipeup, wipedown, circleopen, circleclose, radial, zoomin, pixelize. Most cuts are hard cuts; use at most two kinds in one film. Dissolve and fade suit calm films, smoothleft/right suit sideways moves, zoomin suits energy.
 
 Looks: none, natural_pop, warm_cinematic, golden_hour, cool_teal, moody, faded, vivid, black_white.
 Title styles: cinematic, elegant, bold, caption. Places: center, lower_left, lower_center, upper_left.
+Title animations: own (quiet, belongs to the style), typing (as if typed; places, dates), letters and words (one after the other, soft), rise (from behind an invisible edge), focus (blurred to sharp; drama), slam (lands large to small; on a beat), wipe (uncovered from the left). One kind per film is enough.
 
 Rules of the film:
 - Trimming, deleting and adding shift everything after it, so cuts leave the beat. Rebuild with `make_film` and `shots` when the music matters.

@@ -9,7 +9,8 @@ use aero_core::{
     model::CreativeLook,
     source::ExactTime,
     style::{
-        Bars, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign, TitlePosition, TitleStyle,
+        Bars, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleAnimation, TitleDesign,
+        TitlePosition, TitleStyle,
     },
     time::{FrameRate, Rational32, SeqTime, SrcTime},
 };
@@ -38,6 +39,7 @@ fn session() -> ProjectSession {
         has_audio: false,
         dji_summary: None,
         srt_path: None,
+        role: Default::default(),
     })
     .unwrap();
     s.apply(
@@ -94,6 +96,7 @@ fn a_styled_film_is_one_step_back_and_opens_again() {
         subtitle: "leto".into(),
         style: TitleStyle::Bold,
         position: TitlePosition::LowerCenter,
+        animation: TitleAnimation::Rise,
     };
     let adjust = ColorAdjust {
         shadows: 20,

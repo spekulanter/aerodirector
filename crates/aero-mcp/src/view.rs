@@ -78,7 +78,12 @@ pub fn clips_json(session: &ProjectSession, shots: &[FilmShot]) -> Result<Vec<Va
                     row.insert("shot".into(), json!(shot.id));
                 }
                 None => {
-                    row.insert("video".into(), json!(s.media_id.0));
+                    let video = media.iter().find(|m| m.id == s.media_id);
+                    if let Some(ready) = video.and_then(aero_studio::intro_of) {
+                        row.insert("ready_made".into(), json!(ready.id));
+                    } else {
+                        row.insert("video".into(), json!(s.media_id.0));
+                    }
                 }
             }
             if let Some(m) = media.iter().find(|m| m.id == s.media_id) {

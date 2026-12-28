@@ -163,6 +163,7 @@ fn open(folder: &Path, videos: &[String]) -> Result<ProjectSession, String> {
                 has_audio: facts.has_audio,
                 dji_summary: None,
                 srt_path: None,
+                role: Default::default(),
             })
             .map_err(|e| e.to_string())?;
     }
@@ -187,6 +188,7 @@ async fn main() -> Result<(), String> {
                 music => music.into(),
             },
             templates: folder.join("templates"),
+            intros: folder.join("intros"),
         })),
         jobs: Arc::default(),
         start: Instant::now(),

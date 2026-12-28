@@ -211,6 +211,43 @@ pub enum TitlePosition {
     UpperLeft,
 }
 
+/// How the letters of a title arrive. All of them leave by fading out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum TitleAnimation {
+    /// The quiet movement that belongs to the style.
+    #[default]
+    Own,
+    /// Letter by letter, as if typed.
+    Typing,
+    /// Each letter fades in after the one before.
+    Letters,
+    /// Word by word.
+    Words,
+    /// Rises from behind an invisible edge.
+    Rise,
+    /// From blurred to sharp.
+    Focus,
+    /// Lands from large to its size, for a beat.
+    Slam,
+    /// Uncovered from left to right.
+    Wipe,
+}
+
+impl TitleAnimation {
+    pub const ALL: [Self; 8] = [
+        Self::Own,
+        Self::Typing,
+        Self::Letters,
+        Self::Words,
+        Self::Rise,
+        Self::Focus,
+        Self::Slam,
+        Self::Wipe,
+    ];
+}
+
 /// Everything about a title except its main text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -223,6 +260,8 @@ pub struct TitleDesign {
     pub style: TitleStyle,
     #[serde(skip_serializing_if = "is_default")]
     pub position: TitlePosition,
+    #[serde(skip_serializing_if = "is_default")]
+    pub animation: TitleAnimation,
 }
 
 /// Longest title line, in characters.

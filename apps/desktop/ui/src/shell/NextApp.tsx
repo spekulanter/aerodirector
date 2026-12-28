@@ -1,39 +1,54 @@
-import { Component, useEffect, useMemo, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { X } from 'lucide-react';
+import { CrewProvider } from '../ai/crew.tsx';
+import { CrewWindow } from '../ai/CrewWindow.tsx';
 import { Director, useDirector } from '../ai/Director.tsx';
+import { MusicWindow } from '../ai/MusicWindow.tsx';
 import { Library } from '../editor/Library.tsx';
 import { Side } from '../editor/Side.tsx';
 import { Timeline } from '../editor/Timeline.tsx';
-import { ExportDialog } from '../export/ExportDialog.tsx';
-import { planDemo } from '../film/demoPlan.ts';
+import { ExactWindow } from '../export/ExactWindow.tsx';
+import { ExportWindow } from '../export/ExportWindow.tsx';
 import { remove, split } from '../film/edit.ts';
+import { codeOf, EngineError } from '../film/engine.ts';
+import type { Engine, FilmCard, Screen } from '../film/engine.ts';
 import { FilmProvider, useFilm } from '../film/FilmProvider.tsx';
-import type { Loaded } from '../film/fromEngine.ts';
+import type { Notice } from '../film/FilmProvider.tsx';
+import { troubleText, videosText } from '../i18n/sk.ts';
 import { Player } from '../player/Player.tsx';
 import { Transport } from '../player/Transport.tsx';
 import { ClipTools } from '../quick/ClipTools.tsx';
 import { MakePanel } from '../quick/MakePanel.tsx';
 import type { Wish } from '../quick/MakePanel.tsx';
 import { ShotList } from '../quick/ShotList.tsx';
-import { chooseTrack, demoExport, loadDemo, useDemoDirector } from './demo.ts';
-import { shotsText } from '../i18n/sk.ts';
-import { Button } from '../ui/parts.tsx';
+import { DraggedShot } from '../ui/drag.tsx';
+import { Button, IconButton } from '../ui/parts.tsx';
+import { Window } from '../ui/Window.tsx';
 import { Home } from './Home.tsx';
 import { TopBar } from './TopBar.tsx';
 import type { Mode } from './TopBar.tsx';
 import '../theme/theme.css';
 
 function useKeys(onExport: () => void) {
-  const { clock, undo, redo, selected, apply, select, video } = useFilm();
+  const { clock, film, undo, redo, marked, mark, apply, select, video, copy, pasteCopied, duplicate } = useFilm();
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement;
+      const target = e.target instanceof Element ? e.target : document.body;
       if (target.closest('input:not([type="range"]), textarea, select, dialog')) return;
       const key = e.key.toLowerCase();
+      const cut = () => apply('Odstrániť', (f) => remove(f, marked));
       if (e.ctrlKey || e.metaKey) {
         if (key === 'z' && !e.shiftKey) undo();
         else if (key === 'y' || (key === 'z' && e.shiftKey)) redo();
-        else if (key === 'e') onExport();
+        else if (key === 'e' && film.clips.length > 0) onExport();
+        else if (key === 'a') mark(film.clips.map((c) => c.id));
+        else if (key === 'c' && marked.length > 0) copy();
+        else if (key === 'x' && marked.length > 0) {
+          copy();
+          cut();
+        } else if (key === 'v') pasteCopied();
+        else if (key === 'd') duplicate();
         else return;
       } else if (key === ' ') clock.toggle();
       else if (key === 'arrowleft') clock.seek(clock.frame - (e.shiftKey ? 15 : 1));
@@ -41,61 +56,207 @@ function useKeys(onExport: () => void) {
       else if (key === 'home') clock.seek(0);
       else if (key === 'end') clock.seek(Infinity);
       else if (key === 's') apply('Rozdeliť záber', (f) => split(f, clock.frame, video));
-      else if ((key === 'delete' || key === 'backspace') && selected) apply('Odstrániť', (f) => remove(f, [selected]));
+      else if ((key === 'delete' || key === 'backspace') && marked.length > 0) cut();
       else if (key === 'escape') select(null);
       else return;
       e.preventDefault();
     };
     window.addEventListener('keydown', press);
     return () => window.removeEventListener('keydown', press);
-  }, [clock, undo, redo, selected, apply, select, video, onExport]);
+  }, [clock, film, undo, redo, marked, mark, apply, select, video, copy, pasteCopied, duplicate, onExport]);
 }
 
-function Workspace({ onHome }: { onHome: () => void }) {
-  const { film, apply, shots, videos, tracks, templates } = useFilm();
+/** Videos were moved or a disk is not connected. */
+function Missing() {
+  const { missing, engine, desk, say } = useFilm();
+  if (missing.length === 0) return null;
+  const find = async () => {
+    const folder = await engine.pickFolder();
+    if (!folder) return;
+    const found = await engine.findVideos(folder);
+    await desk.reload(false);
+    say(
+      found > 0
+        ? { text: `Nájdené: ${videosText(found)}.` }
+        : { text: 'V tomto priečinku tie videá nie sú.', tone: 'warn' },
+    );
+  };
+  return (
+    <div className="missing" role="alert">
+      <span>
+        {videosText(missing.length)} nie {missing.length === 1 ? 'je' : 'sú'} na svojom mieste. Strihať sa dá, exportovať nie.
+      </span>
+      <Button onClick={() => void find().catch(() => say({ text: troubleText('io'), tone: 'warn' }))}>Nájsť v priečinku</Button>
+    </div>
+  );
+}
+
+function Notices() {
+  const { notice, say } = useFilm();
+  return notice && <NoticeView notice={notice} onClose={() => say(null)} />;
+}
+
+function NoticeView({ notice, onClose }: { notice: Notice; onClose: () => void }) {
+  return (
+    <div className={`notice ${notice.tone ?? ''}`} role="status">
+      <span>{notice.text}</span>
+      {notice.action && (
+        <Button
+          tone="quiet"
+          onClick={() => {
+            notice.action?.run();
+            onClose();
+          }}
+        >
+          {notice.action.text}
+        </Button>
+      )}
+      <IconButton name="Zavrieť" onClick={onClose}>
+        <X />
+      </IconButton>
+    </div>
+  );
+}
+
+type Open = 'export' | 'exact' | 'crew' | 'music' | null;
+
+function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
+  const { engine, film, desk, videos, tracks, say } = useFilm();
   const [mode, setMode] = useState<Mode>('quick');
-  const [exporting, setExporting] = useState(false);
-  const [variant, setVariant] = useState(0);
+  const [open, setOpen] = useState<Open>(null);
+  const [exporting, setExporting] = useState<number | null>(null);
+  const [making, setMaking] = useState(false);
+  /** Own work in the film that a new film would throw away. */
+  const [atStake, setAtStake] = useState(0);
+  const variant = useRef(0);
   const [wish, setWish] = useState<Wish>({
-    template: film.template ?? 'odhalenie',
+    template: film.clips.length > 0 ? 'odhalenie' : null,
     seconds: 30,
     title: film.titles[0]?.text ?? '',
     music: 'auto',
+    pace: 'style',
+    effects: 'style',
+    intro: null,
+    outro: null,
   });
-  const director = useDirector(useDemoDirector());
-  const openExport = useMemo(() => () => setExporting(true), []);
+  const director = useDirector();
+  const openExport = useCallback(() => setOpen('export'), []);
+  const close = () => setOpen(null);
   useKeys(openExport);
 
-  const make = () => {
-    if (wish.template === null) {
-      director.ask(`Sprav ${wish.seconds}-sekundový film${wish.title ? ` s názvom ${wish.title}` : ''}. Štýl vyber podľa záberov.`);
-      return;
+  const take = useCallback(
+    (paths: string[]) => {
+      if (paths.length === 0) return;
+      engine.bring(paths).catch((e: unknown) => say({ text: troubleText(codeOf(e)), tone: 'warn' }));
+    },
+    [engine, say],
+  );
+  // The videos a new film was started with, once.
+  const brought = useRef(false);
+  useEffect(() => {
+    if (brought.current) return;
+    brought.current = true;
+    take(bring);
+  }, [bring, take]);
+  useEffect(
+    () =>
+      engine.listen((news) => {
+        if (news.what === 'dropped') take(news.paths);
+      }),
+    [engine, take],
+  );
+
+  const direct = () => {
+    const parts = [`Sprav ${wish.seconds}-sekundový film${wish.title ? ` s názvom ${wish.title}` : ''}. Štýl vyber podľa záberov.`];
+    if (wish.pace !== 'style') parts.push(wish.pace === 'calm' ? 'Nech má pokojné tempo a dlhšie zábery.' : 'Nech je svižný, s krátkymi zábermi.');
+    if (wish.effects !== 'style') parts.push(wish.effects === 'none' ? 'Len čisté strihy, bez efektov.' : 'Použi viac efektov: prechody, zmeny rýchlosti a pohyb obrazu.');
+    if (wish.music === 'none') parts.push('Bez hudby.');
+    else if (wish.music === 'compose') parts.push('Hudbu zlož novú.');
+    else if (wish.music !== 'auto') parts.push(`Použi skladbu ${wish.music}.`);
+    if (wish.intro && wish.intro !== 'none') parts.push(`Na začiatok daj intro ${wish.intro}.`);
+    if (wish.outro && wish.outro !== 'none') parts.push(`Na koniec daj záver ${wish.outro}.`);
+    director.ask(parts.join(' '));
+  };
+  const make = async (replace_own: boolean) => {
+    if (wish.template === null) return direct();
+    const { template } = wish;
+    // Nothing starts again from a track that is gone.
+    const music = tracks.some((t) => t.file === wish.music) || !wish.music.includes('.') ? wish.music : 'auto';
+    setMaking(true);
+    setAtStake(0);
+    try {
+      await desk.take(() =>
+        engine.make({ ...wish, template, music, variant: variant.current, replace_own }),
+      );
+      variant.current += 1;
+      if (wish.music === 'auto' && tracks.length === 0) {
+        const action = { text: 'Pridať hudbu', run: () => setMode('studio') };
+        say({ text: 'Film je bez hudby, tvoja knižnica je zatiaľ prázdna.', action });
+      }
+    } catch (error) {
+      if (codeOf(error) === 'own_changes') setAtStake(Number((error as EngineError).message) || 1);
+      else say({ text: troubleText(codeOf(error)), tone: 'warn' });
+    } finally {
+      setMaking(false);
     }
-    const template = templates.find((t) => t.id === wish.template);
-    if (!template) return;
-    const music = chooseTrack(wish, tracks, template);
-    apply('Vytvoriť film', (f) =>
-      planDemo(f, { template, seconds: wish.seconds, title: wish.title, music, variant }, shots, videos),
-    );
-    setVariant((v) => v + 1);
   };
 
   return (
     <div className={`workspace in-${mode}`}>
-      <TopBar mode={mode} onMode={setMode} onHome={onHome} onExport={openExport} />
-      {mode === 'quick' ? <ShotList /> : <Library />}
+      <TopBar
+        mode={mode}
+        onMode={setMode}
+        onHome={() => {
+          if (director.busy) say({ text: troubleText('busy'), tone: 'warn' });
+          else void desk.flush().finally(onHome);
+        }}
+        onExport={openExport}
+      />
+      {mode === 'quick' ? <ShotList onBring={take} /> : <Library onBring={take} onMusic={() => setOpen('music')} />}
       {/* One player for both modes: switching does not stop the film. */}
       <main className="stage">
+        <Missing />
         <Player />
-        <Transport>{mode === 'quick' && <ClipTools onStudio={() => setMode('studio')} />}</Transport>
+        <Transport onExact={videos.length > 0 && film.clips.length > 0 ? () => setOpen('exact') : null}>
+          {mode === 'quick' && <ClipTools onStudio={() => setMode('studio')} />}
+        </Transport>
       </main>
       {mode === 'quick' ? (
-        <MakePanel wish={wish} onWish={setWish} onMake={make} busy={director.busy} />
+        <MakePanel
+          wish={wish}
+          onWish={setWish}
+          onMake={() => void make(false)}
+          onMusic={() => setOpen('music')}
+          busy={director.busy || making}
+        />
       ) : (
         <Timeline />
       )}
-      {mode === 'quick' ? <Director director={director} /> : <Side director={director} />}
-      {exporting && <ExportDialog run={demoExport} onClose={() => setExporting(false)} />}
+      {mode === 'quick' ? (
+        <Director director={director} onCrew={() => setOpen('crew')} />
+      ) : (
+        <Side director={director} onCrew={() => setOpen('crew')} />
+      )}
+      {open === 'export' && <ExportWindow job={exporting} onJob={setExporting} onClose={close} />}
+      {open === 'exact' && <ExactWindow onClose={close} />}
+      {open === 'crew' && <CrewWindow onClose={close} />}
+      {open === 'music' && <MusicWindow onClose={close} />}
+      {atStake > 0 && (
+        <Window
+          title="Nahradiť aj tvoje úpravy?"
+          about={`Vo filme ${atStake === 1 ? 'je 1 záber alebo nápis, ktorý si upravil' : `sú úpravy na ${atStake} miestach, ktoré si spravil`} ručne. Nový film ich nahradí, vrátiť sa dá cez Späť.`}
+          onClose={() => setAtStake(0)}
+        >
+          <footer className="answers">
+            <Button onClick={() => setAtStake(0)}>Nechať film tak</Button>
+            <Button tone="main" onClick={() => void make(true)}>
+              Nahradiť všetko
+            </Button>
+          </footer>
+        </Window>
+      )}
+      <Notices />
+      <DraggedShot />
     </div>
   );
 }
@@ -120,44 +281,98 @@ class Safe extends Component<{ children: ReactNode }, { broken: boolean }> {
   }
 }
 
-export function NextApp() {
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const [home, setHome] = useState(true);
+interface OpenFilm {
+  /** Another number is another film, so nothing of the old one stays. */
+  id: number;
+  screen: Screen;
+  bring: string[];
+}
+
+function Rooms({ engine, onOldLook }: { engine: Engine; onOldLook: (() => void) | null }) {
+  const [films, setFilms] = useState<FilmCard[] | null>(null);
+  const [now, setNow] = useState<OpenFilm | null>(null);
+  const [over, setOver] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const count = useRef(0);
+
+  const show = useCallback(async (find: () => Promise<Screen>, bring: string[] = []) => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const screen = await find();
+      count.current += 1;
+      setNow({ id: count.current, screen, bring });
+    } catch (error) {
+      setNotice({ text: troubleText(codeOf(error)), tone: 'warn' });
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+  const start = useCallback(
+    async (pick: () => Promise<string[]>) => {
+      const paths = await pick();
+      if (paths.length > 0) await show(() => engine.create(paths), paths);
+    },
+    [engine, show],
+  );
+
+  const home = now === null;
+  useEffect(() => {
+    if (!home) return;
+    engine.films().then(setFilms, () => setFilms([]));
+    return engine.listen((news) => {
+      if (news.what === 'over') setOver(news.over);
+      if (news.what === 'dropped') void start(() => Promise.resolve(news.paths));
+    });
+  }, [engine, home, start]);
+
+  if (now) {
+    return (
+      <Safe key={now.id}>
+        <FilmProvider engine={engine} first={now.screen}>
+          <Workspace bring={now.bring} onHome={() => setNow(null)} />
+        </FilmProvider>
+      </Safe>
+    );
+  }
+  if (!films) return null;
+  return (
+    <>
+      <Home
+        films={films}
+        over={over}
+        busy={busy}
+        onOpen={(id) => void show(() => engine.open(id))}
+        onVideos={() => void start(engine.pickVideos)}
+        onFolder={() => void start(async () => [await engine.pickFolder()].filter((p) => p !== null))}
+        onFile={() =>
+          void engine.pickFilm().then(async (path) => {
+            if (path !== null) await show(() => engine.open(path));
+          })
+        }
+        onOldLook={onOldLook}
+      />
+      {notice && <NoticeView notice={notice} onClose={() => setNotice(null)} />}
+    </>
+  );
+}
+
+/** `engine` is null until it is there. */
+export function NextApp({ engine, onOldLook = null }: { engine: Engine | null; onOldLook?: (() => void) | null }) {
   useEffect(() => {
     document.documentElement.lang = 'sk';
     document.documentElement.classList.add('next');
-    void loadDemo().then(setLoaded);
     return () => document.documentElement.classList.remove('next');
   }, []);
-  if (!loaded) return <div className="next-root" />;
-  const { film, shots } = loaded;
-  const picture = (n: number) => {
-    const clip = film.clips[n];
-    return shots.find((s) => s.id === clip?.shot)?.pictures[1];
-  };
-  const others = [...shots].filter((s) => s.rating === 0 && s.quality > 90);
-  if (home) {
-    return (
-      <div className="next-root">
-        <Home
-          films={[
-            { id: 'now', name: film.name, about: `${shotsText(film.clips.length)}, upravené dnes`, picture: picture(4) },
-            { id: 'a', name: 'Dvor a stavba', about: '1:12, pred týždňom', picture: others[2]?.pictures[1] },
-            { id: 'b', name: 'Dvor zhora', about: '0:45, v novembri', picture: others[9]?.pictures[2] },
-          ]}
-          onOpen={() => setHome(false)}
-          onNew={() => setHome(false)}
-        />
-      </div>
-    );
-  }
-  return (
-    <div className="next-root">
-      <Safe>
-        <FilmProvider loaded={loaded}>
-          <Workspace onHome={() => setHome(true)} />
-        </FilmProvider>
-      </Safe>
-    </div>
+  const room = useMemo(
+    () =>
+      engine && (
+        <CrewProvider engine={engine}>
+          <Rooms engine={engine} onOldLook={onOldLook} />
+        </CrewProvider>
+      ),
+    [engine, onOldLook],
   );
+  return <div className="next-root">{room}</div>;
 }

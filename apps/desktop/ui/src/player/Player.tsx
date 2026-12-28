@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { clipAt, milliseconds, sourceFrame, speedAt } from '../film/model.ts';
-import type { Clip, Film, Placed, Track, Video } from '../film/model.ts';
+import { clipAt, milliseconds, musicSpan, sourceFrame, speedAt } from '../film/model.ts';
+import type { Clip, Film, Placed, Span, Track, Video } from '../film/model.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Clock } from './clock.ts';
+import { NO_ADJUST } from './grade.ts';
 import { Stage } from './stage.ts';
 import type { Layer } from './stage.ts';
 import { TitleLayer } from './TitleLayer.tsx';
@@ -22,8 +23,10 @@ interface Source {
   used: number;
 }
 
-function colours(film: Film, clip: Clip, local: number): Pick<Layer, 'grade' | 'motion' | 'part'> {
-  const { adjust, look, strength } = film.style;
+function colours(film: Film, clip: Clip, local: number, video: Video): Pick<Layer, 'grade' | 'motion' | 'part'> {
+  // Ready-made parts have their colours already.
+  const { adjust, look, strength } =
+    video.role === 'footage' ? film.style : { adjust: NO_ADJUST, look: 'none' as const, strength: 100 };
   return {
     grade: { clip: clip.adjust, clipLook: clip.look, film: adjust, filmLook: look, strength },
     motion: clip.motion,
@@ -51,12 +54,13 @@ class Projector {
   private source(clip: Clip): HTMLVideoElement | null {
     const video = this.video(clip.video);
     if (!video?.url) return null;
-    const key = `${clip.id}:${clip.video}`;
+    const key = `${clip.id}:${video.url}`;
     let source = this.sources.get(key);
     if (!source) {
       const element = document.createElement('video');
       element.crossOrigin = 'anonymous';
-      element.muted = true;
+      // Only a ready-made opening or closing is heard.
+      element.muted = video.role === 'footage';
       element.playsInline = true;
       element.preload = 'auto';
       element.src = video.url;
@@ -89,7 +93,7 @@ class Projector {
     const video = this.video(clip.video);
     const element = this.source(clip);
     if (!video) return null;
-    if (!element) return this.stillLayer(film, clip, local);
+    if (!element) return this.stillLayer(film, clip, local, video);
     // Never past the last picture: a video cannot be brought there, and asking
     // again on every try would keep it busy for ever.
     const picture = Math.min(video.frames - 1, sourceFrame(clip, local, film.rate, video.rate));
@@ -111,11 +115,11 @@ class Projector {
       if (off > half && !element.seeking) element.currentTime = wanted;
     }
     if (element.readyState < 2) return null;
-    return { picture: element, width: element.videoWidth, height: element.videoHeight, ...colours(film, clip, local) };
+    return { picture: element, width: element.videoWidth, height: element.videoHeight, ...colours(film, clip, local, video) };
   }
 
   /** Without a video a picture of the shot stands in. */
-  private stillLayer(film: Film, clip: Clip, local: number): Layer | null {
+  private stillLayer(film: Film, clip: Clip, local: number, video: Video): Layer | null {
     const src = this.still(clip);
     if (!src) return null;
     let picture = this.stills.get(src);
@@ -126,7 +130,7 @@ class Projector {
       this.stills.set(src, picture);
     }
     if (!picture.complete || picture.naturalWidth === 0) return null;
-    return { picture, width: picture.naturalWidth, height: picture.naturalHeight, ...colours(film, clip, local) };
+    return { picture, width: picture.naturalWidth, height: picture.naturalHeight, ...colours(film, clip, local, video) };
   }
 
   draw(film: Film) {
@@ -213,7 +217,7 @@ class Projector {
 }
 
 /** The film's music, following the clock. */
-function useMusic(film: Film, track: Track | undefined, clock: Clock, length: number) {
+function useMusic(film: Film, track: Track | undefined, clock: Clock, { from, to }: Span) {
   const audio = useRef<HTMLAudioElement | null>(null);
   const url = track?.url ?? null;
   useEffect(() => {
@@ -232,12 +236,12 @@ function useMusic(film: Film, track: Track | undefined, clock: Clock, length: nu
     const follow = () => {
       const element = audio.current;
       if (!element || !music) return;
-      const wanted = (music.start + milliseconds(clock.frame, rate)) / 1000;
-      if (!clock.playing) {
+      const wanted = (music.start + milliseconds(clock.frame - from, rate)) / 1000;
+      if (!clock.playing || clock.frame < from || clock.frame >= to) {
         element.pause();
         return;
       }
-      const left = milliseconds(length - clock.frame, rate);
+      const left = milliseconds(to - clock.frame, rate);
       const closing = Math.max(400, milliseconds(style.fadeOut, rate));
       element.volume = Math.min(1, 10 ** (music.volume / 20)) * Math.min(1, left / closing);
       if (Math.abs(element.currentTime - wanted) > 0.12) element.currentTime = wanted;
@@ -245,11 +249,11 @@ function useMusic(film: Film, track: Track | undefined, clock: Clock, length: nu
     };
     follow();
     return clock.listen(follow);
-  }, [music, rate, style.fadeOut, clock, length, url]);
+  }, [music, rate, style.fadeOut, clock, from, to, url]);
 }
 
 export function Player() {
-  const { film, clock, length, video, tracks, shot } = useFilm();
+  const { film, clock, video, tracks, shot } = useFilm();
   const canvas = useRef<HTMLCanvasElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const projector = useRef<Projector | null>(null);
@@ -296,7 +300,7 @@ export function Player() {
     film,
     tracks.find((t) => t.file === film.music?.file),
     clock,
-    length,
+    musicSpan(film, video),
   );
 
   const first = shot(film.clips[0]?.shot ?? null)?.pictures[0];

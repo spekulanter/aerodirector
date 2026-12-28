@@ -14,8 +14,10 @@ use aero_core::{
     time::{FLICKS_PER_SECOND, FrameRate, Rational32, SeqRange, SeqTime, SrcTime},
 };
 mod arrange;
+mod edges;
 mod notes;
 pub use arrange::{ArrangedClip, ArrangedMusic, ArrangedTitle, Arrangement};
+pub use edges::{Edges, edge_counts};
 use notes::ShotNotes;
 pub use notes::{NoteError, ShotNote, ShotRole};
 
@@ -33,6 +35,25 @@ use std::{
 pub struct Resolution {
     pub width: u32,
     pub height: u32,
+}
+
+/// What a video is for the film.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum MediaRole {
+    /// Filmed by the person; everything is made of it.
+    #[default]
+    Footage,
+    /// A ready-made opening with its own sound. The music waits for its end.
+    Intro,
+    /// A ready-made closing with its own sound. The music ends before it.
+    Outro,
+}
+impl MediaRole {
+    fn is_footage(&self) -> bool {
+        *self == Self::Footage
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +76,8 @@ pub struct MediaDescriptor {
     pub dji_summary: Option<serde_json::Value>,
     #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub srt_path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "MediaRole::is_footage")]
+    pub role: MediaRole,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1338,6 +1361,7 @@ mod tests {
             has_audio: true,
             dji_summary: Some(serde_json::json!({"model":"Mini 3"})),
             srt_path: None,
+            role: Default::default(),
         })
         .unwrap();
         s
@@ -1388,6 +1412,7 @@ mod tests {
             has_audio: true,
             dji_summary: None,
             srt_path: None,
+            role: Default::default(),
         })
         .unwrap();
         s

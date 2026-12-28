@@ -27,9 +27,13 @@ export type Move =
   | 'sink'
   | 'restless';
 
+/** Filmed by the person, or a ready-made opening or closing with its own sound. */
+export type VideoRole = 'footage' | 'intro' | 'outro';
+
 export interface Video {
   id: number;
   name: string;
+  role: VideoRole;
   rate: Rate;
   frames: number;
   width: number;
@@ -79,6 +83,8 @@ export interface Clip {
 }
 
 export type TitleStyle = 'cinematic' | 'elegant' | 'bold' | 'caption';
+/** How the letters arrive; `own` is the quiet way of the style. */
+export type TitleAnimation = 'own' | 'typing' | 'letters' | 'words' | 'rise' | 'focus' | 'slam' | 'wipe';
 export type TitlePlace = 'center' | 'lower_center' | 'lower_left' | 'upper_left';
 
 export interface Title {
@@ -87,8 +93,11 @@ export interface Title {
   subtitle: string;
   style: TitleStyle;
   place: TitlePlace;
+  animation: TitleAnimation;
   at: number;
   frames: number;
+  /** The person's own work. */
+  protected: boolean;
 }
 
 export interface Track {
@@ -125,10 +134,17 @@ export interface FilmStyle {
   fadeOut: number;
 }
 
+/** A ready-made opening or closing that can be put around the film. */
+export interface Ready {
+  id: string;
+  name: string;
+  about: string;
+  role: 'intro' | 'outro';
+}
+
 export interface Film {
   name: string;
   rate: Rate;
-  template: string | null;
   clips: Clip[];
   titles: Title[];
   music: FilmMusic | null;
@@ -170,6 +186,28 @@ export function placed(film: Film): Placed[] {
     at += clip.frames;
     return here;
   });
+}
+
+export interface Span {
+  from: number;
+  to: number;
+}
+
+/** Which clips at the edges are a ready-made opening and closing. */
+export function edgesOf(film: Film, video: (id: number) => Video | undefined): { intro: Clip[]; outro: Clip[] } {
+  const role = (c: Clip) => video(c.video)?.role ?? 'footage';
+  const first = film.clips.findIndex((c) => role(c) !== 'intro');
+  const intro = first < 0 ? film.clips : film.clips.slice(0, first);
+  const last = film.clips.findLastIndex((c) => role(c) !== 'outro');
+  return { intro, outro: film.clips.slice(Math.max(last + 1, intro.length)) };
+}
+
+/** Frames of the film with music under them: the opening and the closing have
+ * their own sound. */
+export function musicSpan(film: Film, video: (id: number) => Video | undefined): Span {
+  const { intro, outro } = edgesOf(film, video);
+  const long = (clips: Clip[]) => clips.reduce((sum, c) => sum + c.frames, 0);
+  return { from: long(intro), to: filmFrames(film) - long(outro) };
 }
 
 /** The clip on screen at a frame of the film. */

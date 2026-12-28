@@ -1,0 +1,14 @@
+# Ready-made openings and closings
+
+Seven videos of 6.5 s, 2560×1440, 60 frames per second, HEVC with AAC sound. They belong to
+AeroDirector and are built into the program.
+
+- The drone is a generated product picture of a small white folding drone, seen from six sides. It
+  carries no logo and is no maker's picture. Propellers, light, trails and camera moves are
+  rendered on top of it; the sounds were generated for these videos.
+- `aero_studio::intros()` names them, says where the name of the film has room and turns a copy into
+  the frame rate of the film that uses it.
+- The small previews of the interface are in `apps/desktop/ui/public/intros`.
+
+A new one needs three things: `<id>.mp4` here, `<id>.mp4` with `<id>-0.jpg` to `<id>-3.jpg` there,
+and a line in `crates/aero-studio/src/intros.rs`. It should begin and end in black.

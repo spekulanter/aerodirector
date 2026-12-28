@@ -50,6 +50,7 @@ async fn a_client_gets_instructions_and_a_small_set_of_tools() {
             "look_at_footage",
             "note_shots",
             "make_film",
+            "set_intro",
             "look_at_film",
             "check_film",
             "edit_film",

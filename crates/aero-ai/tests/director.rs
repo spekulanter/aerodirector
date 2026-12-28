@@ -90,6 +90,7 @@ fn video(path: PathBuf, frames: u64) -> MediaDescriptor {
         has_audio: false,
         dji_summary: None,
         srt_path: None,
+        role: Default::default(),
     }
 }
 
@@ -101,6 +102,7 @@ fn serve(session: ProjectSession, folder: &Folder) -> AeroMcp {
             cache: folder.0.join("cache"),
             music: folder.0.join("music"),
             templates: folder.0.join("templates"),
+            intros: folder.0.join("intros"),
         })),
     }))
 }

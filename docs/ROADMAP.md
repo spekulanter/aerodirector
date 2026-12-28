@@ -120,9 +120,17 @@ and an AI director that can do everything both can.
 - [x] Eight film templates as data, beats and high point of the person's own music, one colour
       table for preview and export, titles, speed ramps, soft picture motion, grain, vignette, bars.
 - [x] New look to click through on demo data: open the interface with `?novy`.
-- [ ] The owner approves the look.
-- [ ] The new look runs on the real project; the old screens and calculators go.
-- [ ] Missing Studio functions: multi-select, copy, several titles at once.
+- [x] The new look runs on the real project, with the director inside the app, the choice of who
+      directs, composes and reviews, music by GPT and all export settings.
+- [x] Studio: multi-select, copy, several titles at once, an effects gallery with live previews on
+      the person's own shots.
+- [x] Eight ways for the letters of a title to arrive (typing, letter by letter, word by word,
+      rising, focusing, landing, uncovering, the quiet way of the style), the same in the preview
+      and the export.
+- [x] Seven ready-made openings and closings (`crates/aero-studio/intros`) with their own sound.
+- [ ] The owner has tried it on real projects; then the old screens and calculators go.
+- [ ] Effects kit: whip pan, zoom blur and light leak transitions, beat pulse, speed curves with
+      several points, freeze frame, moving graphics (arrows, place markers, lines), sound effects.
 - [ ] Installer, shortcuts, accessibility.
 
 ## Status

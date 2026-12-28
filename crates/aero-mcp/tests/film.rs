@@ -189,6 +189,18 @@ async fn edits_come_in_batches_that_happen_whole_or_not_at_all() {
     )
     .await;
     assert!(why.contains("not what you expected"), "{why}");
+    for (seconds, says) in [
+        (json!([100, 200]), "not what you expected"),
+        (json!([1]), "two numbers"),
+    ] {
+        let why = refused(
+            &c,
+            "edit_film",
+            json!({"steps": [{"do": "delete", "clip": "c1"}], "expect": {"seconds": seconds}}),
+        )
+        .await;
+        assert!(why.contains(says), "{why}");
+    }
     refused(
         &c,
         "edit_film",
@@ -290,5 +302,77 @@ async fn the_check_finds_what_is_wrong_with_a_film() {
             "titles can be read",
         ]
     );
+    ct.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ready_made_opening_carries_the_name_and_stays_when_the_film_is_made_again() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let (uri, ct) = start(real_host()).await;
+    let c = client(&uri).await;
+    let order =
+        json!({"template": "odhalenie", "seconds": 10, "title": "Nad jazerom", "music": "compose"});
+    good(&c, "make_film", order.clone()).await;
+
+    let why = refused(&c, "set_intro", json!({"intro": "odlet"})).await;
+    assert!(why.contains("svetlo") && !why.contains("zotmenie"), "{why}");
+    let set = json!({"intro": "svetlo", "outro": "zotmenie"});
+    good(&c, "set_intro", set).await;
+    let film = good(&c, "get_project", json!({})).await;
+    let clips = film["clips"].as_array().unwrap();
+    assert_eq!(clips[0]["ready_made"], "svetlo");
+    assert_eq!(clips[clips.len() - 1]["ready_made"], "zotmenie");
+    assert_eq!(film["titles"].as_array().unwrap().len(), 1, "{film}");
+    assert_eq!(film["titles"][0]["text"], "Nad jazerom");
+    assert!((number(&film["titles"][0]["at"]) - 2.3).abs() < 0.05);
+    // The edges are no footage to choose from.
+    let footage = ask(&c, "look_at_footage", json!({})).await;
+    assert!(!footage.value.to_string().contains("svetlo"));
+
+    // Made again between the same edges, with another name.
+    let again =
+        json!({"template": "energia", "seconds": 8, "title": "Druhý let", "music": "compose"});
+    good(&c, "make_film", again).await;
+    let film = good(&c, "get_project", json!({})).await;
+    let clips = film["clips"].as_array().unwrap();
+    assert_eq!(clips[0]["ready_made"], "svetlo");
+    assert_eq!(clips[clips.len() - 1]["ready_made"], "zotmenie");
+    assert_eq!(film["titles"].as_array().unwrap().len(), 1, "{film}");
+    assert_eq!(film["titles"][0]["text"], "Druhý let");
+    let mut report = good(&c, "check_film", json!({"seconds": 8})).await;
+    for _ in 0..20 {
+        if report["note"].is_null() {
+            break;
+        }
+        report = good(&c, "check_film", json!({"seconds": 8})).await;
+    }
+    let failed: Vec<&Value> = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["ok"] == false)
+        .collect();
+    assert!(
+        failed
+            .iter()
+            .all(|c| c["check"] != "length" && !c["check"].as_str().unwrap().contains("music")),
+        "{failed:?}"
+    );
+
+    // Taken away, the name goes back into the film.
+    let gone = json!({"intro": "none", "outro": "none"});
+    good(&c, "set_intro", gone).await;
+    let film = good(&c, "get_project", json!({})).await;
+    assert!(
+        film["clips"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["ready_made"].is_null())
+    );
+    assert_eq!(film["titles"][0]["text"], "Druhý let");
+    assert_eq!(film["undo_depth"], 4);
     ct.cancel();
 }

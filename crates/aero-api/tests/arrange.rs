@@ -1,7 +1,7 @@
 //! The whole film in one piece, the way the editor hands it over.
 use aero_api::{
     ArrangedClip, ArrangedMusic, ArrangedTitle, Arrangement, EditRequest, MediaDescriptor,
-    ProjectSession, Resolution, SessionError,
+    MediaRole, ProjectSession, Resolution, SessionError,
 };
 use aero_core::{
     history::Rev,
@@ -41,6 +41,7 @@ fn session() -> ProjectSession {
             has_audio: true,
             dji_summary: None,
             srt_path: None,
+            role: Default::default(),
         })
         .unwrap();
     }
@@ -74,6 +75,7 @@ fn title(id: u64, at: u32, position: TitlePosition) -> ArrangedTitle {
         },
         at,
         frames: 60,
+        protected: false,
     }
 }
 
@@ -238,4 +240,64 @@ fn two_titles_can_be_on_screen_in_different_places() {
     // One after the other the place does not matter.
     wanted.titles[1].at = 70;
     s.arrange(rev, &wanted).unwrap();
+}
+
+#[test]
+fn an_opening_and_a_closing_stand_around_a_film_that_can_be_made_anew() {
+    let mut s = session();
+    let video = s.media_list()[1].clone();
+    for (id, role) in [(8, MediaRole::Intro), (9, MediaRole::Outro)] {
+        let ready = MediaDescriptor {
+            id: MediaId(id),
+            role,
+            ..video.clone()
+        };
+        s.register_media(ready).unwrap();
+    }
+    let mut wanted = film(vec![
+        shot(1, 8, 0, 90),
+        shot(2, 1, 0, 100),
+        shot(3, 2, 0, 100),
+        shot(4, 9, 0, 60),
+    ]);
+    wanted.clips[1].transition_frames = 10;
+    wanted.titles = vec![
+        title(5, 20, TitlePosition::Center),
+        title(6, 120, TitlePosition::Center),
+        title(7, 290, TitlePosition::Center),
+    ];
+    let rev = s.arrange(Rev(0), &wanted).unwrap();
+    // Handed back unchanged it changes nothing.
+    let whole = s.arrangement().unwrap();
+    assert_eq!(s.arrange(rev, &whole).unwrap(), rev);
+
+    let (body, edges) = whole.without_edges(s.media_list());
+    let ids = |clips: &[ArrangedClip]| clips.iter().map(|c| c.clip_id.0).collect::<Vec<_>>();
+    assert_eq!(
+        (ids(&edges.intro), ids(&body.clips), ids(&edges.outro)),
+        (vec![1], vec![2, 3], vec![4])
+    );
+    assert_eq!(body.clips[0].transition_frames, 0);
+    let at = |titles: &[ArrangedTitle]| titles.iter().map(|t| t.at).collect::<Vec<_>>();
+    assert_eq!(
+        (
+            at(&edges.intro_titles),
+            at(&body.titles),
+            at(&edges.outro_titles)
+        ),
+        (vec![20], vec![30], vec![0])
+    );
+    assert_eq!(body.own_work(), 0);
+
+    // A shorter film between the same edges.
+    let mut other = film(vec![shot(12, 1, 0, 50)]);
+    other.titles = vec![title(13, 10, TitlePosition::Center)];
+    let rev = s.arrange(rev, &other.with_edges(edges)).unwrap();
+    let view = s.arrangement().unwrap();
+    assert_eq!(ids(&view.clips), [1, 12, 4]);
+    let mut starts = at(&view.titles);
+    starts.sort_unstable();
+    assert_eq!(starts, [20, 100, 140]);
+    s.undo(rev).unwrap();
+    assert_eq!(ids(&s.arrangement().unwrap().clips), [1, 2, 3, 4]);
 }

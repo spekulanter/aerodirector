@@ -1,0 +1,65 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import { applyRecipe, nearestCut, RECIPES } from './effects.ts';
+import { filmFrames, placed } from './model.ts';
+import type { Clip, Film, Video } from './model.ts';
+import { NO_ADJUST } from '../player/grade.ts';
+
+const rate = { num: 30, den: 1 };
+const sampleVideos: Video[] = [1, 2, 3, 4].map((id) => ({ id, name: `${id}.mp4`, rate, frames: 900, width: 3840, height: 2160, url: null }));
+const sampleFilm: Film = {
+  name: 'Skúška',
+  rate,
+  clips: sampleVideos.map(({ id }): Clip => ({
+    id: `c${id}`, video: id, shot: null, from: 60, frames: 90 + id * 15, percent: 100, ramp: 'none', motion: 'none',
+    transition: 'none', transitionFrames: 0, look: 'none', adjust: NO_ADJUST, protected: false,
+  })),
+  titles: [],
+  music: null,
+  style: { look: 'none', strength: 100, adjust: NO_ADJUST, grain: 0, vignette: 0, bars: 'none', fadeIn: 0, fadeOut: 0 },
+};
+
+const video = (id: number) => sampleVideos.find((v) => v.id === id);
+
+test('a recipe sets everything it promises and stays inside the clip', () => {
+  const second = sampleFilm.clips[1]!;
+  const film = applyRecipe(sampleFilm, [second.id], RECIPES.through, video);
+  const clip = film.clips[1]!;
+  assert.equal(clip.transition, 'zoom_in');
+  assert.equal(clip.motion, 'push_in');
+  assert.equal(clip.percent, 150);
+  assert.equal(clip.ramp, 'speed_up');
+  assert.ok(clip.transitionFrames > 0 && clip.transitionFrames <= clip.frames / 2);
+  assert.ok(clip.frames < second.frames, 'faster means shorter');
+  assert.deepEqual(film.clips[0], sampleFilm.clips[0]);
+});
+
+test('using a recipe twice changes nothing more', () => {
+  const ids = sampleFilm.clips.map((c) => c.id);
+  for (const recipe of Object.values(RECIPES)) {
+    const once = applyRecipe(sampleFilm, ids, recipe, video);
+    assert.deepEqual(applyRecipe(once, ids, recipe, video), once);
+  }
+});
+
+test('the first clip has nothing to come from', () => {
+  const film = applyRecipe(sampleFilm, sampleFilm.clips.map((c) => c.id), RECIPES.flash, video);
+  assert.equal(film.clips[0]!.transition, 'none');
+  assert.equal(film.clips[0]!.transitionFrames, 0);
+  assert.equal(film.clips[0]!.motion, 'push_in');
+  assert.ok(film.clips.slice(1).every((c) => c.transition === 'fade_white'));
+});
+
+test('a hard cut takes the transition away', () => {
+  const ids = sampleFilm.clips.map((c) => c.id);
+  const film = applyRecipe(sampleFilm, ids, { transition: 'none' }, video);
+  assert.ok(film.clips.every((c) => c.transitionFrames === 0));
+});
+
+test('the nearest cut is found from both sides', () => {
+  const [, second, third] = placed(sampleFilm);
+  assert.equal(nearestCut(sampleFilm, 0), second!.clip.id);
+  assert.equal(nearestCut(sampleFilm, third!.at - 1), third!.clip.id);
+  assert.equal(nearestCut(sampleFilm, filmFrames(sampleFilm)), sampleFilm.clips.at(-1)!.id);
+  assert.equal(nearestCut({ ...sampleFilm, clips: sampleFilm.clips.slice(0, 1) }, 0), null);
+});

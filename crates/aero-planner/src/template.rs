@@ -8,7 +8,7 @@ use aero_analysis::shots::ShotKind;
 use aero_api::ShotRole;
 use aero_core::{
     model::{CreativeLook, TransitionKind},
-    style::{Bars, TitlePosition, TitleStyle},
+    style::{Bars, TitleAnimation, TitlePosition, TitleStyle},
 };
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +51,8 @@ fn full() -> u8 {
 pub struct TitlePlan {
     pub style: TitleStyle,
     pub position: TitlePosition,
+    #[serde(default)]
+    pub animation: TitleAnimation,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +101,28 @@ pub struct Template {
     pub title: TitlePlan,
 }
 
+/// How often the film cuts, compared with its template.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pace {
+    Calm,
+    #[default]
+    AsTemplate,
+    Fast,
+}
+
+/// How much the film does besides cutting, compared with its template.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Effects {
+    /// Hard cuts and normal speed only.
+    None,
+    #[default]
+    AsTemplate,
+    Many,
+}
+
+/// Most cuts without a transition, in percent, when many effects are wanted.
+const FEW_HARD_CUTS: u32 = 35;
+
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum TemplateError {
     #[error("not a template: {0}")]
@@ -134,6 +158,61 @@ impl Template {
             serde_json::from_str(text).map_err(|e| TemplateError::Json(e.to_string()))?;
         template.check()?;
         Ok(template)
+    }
+
+    /// The same kind of film, calmer or faster, plainer or richer.
+    #[must_use]
+    pub fn tuned(mut self, pace: Pace, effects: Effects) -> Self {
+        for act in &mut self.acts {
+            for beats in &mut act.beats {
+                *beats = match pace {
+                    Pace::Calm => (*beats * 2).min(32),
+                    Pace::AsTemplate => *beats,
+                    // Two beats are the shortest shot the eye can still read.
+                    Pace::Fast => (*beats / 2).max((*beats).min(2)),
+                };
+            }
+            match effects {
+                Effects::None => {
+                    act.hard_cuts = 100;
+                    act.speeds = normal_speed();
+                }
+                Effects::AsTemplate => {}
+                Effects::Many => {
+                    act.hard_cuts = act.hard_cuts.min(FEW_HARD_CUTS);
+                    for kind in [
+                        TransitionKind::ZoomIn,
+                        TransitionKind::SmoothLeft,
+                        TransitionKind::SmoothRight,
+                    ] {
+                        if !act.transitions.contains(&kind) {
+                            act.transitions.push(kind);
+                        }
+                    }
+                }
+            }
+        }
+        match effects {
+            Effects::None => {
+                self.still_motion = false;
+                self.ramp_into_peak = false;
+                self.title.animation = TitleAnimation::Own;
+            }
+            Effects::AsTemplate => {}
+            Effects::Many => {
+                self.still_motion = true;
+                self.ramp_into_peak = true;
+                if self.title.animation == TitleAnimation::Own {
+                    self.title.animation = match self.title.style {
+                        TitleStyle::Cinematic => TitleAnimation::Focus,
+                        TitleStyle::Elegant => TitleAnimation::Letters,
+                        TitleStyle::Bold => TitleAnimation::Slam,
+                        TitleStyle::Caption => TitleAnimation::Typing,
+                    };
+                }
+            }
+        }
+        self
     }
 
     pub fn check(&self) -> Result<(), TemplateError> {

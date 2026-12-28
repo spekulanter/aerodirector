@@ -9,8 +9,8 @@ use aero_core::{
     time::{FrameRate, Rational32, SrcTime},
 };
 use aero_planner::{
-    Beats, FilmApplyError, FilmError, FilmMusicChoice, FilmPlan, FilmRequest, FilmShot, Pick,
-    SAME_PICTURE, Template, apply_film, film_shots, next_clip_id, plan_film,
+    Beats, Effects, FilmApplyError, FilmError, FilmMusicChoice, FilmPlan, FilmRequest, FilmShot,
+    Pace, Pick, SAME_PICTURE, Template, apply_film, film_shots, next_clip_id, plan_film,
 };
 use aero_render::{OutputResolution, RenderGraph};
 
@@ -33,6 +33,7 @@ fn media(id: u64, (num, den): (i32, i32), frames: u64) -> MediaDescriptor {
         has_audio: false,
         dji_summary: None,
         srt_path: None,
+        role: Default::default(),
     }
 }
 
@@ -419,6 +420,54 @@ fn a_clip_avoids_the_moment_when_the_camera_jerks() {
     assert_eq!(shot.rough_part(u64::try_from(start).unwrap(), 300), None);
     // A calm shot keeps its clearest picture in the middle.
     assert_eq!(shots[1].best_start(120, 300, 480), 390);
+}
+
+#[test]
+fn a_film_can_be_calmer_faster_plainer_or_richer_than_its_template() {
+    let (media, reports) = footage(8);
+    let shots = film_shots(&media, &reports, &[]);
+    let film = |id: &str, pace, effects| {
+        let mut r = request(id, 40);
+        r.template = r.template.tuned(pace, effects);
+        r.template.check().unwrap();
+        plan_film(&r, &shots).unwrap()
+    };
+    for t in Template::bundled() {
+        let calm = film(&t.id, Pace::Calm, Effects::AsTemplate).clips.len();
+        let usual = film(&t.id, Pace::AsTemplate, Effects::AsTemplate)
+            .clips
+            .len();
+        let fast = film(&t.id, Pace::Fast, Effects::AsTemplate).clips.len();
+        assert!(
+            calm <= usual && usual <= fast,
+            "{} {calm} {usual} {fast}",
+            t.id
+        );
+        assert!(calm < fast, "{} {calm} {fast}", t.id);
+
+        let plain = film(&t.id, Pace::AsTemplate, Effects::None);
+        assert!(
+            plain
+                .clips
+                .iter()
+                .all(|c| c.transition_frames == 0 && c.speed_pct == 100),
+            "{}",
+            t.id
+        );
+        let soft = |plan: &FilmPlan| {
+            plan.clips
+                .iter()
+                .filter(|c| c.transition_frames > 0)
+                .count()
+        };
+        let rich = film(&t.id, Pace::AsTemplate, Effects::Many);
+        assert!(
+            soft(&rich) >= soft(&film(&t.id, Pace::AsTemplate, Effects::AsTemplate)),
+            "{}",
+            t.id
+        );
+        assert!(soft(&rich) > 0, "{}", t.id);
+    }
 }
 
 #[test]

@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as edit from './edit.ts';
-import { clipAt, filmFrames, placed, sourceFrame, speedAt } from './model.ts';
-import type { Film, Shot, Video } from './model.ts';
+import { clipAt, edgesOf, filmFrames, musicSpan, placed, sourceFrame, speedAt } from './model.ts';
+import type { Film, Shot, Track, Video } from './model.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import { framesOf } from './fromEngine.ts';
 
 const rate = { num: 30_000, den: 1001 };
-const video: Video = { id: 1, name: 'a.mp4', rate, frames: 600, width: 1280, height: 720, url: null };
+const video: Video = { id: 1, name: 'a.mp4', role: 'footage', rate, frames: 600, width: 1280, height: 720, url: null };
 const shot = (id: string, from: number, frames: number): Shot => ({
   id,
   video: 1,
@@ -26,7 +26,6 @@ function film(): Film {
   const empty: Film = {
     name: 'x',
     rate,
-    template: null,
     clips: [],
     titles: [],
     music: null,
@@ -92,7 +91,7 @@ test('a cut shows the same pictures as before', () => {
 
 test('the first clip never starts with a transition', () => {
   const f = film();
-  assert.equal(edit.move(f, 'c2', 0).clips[0]!.transitionFrames, 0);
+  assert.equal(edit.move(f, ['c2'], 0).clips[0]!.transitionFrames, 0);
   assert.equal(edit.remove(f, ['c1']).clips[0]!.transitionFrames, 0);
 });
 
@@ -123,4 +122,39 @@ test('replacing keeps the length when the new shot has enough', () => {
 test('engine lengths become whole frames', () => {
   assert.equal(framesOf(4_520_355_840, rate), 192);
   assert.equal(framesOf(0, rate), 0);
+});
+
+test('music lies between a ready-made opening and closing', () => {
+  const f = film();
+  const videos: Video[] = [video, { ...video, id: 2, name: 'svetlo', role: 'intro' }, { ...video, id: 3, name: 'odlet', role: 'outro' }];
+  const find = (id: number) => videos.find((v) => v.id === id);
+  assert.deepEqual(musicSpan(f, find), { from: 0, to: 270 });
+  const [clip] = f.clips;
+  const around: Film = {
+    ...f,
+    clips: [{ ...clip!, id: 'c8', video: 2, frames: 50 }, ...f.clips, { ...clip!, id: 'c9', video: 3, frames: 40 }],
+  };
+  assert.deepEqual(musicSpan(around, find), { from: 50, to: 320 });
+  // In the middle of the film it is a clip like any other.
+  assert.deepEqual(edgesOf(edit.move(around, ['c8'], 3), find).intro, []);
+  const only = { ...f, clips: around.clips.slice(0, 1) };
+  assert.deepEqual(musicSpan(only, find), { from: 50, to: 50 });
+});
+
+test('a title the person moves is theirs, one that is pushed along is not', () => {
+  const made = edit.addTitle(film(), 10, 'bold')!;
+  assert.equal(made.film.titles[0]!.protected, true);
+  const generated: Film = { ...made.film, titles: [{ ...made.film.titles[0]!, protected: false }] };
+  assert.equal(edit.changeTitle(generated, made.id, { at: 40 }).titles[0]!.protected, true);
+});
+
+test('a track starts on a bar that brings its high point into the film', () => {
+  const beats = Array.from({ length: 100 }, (_, i) => 100 + i * 500);
+  const track: Track = { file: 'a.mp3', url: null, bpm: 120, milliseconds: 50_000, beats, firstBar: 0, peak: 27_000, wave: [] };
+  const start = edit.startIn(track, 12_000);
+  assert.equal((start - 100) % 2000, 0);
+  assert.ok(start < 27_000 && start + 12_000 > 27_000, String(start));
+  // The track is only a little longer than the film.
+  assert.ok(edit.startIn(track, 48_500) <= 1500);
+  assert.equal(edit.startIn({ ...track, beats: [], peak: 0 }, 60_000), 0);
 });

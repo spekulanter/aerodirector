@@ -31,6 +31,7 @@ fn session() -> ProjectSession {
         has_audio: false,
         dji_summary: None,
         srt_path: None,
+        role: Default::default(),
     })
     .unwrap();
     s

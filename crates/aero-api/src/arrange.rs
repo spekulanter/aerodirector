@@ -45,6 +45,7 @@ pub struct ArrangedTitle {
     /// Frames of the film.
     pub at: u32,
     pub frames: u32,
+    pub protected: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -80,6 +81,59 @@ fn frame_at(time: ExactTime, rate: Rational32) -> Option<i128> {
 }
 
 impl ProjectSession {
+    /// The film as it is now, in one piece.
+    pub fn arrangement(&self) -> Result<Arrangement, SessionError> {
+        let view = self.timeline_view()?;
+        let project = self.branch.project();
+        let frame = project.frame_rate.frame_flicks();
+        let frames = |time: SeqTime| u32::try_from(time.0 / frame).unwrap_or(u32::MAX);
+        let mut clips = view.clips;
+        clips.sort_by_key(|c| c.sequence_start);
+        let clips = clips
+            .into_iter()
+            .map(|c| {
+                let media = self.media.iter().find(|m| m.id == c.media_id);
+                let media = media.ok_or(SessionError::UnknownMedia(c.media_id))?;
+                Ok(ArrangedClip {
+                    clip_id: c.clip_id,
+                    media_id: c.media_id,
+                    from: frame_at(c.source_in, media.frame_rate)
+                        .and_then(|f| u32::try_from(f).ok())
+                        .ok_or(SessionError::InvalidSourceRange)?,
+                    frames: frames(c.duration),
+                    speed_pct: c.speed_pct,
+                    ramp: c.ramp,
+                    motion: c.motion,
+                    look: c.look,
+                    adjust: c.adjust,
+                    transition_frames: u32::try_from(c.transition_in_frames).unwrap_or(u32::MAX),
+                    transition_kind: c.transition_kind,
+                    protected: c.protected,
+                })
+            })
+            .collect::<Result<_, SessionError>>()?;
+        let titles = view.titles.into_iter().map(|t| ArrangedTitle {
+            clip_id: t.clip_id,
+            text: t.text,
+            design: t.design,
+            at: frames(t.sequence_start),
+            frames: frames(t.duration),
+            protected: t.protected,
+        });
+        Ok(Arrangement {
+            clips,
+            titles: titles.collect(),
+            look: project.look,
+            adjust: project.adjust,
+            finish: project.finish,
+            music: project.background_music.as_ref().map(|m| ArrangedMusic {
+                file_path: m.file_path.clone(),
+                volume_db: m.volume_db,
+                start_ms: u32::try_from(m.start.0 / FLICKS_PER_MS).unwrap_or(0),
+            }),
+        })
+    }
+
     /// Make the film exactly this, as one undo step by the person. A shot the
     /// person changed is theirs from then on: it becomes protected. Nothing
     /// happens when the film already is like this.
@@ -282,13 +336,18 @@ fn arranged_titles(now: &Project, titles: &[ArrangedTitle]) -> Result<Vec<Clip>,
                 design: wanted.design.clone(),
             };
             match now.find_clip(wanted.clip_id) {
-                None => Ok(new_clip(wanted.clip_id, seq, content)),
+                None => Ok(Clip {
+                    protected: wanted.protected,
+                    ..new_clip(wanted.clip_id, seq, content)
+                }),
                 Some((_, old)) if matches!(old.content, ClipContent::Title { .. }) => {
-                    let same = old.seq == seq && old.content == content;
+                    // Being pushed along by the shots under it is no change.
+                    let same =
+                        old.duration().0 == seq.end.0 - seq.start.0 && old.content == content;
                     Ok(Clip {
                         seq,
                         content,
-                        protected: old.protected || !same,
+                        protected: wanted.protected || !same,
                         ..old.clone()
                     })
                 }

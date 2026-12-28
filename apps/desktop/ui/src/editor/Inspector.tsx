@@ -1,8 +1,9 @@
+import { Animations } from './Animations.tsx';
 import { useState } from 'react';
 import { Lock, LockOpen, Trash2 } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Clip, FilmStyle, Title, Video } from '../film/model.ts';
-import { change, changeTitle, remove, setSpeed, slip, slowest, trim } from '../film/edit.ts';
+import { change, changeAll, changeTitle, remove, setSpeed, slip, slowest, trim } from '../film/edit.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import type { ColorAdjust, Look } from '../player/grade.ts';
 import { secondsText } from '../player/clock.ts';
@@ -13,6 +14,7 @@ import {
   motions,
   moves,
   ramps,
+  shotsText,
   titlePlaces,
   titleStyles,
   transitions,
@@ -49,7 +51,7 @@ function Adjust({ value, onChange }: { value: ColorAdjust; onChange: (value: Col
   );
 }
 
-function LookGrid({ value, picture, onChange }: { value: Look; picture: string | undefined; onChange: (look: Look) => void }) {
+export function LookGrid({ value, picture, onChange }: { value: Look; picture: string | undefined; onChange: (look: Look) => void }) {
   return (
     <div className="look-grid" role="radiogroup" aria-label="Farby">
       {choices(looks).map((look) => (
@@ -197,14 +199,81 @@ function ClipPanel({ clip, source }: { clip: Clip; source: Video }) {
   );
 }
 
-function TitlePanel({ title }: { title: Title }) {
-  const { film, apply, length } = useFilm();
-  const seconds = (frames: number) => secondsText(frames, film.rate);
-  const set = (values: Partial<Title>) => apply('Titulok', (f) => changeTitle(f, title.id, values), { join: true });
+/** What several marked clips have in common can be changed at once. */
+function ManyPanel({ clips, ids }: { clips: Clip[]; ids: string[] }) {
+  const { film, apply, video, shot } = useFilm();
+  const inFilm = clips.map((c) => c.id);
+  const [first] = clips;
+  /** The value they share, or the first one's. */
+  const of = <K extends keyof Clip>(key: K): Clip[K] => first![key];
+  const set = (label: string, values: Partial<Clip>) => apply(label, (f) => changeAll(f, inFilm, values), { join: true });
+  const locked = clips.every((c) => c.protected);
+  const least = Math.max(...clips.map((c) => { const v = video(c.video); return v ? slowest(film, v) : 100; }));
   return (
     <>
       <header className="inspector-head">
-        <h2>Titulok</h2>
+        <h2>{shotsText(clips.length)}</h2>
+        <p>
+          Spolu {secondsText(clips.reduce((sum, c) => sum + c.frames, 0), film.rate)}. Zmena platí pre všetky označené.
+        </p>
+      </header>
+      <div className="inspector-body">
+        <Slider
+          label="Rýchlosť"
+          min={25}
+          max={400}
+          step={5}
+          neutral={100}
+          unit=" %"
+          value={of('percent')}
+          onChange={(v) =>
+            apply(
+              'Rýchlosť',
+              (f) =>
+                inFilm.reduce((now, id) => {
+                  const source = video(now.clips.find((c) => c.id === id)?.video ?? -1);
+                  return source ? setSpeed(now, id, v, source) : now;
+                }, f),
+              { join: true },
+            )
+          }
+        />
+        {of('percent') < least && <p className="hint warn">Pod {least} % sa bude obraz niektorých záberov trhať.</p>}
+        <Pick label="Pohyb obrazu" value={of('motion')} options={choices(motions)} onChange={(motion) => set('Pohyb obrazu', { motion })} />
+        <Pick
+          label="Prechod na začiatku"
+          value={of('transition')}
+          options={choices(transitions)}
+          onChange={(transition) => set('Prechod', { transition, transitionFrames: transition === 'none' ? 0 : of('transitionFrames') || 18 })}
+        />
+        <Field label="Filter záberov">
+          <LookGrid value={of('look')} picture={shot(of('shot'))?.pictures[2]} onChange={(look) => set('Filter záberu', { look })} />
+        </Field>
+        <details>
+          <summary>Jemné doladenie farieb</summary>
+          <Adjust value={of('adjust')} onChange={(adjust) => set('Farby záberu', { adjust })} />
+        </details>
+      </div>
+      <footer className="inspector-foot">
+        <Button tone="quiet" icon={locked ? <Lock /> : <LockOpen />} onClick={() => set('Zámok', { protected: !locked })}>
+          {locked ? 'Zamknuté pred AI' : 'Zamknúť pred AI'}
+        </Button>
+        <Button tone="quiet" icon={<Trash2 />} onClick={() => apply('Odstrániť zábery', (f) => remove(f, ids))}>
+          Odstrániť
+        </Button>
+      </footer>
+    </>
+  );
+}
+
+function TitlePanel({ title }: { title: Title }) {
+  const { film, apply, length, clock } = useFilm();
+  const seconds = (frames: number) => secondsText(frames, film.rate);
+  const set = (values: Partial<Title>) => apply('Nápis', (f) => changeTitle(f, title.id, values), { join: true });
+  return (
+    <>
+      <header className="inspector-head">
+        <h2>Nápis</h2>
       </header>
       <div className="inspector-body">
         <label className="field">
@@ -231,6 +300,18 @@ function TitlePanel({ title }: { title: Title }) {
             ))}
           </div>
         </Field>
+        <Field label="Animácia">
+          <Animations
+            style={title.style}
+            value={title.animation}
+            onChoose={(animation) => {
+              set({ animation });
+              // Show it in the picture.
+              clock.seek(title.at);
+              clock.play();
+            }}
+          />
+        </Field>
         <Pick label="Miesto" value={title.place} options={choices(titlePlaces)} onChange={(place) => set({ place })} />
         <Slider
           label="Trvanie"
@@ -243,7 +324,7 @@ function TitlePanel({ title }: { title: Title }) {
         />
       </div>
       <footer className="inspector-foot">
-        <Button tone="quiet" icon={<Trash2 />} onClick={() => apply('Odstrániť titulok', (f) => remove(f, [title.id]))}>
+        <Button tone="quiet" icon={<Trash2 />} onClick={() => apply('Odstrániť nápis', (f) => remove(f, [title.id]))}>
           Odstrániť
         </Button>
       </footer>
@@ -286,13 +367,16 @@ function FilmPanel() {
 }
 
 export function Inspector() {
-  const { film, selected, video } = useFilm();
+  const { film, selected, marked, video } = useFilm();
+  const clips = film.clips.filter((c) => marked.includes(c.id));
   const clip = film.clips.find((c) => c.id === selected);
   const title = film.titles.find((x) => x.id === selected);
   const source = clip && video(clip.video);
   return (
     <section className="inspector" aria-label="Vlastnosti">
-      {clip && source ? (
+      {clips.length > 1 ? (
+        <ManyPanel clips={clips} ids={marked} />
+      ) : clip && source ? (
         <ClipPanel key={clip.id} clip={clip} source={source} />
       ) : title ? (
         <TitlePanel key={title.id} title={title} />

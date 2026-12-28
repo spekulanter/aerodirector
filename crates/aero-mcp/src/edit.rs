@@ -8,7 +8,8 @@ use aero_core::{
     model::{CreativeLook, TransitionKind},
     source::ExactTime,
     style::{
-        Bars, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign, TitlePosition, TitleStyle,
+        Bars, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleAnimation, TitleDesign,
+        TitlePosition, TitleStyle,
     },
     time::{FrameRate, SeqTime},
 };
@@ -74,6 +75,9 @@ pub struct Step {
     pub style: Option<String>,
     /// Where the title sits: center, lower_left, lower_center or upper_left.
     pub place: Option<String>,
+    /// How the letters arrive: own (belongs to the style), typing, letters, words, rise, focus,
+    /// slam or wipe.
+    pub animation: Option<String>,
     /// Music file from list_music, or "none".
     pub file: Option<String>,
     /// Loudness change in decibels, -60 to 12.
@@ -508,6 +512,10 @@ impl Desk<'_> {
             position: match &step.place {
                 Some(name) => named::<TitlePosition>(name, "place")?,
                 None => before.position,
+            },
+            animation: match &step.animation {
+                Some(name) => named::<TitleAnimation>(name, "animation")?,
+                None => before.animation,
             },
         };
         let text = match (&step.text, &old) {

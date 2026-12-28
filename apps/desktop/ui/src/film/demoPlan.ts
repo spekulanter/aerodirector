@@ -74,7 +74,6 @@ export function planDemo(film: Film, order: Order, shots: Shot[], videos: Video[
   const id = `c${made.clips.length + 1}`;
   return {
     ...made,
-    template: template.id,
     titles: order.title.trim()
       ? [
           {
@@ -83,8 +82,10 @@ export function planDemo(film: Film, order: Order, shots: Shot[], videos: Video[
             subtitle: '',
             style: template.id === 'energia' || template.id === 'mesto-a-stavby' ? 'bold' : 'cinematic',
             place: 'center',
+            animation: 'own',
             at: 20,
             frames: toFrames(4, film.rate),
+            protected: false,
           },
         ]
       : [],

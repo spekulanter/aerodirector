@@ -2,13 +2,21 @@ import { useMemo, useRef, useState } from 'react';
 import type { PointerEvent as Pointer } from 'react';
 import { Lock } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
-import { milliseconds, placed } from '../film/model.ts';
-import type { Film, Track } from '../film/model.ts';
+import { milliseconds, musicSpan, placed } from '../film/model.ts';
+import type { Film, Span, Track } from '../film/model.ts';
 import { clipOf, insert, move } from '../film/edit.ts';
 import { secondsText, useFrame } from '../player/clock.ts';
-import { SHOT_DRAG } from './ShotList.tsx';
+import { useShotZone } from '../ui/drag.tsx';
+import { readyPictures } from '../film/ready.ts';
 
-/** Beats of the music that fall into the film, as parts of its length. */
+/** Where the part with music lies on something as wide as the film. */
+export const under = ({ from, to }: Span, length: number) => ({
+  left: `${(from / Math.max(1, length)) * 100}%`,
+  width: `${((to - from) / Math.max(1, length)) * 100}%`,
+});
+
+/** Beats of the music that fall into the part of the film that has it, as parts
+ * of its `length`. */
 export function beatsIn(film: Film, track: Track | undefined, length: number): { part: number; bar: boolean }[] {
   if (!film.music || !track) return [];
   const { start } = film.music;
@@ -48,13 +56,16 @@ function Head() {
 }
 
 export function FilmStrip() {
-  const { film, clock, length, shot, shots, video, tracks, selected, select, apply, touchedByAi } = useFilm();
+  const { film, clock, length, shot, shots, video, tracks, marked, select, apply, touchedByAi } = useFilm();
   const strip = useRef<HTMLDivElement>(null);
+  const whole = useRef<HTMLElement>(null);
   const [drop, setDrop] = useState<number | null>(null);
   const track = tracks.find((t) => t.file === film.music?.file);
   const clips = placed(film);
-  const beats = useMemo(() => beatsIn(film, track, length), [film, track, length]);
-  const peak = track && film.music ? (track.peak - film.music.start) / milliseconds(length, film.rate) : -1;
+  const span = musicSpan(film, video);
+  const long = span.to - span.from;
+  const beats = useMemo(() => beatsIn(film, track, long), [film, track, long]);
+  const peak = track && film.music ? (track.peak - film.music.start) / milliseconds(long, film.rate) : -1;
 
   const frameAt = (x: number) => {
     const box = strip.current?.getBoundingClientRect();
@@ -84,59 +95,57 @@ export function FilmStrip() {
         clock.seek(frameAt(m.clientX));
         return;
       }
-      const old = film.clips.findIndex((c) => c.id === id);
       const gap = gapAt(m.clientX);
-      const to = gap > old ? gap - 1 : gap;
-      if (to !== old) apply('Presunúť záber', (f) => move(f, id, to));
+      apply('Presunúť záber', (f) => move(f, [id], gap));
     };
     window.addEventListener('pointermove', go);
     window.addEventListener('pointerup', stop);
   };
 
+  useShotZone(whole, {
+    over: (x) => setDrop(gapAt(x)),
+    leave: () => setDrop(null),
+    drop: (id, x) => {
+      const found = shots.find((s) => s.id === id);
+      const source = found && video(found.video);
+      const gap = gapAt(x);
+      if (found && source) {
+        apply('Pridať záber', (f) => insert(f, clipOf(f, found, source, Math.round((4 * f.rate.num) / f.rate.den)), gap));
+      }
+    },
+  });
+
   if (film.clips.length === 0) {
     return (
-      <section className="strip empty" aria-label="Film">
+      <section className={`strip empty ${drop === null ? '' : 'over'}`} aria-label="Film" ref={whole}>
         <p>Vyber štýl a daj vytvoriť film. Alebo sem potiahni zábery, ktoré v ňom chceš mať.</p>
       </section>
     );
   }
   return (
-    <section className="strip" aria-label="Film">
+    <section className="strip" aria-label="Film" ref={whole}>
       <div className="strip-beats" aria-hidden="true">
-        {beats.map((b) => (
-          <i key={b.part} className={b.bar ? 'bar' : ''} style={{ left: `${b.part * 100}%` }} />
-        ))}
-        {peak > 0 && peak < 1 && (
-          <b style={{ left: `${peak * 100}%` }}>vrchol hudby</b>
-        )}
+        <div className="under" style={under(span, length)}>
+          {beats.map((b) => (
+            <i key={b.part} className={b.bar ? 'bar' : ''} style={{ left: `${b.part * 100}%` }} />
+          ))}
+          {peak > 0 && peak < 1 && <b style={{ left: `${peak * 100}%` }}>vrchol hudby</b>}
+        </div>
       </div>
       <div
         className="strip-clips"
         ref={strip}
-        onDragOver={(e) => {
-          if (!e.dataTransfer.types.includes(SHOT_DRAG)) return;
-          e.preventDefault();
-          setDrop(gapAt(e.clientX));
-        }}
-        onDragLeave={() => setDrop(null)}
-        onDrop={(e) => {
-          const found = shots.find((s) => s.id === e.dataTransfer.getData(SHOT_DRAG));
-          const source = found && video(found.video);
-          const gap = gapAt(e.clientX);
-          setDrop(null);
-          if (found && source) {
-            apply('Pridať záber', (f) => insert(f, clipOf(f, found, source, Math.round((4 * f.rate.num) / f.rate.den)), gap));
-          }
-        }}
       >
         {clips.map(({ clip, at, index }) => {
           const own = shot(clip.shot);
+          const ready = readyPictures(video(clip.video));
+          const picture = own?.pictures[1] ?? ready[2];
           return (
             <button
               key={clip.id}
               type="button"
-              className={`strip-clip ${clip.id === selected ? 'chosen' : ''} ${touchedByAi.has(clip.id) ? 'by-ai' : ''} ${drop === index ? 'drop-before' : ''} ${drop === clips.length && index === clips.length - 1 ? 'drop-after' : ''}`}
-              style={{ flexGrow: clip.frames, backgroundImage: own?.pictures[1] ? `url("${own.pictures[1]}")` : undefined }}
+              className={`strip-clip ${marked.includes(clip.id) ? 'chosen' : ''} ${touchedByAi.has(clip.id) ? 'by-ai' : ''} ${drop === index ? 'drop-before' : ''} ${drop === clips.length && index === clips.length - 1 ? 'drop-after' : ''}`}
+              style={{ flexGrow: clip.frames, backgroundImage: picture ? `url("${picture}")` : undefined }}
               onPointerDown={(e) => press(e, clip.id)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
@@ -166,7 +175,9 @@ export function FilmStrip() {
         <Head />
       </div>
       <div className="strip-wave">
-        <Wave film={film} track={track} length={length} />
+        <div className="under" style={under(span, length)}>
+          <Wave film={film} track={track} length={long} />
+        </div>
         <Head />
       </div>
     </section>

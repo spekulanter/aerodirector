@@ -1,17 +1,25 @@
 # Music for your video
 
-Two ways to get a soundtrack that fits the footage. All of them end the same way: a track in the
+Three ways to get a soundtrack that fits the footage. All of them end the same way: a track in the
 music library folder that becomes the soundtrack (one undoable edit, cut to the programme length,
 fading out at the end).
 
 | Way | Cost | Where it runs | Needs |
 |---|---|---|---|
+| **GPT** ("Nová od GPT", or `make_music`) | counts towards the limits of the ChatGPT plan | at OpenAI, through Codex | Codex, signed in, with its Sound plugin |
 | **Built-in AI composer** (over MCP) | free | in AeroDirector | an MCP client (Claude Code, Codex); it calls `get_music_brief` then `compose_music` |
 | **Local model: ACE-Step 1.5** | free | your computer | a graphics card with at least 4 GB (6 GB or more recommended), about 10 GB disk, Python 3.11-3.12, git |
 
 Settings, "Music generation" detects the graphics card and memory and says which of these fit.
 "Generate music for this video" (Quick Adjust) builds a short description from the timeline
 (length, pace, mood from the look) and sends only that text and the length to the local server.
+
+## GPT
+
+Up to 180 seconds, no singing, about a minute and a half per track (measured once, 2026-12-28). Only
+the description, the length and the second of the high point are sent, no pictures. The result is
+checked, saved to the music library and never overwrites a track. The pages of OpenAI read on
+2026-12-28 do not say whether the music may be used commercially.
 
 ## Local model setup (ACE-Step 1.5)
 

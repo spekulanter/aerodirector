@@ -12,18 +12,18 @@ use std::{
 };
 
 use aero_api::{
-    ArrangedClip, ArrangedTitle, Arrangement, MediaDescriptor, ProjectSession, Resolution,
-    RevisionState, ShotNote, ShotRole, TimelineView,
+    Arrangement, MediaDescriptor, ProjectSession, Resolution, RevisionState, ShotNote, ShotRole,
+    TimelineView,
 };
 use aero_core::{
     history::Rev,
     ids::{MediaId, ProjectId},
-    style::ColorAdjust,
     time::{FrameRate, SeqTime},
 };
-use aero_planner::FilmPlan;
+use aero_planner::{Effects, FilmApplyError, Pace};
 use aero_studio::{
-    FilmBase, FilmOrder, FootageCards, MusicChoice, TemplateCard, TemplateChoice, TrackCard,
+    EdgeOrder, FilmBase, FilmOrder, FootageCards, IntroCard, MusicChoice, TemplateCard,
+    TemplateChoice, TrackCard,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -234,6 +234,11 @@ fn entry(app: &AppHandle, path: &Path) -> Option<FilmEntry> {
             thumbnails.first().map(|t| PathBuf::from(&t.path))
         })
         .filter(|p| p.is_file());
+    // The window asks for its films before the start of the app has opened the
+    // folder of the pictures to it.
+    if let Some(picture) = &picture {
+        let _ = app.asset_protocol_scope().allow_file(picture);
+    }
     Some(FilmEntry {
         name: name_of(&session, Some(path)),
         path: path.to_string_lossy().into_owned(),
@@ -399,7 +404,8 @@ fn show(app: &AppHandle, session: ProjectSession, path: PathBuf) -> Result<FilmS
 #[specta::specta]
 pub async fn film_open(app: AppHandle, path: String) -> Result<FilmScreen, ApiError> {
     aside(move || {
-        let session = ProjectSession::open(&path).map_err(|e| open_error(&path, e))?;
+        let mut session = ProjectSession::open(&path).map_err(|e| open_error(&path, e))?;
+        mcp::studio(&app)?.restore_intros(&mut session);
         let path = PathBuf::from(path);
         remember(&app, &path);
         show(&app, session, path)
@@ -483,6 +489,7 @@ pub async fn film_rate_shot(app: AppHandle, shot: String, rating: u8) -> Result<
 pub struct FilmLibrary {
     pub tracks: Vec<TrackCard>,
     pub templates: Vec<TemplateCard>,
+    pub intros: Vec<IntroCard>,
 }
 
 /// The music of the library and the styles. The first time every track is
@@ -495,6 +502,7 @@ pub async fn film_library(app: AppHandle) -> Result<FilmLibrary, ApiError> {
         Ok(FilmLibrary {
             tracks: studio.track_cards(),
             templates: studio.template_cards(),
+            intros: aero_studio::intro_cards(),
         })
     })
     .await
@@ -550,6 +558,22 @@ pub fn film_arrange(
     })
 }
 
+#[derive(Clone, Copy, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum WishedPace {
+    Calm,
+    Style,
+    Fast,
+}
+
+#[derive(Clone, Copy, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum WishedEffects {
+    None,
+    Style,
+    Many,
+}
+
 /// What the person wants when no AI directs.
 #[derive(Deserialize, Type)]
 pub struct FilmWish {
@@ -558,49 +582,15 @@ pub struct FilmWish {
     pub title: String,
     /// "auto", "none", "compose" or a file of the library.
     pub music: String,
+    pub pace: WishedPace,
+    pub effects: WishedEffects,
+    /// A ready-made opening, "none", or nothing to keep what the film has.
+    pub intro: Option<String>,
+    pub outro: Option<String>,
     /// Another number gives another film.
     pub variant: u32,
     /// Also give up shots and titles the person changed.
     pub replace_own: bool,
-}
-
-fn arrangement(plan: &FilmPlan) -> Arrangement {
-    let short = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
-    Arrangement {
-        clips: plan
-            .clips
-            .iter()
-            .map(|c| ArrangedClip {
-                clip_id: c.clip_id,
-                media_id: c.media_id,
-                from: short(c.in_frame),
-                frames: short(c.frames),
-                speed_pct: c.speed_pct,
-                ramp: c.ramp,
-                motion: c.motion,
-                look: aero_core::model::CreativeLook::None,
-                adjust: ColorAdjust::default(),
-                transition_frames: short(c.transition_frames),
-                transition_kind: c.transition,
-                protected: false,
-            })
-            .collect(),
-        titles: plan
-            .title
-            .iter()
-            .map(|t| ArrangedTitle {
-                clip_id: t.clip_id,
-                text: t.text.clone(),
-                design: t.design.clone(),
-                at: short(t.at_frame),
-                frames: short(t.frames),
-            })
-            .collect(),
-        look: plan.template.look,
-        adjust: ColorAdjust::default(),
-        finish: plan.finish,
-        music: None,
-    }
 }
 
 /// Make a whole film without an AI: the measured quality, the person's stars
@@ -610,23 +600,56 @@ fn arrangement(plan: &FilmPlan) -> Arrangement {
 pub async fn film_make(app: AppHandle, wish: FilmWish) -> Result<FilmScreen, ApiError> {
     aside(move || {
         let state = app.state::<AppState>();
-        let (base, own) = with_project(&state, |p| {
-            let view = p.session.timeline_view()?;
-            let own = view.clips.iter().filter(|c| c.protected).count()
-                + view.titles.iter().filter(|t| t.protected).count();
-            Ok((FilmBase::of(&p.session)?, own))
+        let studio = mcp::studio(&app)?;
+        let title = wish.title.trim().to_owned();
+        let edges = EdgeOrder {
+            intro: wish.intro,
+            outro: wish.outro,
+            title: (!title.is_empty()).then(|| title.clone()),
+            subtitle: None,
+        };
+        let rate = with_project(&state, |p| Ok(p.session.sequence_settings().0))?;
+        let ready = studio
+            .ready_edges(&edges, rate)
+            .map_err(|e| fail("make_failed", e))?;
+        let (base, own, opens) = with_project(&state, |p| {
+            let (film, _) = p
+                .session
+                .arrangement()?
+                .without_edges(p.session.media_list());
+            Ok((
+                FilmBase::of(&p.session)?,
+                film.own_work(),
+                ready.opens(&p.session),
+            ))
         })?;
         if own > 0 && !wish.replace_own {
             return Err(fail("own_changes", own.to_string()));
         }
-        let studio = mcp::studio(&app)?;
         let footage = studio.footage(&base.media, Duration::from_secs(600));
         let shots = base.shots(&footage.reports);
+        let pace = match wish.pace {
+            WishedPace::Calm => Pace::Calm,
+            WishedPace::Style => Pace::AsTemplate,
+            WishedPace::Fast => Pace::Fast,
+        };
+        let effects = match wish.effects {
+            WishedEffects::None => Effects::None,
+            WishedEffects::Style => Effects::AsTemplate,
+            WishedEffects::Many => Effects::Many,
+        };
+        let template = studio
+            .templates()
+            .into_iter()
+            .find(|t| t.id == wish.template)
+            .ok_or_else(|| fail("make_failed", "unknown template"))?
+            .tuned(pace, effects);
         let order = FilmOrder {
-            template: TemplateChoice::Id(wish.template),
+            template: TemplateChoice::Own(Box::new(template)),
             seconds: Some(wish.seconds),
             picks: Vec::new(),
-            title: wish.title.trim().to_owned(),
+            // It stands in the opening when there is one.
+            title: if opens { String::new() } else { title },
             subtitle: String::new(),
             music: match wish.music.as_str() {
                 "" | "auto" => MusicChoice::Auto,
@@ -639,17 +662,13 @@ pub async fn film_make(app: AppHandle, wish: FilmWish) -> Result<FilmScreen, Api
         let plan = studio
             .plan(&order, &base, &shots, false)
             .map_err(|e| fail("make_failed", e))?;
-        let mut film = arrangement(&plan);
-        film.music = plan
-            .music
-            .as_ref()
-            .map(|(file, start_ms, volume)| aero_api::ArrangedMusic {
-                file_path: file.into(),
-                volume_db: decibels(*volume),
-                start_ms: *start_ms,
-            });
         with_project(&state, |project| {
-            let revision = project.session.arrange(base.revision, &film)?;
+            let revision = ready
+                .put_film(&mut project.session, base.revision, &plan, true)
+                .map_err(|e| match e {
+                    FilmApplyError::Session(e) => e.into(),
+                    FilmApplyError::Film(e) => fail("make_failed", e.to_string()),
+                })?;
             if revision != base.revision {
                 autosave(project)?;
             }
@@ -660,9 +679,36 @@ pub async fn film_make(app: AppHandle, wish: FilmWish) -> Result<FilmScreen, Api
     .await
 }
 
-#[allow(clippy::float_arithmetic, reason = "decibels, not time")]
-fn decibels(tenths: i32) -> f64 {
-    f64::from(tenths) / 10.0
+/// Put a ready-made opening or closing around the film. Nothing said keeps what
+/// is there, "none" takes it away.
+#[tauri::command]
+#[specta::specta]
+pub async fn film_edges(
+    app: AppHandle,
+    expected_revision: Rev,
+    intro: Option<String>,
+    outro: Option<String>,
+) -> Result<FilmScreen, ApiError> {
+    aside(move || {
+        let order = EdgeOrder {
+            intro,
+            outro,
+            ..EdgeOrder::default()
+        };
+        let state = app.state::<AppState>();
+        let rate = with_project(&state, |p| Ok(p.session.sequence_settings().0))?;
+        let ready = mcp::studio(&app)?
+            .ready_edges(&order, rate)
+            .map_err(|e| fail("intro_failed", e))?;
+        with_project(&state, |project| {
+            if ready.put(&mut project.session, expected_revision)? != expected_revision {
+                autosave(project)?;
+            }
+            allow_videos(&app, &project.session);
+            screen_of(project)
+        })
+    })
+    .await
 }
 
 /// Take back or repeat steps, whoever made them.

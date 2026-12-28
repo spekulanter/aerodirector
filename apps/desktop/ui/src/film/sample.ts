@@ -77,6 +77,7 @@ export function sample(): Loaded {
   const videos: Video[] = SUBJECTS.map((_, i) => ({
     id: i + 1,
     name: `DJI_${String(i + 41).padStart(4, '0')}.MP4`,
+    role: 'footage',
     rate,
     frames: 420,
     width: 3840,
@@ -123,7 +124,6 @@ export function sample(): Loaded {
   const film: Film = {
     name: 'Ráno v doline',
     rate,
-    template: 'odhalenie',
     clips: shots.slice(0, 7).map((s, i) => ({
       id: `c${i + 1}`,
       video: s.video,
@@ -139,7 +139,7 @@ export function sample(): Loaded {
       adjust: NO_ADJUST,
       protected: false,
     })),
-    titles: [{ id: 'c8', text: 'Ráno v doline', subtitle: '', style: 'cinematic', place: 'center', at: 24, frames: 130 }],
+    titles: [{ id: 'c8', text: 'Ráno v doline', subtitle: '', style: 'cinematic', place: 'center', animation: 'own', at: 24, frames: 130, protected: false }],
     music: { file: tracks[0]!.file, start: 46_956, volume: 0 },
     style: {
       look: 'warm_cinematic',

@@ -1,24 +1,29 @@
 // The interface without the app: data from the demo folder or painted
 // landscapes, a director that follows a script and an export that only counts.
 
-import { useCallback } from 'react';
-import type { RunDirector } from '../ai/Director.tsx';
-import type { Activity } from '../ai/activity.ts';
-import type { RunExport } from '../export/ExportDialog.tsx';
+import type { Crew, CrewCard, ExportWish, JobKind, JobStatus, Word } from '../bindings.ts';
 import { planDemo } from '../film/demoPlan.ts';
-import { trim } from '../film/edit.ts';
-import { useFilm } from '../film/FilmProvider.tsx';
-import { fromEngine } from '../film/fromEngine.ts';
-import type { EngineScreen, Loaded } from '../film/fromEngine.ts';
-import { filmFrames } from '../film/model.ts';
-import type { Template, Track } from '../film/model.ts';
-import type { Wish } from '../quick/MakePanel.tsx';
+import { keepTitlesInside, nextId, trim } from '../film/edit.ts';
+import { EngineError } from '../film/engine.ts';
+import type { Engine, News, Screen } from '../film/engine.ts';
+import { filmOf, linkShots, shelfOf, shotsOf, videosOf } from '../film/fromEngine.ts';
+import type { DemoFile, Loaded } from '../film/fromEngine.ts';
+import { edgesOf, filmFrames, milliseconds, toFrames } from '../film/model.ts';
+import type { Clip, Film, Ready, Template, Track, Video } from '../film/model.ts';
+import { NO_ADJUST } from '../player/grade.ts';
 import { clockText } from '../player/clock.ts';
 
 export async function loadDemo(): Promise<Loaded> {
   try {
     const answer = await fetch('/demo/screen.json');
-    if (answer.ok) return fromEngine((await answer.json()) as EngineScreen, 'Jar na dedine', (path) => path);
+    if (answer.ok) {
+      const file = (await answer.json()) as DemoFile;
+      const url = (path: string) => path;
+      const videos = videosOf(file.media, url).map((v) => ({ ...v, name: decodeURIComponent(v.name) }));
+      const film = filmOf(file, 'Jar na dedine', videos);
+      const music = film.music && { ...film.music, file: decodeURIComponent(film.music.file) };
+      return { film: { ...film, music }, videos, shots: shotsOf(file.footage, url), ...shelfOf(file, url) };
+    }
   } catch {
     // No demo folder; painted landscapes do.
   }
@@ -26,74 +31,363 @@ export async function loadDemo(): Promise<Loaded> {
   return sample();
 }
 
-const wait = (ms: number, stop: AbortSignal) =>
-  new Promise<void>((done, fail) => {
-    if (stop.aborted) fail(new Error('stopped'));
-    const timer = setTimeout(done, ms);
-    stop.addEventListener('abort', () => {
-      clearTimeout(timer);
-      fail(new Error('stopped'));
-    });
-  });
+const own = (film: Film) => film.clips.filter((c) => c.protected && c.video < READY_FROM).length;
 
-export function chooseTrack(wish: Wish, tracks: Track[], template: Template): Track | null {
-  if (wish.music === 'none') return null;
-  const own = tracks.find((t) => t.file === wish.music);
-  if (own) return own;
+function chooseTrack(music: string, tracks: Track[], template: Template): Track | null {
+  if (music === 'none') return null;
+  const named = tracks.find((t) => t.file === music);
+  if (named) return named;
   const middle = (template.tempo[0] + template.tempo[1]) / 2;
   const away = (t: Track) => Math.abs(t.bpm - middle);
   return [...tracks].filter((t) => t.bpm > 0).sort((a, b) => away(a) - away(b))[0] ?? null;
 }
 
-export function useDemoDirector(): RunDirector {
-  const { apply, shots, videos, tracks, templates, video, film } = useFilm();
-  return useCallback<RunDirector>(
-    async (request, report, stop) => {
-      const step = async (tool: string, ms: number, count: number | null, pictures = 0) => {
-        const base: Activity = { tool, done: false, ok: true, pictures: 0, count: null, error: null };
-        report(base);
-        await wait(ms, stop);
-        report({ ...base, done: true, count, pictures });
-      };
-      const wants = request.toLocaleLowerCase('sk');
-      if (/skr[aá]ť/.test(wants)) {
-        await step('get_project', 500, null);
-        const first = film.clips[0];
-        const source = first && video(first.video);
-        if (first && source) {
-          apply('Kratší začiatok', (f) => trim(f, first.id, 'end', -Math.round(first.frames / 3), source), { by: 'ai' });
-        }
-        await step('edit_film', 700, 1);
-        await step('look_at_film', 900, null, 8);
-        await step('check_film', 600, 0);
-        return 'Začiatok je o tretinu kratší a prvý strih stále padne na dobu. Titulok ostal čitateľný.';
-      }
-      const lively = /energi|rýchl|živ/.test(wants);
-      const template = templates.find((t) => t.id === (lively ? 'energia' : 'odhalenie')) ?? templates[0]!;
-      const found = /(\d+)\s*[- ]?\s*s/.exec(wants);
-      const seconds = found ? Number(found[1]) : /pokojn/.test(wants) ? 30 : lively ? 20 : 36;
-      await step('guide', 500, null);
-      await step('look_at_footage', 1600, shots.length, 30);
-      await step('look_at_footage', 1200, 8, 32);
-      await step('note_shots', 700, 8);
-      const music = chooseTrack({ template: null, seconds, title: '', music: 'auto' }, tracks, template);
-      const order = { template, seconds, title: film.titles[0]?.text ?? film.name, music, variant: lively ? 1 : 0 };
-      const made = planDemo(film, order, shots, videos);
-      apply('Film od režiséra', () => made, { by: 'ai' });
-      await step('make_film', 900, made.clips.length);
-      await step('look_at_film', 1300, null, 9);
-      await step('check_film', 700, 0);
-      return `Hotovo. Film má ${clockText(filmFrames(made), made.rate)} a drží sa štýlu ${template.name}. Najsilnejší záber som dal na vrchol hudby. Ak chceš iný začiatok, napíš mi.`;
-    },
-    [apply, shots, videos, tracks, templates, video, film],
+/** Like in the app, where the engine tells them. */
+const READY: Ready[] = [
+  { id: 'svetlo', name: 'Svetlo', about: 'Svetlo prejde po drone v tme a rozžiari ho.', role: 'intro' },
+  { id: 'nalet', name: 'Nálet', about: 'Dron priletí z diaľky rovno do kamery.', role: 'intro' },
+  { id: 'objektiv', name: 'Objektív', about: 'Priblíženie až do objektívu a cvaknutie spúšte.', role: 'intro' },
+  { id: 'start', name: 'Štart', about: 'Vrtule sa roztočia a dron vzlietne, pohľad zhora.', role: 'intro' },
+  { id: 'prelet', name: 'Prelet', about: 'Dron preletí okolo a nechá za sebou svetelnú stopu.', role: 'intro' },
+  { id: 'odlet', name: 'Odlet', about: 'Dron odlieta do diaľky, ostane po ňom svetielko.', role: 'outro' },
+  { id: 'zotmenie', name: 'Zotmenie', about: 'Vrtule sa zastavia a svetlá zhasnú.', role: 'outro' },
+];
+const READY_FROM = 9000;
+const readyVideos: Video[] = READY.map((r, i) => ({
+  id: READY_FROM + i,
+  name: r.id,
+  role: r.role,
+  rate: { num: 30, den: 1 },
+  frames: 195,
+  width: 640,
+  height: 360,
+  url: `intros/${r.id}.mp4`,
+}));
+
+/** The film between another opening and closing, as the engine does it. */
+function surround(film: Film, videos: Video[], intro: string | null, outro: string | null): Film {
+  const old = edgesOf(film, (id) => videos.find((v) => v.id === id));
+  const long = (clips: Clip[]) => clips.reduce((sum, c) => sum + c.frames, 0);
+  const clip = (id: string, n: number): Clip => ({
+    id: `c${Number(nextId(film).slice(1)) + n}`,
+    video: readyVideos.find((v) => v.name === id)!.id,
+    shot: null,
+    from: 0,
+    frames: toFrames(6.4, film.rate),
+    percent: 100,
+    ramp: 'none',
+    motion: 'none',
+    transition: 'none',
+    transitionFrames: 0,
+    look: 'none',
+    adjust: NO_ADJUST,
+    protected: true,
+  });
+  const edge = (wanted: string | null, now: Clip[], n: number) => (wanted === null ? now : wanted === 'none' ? [] : [clip(wanted, n)]);
+  const before = edge(intro, old.intro, 0);
+  const body = film.clips.slice(old.intro.length, film.clips.length - old.outro.length);
+  const by = long(before) - long(old.intro);
+  // The first title is the film's name; it goes into the opening.
+  const titles = film.titles.map((t, i) =>
+    i === 0 && intro !== null
+      ? { ...t, at: toFrames(intro === 'none' ? 0.8 : 2.7, film.rate), frames: toFrames(3.4, film.rate), place: 'lower_center' as const }
+      : { ...t, at: Math.max(0, t.at + by) },
   );
+  return keepTitlesInside({ ...film, clips: [...before, ...body, ...edge(outro, old.outro, 1)], titles });
 }
 
-export const demoExport: RunExport = async (size, progress, stop) => {
-  for (let percent = 0; percent <= 100; percent += 4) {
-    progress(percent);
-    await wait(90, stop);
-  }
-  return `Jar na dedine ${size}.mp4`;
-};
+const HELPERS: CrewCard['helpers'] = [
+  {
+    who: 'gpt',
+    installed: true,
+    signed_in: true,
+    used_percent: 34,
+    models: [
+      { id: 'gpt-demo', name: 'GPT', efforts: ['low', 'medium', 'high'], default_effort: 'medium', is_default: true },
+      { id: 'gpt-demo-mini', name: 'GPT mini', efforts: ['low', 'medium'], default_effort: 'medium', is_default: false },
+    ],
+  },
+  {
+    who: 'claude',
+    installed: true,
+    signed_in: false,
+    used_percent: null,
+    models: [
+      { id: 'opus', name: 'Opus', efforts: ['low', 'medium', 'high'], default_effort: null, is_default: false },
+      { id: 'sonnet', name: 'Sonnet', efforts: ['low', 'medium', 'high'], default_effort: null, is_default: false },
+    ],
+  },
+];
 
+export function demoEngine(start: Loaded): Engine {
+  const loaded: Loaded = { ...start, videos: [...start.videos, ...readyVideos] };
+  const steps: Film[] = [linkShots(loaded.film, loaded.shots, loaded.videos)];
+  let at = 0;
+  let version = 1;
+  let { shots } = loaded;
+  let crew: Crew = { director: { who: 'gpt' }, music: { who: 'gpt' }, review: { who: 'nobody' } };
+  let words: Word[] = [];
+  let stop = new AbortController();
+  let jobs = 0;
+  const stoppers = new Map<number, AbortController>();
+  const listeners = new Set<(news: News) => void>();
+  const tell = (news: News) => listeners.forEach((l) => l(news));
+  const film = () => steps[at]!;
+
+  const wait = (ms: number, signal: AbortSignal) =>
+    new Promise<void>((done, fail) => {
+      const over = () => fail(new EngineError('stopped', ''));
+      if (signal.aborted) over();
+      const timer = setTimeout(done, ms);
+      signal.addEventListener('abort', () => {
+        clearTimeout(timer);
+        over();
+      });
+    });
+
+  const screen = (): Promise<Screen> =>
+    Promise.resolve({
+      film: film(),
+      videos: loaded.videos,
+      missing: [],
+      revision: String(version),
+      depth: at,
+      canUndo: at > 0,
+      canRedo: at + 1 < steps.length,
+    });
+  const put = (next: Film) => {
+    steps.splice(at + 1);
+    steps.push(linkShots(next, shots, loaded.videos));
+    at += 1;
+    version += 1;
+  };
+  const byAi = (next: Film) => {
+    put(next);
+    tell({ what: 'changed' });
+  };
+
+  const job = (kind: JobKind, ms: number, path: string) => {
+    jobs += 1;
+    const id = jobs;
+    const control = new AbortController();
+    stoppers.set(id, control);
+    const say = (values: Partial<JobStatus>) =>
+      tell({
+        what: 'job',
+        job: { id, kind, state: 'Running', percent: 0, frames_done: null, total_frames: null, completion: null, error: null, ...values },
+      });
+    const run = async () => {
+      for (let percent = 0; percent <= 100; percent += 4) {
+        say({ percent });
+        await wait(ms / 25, control.signal);
+      }
+      say({ state: 'Done', percent: 100, completion: { path, revision: null, wall_time_ms: ms, imported: [], thumbnails: [] } });
+    };
+    // The one who asked gets the number first.
+    setTimeout(() => void run().catch(() => say({ state: 'Cancelled' })), 0);
+    return Promise.resolve(id);
+  };
+
+  const direct = async (request: string): Promise<string> => {
+    const { signal } = stop;
+    const step = async (tool: string, ms: number, count: number | null, pictures = 0) => {
+      const base = { tool, done: false, ok: true, pictures: 0, count: null, error: null };
+      tell({ what: 'activity', activity: base });
+      await wait(ms, signal);
+      tell({ what: 'activity', activity: { ...base, done: true, count, pictures } });
+    };
+    const wants = request.toLocaleLowerCase('sk');
+    if (/skr[aá]ť/.test(wants)) {
+      await step('get_project', 500, null);
+      const first = film().clips[0];
+      const source = first && loaded.videos.find((v) => v.id === first.video);
+      if (first && source) byAi(keepTitlesInside(trim(film(), first.id, 'end', -Math.round(first.frames / 3), source)));
+      await step('edit_film', 700, 1);
+      await step('look_at_film', 900, null, 8);
+      await step('check_film', 600, 0);
+      return 'Začiatok je o tretinu kratší a prvý strih stále padne na dobu. Titulok ostal čitateľný.';
+    }
+    const lively = /energi|rýchl|živ/.test(wants);
+    const template = loaded.templates.find((t) => t.id === (lively ? 'energia' : 'odhalenie')) ?? loaded.templates[0]!;
+    const found = /(\d+)\s*[- ]?\s*s/.exec(wants);
+    const seconds = found ? Number(found[1]) : lively ? 20 : 36;
+    await step('guide', 500, null);
+    await step('look_at_footage', 1600, shots.length, 30);
+    await step('look_at_footage', 1200, 8, 32);
+    await step('note_shots', 700, 8);
+    const music = chooseTrack('auto', loaded.tracks, template);
+    const now = film();
+    const order = { template, seconds, title: now.titles[0]?.text ?? now.name, music, variant: lively ? 1 : 0 };
+    byAi(planDemo(now, order, shots, loaded.videos));
+    await step('make_film', 900, film().clips.length);
+    await step('look_at_film', 1300, null, 9);
+    await step('check_film', 700, 0);
+    return `Hotovo. Film má ${clockText(filmFrames(film()), film().rate)} a drží sa štýlu ${template.name}. Najsilnejší záber som dal na vrchol hudby. Ak chceš iný začiatok, napíš mi.`;
+  };
+  const answer = (word: Word) => {
+    words = [...words, word];
+    return word;
+  };
+
+  const size = (wish: ExportWish) => {
+    const long = Math.round((wish.lines * 16) / 9 / 2) * 2;
+    const sizes = {
+      wide: [long, wish.lines],
+      upright: [wish.lines, long],
+      square: [wish.lines, wish.lines],
+      portrait: [wish.lines, (wish.lines * 5) / 4],
+      cinema: [long, Math.round((long * 9) / 21 / 2) * 2],
+    } as const;
+    return sizes[wish.shape];
+  };
+  const megabits = (wish: ExportWish) =>
+    wish.megabits ??
+    Math.max(1, Math.round(((size(wish)[0] * size(wish)[1]) / 2_073_600) * { small: 7, balanced: 14, best: 28 }[wish.quality]));
+  const file = (wish: ExportWish) => `${film().name}.${wish.codec === 'pro_res' ? 'mov' : 'mp4'}`;
+
+  return {
+    real: false,
+    films: () => {
+      const picture = (n: number) => shots.find((s) => s.id === film().clips[n]?.shot)?.pictures[1];
+      const others = shots.filter((s) => s.rating === 0 && s.quality > 90);
+      const day = 86_400_000;
+      return Promise.resolve([
+        {
+          id: 'now',
+          name: film().name,
+          shots: film().clips.length,
+          milliseconds: milliseconds(filmFrames(film()), film().rate),
+          changed: Date.now(),
+          picture: picture(4),
+        },
+        { id: 'a', name: 'Dvor a stavba', shots: 14, milliseconds: 72_000, changed: Date.now() - 7 * day, picture: others[2]?.pictures[1] },
+        { id: 'b', name: 'Dvor zhora', shots: 9, milliseconds: 45_000, changed: Date.now() - 40 * day, picture: others[9]?.pictures[2] },
+      ]);
+    },
+    create: screen,
+    open: screen,
+    screen,
+    rename: (name) => {
+      steps.forEach((f, i) => (steps[i] = { ...f, name }));
+      return screen();
+    },
+    bring: () => job('Import', 1500, ''),
+    findVideos: () => Promise.resolve(0),
+
+    arrange: (revision, next) => {
+      if (revision !== String(version)) return Promise.reject(new EngineError('stale_revision', ''));
+      // The person's own work, like in the engine.
+      const old = new Map(film().clips.map((c) => [c.id, JSON.stringify({ ...c, protected: false })]));
+      const clips = next.clips.map((c) =>
+        old.get(c.id) === JSON.stringify({ ...c, protected: false }) ? c : { ...c, protected: true },
+      );
+      put({ ...next, clips });
+      return screen();
+    },
+    make: (wish) => {
+      const template = loaded.templates.find((t) => t.id === wish.template);
+      if (!template) return Promise.reject(new EngineError('make_failed', ''));
+      if (own(film()) > 0 && !wish.replace_own) {
+        return Promise.reject(new EngineError('own_changes', String(own(film()))));
+      }
+      const empty = { ...film(), clips: [], titles: [] };
+      const order = { template, seconds: wish.seconds, title: wish.title, variant: wish.variant, music: chooseTrack(wish.music, loaded.tracks, template) };
+      const name = (clips: Clip[]) => loaded.videos.find((v) => v.id === clips[0]?.video)?.name ?? 'none';
+      const now = edgesOf(film(), (id) => loaded.videos.find((v) => v.id === id));
+      const made = planDemo(empty, order, shots, loaded.videos);
+      put(surround(made, loaded.videos, wish.intro ?? name(now.intro), wish.outro ?? name(now.outro)));
+      return screen();
+    },
+    edges: (_, intro, outro) => {
+      put(surround(film(), loaded.videos, intro, outro));
+      return screen();
+    },
+    history: (n) => {
+      at = Math.max(0, Math.min(steps.length - 1, at + n));
+      version += 1;
+      return screen();
+    },
+
+    footage: () => Promise.resolve({ shots, pending: 0, failed: 0 }),
+    rateShot: (id, rating) => {
+      shots = shots.map((s) => (s.id === id ? { ...s, rating } : s));
+      return Promise.resolve();
+    },
+    shelf: () => Promise.resolve({ tracks: loaded.tracks, templates: loaded.templates, ready: READY }),
+    addMusic: () => Promise.resolve([]),
+
+    crew: () => Promise.resolve({ crew, helpers: HELPERS, own_model: null }),
+    setCrew: (next) => {
+      crew = next;
+      return Promise.resolve();
+    },
+    talk: () => Promise.resolve(words),
+    forgetTalk: () => {
+      words = [];
+      return Promise.resolve();
+    },
+    ask: async (text) => {
+      stop = new AbortController();
+      answer({ who: null, text });
+      const before = at;
+      const reply = await direct(text);
+      return answer({ who: crew.director.who, text: reply, steps: at - before });
+    },
+    review: async () => {
+      stop = new AbortController();
+      const { signal } = stop;
+      await wait(1500, signal);
+      return answer({
+        who: crew.review.who,
+        advice: true,
+        text: 'Film drží pokope. Tretí záber je o sekundu dlhší, než treba, a záver by zniesol pomalší pohyb.',
+      });
+    },
+    stop: () => {
+      stop.abort();
+      return Promise.resolve();
+    },
+    music: () => job('Music', 4000, loaded.tracks[0]?.file ?? ''),
+    signIn: () => Promise.resolve(),
+    openWindow: () => Promise.resolve(),
+    ownModel: () => Promise.resolve({ base_url: '', model: '', has_key: false }),
+    setOwnModel: (address, model, key) => Promise.resolve({ base_url: address, model, has_key: Boolean(key) }),
+    outside: () => Promise.resolve({ enabled: false, running: false, url: '', token: '', error: null }),
+    setOutside: (enabled) => Promise.resolve({ enabled, running: enabled, url: '', token: '', error: null }),
+
+    exportPlan: (wish) => {
+      const [width, height] = size(wish);
+      const rate = megabits(wish);
+      const seconds = milliseconds(filmFrames(film()), film().rate) / 1000;
+      return Promise.resolve({
+        width,
+        height,
+        megabits: rate,
+        megabytes: Math.max(1, Math.round((rate * seconds) / 8)),
+        enlarged: wish.lines > 2160,
+        path: file(wish),
+      });
+    },
+    export: (wish, path) => job('Export', 2400, path ?? file(wish)),
+    exact: () => Promise.resolve({ percent: 0, path: null }),
+    cancel: (id) => {
+      stoppers.get(id)?.abort();
+      return Promise.resolve();
+    },
+    reveal: () => Promise.resolve(),
+
+    pickVideos: () => Promise.resolve(['demo']),
+    pickFolder: () => Promise.resolve('demo'),
+    pickFilm: () => Promise.resolve('demo'),
+    pickMusic: () => Promise.resolve([]),
+    pickExport: (path) => Promise.resolve(path),
+
+    url: (path) => path,
+    listen: (hear) => {
+      listeners.add(hear);
+      return () => {
+        listeners.delete(hear);
+      };
+    },
+  };
+}

@@ -8,6 +8,7 @@
 mod cards;
 mod checks;
 mod footage;
+mod intros;
 mod making;
 mod music;
 mod sheets;
@@ -17,6 +18,7 @@ mod video;
 pub use cards::{ActCard, FootageCards, ShotCard, TemplateCard, TrackCard};
 pub use checks::{Check, check_film, shot_of};
 pub use footage::Footage;
+pub use intros::{EdgeOrder, Intro, IntroCard, ReadyEdges, intro_cards, intro_of, intros};
 pub use making::{FilmBase, FilmOrder, MusicChoice, TemplateChoice};
 pub use music::{MusicError, Track, store_in_library};
 pub use sheets::Picture;
@@ -35,12 +37,16 @@ pub struct Places {
     pub music: PathBuf,
     /// Templates made by the person or an AI.
     pub templates: PathBuf,
+    /// Ready-made openings and closings that films use. Films keep pointing
+    /// here, so this is no cache.
+    pub intros: PathBuf,
 }
 
 pub struct Studio {
     places: Places,
     footage: footage::Desk,
     video: video::Room,
+    intros: intros::Shelf,
 }
 
 impl Studio {
@@ -49,6 +55,7 @@ impl Studio {
             places,
             footage: footage::Desk::default(),
             video: video::Room::default(),
+            intros: intros::Shelf::default(),
         }
     }
 

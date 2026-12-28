@@ -53,7 +53,7 @@ export function Segment<T extends string>({
 }: {
   label: string;
   value: T;
-  options: { value: T; text: string }[];
+  options: readonly { value: T; text: string }[];
   onChange: (value: T) => void;
   big?: boolean;
 }) {
@@ -180,7 +180,7 @@ export function Stars({ value, onChange }: { value: number; onChange?: (value: n
           className={n <= value ? 'on' : ''}
           onClick={(e) => {
             e.stopPropagation();
-            onChange(n === value ? 0 : n);
+            if (n !== value) onChange(n);
           }}
         >
           <Star />

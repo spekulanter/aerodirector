@@ -12,7 +12,8 @@ use aero_core::{
     snapshot::{canonical_bytes, from_canonical_bytes},
     source::SourceMap,
     style::{
-        Bars, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign, TitlePosition, TitleStyle,
+        Bars, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleAnimation, TitleDesign,
+        TitlePosition, TitleStyle,
     },
     time::{FrameRate, Rational32, SeqTime, SrcTime},
 };
@@ -100,6 +101,7 @@ fn every_effect_is_one_undoable_edit_and_survives_a_save() {
         subtitle: "leto 2026".into(),
         style: TitleStyle::Elegant,
         position: TitlePosition::LowerLeft,
+        animation: TitleAnimation::Typing,
     };
     let commands = vec![
         Command::SetSpeedRamp {

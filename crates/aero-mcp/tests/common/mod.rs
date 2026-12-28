@@ -72,6 +72,7 @@ impl TestHost {
                 cache: place("cache"),
                 music: place("music"),
                 templates: place("templates"),
+                intros: place("intros"),
             })),
             saved: Mutex::new(0),
             exports: Mutex::new(Vec::new()),
@@ -166,6 +167,7 @@ pub fn media(id: u64, path: PathBuf, frames: u64) -> MediaDescriptor {
         has_audio: false,
         dji_summary: None,
         srt_path: None,
+        role: Default::default(),
     }
 }
 

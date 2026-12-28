@@ -237,3 +237,6 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
 
 .SurpriseCard { background: linear-gradient(135deg, rgba(76,194,255,0.12), rgba(124,92,250,0.14)) !important; border-color: rgba(76,194,255,0.35) !important; }
 .SurpriseCard-blurb { font-size: 12px; color: var(--color-text-muted); }
+
+/* Way back from the old interface. */
+.new-look { position: fixed; right: 16px; bottom: 16px; z-index: 1000; padding: 9px 16px; border: 0; border-radius: 8px; background: #5bb8e8; color: #052233; font-weight: 600; cursor: pointer; }

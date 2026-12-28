@@ -132,12 +132,14 @@ pub fn check_film(
     if let Some(wanted) = wanted_seconds {
         let (num, den) = rate.fps();
         let target = u64::from(wanted) * u64::try_from(num / den.max(1) + 1).unwrap_or(30);
-        let off = graph.total_frames.abs_diff(target);
+        // A ready-made opening and closing come on top.
+        let body = aero_render::music_frames(&graph, media);
+        let off = (body.end - body.start).abs_diff(target);
         checks.push(Check::new(
             "length",
             off * 10 <= target.max(20 * 30),
             format!("about {wanted} s"),
-            seconds(rate, graph.total_frames),
+            seconds(rate, body.end - body.start),
             "change clip lengths with edit_film, or call make_film with other seconds",
         ));
     }
@@ -277,13 +279,14 @@ pub fn check_film(
             )),
             Some(rhythm) => {
                 let start = u64::try_from(music.start.0 / 705_600).unwrap_or(0);
+                let under = aero_render::music_frames(&graph, media);
                 let ms = |frame: u64| {
                     let (num, den) = rate.fps();
                     start
                         + frame * 1000 * u64::try_from(den).unwrap_or(1)
                             / u64::try_from(num).unwrap_or(1).max(1)
                 };
-                let end = ms(graph.total_frames);
+                let end = ms(under.end - under.start);
                 checks.push(Check::new(
                     "music lasts to the end",
                     u64::from(rhythm.length_ms) + 250 >= end,
@@ -294,7 +297,9 @@ pub fn check_film(
                 let cuts: Vec<u64> = segments
                     .iter()
                     .skip(1)
-                    .map(|s| ms(u64::try_from(s.sequence_first_frame).unwrap_or(0)))
+                    .filter_map(|s| u64::try_from(s.sequence_first_frame).ok())
+                    .filter(|at| *at > under.start && *at < under.end)
+                    .map(|at| ms(at - under.start))
                     .collect();
                 let hit = cuts
                     .iter()
@@ -325,7 +330,10 @@ pub fn check_film(
         let ms = |frame: u64| {
             frame * 1000 * u64::try_from(den).unwrap_or(1) / u64::try_from(num).unwrap_or(1).max(1)
         };
-        let (first, last) = (ms(fades), ms(graph.total_frames.saturating_sub(tail)));
+        // A ready-made opening ends in black and a closing begins there.
+        let under = aero_render::music_frames(&graph, media);
+        let first = ms(under.start.max(fades));
+        let last = ms(under.end.min(graph.total_frames.saturating_sub(tail)));
         let black: Vec<String> = seen
             .black
             .iter()

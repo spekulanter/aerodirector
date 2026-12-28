@@ -5,7 +5,7 @@
 
 use aero_api::TimelineTitle;
 use aero_core::{
-    style::{TitlePosition, TitleStyle},
+    style::{TitleAnimation, TitlePosition, TitleStyle},
     time::{FLICKS_PER_SECOND, SeqTime},
 };
 use std::fmt::Write;
@@ -140,21 +140,264 @@ fn letters(text: &str) -> i64 {
     i64::try_from(text.chars().count()).unwrap_or(i64::MAX)
 }
 
-/// One line drawn three times: a wide soft halo that follows the letters and
-/// keeps them readable over blossoms, clouds and white walls, a small shadow for
-/// a clean edge, then the text itself.
-fn line(out: &mut String, times: &str, tags: &str, size: i64, text: &str) {
-    let halo = size * 30 / 100;
+/// A wide soft halo that follows the letters and keeps them readable over
+/// blossoms, clouds and white walls.
+fn halo(out: &mut String, times: &str, tags: &str, size: i64, text: &str) {
+    let wide = size * 30 / 100;
     let _ = writeln!(
         out,
-        "Dialogue: 0,{times},T,,0,0,0,,{{{tags}\\1a&HFF&\\3c&H000000&\\3a&H78&\\bord{halo}\\blur{}}}{text}",
-        halo.min(60)
+        "Dialogue: 0,{times},T,,0,0,0,,{{{tags}\\1a&HFF&\\3c&H000000&\\3a&H78&\\bord{wide}\\blur{}}}{text}",
+        wide.min(60)
     );
+}
+
+/// One line drawn three times: the halo, a small shadow for a clean edge, then
+/// the text itself.
+fn line(out: &mut String, times: &str, tags: &str, size: i64, text: &str) {
+    halo(out, times, tags, size, text);
     let _ = writeln!(
         out,
-        "Dialogue: 1,{times},T,,0,0,0,,{{{tags}\\c&H000000&\\1a&H48&\\blur9}}{text}"
+        "Dialogue: 1,{times},T,,0,0,0,,{{{tags}\\c&H000000&\\1a{SHADOW}\\blur{SOFT}}}{text}"
     );
     let _ = writeln!(out, "Dialogue: 2,{times},T,,0,0,0,,{{{tags}}}{text}");
+}
+
+/// How transparent the small shadow is, and how soft.
+const SHADOW: &str = "&H48&";
+const SOFT: i64 = 9;
+
+/// Characters with the marks that belong to them, or words with the space
+/// after them.
+fn units(text: &str, words: bool) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut after_space = false;
+    for c in text.chars() {
+        let mark = matches!(c, '\u{300}'..='\u{36f}' | '\u{200d}' | '\u{fe0f}');
+        let joins = if words {
+            !after_space || c.is_whitespace()
+        } else {
+            mark
+        };
+        after_space = c.is_whitespace();
+        match out.last_mut() {
+            Some(last) if joins => last.push(c),
+            _ => out.push(c.into()),
+        }
+    }
+    out
+}
+
+/// When the parts of a title arrive, in milliseconds: one every `step`, each
+/// taking `grow`. The preview counts the same way.
+struct Pace {
+    step: i64,
+    grow: i64,
+}
+
+impl Pace {
+    fn of(animation: TitleAnimation, parts: i64, length: i64) -> Self {
+        // The title has to be read as well.
+        let most = length * 2 / 5;
+        let (step, grow) = match animation {
+            TitleAnimation::Typing => (75, 1),
+            TitleAnimation::Letters => (45, 400),
+            TitleAnimation::Words => (260, 450),
+            TitleAnimation::Slam => (0, 600),
+            TitleAnimation::Own | TitleAnimation::Rise => (0, 800),
+            TitleAnimation::Focus | TitleAnimation::Wipe => (0, 900),
+        };
+        let grow = most.min(grow).max(1);
+        Self {
+            step: ((most - grow) / (parts - 1).max(1)).clamp(0, step),
+            grow,
+        }
+    }
+
+    const fn whole(&self, parts: i64) -> i64 {
+        self.step * (parts - 1) + self.grow
+    }
+}
+
+/// The text with every part appearing in its turn, ending as transparent as
+/// `alpha`.
+fn staged(parts: &[String], pace: &Pace, alpha: &str) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for part in parts {
+        let end = at + pace.grow;
+        let _ = write!(
+            out,
+            "{{\\1a&HFF&\\t({at},{end},\\1a{alpha})}}{}",
+            literal(part)
+        );
+        at += pace.step;
+    }
+    out
+}
+
+/// Copies that make a soft edge, and how wide it is. `COPIES` layers as
+/// transparent as given for them add up to one whole layer.
+const COPIES: i64 = 3;
+const EDGE: i64 = 60;
+
+/// Steps in which a rising title slows down.
+const RISE_STEPS: i64 = 8;
+
+/// A line of text and where it stands.
+struct Placed<'a> {
+    text: &'a str,
+    /// Font, size and spacing.
+    font: String,
+    align: i64,
+    x: i64,
+    y: i64,
+    size: i64,
+    /// A little more than the text is wide.
+    wide: i64,
+    canvas: Canvas,
+}
+
+/// The text with an animation of its own choice. Returns when it has arrived.
+fn animated(
+    out: &mut String,
+    title: &TimelineTitle,
+    line: &Placed<'_>,
+    length: i64,
+    fade_out: i64,
+) -> i64 {
+    let animation = title.design.animation;
+    let Placed {
+        font, x, y, size, ..
+    } = line;
+    let (x, y, size) = (*x, *y, *size);
+    let parts = units(line.text, animation == TitleAnimation::Words);
+    let count = i64::try_from(parts.len()).unwrap_or(1).max(1);
+    let staged_parts = matches!(
+        animation,
+        TitleAnimation::Typing | TitleAnimation::Letters | TitleAnimation::Words
+    );
+    let pace = Pace::of(animation, if staged_parts { count } else { 1 }, length);
+    let ready = pace.whole(if staged_parts { count } else { 1 });
+    let plain = literal(line.text);
+    let all = span(title, 0, length);
+    let still = format!("{font}\\pos({x},{y})");
+    let left = if matches!(line.align, 1 | 7) {
+        x
+    } else {
+        x - line.wide / 2
+    } - 30;
+    // Uncovers from left to right. A clip has a hard edge, so several copies
+    // follow each other and add up to a soft one.
+    let uncover = |copy: i64| {
+        let height = line.canvas.height;
+        let (first, behind) = (left - 200, copy * EDGE / COPIES);
+        format!(
+            "\\clip({first},0,{},{height})\\t(0,{ready},0.7,\\clip({first},0,{},{height}))",
+            left - behind,
+            left + line.wide + 60 + EDGE - behind,
+        )
+    };
+    let (coming, there) = (span(title, 0, ready), span(title, ready, length));
+    let leaving = format!("{still}\\fad(0,{fade_out})");
+    // The halo must not show the words before the letters do.
+    let from = if staged_parts || animation == TitleAnimation::Wipe {
+        ready * 3 / 4
+    } else {
+        ready * 2 / 5
+    };
+    let tags = format!(
+        "{still}\\fade(255,0,255,{from},{},{},{length})",
+        from + ready / 2,
+        length - fade_out,
+    );
+    halo(out, &all, &tags, size, &plain);
+    // The small shadow and the letters move alike.
+    for (layer, colour, alpha, copied, soft) in [
+        (1, "\\c&H000000&", SHADOW, "&HA7&", SOFT),
+        (2, "", "&H00&", "&H45&", 0),
+    ] {
+        let colour = format!("{colour}\\1a{alpha}\\blur{soft}");
+        let mut event = |times: &str, tags: &str, text: &str| {
+            let _ = writeln!(out, "Dialogue: {layer},{times},T,,0,0,0,,{{{tags}}}{text}");
+        };
+        match animation {
+            TitleAnimation::Typing | TitleAnimation::Letters | TitleAnimation::Words => event(
+                &all,
+                &format!("{still}{colour}\\fad(0,{fade_out})"),
+                &staged(&parts, &pace, alpha),
+            ),
+            TitleAnimation::Focus => event(
+                &all,
+                &format!(
+                    "{still}{colour}\\fad({},{fade_out})\\blur{}\\t(0,{ready},0.6,\\blur{soft})",
+                    ready * 2 / 3,
+                    soft + (size / 4).min(60),
+                ),
+                &plain,
+            ),
+            TitleAnimation::Slam => event(
+                &all,
+                &format!(
+                    "{still}{colour}\\fad({},{fade_out})\\fscx160\\fscy160\\t(0,{ready},0.3,\\fscx100\\fscy100)",
+                    ready / 3,
+                ),
+                &plain,
+            ),
+            TitleAnimation::Wipe => {
+                for copy in 0..COPIES {
+                    event(
+                        &coming,
+                        &format!("{still}{colour}\\1a{copied}{}", uncover(copy)),
+                        &plain,
+                    );
+                }
+                event(&there, &format!("{leaving}{colour}"), &plain);
+            }
+            TitleAnimation::Rise | TitleAnimation::Own => {
+                let bottom = match line.align {
+                    5 => y + size / 2,
+                    7 => y + size,
+                    _ => y,
+                };
+                let edge = bottom + size / 20;
+                let window = format!(
+                    "\\clip(0,{},{},{edge})",
+                    bottom - size * 6 / 5,
+                    line.canvas.width
+                );
+                // Movement in a subtitle file is even; short pieces slow it.
+                let below = |step: i64| {
+                    let left = RISE_STEPS - step;
+                    y + size * 21 / 20 * left * left * left / (RISE_STEPS * RISE_STEPS * RISE_STEPS)
+                };
+                for step in 0..RISE_STEPS {
+                    let (from, to) = (ready * step / RISE_STEPS, ready * (step + 1) / RISE_STEPS);
+                    event(
+                        &span(title, from, to),
+                        &format!(
+                            "{font}{colour}{window}\\move({x},{},{x},{},0,{})",
+                            below(step),
+                            below(step + 1),
+                            to - from,
+                        ),
+                        &plain,
+                    );
+                }
+                event(&there, &format!("{leaving}{colour}"), &plain);
+            }
+        }
+    }
+    ready
+}
+
+/// Start and end of a part of the title, `from` and `to` in milliseconds.
+fn span(title: &TimelineTitle, from: i64, to: i64) -> String {
+    let at = |ms: i64| {
+        let start = i128::from(title.sequence_start.0);
+        let ticks = start + i128::from(ms) * i128::from(FLICKS_PER_SECOND) / 1000;
+        clock(SeqTime(i64::try_from(ticks).unwrap_or(i64::MAX)))
+    };
+    format!("{},{}", at(from), at(to))
 }
 
 /// The subtitle file for these titles.
@@ -220,8 +463,64 @@ fn block(out: &mut String, title: &TimelineTitle, canvas: Canvas, times: &str, l
     let fade_out = face.fade.1.min(length / 3);
     let fade = format!("\\fad({fade_in},{fade_out})");
     let font = format!("\\an{align}\\fn{}\\fs{size}\\fsp{spacing}", face.font);
+    let ready = if title.design.animation == TitleAnimation::Own {
+        let tags = own(
+            title.design.style,
+            &font,
+            (x, y),
+            spacing,
+            fade_in,
+            &fade,
+            length,
+        );
+        line(out, times, &tags, size, &literal(&main));
+        0
+    } else {
+        let placed = Placed {
+            text: &main,
+            font,
+            align,
+            x,
+            y,
+            size,
+            wide: wide.min(room),
+            canvas,
+        };
+        animated(out, title, &placed, length, fade_out)
+    };
+    if !sub.is_empty() {
+        // The second line comes when the first one can be read.
+        let late = if ready == 0 {
+            (fade_in / 2).min(length / 6)
+        } else {
+            ready * 3 / 4
+        };
+        let tags = format!(
+            "\\an{align}\\fnBarlow Medium\\fs{sub_size}\\fsp{}\\pos({x},{sub_y})\\fade(255,24,255,{late},{},{},{length})",
+            if title.design.style == TitleStyle::Caption {
+                1
+            } else {
+                6
+            },
+            late + fade_in,
+            length - fade_out,
+        );
+        line(out, times, &tags, sub_size, &literal(sub));
+    }
+}
+
+/// The movement that belongs to a style.
+fn own(
+    style: TitleStyle,
+    font: &str,
+    (x, y): (i64, i64),
+    spacing: i64,
+    fade_in: i64,
+    fade: &str,
+    length: i64,
+) -> String {
     let place = format!("\\pos({x},{y})");
-    let tags = match title.design.style {
+    match style {
         // The letters drift slowly apart.
         TitleStyle::Cinematic => format!(
             "{font}{place}{fade}\\t(0,{length},\\fsp{})",
@@ -245,21 +544,6 @@ fn block(out: &mut String, title: &TimelineTitle, canvas: Canvas, times: &str, l
                 fade_in * 2
             )
         }
-    };
-    line(out, times, &tags, size, &literal(&main));
-    if !sub.is_empty() {
-        let late = (fade_in / 2).min(length / 6);
-        let tags = format!(
-            "\\an{align}\\fnBarlow Medium\\fs{sub_size}\\fsp{}\\pos({x},{sub_y})\\fade(255,24,255,{late},{},{},{length})",
-            if title.design.style == TitleStyle::Caption {
-                1
-            } else {
-                6
-            },
-            late + fade_in,
-            length - fade_out,
-        );
-        line(out, times, &tags, sub_size, &literal(sub));
     }
 }
 
@@ -276,6 +560,7 @@ mod tests {
                 subtitle: "leto 2026".into(),
                 style,
                 position: TitlePosition::Center,
+                animation: TitleAnimation::Own,
             },
             sequence_start: SeqTime(FLICKS_PER_SECOND * 61 + FLICKS_PER_SECOND / 2),
             duration: SeqTime(FLICKS_PER_SECOND * 3),
@@ -324,5 +609,51 @@ mod tests {
         let file = subtitles(&[title("Nad strechami", TitleStyle::Bold)], (1080, 1920));
         assert!(file.contains("PlayResX: 1080\nPlayResY: 1920"));
         assert!(file.contains("\\pos(540,"));
+    }
+
+    #[test]
+    fn letters_and_words_come_one_after_the_other() {
+        let mut typed = title("Dom č. 5", TitleStyle::Caption);
+        typed.design.animation = TitleAnimation::Typing;
+        let file = subtitles(&[typed.clone()], (1920, 1080));
+        // Shadow and letters, eight characters each.
+        assert_eq!(file.matches("\\1a&HFF&\\t(").count(), 16, "{file}");
+        assert!(file.contains("{\\1a&HFF&\\t(75,76,\\1a&H00&)}o"), "{file}");
+        typed.design.animation = TitleAnimation::Words;
+        let file = subtitles(&[typed], (1920, 1080));
+        assert!(file.contains("\\1a&H00&)}Dom {"), "{file}");
+        assert_eq!(units("e\u{301}a", false), ["e\u{301}", "a"]);
+    }
+
+    #[test]
+    fn a_title_arrives_in_time_to_be_read() {
+        for animation in TitleAnimation::ALL {
+            for length in [300, 1000, 3000, 20_000] {
+                let pace = Pace::of(animation, 80, length);
+                assert!(
+                    pace.whole(80) <= length * 2 / 5 + 1,
+                    "{animation:?} {length}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_rising_title_has_no_gap_between_its_pieces() {
+        let mut rising = title("Tatry", TitleStyle::Bold);
+        rising.design.animation = TitleAnimation::Rise;
+        rising.design.subtitle.clear();
+        let file = subtitles(&[rising], (1920, 1080));
+        let times: Vec<(&str, &str)> = file
+            .lines()
+            .filter_map(|l| l.strip_prefix("Dialogue: 2,"))
+            .filter_map(|l| {
+                let mut parts = l.split(',');
+                Some((parts.next()?, parts.next()?))
+            })
+            .collect();
+        assert_eq!(times.len(), 9);
+        assert!(times.windows(2).all(|w| w[0].1 == w[1].0), "{times:?}");
+        assert_eq!((times[0].0, times[8].1), ("0:01:01.50", "0:01:04.50"));
     }
 }

@@ -6,27 +6,9 @@
 import { gradeTable, isNeutral, TABLE_SIZE } from './grade.ts';
 import type { Grade } from './grade.ts';
 
-export type Transition =
-  | 'none'
-  | 'fade'
-  | 'dissolve'
-  | 'fade_black'
-  | 'fade_white'
-  | 'wipe_left'
-  | 'wipe_right'
-  | 'wipe_up'
-  | 'wipe_down'
-  | 'slide_left'
-  | 'slide_right'
-  | 'slide_up'
-  | 'slide_down'
-  | 'smooth_left'
-  | 'smooth_right'
-  | 'circle_open'
-  | 'circle_close'
-  | 'radial'
-  | 'zoom_in'
-  | 'pixelize';
+import type { Transition } from './transitions.ts';
+
+export type { Transition };
 
 export type Motion =
   | 'none'
@@ -45,6 +27,8 @@ export interface Layer {
   motion: Motion;
   /** How much of the clip has been shown, 0 to 1. */
   part: number;
+  /** A small preview shows a stronger move than the film makes. */
+  cut?: number;
 }
 
 export interface Moment {
@@ -89,9 +73,9 @@ const KINDS: Record<Transition, number> = {
 const MOTION_CUT = 8 / 108;
 
 /** The visible window of a slow digital move: [left, top, width, height]. */
-export function motionWindow(motion: Motion, part: number): [number, number, number, number] {
+export function motionWindow(motion: Motion, part: number, most = MOTION_CUT): [number, number, number, number] {
   const p = Math.min(1, Math.max(0, part));
-  let cut = MOTION_CUT;
+  let cut = most;
   let x = 0.5;
   let y = 0.5;
   if (motion === 'none') cut = 0;
@@ -276,7 +260,7 @@ export class Stage {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, layer.picture);
     gl.activeTexture(gl.TEXTURE2 + side);
     gl.bindTexture(gl.TEXTURE_3D, table);
-    gl.uniform4fv(this.at(`window${name}`), motionWindow(layer.motion, layer.part));
+    gl.uniform4fv(this.at(`window${name}`), motionWindow(layer.motion, layer.part, layer.cut));
     // The whole picture is shown; missing edges are black.
     const own = layer.width / layer.height;
     gl.uniform2f(this.at(`fit${name}`), Math.max(1, aspect / own), Math.max(1, own / aspect));

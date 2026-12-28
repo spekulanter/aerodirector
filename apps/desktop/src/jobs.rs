@@ -510,6 +510,7 @@ fn start_import(
                         has_audio: media.has_audio,
                         dji_summary: media.dji_summary,
                         srt_path: media.srt_path,
+                        role: Default::default(),
                     })
                     .map_err(|_| error("import_failed"))?;
                 autosave(p)?;

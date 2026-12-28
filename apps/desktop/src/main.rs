@@ -601,6 +601,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         film::music_add,
         film::film_arrange,
         film::film_make,
+        film::film_edges,
         film::film_history,
         film::film_find_videos,
         film::film_exact,
@@ -810,6 +811,7 @@ mod tests {
                 has_audio: true,
                 dji_summary: None,
                 srt_path: None,
+                role: Default::default(),
             },
         )
         .unwrap();

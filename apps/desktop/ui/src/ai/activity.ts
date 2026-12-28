@@ -30,6 +30,7 @@ const WORDS: Record<string, Words> = {
     done: (n) => (n ? `Ohodnotil ${shotsText(n)}` : 'Ohodnotil zábery'),
   },
   make_film: { now: 'Skladá film', done: (n) => (n ? `Zložil film, ${shotsText(n)}` : 'Zložil film') },
+  set_intro: { now: 'Pridáva intro alebo záver', done: () => 'Upravil intro alebo záver' },
   look_at_film: { now: 'Pozerá výsledok', done: () => 'Pozrel si hotový film' },
   check_film: {
     now: 'Kontroluje film',
@@ -41,9 +42,10 @@ const WORDS: Record<string, Words> = {
   protect_clips: { now: 'Zamyká zábery', done: () => 'Zamkol zábery' },
   list_music: { now: 'Počúva hudbu', done: (n) => (n ? `Vypočul ${many(n, 'skladbu', 'skladby', 'skladieb')}` : 'Vypočul hudbu') },
   compose_music: { now: 'Skladá hudbu', done: () => 'Zložil hudbu' },
+  make_music: { now: 'Objednáva hudbu', done: () => 'Objednal novú hudbu' },
   save_template: { now: 'Ukladá štýl', done: () => 'Uložil štýl' },
   export_film: { now: 'Spúšťa export', done: () => 'Spustil export' },
-  wait: { now: 'Čaká na export', done: () => 'Počkal na export' },
+  wait: { now: 'Čaká na hotový súbor', done: () => 'Dočkal sa hotového súboru' },
 };
 
 export function describe(a: Activity): string {
@@ -56,7 +58,7 @@ export function describe(a: Activity): string {
 
 export function sentText(pictures: number): string {
   return pictures === 0
-    ? 'Zatiaľ z počítača nič neodišlo.'
+    ? 'Od otvorenia filmu z počítača nič neodišlo.'
     : `${pictures > 1 && pictures < 5 ? 'Odišli' : pictures === 1 ? 'Odišiel' : 'Odišlo'} ${picturesText(pictures)}. Žiadne video ani poloha.`;
 }
 

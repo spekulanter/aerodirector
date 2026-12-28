@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { PointerEvent as Press, WheelEvent } from 'react';
-import { Film as FilmIcon, Lock, Magnet, Music, Scissors, Type, ZoomIn, ZoomOut } from 'lucide-react';
+import type { CSSProperties, PointerEvent as Press, WheelEvent } from 'react';
+import { ClipboardPaste, Copy, Film as FilmIcon, Lock, Magnet, Music, Scissors, Trash2, Type, ZoomIn, ZoomOut } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
-import { milliseconds, placed, toFrames } from '../film/model.ts';
-import type { Clip } from '../film/model.ts';
-import { changeTitle, clipOf, insert, move, split, trim } from '../film/edit.ts';
+import type { Choose } from '../film/FilmProvider.tsx';
+import { milliseconds, musicSpan, placed, toFrames } from '../film/model.ts';
+import type { Clip, Title } from '../film/model.ts';
+import { changeTitle, clipOf, insert, move, remove, split, trim } from '../film/edit.ts';
 import { clockText, secondsText, useFrame } from '../player/clock.ts';
 import { beatsIn, Wave } from '../quick/FilmStrip.tsx';
-import { SHOT_DRAG } from '../quick/ShotList.tsx';
+import { useShotZone } from '../ui/drag.tsx';
+import { readyPictures } from '../film/ready.ts';
 import { IconButton } from '../ui/parts.tsx';
 import { shotsText, t, transitions } from '../i18n/sk.ts';
 
@@ -18,8 +20,24 @@ const PULL = 8;
 
 type Drag =
   | { kind: 'trim'; id: string; edge: 'start' | 'end'; from: number; done: number }
-  | { kind: 'move'; id: string; x: number; by: number; gap: number }
+  | { kind: 'move'; ids: string[]; by: number; gap: number }
   | { kind: 'title'; id: string; from: number; at: number; frames: number; part: 'all' | 'start' | 'end' };
+
+/** Ctrl adds one more, Shift takes everything between. */
+const how = (e: Press): Choose => (e.shiftKey ? 'upto' : e.ctrlKey || e.metaKey ? 'also' : 'only');
+
+/** Titles seen at the same time lie in rows under each other. */
+function rowsOf(titles: Title[]): Map<string, number> {
+  const ends: number[] = [];
+  const rows = new Map<string, number>();
+  for (const title of [...titles].sort((a, b) => a.at - b.at)) {
+    const free = ends.findIndex((end) => end <= title.at);
+    const row = free < 0 ? ends.length : free;
+    ends[row] = title.at + title.frames;
+    rows.set(title.id, row);
+  }
+  return rows;
+}
 
 function Playhead({ wide }: { wide: number }) {
   const { clock, length } = useFilm();
@@ -29,16 +47,17 @@ function Playhead({ wide }: { wide: number }) {
 
 /** Pictures of a clip, repeated so that they never stretch. */
 function Thumbs({ clip, wide }: { clip: Clip; wide: number }) {
-  const { shot, shots } = useFilm();
+  const { shot, shots, video } = useFilm();
   const own = shot(clip.shot) ?? shots.find((s) => s.video === clip.video);
+  const pictures = own?.pictures ?? readyPictures(video(clip.video));
   const count = Math.max(1, Math.ceil(wide / 104));
-  if (!own || own.pictures.length === 0) return null;
+  if (pictures.length === 0) return null;
   return (
     <span className="thumbs">
       {Array.from({ length: count }, (_, i) => (
         <img
           key={i}
-          src={own.pictures[Math.min(own.pictures.length - 1, Math.floor((i / count) * own.pictures.length))]}
+          src={pictures[Math.min(pictures.length - 1, Math.floor((i / count) * pictures.length))]}
           alt=""
           draggable={false}
         />
@@ -48,7 +67,9 @@ function Thumbs({ clip, wide }: { clip: Clip; wide: number }) {
 }
 
 export function Timeline() {
-  const { film, clock, length, shot, shots, video, tracks, selected, select, apply, touchedByAi } = useFilm();
+  const {
+    film, clock, length, shot, shots, video, tracks, ready, marked, select, apply, touchedByAi, copy, pasteCopied, canPaste,
+  } = useFilm();
   const [zoom, setZoom] = useState(1);
   const [snap, setSnap] = useState(true);
   const [room, setRoom] = useState(1000);
@@ -56,6 +77,7 @@ export function Timeline() {
   const scroller = useRef<HTMLDivElement>(null);
   const track = tracks.find((m) => m.file === film.music?.file);
   const clips = placed(film);
+  const rows = useMemo(() => rowsOf(film.titles), [film.titles]);
   const wide = Math.max(100, room * zoom);
   const scale = wide / Math.max(1, length);
 
@@ -66,9 +88,11 @@ export function Timeline() {
     return () => watch.disconnect();
   }, []);
 
-  const beats = useMemo(() => beatsIn(film, track, length), [film, track, length]);
-  const peak = track && film.music ? (track.peak - film.music.start) / milliseconds(length, film.rate) : -1;
-  const beatFrames = useMemo(() => beats.map((b) => Math.round(b.part * length)), [beats, length]);
+  const { from: musicFrom, to: musicTo } = musicSpan(film, video);
+  const long = musicTo - musicFrom;
+  const beats = useMemo(() => beatsIn(film, track, long), [film, track, long]);
+  const peak = track && film.music ? (track.peak - film.music.start) / milliseconds(long, film.rate) : -1;
+  const beatFrames = useMemo(() => beats.map((b) => musicFrom + Math.round(b.part * long)), [beats, long, musicFrom]);
 
   const frameAt = (x: number) => {
     const box = scroller.current;
@@ -92,8 +116,27 @@ export function Timeline() {
     window.addEventListener('pointerup', end);
   };
 
+  /** Before which clip something dropped at `x` lands. */
+  const gapAt = (x: number) => {
+    const frame = frameAt(x);
+    return clips.filter((p) => p.at + p.clip.frames / 2 < frame).length;
+  };
+  const [drop, setDrop] = useState<number | null>(null);
+  useShotZone(scroller, {
+    over: (x) => setDrop(gapAt(x)),
+    leave: () => setDrop(null),
+    drop: (id, x) => {
+      const found = shots.find((s) => s.id === id);
+      const source = found && video(found.video);
+      const gap = gapAt(x);
+      if (found && source) apply('Pridať záber', (f) => insert(f, clipOf(f, found, source, toFrames(4, f.rate)), gap));
+    },
+  });
+
   const scrub = (e: Press) => {
     if (e.button !== 0) return;
+    // Beside every clip: nothing is marked any more.
+    if (!(e.target as HTMLElement).closest('.ruler')) select(null);
     clock.pause();
     clock.seek(frameAt(e.clientX));
     follow(
@@ -132,28 +175,30 @@ export function Timeline() {
   const pressClip = (e: Press, clip: Clip) => {
     e.stopPropagation();
     if (e.button !== 0) return;
-    select(clip.id);
+    const choose = how(e);
+    // A marked clip takes the other marked ones along.
+    const ids = marked.includes(clip.id) && choose === 'only' ? marked : [clip.id];
+    if (ids.length === 1 || choose !== 'only') select(clip.id, choose);
     const x = e.clientX;
-    const old = film.clips.findIndex((c) => c.id === clip.id);
-    let gap = old;
+    let gap = 0;
     let moved = false;
     follow(
       (m) => {
         moved ||= Math.abs(m.clientX - x) > 5;
         if (!moved) return;
-        const frame = frameAt(m.clientX);
-        gap = clips.filter((p) => p.at + p.clip.frames / 2 < frame).length;
-        setDrag({ kind: 'move', id: clip.id, x, by: m.clientX - x, gap });
+        gap = gapAt(m.clientX);
+        setDrag({ kind: 'move', ids, by: m.clientX - x, gap });
       },
       (m) => {
         setDrag(null);
-        if (!moved) {
-          clock.pause();
-          clock.seek(frameAt(m.clientX));
+        if (moved) {
+          apply('Presunúť záber', (f) => move(f, ids, gap));
           return;
         }
-        const to = gap > old ? gap - 1 : gap;
-        if (to !== old) apply('Presunúť záber', (f) => move(f, clip.id, to));
+        if (choose !== 'only') return;
+        select(clip.id);
+        clock.pause();
+        clock.seek(frameAt(m.clientX));
       },
     );
   };
@@ -162,7 +207,7 @@ export function Timeline() {
     e.stopPropagation();
     const title = film.titles.find((x) => x.id === id);
     if (e.button !== 0 || !title) return;
-    select(id);
+    select(id, how(e));
     const from = e.clientX;
     let next = { at: title.at, frames: title.frames };
     follow(
@@ -179,7 +224,7 @@ export function Timeline() {
       () => {
         setDrag(null);
         if (next.at !== title.at || next.frames !== title.frames) {
-          apply('Posunúť titulok', (f) => changeTitle(f, id, next));
+          apply('Posunúť nápis', (f) => changeTitle(f, id, next));
         }
         // Show the title being worked on.
         if (clock.frame < next.at || clock.frame >= next.at + next.frames) {
@@ -195,6 +240,7 @@ export function Timeline() {
     setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z * (e.deltaY < 0 ? 1.2 : 1 / 1.2))));
   };
 
+  const lanes = { '--title-rows': Math.max(1, ...[...rows.values()].map((r) => r + 1)) } as CSSProperties;
   const cut = () => apply('Rozdeliť záber', (f) => split(f, clock.frame, video));
   const stepSeconds = [1, 2, 5, 10, 30, 60].find((s) => toFrames(s, film.rate) * scale > 64) ?? 120;
   const ticks = Array.from(
@@ -206,16 +252,30 @@ export function Timeline() {
 
   let x = 0;
   return (
-    <section className="timeline" aria-label="Časová os" onWheel={onWheel}>
+    <section className="timeline" aria-label="Časová os" onWheel={onWheel} style={lanes}>
       <div className="timeline-tools">
         <IconButton name="Rozdeliť tu (S)" onClick={cut}>
           <Scissors />
+        </IconButton>
+        <IconButton name="Kopírovať (Ctrl+C)" onClick={copy} disabled={marked.length === 0}>
+          <Copy />
+        </IconButton>
+        <IconButton name="Vložiť na miesto prehrávača (Ctrl+V)" onClick={pasteCopied} disabled={!canPaste}>
+          <ClipboardPaste />
+        </IconButton>
+        <IconButton
+          name="Odstrániť (Delete)"
+          onClick={() => apply('Odstrániť', (f) => remove(f, marked))}
+          disabled={marked.length === 0}
+        >
+          <Trash2 />
         </IconButton>
         <IconButton name="Prichytávať na rytmus" active={snap} aria-pressed={snap} onClick={() => setSnap(!snap)}>
           <Magnet />
         </IconButton>
         <span className="timeline-info">
-          {shotsText(film.clips.length)}, {clockText(length, film.rate)}
+          {shotsText(film.clips.length)}
+          {marked.length > 1 && `, označené ${marked.length}`}, {clockText(length, film.rate)}
           {track && `, ${Math.round(track.bpm)} úderov za minútu`}
         </span>
         <IconButton name="Oddialiť" onClick={() => setZoom((z) => Math.max(ZOOM_MIN, z / 1.5))}>
@@ -251,18 +311,6 @@ export function Timeline() {
           className="timeline-body"
           style={{ width: wide }}
           onPointerDown={scrub}
-          onDragOver={(e) => {
-            if (e.dataTransfer.types.includes(SHOT_DRAG)) e.preventDefault();
-          }}
-          onDrop={(e) => {
-            const found = shots.find((s) => s.id === e.dataTransfer.getData(SHOT_DRAG));
-            const source = found && video(found.video);
-            const frame = frameAt(e.clientX);
-            const gap = clips.filter((p) => p.at + p.clip.frames / 2 < frame).length;
-            if (found && source) {
-              apply('Pridať záber', (f) => insert(f, clipOf(f, found, source, toFrames(4, f.rate)), gap));
-            }
-          }}
         >
           <div className="ruler">
             {ticks.map((f) => (
@@ -279,8 +327,8 @@ export function Timeline() {
                   key={title.id}
                   role="button"
                   tabIndex={0}
-                  className={`title-block ${title.id === selected ? 'chosen' : ''} ${touchedByAi.has(title.id) ? 'by-ai' : ''}`}
-                  style={{ left: now.at * scale, width: now.frames * scale }}
+                  className={`title-block ${marked.includes(title.id) ? 'chosen' : ''} ${touchedByAi.has(title.id) ? 'by-ai' : ''}`}
+                  style={{ left: now.at * scale, width: now.frames * scale, '--row': rows.get(title.id) ?? 0 } as CSSProperties}
                   onPointerDown={(e) => pressTitle(e, title.id, 'all')}
                   onKeyDown={(e) => e.key === 'Enter' && select(title.id)}
                 >
@@ -297,14 +345,16 @@ export function Timeline() {
               const left = x;
               x += frames * scale;
               const own = shot(clip.shot);
-              const lifted = drag?.kind === 'move' && drag.id === clip.id;
+              const name = own?.subject || clip.shot || ready.find((r) => r.id === video(clip.video)?.name)?.name || '';
+              const lifted = drag?.kind === 'move' && drag.ids.includes(clip.id);
+              const before = (drag?.kind === 'move' ? drag.gap : drop) === index;
               return (
                 <div
                   key={clip.id}
                   role="button"
                   tabIndex={0}
-                  aria-label={`Záber ${index + 1}: ${own?.subject || clip.shot || ''}`}
-                  className={`clip ${clip.id === selected ? 'chosen' : ''} ${touchedByAi.has(clip.id) ? 'by-ai' : ''} ${lifted ? 'lifted' : ''} ${drag?.kind === 'move' && drag.gap === index ? 'drop-before' : ''}`}
+                  aria-label={`Záber ${index + 1}: ${name}`}
+                  className={`clip ${marked.includes(clip.id) ? 'chosen' : ''} ${touchedByAi.has(clip.id) ? 'by-ai' : ''} ${lifted ? 'lifted' : ''} ${before ? 'drop-before' : ''}`}
                   style={{
                     left,
                     width: frames * scale - 2,
@@ -328,7 +378,7 @@ export function Timeline() {
                   )}
                   <span className="clip-name">
                     {clip.protected && <Lock />}
-                    {own?.subject || clip.shot}
+                    {name}
                   </span>
                   <span className="clip-about">
                     {secondsText(frames, film.rate)}
@@ -342,8 +392,8 @@ export function Timeline() {
           </div>
           <div className="lane music-lane">
             {film.music && (
-              <div className="music-block">
-                <Wave film={film} track={track} length={length} />
+              <div className="music-block" style={{ left: musicFrom * scale, right: 'auto', width: long * scale }}>
+                <Wave film={film} track={track} length={long} />
                 {beats.map((b) => (
                   <i key={b.part} className={b.bar ? 'bar' : ''} style={{ left: `${b.part * 100}%` }} />
                 ))}

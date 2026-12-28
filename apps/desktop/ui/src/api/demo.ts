@@ -24,6 +24,7 @@ const demoMedia: MediaDescriptor[] = mockMedia.map((m) => ({
   has_audio: m.has_audio,
   dji_summary: (m.dji_summary as never) ?? null,
   srt_path: m.srt_path ?? null,
+  role: 'footage',
 }));
 
 let lastRevision: RevisionState = { revision: '0', can_undo: false, can_redo: false };
