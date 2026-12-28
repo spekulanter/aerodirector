@@ -504,6 +504,10 @@ enum ReceiptCommand {
         clip: ClipId,
         motion: crate::style::ClipMotion,
     },
+    SetEffect {
+        clip: ClipId,
+        effect: crate::style::ClipEffect,
+    },
     SetClipAdjust {
         clip: ClipId,
         adjust: crate::style::ColorAdjust,
@@ -600,6 +604,7 @@ impl From<Command> for ReceiptCommand {
             Command::SetClipLook { clip, look } => Self::SetClipLook { clip, look },
             Command::SetSpeedRamp { clip, ramp } => Self::SetSpeedRamp { clip, ramp },
             Command::SetMotion { clip, motion } => Self::SetMotion { clip, motion },
+            Command::SetEffect { clip, effect } => Self::SetEffect { clip, effect },
             Command::SetClipAdjust { clip, adjust } => Self::SetClipAdjust { clip, adjust },
             Command::SetBackgroundMusic {
                 file_path,
@@ -685,6 +690,7 @@ impl From<ReceiptCommand> for Command {
             ReceiptCommand::SetClipLook { clip, look } => Self::SetClipLook { clip, look },
             ReceiptCommand::SetSpeedRamp { clip, ramp } => Self::SetSpeedRamp { clip, ramp },
             ReceiptCommand::SetMotion { clip, motion } => Self::SetMotion { clip, motion },
+            ReceiptCommand::SetEffect { clip, effect } => Self::SetEffect { clip, effect },
             ReceiptCommand::SetClipAdjust { clip, adjust } => Self::SetClipAdjust { clip, adjust },
             ReceiptCommand::SetBackgroundMusic {
                 file_path,

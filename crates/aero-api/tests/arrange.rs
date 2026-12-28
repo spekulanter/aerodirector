@@ -57,6 +57,7 @@ fn shot(id: u64, media: u64, from: u32, frames: u32) -> ArrangedClip {
         speed_pct: 100,
         ramp: SpeedRamp::None,
         motion: ClipMotion::None,
+        effect: Default::default(),
         look: CreativeLook::None,
         adjust: ColorAdjust::default(),
         transition_frames: 0,

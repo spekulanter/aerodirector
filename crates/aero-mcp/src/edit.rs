@@ -8,7 +8,7 @@ use aero_core::{
     model::{CreativeLook, TransitionKind},
     source::ExactTime,
     style::{
-        Bars, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleAnimation, TitleDesign,
+        Bars, ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleAnimation, TitleDesign,
         TitlePosition, TitleStyle,
     },
     time::{FrameRate, SeqTime},
@@ -23,7 +23,7 @@ use serde_json::Value;
 #[derive(Clone, Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Step {
-    /// add, delete, move, replace, trim, split, speed, motion, transition, look, adjust, finish, title or music.
+    /// add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title or music.
     #[serde(rename = "do")]
     #[schemars(required)]
     pub action: String,
@@ -43,10 +43,12 @@ pub struct Step {
     pub edge: Option<String>,
     /// Playback speed, 100 is normal.
     pub percent: Option<u16>,
-    /// none, speed_up or slow_down.
+    /// How the speed changes inside the clip: none, speed_up, slow_down, dip, surge or freeze.
     pub ramp: Option<String>,
-    /// Slow digital camera move.
+    /// Digital camera move.
     pub motion: Option<String>,
+    /// What happens to the picture: none, pulse, shake, miniature, dream or sunlight.
+    pub effect: Option<String>,
     /// Kind of transition into the clip.
     pub transition: Option<String>,
     /// Length of the transition; 0 is a hard cut.
@@ -259,6 +261,13 @@ impl Desk<'_> {
                     motion: named(needed(&step.motion, "motion")?, "motion")?,
                 }]
             }
+            "effect" => {
+                let clip = self.clip(step)?;
+                vec![EditRequest::SetEffect {
+                    clip_id: clip.clip_id,
+                    effect: named(needed(&step.effect, "effect")?, "effect")?,
+                }]
+            }
             "transition" => {
                 let clip = self.clip(step)?;
                 vec![self.transition(step, clip.clip_id)?]
@@ -270,7 +279,7 @@ impl Desk<'_> {
             "music" => vec![self.music(step)?],
             other => {
                 return Err(format!(
-                    "unknown step {other:?}; use add, delete, move, replace, trim, split, speed, motion, transition, look, adjust, finish, title or music"
+                    "unknown step {other:?}; use add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title or music"
                 ));
             }
         };
@@ -350,6 +359,12 @@ impl Desk<'_> {
             let motion: ClipMotion = named(motion, "motion")?;
             if motion != ClipMotion::None {
                 out.push(EditRequest::SetMotion { clip_id, motion });
+            }
+        }
+        if let Some(effect) = &step.effect {
+            let effect: ClipEffect = named(effect, "effect")?;
+            if effect != ClipEffect::None {
+                out.push(EditRequest::SetEffect { clip_id, effect });
             }
         }
         if step.transition.is_some() {

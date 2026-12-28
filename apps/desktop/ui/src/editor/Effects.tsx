@@ -4,8 +4,9 @@ import { useFilm } from '../film/FilmProvider.tsx';
 import { applyRecipe, nearestCut, RECIPES } from '../film/effects.ts';
 import type { Recipe, RecipeId } from '../film/effects.ts';
 import { slowest } from '../film/edit.ts';
-import { clipAt, placed, toFrames } from '../film/model.ts';
+import { clipAt, placed, progress, RAMPS, toFrames } from '../film/model.ts';
 import type { Clip, Film, Ramp } from '../film/model.ts';
+import { EFFECTS, MOTIONS } from '../player/effects.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import type { Look } from '../player/grade.ts';
 import { Stage } from '../player/stage.ts';
@@ -14,14 +15,14 @@ import { TRANSITIONS } from '../player/transitions.ts';
 import type { Transition } from '../player/transitions.ts';
 import { Segment } from '../ui/parts.tsx';
 import { LookGrid } from './Inspector.tsx';
-import { motions, ramps, recipes, transitions } from '../i18n/sk.ts';
+import { effects, motions, ramps, recipes, transitions } from '../i18n/sk.ts';
 
 const WIDTH = 160;
 const HEIGHT = 90;
 /** One round of a preview in milliseconds. */
 const ROUND = 1900;
 /** A move has to be seen on a picture as small as a stamp. */
-const STRONG = 0.3;
+const STRONG = 4;
 
 /** All previews are drawn by one stage: a browser gives only a few. */
 let shared: Stage | null | undefined;
@@ -71,27 +72,31 @@ function paint(context: CanvasRenderingContext2D, { before, now, style }: Pictur
   const moves = recipe.motion !== undefined || recipe.percent !== undefined || recipe.ramp !== undefined;
   // The transition first, then what the clip does.
   const blend = joins ? Math.min(1, Math.max(0, (t - 0.12) / (moves ? 0.4 : 0.7))) : 1;
-  const k = recipe.ramp === 'speed_up' ? 0.75 : recipe.ramp === 'slow_down' ? -0.75 : 0;
-  const run = (1 - k) * t + k * t * t;
+  const run = progress(recipe.ramp ?? 'none', t);
   // Speed alone shows as a flight to the side, there and back when it is fast.
   const alone = recipe.motion === undefined || recipe.motion === 'none';
   const far = ((recipe.percent ?? 100) / 200) * run;
   const part = alone && (recipe.percent !== undefined || recipe.ramp !== undefined) ? 1 - Math.abs(1 - (far % 2)) : run;
-  const layer = (picture: HTMLImageElement, motion: Motion, at: number): Layer => ({
+  const effect = recipe.effect ?? 'none';
+  const layer = (picture: HTMLImageElement, motion: Motion, at: number, effect: Layer['effect']): Layer => ({
     picture,
     width: picture.naturalWidth,
     height: picture.naturalHeight,
     grade: { clip: NO_ADJUST, clipLook: 'none', film: style.adjust, filmLook: style.look, strength: style.strength },
     motion,
+    effect,
     part: at,
-    cut: STRONG,
+    seconds: (t * ROUND) / 1000,
+    beat: ((t * ROUND) / 1000) % 0.5,
+    strong: STRONG,
   });
   const motion = alone ? (moves && recipe.motion === undefined ? 'drift_right' : 'none') : recipe.motion!;
   drawer.draw({
-    now: layer(now, motion, part),
-    before: blend < 1 ? layer(before ?? now, 'none', 0) : null,
+    now: layer(now, motion, part, effect),
+    before: blend < 1 ? layer(before ?? now, 'none', 0, 'none') : null,
     transition: recipe.transition ?? 'none',
     blend: joins ? blend : 1,
+    frames: 15,
     vignette: 0,
     grain: 0,
     light: 1,
@@ -171,14 +176,17 @@ function Tile({
 }
 
 const TRANSITION_TILES = TRANSITIONS.map((transition) => ({ transition, recipe: { transition } }));
-const MOTION_TILES = (Object.keys(motions) as Motion[]).map((motion) => ({ motion, recipe: { motion } }));
+const MOTION_TILES = MOTIONS.map((motion) => ({ motion, recipe: { motion } }));
 const SPEED_TILES = [50, 100, 150, 200, 400].map((percent) => ({ percent, recipe: { percent } }));
-const RAMP_TILES = (Object.keys(ramps) as Ramp[]).map((ramp) => ({ ramp, recipe: { ramp } }));
+const EFFECT_TILES = EFFECTS.map((effect) => ({ effect, recipe: { effect } }));
+const RAMP_TILES = RAMPS.map((ramp) => ({ ramp, recipe: { ramp } }));
+const RAMP_SIGNS: Record<Ramp, string> = { none: '→', speed_up: '↗', slow_down: '↘', dip: '↘↗', surge: '↗↘', freeze: '❚❚' };
 const RECIPE_IDS = Object.keys(RECIPES) as RecipeId[];
 
 const KINDS = [
   { value: 'ready', text: 'Hotové' },
   { value: 'cut', text: 'Prechody' },
+  { value: 'effect', text: 'Efekty' },
   { value: 'move', text: 'Zoom' },
   { value: 'speed', text: 'Rýchlosť' },
   { value: 'look', text: 'Farby' },
@@ -210,8 +218,10 @@ export function EffectsTab() {
   const at = first ? film.clips.indexOf(first) : -1;
 
   const still = (clip: Clip | undefined, which: number) => (clip ? shot(clip.shot)?.pictures[which] : undefined);
-  const now = usePicture(still(first ?? film.clips[1] ?? film.clips[0], 1));
-  const before = usePicture(still(film.clips[Math.max(0, at - 1)], 2));
+  // A ready-made opening has no pictures of shots; another clip stands in.
+  const seen = film.clips.filter((c) => still(c, 1));
+  const now = usePicture(still(first ?? film.clips[1], 1) ?? still(seen[1] ?? seen[0], 1));
+  const before = usePicture(still(film.clips[Math.max(0, at - 1)], 2) ?? still(seen[0], 2));
   const { style } = film;
   const [pictures, setPictures] = useState<Pictures>({ before, now, style });
   useEffect(() => setPictures({ before, now, style }), [before, now, style]);
@@ -311,6 +321,21 @@ export function EffectsTab() {
             ))}
           </Group>
         )}
+        {kind === 'effect' && (
+          <Group title="Efekty na záber">
+            {EFFECT_TILES.map(({ effect, recipe }) => (
+              <Tile
+                key={effect}
+                name={effects[effect]}
+                recipe={recipe}
+                pictures={pictures}
+                chosen={same('effect', effect)}
+                disabled={none}
+                onUse={() => use('Efekt', recipe)}
+              />
+            ))}
+          </Group>
+        )}
         {kind === 'move' && (
           <Group title="Zoom a pohyb obrazu">
             {MOTION_TILES.map(({ motion, recipe }) => (
@@ -349,7 +374,7 @@ export function EffectsTab() {
                 <Tile
                   key={ramp}
                   name={ramps[ramp]}
-                  badge={ramp === 'none' ? '→' : ramp === 'speed_up' ? '↗' : '↘'}
+                  badge={RAMP_SIGNS[ramp]}
                   recipe={recipe}
                   pictures={pictures}
                   chosen={same('ramp', ramp)}

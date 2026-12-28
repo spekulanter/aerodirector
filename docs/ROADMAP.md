@@ -130,8 +130,12 @@ and an AI director that can do everything both can.
 - [x] Seven ready-made openings and closings (`crates/aero-studio/intros`) with their own sound,
       and own ones: from a video, or from a short film made in the Studio; renamed, moved, deleted.
 - [ ] The owner has tried it on real projects; then the old screens and calculators go.
-- [ ] Effects kit: whip pan, zoom blur and light leak transitions, beat pulse, speed curves with
-      several points, freeze frame, moving graphics (arrows, place markers, lines), sound effects.
+- [x] Effects kit: whip pan, zoom blur, spin, blur, light leak and glitch transitions, five clip
+      effects (beat pulse, beat shake, miniature, dream, sunlight), five speed ramps with a freeze
+      frame, snap zoom and horizon roll, five more templates (13 in all). The preview draws the same
+      formulas as the export (`player/effects.ts` and `aero-render/src/effects.rs`, `joins.rs`).
+- [ ] Own speed curves with several points, moving graphics (arrows, place markers, lines), sound
+      effects, stabilisation, frame interpolation for slow motion.
 - [ ] Installer, shortcuts, accessibility.
 
 ## Status

@@ -5,7 +5,7 @@ use crate::clock::{decimal, seconds, seconds_of};
 use aero_api::{MediaDescriptor, ProjectSession, ShotNote};
 use aero_core::{
     model::CreativeLook,
-    style::{ClipMotion, ColorAdjust, SpeedRamp},
+    style::{ClipEffect, ClipMotion, ColorAdjust, SpeedRamp},
     time::FrameRate,
 };
 use aero_planner::FilmShot;
@@ -97,6 +97,9 @@ pub fn clips_json(session: &ProjectSession, shots: &[FilmShot]) -> Result<Vec<Va
             }
             if c.ramp != SpeedRamp::None {
                 row.insert("ramp".into(), name_of(c.ramp));
+            }
+            if c.effect != ClipEffect::None {
+                row.insert("effect".into(), name_of(c.effect));
             }
             if c.motion != ClipMotion::None {
                 row.insert("motion".into(), name_of(c.motion));

@@ -18,7 +18,7 @@ use crate::model::{
     ValidationError, validate,
 };
 use crate::op::{Op, OpGroup};
-use crate::style::{ClipMotion, ColorAdjust, Finish, SpeedRamp};
+use crate::style::{ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp};
 use crate::time::{MAX_SEQUENCE_FLICKS, SeqRange, SeqTime};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -111,6 +111,8 @@ pub enum Command {
     SetSpeedRamp { clip: ClipId, ramp: SpeedRamp },
     /// Set the slow digital camera move of one clip.
     SetMotion { clip: ClipId, motion: ClipMotion },
+    /// Set what happens to the picture of one clip.
+    SetEffect { clip: ClipId, effect: ClipEffect },
     /// Set the colour adjustments of one clip.
     SetClipAdjust { clip: ClipId, adjust: ColorAdjust },
     /// Set or clear the project-level background music track.
@@ -158,6 +160,7 @@ impl Command {
             Command::SetLook { .. } => "set_look",
             Command::SetSpeedRamp { .. } => "set_speed_ramp",
             Command::SetMotion { .. } => "set_motion",
+            Command::SetEffect { .. } => "set_effect",
             Command::SetClipAdjust { .. } => "set_clip_adjust",
             Command::SetAdjust { .. } => "set_adjust",
             Command::SetFinish { .. } => "set_finish",
@@ -601,6 +604,16 @@ impl Compiler {
                 }
                 let mut after = c.clone();
                 after.motion = *motion;
+                self.update(track, &c, after);
+                Ok(())
+            }
+            Command::SetEffect { clip, effect } => {
+                let (track, _, c) = self.locate(*clip)?;
+                if !matches!(c.content, ClipContent::Media { .. }) {
+                    return Err(CommandError::NotAShot(*clip));
+                }
+                let mut after = c.clone();
+                after.effect = *effect;
                 self.update(track, &c, after);
                 Ok(())
             }

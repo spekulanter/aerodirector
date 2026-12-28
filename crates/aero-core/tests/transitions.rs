@@ -149,7 +149,7 @@ fn transition_kinds_are_closed_and_serialize_legacy_fade_by_default() {
         (TransitionKind::SmoothRight, "smoothright"),
     ];
     for (kind, filter_name) in names {
-        assert_eq!(kind.xfade_name(), filter_name);
+        assert_eq!(kind.xfade_name(), Some(filter_name));
         assert_eq!(
             serde_json::to_string(&kind).unwrap(),
             format!("\"{filter_name}\"")
@@ -161,7 +161,7 @@ fn transition_kinds_are_closed_and_serialize_legacy_fade_by_default() {
         serde_json::to_string(&TransitionKind::Dissolve).unwrap(),
         "\"dissolve\""
     );
-    assert_eq!(TransitionKind::Dissolve.xfade_name(), "fade");
+    assert_eq!(TransitionKind::Dissolve.xfade_name(), Some("fade"));
 }
 
 #[test]
@@ -180,6 +180,7 @@ fn backward_compatible_serialization_omits_zero_transition() {
         look: Default::default(),
         ramp: Default::default(),
         motion: Default::default(),
+        effect: Default::default(),
         adjust: Default::default(),
     };
 
@@ -205,6 +206,7 @@ fn backward_compatible_deserialization_defaults_to_zero() {
         look: Default::default(),
         ramp: Default::default(),
         motion: Default::default(),
+        effect: Default::default(),
         adjust: Default::default(),
     };
 
@@ -234,6 +236,7 @@ fn serialization_includes_nonzero_transition() {
         look: Default::default(),
         ramp: Default::default(),
         motion: Default::default(),
+        effect: Default::default(),
         adjust: Default::default(),
     };
 

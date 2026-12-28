@@ -41,6 +41,7 @@ fn main() {
             file_path: b.file_path.clone(),
             volume_db: b.volume_db,
             start: b.start,
+            beats_ms: Vec::new(),
         });
     let result = export_with_bgm(
         &SystemRunner,

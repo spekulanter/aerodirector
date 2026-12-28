@@ -11,6 +11,7 @@ import { Button, Field, Graded, Pick, Segment, Slider, Stars } from '../ui/parts
 import {
   bars,
   looks,
+  effects,
   motions,
   moves,
   ramps,
@@ -129,6 +130,7 @@ function ClipPanel({ clip, source }: { clip: Clip; source: Video }) {
           )}
           <Pick label="Priebeh rýchlosti" value={clip.ramp} options={choices(ramps)} onChange={(ramp) => set('Priebeh rýchlosti', { ramp })} />
           <Pick label="Pohyb obrazu" value={clip.motion} options={choices(motions)} onChange={(motion) => set('Pohyb obrazu', { motion })} />
+          <Pick label="Efekt" value={clip.effect} options={choices(effects)} onChange={(effect) => set('Efekt', { effect })} />
           <Slider
             label="Odkiaľ z videa"
             min={0}
@@ -240,6 +242,7 @@ function ManyPanel({ clips, ids }: { clips: Clip[]; ids: string[] }) {
         />
         {of('percent') < least && <p className="hint warn">Pod {least} % sa bude obraz niektorých záberov trhať.</p>}
         <Pick label="Pohyb obrazu" value={of('motion')} options={choices(motions)} onChange={(motion) => set('Pohyb obrazu', { motion })} />
+        <Pick label="Efekt" value={of('effect')} options={choices(effects)} onChange={(effect) => set('Efekt', { effect })} />
         <Pick
           label="Prechod na začiatku"
           value={of('transition')}

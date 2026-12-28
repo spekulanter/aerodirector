@@ -508,6 +508,7 @@ fn default_export_is_silent() {
         look: Default::default(),
         ramp: Default::default(),
         motion: Default::default(),
+        effect: Default::default(),
         adjust: Default::default(),
         focus: 500,
     };
@@ -619,6 +620,7 @@ fn source_audio_export_includes_audio_stream() {
         look: Default::default(),
         ramp: Default::default(),
         motion: Default::default(),
+        effect: Default::default(),
         adjust: Default::default(),
         focus: 500,
     };
@@ -754,6 +756,7 @@ fn mixed_audio_timeline_synthesizes_silence() {
         look: Default::default(),
         ramp: Default::default(),
         motion: Default::default(),
+        effect: Default::default(),
         adjust: Default::default(),
         focus: 500,
     };
@@ -778,6 +781,7 @@ fn mixed_audio_timeline_synthesizes_silence() {
         look: Default::default(),
         ramp: Default::default(),
         motion: Default::default(),
+        effect: Default::default(),
         adjust: Default::default(),
         focus: 500,
     };
@@ -1008,6 +1012,7 @@ fn audio_trim_matches_video_trim() {
         look: Default::default(),
         ramp: Default::default(),
         motion: Default::default(),
+        effect: Default::default(),
         adjust: Default::default(),
         focus: 500,
     };
@@ -1140,6 +1145,7 @@ fn audio_trim_with_offset_over_one_second() {
         look: Default::default(),
         ramp: Default::default(),
         motion: Default::default(),
+        effect: Default::default(),
         adjust: Default::default(),
         focus: 500,
     };
@@ -1294,6 +1300,7 @@ fn render_with_audio_params(
         look: Default::default(),
         ramp: Default::default(),
         motion: Default::default(),
+        effect: Default::default(),
         adjust: Default::default(),
         focus: 500,
     };
@@ -1550,6 +1557,7 @@ fn sub_millisecond_fade_preserved_in_filter_script() {
         look: Default::default(),
         ramp: Default::default(),
         motion: Default::default(),
+        effect: Default::default(),
         adjust: Default::default(),
         focus: 500,
     };

@@ -77,6 +77,7 @@ function surround(film: Film, videos: Video[], intro: string | null, outro: stri
     percent: 100,
     ramp: 'none',
     motion: 'none',
+    effect: 'none',
     transition: 'none',
     transitionFrames: 0,
     look: 'none',

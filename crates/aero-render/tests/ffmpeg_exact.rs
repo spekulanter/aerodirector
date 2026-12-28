@@ -171,6 +171,7 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
         look: Default::default(),
         ramp: Default::default(),
         motion: Default::default(),
+        effect: Default::default(),
         adjust: Default::default(),
         focus: 500,
     };
@@ -275,6 +276,7 @@ fn ffmpeg_dissolve_after_a_plain_cut_keeps_matching_timebases() {
         look: Default::default(),
         ramp: Default::default(),
         motion: Default::default(),
+        effect: Default::default(),
         adjust: Default::default(),
         focus: 500,
     };
@@ -408,6 +410,7 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
                 look: Default::default(),
                 ramp: Default::default(),
                 motion: Default::default(),
+                effect: Default::default(),
                 adjust: Default::default(),
                 focus: 500,
             })
@@ -437,6 +440,7 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
             file_path: soundtrack.clone(),
             volume_db: -6.0,
             start: SeqTime::ZERO,
+            beats_ms: Vec::new(),
         }),
     )
     .unwrap();
@@ -569,6 +573,7 @@ fn ffmpeg_cut_reorder_is_frame_exact() {
             look: Default::default(),
             ramp: Default::default(),
             motion: Default::default(),
+            effect: Default::default(),
             adjust: Default::default(),
             focus: 500,
         });
@@ -706,6 +711,7 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
         look: Default::default(),
         ramp: Default::default(),
         motion: Default::default(),
+        effect: Default::default(),
         adjust: Default::default(),
         focus: 500,
     };
@@ -834,6 +840,7 @@ fn ffmpeg_deep_seek_is_frame_exact() {
         look: Default::default(),
         ramp: Default::default(),
         motion: Default::default(),
+        effect: Default::default(),
         adjust: Default::default(),
         focus: 500,
     };
@@ -954,6 +961,7 @@ fn export_speed(
         look: Default::default(),
         ramp: Default::default(),
         motion: Default::default(),
+        effect: Default::default(),
         adjust: Default::default(),
         focus: 500,
     };
@@ -1099,9 +1107,10 @@ fn ffmpeg_renders_every_transition_and_look() {
         ],
     );
     let rate = Rational32::new(30, 1);
-    let render = |kind: aero_core::model::TransitionKind,
-                  look: aero_core::model::CreativeLook,
-                  name: &str| {
+    let render_with = |kind: aero_core::model::TransitionKind,
+                       look: aero_core::model::CreativeLook,
+                       change: &dyn Fn(&mut RenderSegment),
+                       name: &str| {
         let segment = |first: i64, count: i64, transition| RenderSegment {
             media_id: MediaId(1),
             source_in: ExactTime::new(i128::from(first), 30).unwrap(),
@@ -1122,10 +1131,11 @@ fn ffmpeg_renders_every_transition_and_look() {
             look: Default::default(),
             ramp: Default::default(),
             motion: Default::default(),
+            effect: Default::default(),
             adjust: Default::default(),
             focus: 500,
         };
-        let graph = RenderGraph {
+        let mut graph = RenderGraph {
             frame_rate: rate,
             resolution: OutputResolution {
                 width: 64,
@@ -1138,6 +1148,7 @@ fn ffmpeg_renders_every_transition_and_look() {
             finish: Default::default(),
             titles: Vec::new(),
         };
+        change(&mut graph.segments[1]);
         let media = vec![descriptor(&source, rate, Rational32::new(1, 30))];
         let output = dir.join(format!("{name}.mkv"));
         let mut spec = build_spec(
@@ -1172,15 +1183,37 @@ fn ffmpeg_renders_every_transition_and_look() {
         );
         assert_eq!(frame_md5(&ff, &output).len(), 90, "{name}");
     };
+    let render = |kind, look, name: &str| render_with(kind, look, &|_| {}, name);
     for kind in aero_core::model::TransitionKind::ALL {
         render(
             kind,
             Default::default(),
-            &format!("t-{}", kind.xfade_name()),
+            &format!("t-{}", kind.xfade_name().unwrap_or("own")),
         );
     }
     for look in aero_core::model::CreativeLook::ALL {
         render(Default::default(), look, &format!("l-{look:?}"));
     }
+    use aero_core::style::{ClipEffect, ClipMotion, SpeedRamp};
+    let clip = |change: &dyn Fn(&mut RenderSegment), name: &str| {
+        render_with(Default::default(), Default::default(), change, name);
+    };
+    for effect in ClipEffect::ALL {
+        clip(&|s| s.effect = effect, &format!("e-{effect:?}"));
+    }
+    for motion in ClipMotion::ALL {
+        clip(&|s| s.motion = motion, &format!("m-{motion:?}"));
+    }
+    for ramp in SpeedRamp::ALL {
+        clip(&|s| s.ramp = ramp, &format!("r-{ramp:?}"));
+    }
+    // An effect together with a move that turns.
+    clip(
+        &|s| {
+            s.effect = ClipEffect::Shake;
+            s.motion = ClipMotion::RollLeft;
+        },
+        "shaken-roll",
+    );
     let _ = std::fs::remove_dir_all(dir);
 }

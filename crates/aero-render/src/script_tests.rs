@@ -35,6 +35,7 @@ fn segment(index: i64, transition: u64) -> RenderSegment {
         look: CreativeLook::None,
         ramp: SpeedRamp::None,
         motion: ClipMotion::None,
+        effect: ClipEffect::None,
         adjust: ColorAdjust::default(),
         focus: 500,
     }
@@ -270,6 +271,7 @@ fn music_starts_where_it_is_told_and_fades_with_the_picture() {
         file_path: "song.mp3".into(),
         volume_db: 0.0,
         start: SeqTime(12 * 30 * FRAME),
+        beats_ms: Vec::new(),
     };
     let script = filter_script_with_bgm(
         &g,
@@ -307,6 +309,7 @@ fn music_waits_for_the_end_of_the_opening_and_stops_before_the_closing() {
         file_path: "song.mp3".into(),
         volume_db: 0.0,
         start: SeqTime::ZERO,
+        beats_ms: Vec::new(),
     };
     let script = filter_script_with_bgm(
         &g,

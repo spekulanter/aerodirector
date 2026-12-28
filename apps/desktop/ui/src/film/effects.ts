@@ -4,28 +4,53 @@
 import { change, setSpeed } from './edit.ts';
 import { placed, toFrames } from './model.ts';
 import type { Clip, Film, Ramp, Video } from './model.ts';
-import type { Motion } from '../player/stage.ts';
+import type { Effect, Motion } from '../player/effects.ts';
 import type { Transition } from '../player/transitions.ts';
 
-export type RecipeId = 'calm' | 'reveal' | 'rush' | 'arrive' | 'through' | 'flash' | 'sideways' | 'chapter';
+export type RecipeId =
+  | 'ramp'
+  | 'throw'
+  | 'through'
+  | 'beat'
+  | 'model'
+  | 'sunny'
+  | 'memory'
+  | 'action'
+  | 'turn'
+  | 'stop'
+  | 'calm'
+  | 'reveal'
+  | 'rush'
+  | 'arrive'
+  | 'flash'
+  | 'chapter';
 
 export interface Recipe {
   transition?: Transition;
   /** Length of the transition in seconds. */
   seconds?: number;
   motion?: Motion;
+  effect?: Effect;
   percent?: number;
   ramp?: Ramp;
 }
 
 export const RECIPES: Record<RecipeId, Recipe> = {
+  ramp: { percent: 250, ramp: 'dip' },
+  throw: { transition: 'whip_left', seconds: 0.5, percent: 150, ramp: 'slow_down' },
+  through: { transition: 'zoom_through', seconds: 0.5, motion: 'push_in', percent: 150, ramp: 'speed_up' },
+  beat: { transition: 'zoom_through', seconds: 0.35, effect: 'pulse' },
+  model: { effect: 'miniature', percent: 200, ramp: 'none' },
+  sunny: { transition: 'light_leak', seconds: 0.9, effect: 'sunlight' },
+  memory: { transition: 'blur', seconds: 0.9, effect: 'dream', motion: 'push_in', percent: 100, ramp: 'none' },
+  action: { transition: 'glitch', seconds: 0.4, effect: 'shake', percent: 150 },
+  turn: { transition: 'spin', seconds: 0.5, motion: 'roll_right' },
+  stop: { motion: 'push_in', ramp: 'freeze' },
   calm: { transition: 'dissolve', seconds: 1, motion: 'push_in', percent: 100, ramp: 'none' },
   reveal: { transition: 'fade_black', seconds: 1.2, motion: 'pull_out', percent: 100, ramp: 'none' },
   rush: { motion: 'push_in', percent: 200, ramp: 'speed_up' },
   arrive: { motion: 'none', percent: 200, ramp: 'slow_down' },
-  through: { transition: 'zoom_in', seconds: 0.5, motion: 'push_in', percent: 150, ramp: 'speed_up' },
   flash: { transition: 'fade_white', seconds: 0.3, motion: 'push_in' },
-  sideways: { transition: 'smooth_left', seconds: 0.7, motion: 'drift_left' },
   chapter: { transition: 'circle_open', seconds: 0.8, motion: 'pull_out' },
 };
 
@@ -49,6 +74,7 @@ export function applyRecipe(
     const values: Partial<Clip> = {};
     if (recipe.ramp !== undefined) values.ramp = recipe.ramp;
     if (recipe.motion !== undefined) values.motion = recipe.motion;
+    if (recipe.effect !== undefined) values.effect = recipe.effect;
     if (recipe.transition !== undefined && next.clips[0]?.id !== id) {
       values.transition = recipe.transition;
       values.transitionFrames =

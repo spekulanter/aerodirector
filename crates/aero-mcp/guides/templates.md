@@ -13,5 +13,5 @@ Start from this and change it. Every field is checked; the error says what is wr
 - `tempo` and `mood` (epic, calm, warm, dark, bright) choose or compose the music.
 - `max_motion`: fastest movement that suits the film, 1400 very calm, 2800 lively, 6500 fast.
 - `in_order`: keep the order of filming.
-- Acts: `share` in percent, together 100. `beats` are shot lengths (4 beats = one bar). `roles` and `moves` say what fits. `hard_cuts` is the percentage of cuts without a transition. `speeds` are playback speeds to try, best first. One act may have `peak`: its first shot lands on the high point of the music.
+- Acts: `share` in percent, together 100. `beats` are shot lengths (4 beats = one bar). `roles` and `moves` say what fits. `hard_cuts` is the percentage of cuts without a transition. `speeds` are playback speeds to try, best first. Optional: `ramp` (speed_up, slow_down, dip, surge, freeze) for clips that have the frames for it (dip needs speeds of 250 or more with 30 fps footage), and `effect` (pulse, shake, miniature, dream, sunlight) for every clip of the act. One act may have `peak`: its first shot lands on the high point of the music.
 - `ramp_into_peak` speeds up through the last shot before the peak. `still_motion` gives standing shots a slow digital move.

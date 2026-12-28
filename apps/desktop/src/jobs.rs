@@ -665,13 +665,14 @@ fn start_render(
     let media = p.session.media_list().to_vec();
     // Keep the soundtrack paired with the same revision as the graph and
     // media snapshot used by this render job.
-    let bgm_spec = p
+    let mut bgm_spec = p
         .session
         .background_music()
         .map(|bgm| aero_render::BackgroundMusicSpec {
             file_path: bgm.file_path.clone(),
             volume_db: bgm.volume_db,
             start: bgm.start,
+            beats_ms: Vec::new(),
         });
     if expected.is_some() {
         for entry in state.jobs.entries.lock().expect("jobs lock").values_mut() {
@@ -711,10 +712,13 @@ fn start_render(
                 sound: include_audio,
             }) = export
             {
-                if let AsWhat::Wish(wish, studio) = &as_what
-                    && !wish.bars
-                {
-                    find_subjects(studio, &session, &mut graph);
+                if let AsWhat::Wish(wish, studio) = &as_what {
+                    if !wish.bars {
+                        find_subjects(studio, &session, &mut graph);
+                    }
+                    if let Some(music) = &mut bgm_spec {
+                        music.beats_ms = studio.beats_for(&music.file_path, &graph);
+                    }
                 }
                 let parent = path
                     .parent()

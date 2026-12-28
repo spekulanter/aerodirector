@@ -61,7 +61,7 @@ export const demoApi = {
   getState: async (): Promise<ProjectState> => ({
     ...demoState(),
     timeline: {
-      clips: (await getTimeline()).clips.map((c) => ({ ...c, protected: false, muted: false, audio_gain_db: 0, audio_fade_in: 0, audio_fade_out: 0, transition_in_frames: 0, transition_kind: 'fade', speed_pct: 100 })),
+      clips: (await getTimeline()).clips.map((c) => ({ ...c, protected: false, muted: false, audio_gain_db: 0, audio_fade_in: 0, audio_fade_out: 0, transition_in_frames: 0, transition_kind: 'fade', speed_pct: 100, effect: 'none' })),
       pinned_ranges: [],
       source_rules: [],
     },

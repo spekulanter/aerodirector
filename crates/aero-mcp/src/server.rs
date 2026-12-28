@@ -358,7 +358,7 @@ const TOOLS: &[Spec] = &[
     Spec {
         name: "edit_film",
         title: "Edit the film",
-        about: "Change the film with one or more steps, all or nothing, as one undo step. Steps: add, delete, move, replace, trim, split, speed, motion, transition, look, adjust, finish, title, music. Example: {\"steps\":[{\"do\":\"trim\",\"clip\":\"c5\",\"seconds\":3},{\"do\":\"title\",\"text\":\"Nad jazerom\"}]}. Guide \"editing\" has every field.",
+        about: "Change the film with one or more steps, all or nothing, as one undo step. Steps: add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music. Example: {\"steps\":[{\"do\":\"trim\",\"clip\":\"c5\",\"seconds\":3},{\"do\":\"title\",\"text\":\"Nad jazerom\"}]}. Guide \"editing\" has every field.",
         read_only: false,
         schema: schema_of::<EditParams>,
         run: |s, a| s.edit_film(&read::<EditParams>(a)?),

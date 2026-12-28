@@ -1,8 +1,10 @@
 //! The music library: which tracks there are and where their beats fall.
 
 use crate::{Studio, file_fingerprint};
+use aero_core::style::ClipEffect;
 use aero_media::runner::quiet_command;
 use aero_music::beats::{BEAT_SAMPLE_RATE, Rhythm, find_rhythm};
+use aero_render::RenderGraph;
 use serde::{Deserialize, Serialize};
 use std::{
     io::Read,
@@ -121,6 +123,19 @@ impl Studio {
             rhythm: heard.rhythm,
             wave: heard.wave,
         })
+    }
+
+    /// Beats of a film's own music in milliseconds of the track, for effects
+    /// that follow them. Empty when nothing in the film does.
+    pub fn beats_for(&self, music: &Path, graph: &RenderGraph) -> Vec<u32> {
+        let follows = |e: ClipEffect| matches!(e, ClipEffect::Pulse | ClipEffect::Shake);
+        if !graph.segments.iter().any(|s| follows(s.effect)) {
+            return Vec::new();
+        }
+        self.listen(music)
+            .and_then(|heard| heard.rhythm)
+            .map(|rhythm| rhythm.beats_ms)
+            .unwrap_or_default()
     }
 
     /// Listen to several tracks side by side, skipping unreadable ones.

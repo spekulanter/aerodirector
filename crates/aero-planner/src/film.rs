@@ -20,7 +20,7 @@ use aero_core::{
     history::Rev,
     ids::{ClipId, MediaId},
     model::{CreativeLook, TransitionKind},
-    style::{ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign},
+    style::{ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign},
     time::{FrameRate, Rational32},
 };
 use serde::Serialize;
@@ -290,6 +290,7 @@ pub struct FilmClip {
     pub speed_pct: u16,
     pub ramp: SpeedRamp,
     pub motion: ClipMotion,
+    pub effect: ClipEffect,
     pub transition_frames: u64,
     pub transition: TransitionKind,
 }
@@ -929,6 +930,12 @@ fn cut(
             }
         };
 
+        if ramp == SpeedRamp::None
+            && is_smooth(act.ramp.slowest_pct(speed), shot.rate, request.rate)
+        {
+            ramp = act.ramp;
+        }
+
         // The best part, leaving frames for the next
         // transition when the shot has them.
         let (first, last) = (i128::from(shot.in_frame), i128::from(shot.out_frame));
@@ -999,6 +1006,7 @@ fn cut(
             speed_pct: speed,
             ramp,
             motion,
+            effect: act.effect,
             transition_frames,
             transition,
         });
@@ -1051,6 +1059,7 @@ impl FilmPlan {
                     speed_pct: c.speed_pct,
                     ramp: c.ramp,
                     motion: c.motion,
+                    effect: c.effect,
                     look: CreativeLook::None,
                     adjust: ColorAdjust::default(),
                     transition_frames: short(c.transition_frames),

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{ClipId, MediaId, ProjectId, TrackId};
 use crate::style::{
-    ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign, is_default, is_title_text,
+    ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign, is_default, is_title_text,
 };
 use crate::time::{
     FrameRate, MAX_SEQUENCE_FLICKS, Rational32, SampleRate, SeqRange, SeqTime, SrcTime,
@@ -117,11 +117,26 @@ pub enum TransitionKind {
     Pixelize,
     SmoothLeft,
     SmoothRight,
+    /// The camera is thrown to the side and lands in the next clip.
+    WhipLeft,
+    WhipRight,
+    WhipUp,
+    WhipDown,
+    /// Rushes into the picture and out of the next one, with motion blur.
+    ZoomThrough,
+    /// The same with a turn.
+    Spin,
+    /// Loses focus and finds it in the next clip.
+    Blur,
+    /// Warm light burns over the cut.
+    LightLeak,
+    /// Torn stripes and split colours.
+    Glitch,
 }
 
 impl TransitionKind {
     /// Every transition, for tests and pickers.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 28] = [
         Self::Fade,
         Self::WipeLeft,
         Self::WipeRight,
@@ -141,11 +156,21 @@ impl TransitionKind {
         Self::Pixelize,
         Self::SmoothLeft,
         Self::SmoothRight,
+        Self::WhipLeft,
+        Self::WhipRight,
+        Self::WhipUp,
+        Self::WhipDown,
+        Self::ZoomThrough,
+        Self::Spin,
+        Self::Blur,
+        Self::LightLeak,
+        Self::Glitch,
     ];
 
     /// Fixed FFmpeg `xfade` filter name; callers cannot supply arbitrary text.
-    pub const fn xfade_name(self) -> &'static str {
-        match self {
+    /// `None` when the renderer builds the transition itself.
+    pub const fn xfade_name(self) -> Option<&'static str> {
+        Some(match self {
             // FFmpeg's own "dissolve" swaps single pixels at random, which looks
             // like noise. Editors mean a soft blend.
             Self::Fade | Self::Dissolve => "fade",
@@ -166,7 +191,16 @@ impl TransitionKind {
             Self::Pixelize => "pixelize",
             Self::SmoothLeft => "smoothleft",
             Self::SmoothRight => "smoothright",
-        }
+            Self::WhipLeft
+            | Self::WhipRight
+            | Self::WhipUp
+            | Self::WhipDown
+            | Self::ZoomThrough
+            | Self::Spin
+            | Self::Blur
+            | Self::LightLeak
+            | Self::Glitch => return None,
+        })
     }
 }
 
@@ -272,6 +306,10 @@ pub struct Clip {
     #[serde(default, skip_serializing_if = "is_default")]
     pub motion: ClipMotion,
 
+    /// Something that happens to the picture for the whole clip.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub effect: ClipEffect,
+
     /// Colour adjustments of this clip, applied before the looks.
     #[serde(default, skip_serializing_if = "is_default")]
     pub adjust: ColorAdjust,
@@ -318,6 +356,7 @@ impl Clip {
             look: CreativeLook::None,
             ramp: SpeedRamp::None,
             motion: ClipMotion::None,
+            effect: ClipEffect::None,
             adjust: ColorAdjust::default(),
         }
     }

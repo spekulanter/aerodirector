@@ -126,6 +126,7 @@ export function clipOf(film: Film, shot: Shot, video: Video, most: number): Clip
     percent: 100,
     ramp: 'none',
     motion: 'none',
+    effect: 'none',
     transition: 'none',
     transitionFrames: 0,
     look: 'none',

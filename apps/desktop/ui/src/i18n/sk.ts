@@ -3,7 +3,7 @@
 
 import type { Who } from '../bindings.ts';
 import type { Look } from '../player/grade.ts';
-import type { Motion, Transition } from '../player/stage.ts';
+import type { Effect, Motion, Transition } from '../player/stage.ts';
 import type { RecipeId } from '../film/effects.ts';
 import type { Bars, Move, Ramp, Role, TitleAnimation, TitlePlace, TitleStyle } from '../film/model.ts';
 
@@ -70,12 +70,27 @@ export const motions: Record<Motion, string> = {
   drift_right: 'Doprava',
   drift_up: 'Nahor',
   drift_down: 'Nadol',
+  snap_in: 'Prudký zoom',
+  roll_left: 'Nakloniť doľava',
+  roll_right: 'Nakloniť doprava',
+};
+
+export const effects: Record<Effect, string> = {
+  none: 'Bez efektu',
+  pulse: 'Pulz do rytmu',
+  shake: 'Otras do rytmu',
+  miniature: 'Miniatúra',
+  dream: 'Snový svit',
+  sunlight: 'Slnko do objektívu',
 };
 
 export const ramps: Record<Ramp, string> = {
   none: 'Rovnomerne',
   speed_up: 'Zrýchľuje',
   slow_down: 'Spomaľuje',
+  dip: 'Rýchlo, pomaly, rýchlo',
+  surge: 'Pomaly, rýchlo, pomaly',
+  freeze: 'Na konci zastane',
 };
 
 export const transitions: Record<Transition, string> = {
@@ -99,17 +114,34 @@ export const transitions: Record<Transition, string> = {
   radial: 'Hodiny',
   zoom_in: 'Prelet',
   pixelize: 'Kocky',
+  whip_left: 'Švih doľava',
+  whip_right: 'Švih doprava',
+  whip_up: 'Švih nahor',
+  whip_down: 'Švih nadol',
+  zoom_through: 'Zoom cez strih',
+  spin: 'Otočka',
+  blur: 'Rozostrenie',
+  light_leak: 'Únik svetla',
+  glitch: 'Glitch',
 };
 
 /** Ready-made effects: several settings of a clip at once. */
 export const recipes: Record<RecipeId, { name: string; about: string }> = {
+  ramp: { name: 'Speed ramp', about: 'Rýchlo, v strede spomalí a zas rýchlo.' },
+  throw: { name: 'Švih', about: 'Kamera švihne do záberu a spomalí.' },
+  through: { name: 'Prelet', about: 'Rozmazaný zoom cez strih, záber zrýchľuje.' },
+  beat: { name: 'Do rytmu', about: 'Zoom cez strih a pulz na každý úder.' },
+  model: { name: 'Miniatúra', about: 'Krajina ako model, dvakrát rýchlejšia.' },
+  sunny: { name: 'Slnečný deň', about: 'Únik svetla a slnko v rohu obrazu.' },
+  memory: { name: 'Spomienka', about: 'Rozostrenie a jemný svit.' },
+  action: { name: 'Akcia', about: 'Glitch a otras na každý úder.' },
+  turn: { name: 'Otočka', about: 'Obraz sa pretočí do ďalšieho záberu.' },
+  stop: { name: 'Stop na konci', about: 'Záber sa priblíži a zastane.' },
   calm: { name: 'Pokojné priblíženie', about: 'Dlhé prelínanie a pomalý zoom.' },
   reveal: { name: 'Veľké odhalenie', about: 'Cez čiernu a obraz sa pomaly oddiali.' },
   rush: { name: 'Nájazd', about: 'Záber zrýchľuje a približuje sa.' },
   arrive: { name: 'Dojazd', about: 'Rýchly začiatok, pokojný koniec.' },
-  through: { name: 'Prelet', about: 'Zoom cez strih do zrýchleného záberu.' },
   flash: { name: 'Záblesk', about: 'Krátky biely záblesk, dobrý na úder hudby.' },
-  sideways: { name: 'Let do strany', about: 'Mäkký posun a obraz pláva doľava.' },
   chapter: { name: 'Nová kapitola', about: 'Kruh sa otvorí do ďalšieho miesta.' },
 };
 

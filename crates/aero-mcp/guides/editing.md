@@ -4,14 +4,15 @@ Send all steps of one idea in one call. Either every step happens (one undo) or 
 
 | do | needs | optional |
 |---|---|---|
-| add | shot | position (1 = first; default last), seconds, from (seconds into the shot), percent, ramp, motion, transition, transition_seconds |
+| add | shot | position (1 = first; default last), seconds, from (seconds into the shot), percent, ramp, motion, effect, transition, transition_seconds |
 | delete | clip (also a title) | |
 | move | clip, position | |
 | replace | clip, shot | from |
 | trim | clip, seconds (new length) | edge: end (default) or start |
 | split | clip, at (film time) | |
-| speed | clip, percent (25 to 800) | ramp: none, speed_up, slow_down |
-| motion | clip, motion: none, push_in, pull_out, drift_left, drift_right, drift_up, drift_down | |
+| speed | clip, percent (25 to 800) | ramp: none, speed_up, slow_down, dip, surge, freeze |
+| motion | clip, motion: none, push_in, pull_out, drift_left, drift_right, drift_up, drift_down, snap_in, roll_left, roll_right | |
+| effect | clip, effect: none, pulse, shake, miniature, dream, sunlight | |
 | transition | clip (the one that comes in), transition | transition_seconds, 0 = hard cut |
 | look | look | clip (without it the whole film), look_strength 0 to 100 for the film |
 | adjust | any of exposure, contrast, highlights, shadows, temperature, tint, saturation, vibrance (-100 to 100) | clip (without it the whole film) |
@@ -21,7 +22,9 @@ Send all steps of one idea in one call. Either every step happens (one undo) or 
 
 A ready-made opening or closing is not a step: call `set_intro`, or give `intro` and `outro` to `make_film`. Openings: svetlo (light sweeps over the drone and it lights up), nalet (it flies at the camera), objektiv (zoom into the lens, shutter click), start (propellers spin up, take-off from above), prelet (it races past and leaves a trail of light). Closings: odlet (it flies away), zotmenie (propellers stop, lights go out). They carry the film's name and their own sound, last 6.5 s on top of the wanted length and are ordinary clips afterwards: trim or delete them. Use them when the person asks for an intro. Ones the person added are listed by `get_project` as `own_intros`; use their id the same way.
 
-Transitions: fade, dissolve, fadeblack, fadewhite, smoothleft, smoothright, slideleft, slideright, slideup, slidedown, wipeleft, wiperight, wipeup, wipedown, circleopen, circleclose, radial, zoomin, pixelize. Most cuts are hard cuts; use at most two kinds in one film. Dissolve and fade suit calm films, smoothleft/right suit sideways moves, zoomin suits energy.
+Transitions: fade, dissolve, fadeblack, fadewhite, smoothleft, smoothright, slideleft, slideright, slideup, slidedown, wipeleft, wiperight, wipeup, wipedown, circleopen, circleclose, radial, zoomin, pixelize, whipleft, whipright, whipup, whipdown, zoomthrough, spin, blur, lightleak, glitch. Most cuts are hard cuts; use at most two kinds in one film. Dissolve and fade suit calm films, smoothleft/right suit sideways moves, the whips (the camera is thrown into the next shot), zoomthrough and spin have motion blur and suit energy: 0.3 to 0.6 seconds, and let a whip follow the movement of the shot. lightleak suits sun and travel (0.7 to 1 second), blur memories, glitch a hard beat (0.3 to 0.4).
+
+Effects of a clip: pulse (a small zoom on every beat) and shake (a jolt on every beat) for the peak of a rhythmic film; miniature (tilt-shift, the land looks like a model) for views from above, best at 200 to 400 percent; dream (soft glow) for memories; sunlight (sun in the corner of the lens) for bright shots. They are spice: a few clips, not the whole film, unless the film is about it.
 
 Looks: none, natural_pop, warm_cinematic, golden_hour, cool_teal, moody, faded, vivid, black_white.
 Title styles: cinematic, elegant, bold, caption. Places: center, lower_left, lower_center, upper_left.
@@ -30,8 +33,8 @@ Title animations: own (quiet, belongs to the style), typing (as if typed; places
 Rules of the film:
 - Trimming, deleting and adding shift everything after it, so cuts leave the beat. Rebuild with `make_film` and `shots` when the music matters.
 - Slow motion needs enough frames: footage at 30 fps in a 30 fps film cannot go below 100. 60 fps footage can go to 50.
-- A ramp keeps the clip's length and average speed: at 200 percent it runs from 100 to 300.
-- `motion` is a slow digital move for shots where the camera stands still.
+- A ramp keeps the clip's length and average speed: at 200 percent speed_up runs from 100 to 300. dip is the classic speed ramp (fast, slow on the subject, fast): at 250 percent it runs 400, 100, 400. surge is its opposite. freeze plays the clip and holds its last picture for the final third.
+- `motion` is a digital move for shots where the camera stands still. snap_in is a sudden zoom at the start, for a beat; the rolls tilt the horizon slowly.
 - Clips the person changed are protected. You cannot change them; say so instead of working around it.
 
 `expect` guards the result: `{"seconds": [28, 32], "clips": 9}`. With `dry_run` nothing changes and you see what would.

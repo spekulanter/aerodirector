@@ -10,7 +10,9 @@ use aero_core::{
     history::Rev,
     ids::{ClipId, MediaId},
     model::{CreativeLook, TransitionKind},
-    style::{ClipMotion, ColorAdjust, SpeedRamp, TitleDesign, TitlePosition, TitleStyle},
+    style::{
+        ClipEffect, ClipMotion, ColorAdjust, SpeedRamp, TitleDesign, TitlePosition, TitleStyle,
+    },
     time::FrameRate,
 };
 use aero_media::runner::quiet_command;
@@ -544,13 +546,30 @@ impl ReadyEdges {
             .intro
             .first()
             .and_then(|c| self.room_for_title(session, c.media_id));
-        let set = self.title.is_some() || matches!(self.intro, Wanted::Ready(..));
-        if let Some(room) = room.filter(|_| set)
-            && let Some(title) = edges.intro_titles.first_mut()
-        {
-            title.at = frames(room.from_ms);
-            title.frames = frames(room.for_ms);
-            title.design.position = room.place;
+        let new = matches!(self.intro, Wanted::Ready(..));
+        if let Some(room) = room {
+            if (new || self.title.is_some())
+                && let Some(title) = edges.intro_titles.first_mut()
+            {
+                title.at = frames(room.from_ms);
+                title.frames = frames(room.for_ms);
+                title.design.position = room.place;
+            }
+        } else {
+            // This opening shows no name, so the name belongs to the film. One
+            // that nobody asked for and nobody has seen yet is left out.
+            let titles = std::mem::take(&mut edges.intro_titles);
+            for title in titles {
+                if !new && title.frames > 0 {
+                    edges.intro_titles.push(title);
+                } else if title.frames > 0 || self.title.is_some() {
+                    film.titles.push(ArrangedTitle {
+                        at: frames(800),
+                        frames: title.frames.max(frames(2500)),
+                        ..title
+                    });
+                }
+            }
         }
         edges.intro_titles.retain(|t| !t.text.is_empty());
         match &self.outro {
@@ -610,6 +629,7 @@ fn clip(clip_id: ClipId, media_id: MediaId, frames: u32) -> ArrangedClip {
         speed_pct: 100,
         ramp: SpeedRamp::None,
         motion: ClipMotion::None,
+        effect: ClipEffect::None,
         look: CreativeLook::None,
         adjust: ColorAdjust::default(),
         transition_frames: 0,

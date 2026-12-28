@@ -6,11 +6,12 @@ use aero_analysis::{
 use aero_api::{EditRequest, MediaDescriptor, ProjectSession, Resolution, ShotNote, ShotRole};
 use aero_core::{
     ids::{ClipId, MediaId, ProjectId},
+    style::{ClipEffect, SpeedRamp},
     time::{FrameRate, Rational32, SrcTime},
 };
 use aero_planner::{
     Beats, Effects, FilmApplyError, FilmError, FilmMusicChoice, FilmPlan, FilmRequest, FilmShot,
-    Pace, Pick, SAME_PICTURE, Template, apply_film, film_shots, next_clip_id, plan_film,
+    Pace, Pick, SAME_PICTURE, Template, apply_film, film_shots, is_smooth, next_clip_id, plan_film,
 };
 use aero_render::{OutputResolution, RenderGraph};
 
@@ -468,6 +469,41 @@ fn a_film_can_be_calmer_faster_plainer_or_richer_than_its_template() {
         );
         assert!(soft(&rich) > 0, "{}", t.id);
     }
+}
+
+#[test]
+fn templates_bring_ramps_and_effects_where_the_footage_allows_them() {
+    let (clips, reports) = footage(6);
+    let shots = film_shots(&clips, &reports, &[]);
+    let film = |id: &str, effects: Effects| {
+        let mut request = request(id, 30);
+        request.template = request.template.tuned(Pace::AsTemplate, effects);
+        plan_film(&request, &shots).unwrap()
+    };
+    let fast = film("speed-ramp", Effects::AsTemplate);
+    let ramped: Vec<_> = fast
+        .clips
+        .iter()
+        .filter(|c| c.ramp == SpeedRamp::Dip)
+        .collect();
+    assert!(!ramped.is_empty());
+    for clip in ramped {
+        let slowest = clip.ramp.slowest_pct(clip.speed_pct);
+        assert!(is_smooth(
+            slowest,
+            clip.rate,
+            request("speed-ramp", 30).rate
+        ));
+    }
+    let small = film("miniaturny-svet", Effects::AsTemplate);
+    assert!(
+        small
+            .clips
+            .iter()
+            .all(|c| c.effect == ClipEffect::Miniature)
+    );
+    let plain = film("miniaturny-svet", Effects::None);
+    assert!(plain.clips.iter().all(|c| c.effect == ClipEffect::None));
 }
 
 #[test]

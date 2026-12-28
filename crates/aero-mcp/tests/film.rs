@@ -283,6 +283,8 @@ async fn the_check_finds_what_is_wrong_with_a_film() {
             {"do": "add", "shot": "S1-01", "seconds": 3, "from": 1},
             {"do": "add", "shot": "S2-01", "seconds": 0.3},
             {"do": "add", "shot": "S3-01", "seconds": 2, "percent": 50},
+            {"do": "effect", "clip": "c2", "effect": "miniature"},
+            {"do": "transition", "clip": "c2", "transition": "whipleft", "transition_seconds": 0.5},
             {"do": "title", "text": "Hm", "at": 0, "seconds": 1},
         ]}),
     )
@@ -447,6 +449,21 @@ async fn a_persons_own_opening_is_used_changed_and_deleted() {
 
     studio.change_intro(&id, about("Iná")).unwrap();
     assert_eq!(card(&id).unwrap().name, "Iná");
+
+    // An opening without a place for the name leaves the name to the film.
+    let plain = IntroAbout {
+        title: None,
+        ..about("Bez názvu")
+    };
+    studio.change_intro(&id, plain).unwrap();
+    good(&c, "set_intro", json!({"intro": id})).await;
+    let project = good(&c, "get_project", json!({})).await;
+    assert_eq!(project["titles"].as_array().unwrap().len(), 1, "{project}");
+    assert_eq!(project["titles"][0]["text"], "Leto");
+    assert!(
+        (number(&project["titles"][0]["at"]) - 4.8).abs() < 0.1,
+        "{project}"
+    );
     studio.delete_intro(&id).unwrap();
     assert!(card(&id).is_none());
     assert_eq!(studio.delete_intro(&id), Err(IntroTrouble::Unknown));

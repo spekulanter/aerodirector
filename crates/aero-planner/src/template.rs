@@ -8,7 +8,7 @@ use aero_analysis::shots::ShotKind;
 use aero_api::ShotRole;
 use aero_core::{
     model::{CreativeLook, TransitionKind},
-    style::{Bars, TitleAnimation, TitlePosition, TitleStyle},
+    style::{Bars, ClipEffect, SpeedRamp, TitleAnimation, TitlePosition, TitleStyle, is_default},
 };
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +36,12 @@ pub struct Act {
     /// The high point of the music belongs to the start of this part.
     #[serde(default)]
     pub peak: bool,
+    /// How the speed changes inside the clips that have the frames for it.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub ramp: SpeedRamp,
+    /// What happens to the picture of every clip in this part.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub effect: ClipEffect,
 }
 
 fn normal_speed() -> Vec<u16> {
@@ -133,12 +139,17 @@ pub enum TemplateError {
 
 const MOODS: [&str; 5] = ["epic", "calm", "warm", "dark", "bright"];
 
-const BUNDLED: [&str; 8] = [
+const BUNDLED: [&str; 13] = [
     include_str!("../templates/odhalenie.json"),
     include_str!("../templates/zlata-hodina.json"),
     include_str!("../templates/pokojna-krajina.json"),
     include_str!("../templates/cestovatelsky-dennik.json"),
     include_str!("../templates/energia.json"),
+    include_str!("../templates/speed-ramp.json"),
+    include_str!("../templates/do-rytmu.json"),
+    include_str!("../templates/letny-den.json"),
+    include_str!("../templates/spomienky.json"),
+    include_str!("../templates/miniaturny-svet.json"),
     include_str!("../templates/filmova-drama.json"),
     include_str!("../templates/mesto-a-stavby.json"),
     include_str!("../templates/cisty-strih.json"),
@@ -176,18 +187,24 @@ impl Template {
                 Effects::None => {
                     act.hard_cuts = 100;
                     act.speeds = normal_speed();
+                    act.ramp = SpeedRamp::None;
+                    act.effect = ClipEffect::None;
                 }
                 Effects::AsTemplate => {}
                 Effects::Many => {
                     act.hard_cuts = act.hard_cuts.min(FEW_HARD_CUTS);
                     for kind in [
-                        TransitionKind::ZoomIn,
-                        TransitionKind::SmoothLeft,
-                        TransitionKind::SmoothRight,
+                        TransitionKind::ZoomThrough,
+                        TransitionKind::WhipLeft,
+                        TransitionKind::WhipRight,
+                        TransitionKind::LightLeak,
                     ] {
                         if !act.transitions.contains(&kind) {
                             act.transitions.push(kind);
                         }
+                    }
+                    if act.peak && act.effect == ClipEffect::None {
+                        act.effect = ClipEffect::Pulse;
                     }
                 }
             }

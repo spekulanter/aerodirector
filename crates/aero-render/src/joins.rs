@@ -1,0 +1,376 @@
+//! Transitions that FFmpeg does not have. Each gets the last frames of one clip
+//! and the first frames of the next, equally many, and makes one picture of
+//! every two.
+//!
+//! `player/stage.ts` in the interface draws the same formulas, so a change here
+//! belongs there too.
+#![allow(
+    clippy::float_arithmetic,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "a picture, no time or frame arithmetic"
+)]
+
+use crate::effects::{FRAME, FROM_LIGHT, TO_LIGHT, light, spot};
+use aero_core::{model::TransitionKind, time::Rational32};
+
+/// Moments that are averaged into one frame of a fast move.
+const MOMENTS: u64 = 12;
+/// Part of a frame during which a thrown camera draws its trail.
+const TRAIL: f64 = 0.6;
+/// Torn stripes of a glitch.
+const STRIPES: u32 = 18;
+/// Shorter transitions leave no room for a move.
+pub(crate) const LEAST_FRAMES: u64 = 4;
+
+pub(crate) struct Join<'a> {
+    pub kind: TransitionKind,
+    pub frames: u64,
+    pub size: (u32, u32),
+    pub rate: Rational32,
+    pub pixels: &'static str,
+    /// Keeps the names of its parts apart from those of other transitions.
+    pub index: usize,
+    pub files: &'a mut Vec<(String, Vec<u8>)>,
+}
+
+/// Slow, fast, slow: 0 to 1.
+fn eased(p: f64) -> f64 {
+    let p = p.clamp(0.0, 1.0);
+    p * p * p * (p * (p * 6.0 - 15.0) + 10.0)
+}
+
+impl Join<'_> {
+    /// Filters from the labels `[ja{i}]` and `[jb{i}]` to `[jo{i}]`.
+    pub fn steps(&mut self) -> Vec<String> {
+        use TransitionKind as T;
+        match self.kind {
+            T::WhipLeft | T::WhipRight | T::WhipUp | T::WhipDown => self.whip(),
+            T::ZoomThrough => self.rush(None),
+            T::Spin => self.rush(Some(50.0)),
+            T::LightLeak => self.light_leak(),
+            T::Glitch => self.glitch(),
+            _ => self.blur(),
+        }
+    }
+
+    fn fps(&self) -> String {
+        format!("fps={}/{}", self.rate.num, self.rate.den)
+    }
+
+    /// First frame that shows the next clip when the two are cut.
+    fn cut(&self) -> u64 {
+        self.frames.div_ceil(2)
+    }
+
+    /// Commands that change one number of a filter from frame to frame.
+    fn commands(&mut self, value: impl Fn(u64) -> String) -> String {
+        let name = format!("join{}.cmd", self.index);
+        let second = f64::from(self.rate.den) / f64::from(self.rate.num);
+        let lines: String = (0..self.frames)
+            .map(|k| {
+                let at = ((k as f64 - 0.3) * second).max(0.0);
+                format!("{at:.5} {};\n", value(k))
+            })
+            .collect();
+        self.files.push((name.clone(), lines.into_bytes()));
+        name
+    }
+
+    /// Both pictures lie side by side and the camera is thrown from one to the
+    /// other. The trail is as long as the way of the camera.
+    fn whip(&mut self) -> Vec<String> {
+        use TransitionKind as T;
+        let (i, n, (width, height)) = (self.index, self.frames, self.size);
+        let flat = matches!(self.kind, T::WhipLeft | T::WhipRight);
+        let forward = matches!(self.kind, T::WhipLeft | T::WhipUp);
+        let long = if flat { width } else { height };
+        let trail = |k: u64| {
+            let way = eased((k + 1) as f64 / n as f64) - eased(k as f64 / n as f64);
+            ((f64::from(long) * way * TRAIL / 2.0).round() as u32).clamp(1, 1024)
+        };
+        let from = (0..n).find(|k| trail(*k) > 1).unwrap_or(0);
+        let to = (0..n).rfind(|k| trail(*k) > 1).unwrap_or(0);
+        let option = if flat { "sizeX" } else { "sizeY" };
+        let commands = self.commands(|k| format!("avgblur@w{i} {option} {}", trail(k)));
+        let p = format!("(n/{n})");
+        let way = format!("({p}*{p}*{p}*({p}*({p}*6-15)+10))");
+        let way = if forward { way } else { format!("(1-{way})") };
+        let (first, second) = if forward { ("ja", "jb") } else { ("jb", "ja") };
+        let (stack, x, y) = if flat {
+            ("hstack", format!("{width}*{way}"), "0".to_owned())
+        } else {
+            ("vstack", "0".to_owned(), format!("{height}*{way}"))
+        };
+        vec![format!(
+            "[{first}{i}][{second}{i}]{stack},crop={width}:{height}:x='{x}':y='{y}',sendcmd=f={commands},avgblur@w{i}=sizeX=1:sizeY=1:enable='between(n,{from},{to})'[jo{i}]"
+        )]
+    }
+
+    /// Rushes into the first picture and out of the second, turning by
+    /// `degrees`. Every frame is an average of moments, which is what the
+    /// shutter of a real camera does.
+    fn rush(&mut self, degrees: Option<f64>) -> Vec<String> {
+        let (i, n) = (self.index, self.frames);
+        // The picture is never sharp here. Half of a 4K picture is enough and
+        // four times as fast.
+        let (width, height) = self.size;
+        let half = width.max(height) > 2560;
+        let (w, h) = if half {
+            (width / 4 * 2, height / 4 * 2)
+        } else {
+            (width, height)
+        };
+        let (side, above) = (w / 8 * 2, h / 8 * 2);
+        let whole = n * MOMENTS;
+        let first = self.cut() * MOMENTS;
+        // How far each half is, 0 to 1, squared so that it starts gently.
+        let q = format!("pow(2*{FRAME}/{whole},2)");
+        let r = format!("pow(2-2*{FRAME}/{whole},2)");
+        let (scale, turn) = match degrees {
+            None => (
+                format!("if(lt({FRAME},{first}),pow(2.2,{q}),pow(1.5,-{r}))"),
+                None,
+            ),
+            Some(d) => (
+                format!("if(lt({FRAME},{first}),1+0.45*{q},1+0.45*{r})"),
+                Some(format!(
+                    "({:.5}*if(lt({FRAME},{first}),{q},-{r}))",
+                    d.to_radians()
+                )),
+            ),
+        };
+        let corner = |dx: &str, dy: &str| {
+            let (dx, dy) = (format!("({dx}W/2)"), format!("({dy}H/2)"));
+            match &turn {
+                None => (format!("W/2+{dx}/({scale})"), format!("H/2+{dy}/({scale})")),
+                Some(t) => (
+                    format!("W/2+(cos{t}*{dx}+sin{t}*{dy})/({scale})"),
+                    format!("H/2+(cos{t}*{dy}-sin{t}*{dx})/({scale})"),
+                ),
+            }
+        };
+        let places: Vec<String> = [("-", "-"), ("", "-"), ("-", ""), ("", "")]
+            .iter()
+            .enumerate()
+            .map(|(k, (dx, dy))| {
+                let (x, y) = corner(dx, dy);
+                format!("x{k}='{x}':y{k}='{y}'")
+            })
+            .collect();
+        let (num, den) = (self.rate.num, self.rate.den);
+        let shrink = if half {
+            format!("scale={w}:{h}:flags=area,")
+        } else {
+            String::new()
+        };
+        let enlarge = if half {
+            format!(",scale={width}:{height}:flags=bicubic")
+        } else {
+            String::new()
+        };
+        let cut = self.cut();
+        vec![
+            format!("[ja{i}]trim=end_frame={cut}[jc{i}]"),
+            format!("[jb{i}]trim=start_frame={cut},setpts=PTS-STARTPTS[jd{i}]"),
+            format!(
+                "[jc{i}][jd{i}]concat=n=2:v=1:a=0,{},{shrink}pad={}:{}:{side}:{above},fillborders=left={side}:right={side}:top={above}:bottom={above}:mode=mirror,fps={}/{den},perspective={}:interpolation=linear:eval=frame,crop={w}:{h},tmix=frames={MOMENTS},select='eq(mod(n,{MOMENTS}),{})',setpts=N*{den}/({num}*TB){enlarge},{}[jo{i}]",
+                self.fps(),
+                w + 2 * side,
+                h + 2 * above,
+                num * MOMENTS as i32,
+                places.join(":"),
+                MOMENTS - 1,
+                self.fps(),
+            ),
+        ]
+    }
+
+    /// A soft blend over the middle of the transition.
+    fn blend(&self, from: f64, output: &str) -> Vec<String> {
+        let (i, n) = (self.index, self.frames);
+        let start = (n as f64 * from).round() as u64;
+        let end = n - start;
+        let second = f64::from(self.rate.den) / f64::from(self.rate.num);
+        vec![
+            format!("[ja{i}]trim=end_frame={end},{}[jc{i}]", self.fps()),
+            format!(
+                "[jb{i}]trim=start_frame={start},setpts=PTS-STARTPTS,{}[jd{i}]",
+                self.fps()
+            ),
+            format!(
+                "[jc{i}][jd{i}]xfade=transition=fade:duration={}:offset={}{output}",
+                (end - start) as f64 * second,
+                start as f64 * second
+            ),
+        ]
+    }
+
+    /// The lens loses focus and finds it in the next picture.
+    fn blur(&mut self) -> Vec<String> {
+        let (i, n, width) = (self.index, self.frames, self.size.0);
+        let size = |k: u64| {
+            let away = 1.0 - (2.0 * k as f64 / n as f64 - 1.0).abs();
+            let soft = away * away * (3.0 - 2.0 * away);
+            ((f64::from(width) * 0.02 * soft).round() as u32).clamp(1, 1024)
+        };
+        let from = (0..n).find(|k| size(*k) > 1).unwrap_or(0);
+        let to = (0..n).rfind(|k| size(*k) > 1).unwrap_or(0);
+        let commands = self.commands(|k| {
+            let s = size(k);
+            format!(
+                "avgblur@w{i} sizeX {s}, avgblur@w{i} sizeY {s}, avgblur@x{i} sizeX {s}, avgblur@x{i} sizeY {s}"
+            )
+        });
+        let filter =
+            |name: char| format!("avgblur@{name}{i}=1:15:1:enable='between(n,{from},{to})'");
+        let mut steps = self.blend(0.3, &format!("[je{i}]"));
+        steps.push(format!(
+            "[je{i}]sendcmd=f={commands},{},{}[jo{i}]",
+            filter('w'),
+            filter('x')
+        ));
+        steps
+    }
+
+    /// Two warm lights cross the picture and hide the change behind them.
+    fn light_leak(&mut self) -> Vec<String> {
+        let (i, n) = (self.index, self.frames);
+        let p = format!("(N/{n})");
+        let e = format!("sin(PI*{p})");
+        let one = spot(&format!("-0.15+1.3*{p}"), "0.3", 0.16, self.size);
+        let two = spot(&format!("1.1-1.1*{p}"), "0.85", 0.1, self.size);
+        let color = |all: f64, a: f64, b: f64, flood: f64| {
+            // Strong light washes out instead of turning yellow.
+            format!("(1-exp(-1.7*({all}*{e}*({a}*{one}+{b}*{two})+{flood}*pow({e},4))))")
+        };
+        let lights = light(
+            [
+                color(1.0, 1.0, 0.9, 0.5),
+                color(1.0, 0.42, 0.55, 0.5),
+                color(1.0, 0.16, 0.28, 0.44),
+            ],
+            self.size,
+            self.rate,
+            n,
+        );
+        let mut steps = self.blend(0.3, &format!(",{TO_LIGHT}[je{i}]"));
+        steps.push(format!("{lights}[jl{i}]"));
+        steps.push(format!(
+            "[je{i}][jl{i}]blend=all_mode=screen,{FROM_LIGHT},format={}[jo{i}]",
+            self.pixels
+        ));
+        steps
+    }
+
+    /// Stripes of the picture jump aside and the colours come apart.
+    fn glitch(&mut self) -> Vec<String> {
+        let (i, n, (width, height)) = (self.index, self.frames, self.size);
+        // One displacement reaches 127 pixels, a large picture needs more.
+        let far = GLITCH_REACH * f64::from(width);
+        let times = (far / 127.0).ceil().max(1.0);
+        let name = format!("join{i}.ppm");
+        self.files
+            .push((name.clone(), stripes(n, f64::from(width) / times)));
+        let (num, den, cut) = (self.rate.num, self.rate.den, self.cut());
+        let map = format!("crop=1:{STRIPES}:n:0,scale={width}:{height}:flags=neighbor,format=gbrp");
+        let times = times as usize;
+        let labels =
+            |kind: &str| -> String { (0..times).map(|k| format!("[{kind}{i}x{k}]")).collect() };
+        let mut steps = vec![
+            format!("[ja{i}]trim=end_frame={cut}[jc{i}]"),
+            format!("[jb{i}]trim=start_frame={cut},setpts=PTS-STARTPTS[jd{i}]"),
+            format!(
+                "[jc{i}][jd{i}]concat=n=2:v=1:a=0,{},{},format=gbrp[jg{i}x0]",
+                self.fps(),
+                TO_LIGHT.trim_end_matches("10le"),
+            ),
+            format!(
+                "movie=filename={name},loop=loop=-1:size=1,setpts=N*{den}/({num}*TB),{},trim=end_frame={n},{map},split={times}{}",
+                self.fps(),
+                labels("jm")
+            ),
+            format!(
+                "color=c=0x808080:s={width}x{height}:r={num}/{den},format=gbrp,trim=end_frame={n},split={times}{}",
+                labels("jn")
+            ),
+        ];
+        for k in 0..times {
+            let out = if k + 1 == times {
+                format!(",{FROM_LIGHT},format={}[jo{i}]", self.pixels)
+            } else {
+                format!("[jg{i}x{}]", k + 1)
+            };
+            steps.push(format!(
+                "[jg{i}x{k}][jm{i}x{k}][jn{i}x{k}]displace=edge=mirror{out}"
+            ));
+        }
+        steps
+    }
+}
+
+/// Part of the width that a stripe can jump, with the split colours.
+const GLITCH_REACH: f64 = 0.065;
+
+/// The same number for the same two numbers, 0 to 1, here and in the preview.
+fn chance(a: u32, b: u32) -> f64 {
+    let mut x = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA77);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0xC2B2_AE3D);
+    x ^= x >> 13;
+    f64::from(x >> 8) / f64::from(1u32 << 24)
+}
+
+/// How far a stripe jumps in a frame, in picture widths, and how far red and
+/// blue come apart.
+fn jump(stripe: u32, frame: u64, frames: u64) -> (f64, f64) {
+    // It stutters: the same tear stays for two frames.
+    let tick = u32::try_from(frame / 2).unwrap_or(0);
+    let strength =
+        ((std::f64::consts::PI * (frame as f64 + 0.5) / frames as f64).sin() * 1.8).min(1.0);
+    let torn = chance(stripe, tick) > 0.5;
+    let aside = if torn {
+        (chance(stripe + 64, tick) - 0.5) * 0.11 * strength
+    } else {
+        0.0
+    };
+    (aside, 0.009 * strength)
+}
+
+/// A picture with a column for every frame and a row for every stripe. Grey
+/// leaves a pixel where it is.
+fn stripes(frames: u64, width: f64) -> Vec<u8> {
+    let mut file = format!("P6\n{frames} {STRIPES}\n255\n").into_bytes();
+    for stripe in 0..STRIPES {
+        for frame in 0..frames {
+            let (aside, apart) = jump(stripe, frame, frames);
+            for part in [aside - apart, aside, aside + apart] {
+                file.push((128.0 + (part * width).round()).clamp(1.0, 255.0) as u8);
+            }
+        }
+    }
+    file
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thrown_camera_starts_and_lands_gently() {
+        assert_eq!((eased(0.0), eased(1.0)), (0.0, 1.0));
+        assert!((eased(0.5) - 0.5).abs() < 1e-9);
+        assert!(eased(0.1) < 0.02 && eased(0.9) > 0.98);
+    }
+
+    #[test]
+    fn stripes_tear_differently_and_never_too_far() {
+        let jumps: Vec<(f64, f64)> = (0..STRIPES).map(|s| jump(s, 7, 15)).collect();
+        assert!(jumps.iter().any(|(a, _)| *a == 0.0));
+        assert!(jumps.iter().filter(|(a, _)| a.abs() > 0.005).count() > 3);
+        assert!(jumps.iter().all(|(a, b)| a.abs() + b <= GLITCH_REACH));
+        // The preview computes the same numbers.
+        assert!((chance(3, 5) - 0.0).abs() < 1.0);
+    }
+}

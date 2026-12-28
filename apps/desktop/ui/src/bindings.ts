@@ -724,7 +724,7 @@ from: number;
 /**
  * Length, counted in frames of the film.
  */
-frames: number; speed_pct: number; ramp: SpeedRamp; motion: ClipMotion; look: CreativeLook; adjust: ColorAdjust; transition_frames: number; transition_kind: TransitionKind; protected: boolean }
+frames: number; speed_pct: number; ramp: SpeedRamp; motion: ClipMotion; effect: ClipEffect; look: CreativeLook; adjust: ColorAdjust; transition_frames: number; transition_kind: TransitionKind; protected: boolean }
 export type ArrangedMusic = { file_path: string; volume_db: number;
 /**
  * Milliseconds into the track where the film starts.
@@ -750,9 +750,41 @@ export type Bars = "none" |
  */
 "cinema"
 /**
- * A slow digital camera move inside the frame, for shots that stand still.
+ * Something that happens to the picture for the whole clip.
  */
-export type ClipMotion = "none" | "push_in" | "pull_out" | "drift_left" | "drift_right" | "drift_up" | "drift_down"
+export type ClipEffect = "none" |
+/**
+ * A small zoom on every beat of the music.
+ */
+"pulse" |
+/**
+ * A short shake on every beat of the music.
+ */
+"shake" |
+/**
+ * Sharp only in a band, so the land looks like a model.
+ */
+"miniature" |
+/**
+ * Bright parts glow softly.
+ */
+"dream" |
+/**
+ * Warm sunlight falls into the lens from a corner.
+ */
+"sunlight"
+/**
+ * A digital camera move inside the frame, for shots that stand still.
+ */
+export type ClipMotion = "none" | "push_in" | "pull_out" | "drift_left" | "drift_right" | "drift_up" | "drift_down" |
+/**
+ * A sudden zoom at the start of the clip.
+ */
+"snap_in" |
+/**
+ * The horizon slowly tilts to one side.
+ */
+"roll_left" | "roll_right"
 export type CodecName = "h264" | "h265" | "av1" | "pro_res"
 /**
  * Manual colour adjustments, each from -100 to 100 with 0 meaning untouched.
@@ -904,7 +936,7 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
 /**
  * Set the slow digital camera move of one clip.
  */
-{ type: "set_motion"; clip_id: string; motion: ClipMotion } |
+{ type: "set_motion"; clip_id: string; motion: ClipMotion } | { type: "set_effect"; clip_id: string; effect: ClipEffect } |
 /**
  * Set the colour adjustments of one clip.
  */
@@ -1296,7 +1328,19 @@ export type SpeedRamp = "none" |
 /**
  * Starts at one and a half times the clip's speed and ends at half of it.
  */
-"slow_down"
+"slow_down" |
+/**
+ * Rushes in, slows down in the middle and rushes out again.
+ */
+"dip" |
+/**
+ * Slow at both ends and fast in the middle.
+ */
+"surge" |
+/**
+ * Plays through the clip and holds its last picture for the rest.
+ */
+"freeze"
 /**
  * A native source timestamp: `ticks * time_base` seconds.
  *
@@ -1309,7 +1353,7 @@ export type TimelineClip = { clip_id: string; media_id: string; sequence_start: 
 /**
  * Constant playback speed in percent (100 = normal).
  */
-speed_pct: number; protected: boolean; muted: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number; transition_kind: TransitionKind; look?: CreativeLook; ramp?: SpeedRamp; motion?: ClipMotion; adjust?: ColorAdjust }
+speed_pct: number; protected: boolean; muted: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number; transition_kind: TransitionKind; look?: CreativeLook; ramp?: SpeedRamp; motion?: ClipMotion; effect: ClipEffect; adjust?: ColorAdjust }
 export type TimelineTitle = { clip_id: string; text: string; design: TitleDesign; sequence_start: number; duration: number; protected: boolean }
 export type TimelineView = { clips: TimelineClip[]; titles?: TimelineTitle[]; style?: FilmStyle; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
 /**
@@ -1389,7 +1433,31 @@ wave: number[] }
 /**
  * Per-clip transition style. Every variant maps to a fixed renderer filter name.
  */
-export type TransitionKind = "fade" | "wipeleft" | "wiperight" | "wipeup" | "wipedown" | "slideleft" | "slideright" | "slideup" | "slidedown" | "fadeblack" | "fadewhite" | "dissolve" | "circleopen" | "circleclose" | "radial" | "zoomin" | "pixelize" | "smoothleft" | "smoothright"
+export type TransitionKind = "fade" | "wipeleft" | "wiperight" | "wipeup" | "wipedown" | "slideleft" | "slideright" | "slideup" | "slidedown" | "fadeblack" | "fadewhite" | "dissolve" | "circleopen" | "circleclose" | "radial" | "zoomin" | "pixelize" | "smoothleft" | "smoothright" |
+/**
+ * The camera is thrown to the side and lands in the next clip.
+ */
+"whipleft" | "whipright" | "whipup" | "whipdown" |
+/**
+ * Rushes into the picture and out of the next one, with motion blur.
+ */
+"zoomthrough" |
+/**
+ * The same with a turn.
+ */
+"spin" |
+/**
+ * Loses focus and finds it in the next clip.
+ */
+"blur" |
+/**
+ * Warm light burns over the cut.
+ */
+"lightleak" |
+/**
+ * Torn stripes and split colours.
+ */
+"glitch"
 export type Waveform = {
 /**
  * Peak level per bucket, 0 (silence) to 255 (full scale).

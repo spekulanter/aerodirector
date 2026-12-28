@@ -7,13 +7,17 @@
 
 use crate::{
     AudioMode, BackgroundMusicSpec, DecodeMode, Fit, MediaQuality, MediaResolver, RenderError,
-    RenderGraph, RenderSegment, RenderSettings, color::Grade, titles,
+    RenderGraph, RenderSegment, RenderSettings,
+    color::Grade,
+    effects::{self, Shown},
+    joins::{Join, LEAST_FRAMES},
+    titles,
 };
 use aero_api::{MediaDescriptor, MediaRole, edge_counts};
 use aero_core::{
     ids::MediaId,
     model::CreativeLook,
-    style::{Bars, ClipMotion, ColorAdjust, SpeedRamp},
+    style::{Bars, ClipEffect, ClipMotion, ColorAdjust, SpeedRamp},
     time::Rational32,
 };
 use std::collections::BTreeMap;
@@ -23,8 +27,6 @@ use std::collections::BTreeMap;
 const BGM_FADE_OUT_SECS: f64 = 2.0;
 /// Folder with the title fonts, beside the script.
 pub(crate) const FONTS: &str = "fonts";
-/// How much closer a digital move gets, in percent.
-const MOTION_PERCENT: u32 = 8;
 
 /// A filter graph and the small files it reads.
 pub(crate) struct Script {
@@ -96,8 +98,14 @@ fn grade(graph: &RenderGraph, segment: &RenderSegment, role: MediaRole) -> Grade
             100,
         );
     }
+    let mut adjust = segment.adjust;
+    if segment.effect == ClipEffect::Miniature {
+        // Models are painted in strong colours.
+        adjust.saturation = adjust.saturation.saturating_add(28).min(100);
+        adjust.contrast = adjust.contrast.saturating_add(12).min(100);
+    }
     Grade::new(
-        segment.adjust,
+        adjust,
         segment.look,
         graph.adjust,
         graph.look,
@@ -117,6 +125,7 @@ fn needs_software_frames(graph: &RenderGraph, videos: &[&MediaDescriptor]) -> bo
             .any(|(index, (s, video))| {
                 (index > 0 && s.transition_in_frames > 0)
                     || s.motion != ClipMotion::None
+                    || s.effect != ClipEffect::None
                     || !grade(graph, s, video.role).is_neutral()
             })
 }
@@ -178,6 +187,7 @@ pub(crate) fn build(
     let mut steps: Vec<String> = Vec::new();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut tables: BTreeMap<Grade, String> = BTreeMap::new();
+    let beats = beat_frames(graph, media, bgm);
 
     for (i, (segment, video)) in graph.segments.iter().zip(&videos).enumerate() {
         let grade = grade(graph, segment, video.role);
@@ -194,13 +204,20 @@ pub(crate) fn build(
         let chain = if decode_mode == DecodeMode::Cuda {
             cuda_chain(segment, video, size)
         } else {
-            picture_chain(
-                segment,
-                video,
-                &style,
-                tail_frames(&graph.segments, i),
-                table.as_deref(),
-            )
+            let tail = tail_frames(&graph.segments, i);
+            let first = u64::try_from(segment.sequence_first_frame).unwrap_or(0);
+            let shown = Shown {
+                size,
+                rate: graph.frame_rate,
+                pixels: style.pixels,
+                frames: segment.frame_count + tail,
+                hits: &effects::hits(&beats, first, segment.frame_count + tail, graph.frame_rate),
+            };
+            let mut chain = picture_chain(segment, video, &style, tail, table.as_deref(), &shown);
+            if let Some(more) = effects::finish(segment.effect, i, &shown, &mut files) {
+                chain.push_str(&format!(",{more}"));
+            }
+            chain
         };
         steps.push(format!("[{i}:v:0]{chain}[v{i}]"));
         if sound {
@@ -233,7 +250,7 @@ pub(crate) fn build(
         .skip(1)
         .any(|s| s.transition_in_frames > 0);
     if blended {
-        join_with_transitions(graph, film, &seconds, &mut steps);
+        join_with_transitions(graph, &style, film, &seconds, &mut steps, &mut files);
         if sound {
             steps.push(format!("{}concat=n={count}:v=0:a=1[outa]", labels('a')));
         }
@@ -278,6 +295,31 @@ pub(crate) fn build(
     })
 }
 
+/// Frames of the film on which a beat of the music falls.
+fn beat_frames(
+    graph: &RenderGraph,
+    media: &[MediaDescriptor],
+    bgm: Option<&BackgroundMusicSpec>,
+) -> Vec<u64> {
+    let Some(music) = bgm else { return Vec::new() };
+    let under = music_frames(graph, media);
+    let (num, den) = (
+        i128::from(graph.frame_rate.num),
+        i128::from(graph.frame_rate.den),
+    );
+    let flicks = i128::from(aero_core::time::FLICKS_PER_SECOND);
+    music
+        .beats_ms
+        .iter()
+        .filter_map(|ms| {
+            let since = i128::from(*ms) * flicks / 1000 - i128::from(music.start.0);
+            let frame = (since * num * 2 + flicks * den).div_euclid(2 * flicks * den);
+            let at = u64::try_from(frame).ok()? + under.start;
+            (at < under.end).then_some(at)
+        })
+        .collect()
+}
+
 /// One clip decoded on the graphics card and kept there.
 fn cuda_chain(s: &RenderSegment, m: &MediaDescriptor, (width, height): (u32, u32)) -> String {
     let resize = if m.resolution.width == width && m.resolution.height == height {
@@ -302,13 +344,15 @@ fn picture_chain(
     style: &Style,
     tail: u64,
     table: Option<&str>,
+    shown: &Shown<'_>,
 ) -> String {
     let ((width, height), rate, pixels) = (style.size, style.rate, style.pixels);
     let span = s.source_end_frame - s.source_first_frame;
     let extra = extra_source_frames(s, m, rate, tail);
     // A digital move enlarges the picture, so it starts from more pixels when
     // the source has them.
-    let moving = s.motion != ClipMotion::None;
+    let camera = effects::camera(s.motion, s.effect, shown);
+    let moving = camera.is_some();
     let (w, h) = if moving && m.resolution.width * 5 >= width * 6 {
         (width / 8 * 10, height / 8 * 10)
     } else {
@@ -338,14 +382,19 @@ fn picture_chain(
         rate.den,
     );
     let frames = s.frame_count + tail;
-    if tail > 0 {
+    let held = if s.ramp == SpeedRamp::Freeze {
+        frames
+    } else {
+        tail
+    };
+    if held > 0 {
         // The last frame is held when the source ends before the transition.
         chain.push_str(&format!(
-            ",tpad=stop_mode=clone:stop={tail},trim=end_frame={frames}"
+            ",tpad=stop_mode=clone:stop={held},trim=end_frame={frames}"
         ));
     }
-    if moving {
-        chain.push_str(&format!(",{}", motion_filter(s.motion, frames)));
+    if let Some(camera) = camera {
+        chain.push_str(&format!(",{camera}"));
         if (w, h) != (width, height) {
             chain.push_str(&format!(",scale={width}:{height}"));
         }
@@ -360,10 +409,11 @@ fn picture_chain(
 
 /// Source frames after the clip's out point that the transition can use.
 fn extra_source_frames(s: &RenderSegment, m: &MediaDescriptor, rate: Rational32, tail: u64) -> i64 {
-    if tail == 0 {
+    if tail == 0 || s.ramp == SpeedRamp::Freeze {
         return 0;
     }
-    let end_speed = i128::from(s.speed_pct) * i128::from(100 + s.ramp.bend_pct()) / 100;
+    let bend = s.ramp.bends_pct().last().copied().unwrap_or(0);
+    let end_speed = i128::from(s.speed_pct) * i128::from(100 + bend) / 100;
     let wanted = i128::from(tail) * end_speed * i128::from(m.frame_rate.num) * i128::from(rate.den)
         / (100 * i128::from(m.frame_rate.den) * i128::from(rate.num))
         + 1;
@@ -377,17 +427,29 @@ fn extra_source_frames(s: &RenderSegment, m: &MediaDescriptor, rate: Rational32,
 /// unevenly.
 fn video_setpts(s: &RenderSegment, source: Rational32) -> String {
     let (num, den, speed) = (source.num, source.den, s.speed_pct);
-    if s.ramp != SpeedRamp::None {
-        // Speed runs in a straight line from 1-k to 1+k of the average, so the
-        // source position is (1-k)u + ku² of the clip at the fraction u of its
-        // length. This is that curve solved for u. After the out point the
-        // clip keeps its final speed.
-        let span = s.source_end_frame - s.source_first_frame;
-        let length = format!("({span}*{den}*100/({num}*{speed}))");
-        let k = format!("({}/100)", s.ramp.bend_pct());
-        return format!(
-            "'if(lt(N,{span}),(sqrt((1-{k})*(1-{k})+4*{k}*N/{span})-(1-{k}))/(2*{k}),1+(N-{span})/({span}*(1+{k})))*{length}/TB'"
-        );
+    let span = s.source_end_frame - s.source_first_frame;
+    let length = format!("({span}*{den}*100/({num}*{speed}))");
+    if s.ramp == SpeedRamp::Freeze {
+        // Faster than the average, so that there is time to stand still.
+        return format!("N*{}*{length}/(100*{span}*TB)", SpeedRamp::FREEZE_MOVES_PCT);
+    }
+    let bends = s.ramp.bends_pct();
+    if let Some(end) = bends.last() {
+        // Inside a part the speed runs in a straight line from 1-k to 1+k of
+        // the average, so the source position is (1-k)u + ku² of the part at
+        // the fraction u of its length. This is that curve solved for u. After
+        // the out point the clip keeps its final speed.
+        let parts = bends.len();
+        let mut curve = format!("1+(N-{span})/({span}*(1+({end}/100)))");
+        for (i, bend) in bends.iter().enumerate().rev() {
+            let k = format!("({bend}/100)");
+            let inside = format!("(N*{parts}/{span}-{i})");
+            curve = format!(
+                "if(lt(N*{parts},{span}*{}),({i}+(sqrt((1-{k})*(1-{k})+4*{k}*{inside})-(1-{k}))/(2*{k}))/{parts},{curve})",
+                i + 1
+            );
+        }
+        return format!("'({curve})*{length}/TB'");
     }
     if speed == 100 {
         "PTS-STARTPTS".to_string()
@@ -396,41 +458,20 @@ fn video_setpts(s: &RenderSegment, source: Rational32) -> String {
     }
 }
 
-/// A slow digital camera move over `frames` frames. The corners of the visible
-/// part move by fractions of a pixel, so the picture never steps.
-fn motion_filter(motion: ClipMotion, frames: u64) -> String {
-    let last = frames.saturating_sub(1).max(1);
-    let p = format!("min(on/{last},1)");
-    // Part of the width and height that is cut off, and where the visible part
-    // sits inside it (0.5 is the middle).
-    let most = format!("({MOTION_PERCENT}/{})", 100 + MOTION_PERCENT);
-    let (cut, x, y) = match motion {
-        ClipMotion::None => ("0".into(), "0.5".into(), "0.5".into()),
-        ClipMotion::PushIn => (format!("{most}*{p}"), "0.5".into(), "0.5".into()),
-        ClipMotion::PullOut => (format!("{most}*(1-{p})"), "0.5".into(), "0.5".into()),
-        ClipMotion::DriftLeft => (most, format!("(1-{p})"), "0.5".into()),
-        ClipMotion::DriftRight => (most, p, "0.5".into()),
-        ClipMotion::DriftUp => (most, "0.5".into(), format!("(1-{p})")),
-        ClipMotion::DriftDown => (most, "0.5".to_string(), p),
-    };
-    let left = format!("W*{cut}*{x}");
-    let right = format!("W-W*{cut}*(1-{x})");
-    let top = format!("H*{cut}*{y}");
-    let bottom = format!("H-H*{cut}*(1-{y})");
-    format!(
-        "perspective=x0='{left}':y0='{top}':x1='{right}':y1='{top}':x2='{left}':y2='{bottom}':x3='{right}':y3='{bottom}':interpolation=cubic:eval=frame"
-    )
-}
-
 /// Blend or cut the clips together. A transition runs over the first frames of
 /// its clip while the clip before plays on, so every cut stays on its frame.
 fn join_with_transitions(
     graph: &RenderGraph,
+    style: &Style,
     film: &str,
     seconds: &dyn Fn(u64) -> f64,
     steps: &mut Vec<String>,
+    files: &mut Vec<(String, Vec<u8>)>,
 ) {
     let last = graph.segments.len() - 1;
+    // concat outputs a 1/1000000 timebase, but a later blend needs both inputs
+    // on the frame timebase, so conform the result with fps.
+    let fps = format!("fps={}/{}", graph.frame_rate.num, graph.frame_rate.den);
     let mut before = "[v0]".to_string();
     let mut frames = graph.segments[0].frame_count;
     for (i, s) in graph.segments.iter().enumerate().skip(1) {
@@ -440,22 +481,56 @@ fn join_with_transitions(
             format!("[j{i}]")
         };
         let blend = s.transition_in_frames.min(s.frame_count);
-        if blend > 0 {
-            // The closed enum maps to a fixed filter name; no free-form text
-            // reaches FFmpeg.
+        // The closed enum maps to a fixed filter name; no free-form text
+        // reaches FFmpeg.
+        let name = s.transition_kind.xfade_name();
+        if blend > 0 && (name.is_some() || blend < LEAST_FRAMES) {
             steps.push(format!(
                 "{before}[v{i}]xfade=transition={}:duration={}:offset={}{out}",
-                s.transition_kind.xfade_name(),
+                name.unwrap_or("fade"),
                 seconds(blend),
                 seconds(frames),
             ));
-        } else {
-            // concat outputs a 1/1000000 timebase, but a later xfade needs both
-            // inputs on the frame timebase, so conform the result with fps.
+        } else if blend > 0 {
+            // Only the frames of the transition take the slow way.
+            let rest = s.frame_count + tail_frames(&graph.segments, i) - blend;
+            let (parts, after) = if rest > 0 {
+                (3, format!("[jr{i}]"))
+            } else {
+                (2, String::new())
+            };
+            steps.push(format!("{before}split[jp{i}][jq{i}]"));
+            steps.push(format!("[jp{i}]trim=end_frame={frames}[jh{i}]"));
             steps.push(format!(
-                "{before}[v{i}]concat=n=2:v=1:a=0,fps={}/{}{out}",
-                graph.frame_rate.num, graph.frame_rate.den
+                "[jq{i}]trim=start_frame={frames}:end_frame={},setpts=PTS-STARTPTS,{fps}[ja{i}]",
+                frames + blend
             ));
+            if rest > 0 {
+                steps.push(format!("[v{i}]split[js{i}][jt{i}]"));
+                steps.push(format!("[js{i}]trim=end_frame={blend}[jb{i}]"));
+                steps.push(format!(
+                    "[jt{i}]trim=start_frame={blend},setpts=PTS-STARTPTS[jr{i}]"
+                ));
+            } else {
+                steps.push(format!("[v{i}]null[jb{i}]"));
+            }
+            steps.extend(
+                Join {
+                    kind: s.transition_kind,
+                    frames: blend,
+                    size: style.size,
+                    rate: style.rate,
+                    pixels: style.pixels,
+                    index: i,
+                    files,
+                }
+                .steps(),
+            );
+            steps.push(format!(
+                "[jh{i}][jo{i}]{after}concat=n={parts}:v=1:a=0,{fps}{out}"
+            ));
+        } else {
+            steps.push(format!("{before}[v{i}]concat=n=2:v=1:a=0,{fps}{out}"));
         }
         frames += s.frame_count;
         before = out;

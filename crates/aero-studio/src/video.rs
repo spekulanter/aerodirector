@@ -131,7 +131,7 @@ impl Studio {
         }
     }
 
-    fn start(&self, key: &str, film: Film, path: &Path) {
+    fn start(&self, key: &str, mut film: Film, path: &Path) {
         let mut current = self.video.0.lock();
         let ready = path.is_file();
         if let Some(c) = current.as_ref().filter(|c| c.key == key) {
@@ -155,6 +155,9 @@ impl Studio {
         drop(current);
         if ready {
             return;
+        }
+        if let Some(music) = film.music.as_mut() {
+            music.beats_ms = self.beats_for(&music.file_path, &film.graph);
         }
         let shared = self.video.0.clone();
         let ffmpeg = self.places().ffmpeg.clone();
@@ -220,6 +223,7 @@ fn prepare(session: &ProjectSession) -> Result<(String, Film), VideoError> {
         file_path: m.file_path.clone(),
         volume_db: m.volume_db,
         start: m.start,
+        beats_ms: Vec::new(),
     });
     Ok((
         fingerprint(&parts),

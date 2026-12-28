@@ -62,6 +62,7 @@ export function planDemo(film: Film, order: Order, shots: Shot[], videos: Video[
         transition: soft ? 'dissolve' : 'none',
         transitionFrames: soft ? Math.min(18, Math.round((end - start) / 4)) : 0,
         motion: found.move === 'still' ? 'push_in' : 'none',
+        effect: 'none',
       };
       made = { ...made, clips: [...made.clips, clip] };
       at += beats;

@@ -6,7 +6,7 @@
   "acts": [
     {"name": "opening", "share": 20, "beats": [8], "roles": ["opening"], "moves": ["still", "pan_left", "pan_right"], "hard_cuts": 0, "transitions": ["fade"]},
     {"name": "build", "share": 34, "beats": [8, 4], "roles": ["build", "detail"], "moves": ["pan_left", "pan_right", "forward", "push_in"], "hard_cuts": 25, "transitions": ["dissolve", "fade"]},
-    {"name": "peak", "share": 28, "beats": [8], "roles": ["hero"], "moves": ["forward", "pull_out", "pan_left", "pan_right"], "hard_cuts": 20, "transitions": ["dissolve"], "peak": true},
+    {"name": "peak", "share": 28, "beats": [8], "roles": ["hero"], "moves": ["forward", "pull_out", "pan_left", "pan_right"], "hard_cuts": 20, "transitions": ["dissolve"], "peak": true, "effect": "sunlight"},
     {"name": "closing", "share": 18, "beats": [8], "roles": ["closing"], "moves": ["still", "pull_out", "backward"], "hard_cuts": 0, "transitions": ["fade"]}
   ],
   "look": "golden_hour", "look_strength": 85, "grain": 12, "vignette": 26, "bars": "none",

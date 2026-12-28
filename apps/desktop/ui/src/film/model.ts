@@ -3,7 +3,7 @@
 // video. Seconds appear only in texts.
 
 import type { ColorAdjust, Look } from '../player/grade.ts';
-import type { Motion, Transition } from '../player/stage.ts';
+import type { Effect, Motion, Transition } from '../player/stage.ts';
 
 export interface Rate {
   num: number;
@@ -60,7 +60,9 @@ export interface Shot {
   pictures: string[];
 }
 
-export type Ramp = 'none' | 'speed_up' | 'slow_down';
+export const RAMPS = ['none', 'speed_up', 'slow_down', 'dip', 'surge', 'freeze'] as const;
+/** How the speed changes inside a clip. */
+export type Ramp = (typeof RAMPS)[number];
 
 export interface Clip {
   id: string;
@@ -74,6 +76,7 @@ export interface Clip {
   percent: number;
   ramp: Ramp;
   motion: Motion;
+  effect: Effect;
   transition: Transition;
   transitionFrames: number;
   look: Look;
@@ -223,23 +226,56 @@ export function clipAt(film: Film, frame: number): Placed | null {
   return placed(film).findLast((p) => p.at <= frame) ?? null;
 }
 
+/** Parts of equal length: how much faster than the average each one ends. */
+const BENDS: Partial<Record<Ramp, readonly number[]>> = {
+  speed_up: [0.5],
+  slow_down: [-0.5],
+  dip: [-0.6, 0.6],
+  surge: [0.6, -0.6],
+};
+/** How much of the clip moves before it freezes. */
+const FREEZE_MOVES = 0.7;
+
+/** Which part of its video a clip shows after the part `u` of its length. */
+export function progress(ramp: Ramp, u: number): number {
+  if (u <= 0) return 0;
+  if (ramp === 'freeze') return Math.min(1, u / FREEZE_MOVES);
+  const bends = BENDS[ramp];
+  if (!bends) return u;
+  // After the out point a clip keeps its final speed.
+  if (u > 1) return 1 + (u - 1) * (1 + bends.at(-1)!);
+  const i = Math.min(bends.length - 1, Math.floor(u * bends.length));
+  const v = u * bends.length - i;
+  const k = bends[i]!;
+  return (i + (1 - k) * v + k * v * v) / bends.length;
+}
+
 /** Frame of the video shown `local` frames into the clip (may be fractional
  * while a ramp runs; the player seeks by time). */
 export function sourceFrame(clip: Clip, local: number, film: Rate, video: Rate): number {
   const span = (clip.frames * clip.percent * video.num * film.den) / (100 * film.num * video.den);
-  const u = clip.frames > 0 ? local / clip.frames : 0;
-  if (clip.ramp === 'none' || u <= 0) return clip.from + span * Math.max(0, u);
-  const k = clip.ramp === 'speed_up' ? 0.5 : -0.5;
-  // After the out point a clip keeps its final speed.
-  if (u > 1) return clip.from + span * (1 + (u - 1) * (1 + k));
-  return clip.from + span * ((1 - k) * u + k * u * u);
+  return clip.from + span * progress(clip.ramp, clip.frames > 0 ? local / clip.frames : 0);
 }
 
-/** Playback speed at that moment, 1 for normal. */
+/** Playback speed at that moment, 1 for normal and 0 for a frozen picture. */
 export function speedAt(clip: Clip, local: number): number {
-  const k = clip.ramp === 'none' ? 0 : clip.ramp === 'speed_up' ? 0.5 : -0.5;
+  const average = clip.percent / 100;
   const u = Math.min(1, Math.max(0, clip.frames > 0 ? local / clip.frames : 0));
-  return (clip.percent / 100) * (1 - k + 2 * k * u);
+  if (clip.ramp === 'freeze') return u < FREEZE_MOVES ? average / FREEZE_MOVES : 0;
+  const bends = BENDS[clip.ramp];
+  if (!bends) return average;
+  const i = Math.min(bends.length - 1, Math.floor(u * bends.length));
+  const k = bends[i]!;
+  return average * (1 - k + 2 * k * (u * bends.length - i));
+}
+
+/** Frames of the film on which a beat of its music falls. */
+export function beatFrames(film: Film, track: Track | undefined, { from, to }: Span): number[] {
+  const { music } = film;
+  if (!music || !track) return [];
+  return track.beats
+    .map((ms) => Math.floor(((ms - music.start) * film.rate.num) / (1000 * film.rate.den) + 0.5) + from)
+    .filter((frame) => frame >= from && frame < to);
 }
 
 export const seconds = (frames: number, rate: Rate) => (frames * rate.den) / rate.num;

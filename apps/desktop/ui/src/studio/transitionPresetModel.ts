@@ -51,6 +51,15 @@ export const TRANSITION_KIND_LABELS: Record<TransitionKind, string> = {
   pixelize: 'Pixelate',
   smoothleft: 'Soft Wipe Left',
   smoothright: 'Soft Wipe Right',
+  whipleft: 'Whip left',
+  whipright: 'Whip right',
+  whipup: 'Whip up',
+  whipdown: 'Whip down',
+  zoomthrough: 'Zoom through',
+  spin: 'Spin',
+  blur: 'Blur',
+  lightleak: 'Light leak',
+  glitch: 'Glitch',
 };
 
 export type TransitionPresetAction =

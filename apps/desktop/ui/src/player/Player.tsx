@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { clipAt, milliseconds, musicSpan, sourceFrame, speedAt } from '../film/model.ts';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { beatFrames, clipAt, milliseconds, musicSpan, seconds, sourceFrame, speedAt } from '../film/model.ts';
 import type { Clip, Film, Placed, Span, Track, Video } from '../film/model.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Clock } from './clock.ts';
+import { hits } from './effects.ts';
 import { NO_ADJUST } from './grade.ts';
 import { Stage } from './stage.ts';
 import type { Layer } from './stage.ts';
@@ -23,14 +24,40 @@ interface Source {
   used: number;
 }
 
-function colours(film: Film, clip: Clip, local: number, video: Video): Pick<Layer, 'grade' | 'motion' | 'part'> {
+type Shown = Omit<Layer, 'picture' | 'width' | 'height'>;
+
+/** Models are painted in strong colours. */
+function painted(adjust: Clip['adjust']): Clip['adjust'] {
+  return { ...adjust, saturation: Math.min(100, adjust.saturation + 28), contrast: Math.min(100, adjust.contrast + 12) };
+}
+
+/** What the film does to the picture of a clip at that moment. */
+function shownAs(film: Film, clip: Clip, local: number, video: Video, beats: number[]): Shown {
   // Ready-made parts have their colours already.
   const { adjust, look, strength } =
     video.role === 'footage' ? film.style : { adjust: NO_ADJUST, look: 'none' as const, strength: 100 };
+  const at = film.clips.indexOf(clip);
+  const next = film.clips[at + 1];
+  // A clip plays on under the transition into the next one.
+  const frames = clip.frames + (next ? Math.min(next.transitionFrames, next.frames) : 0);
+  let last: number | undefined;
+  if (clip.effect === 'pulse' || clip.effect === 'shake') {
+    const first = film.clips.slice(0, at).reduce((sum, c) => sum + c.frames, 0);
+    last = hits(beats, first, frames, film.rate).findLast((hit) => hit <= local);
+  }
   return {
-    grade: { clip: clip.adjust, clipLook: clip.look, film: adjust, filmLook: look, strength },
+    grade: {
+      clip: clip.effect === 'miniature' && video.role === 'footage' ? painted(clip.adjust) : clip.adjust,
+      clipLook: clip.look,
+      film: adjust,
+      filmLook: look,
+      strength,
+    },
     motion: clip.motion,
-    part: clip.frames > 1 ? local / (clip.frames - 1) : 0,
+    effect: clip.effect,
+    part: frames > 1 ? local / (frames - 1) : 0,
+    seconds: seconds(local, film.rate),
+    beat: last === undefined ? null : seconds(local - last, film.rate),
   };
 }
 
@@ -46,6 +73,7 @@ class Projector {
     private readonly clock: Clock,
     private readonly video: (id: number) => Video | undefined,
     private readonly still: (clip: Clip) => string | undefined,
+    private readonly beats: () => number[],
     private readonly shown: () => void,
   ) {
     this.stage = new Stage(canvas);
@@ -101,8 +129,10 @@ class Projector {
     const wanted = Math.min(exact, (Number.isFinite(element.duration) ? element.duration : exact) - 0.001);
     const off = Math.abs(element.currentTime - wanted);
     const half = video.rate.den / video.rate.num / 2;
-    if (plays) {
-      const speed = Math.min(4, Math.max(0.1, speedAt(clip, local)));
+    const pace = speedAt(clip, local);
+    // A frozen picture stands still while the film plays.
+    if (plays && pace > 0) {
+      const speed = Math.min(4, Math.max(0.1, pace));
       if (Math.abs(element.playbackRate - speed) > 0.02) element.playbackRate = speed;
       if (element.paused) {
         if (off > half) element.currentTime = wanted;
@@ -115,7 +145,7 @@ class Projector {
       if (off > half && !element.seeking) element.currentTime = wanted;
     }
     if (element.readyState < 2) return null;
-    return { picture: element, width: element.videoWidth, height: element.videoHeight, ...colours(film, clip, local, video) };
+    return { picture: element, width: element.videoWidth, height: element.videoHeight, ...shownAs(film, clip, local, video, this.beats()) };
   }
 
   /** Without a video a picture of the shot stands in. */
@@ -130,7 +160,7 @@ class Projector {
       this.stills.set(src, picture);
     }
     if (!picture.complete || picture.naturalWidth === 0) return null;
-    return { picture, width: picture.naturalWidth, height: picture.naturalHeight, ...colours(film, clip, local, video) };
+    return { picture, width: picture.naturalWidth, height: picture.naturalHeight, ...shownAs(film, clip, local, video, this.beats()) };
   }
 
   draw(film: Film) {
@@ -157,6 +187,7 @@ class Projector {
       before,
       transition: here.clip.transition,
       blend: here.clip.transitionFrames > 0 ? local / here.clip.transitionFrames : 1,
+      frames: here.clip.transitionFrames,
       vignette: style.vignette,
       grain: style.grain,
       light: Math.max(0, light),
@@ -264,13 +295,17 @@ export function Player() {
   latest.current = film;
   const still = useRef<(clip: Clip) => string | undefined>(() => undefined);
   still.current = (clip) => shot(clip.shot)?.pictures[1];
+  const track = tracks.find((t) => t.file === film.music?.file);
+  const span = musicSpan(film, video);
+  const beats = useRef<number[]>([]);
+  beats.current = useMemo(() => beatFrames(film, track, { from: span.from, to: span.to }), [film, track, span.from, span.to]);
 
   useEffect(() => {
     const surface = canvas.current;
     if (!surface || !frame.current) return;
     let made: Projector;
     try {
-      made = new Projector(surface, clock, video, (clip) => still.current(clip), () => setShown(true));
+      made = new Projector(surface, clock, video, (clip) => still.current(clip), () => beats.current, () => setShown(true));
     } catch {
       setBroken(true);
       return;
@@ -296,12 +331,7 @@ export function Player() {
   useEffect(() => {
     projector.current?.draw(film);
   }, [film]);
-  useMusic(
-    film,
-    tracks.find((t) => t.file === film.music?.file),
-    clock,
-    musicSpan(film, video),
-  );
+  useMusic(film, track, clock, span);
 
   const first = shot(film.clips[0]?.shot ?? null)?.pictures[0];
   return (

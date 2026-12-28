@@ -23,31 +23,53 @@ pub enum SpeedRamp {
     SpeedUp,
     /// Starts at one and a half times the clip's speed and ends at half of it.
     SlowDown,
+    /// Rushes in, slows down in the middle and rushes out again.
+    Dip,
+    /// Slow at both ends and fast in the middle.
+    Surge,
+    /// Plays through the clip and holds its last picture for the rest.
+    Freeze,
 }
 
 impl SpeedRamp {
-    pub const ALL: [Self; 3] = [Self::None, Self::SpeedUp, Self::SlowDown];
+    pub const ALL: [Self; 6] = [
+        Self::None,
+        Self::SpeedUp,
+        Self::SlowDown,
+        Self::Dip,
+        Self::Surge,
+        Self::Freeze,
+    ];
 
-    /// Change of speed from the average to the end of the clip, in percent of
-    /// the average. The start differs by the same amount the other way.
-    pub const fn bend_pct(self) -> i32 {
+    /// How much of the clip `Freeze` moves, in percent.
+    pub const FREEZE_MOVES_PCT: u16 = 70;
+
+    /// The clip in parts of equal length and equal average speed. Each number
+    /// is the change of speed from the average to the end of its part, in
+    /// percent of the average. The start differs by the same amount the other
+    /// way.
+    pub const fn bends_pct(self) -> &'static [i32] {
         match self {
-            Self::None => 0,
-            Self::SpeedUp => 50,
-            Self::SlowDown => -50,
+            Self::None | Self::Freeze => &[],
+            Self::SpeedUp => &[50],
+            Self::SlowDown => &[-50],
+            Self::Dip => &[-60, 60],
+            Self::Surge => &[60, -60],
         }
     }
 
-    /// Slowest speed inside a clip with this average speed, in percent.
+    /// Slowest speed of moving pictures inside a clip with this average speed,
+    /// in percent.
     pub const fn slowest_pct(self, average: u16) -> u16 {
         match self {
-            Self::None => average,
+            Self::None | Self::Freeze => average,
             Self::SpeedUp | Self::SlowDown => average / 2,
+            Self::Dip | Self::Surge => average / 5 * 2,
         }
     }
 }
 
-/// A slow digital camera move inside the frame, for shots that stand still.
+/// A digital camera move inside the frame, for shots that stand still.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
@@ -60,10 +82,15 @@ pub enum ClipMotion {
     DriftRight,
     DriftUp,
     DriftDown,
+    /// A sudden zoom at the start of the clip.
+    SnapIn,
+    /// The horizon slowly tilts to one side.
+    RollLeft,
+    RollRight,
 }
 
 impl ClipMotion {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 10] = [
         Self::None,
         Self::PushIn,
         Self::PullOut,
@@ -71,6 +98,39 @@ impl ClipMotion {
         Self::DriftRight,
         Self::DriftUp,
         Self::DriftDown,
+        Self::SnapIn,
+        Self::RollLeft,
+        Self::RollRight,
+    ];
+}
+
+/// Something that happens to the picture for the whole clip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum ClipEffect {
+    #[default]
+    None,
+    /// A small zoom on every beat of the music.
+    Pulse,
+    /// A short shake on every beat of the music.
+    Shake,
+    /// Sharp only in a band, so the land looks like a model.
+    Miniature,
+    /// Bright parts glow softly.
+    Dream,
+    /// Warm sunlight falls into the lens from a corner.
+    Sunlight,
+}
+
+impl ClipEffect {
+    pub const ALL: [Self; 6] = [
+        Self::None,
+        Self::Pulse,
+        Self::Shake,
+        Self::Miniature,
+        Self::Dream,
+        Self::Sunlight,
     ];
 }
 

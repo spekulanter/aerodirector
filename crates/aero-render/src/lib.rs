@@ -1,5 +1,7 @@
 //! Canonical, path-free render graph and FFmpeg adapter.
 pub mod color;
+mod effects;
+mod joins;
 mod output;
 mod script;
 mod titles;
@@ -10,7 +12,7 @@ use aero_api::{MediaDescriptor, ProjectSession, TimelineTitle, TimelineView};
 use aero_core::{
     ids::MediaId,
     source::ExactTime,
-    style::{ClipMotion, ColorAdjust, Finish, SpeedRamp},
+    style::{ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp},
     time::{FLICKS_PER_SECOND, FrameRate, Rational32, SeqTime},
 };
 use aero_media::runner::{ProcessRunner, ProcessSpec};
@@ -57,6 +59,7 @@ pub struct RenderSegment {
     pub look: aero_core::model::CreativeLook,
     pub ramp: SpeedRamp,
     pub motion: ClipMotion,
+    pub effect: ClipEffect,
     pub adjust: ColorAdjust,
     /// Where the subject is, from the left or upper edge in thousandths. Used
     /// when a picture of another shape has to be cut out.
@@ -195,6 +198,7 @@ impl RenderGraph {
                 look: clip.look,
                 ramp: clip.ramp,
                 motion: clip.motion,
+                effect: clip.effect,
                 adjust: clip.adjust,
                 focus: MIDDLE,
             });
@@ -290,6 +294,8 @@ pub struct BackgroundMusicSpec {
     pub volume_db: f64,
     /// Where in the track the film starts.
     pub start: SeqTime,
+    /// Beats of the track, for effects that follow them.
+    pub beats_ms: Vec<u32>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaQuality {
@@ -1340,6 +1346,7 @@ mod tests {
                 file_path: bgm_path.clone(),
                 volume_db: -3.0,
                 start: SeqTime::ZERO,
+                beats_ms: Vec::new(),
             }),
         )
         .unwrap();
@@ -1411,6 +1418,7 @@ mod tests {
                 look: Default::default(),
                 ramp: Default::default(),
                 motion: Default::default(),
+                effect: Default::default(),
                 adjust: Default::default(),
                 focus: 500,
             }],
@@ -1613,6 +1621,7 @@ mod tests {
                 look: Default::default(),
                 ramp: Default::default(),
                 motion: Default::default(),
+                effect: Default::default(),
                 adjust: Default::default(),
                 focus: 500,
             }],
@@ -1653,6 +1662,7 @@ mod tests {
             file_path: "bgm.mp3".into(),
             volume_db: -6.0,
             start: SeqTime::ZERO,
+            beats_ms: Vec::new(),
         };
         let script = filter_script_with_bgm(
             &g,
@@ -1741,6 +1751,7 @@ mod tests {
             file_path: "bgm.mp3".into(),
             volume_db: 0.0,
             start: SeqTime::ZERO,
+            beats_ms: Vec::new(),
         };
         let script_zero = filter_script_with_bgm(
             &g,

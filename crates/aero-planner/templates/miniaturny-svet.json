@@ -1,0 +1,15 @@
+{
+  "id": "miniaturny-svet", "name": "Miniatúrny svet",
+  "about": "Krajina vyzerá ako model: ostrý len pás, sýte farby a zrýchlený pohyb.",
+  "guide": "Works from above: towns, roads, harbours, fields and people seen from a height, looking down at an angle. Small moving things (cars, boats, people) make the trick. Avoid the horizon and close subjects.",
+  "tempo": [96, 116], "mood": "bright", "max_motion": 3200,
+  "acts": [
+    {"name": "opening", "share": 20, "beats": [8], "roles": ["opening"], "moves": ["still", "forward", "push_in"], "hard_cuts": 0, "transitions": ["fade"], "speeds": [300, 200], "effect": "miniature"},
+    {"name": "streets", "share": 46, "beats": [4, 4, 8], "roles": ["build", "detail"], "moves": ["still", "pan_left", "pan_right", "forward"], "hard_cuts": 100, "transitions": ["fade"], "speeds": [400, 300, 200], "effect": "miniature"},
+    {"name": "peak", "share": 20, "beats": [4], "roles": ["hero"], "moves": ["spin", "forward", "pull_out"], "hard_cuts": 100, "transitions": ["fade"], "speeds": [300, 200], "peak": true, "effect": "miniature"},
+    {"name": "closing", "share": 14, "beats": [8], "roles": ["closing"], "moves": ["pull_out", "still"], "hard_cuts": 0, "transitions": ["circleclose"], "speeds": [200], "effect": "miniature"}
+  ],
+  "look": "vivid", "look_strength": 70, "grain": 0, "vignette": 12, "bars": "none",
+  "fade_in_ms": 500, "fade_out_ms": 1200, "still_motion": false, "ramp_into_peak": false,
+  "title": {"style": "caption", "position": "lower_left", "animation": "typing"}
+}

@@ -11,7 +11,7 @@ const sampleFilm: Film = {
   name: 'Skúška',
   rate,
   clips: sampleVideos.map(({ id }): Clip => ({
-    id: `c${id}`, video: id, shot: null, from: 60, frames: 90 + id * 15, percent: 100, ramp: 'none', motion: 'none',
+    id: `c${id}`, video: id, shot: null, from: 60, frames: 90 + id * 15, percent: 100, ramp: 'none', motion: 'none', effect: 'none',
     transition: 'none', transitionFrames: 0, look: 'none', adjust: NO_ADJUST, protected: false,
   })),
   titles: [],
@@ -25,7 +25,7 @@ test('a recipe sets everything it promises and stays inside the clip', () => {
   const second = sampleFilm.clips[1]!;
   const film = applyRecipe(sampleFilm, [second.id], RECIPES.through, video);
   const clip = film.clips[1]!;
-  assert.equal(clip.transition, 'zoom_in');
+  assert.equal(clip.transition, 'zoom_through');
   assert.equal(clip.motion, 'push_in');
   assert.equal(clip.percent, 150);
   assert.equal(clip.ramp, 'speed_up');

@@ -10,7 +10,7 @@ use aero_core::{
     protection::{ProtectionViolation, check_automatic_result},
     snapshot::{SnapshotHash, snapshot_hash},
     source::{ExactTime, SourceMap},
-    style::{ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign},
+    style::{ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign},
     time::{FLICKS_PER_SECOND, FrameRate, Rational32, SeqRange, SeqTime, SrcTime},
 };
 mod arrange;
@@ -200,6 +200,10 @@ pub enum EditRequest {
         clip_id: ClipId,
         motion: ClipMotion,
     },
+    SetEffect {
+        clip_id: ClipId,
+        effect: ClipEffect,
+    },
     /// Set the colour adjustments of one clip.
     SetClipAdjust {
         clip_id: ClipId,
@@ -277,6 +281,7 @@ pub struct TimelineClip {
     pub ramp: SpeedRamp,
     #[serde(default)]
     pub motion: ClipMotion,
+    pub effect: ClipEffect,
     #[serde(default)]
     pub adjust: ColorAdjust,
 }
@@ -536,6 +541,7 @@ impl ProjectSession {
             | EditRequest::SetClipLook { clip_id, .. }
             | EditRequest::SetSpeedRamp { clip_id, .. }
             | EditRequest::SetMotion { clip_id, .. }
+            | EditRequest::SetEffect { clip_id, .. }
             | EditRequest::SetClipAdjust { clip_id, .. }
             | EditRequest::SetTitle { clip_id, .. }
             | EditRequest::Move { clip_id, .. }
@@ -691,6 +697,10 @@ impl ProjectSession {
             EditRequest::SetSpeedRamp { clip_id, ramp } => Command::SetSpeedRamp {
                 clip: clip_id,
                 ramp,
+            },
+            EditRequest::SetEffect { clip_id, effect } => Command::SetEffect {
+                clip: clip_id,
+                effect,
             },
             EditRequest::SetMotion { clip_id, motion } => Command::SetMotion {
                 clip: clip_id,
@@ -968,6 +978,7 @@ impl ProjectSession {
                         look: clip.look,
                         ramp: clip.ramp,
                         motion: clip.motion,
+                        effect: clip.effect,
                         adjust: clip.adjust,
                     });
                 }

@@ -8,7 +8,7 @@ use aero_core::{
     ids::{ClipId, DraftId, MediaId},
     model::{AUDIO_GRID, Clip, ClipContent, CreativeLook, Project, T1, TransitionKind, V1},
     source::{ExactTime, SourceMap},
-    style::{ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign},
+    style::{ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign},
     time::{Rational32, SeqRange, SeqTime, SrcTime},
 };
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,7 @@ pub struct ArrangedClip {
     pub speed_pct: u16,
     pub ramp: SpeedRamp,
     pub motion: ClipMotion,
+    pub effect: ClipEffect,
     pub look: CreativeLook,
     pub adjust: ColorAdjust,
     pub transition_frames: u32,
@@ -104,6 +105,7 @@ impl ProjectSession {
                     speed_pct: c.speed_pct,
                     ramp: c.ramp,
                     motion: c.motion,
+                    effect: c.effect,
                     look: c.look,
                     adjust: c.adjust,
                     transition_frames: u32::try_from(c.transition_in_frames).unwrap_or(u32::MAX),
@@ -233,6 +235,7 @@ impl ProjectSession {
             clip.content = content;
             clip.ramp = wanted.ramp;
             clip.motion = wanted.motion;
+            clip.effect = wanted.effect;
             clip.look = wanted.look;
             clip.adjust = wanted.adjust;
             clip.transition_in_frames = u64::from(wanted.transition_frames);
@@ -284,6 +287,7 @@ fn new_clip(id: ClipId, seq: SeqRange, content: ClipContent) -> Clip {
         look: CreativeLook::None,
         ramp: SpeedRamp::None,
         motion: ClipMotion::None,
+        effect: ClipEffect::None,
         adjust: ColorAdjust::default(),
     }
 }

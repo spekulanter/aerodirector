@@ -12,7 +12,7 @@ use aero_core::{
     snapshot::{canonical_bytes, from_canonical_bytes},
     source::SourceMap,
     style::{
-        Bars, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleAnimation, TitleDesign,
+        Bars, ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleAnimation, TitleDesign,
         TitlePosition, TitleStyle,
     },
     time::{FrameRate, Rational32, SeqTime, SrcTime},
@@ -112,6 +112,10 @@ fn every_effect_is_one_undoable_edit_and_survives_a_save() {
             clip: ClipId(1),
             motion: ClipMotion::PushIn,
         },
+        Command::SetEffect {
+            clip: ClipId(1),
+            effect: ClipEffect::Miniature,
+        },
         Command::SetClipAdjust {
             clip: ClipId(1),
             adjust,
@@ -127,8 +131,13 @@ fn every_effect_is_one_undoable_edit_and_survives_a_save() {
     let styled = branch.project().clone();
     let (_, clip) = styled.find_clip(ClipId(1)).unwrap();
     assert_eq!(
-        (clip.ramp, clip.motion, clip.adjust),
-        (SpeedRamp::SpeedUp, ClipMotion::PushIn, adjust)
+        (clip.ramp, clip.motion, clip.effect, clip.adjust),
+        (
+            SpeedRamp::SpeedUp,
+            ClipMotion::PushIn,
+            ClipEffect::Miniature,
+            adjust
+        )
     );
     assert_eq!((styled.adjust, styled.finish), (adjust, finish));
     let (track, clip) = styled.find_clip(ClipId(9)).unwrap();
