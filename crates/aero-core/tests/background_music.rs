@@ -29,6 +29,7 @@ fn set_background_music_command_emits_op() {
         file_path: Some(PathBuf::from("/music/bgm.mp3")),
         volume_db: -6.0,
         start: aero_core::time::SeqTime::ZERO,
+        shape: Default::default(),
     };
     let draft_id = aero_core::ids::DraftId(99);
     let mut draft = branch.create_draft(draft_id);
@@ -47,6 +48,7 @@ fn clear_background_music_command() {
         file_path: PathBuf::from("/music/bgm.mp3"),
         volume_db: 0.0,
         start: aero_core::time::SeqTime::ZERO,
+        shape: Default::default(),
     });
     let media = MediaRegistry::default();
     let mut branch = Branch::new(p, &media).unwrap();
@@ -55,6 +57,7 @@ fn clear_background_music_command() {
         file_path: None,
         volume_db: 0.0,
         start: aero_core::time::SeqTime::ZERO,
+        shape: Default::default(),
     };
     let draft_id = aero_core::ids::DraftId(99);
     let mut draft = branch.create_draft(draft_id);
@@ -71,6 +74,7 @@ fn background_music_volume_out_of_range_rejected() {
         file_path: PathBuf::from("/music/bgm.mp3"),
         volume_db: 20.0, // > 12.0 dB max
         start: aero_core::time::SeqTime::ZERO,
+        shape: Default::default(),
     });
     let media = MediaRegistry::default();
     let result = aero_core::model::validate(&p, &media);
@@ -87,6 +91,7 @@ fn background_music_nan_volume_rejected() {
         file_path: PathBuf::from("/music/bgm.mp3"),
         volume_db: f64::NAN,
         start: aero_core::time::SeqTime::ZERO,
+        shape: Default::default(),
     });
     let media = MediaRegistry::default();
     let result = aero_core::model::validate(&p, &media);
@@ -103,6 +108,7 @@ fn background_music_valid_range_accepted() {
         file_path: PathBuf::from("/music/bgm.mp3"),
         volume_db: -60.0,
         start: aero_core::time::SeqTime::ZERO,
+        shape: Default::default(),
     });
     let media = MediaRegistry::default();
     assert!(aero_core::model::validate(&p, &media).is_ok());
@@ -121,6 +127,7 @@ fn snapshot_round_trip_preserves_background_music() {
         file_path: PathBuf::from("/music/bgm.mp3"),
         volume_db: -10.5,
         start: aero_core::time::SeqTime::ZERO,
+        shape: Default::default(),
     });
     let bytes = canonical_bytes(&p);
     let restored = from_canonical_bytes(&bytes).unwrap();
@@ -146,6 +153,7 @@ fn undo_redo_background_music() {
         file_path: Some(PathBuf::from("/music/bgm.mp3")),
         volume_db: -6.0,
         start: aero_core::time::SeqTime::ZERO,
+        shape: Default::default(),
     };
     let draft_id1 = aero_core::ids::DraftId(99);
     let mut draft1 = branch.create_draft(draft_id1);
@@ -171,11 +179,13 @@ fn op_inverse_round_trip() {
         file_path: PathBuf::from("/music/old.mp3"),
         volume_db: -3.0,
         start: aero_core::time::SeqTime::ZERO,
+        shape: Default::default(),
     });
     let after = Some(BackgroundMusic {
         file_path: PathBuf::from("/music/new.mp3"),
         volume_db: -6.0,
         start: aero_core::time::SeqTime::ZERO,
+        shape: Default::default(),
     });
     let op = Op::UpdateBackgroundMusic {
         before: before.clone(),

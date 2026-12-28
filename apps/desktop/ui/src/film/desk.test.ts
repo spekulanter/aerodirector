@@ -1,3 +1,4 @@
+import { PLAIN } from './sounds.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Desk } from './desk.ts';
@@ -11,7 +12,8 @@ const film = (name: string, volume = 0): Film => ({
   rate: { num: 30, den: 1 },
   clips: [],
   titles: [],
-  music: { file: 'a.wav', start: 0, volume },
+  music: { file: 'a.wav', start: 0, volume, shape: PLAIN },
+  sounds: [],
   style: { look: 'none', strength: 100, adjust: NO_ADJUST, grain: 0, vignette: 0, bars: 'none', fadeIn: 0, fadeOut: 0 },
 });
 const louder = (f: Film) => ({ ...f, music: f.music && { ...f.music, volume: f.music.volume + 1 } });

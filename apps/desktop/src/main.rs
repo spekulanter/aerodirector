@@ -26,6 +26,7 @@ mod film;
 mod jobs;
 mod mcp;
 mod musicgen;
+mod sounds;
 mod waveform;
 
 /// Folder name of the app's settings, the same as in `tauri.conf.json`.
@@ -621,7 +622,16 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         crew::crew_stop,
         crew::crew_music,
         crew::crew_sign_in,
-        crew::crew_open
+        crew::crew_open,
+        sounds::ideas,
+        sounds::ideas_drop,
+        sounds::idea_use,
+        sounds::crew_find_sounds,
+        sounds::crew_tune_music,
+        sounds::crew_make_sounds,
+        sounds::sound_library,
+        sounds::sound_add,
+        sounds::film_sound
     ])
 }
 fn main() {
@@ -639,6 +649,7 @@ fn main() {
         .manage(mcp::StudioState::default())
         .manage(ai::AiState::default())
         .manage(crew::CrewState::default())
+        .manage(sounds::IdeasState::default())
         .manage(musicgen::MusicState::default())
         .setup(|app| {
             let root = app.path().app_cache_dir()?.join("jobs");

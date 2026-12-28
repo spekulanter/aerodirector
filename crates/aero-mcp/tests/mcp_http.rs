@@ -60,6 +60,10 @@ async fn a_client_gets_instructions_and_a_small_set_of_tools() {
             "list_music",
             "compose_music",
             "make_music",
+            "list_sounds",
+            "suggest_sounds",
+            "make_sounds",
+            "suggest_edits",
             "save_template",
             "export_film",
             "wait",
@@ -70,7 +74,7 @@ async fn a_client_gets_instructions_and_a_small_set_of_tools() {
         assert_eq!(hints.destructive_hint, Some(false), "{}", tool.name);
         assert_eq!(
             hints.open_world_hint,
-            Some(tool.name == "make_music"),
+            Some(tool.name == "make_music" || tool.name == "make_sounds"),
             "{}",
             tool.name
         );
@@ -248,7 +252,10 @@ fn an_adviser_can_look_but_not_change() {
             "look_at_footage",
             "look_at_film",
             "check_film",
-            "list_music"
+            "list_music",
+            "list_sounds",
+            "suggest_sounds",
+            "suggest_edits",
         ]
     );
     assert!(mcp.call_tool("get_project", json!({})).is_ok());

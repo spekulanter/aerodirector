@@ -122,6 +122,61 @@ export interface FilmMusic {
   /** Where in the track the film starts. */
   start: number;
   volume: number;
+  shape: MusicShape;
+}
+
+/** From `at` on the music is this one, or silence. Milliseconds from where the
+ * music of the film begins. */
+export interface MusicPart {
+  at: number;
+  file: string | null;
+  start: number;
+  /** How long both are heard together. */
+  blend: number;
+}
+
+export interface VolumePoint {
+  at: number;
+  /** Tenths of a decibel, added to the volume of the music. */
+  tenths: number;
+}
+
+/** What happens to the music in the course of the film. */
+export interface MusicShape {
+  parts: MusicPart[];
+  volume: VolumePoint[];
+  /** Null leaves it to the app. */
+  fadeIn: number | null;
+  fadeOut: number | null;
+}
+
+/** Something that happens at a frame of a video, the air of a shot, or a
+ * fixed time of the film. */
+export type SoundPlace =
+  | { kind: 'moment'; video: number; frame: number }
+  | { kind: 'shot'; video: number; from: number; to: number }
+  | { kind: 'film'; at: number; length: number };
+
+/** A sound under the film. Milliseconds, tenths of a decibel. */
+export interface FilmSound {
+  id: string;
+  name: string;
+  file: string;
+  /** Length of the file. */
+  whole: number;
+  start: number;
+  length: number;
+  /** Where in the used part its moment is. */
+  cue: number;
+  place: SoundPlace;
+  tenths: number;
+  /** -100 left, 100 right. */
+  side: number;
+  fadeIn: number;
+  fadeOut: number;
+  /** How much quieter the music is under it. */
+  duck: number;
+  protected: boolean;
 }
 
 export type Bars = 'none' | 'wide' | 'cinema';
@@ -159,6 +214,7 @@ export interface Film {
   clips: Clip[];
   titles: Title[];
   music: FilmMusic | null;
+  sounds: FilmSound[];
   style: FilmStyle;
 }
 
@@ -267,15 +323,6 @@ export function speedAt(clip: Clip, local: number): number {
   const i = Math.min(bends.length - 1, Math.floor(u * bends.length));
   const k = bends[i]!;
   return average * (1 - k + 2 * k * (u * bends.length - i));
-}
-
-/** Frames of the film on which a beat of its music falls. */
-export function beatFrames(film: Film, track: Track | undefined, { from, to }: Span): number[] {
-  const { music } = film;
-  if (!music || !track) return [];
-  return track.beats
-    .map((ms) => Math.floor(((ms - music.start) * film.rate.num) / (1000 * film.rate.den) + 0.5) + from)
-    .filter((frame) => frame >= from && frame < to);
 }
 
 export const seconds = (frames: number, rate: Rate) => (frames * rate.den) / rate.num;

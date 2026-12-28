@@ -1,10 +1,10 @@
 //! The music library: which tracks there are and where their beats fall.
 
 use crate::{Studio, file_fingerprint};
-use aero_core::style::ClipEffect;
+use aero_core::{sound::MusicShape, style::ClipEffect};
 use aero_media::runner::quiet_command;
 use aero_music::beats::{BEAT_SAMPLE_RATE, Rhythm, find_rhythm};
-use aero_render::RenderGraph;
+use aero_render::{BackgroundMusicSpec, RenderGraph};
 use serde::{Deserialize, Serialize};
 use std::{
     io::Read,
@@ -14,6 +14,7 @@ use std::{
     thread,
 };
 
+const FLICKS_PER_MS: i64 = 705_600;
 const EXTENSIONS: [&str; 6] = ["mp3", "wav", "m4a", "flac", "ogg", "aac"];
 /// Longest part of a track that is listened to.
 const MAX_SECONDS: usize = 1200;
@@ -125,17 +126,39 @@ impl Studio {
         })
     }
 
-    /// Beats of a film's own music in milliseconds of the track, for effects
-    /// that follow them. Empty when nothing in the film does.
-    pub fn beats_for(&self, music: &Path, graph: &RenderGraph) -> Vec<u32> {
+    /// Beats of a film's own music in milliseconds from where it begins, for
+    /// effects that follow them. Empty when nothing in the film does.
+    pub fn beats_for(&self, music: &BackgroundMusicSpec, graph: &RenderGraph) -> Vec<u32> {
         let follows = |e: ClipEffect| matches!(e, ClipEffect::Pulse | ClipEffect::Shake);
         if !graph.segments.iter().any(|s| follows(s.effect)) {
             return Vec::new();
         }
-        self.listen(music)
-            .and_then(|heard| heard.rhythm)
-            .map(|rhythm| rhythm.beats_ms)
-            .unwrap_or_default()
+        let start = u32::try_from(music.start.0 / FLICKS_PER_MS).unwrap_or(0);
+        self.beats_of(&music.file_path, start, &music.shape)
+    }
+
+    /// Beats of the music with its cuts, in milliseconds from where it begins.
+    pub fn beats_of(&self, file: &Path, start: u32, shape: &MusicShape) -> Vec<u32> {
+        let mut cuts = vec![(0, Some(file), start)];
+        cuts.extend(
+            shape
+                .parts
+                .iter()
+                .map(|p| (p.at_ms, p.file_path.as_deref(), p.start_ms)),
+        );
+        let mut beats = Vec::new();
+        for (i, (at, file, start)) in cuts.iter().enumerate() {
+            let end = cuts.get(i + 1).map_or(u32::MAX, |next| next.0);
+            let rhythm = file.and_then(|f| self.listen(f)).and_then(|h| h.rhythm);
+            beats.extend(
+                rhythm
+                    .iter()
+                    .flat_map(|r| &r.beats_ms)
+                    .filter_map(|ms| ms.checked_sub(*start)?.checked_add(*at))
+                    .filter(|ms| *ms < end),
+            );
+        }
+        beats
     }
 
     /// Listen to several tracks side by side, skipping unreadable ones.
@@ -233,6 +256,31 @@ impl Studio {
         }
         self.listen(song).ok_or_else(unreadable)?;
         self.store_music(name, &bytes)
+    }
+
+    /// How a track was ordered, so that another take can be made.
+    fn recipe_file(&self, name: &str) -> PathBuf {
+        let name = format!("{name}.json");
+        self.places.music.join(".made").join(name)
+    }
+
+    pub fn keep_recipe(&self, name: &str, brief: &str, seed: u32) {
+        let file = self.recipe_file(name);
+        let text = serde_json::json!({ "brief": brief, "seed": seed }).to_string();
+        // Without it there is just no other take.
+        let _ = file.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(file, text);
+    }
+
+    /// The words and the number a track was made with.
+    pub fn recipe_of(&self, name: &str) -> Option<(String, u32)> {
+        self.music_path(name).ok()?;
+        let text = std::fs::read(self.recipe_file(name)).ok()?;
+        let recipe: serde_json::Value = serde_json::from_slice(&text).ok()?;
+        Some((
+            recipe["brief"].as_str()?.to_owned(),
+            u32::try_from(recipe["seed"].as_u64()?).ok()?,
+        ))
     }
 
     /// Save a new track in the library. Returns the name it got.

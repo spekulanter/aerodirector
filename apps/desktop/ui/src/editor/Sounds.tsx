@@ -1,0 +1,221 @@
+// Sounds of what happens in the film. Nothing is made before the person has
+// chosen it.
+
+import { useState } from 'react';
+import { AudioLines, FilePlus, Play, Sparkles, Trash2 } from 'lucide-react';
+import type { SoundIdea, Tie } from '../bindings.ts';
+import type { DirectorState } from '../ai/Director.tsx';
+import { remove } from '../film/edit.ts';
+import { runningJobs, useFilm } from '../film/FilmProvider.tsx';
+import { placeTo } from '../film/fromEngine.ts';
+import { milliseconds, toFrames } from '../film/model.ts';
+import { addSound, heard, placeAt, soundName } from '../film/sounds.ts';
+import type { SoundItem } from '../film/sounds.ts';
+import { many, secondText, soundsText, ties, troubleText } from '../i18n/sk.ts';
+import { useFrame } from '../player/clock.ts';
+import { Button, IconButton, Segment, Slider } from '../ui/parts.tsx';
+import { AudioRow, useHearing } from './AudioRow.tsx';
+import { Progress } from './Progress.tsx';
+
+/** Made with one request; more would take too long. */
+const MOST = 8;
+
+function Found({ director }: { director: DirectorState }) {
+  const { ideas, dropIdeas, makeSounds, clock, film, jobs } = useFilm();
+  const [left, setLeft] = useState<Set<string>>(new Set());
+  const [ordering, setOrdering] = useState(false);
+  const key = (s: SoundIdea) => `${s.id} ${s.name}`;
+  // The most useful ones come first.
+  const wanted = ideas.sounds.filter((s, i) => left.has(key(s)) !== i < MOST);
+  const making = runningJobs(jobs).some((j) => j.kind === 'Sounds');
+  if (ideas.sounds.length === 0) return null;
+  const show = (at: number) => {
+    clock.seek(toFrames(Math.max(0, at - 1000) / 1000, film.rate));
+    clock.play();
+  };
+  const make = async () => {
+    setOrdering(true);
+    await makeSounds(wanted);
+    setOrdering(false);
+  };
+  return (
+    <section className="found" aria-label="Navrhnuté zvuky">
+      <h3>Čo vo filme počuť</h3>
+      <ul>
+        {ideas.sounds.map((s) => (
+          <li key={key(s)}>
+            <label>
+              <input
+                type="checkbox"
+                checked={wanted.includes(s)}
+                onChange={() =>
+                  setLeft((now) => {
+                    const next = new Set(now);
+                    if (!next.delete(key(s))) next.add(key(s));
+                    return next;
+                  })
+                }
+              />
+              <span>
+                <strong>{s.name}</strong>
+                <small>
+                  {s.tie === 'moment' ? `v čase ${secondText(s.at_ms)}` : s.tie === 'shot' ? `celý záber od ${secondText(s.at_ms)}` : `od ${secondText(s.at_ms)}`}
+                  , {many(Math.round(s.length_ms / 1000), 'sekunda', 'sekundy', 'sekúnd')}
+                </small>
+              </span>
+            </label>
+            <IconButton name={`Ukázať vo filme: ${s.name}`} onClick={() => show(s.at_ms)}>
+              <Play />
+            </IconButton>
+          </li>
+        ))}
+      </ul>
+      {wanted.length > MOST && <p className="hint warn">Naraz sa dá vyrobiť najviac {MOST} zvukov.</p>}
+      <div className="found-foot">
+        <Button
+          tone="ai"
+          icon={<Sparkles />}
+          disabled={ordering || making || director.busy || wanted.length === 0 || wanted.length > MOST}
+          onClick={() => void make()}
+        >
+          {making ? 'GPT vyrába' : `Vyrobiť ${soundsText(wanted.length)}`}
+        </Button>
+        <Button tone="quiet" onClick={() => dropIdeas(null)}>
+          Zahodiť návrhy
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+const LENGTHS: Record<Tie, number> = { moment: 5, shot: 15, film: 25 };
+
+/** A sound in the person's own words, for where the player stands. */
+function Own() {
+  const { film, video, clock, makeSounds } = useFilm();
+  const frame = useFrame(clock);
+  const [text, setText] = useState('');
+  const [tie, setTie] = useState<Tie>('moment');
+  const [seconds, setSeconds] = useState(LENGTHS.moment);
+  const [busy, setBusy] = useState(false);
+  const at = Math.round(milliseconds(frame, film.rate));
+  const make = async () => {
+    const place = placeAt(film, video, tie, at);
+    if (!place) return;
+    setBusy(true);
+    const description = text.trim();
+    const name = description.split(/\s+/).slice(0, 4).join(' ').replace(/[.,;:]+$/, '').slice(0, 60);
+    const idea = { id: 0, name, description, tie, place: placeTo(place), at_ms: at, length_ms: seconds * 1000, db_tenths: 0 };
+    if (await makeSounds([idea])) setText('');
+    setBusy(false);
+  };
+  return (
+    <details className="own-sound">
+      <summary>Vlastný zvuk od GPT</summary>
+      <textarea
+        rows={2}
+        maxLength={400}
+        value={text}
+        aria-label="Aký zvuk má GPT vyrobiť"
+        placeholder="Napríklad: auto prejde po mokrej ceste"
+        onChange={(e) => setText(e.target.value)}
+      />
+      <Segment
+        label="K čomu zvuk patrí"
+        value={tie}
+        onChange={(next) => {
+          setTie(next);
+          setSeconds(LENGTHS[next]);
+        }}
+        options={(Object.keys(LENGTHS) as Tie[]).map((value) => ({ value, text: ties[value].short }))}
+      />
+      <Slider label="Dĺžka" min={1} max={60} neutral={LENGTHS[tie]} unit=" s" value={seconds} onChange={setSeconds} />
+      <p className="hint">
+        {ties[tie].about} Prehrávač stojí na {secondText(at)}.
+      </p>
+      <Button tone="ai" icon={<Sparkles />} disabled={busy || !text.trim() || film.clips.length === 0} onClick={() => void make()}>
+        Vyrobiť zvuk
+      </Button>
+    </details>
+  );
+}
+
+export function SoundsTab({ director }: { director: DirectorState }) {
+  const { engine, film, video, sounds, refreshSounds, clock, apply, select, say } = useFilm();
+  const hearing = useHearing();
+  const empty = film.clips.length === 0;
+  const playing = new Set(heard(film, video).map((h) => h.sound.id));
+  const silent = film.sounds.filter((s) => !playing.has(s.id));
+  const bring = async () => {
+    const paths = await engine.pickMusic();
+    if (paths.length === 0) return;
+    await engine.addSounds(paths);
+    await refreshSounds();
+  };
+  const use = (item: SoundItem) =>
+    apply('Pridať zvuk', (f) => {
+      // Something short happens; something long is the air of a shot.
+      const kind = item.to - item.from < 9000 ? 'moment' : 'shot';
+      const made = addSound(f, video, item, kind, milliseconds(clock.frame, f.rate));
+      if (made) select(made.id);
+      return made?.film ?? null;
+    });
+  return (
+    <div className="library-body">
+      <Button tone="ai" icon={<AudioLines />} disabled={director.busy || empty} onClick={() => director.look('sounds', '')}>
+        Nájsť zvuky vo filme
+      </Button>
+      <Progress director={director} about="sounds" />
+      <Found director={director} />
+      <p className="hint">
+        AI si prejde malé náhľady filmu a vypíše, čo by v ňom bolo počuť. Vyrobí sa až to, čo si vyberieš.
+      </p>
+      <Own />
+      {silent.length > 0 && (
+        <section className="found" aria-label="Zvuky bez záberu">
+          <h3>Nepočuť, ich záber si vystrihol</h3>
+          <ul>
+            {silent.map((s) => (
+              <li key={s.id}>
+                <span>{s.name}</span>
+                <IconButton name={`Odstrániť zvuk ${s.name}`} onClick={() => apply('Odstrániť zvuk', (f) => remove(f, [s.id]))}>
+                  <Trash2 />
+                </IconButton>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <div className="library-row">
+        <h3>Knižnica zvukov</h3>
+        <Button
+          tone="quiet"
+          icon={<FilePlus />}
+          onClick={() => void bring().catch(() => say({ text: troubleText('io'), tone: 'warn' }))}
+        >
+          Pridať súbor
+        </Button>
+      </div>
+      {sounds.length === 0 && <p className="hint">Zatiaľ prázdna. Vyrobené zvuky tu ostanú aj pre ďalšie filmy.</p>}
+      <ul className="tracks">
+        {sounds.map((item) => {
+          const used = film.sounds.some((s) => s.file === item.file);
+          return (
+            <AudioRow
+              key={item.file}
+              name={soundName(item.file)}
+              file={item.file}
+              about={secondText(item.milliseconds)}
+              wave={item.wave}
+              used={used}
+              use={used ? 'Je vo filme, pridať znova' : 'Dať tam, kde stojí prehrávač'}
+              heard={hearing.file === item.file}
+              onHear={() => hearing.hear(item.file, item.url, item.from / 1000)}
+              onUse={() => use(item)}
+            />
+          );
+        })}
+      </ul>
+    </div>
+  );
+}

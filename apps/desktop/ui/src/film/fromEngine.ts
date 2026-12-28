@@ -8,18 +8,23 @@ import type {
   FilmLibrary,
   FilmScreen,
   FootageCards,
+  MusicShape as EngineShape,
+  Sound,
+  SoundCard,
+  SoundPlace as EnginePlace,
   TimelineView,
   TransitionKind,
 } from '../bindings.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import type { Transition } from '../player/stage.ts';
 import { TRANSITIONS } from '../player/transitions.ts';
-import type { Clip, Film, Move, Rate, Ready, Shot, Template, Track, Video } from './model.ts';
+import type { Clip, Film, FilmSound, Move, MusicShape, Rate, Ready, Shot, SoundPlace, Template, Track, Video } from './model.ts';
+import type { SoundItem } from './sounds.ts';
 
 /** The parts of what the engine sends that a film is made of. It leaves out
  * what has its usual value. */
 export type EngineScreen = Pick<FilmScreen, 'media' | 'sequence' | 'music'> & {
-  timeline: Pick<TimelineView, 'clips' | 'titles' | 'style'>;
+  timeline: Pick<TimelineView, 'clips' | 'titles' | 'style'> & Partial<Pick<TimelineView, 'sounds'>>;
 };
 
 /** One file of the demo folder: the screen, the footage and the shelf. */
@@ -127,6 +132,80 @@ export function shelfOf(
   };
 }
 
+function shapeOf(shape: EngineShape | undefined): MusicShape {
+  return {
+    parts: (shape?.parts ?? []).map((p) => ({
+      at: p.at_ms,
+      file: p.file_path === null ? null : fileName(p.file_path),
+      start: p.start_ms ?? 0,
+      blend: p.blend_ms ?? 0,
+    })),
+    volume: (shape?.volume ?? []).map((p) => ({ at: p.at_ms, tenths: p.db_tenths })),
+    fadeIn: shape?.fade_in_ms ?? null,
+    fadeOut: shape?.fade_out_ms ?? null,
+  };
+}
+
+export function placeOf(place: EnginePlace): SoundPlace {
+  if (place.kind === 'film') return { kind: 'film', at: place.at_ms, length: place.length_ms };
+  const video = number(place.media_id);
+  return place.kind === 'moment'
+    ? { kind: 'moment', video, frame: place.frame }
+    : { kind: 'shot', video, from: place.from, to: place.to };
+}
+
+export function placeTo(place: SoundPlace): EnginePlace {
+  if (place.kind === 'film') return { kind: 'film', at_ms: place.at, length_ms: place.length };
+  const media_id = engineId('med', place.video);
+  return place.kind === 'moment'
+    ? { kind: 'moment', media_id, frame: place.frame }
+    : { kind: 'shot', media_id, from: place.from, to: place.to };
+}
+
+const soundOf = (s: Sound): FilmSound => ({
+  id: `s${s.id}`,
+  name: s.name,
+  file: fileName(s.file_path),
+  whole: s.file_ms,
+  start: s.start_ms,
+  length: s.length_ms,
+  cue: s.cue_ms ?? 0,
+  place: placeOf(s.place),
+  tenths: s.db_tenths ?? 0,
+  side: s.side ?? 0,
+  fadeIn: s.fade_in_ms ?? 0,
+  fadeOut: s.fade_out_ms ?? 0,
+  duck: s.duck_tenths ?? 0,
+  protected: s.protected ?? false,
+});
+
+const soundTo = (s: FilmSound): Sound => ({
+  id: Number(s.id.slice(1)),
+  name: s.name,
+  file_path: s.file,
+  file_ms: s.whole,
+  start_ms: s.start,
+  length_ms: s.length,
+  cue_ms: s.cue,
+  place: placeTo(s.place),
+  db_tenths: s.tenths,
+  side: s.side,
+  fade_in_ms: s.fadeIn,
+  fade_out_ms: s.fadeOut,
+  duck_tenths: s.duck,
+  protected: s.protected,
+});
+
+export const soundItem = (s: SoundCard, url: Url): SoundItem => ({
+  file: s.file,
+  url: url(s.path),
+  milliseconds: s.length_ms,
+  from: s.from_ms,
+  to: s.to_ms,
+  cue: s.cue_ms,
+  wave: s.wave,
+});
+
 export function filmOf(screen: EngineScreen, name: string, videos: Video[]): Film {
   const [num, den] = screen.sequence[0].split('/').map(Number);
   const rate: Rate = { num: num ?? 30, den: den ?? 1 };
@@ -171,7 +250,9 @@ export function filmOf(screen: EngineScreen, name: string, videos: Video[]): Fil
       file: fileName(screen.music.file_path),
       start: Number(BigInt(screen.music.start) / 705_600n),
       volume: screen.music.volume_db,
+      shape: shapeOf(screen.music.shape),
     },
+    sounds: (screen.timeline.sounds ?? []).map(soundOf),
     style: {
       look: style?.look ?? plain,
       strength: finish?.look_strength ?? 100,
@@ -222,7 +303,18 @@ export function arrangementOf(film: Film): Arrangement {
       fade_in_frames: style.fadeIn,
       fade_out_frames: style.fadeOut,
     },
-    music: music && { file_path: music.file, volume_db: music.volume, start_ms: music.start },
+    music: music && {
+      file_path: music.file,
+      volume_db: music.volume,
+      start_ms: music.start,
+      shape: {
+        parts: music.shape.parts.map((p) => ({ at_ms: p.at, file_path: p.file, start_ms: p.start, blend_ms: p.blend })),
+        volume: music.shape.volume.map((p) => ({ at_ms: p.at, db_tenths: p.tenths })),
+        fade_in_ms: music.shape.fadeIn,
+        fade_out_ms: music.shape.fadeOut,
+      },
+    },
+    sounds: film.sounds.map(soundTo),
   };
 }
 

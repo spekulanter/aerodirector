@@ -4,9 +4,11 @@ mod effects;
 mod joins;
 mod output;
 mod script;
+pub mod soundtrack;
 mod titles;
 pub use output::{Codec, Fit, Output, Quality};
 pub use script::music_frames;
+pub use soundtrack::render_soundtrack;
 
 use aero_api::{MediaDescriptor, ProjectSession, TimelineTitle, TimelineView};
 use aero_core::{
@@ -77,6 +79,8 @@ pub struct RenderGraph {
     pub adjust: ColorAdjust,
     pub finish: Finish,
     pub titles: Vec<TimelineTitle>,
+    /// Sounds of what happens in the picture.
+    pub sounds: Vec<aero_core::sound::Sound>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -218,6 +222,7 @@ impl RenderGraph {
             adjust: timeline.style.adjust,
             finish: timeline.style.finish,
             titles: timeline.titles.clone(),
+            sounds: timeline.sounds.clone(),
         })
     }
 }
@@ -288,14 +293,31 @@ pub enum AudioMode {
 }
 
 /// Optional background music track mixed under clip audio during export.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BackgroundMusicSpec {
     pub file_path: PathBuf,
     pub volume_db: f64,
     /// Where in the track the film starts.
     pub start: SeqTime,
-    /// Beats of the track, for effects that follow them.
+    /// Beats for effects that follow them, in milliseconds from where the music
+    /// of the film begins.
     pub beats_ms: Vec<u32>,
+    /// Cuts, volume curve and fades.
+    pub shape: aero_core::sound::MusicShape,
+    /// The file is everything under the film already, as long as the film.
+    pub mixed: bool,
+}
+
+impl From<&aero_core::model::BackgroundMusic> for BackgroundMusicSpec {
+    fn from(music: &aero_core::model::BackgroundMusic) -> Self {
+        Self {
+            file_path: music.file_path.clone(),
+            volume_db: music.volume_db,
+            start: music.start,
+            shape: music.shape.clone(),
+            ..Self::default()
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaQuality {
@@ -703,7 +725,17 @@ pub fn export_with_bgm<R: ProcessRunner>(
     let ffmpeg = ffmpeg.into();
     // Validate the optional input before starting an encoder fallback chain. An
     // invalid soundtrack is recoverable; failures after rendering starts are not.
-    let (bgm, warning) = if let Some(spec) =
+    let mixing = audio == AudioMode::SourceAudio && soundtrack::is_needed(graph, bgm);
+    let mixed = if mixing && settings != RenderSettings::Preview {
+        let path = out_path.with_extension("aero-sound");
+        Some(mix(runner, graph, media, bgm, &ffmpeg, &path, cancel)?)
+    } else {
+        None
+    };
+    let (bgm, warning) = if let Some((mixed, _, missing)) = &mixed {
+        let words = "Some of the music or sounds are missing or unreadable; exported without them.";
+        (Some(mixed), (*missing > 0).then(|| words.into()))
+    } else if let Some(spec) =
         bgm.filter(|_| audio == AudioMode::SourceAudio && settings != RenderSettings::Preview)
     {
         if soundtrack_has_audio(&ffmpeg, &spec.file_path)? {
@@ -732,6 +764,32 @@ pub fn export_with_bgm<R: ProcessRunner>(
         &mut progress,
     )?;
     Ok((encoder, decode, elapsed, warning))
+}
+
+/// The finished sound under the film as the music of a render. The folder goes
+/// away with the second value; the third counts files that could not be used.
+fn mix<R: ProcessRunner>(
+    runner: &R,
+    graph: &RenderGraph,
+    media: &[MediaDescriptor],
+    music: Option<&BackgroundMusicSpec>,
+    ffmpeg: &Path,
+    beside: &Path,
+    cancel: &CancellationToken,
+) -> Result<(BackgroundMusicSpec, WorkFolder, usize), RenderError> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let turn = NEXT.fetch_add(1, Ordering::Relaxed);
+    let folder =
+        WorkFolder::new(beside.with_extension(format!("{}-{turn}.sound", std::process::id())))?;
+    let file_path = folder.0.join("film.wav");
+    let missing = render_soundtrack(runner, graph, media, music, ffmpeg, &file_path, cancel)?;
+    let spec = BackgroundMusicSpec {
+        file_path,
+        beats_ms: music.map(|m| m.beats_ms.clone()).unwrap_or_default(),
+        mixed: true,
+        ..BackgroundMusicSpec::default()
+    };
+    Ok((spec, folder, missing))
 }
 
 fn soundtrack_has_audio(ffmpeg: &Path, soundtrack: &Path) -> Result<bool, RenderError> {
@@ -956,8 +1014,14 @@ pub fn render_film_preview<R: ProcessRunner>(
 ) -> Result<PreviewJob, RenderError> {
     let ffmpeg = ffmpeg.into();
     fs::create_dir_all(path.parent().ok_or(RenderError::MissingPath)?)?;
-    let music = match music {
-        Some(spec) if soundtrack_has_audio(&ffmpeg, &spec.file_path)? => Some(spec),
+    let mixed = if soundtrack::is_needed(graph, music) {
+        Some(mix(runner, graph, media, music, &ffmpeg, path, cancel)?)
+    } else {
+        None
+    };
+    let music = match (&mixed, music) {
+        (Some((mixed, ..)), _) => Some(mixed),
+        (None, Some(spec)) if soundtrack_has_audio(&ffmpeg, &spec.file_path)? => Some(spec),
         _ => None,
     };
     let (encoder, decode_mode, wall_time) = export_preview_inner(
@@ -1347,6 +1411,7 @@ mod tests {
                 volume_db: -3.0,
                 start: SeqTime::ZERO,
                 beats_ms: Vec::new(),
+                ..BackgroundMusicSpec::default()
             }),
         )
         .unwrap();
@@ -1427,6 +1492,7 @@ mod tests {
             adjust: Default::default(),
             finish: Default::default(),
             titles: Vec::new(),
+            sounds: vec![],
         };
 
         let media_with_audio = vec![MediaDescriptor {
@@ -1630,6 +1696,7 @@ mod tests {
             adjust: Default::default(),
             finish: Default::default(),
             titles: Vec::new(),
+            sounds: vec![],
         };
 
         let media = vec![MediaDescriptor {
@@ -1663,6 +1730,7 @@ mod tests {
             volume_db: -6.0,
             start: SeqTime::ZERO,
             beats_ms: Vec::new(),
+            ..BackgroundMusicSpec::default()
         };
         let script = filter_script_with_bgm(
             &g,
@@ -1752,6 +1820,7 @@ mod tests {
             volume_db: 0.0,
             start: SeqTime::ZERO,
             beats_ms: Vec::new(),
+            ..BackgroundMusicSpec::default()
         };
         let script_zero = filter_script_with_bgm(
             &g,

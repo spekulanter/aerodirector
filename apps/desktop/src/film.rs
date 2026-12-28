@@ -18,6 +18,7 @@ use aero_api::{
 use aero_core::{
     history::Rev,
     ids::{MediaId, ProjectId},
+    sound::MusicShape,
     time::{FrameRate, SeqTime},
 };
 use aero_planner::{Effects, FilmApplyError, Pace};
@@ -72,6 +73,8 @@ pub struct ScreenMusic {
     pub file_path: String,
     pub volume_db: f64,
     pub start: SeqTime,
+    /// Cuts, volume curve and fades.
+    pub shape: MusicShape,
 }
 
 pub(crate) fn name_of(session: &ProjectSession, path: Option<&Path>) -> String {
@@ -102,7 +105,7 @@ fn set_name(session: &mut ProjectSession, name: &str) {
     session.set_ui_state(ui);
 }
 
-fn screen_of(project: &OpenProject) -> Result<FilmScreen, ApiError> {
+pub(crate) fn screen_of(project: &OpenProject) -> Result<FilmScreen, ApiError> {
     let session = &project.session;
     Ok(FilmScreen {
         name: name_of(session, project.path.as_deref()),
@@ -119,6 +122,7 @@ fn screen_of(project: &OpenProject) -> Result<FilmScreen, ApiError> {
             file_path: m.file_path.to_string_lossy().into_owned(),
             volume_db: m.volume_db,
             start: m.start,
+            shape: m.shape.clone(),
         }),
         missing_media: session
             .media_list()
@@ -553,6 +557,31 @@ pub fn film_arrange(
                     .map_err(|e| fail("music_failed", e.to_string()))?,
             };
             let _ = app.asset_protocol_scope().allow_file(&music.file_path);
+            // Parts of the music come by name, too.
+            let known: Vec<PathBuf> = project
+                .session
+                .background_music()
+                .into_iter()
+                .flat_map(|m| m.shape.parts.iter().filter_map(|p| p.file_path.clone()))
+                .chain([music.file_path.clone()])
+                .collect();
+            for file in music
+                .shape
+                .parts
+                .iter_mut()
+                .filter_map(|p| p.file_path.as_mut())
+            {
+                *file = place_of(file, &known, |name| studio.music_path(name))?;
+            }
+        }
+        let known: Vec<PathBuf> = project
+            .session
+            .sounds()
+            .iter()
+            .map(|s| s.file_path.clone())
+            .collect();
+        for sound in &mut film.sounds {
+            sound.file_path = place_of(&sound.file_path, &known, |name| studio.sound_path(name))?;
         }
         let revision = project.session.arrange(expected_revision, &film)?;
         if revision != expected_revision {
@@ -560,6 +589,19 @@ pub fn film_arrange(
         }
         screen_of(project)
     })
+}
+
+/// The place of a file that came by its name: what the film uses already, or
+/// what is in the library.
+fn place_of(
+    name: &Path,
+    known: &[PathBuf],
+    library: impl Fn(&str) -> Result<PathBuf, aero_studio::MusicError>,
+) -> Result<PathBuf, ApiError> {
+    if let Some(path) = known.iter().find(|p| p.file_name() == name.file_name()) {
+        return Ok(path.clone());
+    }
+    library(&name.to_string_lossy()).map_err(|e| fail("music_failed", e.to_string()))
 }
 
 #[derive(Clone, Copy, Deserialize, Type)]

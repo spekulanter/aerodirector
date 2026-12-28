@@ -1,7 +1,7 @@
 //! What the tools need from the program they run in.
 
 use aero_api::ProjectSession;
-use aero_studio::Studio;
+use aero_studio::{SoundIdea, Studio};
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -93,8 +93,28 @@ pub struct MusicOrder {
     pub seconds: u32,
     /// Second on which the music should reach its high point.
     pub peak: Option<u32>,
+    /// What happens when, in seconds: from, to, words.
+    pub sections: Vec<(u32, u32, String)>,
+    /// A track of the library made earlier, to make another take of it.
+    pub like: Option<String>,
     /// Name for the library, without an extension.
     pub name: String,
+}
+
+/// A change of the film the person may take or leave.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EditIdea {
+    pub title: String,
+    pub why: String,
+    /// Steps of `edit_film`, tried on the film as it was.
+    pub steps: Value,
+}
+
+/// What an AI thinks would help. Nothing happens before the person says so.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ideas {
+    Sounds(Vec<SoundIdea>),
+    Edits(Vec<EditIdea>),
 }
 
 /// Something the AI did, for the person watching.
@@ -127,6 +147,18 @@ pub trait Host: Send + Sync + 'static {
     /// Start making a new track for the library; the value holds its `job`.
     fn make_music(&self, _order: MusicOrder) -> Result<Value, String> {
         Err("making new music is not available; use compose_music or the library".into())
+    }
+
+    /// Start making these sounds and put them into the film when they are done;
+    /// the value holds the `job`.
+    fn make_sounds(&self, _wanted: Vec<SoundIdea>) -> Result<Value, String> {
+        Err("making new sounds is not available; use the library".into())
+    }
+
+    /// Show the person ideas to choose from. They replace the earlier ones of
+    /// the same kind.
+    fn suggest(&self, _ideas: Ideas) -> Result<(), String> {
+        Err("there is nobody to show suggestions to".into())
     }
 
     /// State, progress and result of a job started earlier.

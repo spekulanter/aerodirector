@@ -5,6 +5,7 @@ import type {
   AiSettings,
   Crew,
   CrewCard,
+  EditCard,
   ExactFilm,
   ExportPlan,
   ExportWish,
@@ -13,10 +14,12 @@ import type {
   McpStatus,
   MusicWish,
   Place,
+  SoundIdea,
   Who,
   Word,
 } from '../bindings.ts';
 import type { Activity } from '../ai/activity.ts';
+import type { SoundItem } from './sounds.ts';
 import type { Film, Ready, ReadyTitle, Shot, Template, Track, Video } from './model.ts';
 
 /** The open film as the app has it. */
@@ -47,6 +50,19 @@ export interface Shelf {
   hidden: number;
 }
 
+/** What the AI suggests; nothing of it is done yet. */
+export interface Ideas {
+  sounds: SoundIdea[];
+  edits: EditCard[];
+}
+
+/** Everything under the film as one file as long as the film. */
+export interface Mix {
+  url: string;
+  /** Files that are gone; the rest is heard without them. */
+  missing: number;
+}
+
 /** What the person says about an opening or closing of their own. */
 export interface ReadyAbout {
   name: string;
@@ -67,6 +83,8 @@ export interface FilmCard {
 export type News =
   /** Somebody other than this window changed the film. */
   | { what: 'changed' }
+  /** The AI has other suggestions now. */
+  | { what: 'ideas' }
   | { what: 'activity'; activity: Activity }
   | { what: 'writes'; text: string }
   | { what: 'job'; job: JobStatus }
@@ -118,6 +136,10 @@ export interface Engine {
   rateShot: (shot: string, rating: number) => Promise<void>;
   shelf: () => Promise<Shelf>;
   addMusic: (paths: string[]) => Promise<string[]>;
+  sounds: () => Promise<SoundItem[]>;
+  addSounds: (paths: string[]) => Promise<string[]>;
+  /** Null when one plain track is all there is to hear. */
+  mix: () => Promise<Mix | null>;
 
   crew: () => Promise<CrewCard>;
   setCrew: (crew: Crew) => Promise<void>;
@@ -127,6 +149,15 @@ export interface Engine {
   review: () => Promise<Word>;
   stop: () => Promise<void>;
   music: (wish: MusicWish) => Promise<number>;
+  ideas: () => Promise<Ideas>;
+  /** Leave one suggested change, or all suggested sounds. */
+  dropIdeas: (edit: number | null) => Promise<void>;
+  useIdea: (edit: number) => Promise<Screen>;
+  /** Let the AI look through the film; what it finds comes as ideas. */
+  findSounds: (wish: string) => Promise<string>;
+  tuneMusic: (wish: string) => Promise<string>;
+  /** Have sounds made and put into the film; a job. */
+  makeSounds: (wanted: SoundIdea[]) => Promise<number>;
   signIn: (who: Who) => Promise<void>;
   openWindow: (who: Who) => Promise<void>;
   ownModel: () => Promise<AiSettings>;

@@ -13,6 +13,7 @@ mod making;
 mod music;
 mod own_intros;
 mod sheets;
+mod sounds;
 mod subject;
 mod video;
 
@@ -24,6 +25,9 @@ pub use making::{FilmBase, FilmOrder, MusicChoice, TemplateChoice};
 pub use music::{MusicError, Track, store_in_library};
 pub use own_intros::{IntroAbout, IntroTrouble, NamePlace};
 pub use sheets::Picture;
+pub use sounds::{
+    SoundCard, SoundIdea, Tie, film_graph, next_sound_id, place_at, sound_from, sound_name,
+};
 pub use subject::Cut;
 pub use video::{FilmVideo, VideoError};
 
@@ -37,6 +41,8 @@ pub struct Places {
     pub cache: PathBuf,
     /// Music library.
     pub music: PathBuf,
+    /// Sound library: what happens in the picture and the air around it.
+    pub sounds: PathBuf,
     /// Templates made by the person or an AI.
     pub templates: PathBuf,
     /// Ready-made openings and closings that films use. Films keep pointing

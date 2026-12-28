@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as Press, WheelEvent } from 'react';
-import { ClipboardPaste, Copy, Film as FilmIcon, Lock, Magnet, Music, Scissors, Trash2, Type, ZoomIn, ZoomOut } from 'lucide-react';
+import { ClipboardPaste, Copy, Film as FilmIcon, Lock, AudioLines, Magnet, Music, Scissors, Trash2, Type, ZoomIn, ZoomOut } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Choose } from '../film/FilmProvider.tsx';
-import { milliseconds, musicSpan, placed, toFrames } from '../film/model.ts';
+import { musicSpan, placed, toFrames } from '../film/model.ts';
 import type { Clip, Title } from '../film/model.ts';
-import { changeTitle, clipOf, insert, move, remove, split, trim } from '../film/edit.ts';
+import { changeTitle, clipOf, insert, move, remove, trim } from '../film/edit.ts';
+import { beatFrames } from '../film/sounds.ts';
 import { clockText, secondsText, useFrame } from '../player/clock.ts';
-import { beatsIn, Wave } from '../quick/FilmStrip.tsx';
-import { useShotZone } from '../ui/drag.tsx';
+import { follow, useShotZone } from '../ui/drag.tsx';
+import { MusicLane, SoundsLane, soundRows } from './SoundLanes.tsx';
 import { readyPictures } from '../film/ready.ts';
 import { IconButton } from '../ui/parts.tsx';
 import { shotsText, t, transitions } from '../i18n/sk.ts';
@@ -68,7 +69,7 @@ function Thumbs({ clip, wide }: { clip: Clip; wide: number }) {
 
 export function Timeline() {
   const {
-    film, clock, length, shot, shots, video, tracks, ready, marked, select, apply, touchedByAi, copy, pasteCopied, canPaste,
+    film, clock, length, shot, shots, video, tracks, ready, marked, select, apply, touchedByAi, copy, pasteCopied, canPaste, cut,
   } = useFilm();
   const [zoom, setZoom] = useState(1);
   const [snap, setSnap] = useState(true);
@@ -89,10 +90,11 @@ export function Timeline() {
   }, []);
 
   const { from: musicFrom, to: musicTo } = musicSpan(film, video);
-  const long = musicTo - musicFrom;
-  const beats = useMemo(() => beatsIn(film, track, long), [film, track, long]);
-  const peak = track && film.music ? (track.peak - film.music.start) / milliseconds(long, film.rate) : -1;
-  const beatFrames = useMemo(() => beats.map((b) => musicFrom + Math.round(b.part * long)), [beats, long, musicFrom]);
+  const beats = useMemo(
+    () => beatFrames(film, tracks, { from: musicFrom, to: musicTo }),
+    [film, tracks, musicFrom, musicTo],
+  );
+  const heardRows = useMemo(() => soundRows(film, video), [film, video]);
 
   const frameAt = (x: number) => {
     const box = scroller.current;
@@ -102,18 +104,8 @@ export function Timeline() {
   /** The nearest beat, when it is near enough to pull. */
   const pulled = (frame: number) => {
     if (!snap) return Math.round(frame);
-    const near = beatFrames.reduce((a, b) => (Math.abs(b - frame) < Math.abs(a - frame) ? b : a), Infinity);
+    const near = beats.reduce((a, b) => (Math.abs(b - frame) < Math.abs(a - frame) ? b : a), Infinity);
     return Math.abs(near - frame) * scale < PULL ? near : Math.round(frame);
-  };
-
-  const follow = (go: (e: PointerEvent) => void, stop: (e: PointerEvent) => void) => {
-    const end = (e: PointerEvent) => {
-      window.removeEventListener('pointermove', go);
-      window.removeEventListener('pointerup', end);
-      stop(e);
-    };
-    window.addEventListener('pointermove', go);
-    window.addEventListener('pointerup', end);
   };
 
   /** Before which clip something dropped at `x` lands. */
@@ -240,8 +232,11 @@ export function Timeline() {
     setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z * (e.deltaY < 0 ? 1.2 : 1 / 1.2))));
   };
 
-  const lanes = { '--title-rows': Math.max(1, ...[...rows.values()].map((r) => r + 1)) } as CSSProperties;
-  const cut = () => apply('Rozdeliť záber', (f) => split(f, clock.frame, video));
+  const lanes = {
+    '--title-rows': Math.max(1, ...[...rows.values()].map((r) => r + 1)),
+    '--sound-rows': Math.max(1, ...heardRows.map((h) => h.row + 1)),
+  } as CSSProperties;
+  const ruler = { scale, pulled, frameAt };
   const stepSeconds = [1, 2, 5, 10, 30, 60].find((s) => toFrames(s, film.rate) * scale > 64) ?? 120;
   const ticks = Array.from(
     { length: Math.floor(length / toFrames(stepSeconds, film.rate)) + 1 },
@@ -252,7 +247,7 @@ export function Timeline() {
 
   let x = 0;
   return (
-    <section className="timeline" aria-label="Časová os" onWheel={onWheel} style={lanes}>
+    <section className={`timeline ${film.sounds.length > 0 ? 'with-sounds' : ''}`} aria-label="Časová os" onWheel={onWheel} style={lanes}>
       <div className="timeline-tools">
         <IconButton name="Rozdeliť tu (S)" onClick={cut}>
           <Scissors />
@@ -305,6 +300,11 @@ export function Timeline() {
         <span title={t.music}>
           <Music />
         </span>
+        {film.sounds.length > 0 && (
+          <span title={t.sounds}>
+            <AudioLines />
+          </span>
+        )}
       </div>
       <div className="timeline-scroll" ref={scroller}>
         <div
@@ -390,18 +390,8 @@ export function Timeline() {
               );
             })}
           </div>
-          <div className="lane music-lane">
-            {film.music && (
-              <div className="music-block" style={{ left: musicFrom * scale, right: 'auto', width: long * scale }}>
-                <Wave film={film} track={track} length={long} />
-                {beats.map((b) => (
-                  <i key={b.part} className={b.bar ? 'bar' : ''} style={{ left: `${b.part * 100}%` }} />
-                ))}
-                {peak > 0 && peak < 1 && <b style={{ left: `${peak * 100}%` }}>vrchol</b>}
-                <span>{film.music.file.replace(/\.\w+$/, '')}</span>
-              </div>
-            )}
-          </div>
+          <MusicLane ruler={ruler} />
+          {film.sounds.length > 0 && <SoundsLane ruler={ruler} rows={heardRows} />}
           <Playhead wide={wide} />
         </div>
       </div>

@@ -50,6 +50,7 @@ pub enum JobKind {
     OneTap,
     Regenerate,
     Music,
+    Sounds,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
 pub enum JobState {
@@ -360,7 +361,7 @@ impl Jobs {
                 }
             });
         };
-        if kind == JobKind::Music {
+        if matches!(kind, JobKind::Music | JobKind::Sounds) {
             std::thread::spawn(run);
         } else {
             self.queue.submit(move |_, _| {
@@ -668,12 +669,7 @@ fn start_render(
     let mut bgm_spec = p
         .session
         .background_music()
-        .map(|bgm| aero_render::BackgroundMusicSpec {
-            file_path: bgm.file_path.clone(),
-            volume_db: bgm.volume_db,
-            start: bgm.start,
-            beats_ms: Vec::new(),
-        });
+        .map(aero_render::BackgroundMusicSpec::from);
     if expected.is_some() {
         for entry in state.jobs.entries.lock().expect("jobs lock").values_mut() {
             if entry.epoch == epoch && entry.status.kind == JobKind::Preview {
@@ -717,7 +713,7 @@ fn start_render(
                         find_subjects(studio, &session, &mut graph);
                     }
                     if let Some(music) = &mut bgm_spec {
-                        music.beats_ms = studio.beats_for(&music.file_path, &graph);
+                        music.beats_ms = studio.beats_for(music, &graph);
                     }
                 }
                 let parent = path
@@ -1425,10 +1421,18 @@ pub(crate) fn start_export(
     )
 }
 
-/// Make a track beside everything else. `make` returns its name in the library.
-pub(crate) fn start_music(
+/// What an AI made for the library.
+pub(crate) struct Made {
+    /// Name in the library, when there is one.
+    pub name: Option<String>,
+    pub warning: Option<String>,
+}
+
+/// Make music or sounds beside everything else.
+pub(crate) fn start_making(
     app: &tauri::AppHandle,
-    make: impl FnOnce(&AtomicBool) -> Result<String, ApiError> + Send + 'static,
+    kind: JobKind,
+    make: impl FnOnce(&AtomicBool) -> Result<Made, ApiError> + Send + 'static,
 ) -> Result<u32, ApiError> {
     let state = app.state::<AppState>();
     let epoch = lock(&state)?
@@ -1439,18 +1443,19 @@ pub(crate) fn start_music(
     Ok(state.jobs.submit(
         state.project.clone(),
         epoch,
-        JobKind::Music,
+        kind,
         emitter(app.clone()),
         move |_, cancel, _| {
+            let made = make(&cancel)?;
             Ok(Completion {
-                path: Some(make(&cancel)?),
+                path: made.name,
                 revision: None,
                 wall_time_ms: started.elapsed().as_millis() as u64,
                 imported: vec![],
                 thumbnails: vec![],
                 one_tap: None,
                 regeneration: None,
-                warning: None,
+                warning: made.warning,
                 creative: None,
             })
         },

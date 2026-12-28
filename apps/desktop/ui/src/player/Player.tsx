@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { beatFrames, clipAt, milliseconds, musicSpan, seconds, sourceFrame, speedAt } from '../film/model.ts';
+import type { Mix } from '../film/engine.ts';
+import { clipAt, milliseconds, musicSpan, seconds, sourceFrame, speedAt } from '../film/model.ts';
+import { beatFrames, levelAt, playingAt } from '../film/sounds.ts';
 import type { Clip, Film, Placed, Span, Track, Video } from '../film/model.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Clock } from './clock.ts';
@@ -247,44 +249,88 @@ class Projector {
   }
 }
 
-/** The film's music, following the clock. */
-function useMusic(film: Film, track: Track | undefined, clock: Clock, { from, to }: Span) {
-  const audio = useRef<HTMLAudioElement | null>(null);
-  const url = track?.url ?? null;
-  useEffect(() => {
-    if (!url) return;
-    const element = new Audio(url);
-    element.preload = 'auto';
-    audio.current = element;
-    return () => {
-      element.pause();
-      element.removeAttribute('src');
-      audio.current = null;
-    };
-  }, [url]);
+interface Playing {
+  url: string;
+  seconds: number;
+  volume: number;
+}
+
+/** What is heard at a frame: the finished mix, or until it is there the music
+ * alone. */
+function heardAt(film: Film, tracks: Track[], mix: Mix | null, { from, to }: Span, frame: number): Playing | null {
+  if (mix) return { url: mix.url, seconds: seconds(frame, film.rate), volume: 1 };
   const { music, rate, style } = film;
+  if (!music || frame < from || frame >= to) return null;
+  const at = milliseconds(frame - from, rate);
+  const { file, start } = playingAt(music, at);
+  const url = tracks.find((t) => t.file === file)?.url;
+  if (!url) return null;
+  const left = milliseconds(to - frame, rate);
+  const closing = Math.max(400, music.shape.fadeOut ?? milliseconds(style.fadeOut, rate));
+  const loud = 10 ** ((music.volume + levelAt(music.shape, at) / 10) / 20);
+  return { url, seconds: start / 1000, volume: Math.min(1, loud) * Math.min(1, left / closing) };
+}
+
+/** Plays one file at a time and keeps the last few open. */
+class Speaker {
+  private readonly open = new Map<string, HTMLAudioElement>();
+
+  play({ url, seconds: wanted, volume }: Playing) {
+    this.rest(url);
+    let element = this.open.get(url);
+    if (!element) {
+      element = new Audio(url);
+      element.preload = 'auto';
+    }
+    // The one used last goes to the end.
+    this.open.delete(url);
+    this.open.set(url, element);
+    if (this.open.size > 3) this.close(this.open.keys().next().value!);
+    element.volume = volume;
+    if (Math.abs(element.currentTime - wanted) > 0.12) element.currentTime = wanted;
+    if (element.paused) void element.play().catch(() => undefined);
+  }
+
+  rest(but?: string) {
+    for (const [url, element] of this.open) if (url !== but && !element.paused) element.pause();
+  }
+
+  close(url: string) {
+    const element = this.open.get(url);
+    element?.pause();
+    element?.removeAttribute('src');
+    this.open.delete(url);
+  }
+
+  dispose() {
+    for (const url of [...this.open.keys()]) this.close(url);
+  }
+}
+
+/** The sound of the film, following the clock. */
+function useSound(film: Film, tracks: Track[], mix: Mix | null, clock: Clock, { from, to }: Span) {
+  const speaker = useRef<Speaker | null>(null);
+  useEffect(() => {
+    const made = new Speaker();
+    speaker.current = made;
+    return () => {
+      made.dispose();
+      speaker.current = null;
+    };
+  }, []);
   useEffect(() => {
     const follow = () => {
-      const element = audio.current;
-      if (!element || !music) return;
-      const wanted = (music.start + milliseconds(clock.frame - from, rate)) / 1000;
-      if (!clock.playing || clock.frame < from || clock.frame >= to) {
-        element.pause();
-        return;
-      }
-      const left = milliseconds(to - clock.frame, rate);
-      const closing = Math.max(400, milliseconds(style.fadeOut, rate));
-      element.volume = Math.min(1, 10 ** (music.volume / 20)) * Math.min(1, left / closing);
-      if (Math.abs(element.currentTime - wanted) > 0.12) element.currentTime = wanted;
-      if (element.paused) void element.play().catch(() => undefined);
+      const now = clock.playing ? heardAt(film, tracks, mix, { from, to }, clock.frame) : null;
+      if (now) speaker.current?.play(now);
+      else speaker.current?.rest();
     };
     follow();
     return clock.listen(follow);
-  }, [music, rate, style.fadeOut, clock, from, to, url]);
+  }, [film, tracks, mix, clock, from, to]);
 }
 
 export function Player() {
-  const { film, clock, video, tracks, shot } = useFilm();
+  const { film, clock, video, tracks, shot, mix } = useFilm();
   const canvas = useRef<HTMLCanvasElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const projector = useRef<Projector | null>(null);
@@ -295,10 +341,9 @@ export function Player() {
   latest.current = film;
   const still = useRef<(clip: Clip) => string | undefined>(() => undefined);
   still.current = (clip) => shot(clip.shot)?.pictures[1];
-  const track = tracks.find((t) => t.file === film.music?.file);
   const span = musicSpan(film, video);
   const beats = useRef<number[]>([]);
-  beats.current = useMemo(() => beatFrames(film, track, { from: span.from, to: span.to }), [film, track, span.from, span.to]);
+  beats.current = useMemo(() => beatFrames(film, tracks, { from: span.from, to: span.to }), [film, tracks, span.from, span.to]);
 
   useEffect(() => {
     const surface = canvas.current;
@@ -331,7 +376,7 @@ export function Player() {
   useEffect(() => {
     projector.current?.draw(film);
   }, [film]);
-  useMusic(film, track, clock, span);
+  useSound(film, tracks, mix, clock, span);
 
   const first = shot(film.clips[0]?.shot ?? null)?.pictures[0];
   return (

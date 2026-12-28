@@ -126,6 +126,7 @@ fn a_styled_film_is_one_step_back_and_opens_again() {
                 file_path: Some("song.mp3".into()),
                 volume_db: -3.0,
                 start: seconds(12),
+                shape: Default::default(),
             },
         ],
     )

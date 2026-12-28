@@ -197,3 +197,57 @@ test('an own opening is added, renamed and deleted, a built-in one is hidden', a
   await user.click(await within(library).findByRole('button', { name: 'Ukázať skryté (1)' }));
   expect(await within(library).findByRole('button', { name: 'Upraviť Svetlo' })).toBeInTheDocument();
 }, 10_000);
+
+const studio = async () => {
+  const user = await open();
+  await user.click(screen.getByRole('radio', { name: 'Štúdio' }));
+  return user;
+};
+const soundsOnLane = () => within(screen.getByRole('region', { name: 'Časová os' })).queryAllByRole('button', { name: /^Zvuk:/ });
+
+test('the AI finds what can be heard, and only the chosen sounds are made', async () => {
+  const user = await studio();
+  await user.click(screen.getByRole('radio', { name: 'Zvuky' }));
+  await user.click(screen.getByRole('button', { name: 'Nájsť zvuky vo filme' }));
+  const found = await screen.findByRole('region', { name: 'Navrhnuté zvuky' }, { timeout: 4000 });
+  expect(within(found).getAllByRole('checkbox')).toHaveLength(3);
+  expect(soundsOnLane()).toHaveLength(0);
+  await user.click(within(found).getByRole('checkbox', { name: /Zvon v diaľke/ }));
+  await user.click(within(found).getByRole('button', { name: 'Vyrobiť 2 zvuky' }));
+  await waitFor(() => expect(soundsOnLane().length).toBeGreaterThanOrEqual(2), { timeout: 6000 });
+  // What was not chosen is still on offer.
+  expect(within(screen.getByRole('region', { name: 'Navrhnuté zvuky' })).getAllByRole('checkbox')).toHaveLength(1);
+  soundsOnLane()[0]!.focus();
+  await user.keyboard('{Enter}');
+  expect(screen.getByRole('slider', { name: 'Stíšiť pod ním hudbu' })).toBeInTheDocument();
+  const before = soundsOnLane().length;
+  await user.click(within(screen.getByRole('region', { name: 'Vlastnosti' })).getByRole('button', { name: 'Odstrániť' }));
+  await waitFor(() => expect(soundsOnLane().length).toBeLessThan(before));
+}, 15_000);
+
+test('the music is cut where the player stands and one part is silenced', async () => {
+  const user = await studio();
+  const parts = () => within(screen.getByRole('region', { name: 'Časová os' })).getAllByRole('button', { name: /^Hudba:/ });
+  expect(parts()).toHaveLength(1);
+  parts()[0]!.focus();
+  await user.keyboard('{Enter}');
+  await user.keyboard('{Shift>}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{/Shift}s');
+  await waitFor(() => expect(parts()).toHaveLength(2));
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Čo hrá' }), 'Ticho');
+  await waitFor(() => expect(parts()[1]).toHaveAccessibleName(/^Hudba: Ticho, od 3/));
+  await user.click(screen.getByRole('button', { name: 'Spojiť s predošlým' }));
+  await waitFor(() => expect(parts()).toHaveLength(1));
+});
+
+test('a suggestion for the music changes nothing until it is taken', async () => {
+  const user = await studio();
+  await user.click(screen.getByRole('radio', { name: 'Hudba' }));
+  await user.click(screen.getByRole('button', { name: 'Navrhnúť úpravy hudby' }));
+  const ideas = await screen.findByRole('region', { name: 'Návrhy úprav' }, { timeout: 4000 });
+  const points = () => screen.queryAllByRole('button', { name: /^Hlasitosť hudby/ });
+  expect(points()).toHaveLength(0);
+  await user.click(within(ideas).getAllByRole('button', { name: 'Použiť' })[0]!);
+  await waitFor(() => expect(points().length).toBeGreaterThan(1));
+  await user.click(within(ideas).getByRole('button', { name: 'Nechať tak' }));
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Návrhy úprav' })).not.toBeInTheDocument());
+}, 10_000);

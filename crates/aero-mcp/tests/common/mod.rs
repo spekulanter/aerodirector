@@ -6,7 +6,9 @@ use aero_core::{
     ids::{MediaId, ProjectId},
     time::{FrameRate, Rational32, SrcTime},
 };
-use aero_mcp::{Activity, ExportOrder, Host, HostResult, MusicOrder, ServeConfig, serve_http};
+use aero_mcp::{
+    Activity, ExportOrder, Host, HostResult, Ideas, MusicOrder, ServeConfig, serve_http,
+};
 use aero_studio::{Places, Studio};
 use rmcp::{
     RoleClient, ServiceExt,
@@ -55,6 +57,7 @@ pub struct TestHost {
     pub saved: Mutex<u32>,
     pub exports: Mutex<Vec<ExportOrder>>,
     pub seen: Mutex<Vec<Activity>>,
+    pub ideas: Mutex<Vec<Ideas>>,
     pub folder: Folder,
 }
 
@@ -71,12 +74,14 @@ impl TestHost {
                 ffmpeg: "ffmpeg".into(),
                 cache: place("cache"),
                 music: place("music"),
+                sounds: place("sounds"),
                 templates: place("templates"),
                 intros: place("intros"),
             })),
             saved: Mutex::new(0),
             exports: Mutex::new(Vec::new()),
             seen: Mutex::new(Vec::new()),
+            ideas: Mutex::new(Vec::new()),
             folder,
         })
     }
@@ -102,6 +107,10 @@ impl Host for TestHost {
     }
     fn make_music(&self, order: MusicOrder) -> Result<Value, String> {
         Ok(json!({ "job": 7, "seconds": order.seconds, "peak": order.peak }))
+    }
+    fn suggest(&self, ideas: Ideas) -> Result<(), String> {
+        self.ideas.lock().unwrap().push(ideas);
+        Ok(())
     }
     fn job_status(&self, job: u32) -> Result<Value, String> {
         Ok(json!({ "job": job, "state": "done" }))

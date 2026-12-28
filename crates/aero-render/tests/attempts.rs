@@ -285,6 +285,7 @@ fn missing_background_music_is_skipped_with_warning() {
             volume_db: -6.0,
             start: SeqTime::ZERO,
             beats_ms: Vec::new(),
+            ..BackgroundMusicSpec::default()
         }),
         |_| {},
     )
@@ -359,6 +360,7 @@ fn unrelated_render_error_does_not_retry_without_music_or_warn_about_music() {
             volume_db: -6.0,
             start: SeqTime::ZERO,
             beats_ms: Vec::new(),
+            ..BackgroundMusicSpec::default()
         }),
         |_| {},
     );

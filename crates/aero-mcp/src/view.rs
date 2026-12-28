@@ -5,11 +5,15 @@ use crate::clock::{decimal, seconds, seconds_of};
 use aero_api::{MediaDescriptor, ProjectSession, ShotNote};
 use aero_core::{
     model::CreativeLook,
+    sound::SoundPlace,
     style::{ClipEffect, ClipMotion, ColorAdjust, SpeedRamp},
     time::FrameRate,
 };
 use aero_planner::FilmShot;
-use aero_render::{OutputResolution, RenderGraph};
+use aero_render::{
+    OutputResolution, RenderGraph,
+    soundtrack::{heard, music_span},
+};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -215,10 +219,115 @@ pub fn film_json(session: &ProjectSession, shots: &[FilmShot]) -> Result<Value, 
         "clips": clips_json(session, shots)?,
         "titles": titles,
         "style": style_json(session, rate),
-        "music": session.background_music().map(|m| json!({
-            "file": file_name(&m.file_path),
-            "volume_db": m.volume_db,
-            "start": decimal(m.start.0 / 705_600, 1000),
-        })),
+        "music": music_json(session)?,
+        "sounds": sounds_json(session)?,
     }))
+}
+
+fn ms(at: u32) -> Value {
+    decimal(i64::from(at), 1000)
+}
+
+fn db(tenths: i32) -> Value {
+    decimal(i64::from(tenths), 10)
+}
+
+fn graph_of(session: &ProjectSession) -> Result<Option<RenderGraph>, String> {
+    let empty = session
+        .timeline_view()
+        .map_err(|e| e.to_string())?
+        .clips
+        .is_empty();
+    if empty {
+        Ok(None)
+    } else {
+        aero_studio::film_graph(session).map(Some)
+    }
+}
+
+/// The music with its cuts, volume curve and fades, in seconds of the film.
+fn music_json(session: &ProjectSession) -> Result<Value, String> {
+    let Some(music) = session.background_music() else {
+        return Ok(Value::Null);
+    };
+    let mut row = json!({
+        "file": file_name(&music.file_path),
+        "volume_db": music.volume_db,
+        "start": decimal(music.start.0 / 705_600, 1000),
+    });
+    let shape = &music.shape;
+    let begins = graph_of(session)?.map_or(0, |g| music_span(&g, session.media_list()).start);
+    if !shape.parts.is_empty() {
+        row["parts"] = shape
+            .parts
+            .iter()
+            .map(|p| {
+                json!({
+                    "at": ms(begins + p.at_ms),
+                    "file": p.file_path.as_deref().map_or("none".into(), file_name),
+                    "start": ms(p.start_ms),
+                    "blend": ms(p.blend_ms),
+                })
+            })
+            .collect();
+    }
+    if !shape.volume.is_empty() {
+        row["volume"] = shape
+            .volume
+            .iter()
+            .map(|p| json!({"at": ms(begins + p.at_ms), "db": db(i32::from(p.db_tenths))}))
+            .collect();
+    }
+    for (name, fade) in [
+        ("fade_in", shape.fade_in_ms),
+        ("fade_out", shape.fade_out_ms),
+    ] {
+        if let Some(fade) = fade {
+            row[name] = ms(fade);
+        }
+    }
+    Ok(row)
+}
+
+fn sounds_json(session: &ProjectSession) -> Result<Vec<Value>, String> {
+    if session.sounds().is_empty() {
+        return Ok(Vec::new());
+    }
+    let heard = graph_of(session)?
+        .map(|g| heard(&g, session.media_list()))
+        .unwrap_or_default();
+    Ok(session
+        .sounds()
+        .iter()
+        .map(|s| {
+            // Empty when its shot is not in the film.
+            let at: Vec<Value> = heard
+                .iter()
+                .filter(|h| h.sound == s.id)
+                .map(|h| json!([ms(h.at), ms(h.at + h.length)]))
+                .collect();
+            let mut row = json!({
+                "sound": s.id,
+                "name": s.name,
+                "file": file_name(&s.file_path),
+                "tied": match s.place {
+                    SoundPlace::Moment { .. } => "moment",
+                    SoundPlace::Shot { .. } => "shot",
+                    SoundPlace::Film { .. } => "film",
+                },
+                "heard": at,
+                "volume_db": db(i32::from(s.db_tenths)),
+            });
+            if s.duck_tenths > 0 {
+                row["duck_db"] = db(i32::from(s.duck_tenths));
+            }
+            if s.side != 0 {
+                row["side"] = json!(s.side);
+            }
+            if s.protected {
+                row["protected"] = json!(true);
+            }
+            row
+        })
+        .collect())
 }

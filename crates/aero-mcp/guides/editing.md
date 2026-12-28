@@ -18,7 +18,13 @@ Send all steps of one idea in one call. Either every step happens (one undo) or 
 | adjust | any of exposure, contrast, highlights, shadows, temperature, tint, saturation, vibrance (-100 to 100) | clip (without it the whole film) |
 | finish | any of grain, vignette, look_strength (0 to 100), bars: none, wide, cinema, fade_in, fade_out (seconds) | |
 | title | text | clip (change this title), at, seconds, subtitle, style, place, animation |
-| music | file from list_music, or "none" | volume_db, start (seconds into the track) |
+| music | file from list_music, or "none" | volume_db, start (seconds into the track), fade_in, fade_out |
+| music_part | at, file from list_music or "none" for silence | seconds (without it to the next cut), start (seconds into the track), blend (default 0.3) |
+| music_volume | at, volume_db (added to the level of the music, 0 is as it was) | seconds (without it to the end), blend (default 0.5) |
+| music_plain | takes away all parts, levels and fades of the music | |
+| sound | file from list_sounds and at; or sound (its number) to change it | tied: moment, shot, film; name, seconds, volume_db, side (-100 left to 100), duck_db (music quieter under it), fade_in, fade_out |
+
+`delete` with `sound` takes a sound away. Guides "music" and "sounds" say how to use these well.
 
 A ready-made opening or closing is not a step: call `set_intro`, or give `intro` and `outro` to `make_film`. Openings: svetlo (light sweeps over the drone and it lights up), nalet (it flies at the camera), objektiv (zoom into the lens, shutter click), start (propellers spin up, take-off from above), prelet (it races past and leaves a trail of light). Closings: odlet (it flies away), zotmenie (propellers stop, lights go out). They carry the film's name and their own sound, last 6.5 s on top of the wanted length and are ordinary clips afterwards: trim or delete them. Use them when the person asks for an intro. Ones the person added are listed by `get_project` as `own_intros`; use their id the same way.
 

@@ -525,6 +525,7 @@ fn default_export_is_silent() {
         adjust: Default::default(),
         finish: Default::default(),
         titles: Vec::new(),
+        sounds: Vec::new(),
     };
 
     let media = vec![MediaDescriptor {
@@ -637,6 +638,7 @@ fn source_audio_export_includes_audio_stream() {
         adjust: Default::default(),
         finish: Default::default(),
         titles: Vec::new(),
+        sounds: Vec::new(),
     };
 
     let media = vec![MediaDescriptor {
@@ -798,6 +800,7 @@ fn mixed_audio_timeline_synthesizes_silence() {
         adjust: Default::default(),
         finish: Default::default(),
         titles: Vec::new(),
+        sounds: Vec::new(),
     };
 
     let media = vec![
@@ -1029,6 +1032,7 @@ fn audio_trim_matches_video_trim() {
         adjust: Default::default(),
         finish: Default::default(),
         titles: Vec::new(),
+        sounds: Vec::new(),
     };
 
     let media = vec![MediaDescriptor {
@@ -1162,6 +1166,7 @@ fn audio_trim_with_offset_over_one_second() {
         adjust: Default::default(),
         finish: Default::default(),
         titles: Vec::new(),
+        sounds: Vec::new(),
     };
 
     let media = vec![MediaDescriptor {
@@ -1317,6 +1322,7 @@ fn render_with_audio_params(
         adjust: Default::default(),
         finish: Default::default(),
         titles: Vec::new(),
+        sounds: Vec::new(),
     };
 
     let media = vec![MediaDescriptor {
@@ -1574,6 +1580,7 @@ fn sub_millisecond_fade_preserved_in_filter_script() {
         adjust: Default::default(),
         finish: Default::default(),
         titles: Vec::new(),
+        sounds: Vec::new(),
     };
 
     let media = vec![MediaDescriptor {

@@ -7,6 +7,7 @@ use aero_core::{
     history::{BatchError, Rev},
     ids::{ClipId, DraftId, MediaId},
     model::{AUDIO_GRID, Clip, ClipContent, CreativeLook, Project, T1, TransitionKind, V1},
+    sound::{MusicShape, Sound},
     source::{ExactTime, SourceMap},
     style::{ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign},
     time::{Rational32, SeqRange, SeqTime, SrcTime},
@@ -49,7 +50,7 @@ pub struct ArrangedTitle {
     pub protected: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct ArrangedMusic {
@@ -58,6 +59,9 @@ pub struct ArrangedMusic {
     pub volume_db: f64,
     /// Milliseconds into the track where the film starts.
     pub start_ms: u32,
+    /// Cuts, volume curve and fades.
+    #[serde(default)]
+    pub shape: MusicShape,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -70,6 +74,8 @@ pub struct Arrangement {
     pub adjust: ColorAdjust,
     pub finish: Finish,
     pub music: Option<ArrangedMusic>,
+    #[serde(default)]
+    pub sounds: Vec<Sound>,
 }
 
 const FLICKS_PER_MS: i64 = aero_core::time::FLICKS_PER_SECOND / 1000;
@@ -132,7 +138,9 @@ impl ProjectSession {
                 file_path: m.file_path.clone(),
                 volume_db: m.volume_db,
                 start_ms: u32::try_from(m.start.0 / FLICKS_PER_MS).unwrap_or(0),
+                shape: m.shape.clone(),
             }),
+            sounds: project.sounds.clone(),
         })
     }
 
@@ -173,18 +181,42 @@ impl ProjectSession {
         let music = film
             .music
             .as_ref()
-            .map(|m| (&m.file_path, m.volume_db, i64::from(m.start_ms)));
+            .map(|m| (&m.file_path, m.volume_db, i64::from(m.start_ms), &m.shape));
         let playing = now.background_music.as_ref();
         // A start between two milliseconds counts as the same one.
-        if music != playing.map(|m| (&m.file_path, m.volume_db, m.start.0 / FLICKS_PER_MS)) {
-            let (path, volume_db, start) = music.map_or((None, 0.0, 0), |(p, v, s)| {
-                (Some(p.clone()), v, s * FLICKS_PER_MS)
+        let now_playing = playing.map(|m| {
+            let start = m.start.0 / FLICKS_PER_MS;
+            (&m.file_path, m.volume_db, start, &m.shape)
+        });
+        if music != now_playing {
+            wanted.push(match music {
+                Some((path, volume_db, start, shape)) => Command::SetBackgroundMusic {
+                    file_path: Some(path.clone()),
+                    volume_db,
+                    start: SeqTime(start * FLICKS_PER_MS),
+                    shape: shape.clone(),
+                },
+                None => Command::SetBackgroundMusic {
+                    file_path: None,
+                    volume_db: 0.0,
+                    start: SeqTime::ZERO,
+                    shape: MusicShape::default(),
+                },
             });
-            wanted.push(Command::SetBackgroundMusic {
-                file_path: path,
-                volume_db,
-                start: SeqTime(start),
-            });
+        }
+        let sounds: Vec<Sound> = film
+            .sounds
+            .iter()
+            .map(|wanted| {
+                let before = now.sounds.iter().find(|s| s.id == wanted.id);
+                Sound {
+                    protected: wanted.protected || before.is_some_and(|b| b != wanted),
+                    ..wanted.clone()
+                }
+            })
+            .collect();
+        if now.sounds != sounds {
+            wanted.push(Command::SetSounds { sounds });
         }
         if wanted.is_empty() {
             return Ok(expected);

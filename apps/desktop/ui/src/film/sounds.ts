@@ -1,0 +1,421 @@
+// The music in the course of the film and the sounds of what happens in it.
+// Where things are heard is worked out here the same way as in the engine
+// (`aero-render/src/soundtrack.rs`), so that the timeline can show it at once.
+// Times are whole milliseconds, levels tenths of a decibel.
+
+import { edgesOf, filmFrames, milliseconds, musicSpan, placed, progress, sourceFrame } from './model.ts';
+import type { Clip, Film, FilmMusic, FilmSound, MusicShape, Ramp, SoundPlace, Span, Track, Video, VolumePoint } from './model.ts';
+
+type Videos = (id: number) => Video | undefined;
+
+export const PLAIN: MusicShape = { parts: [], volume: [], fadeIn: null, fadeOut: null };
+export const isPlain = (s: MusicShape) =>
+  s.parts.length === 0 && s.volume.length === 0 && s.fadeIn === null && s.fadeOut === null;
+
+/** Whether one plain track is not all there is to hear. */
+export const needsMix = (film: Film) => film.sounds.length > 0 || (film.music !== null && !isPlain(film.music.shape));
+
+/** Milliseconds of the film with music under them. */
+export function musicTimes(film: Film, video: Videos): { from: number; to: number } {
+  const { intro, outro } = edgesOf(film, video);
+  const long = (clips: Clip[]) => clips.reduce((sum, c) => sum + c.frames, 0);
+  const at = (frames: number) => Math.round(milliseconds(frames, film.rate));
+  return { from: at(long(intro)), to: at(filmFrames(film) - long(outro)) };
+}
+
+// ---- The level of the music
+
+export function levelAt(shape: MusicShape, ms: number): number {
+  const next = shape.volume.findIndex((p) => p.at > ms);
+  const [a, b] = [shape.volume[(next < 0 ? shape.volume.length : next) - 1], shape.volume[next]];
+  if (!a || !b) return (a ?? b)?.tenths ?? 0;
+  return Math.trunc(a.tenths + ((b.tenths - a.tenths) * (ms - a.at)) / Math.max(1, b.at - a.at));
+}
+
+/** The level of one stretch, where its ramps are over. */
+export const levelOf = (shape: MusicShape, { from, to }: { from: number; to: number }) => levelAt(shape, Math.round((from + to) / 2));
+
+/** From `from` to `to`, or to the end, the music has this level. */
+export function setLevel(shape: MusicShape, from: number, to: number | null, tenths: number, wanted = 500): MusicShape {
+  const end = to !== null && to > from + 40 ? to : null;
+  const blend = Math.min(end === null ? 30_000 : Math.floor((end - from) / 3), Math.max(10, wanted));
+  const points: VolumePoint[] = shape.volume.filter((p) => p.at < from);
+  if (from === 0) points.push({ at: 0, tenths });
+  else points.push({ at: from, tenths: levelAt(shape, from) }, { at: from + blend, tenths });
+  if (end !== null) {
+    points.push({ at: end - blend, tenths }, { at: end, tenths: levelAt(shape, end) });
+    points.push(...shape.volume.filter((p) => p.at > end));
+  }
+  return { ...shape, volume: tidy(points) };
+}
+
+/** Points in order and one at a time; a flat line at zero is no curve. */
+function tidy(points: VolumePoint[]): VolumePoint[] {
+  const sorted = [...points].sort((a, b) => a.at - b.at).filter((p, i, all) => i === 0 || p.at > all[i - 1]!.at);
+  return sorted.every((p) => p.tenths === 0) ? [] : sorted;
+}
+
+export const LOUDEST = 60;
+export const QUIETEST = -400;
+const level = (tenths: number) => Math.max(QUIETEST, Math.min(LOUDEST, Math.round(tenths)));
+
+export function movePoint(shape: MusicShape, index: number, at: number, tenths: number): MusicShape {
+  const before = shape.volume[index - 1];
+  const after = shape.volume[index + 1];
+  const place = Math.round(Math.min((after?.at ?? Infinity) - 10, Math.max(before ? before.at + 10 : 0, at)));
+  return { ...shape, volume: shape.volume.map((p, i) => (i === index ? { at: place, tenths: level(tenths) } : p)) };
+}
+
+export const addPoint = (shape: MusicShape, at: number, tenths: number): MusicShape => {
+  // The first point alone would lift the whole curve; what is there stays.
+  const anchors = shape.volume.length === 0 && at > 1000 ? [{ at: Math.round(at) - 1000, tenths: 0 }] : [];
+  return { ...shape, volume: [...shape.volume, ...anchors, { at: Math.round(at), tenths: level(tenths) }].sort((a, b) => a.at - b.at) };
+};
+
+export const dropPoint = (shape: MusicShape, index: number): MusicShape => ({
+  ...shape,
+  volume: tidy(shape.volume.filter((_, i) => i !== index)),
+});
+
+// ---- Parts of the music
+
+/** One stretch of the music: a file, or silence. */
+export interface Stretch {
+  /** 0 is the first track. */
+  index: number;
+  file: string | null;
+  start: number;
+  /** Counted from where the music begins. */
+  from: number;
+  to: number;
+  blend: number;
+}
+
+export function stretches(music: FilmMusic, long: number): Stretch[] {
+  const parts = [{ at: 0, file: music.file as string | null, start: music.start, blend: 0 }, ...music.shape.parts];
+  return parts
+    .map((p, index) => ({
+      index,
+      file: p.file,
+      start: p.start,
+      blend: p.blend,
+      from: p.at,
+      to: Math.min(long, parts[index + 1]?.at ?? long),
+    }))
+    .filter((s) => s.from < long);
+}
+
+export interface Beat {
+  /** Counted from where the music begins. */
+  ms: number;
+  bar: boolean;
+}
+
+/** Beats of everything that plays, each from its own track. */
+export function beatsUnder(music: FilmMusic | null, tracks: Track[], long: number): Beat[] {
+  if (!music) return [];
+  return stretches(music, long).flatMap((s) => {
+    const track = tracks.find((t) => t.file === s.file);
+    if (!track) return [];
+    return track.beats
+      .map((ms, i) => ({ ms: ms - s.start + s.from, bar: (i - track.firstBar) % 4 === 0 }))
+      .filter((b) => b.ms >= s.from && b.ms <= s.to);
+  });
+}
+
+/** Frames of the film on which a beat of its music falls. */
+export function beatFrames(film: Film, tracks: Track[], { from, to }: Span): number[] {
+  return beatsUnder(film.music, tracks, milliseconds(to - from, film.rate))
+    .map(({ ms }) => Math.floor((ms * film.rate.num) / (1000 * film.rate.den) + 0.5) + from)
+    .filter((frame) => frame >= from && frame < to);
+}
+
+/** What plays at a moment of the music. */
+export function playingAt(music: FilmMusic, ms: number): { file: string | null; start: number } {
+  const part = music.shape.parts.findLast((p) => p.at <= ms);
+  return part ? { file: part.file, start: part.start + ms - part.at } : { file: music.file, start: music.start + ms };
+}
+
+/** Cut the music without changing what is heard. */
+export function cutMusic(music: FilmMusic, at: number): FilmMusic | null {
+  const ms = Math.round(at);
+  const near = [0, ...music.shape.parts.map((p) => p.at)].some((p) => Math.abs(p - ms) < 100);
+  if (near || ms <= 0) return null;
+  const parts = [...music.shape.parts, { at: ms, blend: 0, ...playingAt(music, ms) }].sort((a, b) => a.at - b.at);
+  return { ...music, shape: { ...music.shape, parts } };
+}
+
+/** Cut the music at a frame of the film and name what follows the cut. */
+export function cutMusicAt(film: Film, video: Videos, frame: number): { film: Film; id: string } | null {
+  const { from, to } = musicSpan(film, video);
+  if (!film.music || frame <= from || frame >= to) return null;
+  const at = Math.round(milliseconds(frame - from, film.rate));
+  const music = cutMusic(film.music, at);
+  return music && { film: { ...film, music }, id: `m${music.shape.parts.findIndex((p) => p.at === at) + 1}` };
+}
+
+/** Move the cut before a stretch; what is heard on both sides stays where it is. */
+export function moveCut(music: FilmMusic, index: number, at: number): FilmMusic {
+  const old = music.shape.parts[index - 1];
+  const moved = changePart(music, index, { at });
+  const now = moved.shape.parts[index - 1];
+  if (!old || !now || now.file === null) return moved;
+  return changePart(moved, index, { start: Math.max(0, now.start + now.at - old.at) });
+}
+
+/** Play something else in a stretch; the others stay as they are. */
+export function playIn(music: FilmMusic, index: number, file: string | null, start = 0): FilmMusic {
+  if (index === 0 && file !== null) return { ...music, file, start };
+  const { parts } = music.shape;
+  if (index === 0) {
+    // The first music cannot be silence: silence begins right after it.
+    const rest = parts.filter((p) => p.at > 1);
+    return { ...music, shape: { ...music.shape, parts: [{ at: 1, file: null, start: 0, blend: 0 }, ...rest] } };
+  }
+  const change = parts.map((p, i) => (i === index - 1 ? { ...p, file, start: file === null ? 0 : start, blend: p.blend || 300 } : p));
+  return { ...music, shape: { ...music.shape, parts: change } };
+}
+
+export function changePart(music: FilmMusic, index: number, values: { start?: number; blend?: number; at?: number }): FilmMusic {
+  if (index === 0) return values.start === undefined ? music : { ...music, start: values.start };
+  const parts = music.shape.parts.map((p, i, all) => {
+    if (i !== index - 1) return p;
+    const next = { ...p, ...values };
+    const least = (all[i - 1]?.at ?? 0) + 100;
+    const most = (all[i + 1]?.at ?? Infinity) - 100;
+    return { ...next, at: Math.round(Math.min(most, Math.max(least, next.at))) };
+  });
+  return { ...music, shape: { ...music.shape, parts } };
+}
+
+/** Let the stretch before go on instead of this one. */
+export function joinPart(music: FilmMusic, index: number): FilmMusic {
+  if (index > 0) {
+    return { ...music, shape: { ...music.shape, parts: music.shape.parts.filter((_, i) => i !== index - 1) } };
+  }
+  // Without the first one the next begins at the start.
+  const [next, ...rest] = music.shape.parts;
+  if (!next || next.file === null) return music;
+  return { ...music, file: next.file, start: next.start, shape: { ...music.shape, parts: rest } };
+}
+
+/** A new track from `from` to `to`; what was there goes on after it. */
+export function putPart(music: FilmMusic, from: number, to: number, long: number, file: string, start: number): FilmMusic {
+  const after = playingAt(music, to);
+  const parts = music.shape.parts.filter((p) => p.at < from || p.at > to);
+  if (to < long - 100) parts.push({ at: Math.round(to), blend: 300, ...after });
+  if (from > 0) parts.push({ at: Math.round(from), file, start, blend: 300 });
+  parts.sort((a, b) => a.at - b.at);
+  const shape = { ...music.shape, parts };
+  return from > 0 ? { ...music, shape } : { ...music, file, start, shape };
+}
+
+// ---- Sounds
+
+const BEFORE = 250;
+const AFTER = 400;
+const SHORTEST = 60;
+
+/** Which part of its length a clip has played when it shows the part `v` of
+ * its video. */
+export function played(ramp: Ramp, v: number): number {
+  let [low, high] = [0, 1];
+  // The ramps only rise, so halving finds the place.
+  for (let i = 0; i < 24; i += 1) {
+    const middle = (low + high) / 2;
+    if (progress(ramp, middle) < v) low = middle;
+    else high = middle;
+  }
+  return high;
+}
+
+export interface Heard {
+  sound: FilmSound;
+  /** Milliseconds of the film. */
+  at: number;
+  length: number;
+  /** Where its moment is, for a sound that has one. */
+  cue: number | null;
+}
+
+interface Seen {
+  clip: Clip;
+  from: number;
+  to: number;
+  first: number;
+  end: number;
+}
+
+function seen(film: Film, video: Videos): Seen[] {
+  return placed(film).flatMap(({ clip, at }) => {
+    const source = video(clip.video);
+    if (!source) return [];
+    const ms = (frames: number) => Math.round(milliseconds(frames, film.rate));
+    const used = sourceFrame({ ...clip, ramp: 'none' }, clip.frames, film.rate, source.rate);
+    return [{ clip, from: ms(at), to: ms(at + clip.frames), first: clip.from, end: Math.ceil(used) }];
+  });
+}
+
+/** When each sound is heard. A sound whose moment is not in the film is not. */
+export function heard(film: Film, video: Videos): Heard[] {
+  const clips = seen(film, video);
+  const total = clips.at(-1)?.to ?? 0;
+  const begins = musicTimes(film, video).from;
+  const all: Heard[] = [];
+  for (const sound of film.sounds) {
+    const { place } = sound;
+    if (place.kind === 'film') {
+      const at = Math.min(total, begins + place.at);
+      const length = Math.min(total, at + place.length) - at;
+      if (length >= SHORTEST) all.push({ sound, at, length, cue: null });
+    } else if (place.kind === 'moment') {
+      for (const s of clips) {
+        if (s.clip.video !== place.video || place.frame < s.first || place.frame >= s.end) continue;
+        const v = (place.frame - s.first) / (s.end - s.first);
+        const moment = Math.round(s.from + played(s.clip.ramp, v) * (s.to - s.from));
+        const low = Math.max(0, s.from - (s.from === 0 ? 0 : BEFORE));
+        const high = Math.min(total, s.to + (s.to >= total ? 0 : AFTER));
+        const skipped = Math.max(0, low + sound.cue - moment);
+        const at = moment + skipped - sound.cue;
+        const end = Math.min(high, at + Math.max(0, sound.length - skipped));
+        if (skipped < sound.length && end >= at + SHORTEST) all.push({ sound, at, length: end - at, cue: moment });
+      }
+    } else {
+      let run: Seen[] = [];
+      const close = () => {
+        const [first, last] = [run[0], run.at(-1)];
+        run = [];
+        if (!first || !last) return;
+        const at = Math.max(0, first.from - BEFORE);
+        all.push({ sound, at, length: Math.min(total, last.to + BEFORE) - at, cue: null });
+      };
+      for (const s of clips) {
+        if (s.clip.video === place.video && s.first < place.to && s.end > place.from) run.push(s);
+        else close();
+      }
+      close();
+    }
+  }
+  return all;
+}
+
+/** What the film shows at `ms`, for a sound of this kind. */
+export function placeAt(film: Film, video: Videos, kind: SoundPlace['kind'], ms: number, length = 0): SoundPlace | null {
+  const s = seen(film, video).findLast((c) => c.from <= ms && ms < c.to);
+  if (!s) return null;
+  if (kind === 'shot') return { kind, video: s.clip.video, from: s.first, to: s.end };
+  if (kind === 'moment') {
+    const v = progress(s.clip.ramp, (ms - s.from) / (s.to - s.from));
+    return { kind, video: s.clip.video, frame: Math.min(s.end - 1, s.first + Math.floor(v * (s.end - s.first))) };
+  }
+  const music = musicTimes(film, video);
+  const at = Math.max(ms, music.from);
+  return { kind, at: at - music.from, length: Math.max(100, length || music.to - at) };
+}
+
+export interface SoundItem {
+  file: string;
+  url: string;
+  milliseconds: number;
+  /** Between these it can be heard. */
+  from: number;
+  to: number;
+  cue: number;
+  wave: number[];
+}
+
+export const soundName = (file: string) => file.replace(/\.\w+$/, '').split(' (GPT)')[0] || file;
+
+export function nextSound(film: Film): string {
+  return `s${Math.max(0, ...film.sounds.map((s) => Number(s.id.slice(1)))) + 1}`;
+}
+
+/** A sound of the library where the player stands. */
+export function addSound(
+  film: Film,
+  video: Videos,
+  item: SoundItem,
+  kind: SoundPlace['kind'],
+  ms: number,
+): { film: Film; id: string } | null {
+  const place = placeAt(film, video, kind, ms);
+  if (!place) return null;
+  const moment = kind === 'moment';
+  const start = moment ? item.from : 0;
+  const length = Math.max(20, (moment ? Math.min(item.to, item.milliseconds) : item.milliseconds) - start);
+  const sound: FilmSound = {
+    id: nextSound(film),
+    name: soundName(item.file).slice(0, 80),
+    file: item.file,
+    whole: item.milliseconds,
+    start,
+    length,
+    cue: moment ? Math.min(length, Math.max(0, item.cue - start)) : 0,
+    place,
+    tenths: 0,
+    side: 0,
+    fadeIn: moment ? 30 : 600,
+    fadeOut: moment ? 250 : 900,
+    duck: moment ? 30 : 0,
+    protected: true,
+  };
+  return { film: { ...film, sounds: [...film.sounds, sound] }, id: sound.id };
+}
+
+/** Another recording for the same thing. */
+export function swapSound(film: Film, video: Videos, id: string, item: SoundItem): Film {
+  const old = film.sounds.find((s) => s.id === id);
+  const made = old && addSound(film, video, item, old.place.kind, 0)?.film.sounds.at(-1);
+  if (!old || !made) return film;
+  const { file, whole, start, length, cue } = made;
+  return changeSound(film, id, { file, whole, start, length, cue });
+}
+
+export function changeSound(film: Film, id: string, values: Partial<FilmSound>): Film {
+  return { ...film, sounds: film.sounds.map((s) => (s.id === id ? { ...s, ...values, protected: true } : s)) };
+}
+
+/** Tie a sound to something else at the same time of the film. */
+export function tieSound(film: Film, video: Videos, id: string, kind: SoundPlace['kind']): Film | null {
+  const now = heard(film, video).find((h) => h.sound.id === id);
+  if (!now) return null;
+  const place = placeAt(film, video, kind, now.cue ?? now.at, kind === 'film' ? now.length : 0);
+  return place && changeSound(film, id, { place });
+}
+
+/** Copies of sounds for what the film shows at `ms`. */
+export function pasteSounds(film: Film, video: Videos, sounds: FilmSound[], ms: number): { film: Film; ids: string[] } {
+  let next = film;
+  const ids: string[] = [];
+  for (const sound of sounds) {
+    const place = placeAt(next, video, sound.place.kind, ms, sound.place.kind === 'film' ? sound.place.length : 0);
+    if (!place) continue;
+    const id = nextSound(next);
+    ids.push(id);
+    next = { ...next, sounds: [...next.sounds, { ...sound, id, place, protected: true }] };
+  }
+  return { film: next, ids };
+}
+
+/** Let a sound end some milliseconds later. The air of a shot is as long as
+ * the shot. */
+export function stretchSound(film: Film, { sound, length }: Heard, by: number): Film {
+  const wanted = Math.max(200, Math.round(length + by));
+  if (sound.place.kind === 'film') return changeSound(film, sound.id, { place: { ...sound.place, length: wanted } });
+  if (sound.place.kind === 'shot') return film;
+  const most = sound.whole - sound.start;
+  const long = Math.min(most, Math.max(200, Math.round(Math.min(sound.length, length) + by)));
+  return changeSound(film, sound.id, { length: long, cue: Math.min(sound.cue, long) });
+}
+
+/** Move a sound by some milliseconds of the film. */
+export function moveSound(film: Film, video: Videos, here: Heard, by: number): Film | null {
+  const { sound } = here;
+  if (sound.place.kind === 'film') {
+    const at = Math.max(0, Math.round(sound.place.at + by));
+    return changeSound(film, sound.id, { place: { ...sound.place, at } });
+  }
+  const from = here.cue ?? here.at + here.length / 2;
+  const place = placeAt(film, video, sound.place.kind, from + by);
+  return place && changeSound(film, sound.id, { place });
+}

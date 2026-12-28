@@ -37,12 +37,7 @@ fn main() {
     .expect("graph");
     let bgm = session
         .background_music()
-        .map(|b| aero_render::BackgroundMusicSpec {
-            file_path: b.file_path.clone(),
-            volume_db: b.volume_db,
-            start: b.start,
-            beats_ms: Vec::new(),
-        });
+        .map(aero_render::BackgroundMusicSpec::from);
     let result = export_with_bgm(
         &SystemRunner,
         &graph,

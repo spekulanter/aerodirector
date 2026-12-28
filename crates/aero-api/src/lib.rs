@@ -9,6 +9,7 @@ use aero_core::{
     },
     protection::{ProtectionViolation, check_automatic_result},
     snapshot::{SnapshotHash, snapshot_hash},
+    sound::{MusicShape, Sound},
     source::{ExactTime, SourceMap},
     style::{ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign},
     time::{FLICKS_PER_SECOND, FrameRate, Rational32, SeqRange, SeqTime, SrcTime},
@@ -243,6 +244,13 @@ pub enum EditRequest {
         /// Where in the track the film starts.
         #[serde(default)]
         start: SeqTime,
+        /// Cuts, volume curve and fades.
+        #[serde(default)]
+        shape: MusicShape,
+    },
+    /// Make these the sounds of the film, whatever it had before.
+    SetSounds {
+        sounds: Vec<Sound>,
     },
 }
 
@@ -320,6 +328,8 @@ pub struct TimelineView {
     pub titles: Vec<TimelineTitle>,
     #[serde(default)]
     pub style: FilmStyle,
+    #[serde(default)]
+    pub sounds: Vec<Sound>,
     pub pinned_ranges: Vec<PinnedRange>,
     pub source_rules: Vec<SourceRule>,
 }
@@ -747,11 +757,14 @@ impl ProjectSession {
                 file_path,
                 volume_db,
                 start,
+                shape,
             } => Command::SetBackgroundMusic {
                 file_path: file_path.map(std::path::PathBuf::from),
                 volume_db,
                 start,
+                shape,
             },
+            EditRequest::SetSounds { sounds } => Command::SetSounds { sounds },
         })
     }
     fn add(
@@ -938,6 +951,10 @@ impl ProjectSession {
     pub fn background_music(&self) -> Option<&aero_core::model::BackgroundMusic> {
         self.branch.project().background_music.as_ref()
     }
+    /// Sounds of what happens in the picture.
+    pub fn sounds(&self) -> &[Sound] {
+        &self.branch.project().sounds
+    }
     pub fn timeline_view(&self) -> Result<TimelineView, SessionError> {
         let mut clips = Vec::new();
         let mut titles = Vec::new();
@@ -989,6 +1006,7 @@ impl ProjectSession {
             clips,
             titles,
             style: self.style(),
+            sounds: project.sounds.clone(),
             pinned_ranges: project.pinned_ranges.clone(),
             source_rules: project.source_rules.clone(),
         })

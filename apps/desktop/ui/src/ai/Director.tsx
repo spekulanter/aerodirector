@@ -22,6 +22,7 @@ import { Button, IconButton } from '../ui/parts.tsx';
 import { describe, sentText } from './activity.ts';
 import type { Entry } from './activity.ts';
 import { ready, roleText, useCrew } from './crew.tsx';
+import { EditIdeas } from './Ideas.tsx';
 import { begin, changeLast, fromWords, noted, picturesIn } from './talk.ts';
 import type { Talk } from './talk.ts';
 
@@ -30,6 +31,8 @@ export interface DirectorState {
   busy: boolean;
   ask: (request: string) => void;
   review: () => void;
+  /** Look for sounds, or for changes of the music; both come as ideas. */
+  look: (about: 'sounds' | 'music', wish: string) => void;
   stop: () => void;
   takeBack: (talk: Talk) => void;
   forget: () => void;
@@ -51,11 +54,11 @@ export function useDirector(): DirectorState {
   }, [engine]);
 
   const run = useCallback(
-    async (request: string | null, work: () => ReturnType<typeof engine.review>) => {
+    async (request: string | null, work: () => ReturnType<typeof engine.review>, about: Talk['about'] = null) => {
       if (working.current) return;
       working.current = true;
       setBusy(true);
-      setTalks((all) => begin(all, request, request === null));
+      setTalks((all) => begin(all, request, request === null, about));
       await desk.aiBegins();
       const before = desk.truth.depth;
       let end: Partial<Talk>;
@@ -100,6 +103,11 @@ export function useDirector(): DirectorState {
       void run(request, () => engine.ask(request, { marked, at_ms }));
     },
     review: () => void run(null, async () => ({ ...(await engine.review()), who: card?.crew.review.who ?? null })),
+    look: (about, wish) => {
+      const who = card?.crew.director.who ?? null;
+      const work = async () => ({ who, text: await (about === 'sounds' ? engine.findSounds(wish) : engine.tuneMusic(wish)) });
+      void run(about === 'sounds' ? 'Nájdi, čo vo filme počuť.' : 'Navrhni úpravy hudby.', work, about);
+    },
     stop: () => void engine.stop(),
     takeBack: (talk) => void desk.history(-talk.steps),
     forget: () => {
@@ -195,12 +203,15 @@ function Exchange({ talk, director, onCrew }: { talk: Talk; director: DirectorSt
 }
 
 export function Director({ director, onCrew }: { director: DirectorState; onCrew: () => void }) {
-  const { film } = useFilm();
+  const { film, ideas } = useFilm();
   const { card } = useCrew();
   const [text, setText] = useState('');
   const end = useRef<HTMLDivElement>(null);
   const { talks, busy, ask, stop } = director;
-  const drawn = talks.reduce((n, talk) => n + talk.log.length + (talk.reply?.length ?? 0) + (talk.trouble ? 1 : 0), 0);
+  const drawn = talks.reduce(
+    (n, talk) => n + talk.log.length + (talk.reply?.length ?? 0) + (talk.trouble ? 1 : 0),
+    ideas.edits.length,
+  );
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'nearest' });
   }, [drawn]);
@@ -239,6 +250,7 @@ export function Director({ director, onCrew }: { director: DirectorState; onCrew
         {talks.map((talk) => (
           <Exchange key={talk.id} talk={talk} director={director} onCrew={onCrew} />
         ))}
+        <EditIdeas disabled={busy} />
         <div ref={end} />
       </div>
       <footer>

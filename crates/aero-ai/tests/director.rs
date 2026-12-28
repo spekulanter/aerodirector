@@ -101,6 +101,7 @@ fn serve(session: ProjectSession, folder: &Folder) -> AeroMcp {
             ffmpeg: "ffmpeg".into(),
             cache: folder.0.join("cache"),
             music: folder.0.join("music"),
+            sounds: folder.0.join("sounds"),
             templates: folder.0.join("templates"),
             intros: folder.0.join("intros"),
         })),

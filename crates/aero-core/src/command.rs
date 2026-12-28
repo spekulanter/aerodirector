@@ -18,6 +18,7 @@ use crate::model::{
     ValidationError, validate,
 };
 use crate::op::{Op, OpGroup};
+use crate::sound::{MusicShape, Sound};
 use crate::style::{ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp};
 use crate::time::{MAX_SEQUENCE_FLICKS, SeqRange, SeqTime};
 
@@ -123,7 +124,12 @@ pub enum Command {
         #[serde(default)]
         #[serde(skip_serializing_if = "crate::model::is_zero_time")]
         start: SeqTime,
+        /// Cuts, volume curve and fades.
+        #[serde(default, skip_serializing_if = "crate::style::is_default")]
+        shape: MusicShape,
     },
+    /// Make these the sounds of the film, whatever it had before.
+    SetSounds { sounds: Vec<Sound> },
     /// Set the project-wide creative look.
     SetLook { look: CreativeLook },
     /// Set the project-wide colour adjustments.
@@ -157,6 +163,7 @@ impl Command {
             Command::SetTransition { .. } => "set_transition",
             Command::SetClipLook { .. } => "set_clip_look",
             Command::SetBackgroundMusic { .. } => "set_background_music",
+            Command::SetSounds { .. } => "set_sounds",
             Command::SetLook { .. } => "set_look",
             Command::SetSpeedRamp { .. } => "set_speed_ramp",
             Command::SetMotion { .. } => "set_motion",
@@ -631,17 +638,29 @@ impl Compiler {
                 file_path,
                 volume_db,
                 start,
+                shape,
             } => {
                 let before = self.work.background_music.clone();
                 let after = file_path.as_ref().map(|path| BackgroundMusic {
                     file_path: path.clone(),
                     volume_db: *volume_db,
                     start: *start,
+                    shape: shape.clone(),
                 });
                 if before == after {
                     return Err(CommandError::NoChange);
                 }
                 self.emit(Op::UpdateBackgroundMusic { before, after });
+                Ok(())
+            }
+            Command::SetSounds { sounds } => {
+                if self.work.sounds == *sounds {
+                    return Err(CommandError::NoChange);
+                }
+                self.emit(Op::UpdateSounds {
+                    before: self.work.sounds.clone(),
+                    after: sounds.clone(),
+                });
                 Ok(())
             }
             Command::SetLook { look } => {

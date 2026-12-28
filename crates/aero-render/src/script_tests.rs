@@ -13,7 +13,7 @@ use std::path::PathBuf;
 const FRAME: i64 = 23_520_000;
 
 /// A 30-frame clip at 30 fps from the middle of a 300-frame source.
-fn segment(index: i64, transition: u64) -> RenderSegment {
+pub(crate) fn segment(index: i64, transition: u64) -> RenderSegment {
     assert_eq!(FRAME, FrameRate::Fps30.frame_flicks());
     RenderSegment {
         media_id: MediaId(1),
@@ -41,7 +41,7 @@ fn segment(index: i64, transition: u64) -> RenderSegment {
     }
 }
 
-fn graph(segments: Vec<RenderSegment>) -> RenderGraph {
+pub(crate) fn graph(segments: Vec<RenderSegment>) -> RenderGraph {
     RenderGraph {
         frame_rate: Rational32::new(30, 1),
         resolution: OutputResolution {
@@ -54,10 +54,11 @@ fn graph(segments: Vec<RenderSegment>) -> RenderGraph {
         adjust: ColorAdjust::default(),
         finish: Finish::default(),
         titles: Vec::new(),
+        sounds: vec![],
     }
 }
 
-fn media(has_audio: bool) -> Vec<MediaDescriptor> {
+pub(crate) fn media(has_audio: bool) -> Vec<MediaDescriptor> {
     vec![MediaDescriptor {
         id: MediaId(1),
         original_path: "test.mp4".into(),
@@ -272,6 +273,7 @@ fn music_starts_where_it_is_told_and_fades_with_the_picture() {
         volume_db: 0.0,
         start: SeqTime(12 * 30 * FRAME),
         beats_ms: Vec::new(),
+        ..BackgroundMusicSpec::default()
     };
     let script = filter_script_with_bgm(
         &g,
@@ -310,6 +312,7 @@ fn music_waits_for_the_end_of_the_opening_and_stops_before_the_closing() {
         volume_db: 0.0,
         start: SeqTime::ZERO,
         beats_ms: Vec::new(),
+        ..BackgroundMusicSpec::default()
     };
     let script = filter_script_with_bgm(
         &g,

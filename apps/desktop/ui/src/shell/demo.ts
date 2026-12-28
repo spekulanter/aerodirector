@@ -1,15 +1,17 @@
 // The interface without the app: data from the demo folder or painted
 // landscapes, a director that follows a script and an export that only counts.
 
-import type { Crew, CrewCard, ExportWish, JobKind, JobStatus, Word } from '../bindings.ts';
+import type { Crew, CrewCard, ExportWish, JobKind, JobStatus, SoundIdea, Word } from '../bindings.ts';
 import { planDemo } from '../film/demoPlan.ts';
 import { keepTitlesInside, nextId, trim } from '../film/edit.ts';
 import { EngineError } from '../film/engine.ts';
-import type { Engine, News, Screen } from '../film/engine.ts';
-import { filmOf, linkShots, shelfOf, shotsOf, videosOf } from '../film/fromEngine.ts';
+import type { Engine, Ideas, News, Screen } from '../film/engine.ts';
+import { filmOf, linkShots, placeOf, placeTo, shelfOf, shotsOf, videosOf } from '../film/fromEngine.ts';
 import type { DemoFile, Loaded } from '../film/fromEngine.ts';
 import { edgesOf, filmFrames, milliseconds, toFrames } from '../film/model.ts';
 import type { Clip, Film, Ready, Template, Track, Video } from '../film/model.ts';
+import { addSound, changeSound, musicTimes, placeAt, setLevel } from '../film/sounds.ts';
+import type { SoundItem } from '../film/sounds.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import { clockText } from '../player/clock.ts';
 
@@ -97,6 +99,17 @@ function surround(film: Film, videos: Video[], intro: string | null, outro: stri
   return keepTitlesInside({ ...film, clips: [...before, ...body, ...edge(outro, old.outro, 1)], titles });
 }
 
+/** A sound that swells to its loudest moment and fades. */
+function demoSound(name: string, seconds: number, cue: number, air: boolean): SoundItem {
+  const wave = Array.from({ length: 120 }, (_, i) => {
+    const at = (i / 120) * seconds;
+    const swell = air ? 0.4 : Math.exp(-(((at - cue) / 1.1) ** 2));
+    return Math.round(100 * Math.min(1, swell * (0.75 + 0.25 * Math.abs(Math.sin(i * 2.3))) + 0.02));
+  });
+  const whole = seconds * 1000;
+  return { file: `${name} (GPT).wav`, url: '', milliseconds: whole, from: 0, to: whole, cue: cue * 1000, wave };
+}
+
 const HELPERS: CrewCard['helpers'] = [
   {
     who: 'gpt',
@@ -128,6 +141,9 @@ export function demoEngine(start: Loaded): Engine {
   let { shots } = loaded;
   let crew: Crew = { director: { who: 'gpt' }, music: { who: 'gpt' }, review: { who: 'nobody' } };
   let ready = READY;
+  let shelfSounds = [demoSound('Prejazd auta', 5, 2.4, false), demoSound('Vietor v tráve', 20, 0, true)];
+  let ideas: Ideas = { sounds: [], edits: [] };
+  let ideaIds = 0;
   const hidden = new Set<string>();
   let words: Word[] = [];
   let stop = new AbortController();
@@ -226,6 +242,30 @@ export function demoEngine(start: Loaded): Engine {
     await step('look_at_film', 1300, null, 9);
     await step('check_film', 700, 0);
     return `Hotovo. Film má ${clockText(filmFrames(film()), film().rate)} a drží sa štýlu ${template.name}. Najsilnejší záber som dal na vrchol hudby. Ak chceš iný začiatok, napíš mi.`;
+  };
+  const video = (id: number) => loaded.videos.find((v) => v.id === id);
+  const look = async (found: () => Partial<Ideas>, reply: string): Promise<string> => {
+    stop = new AbortController();
+    for (const [tool, count, pictures] of [['get_project', null, 0], ['look_at_film', null, 30], ['look_at_film', null, 24]] as const) {
+      const base = { tool, done: false, ok: true, pictures: 0, count: null, error: null };
+      tell({ what: 'activity', activity: base });
+      await wait(700, stop.signal);
+      tell({ what: 'activity', activity: { ...base, done: true, count, pictures } });
+    }
+    ideas = { ...ideas, ...found() };
+    tell({ what: 'ideas' });
+    return reply;
+  };
+  const suggested = (): SoundIdea[] => {
+    const all = [
+      ['Vtáky a vietor', 'Birds and a light wind over a valley in the morning', 'shot', 600, 15_000],
+      ['Prejazd auta', 'A car passes on a dry road and drives away', 'moment', 9_400, 5_000],
+      ['Zvon v diaľke', 'A distant church bell, one stroke', 'moment', 17_200, 4_000],
+    ] as const;
+    return all.flatMap(([name, description, tie, at_ms, length_ms], i) => {
+      const place = placeAt(film(), video, tie, at_ms);
+      return place ? [{ id: i + 1, name, description, tie, place: placeTo(place), at_ms, length_ms, db_tenths: 0 }] : [];
+    });
   };
   const answer = (word: Word) => {
     words = [...words, word];
@@ -371,6 +411,56 @@ export function demoEngine(start: Loaded): Engine {
       return Promise.resolve();
     },
     music: () => job('Music', 4000, loaded.tracks[0]?.file ?? ''),
+    sounds: () => Promise.resolve(shelfSounds),
+    addSounds: () => Promise.resolve([]),
+    mix: () => Promise.resolve(null),
+    ideas: () => Promise.resolve(ideas),
+    dropIdeas: (edit) => {
+      ideas = edit === null ? { ...ideas, sounds: [] } : { ...ideas, edits: ideas.edits.filter((e) => e.id !== edit) };
+      return Promise.resolve();
+    },
+    useIdea: (id) => {
+      const now = film();
+      const { music } = now;
+      if (!ideas.edits.some((e) => e.id === id) || !music) return Promise.reject(new EngineError('gone', ''));
+      ideas = { ...ideas, edits: ideas.edits.filter((e) => e.id !== id) };
+      const { from, to } = musicTimes(now, video);
+      const shape = id % 2 === 1 ? setLevel(music.shape, 0, Math.round((to - from) / 3), -80, 1500) : { ...music.shape, fadeOut: 5000 };
+      put({ ...now, music: { ...music, shape } });
+      return screen();
+    },
+    findSounds: () => look(() => ({ sounds: suggested() }), 'Našiel som tri zvuky, ktoré by film oživili.'),
+    tuneMusic: () =>
+      look(() => {
+        ideaIds += 2;
+        return {
+          edits: [
+            { id: ideaIds - 1, title: 'Tichší začiatok', why: 'Prvá tretina filmu je pokojná, hudba o 8 dB tichšie nechá vyniknúť ráno v doline.' },
+            { id: ideaIds, title: 'Dlhší koniec', why: 'Posledný záber sa vzďaľuje päť sekúnd, hudba môže doznieť spolu s ním.' },
+          ],
+        };
+      }, 'Mám dva návrhy, oba platia pre film, ako je teraz.'),
+    makeSounds: (wanted) => {
+      const id = job('Sounds', 3000, '');
+      const finished = (news: News) => {
+        if (news.what !== 'job' || news.job.kind !== 'Sounds' || news.job.state === 'Running') return;
+        listeners.delete(finished);
+        if (news.job.state !== 'Done') return;
+        let next = film();
+        for (const idea of wanted) {
+          const item = demoSound(idea.name, Math.round(idea.length_ms / 1000), idea.length_ms / 2500, idea.tie !== 'moment');
+          shelfSounds = [...shelfSounds.filter((s) => s.file !== item.file), item];
+          const made = addSound(next, video, item, idea.tie, idea.at_ms);
+          if (!made) continue;
+          next = changeSound(made.film, made.id, { name: idea.name, place: placeOf(idea.place) });
+        }
+        ideas = { ...ideas, sounds: ideas.sounds.filter((s) => !wanted.some((w) => w.id === s.id)) };
+        byAi(next);
+        tell({ what: 'ideas' });
+      };
+      listeners.add(finished);
+      return id;
+    },
     signIn: () => Promise.resolve(),
     openWindow: () => Promise.resolve(),
     ownModel: () => Promise.resolve({ base_url: '', model: '', has_key: false }),

@@ -395,6 +395,7 @@ pub async fn generate_music(
                     file_path: Some(dir.join(&file_name).to_string_lossy().into_owned()),
                     volume_db,
                     start: aero_core::time::SeqTime::ZERO,
+                    shape: Default::default(),
                 },
             )
             .map_err(ApiError::from)?;

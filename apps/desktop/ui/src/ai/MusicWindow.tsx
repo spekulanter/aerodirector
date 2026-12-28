@@ -3,8 +3,9 @@ import { Music } from 'lucide-react';
 import { codeOf } from '../film/engine.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { milliseconds, placed } from '../film/model.ts';
-import { troubleText } from '../i18n/sk.ts';
-import { Button } from '../ui/parts.tsx';
+import type { Span } from '../film/model.ts';
+import { secondText, troubleText } from '../i18n/sk.ts';
+import { Button, Pick } from '../ui/parts.tsx';
 import { Window } from '../ui/Window.tsx';
 
 const MOODS: { name: string; brief: string }[] = [
@@ -15,24 +16,38 @@ const MOODS: { name: string; brief: string }[] = [
   { name: 'Dojemná', brief: 'Dojemná hudba, klavír a violončelo, nežná melódia, tichý koniec' },
 ];
 
+export interface MusicOrder {
+  /** A track to start from; the words then say what should be different. */
+  like?: string;
+  /** Only for this part of the music, in its milliseconds. */
+  part?: Span;
+}
+
+/** What GPT made here has its words kept, so there can be another take. */
+const madeHere = (file: string) => file.includes('(GPT)');
+
 /** Order a new track from GPT, as long as the film and with its high point. */
-export function MusicWindow({ onClose }: { onClose: () => void }) {
-  const { engine, film, length, shot, say, useWhenMade } = useFilm();
+export function MusicWindow({ order, onClose }: { order: MusicOrder; onClose: () => void }) {
+  const { engine, film, length, shot, say, useWhenMade, tracks } = useFilm();
+  const { part } = order;
   const inSeconds = (frames: number) => Math.round(milliseconds(frames, film.rate) / 1000);
-  const whole = Math.min(180, Math.max(10, inSeconds(length) + 2));
+  const partSeconds = part ? Math.ceil((part.to - part.from) / 1000) + 1 : inSeconds(length) + 2;
+  const whole = Math.min(180, Math.max(10, partSeconds));
+  const earlier = tracks.filter((t) => madeHere(t.file)).map((t) => t.file);
+  const [like, setLike] = useState(order.like && madeHere(order.like) ? order.like : '');
   // The best shot of the film is where the music should be strongest.
   const hero = placed(film).find((p) => shot(p.clip.shot)?.role === 'hero');
   const [brief, setBrief] = useState('');
   const [seconds, setSeconds] = useState(length > 0 ? whole : 60);
-  const [peak, setPeak] = useState(hero ? inSeconds(hero.at) : Math.round(seconds * 0.6));
+  const [peak, setPeak] = useState(hero && !part ? inSeconds(hero.at) : Math.round(seconds * 0.6));
   const [name, setName] = useState('');
   const [use, setUse] = useState(true);
   const [busy, setBusy] = useState(false);
   const make = async () => {
     setBusy(true);
     try {
-      const job = await engine.music({ brief, seconds, peak: Math.min(peak, seconds - 1), name: name || film.name });
-      if (use) useWhenMade(job);
+      const job = await engine.music({ brief, seconds, peak: Math.min(peak, seconds - 1), like: like || null, name: name || film.name });
+      if (use) useWhenMade(job, part ?? null);
       say({ text: 'GPT skladá hudbu. Trvá to asi dve minúty, zatiaľ môžeš strihať ďalej.' });
       onClose();
     } catch (error) {
@@ -42,6 +57,14 @@ export function MusicWindow({ onClose }: { onClose: () => void }) {
   };
   return (
     <Window title="Nová hudba od GPT" about="Bez spevu, najviac 3 minúty. Využíva limit tvojho predplatného ChatGPT." onClose={onClose}>
+      {earlier.length > 0 && (
+        <Pick
+          label="Vychádzať z"
+          value={like}
+          options={[{ value: '', text: 'Úplne nová skladba' }, ...earlier.map((file) => ({ value: file, text: file.replace(/\.\w+$/, '') }))]}
+          onChange={setLike}
+        />
+      )}
       <div className="moods">
         {MOODS.map((mood) => (
           <button key={mood.name} type="button" aria-pressed={brief === mood.brief} onClick={() => setBrief(mood.brief)}>
@@ -50,12 +73,16 @@ export function MusicWindow({ onClose }: { onClose: () => void }) {
         ))}
       </div>
       <label className="field">
-        <span>Aká má byť</span>
+        <span>{like ? 'Čo má byť iné' : 'Aká má byť'}</span>
         <textarea
           rows={3}
           maxLength={1500}
           value={brief}
-          placeholder="Napríklad: pokojný klavír, po polovici sa pridajú sláčiky"
+          placeholder={
+            like
+              ? 'Napríklad: menej bicích, pokojnejší začiatok, dlhší záver'
+              : 'Napríklad: pokojný klavír, po polovici sa pridajú sláčiky, na konci stíchne'
+          }
           onChange={(e) => setBrief(e.target.value)}
         />
       </label>
@@ -75,7 +102,10 @@ export function MusicWindow({ onClose }: { onClose: () => void }) {
       </div>
       <label className="switch">
         <input type="checkbox" checked={use} onChange={(e) => setUse(e.target.checked)} />
-        <span>Hneď ju dať do filmu</span>
+        <span>
+          {part ? `Hneď ju dať do úseku od ${secondText(part.from)} do ${secondText(part.to)}` : 'Hneď ju dať do filmu'}
+          {!part && (film.music?.shape.parts.length ?? 0) > 0 && <small>Nahradí celú hudbu aj s jej úsekmi.</small>}
+        </span>
       </label>
       <Button
         tone="ai"

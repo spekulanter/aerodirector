@@ -4,6 +4,7 @@ import { Lock } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { milliseconds, musicSpan, placed } from '../film/model.ts';
 import type { Film, Span, Track } from '../film/model.ts';
+import { beatsUnder, stretches } from '../film/sounds.ts';
 import { clipOf, insert, move } from '../film/edit.ts';
 import { secondsText, useFrame } from '../player/clock.ts';
 import { useShotZone } from '../ui/drag.tsx';
@@ -16,22 +17,23 @@ export const under = ({ from, to }: Span, length: number) => ({
 });
 
 /** Beats of the music that fall into the part of the film that has it, as parts
- * of its `length`. */
-export function beatsIn(film: Film, track: Track | undefined, length: number): { part: number; bar: boolean }[] {
-  if (!film.music || !track) return [];
-  const { start } = film.music;
-  const end = start + milliseconds(length, film.rate);
-  return track.beats
-    .map((ms, i) => ({ part: (ms - start) / (end - start), bar: (i - track.firstBar) % 4 === 0 }))
-    .filter((b) => b.part >= 0 && b.part <= 1);
+ * of its length in milliseconds. */
+export const beatsIn = (film: Film, tracks: Track[], long: number): { part: number; bar: boolean }[] =>
+  beatsUnder(film.music, tracks, long).map(({ ms, bar }) => ({ part: ms / long, bar }));
+
+/** Where the first track is strongest, as a part of the music's length. */
+export function peakIn(film: Film, tracks: Track[], long: number): number | null {
+  const [first] = film.music ? stretches(film.music, long) : [];
+  const track = tracks.find((t) => t.file === first?.file);
+  if (!first || !track) return null;
+  const at = track.peak - first.start;
+  return at > 0 && at < first.to ? at / long : null;
 }
 
 /** The loudness curve of the part the film uses, drawn as one shape. */
-export function Wave({ film, track, length }: { film: Film; track: Track | undefined; length: number }) {
+export function Wave({ track, start, span }: { track: Track | undefined; start: number; span: number }) {
   const path = useMemo(() => {
-    if (!film.music || !track || track.wave.length === 0) return '';
-    const { start } = film.music;
-    const span = milliseconds(length, film.rate);
+    if (!track || track.wave.length === 0) return '';
     const points = 240;
     const height = Array.from({ length: points + 1 }, (_, i) => {
       const at = ((start + (span * i) / points) / track.milliseconds) * (track.wave.length - 1);
@@ -40,7 +42,7 @@ export function Wave({ film, track, length }: { film: Film; track: Track | undef
       return low + (high - low) * (at % 1);
     });
     return `M0 100 ${height.map((h, i) => `L${i} ${100 - h * 0.92}`).join(' ')} L${points} 100 Z`;
-  }, [film.music, film.rate, track, length]);
+  }, [track, start, span]);
   if (!path) return null;
   return (
     <svg className="wave" viewBox="0 0 240 100" preserveAspectRatio="none" aria-hidden="true">
@@ -60,12 +62,11 @@ export function FilmStrip() {
   const strip = useRef<HTMLDivElement>(null);
   const whole = useRef<HTMLElement>(null);
   const [drop, setDrop] = useState<number | null>(null);
-  const track = tracks.find((t) => t.file === film.music?.file);
   const clips = placed(film);
   const span = musicSpan(film, video);
-  const long = span.to - span.from;
-  const beats = useMemo(() => beatsIn(film, track, long), [film, track, long]);
-  const peak = track && film.music ? (track.peak - film.music.start) / milliseconds(long, film.rate) : -1;
+  const long = milliseconds(span.to - span.from, film.rate);
+  const beats = useMemo(() => beatsIn(film, tracks, long), [film, tracks, long]);
+  const peak = peakIn(film, tracks, long);
 
   const frameAt = (x: number) => {
     const box = strip.current?.getBoundingClientRect();
@@ -129,7 +130,7 @@ export function FilmStrip() {
           {beats.map((b) => (
             <i key={b.part} className={b.bar ? 'bar' : ''} style={{ left: `${b.part * 100}%` }} />
           ))}
-          {peak > 0 && peak < 1 && <b style={{ left: `${peak * 100}%` }}>vrchol hudby</b>}
+          {peak !== null && <b style={{ left: `${peak * 100}%` }}>vrchol hudby</b>}
         </div>
       </div>
       <div
@@ -175,7 +176,12 @@ export function FilmStrip() {
       </div>
       <div className="strip-wave">
         <div className="under" style={under(span, length)}>
-          <Wave film={film} track={track} length={long} />
+          {film.music &&
+            stretches(film.music, long).map((s) => (
+              <span key={s.index} style={{ left: `${(s.from / long) * 100}%`, width: `${((s.to - s.from) / long) * 100}%` }}>
+                <Wave track={tracks.find((m) => m.file === s.file)} start={s.start} span={s.to - s.from} />
+              </span>
+            ))}
         </div>
         <Head />
       </div>

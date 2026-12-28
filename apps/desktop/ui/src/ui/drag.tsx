@@ -91,3 +91,14 @@ export function DraggedShot() {
     </div>
   );
 }
+
+/** Follow the pointer until it is let go. */
+export function follow(go: (e: PointerEvent) => void, stop: (e: PointerEvent) => void) {
+  const end = (e: PointerEvent) => {
+    window.removeEventListener('pointermove', go);
+    window.removeEventListener('pointerup', end);
+    stop(e);
+  };
+  window.addEventListener('pointermove', go);
+  window.addEventListener('pointerup', end);
+}

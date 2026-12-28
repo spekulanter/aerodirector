@@ -72,6 +72,15 @@ const APP_COMMANDS: &[&str] = &[
     "crew_music",
     "crew_sign_in",
     "crew_open",
+    "ideas",
+    "ideas_drop",
+    "idea_use",
+    "crew_find_sounds",
+    "crew_tune_music",
+    "crew_make_sounds",
+    "sound_library",
+    "sound_add",
+    "film_sound",
 ];
 
 fn main() {

@@ -1,6 +1,7 @@
 // A small stand-in for the engine's planner, only for the demo mode: it lets
 // people try the interface without the app. The app plans films in Rust.
 
+import { PLAIN } from './sounds.ts';
 import { clipOf } from './edit.ts';
 import { toFrames } from './model.ts';
 import type { Clip, Film, Role, Shot, Template, Track, Video } from './model.ts';
@@ -90,7 +91,7 @@ export function planDemo(film: Film, order: Order, shots: Shot[], videos: Video[
           },
         ]
       : [],
-    music: music ? { file: music.file, start, volume: 0 } : null,
+    music: music ? { file: music.file, start, volume: 0, shape: PLAIN } : null,
     style: {
       ...film.style,
       look: template.look,

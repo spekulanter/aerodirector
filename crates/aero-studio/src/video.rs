@@ -6,7 +6,7 @@ use aero_api::{MediaDescriptor, ProjectSession};
 use aero_media::runner::SystemRunner;
 use aero_render::{
     BackgroundMusicSpec, CancellationToken, MediaQuality, MediaResolver, OutputResolution,
-    RenderGraph, render_film_preview,
+    RenderGraph, render_film_preview, soundtrack,
 };
 use std::{
     path::{Path, PathBuf},
@@ -131,6 +131,54 @@ impl Studio {
         }
     }
 
+    /// Everything under the film in one file as long as the film, for the
+    /// player, and how many files are missing. `None` when one plain track is
+    /// all there is to hear.
+    pub fn film_sound(
+        &self,
+        session: &ProjectSession,
+    ) -> Result<Option<(PathBuf, u32)>, VideoError> {
+        if session.sounds().is_empty()
+            && session
+                .background_music()
+                .is_none_or(|m| m.shape.is_plain())
+        {
+            return Ok(None);
+        }
+        let impossible = |e: String| VideoError::Impossible(e);
+        let view = session
+            .timeline_view()
+            .map_err(|e| impossible(e.to_string()))?;
+        if view.clips.is_empty() {
+            return Ok(None);
+        }
+        let graph = crate::film_graph(session).map_err(impossible)?;
+        let music = session.background_music().map(BackgroundMusicSpec::from);
+        let media = session.media_list();
+        let (recipe, files) = soundtrack::recipe(&graph, media, music.as_ref());
+        let mut parts = vec![recipe];
+        parts.extend(files.iter().map(|f| crate::file_fingerprint(f)));
+        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+        let folder = self.places().cache.join("mix");
+        let path = folder.join(fingerprint(&parts)).with_extension("wav");
+        let missing = files.iter().filter(|f| !f.is_file()).count();
+        if !path.is_file() {
+            soundtrack::render_soundtrack(
+                &SystemRunner,
+                &graph,
+                media,
+                music.as_ref(),
+                &self.places().ffmpeg,
+                &path,
+                &CancellationToken::default(),
+            )
+            // FFmpeg's words may contain paths.
+            .map_err(|_| VideoError::Failed("FFmpeg could not mix the sound".into()))?;
+            forget_old(&folder, "wav");
+        }
+        Ok(Some((path, u32::try_from(missing).unwrap_or(u32::MAX))))
+    }
+
     fn start(&self, key: &str, mut film: Film, path: &Path) {
         let mut current = self.video.0.lock();
         let ready = path.is_file();
@@ -157,7 +205,7 @@ impl Studio {
             return;
         }
         if let Some(music) = film.music.as_mut() {
-            music.beats_ms = self.beats_for(&music.file_path, &film.graph);
+            music.beats_ms = self.beats_for(music, &film.graph);
         }
         let shared = self.video.0.clone();
         let ffmpeg = self.places().ffmpeg.clone();
@@ -180,7 +228,7 @@ impl Studio {
                 },
             );
             if let Some(folder) = path.parent() {
-                forget_old(folder);
+                forget_old(folder, "mp4");
             }
             if let Some(c) = shared.lock().as_mut().filter(|c| c.key == key) {
                 c.done = Some(match result {
@@ -219,12 +267,7 @@ fn prepare(session: &ProjectSession) -> Result<(String, Film), VideoError> {
             .map(|m| crate::file_fingerprint(&crate::footage::working_video(m))),
     );
     let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
-    let music = session.background_music().map(|m| BackgroundMusicSpec {
-        file_path: m.file_path.clone(),
-        volume_db: m.volume_db,
-        start: m.start,
-        beats_ms: Vec::new(),
-    });
+    let music = session.background_music().map(BackgroundMusicSpec::from);
     Ok((
         fingerprint(&parts),
         Film {
@@ -236,12 +279,12 @@ fn prepare(session: &ProjectSession) -> Result<(String, Film), VideoError> {
 }
 
 /// Remove the oldest rendered films of this cache folder.
-fn forget_old(folder: &Path) {
+fn forget_old(folder: &Path, extension: &str) {
     let mut films: Vec<_> = std::fs::read_dir(folder)
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
-        .filter(|e| e.path().extension().is_some_and(|x| x == "mp4"))
+        .filter(|e| e.path().extension().is_some_and(|x| x == extension))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     films.sort();

@@ -12,6 +12,8 @@ export interface Talk {
   log: Entry[];
   reply: string | null;
   who: Who | null;
+  /** Which panel asked for ideas. */
+  about: 'sounds' | 'music' | null;
   /** A review of the film, not work on it. */
   advice: boolean;
   /** Undo steps the answer made. */
@@ -30,6 +32,7 @@ const blank = (id: number): Talk => ({
   reply: null,
   who: null,
   advice: false,
+  about: null,
   steps: 0,
   after: null,
   trouble: null,
@@ -51,9 +54,9 @@ export function fromWords(words: Word[]): Talk[] {
   return talks;
 }
 
-export const begin = (talks: Talk[], request: string | null, advice = false): Talk[] => [
+export const begin = (talks: Talk[], request: string | null, advice = false, about: Talk['about'] = null): Talk[] => [
   ...talks,
-  { ...blank(nextId(talks)), request, advice, running: true },
+  { ...blank(nextId(talks)), request, advice, about, running: true },
 ];
 
 export function changeLast(talks: Talk[], change: (talk: Talk) => Talk): Talk[] {

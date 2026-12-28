@@ -107,6 +107,7 @@ fn main() {
             adjust: Default::default(),
             finish: Default::default(),
             titles: Vec::new(),
+            sounds: Vec::new(),
         };
         let started = Instant::now();
         let settings = match height {

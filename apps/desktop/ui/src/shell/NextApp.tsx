@@ -5,12 +5,13 @@ import { CrewProvider } from '../ai/crew.tsx';
 import { CrewWindow } from '../ai/CrewWindow.tsx';
 import { Director, useDirector } from '../ai/Director.tsx';
 import { MusicWindow } from '../ai/MusicWindow.tsx';
+import type { MusicOrder } from '../ai/MusicWindow.tsx';
 import { Library } from '../editor/Library.tsx';
 import { Side } from '../editor/Side.tsx';
 import { Timeline } from '../editor/Timeline.tsx';
 import { ExactWindow } from '../export/ExactWindow.tsx';
 import { ExportWindow } from '../export/ExportWindow.tsx';
-import { remove, split } from '../film/edit.ts';
+import { remove } from '../film/edit.ts';
 import { codeOf, EngineError } from '../film/engine.ts';
 import type { Engine, FilmCard, Screen } from '../film/engine.ts';
 import { FilmProvider, useFilm } from '../film/FilmProvider.tsx';
@@ -31,13 +32,13 @@ import type { Mode } from './TopBar.tsx';
 import '../theme/theme.css';
 
 function useKeys(onExport: () => void) {
-  const { clock, film, undo, redo, marked, mark, apply, select, video, copy, pasteCopied, duplicate } = useFilm();
+  const { clock, film, undo, redo, marked, mark, apply, select, copy, pasteCopied, duplicate, cut } = useFilm();
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
       const target = e.target instanceof Element ? e.target : document.body;
       if (target.closest('input:not([type="range"]), textarea, select, dialog')) return;
       const key = e.key.toLowerCase();
-      const cut = () => apply('Odstrániť', (f) => remove(f, marked));
+      const away = () => apply('Odstrániť', (f) => remove(f, marked));
       if (e.ctrlKey || e.metaKey) {
         if (key === 'z' && !e.shiftKey) undo();
         else if (key === 'y' || (key === 'z' && e.shiftKey)) redo();
@@ -46,7 +47,7 @@ function useKeys(onExport: () => void) {
         else if (key === 'c' && marked.length > 0) copy();
         else if (key === 'x' && marked.length > 0) {
           copy();
-          cut();
+          away();
         } else if (key === 'v') pasteCopied();
         else if (key === 'd') duplicate();
         else return;
@@ -55,15 +56,15 @@ function useKeys(onExport: () => void) {
       else if (key === 'arrowright') clock.seek(clock.frame + (e.shiftKey ? 15 : 1));
       else if (key === 'home') clock.seek(0);
       else if (key === 'end') clock.seek(Infinity);
-      else if (key === 's') apply('Rozdeliť záber', (f) => split(f, clock.frame, video));
-      else if ((key === 'delete' || key === 'backspace') && marked.length > 0) cut();
+      else if (key === 's') cut();
+      else if ((key === 'delete' || key === 'backspace') && marked.length > 0) away();
       else if (key === 'escape') select(null);
       else return;
       e.preventDefault();
     };
     window.addEventListener('keydown', press);
     return () => window.removeEventListener('keydown', press);
-  }, [clock, film, undo, redo, marked, mark, apply, select, video, copy, pasteCopied, duplicate, onExport]);
+  }, [clock, film, undo, redo, marked, mark, apply, select, copy, pasteCopied, duplicate, cut, onExport]);
 }
 
 /** Videos were moved or a disk is not connected. */
@@ -124,6 +125,7 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
   const { engine, film, desk, videos, tracks, say } = useFilm();
   const [mode, setMode] = useState<Mode>('quick');
   const [open, setOpen] = useState<Open>(null);
+  const [order, setOrder] = useState<MusicOrder>({});
   const [exporting, setExporting] = useState<number | null>(null);
   const [making, setMaking] = useState(false);
   /** Own work in the film that a new film would throw away. */
@@ -142,6 +144,10 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
   const director = useDirector();
   const openExport = useCallback(() => setOpen('export'), []);
   const close = () => setOpen(null);
+  const orderMusic = (wanted: MusicOrder = {}) => {
+    setOrder(wanted);
+    setOpen('music');
+  };
   useKeys(openExport);
 
   const take = useCallback(
@@ -212,7 +218,7 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
         }}
         onExport={openExport}
       />
-      {mode === 'quick' ? <ShotList onBring={take} /> : <Library onBring={take} onMusic={() => setOpen('music')} />}
+      {mode === 'quick' ? <ShotList onBring={take} /> : <Library director={director} onBring={take} onMusic={orderMusic} />}
       {/* One player for both modes: switching does not stop the film. */}
       <main className="stage">
         <Missing />
@@ -226,7 +232,7 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
           wish={wish}
           onWish={setWish}
           onMake={() => void make(false)}
-          onMusic={() => setOpen('music')}
+          onMusic={() => orderMusic()}
           busy={director.busy || making}
         />
       ) : (
@@ -235,12 +241,12 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
       {mode === 'quick' ? (
         <Director director={director} onCrew={() => setOpen('crew')} />
       ) : (
-        <Side director={director} onCrew={() => setOpen('crew')} />
+        <Side director={director} onCrew={() => setOpen('crew')} onMusic={orderMusic} />
       )}
       {open === 'export' && <ExportWindow job={exporting} onJob={setExporting} onClose={close} />}
       {open === 'exact' && <ExactWindow onClose={close} />}
       {open === 'crew' && <CrewWindow onClose={close} />}
-      {open === 'music' && <MusicWindow onClose={close} />}
+      {open === 'music' && <MusicWindow order={order} onClose={close} />}
       {atStake > 0 && (
         <Window
           title="Nahradiť aj tvoje úpravy?"

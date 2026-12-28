@@ -263,17 +263,14 @@ pub(crate) fn build(
 
     if let Some(music) = bgm.filter(|_| sound) {
         let under = music_frames(graph, media);
-        // The film goes dark at its very end, which the closing may be.
-        let closing_fade = if under.end == graph.total_frames {
-            seconds(u64::from(graph.finish.fade_out_frames))
-        } else {
-            0.0
-        };
         let place = (seconds(under.start), seconds(under.end - under.start));
-        steps.push(format!(
-            "[{count}:a:0]{}[bgm]",
-            music_chain(music, place, seconds(graph.total_frames), closing_fade)
-        ));
+        let total = seconds(graph.total_frames);
+        let chain = if music.mixed {
+            format!("asetpts=PTS-STARTPTS,apad,atrim=0:{total:.6}")
+        } else {
+            music_chain(music, place, total, closing_fade(graph, &under))
+        };
+        steps.push(format!("[{count}:a:0]{chain}[bgm]"));
         // Mix music with clip audio: duration=first uses clip audio length,
         // normalize=0 preserves original levels without renormalization.
         // The limiter keeps loud tracks from distorting; the last bit of room is
@@ -295,6 +292,22 @@ pub(crate) fn build(
     })
 }
 
+/// How many seconds the music needs to end, when nobody said otherwise. The
+/// film goes dark at its very end, which a ready-made closing may be.
+#[allow(
+    clippy::float_arithmetic,
+    reason = "FFmpeg takes fade times in seconds"
+)]
+pub(crate) fn closing_fade(graph: &RenderGraph, under: &std::ops::Range<u64>) -> f64 {
+    let dark = if under.end == graph.total_frames {
+        graph.finish.fade_out_frames
+    } else {
+        0
+    };
+    let rate = graph.frame_rate;
+    BGM_FADE_OUT_SECS.max(f64::from(dark) * f64::from(rate.den) / f64::from(rate.num))
+}
+
 /// Frames of the film on which a beat of the music falls.
 fn beat_frames(
     graph: &RenderGraph,
@@ -307,13 +320,11 @@ fn beat_frames(
         i128::from(graph.frame_rate.num),
         i128::from(graph.frame_rate.den),
     );
-    let flicks = i128::from(aero_core::time::FLICKS_PER_SECOND);
     music
         .beats_ms
         .iter()
         .filter_map(|ms| {
-            let since = i128::from(*ms) * flicks / 1000 - i128::from(music.start.0);
-            let frame = (since * num * 2 + flicks * den).div_euclid(2 * flicks * den);
+            let frame = (i128::from(*ms) * num * 2 + 1000 * den).div_euclid(2000 * den);
             let at = u64::try_from(frame).ok()? + under.start;
             (at < under.end).then_some(at)
         })
@@ -745,7 +756,7 @@ fn music_chain(
         // Starting inside a track would click.
         filters.push_str(",afade=t=in:st=0:d=0.05");
     }
-    let fade = BGM_FADE_OUT_SECS.max(closing_fade).min(long / 2.0);
+    let fade = closing_fade.min(long / 2.0);
     if fade > 0.0 {
         filters.push_str(&format!(",afade=t=out:st={:.6}:d={fade:.6}", long - fade));
     }
@@ -762,4 +773,4 @@ fn music_chain(
 
 #[cfg(test)]
 #[path = "script_tests.rs"]
-mod tests;
+pub(crate) mod tests;

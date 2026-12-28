@@ -3,7 +3,8 @@
 
 import { NO_ADJUST } from '../player/grade.ts';
 import { filmFrames, placed } from './model.ts';
-import type { Clip, Film, Shot, Title, TitleAnimation, TitlePlace, TitleStyle, Track, Video } from './model.ts';
+import { joinPart } from './sounds.ts';
+import type { Clip, Film, FilmSound, Shot, Title, TitleAnimation, TitlePlace, TitleStyle, Track, Video } from './model.ts';
 
 /** Shortest clip that can still be grabbed and seen. */
 export const SHORTEST = 6;
@@ -82,9 +83,15 @@ function firstWithoutTransition(clips: Clip[]): Clip[] {
   return [{ ...first, transition: 'none', transitionFrames: 0 }, ...rest];
 }
 
+/** `m2` is the third stretch of the music. */
+const stretchOf = (id: string) => (id.startsWith('m') ? Number(id.slice(1)) : -1);
+
 export function remove(film: Film, ids: string[]): Film {
+  const cuts = ids.map(stretchOf).filter((i) => i >= 0).sort((a, b) => b - a);
   return {
     ...film,
+    music: cuts.reduce((music, i) => music && (music.shape.parts.length === 0 ? null : joinPart(music, i)), film.music),
+    sounds: film.sounds.filter((s) => !ids.includes(s.id)),
     clips: firstWithoutTransition(film.clips.filter((c) => !ids.includes(c.id))),
     titles: film.titles.filter((t) => !ids.includes(t.id)),
   };
@@ -266,15 +273,18 @@ export function startIn(track: Track, length: number): number {
 export interface Copied {
   clips: Clip[];
   titles: Title[];
+  sounds: FilmSound[];
 }
 
 export function copyOf(film: Film, ids: string[]): Copied | null {
   const clips = film.clips.filter((c) => ids.includes(c.id));
   const titles = film.titles.filter((t) => ids.includes(t.id));
-  return clips.length + titles.length > 0 ? { clips, titles } : null;
+  const sounds = film.sounds.filter((s) => ids.includes(s.id));
+  return clips.length + titles.length + sounds.length > 0 ? { clips, titles, sounds } : null;
 }
 
-/** Clips go before the `gap`th clip, titles begin at `at`. */
+/** Clips go before the `gap`th clip, titles begin at `at`. Sounds need to know
+ * what the film shows, see `pasteSounds`. */
 export function paste(film: Film, copied: Copied, gap: number, at: number): { film: Film; ids: string[] } {
   let next = film;
   const ids: string[] = [];

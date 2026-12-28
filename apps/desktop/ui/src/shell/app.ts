@@ -9,7 +9,7 @@ import type { ApiError, ExportWish, FilmScreen, JobStatus, Result } from '../bin
 import type { Activity } from '../ai/activity.ts';
 import { EngineError } from '../film/engine.ts';
 import type { Engine, Screen } from '../film/engine.ts';
-import { arrangementOf, filmOf, shelfOf, shotsOf, videoNumber, videosOf } from '../film/fromEngine.ts';
+import { arrangementOf, filmOf, shelfOf, shotsOf, soundItem, videoNumber, videosOf } from '../film/fromEngine.ts';
 
 const url = (path: string) => convertFileSrc(path);
 
@@ -104,6 +104,12 @@ export const appEngine: Engine = {
   rateShot: (shot, rating) => nothing(commands.filmRateShot(shot, rating)),
   shelf: async () => shelfOf(await told(commands.filmLibrary()), url),
   addMusic: (paths) => told(commands.musicAdd(paths)),
+  sounds: async () => (await told(commands.soundLibrary())).map((s) => soundItem(s, url)),
+  addSounds: (paths) => told(commands.soundAdd(paths)),
+  mix: async () => {
+    const mix = await told(commands.filmSound());
+    return mix && { url: url(mix.path), missing: mix.missing };
+  },
 
   crew: () => told(commands.crew()),
   setCrew: (crew) => nothing(commands.crewSet(crew)),
@@ -113,6 +119,12 @@ export const appEngine: Engine = {
   review: async () => (await told(commands.crewReview())).word,
   stop: () => commands.crewStop(),
   music: (wish) => told(commands.crewMusic(wish)),
+  ideas: () => told(commands.ideas()),
+  dropIdeas: (edit) => nothing(commands.ideasDrop(edit)),
+  useIdea: async (edit) => screenOf(await told(commands.ideaUse(edit))),
+  findSounds: (wish) => told(commands.crewFindSounds(wish)),
+  tuneMusic: (wish) => told(commands.crewTuneMusic(wish)),
+  makeSounds: (wanted) => told(commands.crewMakeSounds(wanted)),
   signIn: (who) => nothing(commands.crewSignIn(who)),
   openWindow: (who) => nothing(commands.crewOpen(who)),
   ownModel: () => told(commands.aiSettings()),
@@ -139,6 +151,7 @@ export const appEngine: Engine = {
     const job = (status: JobStatus) => hear({ what: 'job', job: status });
     const all = [
       listen('project-changed', () => hear({ what: 'changed' })),
+      listen('ideas-changed', () => hear({ what: 'ideas' })),
       listen<Activity>('ai-activity', (e) => hear({ what: 'activity', activity: e.payload })),
       listen<{ text: string }>('crew-writes', (e) => hear({ what: 'writes', text: e.payload.text })),
       ...['progress', 'done', 'error', 'cancelled'].map((state) =>

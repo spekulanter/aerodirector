@@ -688,6 +688,103 @@ async crewOpen(who: Who) : Promise<Result<null, ApiError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+async ideas() : Promise<Result<IdeasCard, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ideas") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Leave everything as it is: one suggested change, or all suggested sounds.
+ */
+async ideasDrop(edit: number | null) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ideas_drop", { edit }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Do what was suggested, as one undo step.
+ */
+async ideaUse(edit: number) : Promise<Result<FilmScreen, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("idea_use", { edit }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Let the AI look through the film for what can be heard.
+ */
+async crewFindSounds(wish: string) : Promise<Result<string, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("crew_find_sounds", { wish }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Let the AI suggest changes of the music.
+ */
+async crewTuneMusic(wish: string) : Promise<Result<string, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("crew_tune_music", { wish }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Have the chosen sounds made and put into the film. Returns a job.
+ */
+async crewMakeSounds(wanted: SoundIdea[]) : Promise<Result<number, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("crew_make_sounds", { wanted }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The sounds the person has.
+ */
+async soundLibrary() : Promise<Result<SoundCard[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sound_library") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Copy sounds into the library. The originals are only read.
+ */
+async soundAdd(paths: string[]) : Promise<Result<string[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sound_add", { paths }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The finished mix of the film, or nothing when one plain track is all there
+ * is to hear.
+ */
+async filmSound() : Promise<Result<FilmSound | null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_sound") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -729,13 +826,17 @@ export type ArrangedMusic = { file_path: string; volume_db: number;
 /**
  * Milliseconds into the track where the film starts.
  */
-start_ms: number }
+start_ms: number;
+/**
+ * Cuts, volume curve and fades.
+ */
+shape?: MusicShape }
 export type ArrangedTitle = { clip_id: string; text: string; design: TitleDesign;
 /**
  * Frames of the film.
  */
 at: number; frames: number; protected: boolean }
-export type Arrangement = { clips: ArrangedClip[]; titles: ArrangedTitle[]; look: CreativeLook; adjust: ColorAdjust; finish: Finish; music: ArrangedMusic | null }
+export type Arrangement = { clips: ArrangedClip[]; titles: ArrangedTitle[]; look: CreativeLook; adjust: ColorAdjust; finish: Finish; music: ArrangedMusic | null; sounds?: Sound[] }
 export type BackgroundMusicState = { file_path: string; volume_db: number }
 /**
  * Black bars that give the picture a wider, cinema-like shape.
@@ -880,6 +981,10 @@ export type CrewCard = { crew: Crew; helpers: HelperCard[];
  */
 own_model: string | null }
 export type Edge = "in" | "out"
+/**
+ * A change of the film the person may take or leave.
+ */
+export type EditCard = { id: number; title: string; why: string }
 export type EditRequest = { type: "append"; clip_id: string; media_id: string; source_in: ExactTime; source_out: ExactTime } | { type: "insert"; clip_id: string; media_id: string; at: number; source_in: ExactTime; source_out: ExactTime } | { type: "split"; clip_id: string; at: number; right_clip_id: string } | { type: "trim"; clip_id: string; edge: Edge; delta: number } | { type: "move"; clip_id: string; track_id: string; at: number } | { type: "reorder"; clip_id: string; to_index: number } | { type: "delete"; clip_id: string } | { type: "ripple_delete"; track_id: string; range: SeqRange } |
 /**
  * Human-only: protect or unprotect one clip.
@@ -965,7 +1070,11 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
 /**
  * Set or clear the project-level background music track.
  */
-{ type: "set_background_music"; file_path: string | null; volume_db: number; start?: number }
+{ type: "set_background_music"; file_path: string | null; volume_db: number; start?: number; shape?: MusicShape } |
+/**
+ * Make these the sounds of the film, whatever it had before.
+ */
+{ type: "set_sounds"; sounds: Sound[] }
 export type ExactFilm = { percent: number; path: string | null }
 /**
  * Exact seconds, used for offsets and mapped instants. Public fields permit
@@ -1037,6 +1146,14 @@ undo_depth: number; timeline: TimelineView; media: MediaDescriptor[]; sequence: 
  * Videos that are not where they used to be.
  */
 missing_media: string[] }
+/**
+ * Everything under the film as one file for the player.
+ */
+export type FilmSound = { path: string;
+/**
+ * Files that are gone or cannot be read; the rest is heard without them.
+ */
+missing: number }
 /**
  * What applies to the whole film.
  */
@@ -1110,6 +1227,7 @@ export type HelperCard = { who: Who; installed: boolean; signed_in: boolean; mod
  * How much of the plan's allowance is used, in percent.
  */
 used_percent: number | null }
+export type IdeasCard = { sounds: SoundIdea[]; edits: EditCard[] }
 /**
  * What the person says about an opening or closing.
  */
@@ -1126,7 +1244,7 @@ export type IntroCard = { id: string; name: string; about: string; role: MediaRo
  * Added by the person, with pictures and a small video of its own.
  */
 own: OwnCard | null }
-export type JobKind = "Import" | "Preview" | "Export" | "OneTap" | "Regenerate" | "Music"
+export type JobKind = "Import" | "Preview" | "Export" | "OneTap" | "Regenerate" | "Music" | "Sounds"
 export type JobState = "Queued" | "Running" | "Done" | "Failed" | "Cancelled"
 export type JobStatus = { id: number; kind: JobKind; state: JobState; percent: number | null; frames_done: number | null; total_frames: number | null; completion: Completion | null; error: ApiError | null }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
@@ -1167,11 +1285,44 @@ kind: string; fit: Fit; commercial_use: boolean; licence: string; summary: strin
  */
 setup: string[]; url: string }
 export type MusicOptions = { hardware: Hardware; options: MusicOption[] }
+/**
+ * From `at` on, the music is this one, or silence without a file.
+ */
+export type MusicPart = {
+/**
+ * Counted from where the music of the film begins.
+ */
+at_ms: number; file_path: string | null;
+/**
+ * Where in the track this part starts.
+ */
+start_ms?: number;
+/**
+ * How long the music before it and this one are heard together.
+ */
+blend_ms?: number }
 export type MusicSettings = { has_elevenlabs_key: boolean; local_url: string;
 /**
  * The local server answered `/health` just now.
  */
 local_online: boolean }
+/**
+ * What happens to the music in the course of the film. The default is one
+ * track from the start to the end at one level.
+ */
+export type MusicShape = {
+/**
+ * What follows the first track, in order.
+ */
+parts: MusicPart[];
+/**
+ * Added to the level of the music.
+ */
+volume: VolumePoint[];
+/**
+ * `None` leaves it to the app.
+ */
+fade_in_ms?: number | null; fade_out_ms?: number | null }
 export type MusicWish = {
 /**
  * The music in words. Only this and the numbers leave the computer.
@@ -1180,7 +1331,11 @@ brief: string; seconds: number;
 /**
  * Second of the high point.
  */
-peak: number | null; name: string }
+peak: number | null;
+/**
+ * A track made earlier; `brief` then says what should be different.
+ */
+like: string | null; name: string }
 /**
  * Where the name of the film stands in an opening of the person.
  */
@@ -1252,7 +1407,11 @@ export type Role = { who: Who;
  * `None` is the program's own choice.
  */
 model?: string | null; effort?: string | null }
-export type ScreenMusic = { file_path: string; volume_db: number; start: number }
+export type ScreenMusic = { file_path: string; volume_db: number; start: number;
+/**
+ * Cuts, volume curve and fades.
+ */
+shape: MusicShape }
 /**
  * Half-open sequence range `[start, end)`.
  */
@@ -1303,6 +1462,92 @@ export type ShotRole =
  */
 "skip"
 /**
+ * One sound under the film.
+ */
+export type Sound = { id: number;
+/**
+ * What is heard.
+ */
+name: string; file_path: string;
+/**
+ * Length of the whole file.
+ */
+file_ms: number;
+/**
+ * The part of the file that is used.
+ */
+start_ms: number; length_ms: number;
+/**
+ * How far into the used part the moment is that belongs to the picture.
+ */
+cue_ms: number; place: SoundPlace; db_tenths: number;
+/**
+ * -100 is left, 100 is right.
+ */
+side: number; fade_in_ms: number; fade_out_ms: number;
+/**
+ * How much quieter the music is under it, in tenths of a decibel.
+ */
+duck_tenths: number;
+/**
+ * The person's own work; automatic edits leave it alone.
+ */
+protected: boolean }
+/**
+ * A sound of the library.
+ */
+export type SoundCard = { file: string; path: string; length_ms: number;
+/**
+ * Between these it can be heard.
+ */
+from_ms: number; to_ms: number;
+/**
+ * The loudest moment, or where a bang begins.
+ */
+cue_ms: number;
+/**
+ * Loudness from 0 to 100, evenly spread over the file.
+ */
+wave: number[] }
+/**
+ * A sound that would suit the film and is not made yet.
+ */
+export type SoundIdea = { id: number;
+/**
+ * For the person.
+ */
+name: string;
+/**
+ * For whoever makes it. Only this and the length leave the computer.
+ */
+description: string; tie: Tie;
+/**
+ * Where it belongs, also when the film changes in the meantime.
+ */
+place: SoundPlace;
+/**
+ * Millisecond of the film it was suggested for.
+ */
+at_ms: number; length_ms: number; db_tenths: number }
+/**
+ * Where a sound belongs.
+ */
+export type SoundPlace =
+/**
+ * Something that happens at one moment of a video. It is heard wherever
+ * the film shows that moment, so it follows its shot.
+ */
+{ kind: "moment"; media_id: string; frame: number } |
+/**
+ * Heard as long as the film shows any of this part of a video.
+ */
+{ kind: "shot"; media_id: string; from: number; to: number } |
+/**
+ * At a fixed time, whatever the picture shows. Counted from the end of a
+ * ready-made opening, like the music.
+ */
+{ kind: "film"; at_ms: number; length_ms: number }
+/**
  * Exact half-open rational source interval `[start, end)` in seconds.
  */
 export type SourceRule = { kind: SourceRuleKind; media: string; start: ExactTime; end: ExactTime }
@@ -1349,13 +1594,29 @@ export type SpeedRamp = "none" |
 export type SrcTime = { ticks: string; time_base: Rational32 }
 export type TemplateCard = { id: string; name: string; about: string; look: CreativeLook; look_strength: number; bars: Bars; tempo: [number, number]; acts: ActCard[] }
 export type Thumbnail = { media_id: string; path: string }
+/**
+ * What a sound is tied to.
+ */
+export type Tie =
+/**
+ * The moment something happens.
+ */
+"moment" |
+/**
+ * The whole shot: its air.
+ */
+"shot" |
+/**
+ * The film, whatever the picture shows.
+ */
+"film"
 export type TimelineClip = { clip_id: string; media_id: string; sequence_start: number; duration: number; source_in: ExactTime; source_out: ExactTime;
 /**
  * Constant playback speed in percent (100 = normal).
  */
 speed_pct: number; protected: boolean; muted: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number; transition_kind: TransitionKind; look?: CreativeLook; ramp?: SpeedRamp; motion?: ClipMotion; effect: ClipEffect; adjust?: ColorAdjust }
 export type TimelineTitle = { clip_id: string; text: string; design: TitleDesign; sequence_start: number; duration: number; protected: boolean }
-export type TimelineView = { clips: TimelineClip[]; titles?: TimelineTitle[]; style?: FilmStyle; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
+export type TimelineView = { clips: TimelineClip[]; titles?: TimelineTitle[]; style?: FilmStyle; sounds?: Sound[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
 /**
  * How the letters of a title arrive. All of them leave by fading out.
  */
@@ -1458,6 +1719,10 @@ export type TransitionKind = "fade" | "wipeleft" | "wiperight" | "wipeup" | "wip
  * Torn stripes and split colours.
  */
 "glitch"
+/**
+ * A point of the volume curve. Between two points the level goes straight.
+ */
+export type VolumePoint = { at_ms: number; db_tenths: number }
 export type Waveform = {
 /**
  * Peak level per bucket, 0 (silence) to 255 (full scale).

@@ -1089,7 +1089,9 @@ impl FilmPlan {
                     file_path: file.into(),
                     volume_db: f64::from(*volume) / 10.0,
                     start_ms: *start_ms,
+                    ..ArrangedMusic::default()
                 }),
+            sounds: Vec::new(),
         }
     }
 }
@@ -1108,7 +1110,10 @@ pub fn apply_film(
     if own > 0 {
         return Err(FilmError::Protected(own).into());
     }
-    Ok(session.arrange(expected, &plan.arrangement().with_edges(edges))?)
+    let mut film = plan.arrangement().with_edges(edges);
+    // Sounds belong to what the videos show, not to one film.
+    film.sounds = now.sounds;
+    Ok(session.arrange(expected, &film)?)
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -1,7 +1,7 @@
 // Every text of the new interface. One place, so another language is one more
 // file.
 
-import type { Who } from '../bindings.ts';
+import type { Tie, Who } from '../bindings.ts';
 import type { Look } from '../player/grade.ts';
 import type { Effect, Motion, Transition } from '../player/stage.ts';
 import type { RecipeId } from '../film/effects.ts';
@@ -13,8 +13,37 @@ export function many(n: number, one: string, few: string, more: string): string 
 }
 
 export const shotsText = (n: number) => many(n, 'záber', 'zábery', 'záberov');
+export const soundsText = (n: number) => many(n, 'zvuk', 'zvuky', 'zvukov');
 export const videosText = (n: number) => many(n, 'video', 'videá', 'videí');
 export const picturesText = (n: number) => many(n, 'náhľad', 'náhľady', 'náhľadov');
+
+/** `0:07,2` */
+export function secondText(ms: number): string {
+  const tenths = Math.round(ms / 100);
+  return `${Math.floor(tenths / 600)}:${String(Math.floor(tenths / 10) % 60).padStart(2, '0')},${tenths % 10}`;
+}
+
+/** `−8 dB`, from tenths of a decibel. */
+export const levelText = (tenths: number) =>
+  `${tenths > 0 ? '+' : tenths < 0 ? '−' : ''}${String(Math.abs(Math.round(tenths) / 10)).replace('.', ',')} dB`;
+
+export const ties: Record<Tie, { text: string; short: string; about: string }> = {
+  moment: {
+    text: 'K tomu, čo sa práve deje',
+    short: 'Udalosť',
+    about: 'Zaznie presne v tomto momente záberu a pôjde s ním, aj keď záber presunieš.',
+  },
+  shot: {
+    text: 'K celému záberu',
+    short: 'Celý záber',
+    about: 'Bude znieť, kým vo filme vidno tento záber.',
+  },
+  film: {
+    text: 'K času filmu',
+    short: 'Čas filmu',
+    about: 'Bude znieť od tohto miesta, nech je v obraze čokoľvek.',
+  },
+};
 
 export const moves: Record<Move, string> = {
   still: 'stojí',
@@ -203,6 +232,8 @@ export const t = {
   library: 'Knižnica',
   video: 'Video',
   titles: 'Nápisy',
+  sounds: 'Zvuky',
+  drag: 'Ťahaním zmeníš dĺžku',
 };
 
 export const whoNames: Record<Who, string> = {
@@ -239,6 +270,12 @@ const TROUBLES: Record<string, string> = {
   music_off: 'Hudbu teraz skladá zabudovaný skladateľ. Zmeníš to v časti Kto čo robí.',
   invalid_music: 'Napíš, aká má hudba byť, a zvoľ 10 až 180 sekúnd.',
   music_failed: 'Hudba sa nepodarila. Skús to znova.',
+  no_recipe: 'Inú verziu viem objednať len zo skladby, ktorú vyrobila táto appka od poslednej aktualizácie.',
+  invalid_sound: 'Naraz sa dá vyrobiť 1 až 8 zvukov, každý s popisom a dĺžkou do minúty.',
+  sound_failed: 'Zvuk filmu sa nepodarilo namiešať. Zatiaľ počuješ len hudbu.',
+  gone: 'Tento návrh už neplatí, film sa medzitým zmenil.',
+  idea_failed: 'Tento návrh sa vo filme už spraviť nedá.',
+  job_cancelled: 'Zvuky sú hotové v knižnici, do filmu ich pridaj sám. Medzitým si otvoril iný film.',
   make_failed: 'Film sa nepodarilo zložiť. Skús iný štýl, dĺžku alebo viac záberov.',
   import_failed: 'Videá sa nepodarilo načítať. Appka číta súbory MP4 a MOV.',
   render_failed: 'Video sa nepodarilo vytvoriť. Skontroluj miesto na disku a či sú videá na svojom mieste.',

@@ -73,12 +73,10 @@ impl Host for Headless {
         let out = self.folder.join(format!("film-{job}.mp4"));
         let studio = self.studio.clone();
         std::thread::spawn(move || {
-            let music = session.background_music().map(|b| BackgroundMusicSpec {
-                file_path: b.file_path.clone(),
-                volume_db: b.volume_db,
-                start: b.start,
-                beats_ms: studio.beats_for(&b.file_path, &graph),
-            });
+            let mut music = session.background_music().map(BackgroundMusicSpec::from);
+            if let Some(music) = &mut music {
+                music.beats_ms = studio.beats_for(music, &graph);
+            }
             let result = export_with_bgm(
                 &SystemRunner,
                 &graph,
@@ -189,6 +187,7 @@ async fn main() -> Result<(), String> {
                 "-" => folder.join("music"),
                 music => music.into(),
             },
+            sounds: folder.join("sounds"),
             templates: folder.join("templates"),
             intros: folder.join("intros"),
         })),

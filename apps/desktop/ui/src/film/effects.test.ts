@@ -16,6 +16,7 @@ const sampleFilm: Film = {
   })),
   titles: [],
   music: null,
+  sounds: [],
   style: { look: 'none', strength: 100, adjust: NO_ADJUST, grain: 0, vignette: 0, bars: 'none', fadeIn: 0, fadeOut: 0 },
 };
 

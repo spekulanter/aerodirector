@@ -66,6 +66,8 @@ function jobText(job: JobStatus): string {
         : 'Pripravuje videá';
     case 'Music':
       return 'GPT skladá hudbu';
+    case 'Sounds':
+      return 'GPT vyrába zvuky';
     case 'Export':
       return `Export${percent}`;
     default:

@@ -14,15 +14,15 @@ use std::{
 
 use aero_api::ProjectSession;
 use aero_mcp::{
-    Activity, AppAddress, ExportOrder, Host, HostResult, MusicOrder, ServeConfig, serve_http,
+    Activity, AppAddress, ExportOrder, Host, HostResult, Ideas, MusicOrder, ServeConfig, serve_http,
 };
-use aero_studio::{Places, Studio};
+use aero_studio::{Places, SoundIdea, Studio};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio_util::sync::CancellationToken;
 
-use super::{ApiError, AppState, IDENTIFIER, OpenProject, autosave, crew, export, jobs};
+use super::{ApiError, AppState, IDENTIFIER, OpenProject, autosave, crew, export, jobs, sounds};
 
 /// Fixed so a client configuration keeps working between runs.
 const PORT: u16 = 37411;
@@ -99,6 +99,18 @@ impl Host for DesktopHost {
         Ok(serde_json::json!({ "job": job }))
     }
 
+    fn make_sounds(&self, wanted: Vec<SoundIdea>) -> Result<serde_json::Value, String> {
+        if crew::stored(&self.app).unwrap_or_default().music.who != crew::Who::Gpt {
+            return Err("the person did not allow an AI to make sound; use the library".into());
+        }
+        let job = sounds::make(&self.app, wanted).map_err(|e| e.message)?;
+        Ok(serde_json::json!({ "job": job }))
+    }
+
+    fn suggest(&self, ideas: Ideas) -> Result<(), String> {
+        sounds::offer(&self.app, ideas).map_err(|e| e.message)
+    }
+
     fn job_status(&self, job: u32) -> Result<serde_json::Value, String> {
         jobs::mcp_job_json(&self.app.state::<AppState>(), job).map_err(|e| e.code)
     }
@@ -130,6 +142,11 @@ pub(crate) fn studio(app: &AppHandle) -> Result<Arc<Studio>, ApiError> {
             .map_err(|_| internal("cache dir"))?
             .join("studio"),
         music: music_dir(app)?,
+        sounds: app
+            .path()
+            .app_data_dir()
+            .map_err(|_| internal("data dir"))?
+            .join("sounds"),
         templates: app
             .path()
             .app_config_dir()

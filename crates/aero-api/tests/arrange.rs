@@ -7,6 +7,7 @@ use aero_core::{
     history::Rev,
     ids::{ClipId, MediaId, ProjectId},
     model::{CreativeLook, TransitionKind},
+    sound::{MusicPart, MusicShape, Sound, SoundPlace, VolumePoint},
     source::ExactTime,
     style::{ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign, TitlePosition},
     time::{FrameRate, Rational32, SeqTime, SrcTime},
@@ -88,6 +89,7 @@ fn film(clips: Vec<ArrangedClip>) -> Arrangement {
         adjust: ColorAdjust::default(),
         finish: Finish::default(),
         music: None,
+        sounds: Vec::new(),
     }
 }
 
@@ -125,6 +127,7 @@ fn a_whole_film_is_one_step_that_can_be_taken_back() {
         file_path: "hudba.mp3".into(),
         volume_db: -3.0,
         start_ms: 7012,
+        ..ArrangedMusic::default()
     });
     let rev = s.arrange(Rev(0), &wanted).unwrap();
     assert_eq!(rev, Rev(1));
@@ -301,4 +304,67 @@ fn an_opening_and_a_closing_stand_around_a_film_that_can_be_made_anew() {
     assert_eq!(starts, [20, 100, 140]);
     s.undo(rev).unwrap();
     assert_eq!(ids(&s.arrangement().unwrap().clips), [1, 2, 3, 4]);
+}
+
+#[test]
+fn sounds_and_the_shape_of_the_music_are_part_of_the_film() {
+    let mut s = session();
+    let mut wanted = film(vec![shot(1, 1, 30, 90), shot(2, 2, 100, 60)]);
+    wanted.music = Some(ArrangedMusic {
+        file_path: "hudba.mp3".into(),
+        shape: MusicShape {
+            volume: vec![VolumePoint {
+                at_ms: 1500,
+                db_tenths: -80,
+            }],
+            parts: vec![MusicPart {
+                at_ms: 2000,
+                file_path: None,
+                start_ms: 0,
+                blend_ms: 300,
+            }],
+            ..MusicShape::default()
+        },
+        ..ArrangedMusic::default()
+    });
+    wanted.sounds = vec![Sound {
+        id: 1,
+        name: "auto".into(),
+        file_path: "auto.wav".into(),
+        file_ms: 4000,
+        start_ms: 0,
+        length_ms: 4000,
+        cue_ms: 1800,
+        place: SoundPlace::Moment {
+            media_id: MediaId(1),
+            frame: 60,
+        },
+        db_tenths: 0,
+        side: 0,
+        fade_in_ms: 0,
+        fade_out_ms: 0,
+        duck_tenths: 40,
+        protected: false,
+    }];
+    let rev = s.arrange(Rev(0), &wanted).unwrap();
+    assert_eq!(s.arrangement().unwrap(), wanted);
+    assert_eq!(s.arrange(rev, &wanted).unwrap(), rev);
+
+    // What the person changes is theirs, and automatic edits leave it alone.
+    wanted.sounds[0].db_tenths = -60;
+    let rev = s.arrange(rev, &wanted).unwrap();
+    assert!(s.sounds()[0].protected);
+    let clear = EditRequest::SetSounds { sounds: Vec::new() };
+    assert!(s.apply_automatic_batch(rev, vec![clear.clone()]).is_err());
+    let rev = s.apply(rev, clear).unwrap();
+    assert!(s.sounds().is_empty());
+    let rev = s.undo(rev).unwrap();
+    assert_eq!(s.sounds()[0].db_tenths, -60);
+
+    // A video that is not in the project cannot sound.
+    wanted.sounds[0].place = SoundPlace::Moment {
+        media_id: MediaId(77),
+        frame: 0,
+    };
+    assert!(s.arrange(rev, &wanted).is_err());
 }

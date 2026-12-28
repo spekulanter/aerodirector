@@ -1,17 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
-import type { JobStatus } from '../bindings.ts';
+import type { JobStatus, SoundIdea } from '../bindings.ts';
 import { Clock } from '../player/clock.ts';
-import { troubleText } from '../i18n/sk.ts';
+import { soundsText, troubleText } from '../i18n/sk.ts';
 import { Desk } from './desk.ts';
 import type { Change } from './desk.ts';
-import { copyOf, keepTitlesInside, paste, startIn } from './edit.ts';
+import { copyOf, keepTitlesInside, paste, split, startIn } from './edit.ts';
 import type { Copied } from './edit.ts';
 import { codeOf } from './engine.ts';
-import type { Engine, Screen, Shelf } from './engine.ts';
+import type { Engine, Ideas, Mix, Screen, Shelf } from './engine.ts';
 import { linkShots } from './fromEngine.ts';
 import { clipAt, filmFrames, milliseconds, musicSpan } from './model.ts';
-import type { Film, Ready, Shot, Template, Track, Video } from './model.ts';
+import { cutMusicAt, needsMix, pasteSounds, PLAIN, putPart, stretches } from './sounds.ts';
+import type { SoundItem } from './sounds.ts';
+import type { Film, Ready, Shot, Span, Template, Track, Video } from './model.ts';
 
 /** Something the person should know, shown for a moment. */
 export interface Notice {
@@ -42,7 +44,8 @@ export interface FilmTools {
   length: number;
   video: (id: number) => Video | undefined;
   shot: (id: string | null) => Shot | undefined;
-  /** The clip or title the panel shows, and all that are marked. */
+  /** The clip, title, sound or stretch of music the panel shows, and all that
+   * are marked. */
   selected: string | null;
   marked: string[];
   select: (id: string | null, how?: Choose) => void;
@@ -50,6 +53,8 @@ export interface FilmTools {
   copy: () => void;
   pasteCopied: () => void;
   duplicate: () => void;
+  /** Cut the chosen music, or else the clip, where the player stands. */
+  cut: () => void;
   canPaste: boolean;
   apply: (label: string, change: Change, options?: { join?: boolean }) => void;
   undo: () => void;
@@ -65,8 +70,19 @@ export interface FilmTools {
   rate: (shot: string, stars: number) => void;
   jobs: JobStatus[];
   refreshShelf: () => Promise<void>;
-  /** Use a finished track in the film as soon as it is there. */
-  useWhenMade: (job: number) => void;
+  /** Use a finished track in the film as soon as it is there, all through it
+   * or between two milliseconds of the music. */
+  useWhenMade: (job: number, part: Span | null) => void;
+  /** The library of sounds. */
+  sounds: SoundItem[];
+  refreshSounds: () => Promise<void>;
+  /** What the AI suggested and nobody decided about. */
+  ideas: Ideas;
+  dropIdeas: (edit: number | null) => void;
+  takeIdea: (edit: number) => Promise<void>;
+  makeSounds: (wanted: SoundIdea[]) => Promise<boolean>;
+  /** Everything under the film as one file, when it is more than one track. */
+  mix: Mix | null;
   notice: Notice | null;
   say: (notice: Notice | null) => void;
 }
@@ -103,6 +119,37 @@ function useFootage(engine: Engine, videos: number, news: string) {
   return [found, setFound] as const;
 }
 
+/** The finished sound of the film as it is stored now. The old one stays until
+ * the new one is there. */
+function useMix(engine: Engine, wanted: boolean, revision: string, say: (notice: Notice) => void): Mix | null {
+  const [mix, setMix] = useState<Mix | null>(null);
+  const told = useRef(0);
+  useEffect(() => {
+    if (!wanted) return;
+    let gone = false;
+    engine.mix().then(
+      (made) => {
+        if (gone) return;
+        setMix(made);
+        const missing = made?.missing ?? 0;
+        if (missing > told.current) say({ text: `Vo filme chýba ${soundsText(missing)}, súbor už nie je v knižnici.`, tone: 'warn' });
+        told.current = missing;
+      },
+      () => {
+        if (gone) return;
+        setMix(null);
+        say({ text: troubleText('sound_failed'), tone: 'warn' });
+      },
+    );
+    return () => {
+      gone = true;
+    };
+  }, [engine, wanted, revision, say]);
+  return wanted ? mix : null;
+}
+
+const NO_IDEAS: Ideas = { sounds: [], edits: [] };
+
 export function FilmProvider({ engine, first, children }: { engine: Engine; first: Screen; children: ReactNode }) {
   const [notice, say] = useState<Notice | null>(null);
   const [desk] = useState(() => new Desk(engine, first, (code) => say({ text: troubleText(code), tone: 'warn' })));
@@ -113,7 +160,9 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
   const [shelf, setShelf] = useState<Shelf | null>(null);
   const [jobs, setJobs] = useState<JobStatus[]>([]);
   const [notes, setNotes] = useState(0);
-  const wanted = useRef(new Set<number>());
+  const wanted = useRef(new Map<number, Span | null>());
+  const [sounds, setSounds] = useState<SoundItem[]>([]);
+  const [ideas, setIdeas] = useState<Ideas>(NO_IDEAS);
   const { videos, missing, revision, canUndo, canRedo } = desk.truth;
   const [footage, setFootage] = useFootage(engine, videos.length, `${notes}`);
   const { shots } = footage;
@@ -121,6 +170,7 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
   const bare = desk.film;
   const film = useMemo(() => linkShots(bare, shots, videos), [bare, shots, videos]);
   const length = filmFrames(film);
+  const mix = useMix(engine, needsMix(desk.truth.film), revision, say);
 
   useEffect(() => {
     clock.setFilm(film.rate, length);
@@ -142,6 +192,13 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
   useEffect(() => {
     refreshShelf().catch(() => say({ text: 'Hudbu a štýly sa nepodarilo načítať.', tone: 'warn' }));
   }, [refreshShelf]);
+
+  const refreshSounds = useCallback(() => engine.sounds().then(setSounds), [engine]);
+  const refreshIdeas = useCallback(() => engine.ideas().then(setIdeas), [engine]);
+  useEffect(() => {
+    void refreshSounds().catch(() => undefined);
+    void refreshIdeas().catch(() => undefined);
+  }, [refreshSounds, refreshIdeas]);
 
   const apply = useCallback<FilmTools['apply']>(
     (label, change, options = {}) => {
@@ -165,13 +222,15 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
   // What the app tells, as long as this film is open.
   useEffect(() => {
     let videosDone = 0;
-    const useTrack = async (file: string) => {
+    const useTrack = async (file: string, part: Span | null) => {
       await refreshShelf();
       const track = (await engine.shelf()).tracks.find((t) => t.file === file);
       apply('Hudba', (f) => {
         const span = musicSpan(f, video);
-        const start = track ? startIn(track, milliseconds(span.to - span.from, f.rate)) : 0;
-        return { ...f, music: { file, start, volume: f.music?.volume ?? 0 } };
+        const long = milliseconds(span.to - span.from, f.rate);
+        if (part && f.music) return { ...f, music: putPart(f.music, part.from, part.to, long, file, 0) };
+        const start = track ? startIn(track, long) : 0;
+        return { ...f, music: { file, start, volume: f.music?.volume ?? 0, shape: PLAIN } };
       });
     };
     return engine.listen((news) => {
@@ -179,6 +238,7 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
         void desk.reload(true).catch(() => undefined);
         setNotes((n) => n + 1);
       }
+      if (news.what === 'ideas') void refreshIdeas().catch(() => undefined);
       if (news.what !== 'job') return;
       const { job } = news;
       setJobs((all) => [...all.filter((j) => j.id !== job.id), job]);
@@ -191,13 +251,22 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
       }
       if (job.kind === 'Music' && job.state === 'Done') {
         const file = job.completion?.path;
-        if (file && wanted.current.delete(job.id)) void useTrack(file);
+        const part = wanted.current.get(job.id);
+        if (file && part !== undefined) {
+          wanted.current.delete(job.id);
+          void useTrack(file, part);
+        }
         else void refreshShelf();
         say({ text: 'Nová hudba je hotová.' });
       }
+      if (job.kind === 'Sounds' && !running(job)) void refreshSounds().catch(() => undefined);
+      if (job.kind === 'Sounds' && job.state === 'Done') {
+        const some = job.completion?.warning ? ' Niektoré sa nepodarili, skús ich znova.' : '';
+        say({ text: `Zvuky sú vo filme na svojom mieste.${some}` });
+      }
       if (job.state === 'Failed') say({ text: troubleText(job.error?.code ?? 'internal'), tone: 'warn' });
     });
-  }, [engine, desk, refreshShelf, apply, video]);
+  }, [engine, desk, refreshShelf, refreshSounds, refreshIdeas, apply, video]);
 
   useEffect(() => {
     if (!notice) return;
@@ -224,14 +293,16 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
   );
 
   const tools = useMemo<FilmTools>(() => {
-    const here = [...film.clips, ...film.titles].map((c) => c.id);
+    const here = [...film.clips, ...film.titles, ...film.sounds].map((c) => c.id);
+    if (film.music) here.push(...stretches(film.music, Infinity).map((s) => `m${s.index}`));
     const alive = marked.filter((id) => here.includes(id));
     const put = (what: Copied, gap: number, at: number) => {
       let ids: string[] = [];
       apply('Vložiť', (f) => {
         const made = paste(f, what, gap, at);
-        ids = made.ids;
-        return ids.length > 0 ? made.film : null;
+        const heard = pasteSounds(made.film, video, what.sounds, milliseconds(clock.frame, f.rate));
+        ids = [...made.ids, ...heard.ids];
+        return ids.length > 0 ? heard.film : null;
       });
       if (ids.length > 0) mark(ids);
     };
@@ -271,6 +342,17 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
         put(what, last + 1, after);
       },
       canPaste: copied !== null,
+      cut: () => {
+        if (!alive.at(-1)?.startsWith('m')) {
+          apply('Rozdeliť záber', (f) => split(f, clock.frame, video));
+          return;
+        }
+        apply('Rozdeliť hudbu', (f) => {
+          const made = cutMusicAt(f, video, clock.frame);
+          if (made) mark([made.id]);
+          return made?.film ?? null;
+        });
+      },
       apply,
       undo: () => step(-1),
       redo: () => step(1),
@@ -286,16 +368,43 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
       },
       jobs,
       refreshShelf,
-      useWhenMade: (job) => {
-        wanted.current.add(job);
+      useWhenMade: (job, part) => {
+        wanted.current.set(job, part);
       },
+      sounds,
+      refreshSounds,
+      ideas,
+      dropIdeas: (edit) => {
+        setIdeas((now) => (edit === null ? { ...now, sounds: [] } : { ...now, edits: now.edits.filter((e) => e.id !== edit) }));
+        void engine.dropIdeas(edit).catch(() => undefined);
+      },
+      takeIdea: async (edit) => {
+        try {
+          await desk.take(() => engine.useIdea(edit));
+        } catch (error) {
+          say({ text: troubleText(codeOf(error)), tone: 'warn' });
+        }
+        await refreshIdeas().catch(() => undefined);
+      },
+      makeSounds: async (list) => {
+        try {
+          await desk.flush();
+          await engine.makeSounds(list);
+          say({ text: 'GPT vyrába zvuky. Trvá to asi minútu, zatiaľ môžeš strihať ďalej.' });
+          return true;
+        } catch (error) {
+          say({ text: troubleText(codeOf(error)), tone: 'warn' });
+          return false;
+        }
+      },
+      mix,
       notice,
       say,
     };
     // `desk.version` stands for everything the desk holds.
   }, [
     engine, film, videos, missing, shots, footage.pending, shelf, clock, length, video, marked, select, copied, apply,
-    canUndo, canRedo, revision, desk, desk.version, setFootage, jobs, refreshShelf, notice,
+    canUndo, canRedo, revision, desk, desk.version, setFootage, jobs, refreshShelf, notice, sounds, refreshSounds, ideas, refreshIdeas, mix,
   ]);
   return <Context.Provider value={tools}>{children}</Context.Provider>;
 }

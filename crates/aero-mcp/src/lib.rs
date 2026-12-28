@@ -20,8 +20,8 @@ mod view;
 
 pub use bridge::{AppAddress, FindApp, bridge_between, serve_bridge, serve_stdio};
 pub use host::{
-    Activity, ExportCodec, ExportOrder, ExportQuality, ExportShape, ExportSize, Host, HostResult,
-    MusicOrder, Outcome,
+    Activity, EditIdea, ExportCodec, ExportOrder, ExportQuality, ExportShape, ExportSize, Host,
+    HostResult, Ideas, MusicOrder, Outcome,
 };
 pub use http::{ServeConfig, serve_http};
 pub use music::music_prompt;

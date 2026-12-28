@@ -469,7 +469,9 @@ impl ReadyEdges {
         if own > 0 && !replace_own {
             return Err(FilmError::Protected(own).into());
         }
-        let film = self.around(session, plan.arrangement(), edges, true)?;
+        let mut film = self.around(session, plan.arrangement(), edges, true)?;
+        // Sounds belong to what the videos show, not to one film.
+        film.sounds = now.sounds;
         Ok(session.arrange(expected, &film)?)
     }
 

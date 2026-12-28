@@ -258,6 +258,7 @@ impl CreativePlan {
                 file_path: Some(file_path),
                 volume_db,
                 start: SeqTime::ZERO,
+                shape: Default::default(),
             });
         }
         Some(requests)

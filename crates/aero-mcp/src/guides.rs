@@ -2,11 +2,12 @@
 
 use aero_planner::Template;
 
-const TOPICS: [(&str, &str); 5] = [
+const TOPICS: [(&str, &str); 6] = [
     ("directing", include_str!("../guides/directing.md")),
     ("editing", include_str!("../guides/editing.md")),
     ("templates", include_str!("../guides/templates.md")),
     ("music", include_str!("../guides/music.md")),
+    ("sounds", include_str!("../guides/sounds.md")),
     ("checking", include_str!("../guides/checking.md")),
 ];
 

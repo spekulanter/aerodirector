@@ -1,4 +1,6 @@
+import type { MusicOrder } from '../ai/MusicWindow.tsx';
 import { Animations } from './Animations.tsx';
+import { MusicPanel, SoundPanel } from './SoundPanels.tsx';
 import { useState } from 'react';
 import { Lock, LockOpen, Trash2 } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
@@ -369,11 +371,12 @@ function FilmPanel() {
   );
 }
 
-export function Inspector() {
+export function Inspector({ onMusic }: { onMusic: (order: MusicOrder) => void }) {
   const { film, selected, marked, video } = useFilm();
   const clips = film.clips.filter((c) => marked.includes(c.id));
   const clip = film.clips.find((c) => c.id === selected);
   const title = film.titles.find((x) => x.id === selected);
+  const sound = film.sounds.find((x) => x.id === selected);
   const source = clip && video(clip.video);
   return (
     <section className="inspector" aria-label="Vlastnosti">
@@ -383,6 +386,10 @@ export function Inspector() {
         <ClipPanel key={clip.id} clip={clip} source={source} />
       ) : title ? (
         <TitlePanel key={title.id} title={title} />
+      ) : sound ? (
+        <SoundPanel key={sound.id} sound={sound} />
+      ) : film.music && selected?.startsWith('m') ? (
+        <MusicPanel music={film.music} index={Number(selected.slice(1))} onMusic={onMusic} />
       ) : (
         <FilmPanel />
       )}

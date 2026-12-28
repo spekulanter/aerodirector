@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{ClipId, MediaId, ProjectId, TrackId};
+use crate::sound::{MusicShape, Sound};
 use crate::style::{
     ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign, is_default, is_title_text,
 };
@@ -507,6 +508,9 @@ pub struct BackgroundMusic {
     /// Where in the track the film starts.
     #[serde(default, skip_serializing_if = "is_zero_time")]
     pub start: SeqTime,
+    /// Cuts, volume curve and fades.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub shape: MusicShape,
 }
 
 /// Whole editable project state.
@@ -536,6 +540,9 @@ pub struct Project {
     /// Look strength, grain, vignette, bars and the opening and closing fades.
     #[serde(default, skip_serializing_if = "is_default")]
     pub finish: Finish,
+    /// Sounds of what happens in the picture.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sounds: Vec<Sound>,
 }
 
 /// Fixed MVP track IDs: V1, V2, T1, A1, A2, A3.
@@ -566,6 +573,7 @@ impl Project {
             look: CreativeLook::None,
             adjust: ColorAdjust::default(),
             finish: Finish::default(),
+            sounds: Vec::new(),
         }
     }
 
@@ -712,6 +720,12 @@ pub enum ValidationError {
     BackgroundMusicVolumeNaN,
     #[error("background music cannot start at {0}")]
     BackgroundMusicStart(SeqTime),
+    #[error("the parts, the volume curve or the fades of the music are outside their limits")]
+    InvalidMusicShape,
+    #[error("a sound of the film is outside its limits")]
+    InvalidSound,
+    #[error("sound {0} belongs to a video that is not in the project")]
+    SoundWithoutVideo(u32),
     #[error("{clip} title text is empty, too long or has control characters")]
     InvalidTitle { clip: ClipId },
     #[error("{clip} colour adjustment is outside -100 to 100")]
@@ -774,6 +788,14 @@ pub fn validate(project: &Project, media: &MediaRegistry) -> Result<(), Validati
     }
     validate_rules(project, media)?;
     validate_background_music(project)?;
+    if !crate::sound::are_valid(&project.sounds) {
+        return Err(ValidationError::InvalidSound);
+    }
+    for sound in &project.sounds {
+        if sound.media().is_some_and(|id| media.get(id).is_none()) {
+            return Err(ValidationError::SoundWithoutVideo(sound.id));
+        }
+    }
     if !project.adjust.is_valid() {
         return Err(ValidationError::InvalidAdjust);
     }
@@ -795,6 +817,9 @@ fn validate_background_music(project: &Project) -> Result<(), ValidationError> {
         }
         if bgm.start < SeqTime::ZERO || bgm.start.flicks() > MAX_SEQUENCE_FLICKS {
             return Err(ValidationError::BackgroundMusicStart(bgm.start));
+        }
+        if !bgm.shape.is_valid() {
+            return Err(ValidationError::InvalidMusicShape);
         }
     }
     Ok(())

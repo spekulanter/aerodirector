@@ -194,6 +194,7 @@ fn bad_values_are_refused() {
             file_path: Some("a.mp3".into()),
             volume_db: 0.0,
             start: SeqTime(-1),
+            shape: Default::default(),
         },
     ] {
         assert!(run(&mut branch, vec![command]).is_err());

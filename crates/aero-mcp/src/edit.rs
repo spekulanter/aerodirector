@@ -6,6 +6,7 @@ use aero_core::{
     command::Edge,
     ids::ClipId,
     model::{CreativeLook, TransitionKind},
+    sound::{MusicShape, SoundPlace, Tune},
     source::ExactTime,
     style::{
         Bars, ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleAnimation, TitleDesign,
@@ -14,16 +15,18 @@ use aero_core::{
     time::{FrameRate, SeqTime},
 };
 use aero_planner::{FilmShot, eaten, next_clip_id};
-use aero_studio::Studio;
+use aero_render::soundtrack::music_span;
+use aero_studio::{Studio, Tie, film_graph, next_sound_id, place_at, sound_from};
 use rmcp::schemars;
 use serde::Deserialize;
 use serde_json::Value;
+use std::ops::Range;
 
 /// One edit. Which fields it needs depends on `do`; see guide "editing".
 #[derive(Clone, Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Step {
-    /// add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title or music.
+    /// add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music, music_part, music_volume, music_plain or sound.
     #[serde(rename = "do")]
     #[schemars(required)]
     pub action: String,
@@ -86,6 +89,31 @@ pub struct Step {
     pub volume_db: Option<Seconds>,
     /// Seconds into the track where the film starts.
     pub start: Option<Seconds>,
+    /// Number of a sound of the film, for example 2.
+    pub sound: Option<u32>,
+    /// What a sound belongs to: moment (default; what happens at `at`), shot (all of the shot at `at`) or film.
+    pub tied: Option<String>,
+    /// Name of a sound for the person.
+    pub name: Option<String>,
+    /// How far left (-100) or right (100) a sound is.
+    pub side: Option<i8>,
+    /// How many decibels quieter the music is under a sound, 0 to 40.
+    pub duck_db: Option<Seconds>,
+    /// music_part, music_volume: seconds of the change from one to the other.
+    pub blend: Option<Seconds>,
+}
+
+/// Whole milliseconds that are not negative.
+fn millis(at: Seconds, what: &str) -> Result<u32, String> {
+    u32::try_from(at.0).map_err(|_| format!("{what} cannot be negative"))
+}
+
+/// Decibels were read as thousandths; the film keeps tenths.
+fn tenths(db: Seconds) -> Result<i16, String> {
+    i16::try_from(db.0 / 100)
+        .ok()
+        .filter(|db| (-600..=200).contains(db))
+        .ok_or_else(|| "decibels go from -60 to 20".into())
 }
 
 /// `c5`, or the long form the project file uses.
@@ -192,6 +220,7 @@ impl Desk<'_> {
         let mut created = Vec::new();
         let requests = match step.action.trim() {
             "add" => self.add(step, &mut created)?,
+            "delete" if step.sound.is_some() => vec![self.delete_sound(step)?],
             "delete" => vec![EditRequest::Delete {
                 clip_id: clip_id(needed(&step.clip, "clip")?)?,
             }],
@@ -277,9 +306,16 @@ impl Desk<'_> {
             "finish" => self.finish(step)?,
             "title" => self.title(step, &mut created)?,
             "music" => vec![self.music(step)?],
+            "music_part" => vec![self.music_part(step)?],
+            "music_volume" => vec![self.music_volume(step)?],
+            "music_plain" => vec![self.shaped(|tune, _| {
+                tune.shape = MusicShape::default();
+                Ok(())
+            })?],
+            "sound" => vec![self.sound(step)?],
             other => {
                 return Err(format!(
-                    "unknown step {other:?}; use add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title or music"
+                    "unknown step {other:?}; use add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music, music_part, music_volume, music_plain or sound"
                 ));
             }
         };
@@ -589,12 +625,24 @@ impl Desk<'_> {
                 file_path: None,
                 volume_db: 0.0,
                 start: SeqTime::ZERO,
+                shape: MusicShape::default(),
             });
         }
         let start = |now: SeqTime| step.start.map_or(now, |s| SeqTime(s.0 * 705_600));
         if start(SeqTime::ZERO) < SeqTime::ZERO {
             return Err("the track cannot start before its beginning".into());
         }
+        let fades = |shape: MusicShape| -> Result<MusicShape, String> {
+            let fade = |wanted: Option<Seconds>, now| match wanted {
+                Some(s) => millis(s, "a fade").map(Some),
+                None => Ok(now),
+            };
+            Ok(MusicShape {
+                fade_in_ms: fade(step.fade_in, shape.fade_in_ms)?,
+                fade_out_ms: fade(step.fade_out, shape.fade_out_ms)?,
+                ..shape
+            })
+        };
         Ok(match (&step.file, now) {
             (Some(name), _) => EditRequest::SetBackgroundMusic {
                 file_path: Some(
@@ -606,14 +654,169 @@ impl Desk<'_> {
                 ),
                 volume_db,
                 start: start(SeqTime::ZERO),
+                shape: fades(MusicShape::default())?,
             },
             (None, Some(now)) => EditRequest::SetBackgroundMusic {
                 file_path: Some(now.file_path.to_string_lossy().into_owned()),
                 volume_db,
                 start: start(now.start),
+                shape: fades(now.shape)?,
             },
             (None, None) => return Err("needs file".into()),
         })
+    }
+
+    /// Change the music in the course of the film. Times are counted from
+    /// where the music begins.
+    fn shaped(
+        &self,
+        change: impl FnOnce(&mut Tune, &Range<u32>) -> Result<(), String>,
+    ) -> Result<EditRequest, String> {
+        let now = self
+            .session
+            .background_music()
+            .ok_or("the film has no music")?;
+        let graph = film_graph(self.session)?;
+        let under = music_span(&graph, self.session.media_list());
+        let mut tune = Tune {
+            file_path: now.file_path.clone(),
+            start_ms: u32::try_from(now.start.0 / 705_600).unwrap_or(0),
+            shape: now.shape.clone(),
+        };
+        change(&mut tune, &under)?;
+        Ok(EditRequest::SetBackgroundMusic {
+            file_path: Some(tune.file_path.to_string_lossy().into_owned()),
+            volume_db: now.volume_db,
+            start: SeqTime(i64::from(tune.start_ms) * 705_600),
+            shape: tune.shape,
+        })
+    }
+
+    /// `at` and `seconds` of a step as a part of the music.
+    fn stretch(step: &Step, under: &Range<u32>) -> Result<(u32, Option<u32>), String> {
+        let at = millis(*needed(&step.at, "at")?, "at")?;
+        if at >= under.end {
+            return Err("the music is over by then".into());
+        }
+        let from = at.saturating_sub(under.start);
+        let long = under.end - under.start;
+        let to = match step.seconds {
+            None => None,
+            Some(length) => {
+                let end = from.saturating_add(millis(length, "seconds")?);
+                if end <= from + 100 {
+                    return Err("that is too short to hear".into());
+                }
+                Some(end).filter(|end| *end < long)
+            }
+        };
+        Ok((from, to))
+    }
+
+    fn music_part(&self, step: &Step) -> Result<EditRequest, String> {
+        let file = match needed(&step.file, "file, or \"none\" for silence")?.trim() {
+            "none" => None,
+            name => Some(self.studio.music_path(name).map_err(|e| e.to_string())?),
+        };
+        let start = step.start.map_or(Ok(0), |s| millis(s, "start"))?;
+        let blend = step.blend.map_or(Ok(300), |s| millis(s, "blend"))?;
+        self.shaped(|tune, under| {
+            let (from, to) = Self::stretch(step, under)?;
+            tune.set_part(from, to, (file, start), blend);
+            Ok(())
+        })
+    }
+
+    fn music_volume(&self, step: &Step) -> Result<EditRequest, String> {
+        let level = tenths(*needed(&step.volume_db, "volume_db")?)?;
+        let blend = step.blend.map_or(Ok(500), |s| millis(s, "blend"))?;
+        self.shaped(|tune, under| {
+            let (from, to) = Self::stretch(step, under)?;
+            tune.shape.set_level(from, to, level, blend);
+            Ok(())
+        })
+    }
+
+    fn delete_sound(&self, step: &Step) -> Result<EditRequest, String> {
+        let id = *needed(&step.sound, "sound")?;
+        let mut sounds = self.session.sounds().to_vec();
+        let before = sounds.len();
+        sounds.retain(|s| s.id != id);
+        if sounds.len() == before {
+            return Err(format!("there is no sound {id}"));
+        }
+        Ok(EditRequest::SetSounds { sounds })
+    }
+
+    /// Add a sound of the library, or change one the film has.
+    fn sound(&self, step: &Step) -> Result<EditRequest, String> {
+        let mut sounds = self.session.sounds().to_vec();
+        let old = match step.sound {
+            None => None,
+            Some(id) => Some(
+                sounds
+                    .iter()
+                    .position(|s| s.id == id)
+                    .ok_or_else(|| format!("there is no sound {id}"))?,
+            ),
+        };
+        let tie = match (&step.tied, old.map(|i| sounds[i].place)) {
+            (Some(name), _) => named::<Tie>(name, "tied")?,
+            (None, None | Some(SoundPlace::Moment { .. })) => Tie::Moment,
+            (None, Some(SoundPlace::Shot { .. })) => Tie::Shot,
+            (None, Some(SoundPlace::Film { .. })) => Tie::Film,
+        };
+        let length = step.seconds.map(|s| millis(s, "seconds")).transpose()?;
+        let place = match (step.at, old) {
+            (Some(at), _) => {
+                let graph = film_graph(self.session)?;
+                let at = millis(at, "at")?;
+                place_at(&graph, self.session.media_list(), tie, at, length)
+                    .ok_or("the film shows nothing at that time")?
+            }
+            (None, Some(i)) => sounds[i].place,
+            (None, None) => return Err("needs at, in seconds of the film".into()),
+        };
+        let mut sound = match (&step.file, old) {
+            (Some(file), _) => {
+                let card = self.studio.sound(file).map_err(|e| e.to_string())?;
+                let (id, name) = match old {
+                    Some(i) => (sounds[i].id, sounds[i].name.clone()),
+                    None => (next_sound_id(&sounds), String::new()),
+                };
+                sound_from(&card, id, &name, place, 0)
+            }
+            (None, Some(i)) => sounds[i].clone(),
+            (None, None) => return Err("needs file, from list_sounds".into()),
+        };
+        sound.place = place;
+        if let Some(name) = &step.name {
+            name.trim().clone_into(&mut sound.name);
+        }
+        if let Some(db) = step.volume_db {
+            sound.db_tenths = tenths(db)?;
+        }
+        if let Some(db) = step.duck_db {
+            sound.duck_tenths = u16::try_from(db.0 / 100).map_err(|_| "duck_db is 0 to 40")?;
+        }
+        if let Some(side) = step.side {
+            sound.side = side;
+        }
+        if let Some(fade) = step.fade_in {
+            sound.fade_in_ms = millis(fade, "fade_in")?;
+        }
+        if let Some(fade) = step.fade_out {
+            sound.fade_out_ms = millis(fade, "fade_out")?;
+        }
+        if let (Some(length), SoundPlace::Moment { .. }) = (length, place) {
+            sound.length_ms = length.clamp(20, sound.file_ms - sound.start_ms);
+            sound.cue_ms = sound.cue_ms.min(sound.length_ms);
+        }
+        match old {
+            Some(i) => sounds[i] = sound,
+            None => sounds.push(sound),
+        }
+        Ok(EditRequest::SetSounds { sounds })
     }
 }
 

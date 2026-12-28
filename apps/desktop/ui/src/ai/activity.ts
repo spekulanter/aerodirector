@@ -43,6 +43,16 @@ const WORDS: Record<string, Words> = {
   list_music: { now: 'Počúva hudbu', done: (n) => (n ? `Vypočul ${many(n, 'skladbu', 'skladby', 'skladieb')}` : 'Vypočul hudbu') },
   compose_music: { now: 'Skladá hudbu', done: () => 'Zložil hudbu' },
   make_music: { now: 'Objednáva hudbu', done: () => 'Objednal novú hudbu' },
+  list_sounds: { now: 'Pozerá knižnicu zvukov', done: () => 'Pozrel si knižnicu zvukov' },
+  suggest_sounds: {
+    now: 'Zapisuje, čo počuť',
+    done: (n) => (n ? `Navrhol ${many(n, 'zvuk', 'zvuky', 'zvukov')}` : 'Navrhol zvuky'),
+  },
+  make_sounds: { now: 'Objednáva zvuky', done: () => 'Objednal zvuky' },
+  suggest_edits: {
+    now: 'Skúša úpravy nanečisto',
+    done: (n) => (n ? `Navrhol ${many(n, 'úpravu', 'úpravy', 'úprav')}` : 'Navrhol úpravy'),
+  },
   save_template: { now: 'Ukladá štýl', done: () => 'Uložil štýl' },
   export_film: { now: 'Spúšťa export', done: () => 'Spustil export' },
   wait: { now: 'Čaká na hotový súbor', done: () => 'Dočkal sa hotového súboru' },

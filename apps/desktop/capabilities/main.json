@@ -80,6 +80,15 @@
     "allow-crew-stop",
     "allow-crew-music",
     "allow-crew-sign-in",
-    "allow-crew-open"
+    "allow-crew-open",
+    "allow-ideas",
+    "allow-ideas-drop",
+    "allow-idea-use",
+    "allow-crew-find-sounds",
+    "allow-crew-tune-music",
+    "allow-crew-make-sounds",
+    "allow-sound-library",
+    "allow-sound-add",
+    "allow-film-sound"
   ]
 }

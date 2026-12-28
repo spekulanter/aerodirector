@@ -14,8 +14,8 @@ use aero_planner::{
     Beats, FilmMusicChoice, FilmRequest, Template, apply_film, film_shots, plan_film,
 };
 use aero_render::{
-    AudioMode, BackgroundMusicSpec, CancellationToken, DescriptorResolver, OutputResolution,
-    RenderGraph, RenderSettings, export_with_bgm,
+    AudioMode, CancellationToken, DescriptorResolver, OutputResolution, RenderGraph,
+    RenderSettings, export_with_bgm,
 };
 use std::{path::Path, process::Command, time::Instant};
 
@@ -131,12 +131,9 @@ fn main() {
         },
     )
     .expect("graph");
-    let bgm = session.background_music().map(|b| BackgroundMusicSpec {
-        file_path: b.file_path.clone(),
-        volume_db: b.volume_db,
-        start: b.start,
-        beats_ms: Vec::new(),
-    });
+    let bgm = session
+        .background_music()
+        .map(aero_render::BackgroundMusicSpec::from);
     let start = Instant::now();
     let result = export_with_bgm(
         &SystemRunner,

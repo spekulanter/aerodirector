@@ -520,6 +520,11 @@ enum ReceiptCommand {
         #[serde(default, skip_serializing_if = "crate::model::is_zero_time")]
         #[serde(with = "seq_decimal")]
         start: SeqTime,
+        #[serde(default, skip_serializing_if = "crate::style::is_default")]
+        shape: crate::sound::MusicShape,
+    },
+    SetSounds {
+        sounds: Vec<crate::sound::Sound>,
     },
     SetLook {
         look: crate::model::CreativeLook,
@@ -610,11 +615,14 @@ impl From<Command> for ReceiptCommand {
                 file_path,
                 volume_db,
                 start,
+                shape,
             } => Self::SetBackgroundMusic {
                 file_path,
                 volume_db,
                 start,
+                shape,
             },
+            Command::SetSounds { sounds } => Self::SetSounds { sounds },
             Command::SetLook { look } => Self::SetLook { look },
             Command::SetAdjust { adjust } => Self::SetAdjust { adjust },
             Command::SetFinish { finish } => Self::SetFinish { finish },
@@ -696,11 +704,14 @@ impl From<ReceiptCommand> for Command {
                 file_path,
                 volume_db,
                 start,
+                shape,
             } => Self::SetBackgroundMusic {
                 file_path,
                 volume_db,
                 start,
+                shape,
             },
+            ReceiptCommand::SetSounds { sounds } => Self::SetSounds { sounds },
             ReceiptCommand::SetLook { look } => Self::SetLook { look },
             ReceiptCommand::SetAdjust { adjust } => Self::SetAdjust { adjust },
             ReceiptCommand::SetFinish { finish } => Self::SetFinish { finish },

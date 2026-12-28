@@ -1,6 +1,7 @@
 // Painted landscapes for the demo when there is no footage at hand (a browser
 // without the demo folder, tests). Never used in the app.
 
+import { PLAIN } from './sounds.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import type { Loaded } from './fromEngine.ts';
 import type { Film, Move, Role, Shot, Template, Track, Video } from './model.ts';
@@ -141,7 +142,8 @@ export function sample(): Loaded {
       protected: false,
     })),
     titles: [{ id: 'c8', text: 'Ráno v doline', subtitle: '', style: 'cinematic', place: 'center', animation: 'own', at: 24, frames: 130, protected: false }],
-    music: { file: tracks[0]!.file, start: 46_956, volume: 0 },
+    music: { file: tracks[0]!.file, start: 46_956, volume: 0, shape: PLAIN },
+    sounds: [],
     style: {
       look: 'warm_cinematic',
       strength: 90,
