@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ExternalLink, LogIn, RefreshCw } from 'lucide-react';
-import type { AiSettings, Crew, McpStatus, Role, Who } from '../bindings.ts';
+import type { AiSettings, Crew, ElevenCard, McpStatus, Role, Who } from '../bindings.ts';
 import { codeOf } from '../film/engine.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { effortText, programs, troubleText, whoNames } from '../i18n/sk.ts';
@@ -11,7 +11,7 @@ import { helperOf, useCrew } from './crew.tsx';
 
 const JOBS: { key: keyof Crew; name: string; about: string; who: Who[]; model: boolean }[] = [
   { key: 'director', name: 'Réžia', about: 'Vyberá zábery, strihá a mení film.', who: ['gpt', 'claude', 'own'], model: true },
-  { key: 'music', name: 'Hudba', about: 'Skladá novú hudbu na mieru filmu.', who: ['gpt', 'built_in'], model: false },
+  { key: 'music', name: 'Hudba', about: 'Skladá novú hudbu na mieru filmu.', who: ['gpt', 'eleven_labs', 'built_in'], model: false },
   { key: 'review', name: 'Kontrola', about: 'Pozrie si hotový film a poradí. Nič nemení.', who: ['nobody', 'gpt', 'claude'], model: true },
 ];
 
@@ -96,6 +96,66 @@ function OwnModel() {
         <input type="password" autoComplete="off" value={key} placeholder={now.has_key ? 'uložený, píš len nový' : 'ak ho treba'} onChange={(e) => setKey(e.target.value)} />
       </label>
       <Button type="submit">Uložiť</Button>
+    </form>
+  );
+}
+
+function elevenText(now: ElevenCard | undefined): string {
+  if (!now?.has_key) return 'Kľúč si vytvoríš na elevenlabs.io v časti API Keys. Hudba cez kľúč potrebuje platené predplatné.';
+  if (now.refused) return 'ElevenLabs tento kľúč už neprijíma. Vlož nový.';
+  if (now.free) return 'Kľúč funguje, ale účet nemá predplatné. Bez neho ElevenLabs hudbu cez kľúč nevyrobí.';
+  if (now.unpaid) return 'Kľúč funguje, ale predplatné ElevenLabs nie je zaplatené. Kým ho nezaplatíš, hudbu môže odmietnuť.';
+  return `Kľúč je uložený${now.used_percent === null ? '' : `, minuté ${now.used_percent} % kreditov`}.`;
+}
+
+/** A key of the person's own. It is checked, kept, and never shown again. */
+function ElevenKey() {
+  const { say } = useFilm();
+  const { card, setElevenKey } = useCrew();
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const now = card?.eleven;
+  const keep = async (next: string) => {
+    setBusy(true);
+    try {
+      await setElevenKey(next);
+      setKey('');
+      say({ text: next ? 'Kľúč ElevenLabs je uložený.' : 'Kľúč ElevenLabs je odstránený.' });
+    } catch (error) {
+      say({ text: troubleText(codeOf(error)), tone: 'warn' });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="own-model eleven-key"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void keep(key.trim());
+      }}
+    >
+      <label className="field">
+        <span>Kľúč ElevenLabs</span>
+        <input
+          type="password"
+          autoComplete="off"
+          value={key}
+          placeholder={now?.has_key ? 'uložený, píš len nový' : 'vlož svoj kľúč'}
+          onChange={(e) => setKey(e.target.value)}
+        />
+      </label>
+      <Button type="submit" disabled={busy || !key.trim()}>
+        {busy ? 'Overujem' : 'Uložiť'}
+      </Button>
+      {now?.has_key && (
+        <Button tone="quiet" disabled={busy} onClick={() => void keep('')}>
+          Odstrániť
+        </Button>
+      )}
+      <p className="hint">
+        {elevenText(now)} Odíde tam len opis hudby, jej dĺžka a časy. Zvuky podľa videa robí ďalej GPT.
+      </p>
     </form>
   );
 }
@@ -198,6 +258,7 @@ export function CrewWindow({ onClose }: { onClose: () => void }) {
                 {job.model && <ModelChoice role={role} onChange={change} />}
               </div>
               {role.who === 'own' && <OwnModel />}
+              {role.who === 'eleven_labs' && <ElevenKey />}
             </section>
           );
         })

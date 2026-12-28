@@ -2,13 +2,13 @@ import { FileMusic, Sparkles, WandSparkles } from 'lucide-react';
 import { EditIdeas } from '../ai/Ideas.tsx';
 import type { DirectorState } from '../ai/Director.tsx';
 import type { MusicOrder } from '../ai/MusicWindow.tsx';
-import { useCrew } from '../ai/crew.tsx';
+import { composer, useCrew } from '../ai/crew.tsx';
 import { startIn } from '../film/edit.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { milliseconds, musicSpan } from '../film/model.ts';
 import type { Track } from '../film/model.ts';
 import { PLAIN, playIn, stretches } from '../film/sounds.ts';
-import { secondText, troubleText } from '../i18n/sk.ts';
+import { secondText, troubleText, whoNames } from '../i18n/sk.ts';
 import { Button } from '../ui/parts.tsx';
 import { AudioRow, useHearing } from './AudioRow.tsx';
 import { Progress } from './Progress.tsx';
@@ -16,6 +16,7 @@ import { Progress } from './Progress.tsx';
 export function MusicTab({ director, onMusic }: { director: DirectorState; onMusic: (order?: MusicOrder) => void }) {
   const { engine, tracks, film, video, selected, select, apply, refreshShelf, shelfReady, say } = useFilm();
   const { card } = useCrew();
+  const maker = composer(card);
   const hearing = useHearing();
   const span = musicSpan(film, video);
   const long = milliseconds(span.to - span.from, film.rate);
@@ -43,9 +44,9 @@ export function MusicTab({ director, onMusic }: { director: DirectorState; onMus
   return (
     <div className="library-body">
       <div className="music-new">
-        {card?.crew.music.who === 'gpt' && (
+        {maker && (
           <Button tone="ai" icon={<Sparkles />} onClick={() => onMusic()}>
-            Nová od GPT
+            Nová od {whoNames[maker]}
           </Button>
         )}
         <Button

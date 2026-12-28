@@ -8,6 +8,7 @@
 
 mod client;
 mod director;
+pub mod eleven;
 pub mod helpers;
 pub mod music;
 

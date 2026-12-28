@@ -4,9 +4,11 @@ import { codeOf } from '../film/engine.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { milliseconds, placed } from '../film/model.ts';
 import type { Span } from '../film/model.ts';
-import { secondText, troubleText } from '../i18n/sk.ts';
+import { madeHere } from '../film/sounds.ts';
+import { secondText, troubleText, whoNames } from '../i18n/sk.ts';
 import { Button, Pick } from '../ui/parts.tsx';
 import { Window } from '../ui/Window.tsx';
+import { composer, useCrew } from './crew.tsx';
 
 const MOODS: { name: string; brief: string }[] = [
   { name: 'Pokojná', brief: 'Pokojná filmová hudba, klavír a jemné sláčiky, pomalý nástup, veľa priestoru' },
@@ -23,16 +25,21 @@ export interface MusicOrder {
   part?: Span;
 }
 
-/** What GPT made here has its words kept, so there can be another take. */
-const madeHere = (file: string) => file.includes('(GPT)');
+const MAKERS = {
+  gpt: { longest: 180, about: 'Bez spevu, najviac 3 minúty. Využíva limit tvojho predplatného ChatGPT.', takes: 'Trvá to asi dve minúty, zatiaľ' },
+  eleven_labs: { longest: 600, about: 'Bez spevu, najviac 10 minút. Míňa kredity tvojho účtu ElevenLabs.', takes: 'Zatiaľ' },
+};
 
-/** Order a new track from GPT, as long as the film and with its high point. */
+/** Order a new track, as long as the film and with its high point. */
 export function MusicWindow({ order, onClose }: { order: MusicOrder; onClose: () => void }) {
   const { engine, film, length, shot, say, useWhenMade, tracks } = useFilm();
+  const { card } = useCrew();
+  const who = composer(card) ?? 'gpt';
+  const maker = MAKERS[who];
   const { part } = order;
   const inSeconds = (frames: number) => Math.round(milliseconds(frames, film.rate) / 1000);
   const partSeconds = part ? Math.ceil((part.to - part.from) / 1000) + 1 : inSeconds(length) + 2;
-  const whole = Math.min(180, Math.max(10, partSeconds));
+  const whole = Math.min(maker.longest, Math.max(10, partSeconds));
   const earlier = tracks.filter((t) => madeHere(t.file)).map((t) => t.file);
   const [like, setLike] = useState(order.like && madeHere(order.like) ? order.like : '');
   // The best shot of the film is where the music should be strongest.
@@ -48,7 +55,7 @@ export function MusicWindow({ order, onClose }: { order: MusicOrder; onClose: ()
     try {
       const job = await engine.music({ brief, seconds, peak: Math.min(peak, seconds - 1), like: like || null, name: name || film.name });
       if (use) useWhenMade(job, part ?? null);
-      say({ text: 'GPT skladá hudbu. Trvá to asi dve minúty, zatiaľ môžeš strihať ďalej.' });
+      say({ text: `${whoNames[who]} skladá hudbu. ${maker.takes} môžeš strihať ďalej.` });
       onClose();
     } catch (error) {
       say({ text: troubleText(codeOf(error)), tone: 'warn' });
@@ -56,7 +63,7 @@ export function MusicWindow({ order, onClose }: { order: MusicOrder; onClose: ()
     }
   };
   return (
-    <Window title="Nová hudba od GPT" about="Bez spevu, najviac 3 minúty. Využíva limit tvojho predplatného ChatGPT." onClose={onClose}>
+    <Window title={`Nová hudba od ${whoNames[who]}`} about={maker.about} onClose={onClose}>
       {earlier.length > 0 && (
         <Pick
           label="Vychádzať z"
@@ -89,7 +96,7 @@ export function MusicWindow({ order, onClose }: { order: MusicOrder; onClose: ()
       <div className="fields">
         <label className="field">
           <span>Dĺžka v sekundách</span>
-          <input type="number" min={10} max={180} value={seconds} onChange={(e) => setSeconds(Number(e.target.value))} />
+          <input type="number" min={10} max={maker.longest} value={seconds} onChange={(e) => setSeconds(Number(e.target.value))} />
         </label>
         <label className="field">
           <span>Vrchol v sekunde</span>
@@ -111,7 +118,7 @@ export function MusicWindow({ order, onClose }: { order: MusicOrder; onClose: ()
         tone="ai"
         icon={<Music />}
         onClick={() => void make()}
-        disabled={busy || !brief.trim() || !(seconds >= 10 && seconds <= 180)}
+        disabled={busy || !brief.trim() || !(seconds >= 10 && seconds <= maker.longest)}
       >
         Zložiť hudbu
       </Button>

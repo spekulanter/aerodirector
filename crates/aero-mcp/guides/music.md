@@ -16,6 +16,7 @@
 - A pause before the high point: `{"do":"music_part","at":17,"seconds":0.8,"file":"none","blend":0.1}`. The music goes on afterwards as if it had played underneath, so the beat stays. Half a second to one second is enough.
 - Another track for a part, or from a point on: `music_part` with `file`. Cut on a beat or a cut of the film, blend 1 to 2 seconds for calm music, 0.1 to 0.3 on a hard beat. Tracks of a different tempo or key only fit after a pause.
 - The end: `{"do":"music","fade_out":4}`.
+- When ElevenLabs makes the music, write `brief` and `sections` in English and name no bands, artists or songs. It keeps the times: the high point starts on the second you give, so `peak` can be the hero shot of a film that is already cut.
 - `make_music` takes `sections` (what happens from second to second) and `like` (another take of a track made earlier).
 
 You do not hear the music. You know its tempo, length and high point; say so when somebody asks how it sounds.

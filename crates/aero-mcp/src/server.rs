@@ -259,9 +259,9 @@ struct ProtectParams {
 #[serde(deny_unknown_fields)]
 struct MakeMusicParams {
     /// The music in words: mood, instruments, tempo in bpm, how it develops.
-    /// Never names of people, places or files.
+    /// Never names of people, bands, songs, places or files.
     brief: String,
-    /// Length, 10 to 180. Take a few seconds more than the film.
+    /// Length, 10 to 180, or up to 600 with ElevenLabs. Take a few seconds more than the film.
     seconds: u32,
     /// Second of the high point, for the hero shot.
     peak: Option<u32>,
@@ -1269,8 +1269,8 @@ impl AeroMcp {
         if brief.is_empty() || brief.chars().count() > 1500 {
             return Err("brief needs 1 to 1500 characters".into());
         }
-        if !(10..=180).contains(&p.seconds) {
-            return Err("seconds must be 10 to 180".into());
+        if !(10..=600).contains(&p.seconds) {
+            return Err("seconds must be 10 to 180, or up to 600 with ElevenLabs".into());
         }
         if p.peak.is_some_and(|peak| peak >= p.seconds) {
             return Err("the peak has to be inside the track".into());

@@ -1,7 +1,7 @@
 import { Copy, Play, Scissors, Sparkles, Trash2 } from 'lucide-react';
 import type { Tie } from '../bindings.ts';
 import type { MusicOrder } from '../ai/MusicWindow.tsx';
-import { useCrew } from '../ai/crew.tsx';
+import { composer, useCrew } from '../ai/crew.tsx';
 import { remove, startIn } from '../film/edit.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { filmFrames, milliseconds, musicSpan, toFrames } from '../film/model.ts';
@@ -13,6 +13,7 @@ import {
   isMuffled,
   levelOf,
   LOUDEST,
+  madeHere,
   playIn,
   QUIETEST,
   setLevel,
@@ -22,7 +23,7 @@ import {
   swapSound,
   tieSound,
 } from '../film/sounds.ts';
-import { secondText, ties } from '../i18n/sk.ts';
+import { secondText, ties, whoNames } from '../i18n/sk.ts';
 import { Button, Pick, Slider } from '../ui/parts.tsx';
 
 const secondsOf = (tenths: number) => `${(tenths / 10).toFixed(1).replace('.', ',')} s`;
@@ -32,6 +33,7 @@ const SILENCE = '';
 export function MusicPanel({ music, index, onMusic }: { music: FilmMusic; index: number; onMusic: (order: MusicOrder) => void }) {
   const { film, video, tracks, apply, cut } = useFilm();
   const { card } = useCrew();
+  const maker = composer(card);
   const span = musicSpan(film, video);
   const long = milliseconds(span.to - span.from, film.rate);
   const offset = milliseconds(span.from, film.rate);
@@ -154,16 +156,16 @@ export function MusicPanel({ music, index, onMusic }: { music: FilmMusic; index:
             Zrušiť zmeny hlasitosti v čase
           </Button>
         )}
-        {card?.crew.music.who === 'gpt' && (
+        {maker && (
           <div className="music-new">
             <Button
               tone="ai"
               icon={<Sparkles />}
               onClick={() => onMusic(only ? {} : { part: { from: Math.round(here.from), to: Math.round(here.to) } })}
             >
-              {only ? 'Nová od GPT' : 'Úsek od GPT'}
+              {only ? 'Nová' : 'Úsek'} od {whoNames[maker]}
             </Button>
-            {here.file?.includes('(GPT)') && (
+            {here.file && madeHere(here.file) && (
               <Button
                 onClick={() =>
                   onMusic({

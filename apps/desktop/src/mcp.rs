@@ -100,7 +100,7 @@ impl Host for DesktopHost {
     }
 
     fn make_sounds(&self, wanted: Vec<SoundIdea>) -> Result<serde_json::Value, String> {
-        if crew::stored(&self.app).unwrap_or_default().music.who != crew::Who::Gpt {
+        if crew::stored(&self.app).unwrap_or_default().music.who == crew::Who::BuiltIn {
             return Err("the person did not allow an AI to make sound; use the library".into());
         }
         let job = sounds::make(&self.app, wanted).map_err(|e| e.message)?;

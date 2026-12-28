@@ -51,6 +51,17 @@ pub struct Track {
     pub wave: Vec<u8>,
 }
 
+/// What a track was made from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recipe {
+    /// The words it was ordered with.
+    pub brief: String,
+    pub seed: u32,
+    /// Its parts, when the maker works with a plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<serde_json::Value>,
+}
+
 /// What was heard in a file, as it is remembered.
 #[derive(Serialize, Deserialize)]
 struct Heard {
@@ -301,23 +312,19 @@ impl Studio {
         self.places.music.join(".made").join(name)
     }
 
-    pub fn keep_recipe(&self, name: &str, brief: &str, seed: u32) {
+    pub fn keep_recipe(&self, name: &str, recipe: &Recipe) {
         let file = self.recipe_file(name);
-        let text = serde_json::json!({ "brief": brief, "seed": seed }).to_string();
         // Without it there is just no other take.
         let _ = file.parent().map(std::fs::create_dir_all);
-        let _ = std::fs::write(file, text);
+        if let Ok(text) = serde_json::to_vec(recipe) {
+            let _ = std::fs::write(file, text);
+        }
     }
 
-    /// The words and the number a track was made with.
-    pub fn recipe_of(&self, name: &str) -> Option<(String, u32)> {
+    pub fn recipe_of(&self, name: &str) -> Option<Recipe> {
         self.music_path(name).ok()?;
         let text = std::fs::read(self.recipe_file(name)).ok()?;
-        let recipe: serde_json::Value = serde_json::from_slice(&text).ok()?;
-        Some((
-            recipe["brief"].as_str()?.to_owned(),
-            u32::try_from(recipe["seed"].as_u64()?).ok()?,
-        ))
+        serde_json::from_slice(&text).ok()
     }
 
     /// Save a new track in the library. Returns the name it got.

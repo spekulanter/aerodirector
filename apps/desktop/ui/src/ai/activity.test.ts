@@ -36,7 +36,7 @@ test('words follow the number and a failure is not called done', () => {
 });
 
 test('says what left the computer', () => {
-  assert.match(sentText(0), /nič neodišlo/);
+  assert.match(sentText(0), /neodišiel žiadny obrázok/);
   assert.equal(sentText(2), 'Odišli 2 náhľady. Žiadne video ani poloha.');
   assert.equal(sentText(71), 'Odišlo 71 náhľadov. Žiadne video ani poloha.');
 });

@@ -158,4 +158,6 @@ test('a track starts on a bar that brings its high point into the film', () => {
   // The track is only a little longer than the film.
   assert.ok(edit.startIn(track, 48_500) <= 1500);
   assert.equal(edit.startIn({ ...track, beats: [], peak: 0 }, 60_000), 0);
+  // A track may come before there is a film.
+  assert.equal(edit.startIn(track, 0), 0);
 });

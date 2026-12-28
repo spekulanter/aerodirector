@@ -21,6 +21,7 @@ use std::{
 use tauri::{Manager, State};
 mod ai;
 mod crew;
+mod eleven;
 mod export;
 mod film;
 mod jobs;
@@ -621,6 +622,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         crew::crew_review,
         crew::crew_stop,
         crew::crew_music,
+        eleven::eleven_set_key,
         crew::crew_sign_in,
         crew::crew_open,
         sounds::ideas,

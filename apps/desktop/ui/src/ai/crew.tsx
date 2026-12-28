@@ -3,7 +3,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Crew, CrewCard, HelperCard, Role } from '../bindings.ts';
+import type { Crew, CrewCard, HelperCard, Role, Who } from '../bindings.ts';
 import type { Engine } from '../film/engine.ts';
 import { whoNames } from '../i18n/sk.ts';
 
@@ -13,6 +13,8 @@ export interface CrewTools {
   asking: boolean;
   ask: () => Promise<void>;
   set: (crew: Crew) => Promise<void>;
+  /** Keep a key of ElevenLabs, or forget it with an empty text. */
+  setElevenKey: (key: string) => Promise<void>;
 }
 
 const Context = createContext<CrewTools | null>(null);
@@ -32,6 +34,12 @@ export function roleText(card: CrewCard | null, role: Role | undefined): string 
   if (role.who === 'own') return card?.own_model || whoNames.own;
   const model = helperOf(card, role)?.models.find((m) => m.id === role.model);
   return model?.name ?? role.model ?? whoNames[role.who];
+}
+
+/** Who makes a new track when asked; null while only the app itself composes. */
+export function composer(card: CrewCard | null): Extract<Who, 'gpt' | 'eleven_labs'> | null {
+  const who = card?.crew.music.who;
+  return who === 'gpt' || who === 'eleven_labs' ? who : null;
 }
 
 /** Whether the one with this role can start working. */
@@ -63,6 +71,13 @@ export function CrewProvider({ engine, children }: { engine: Engine; children: R
     },
     [engine],
   );
-  const tools = useMemo(() => ({ card, asking, ask, set }), [card, asking, ask, set]);
+  const setElevenKey = useCallback(
+    async (key: string) => {
+      const eleven = await engine.elevenKey(key);
+      setCard((now) => now && { ...now, eleven });
+    },
+    [engine],
+  );
+  const tools = useMemo(() => ({ card, asking, ask, set, setElevenKey }), [card, asking, ask, set, setElevenKey]);
   return <Context.Provider value={tools}>{children}</Context.Provider>;
 }

@@ -65,7 +65,7 @@ function jobText(job: JobStatus): string {
         ? `Pripravuje video ${Math.min(job.total_frames, (job.frames_done ?? 0) + 1)} z ${job.total_frames},${percent}`
         : 'Pripravuje videá';
     case 'Music':
-      return 'GPT skladá hudbu';
+      return 'AI skladá hudbu';
     case 'Sounds':
       return 'GPT vyrába zvuky';
     case 'Export':

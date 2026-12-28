@@ -70,6 +70,7 @@ const APP_COMMANDS: &[&str] = &[
     "crew_review",
     "crew_stop",
     "crew_music",
+    "eleven_set_key",
     "crew_sign_in",
     "crew_open",
     "ideas",

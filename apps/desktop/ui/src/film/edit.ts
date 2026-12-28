@@ -264,6 +264,8 @@ export const latestStart = (track: Track, length: number) => Math.max(0, Math.ro
 /** The bar from which the track suits a film of `length` milliseconds: its high
  * point falls into the film and it does not end too early. */
 export function startIn(track: Track, length: number): number {
+  // Nothing to suit yet: the film comes later.
+  if (length <= 0) return 0;
   const latest = latestStart(track, length);
   const wanted = Math.min(latest, Math.max(0, track.peak - length * HIGH_POINT));
   const bars = track.beats.filter((ms, i) => (i - track.firstBar) % 4 === 0 && ms <= latest);

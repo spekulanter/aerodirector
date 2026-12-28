@@ -68,7 +68,7 @@ export function describe(a: Activity): string {
 
 export function sentText(pictures: number): string {
   return pictures === 0
-    ? 'Od otvorenia filmu z počítača nič neodišlo.'
+    ? 'Od otvorenia filmu z počítača neodišiel žiadny obrázok.'
     : `${pictures > 1 && pictures < 5 ? 'Odišli' : pictures === 1 ? 'Odišiel' : 'Odišlo'} ${picturesText(pictures)}. Žiadne video ani poloha.`;
 }
 

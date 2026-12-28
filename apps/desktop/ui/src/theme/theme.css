@@ -517,6 +517,7 @@ html.next #storage-calc-root { display: none; }
 .job-choice .segment { width: 100%; } .job-choice .segment button { flex: 1; text-align: center; }
 .job-choice select { flex: 1; }
 .own-model { grid-column: 1 / -1; display: grid; grid-template-columns: 1.4fr 1fr 1fr auto; align-items: end; gap: 10px; }
+.own-model.eleven-key { grid-template-columns: 1fr auto auto; } .eleven-key .hint { grid-column: 1 / -1; margin: 0; }
 .window input[type='password'] { height: 32px; padding: 0 10px; min-width: 0; background: var(--ground); border: 1px solid var(--line); border-radius: var(--round); }
 .programs { padding: 12px 0; border-top: 1px solid var(--line-soft); }
 .programs li { display: flex; align-items: center; gap: 10px; min-height: 34px; }

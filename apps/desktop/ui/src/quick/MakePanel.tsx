@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import type { WishedAccents, WishedEffects, WishedPace } from '../bindings.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
-import { roleText, useCrew } from '../ai/crew.tsx';
+import { composer, roleText, useCrew } from '../ai/crew.tsx';
 import { Button, Segment } from '../ui/parts.tsx';
 import { NO_EDGE, useEdges } from '../film/ready.ts';
 import type { Edge } from '../film/ready.ts';
-import { t } from '../i18n/sk.ts';
+import { t, whoNames } from '../i18n/sk.ts';
 import { FilmStrip } from './FilmStrip.tsx';
 import { Styles } from './Styles.tsx';
 
@@ -91,6 +91,7 @@ export function MakePanel({
 }) {
   const { film, tracks, shots, shelfReady } = useFilm();
   const { card } = useCrew();
+  const maker = composer(card);
   const [own, setOwn] = useState(false);
   const length = String(wish.seconds) as (typeof LENGTHS)[number];
   const byAi = wish.template === null;
@@ -151,7 +152,7 @@ export function MakePanel({
             onChange={(e) => (e.target.value === ORDER ? onMusic() : onWish({ ...wish, music: e.target.value }))}
           >
             <option value="auto">{shelfReady ? t.autoMusic : 'Počúva tvoju hudbu…'}</option>
-            {card?.crew.music.who === 'gpt' && <option value={ORDER}>Nová od GPT…</option>}
+            {maker && <option value={ORDER}>Nová od {whoNames[maker]}…</option>}
             <option value="compose">{t.composeMusic}</option>
             <option value="none">{t.noMusic}</option>
             {tracks.map((track) => (

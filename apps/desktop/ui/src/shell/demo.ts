@@ -1,7 +1,7 @@
 // The interface without the app: data from the demo folder or painted
 // landscapes, a director that follows a script and an export that only counts.
 
-import type { Accent, Crew, CrewCard, ExportWish, JobKind, JobStatus, SoundIdea, Word } from '../bindings.ts';
+import type { Accent, Crew, CrewCard, ElevenCard, ExportWish, JobKind, JobStatus, SoundIdea, Word } from '../bindings.ts';
 import { planDemo } from '../film/demoPlan.ts';
 import { keepTitlesInside, nextId, trim } from '../film/edit.ts';
 import { EngineError } from '../film/engine.ts';
@@ -151,6 +151,7 @@ export function demoEngine(start: Loaded): Engine {
   let at = 0;
   let version = 1;
   let { shots } = loaded;
+  let eleven: ElevenCard = { has_key: false, refused: false, free: false, unpaid: false, used_percent: null };
   let crew: Crew = { director: { who: 'gpt' }, music: { who: 'gpt' }, review: { who: 'nobody' } };
   let ready = READY;
   let shelfSounds = [demoSound('Prejazd auta', 5, 2.4, false), demoSound('Vietor v tráve', 20, 0, true)];
@@ -397,7 +398,7 @@ export function demoEngine(start: Loaded): Engine {
     shelf: () => Promise.resolve({ tracks: loaded.tracks, templates: loaded.templates, ready: ready.filter((r) => !hidden.has(r.id)), hidden: hidden.size }),
     addMusic: () => Promise.resolve([]),
 
-    crew: () => Promise.resolve({ crew, helpers: HELPERS, own_model: null }),
+    crew: () => Promise.resolve({ crew, helpers: HELPERS, own_model: null, eleven }),
     setCrew: (next) => {
       crew = next;
       return Promise.resolve();
@@ -482,6 +483,11 @@ export function demoEngine(start: Loaded): Engine {
     },
     signIn: () => Promise.resolve(),
     openWindow: () => Promise.resolve(),
+    elevenKey: (key) => {
+      if (key && key.length < 8) return Promise.reject(new EngineError('eleven_refused', ''));
+      eleven = { has_key: key !== '', refused: false, free: false, unpaid: false, used_percent: key ? 12 : null };
+      return Promise.resolve(eleven);
+    },
     ownModel: () => Promise.resolve({ base_url: '', model: '', has_key: false }),
     setOwnModel: (address, model, key) => Promise.resolve({ base_url: address, model, has_key: Boolean(key) }),
     outside: () => Promise.resolve({ enabled: false, running: false, url: '', token: '', error: null }),

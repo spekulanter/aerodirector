@@ -34,7 +34,7 @@ it, change what is wrong. The server's own instructions and the `guide` tool say
 | `edit_film` | Every edit the Studio has, many steps at once; `dry_run` tries them |
 | `undo`, `redo`, `protect_clips` | |
 | `list_music`, `compose_music` | The person's tracks with tempo and high point; a simple synthesiser |
-| `make_music` | New music written by GPT for this film (length, high point, mood); in the background |
+| `make_music` | New music written by GPT or ElevenLabs for this film (length, high point, mood); in the background |
 | `save_template` | Keeps a template the AI wrote, after the app checked it |
 | `export_film`, `wait` | Exports in the background |
 
@@ -91,6 +91,26 @@ and thinking levels are read from the program, nothing is listed in the app.
 
 Every tool schema has to stay plain: Codex silently leaves out a tool whose schema has a list of
 fixed shape (`items` as a list). A test in `crates/aero-mcp/src/server.rs` guards that.
+
+## Music from ElevenLabs
+
+Optional, for a person who has an account and a key there; without one nothing changes. In
+"Kto čo robí" choose ElevenLabs for music and paste the key. Music over a key needs a paid plan of
+ElevenLabs, and every track costs credits of that account.
+
+- Only words and numbers are sent: the description, sections, length and the second of the high
+  point. No footage, no file names, no positions.
+- The app first asks for a plan of the track (`/v1/music/plan`, free), moves its parts so that one
+  begins exactly at the high point, removes everything that would be sung, and then has the track
+  made (`/v1/music`, model `music_v2_5`). An order that may have been paid is never repeated by
+  itself.
+- Another take changes the plan of the first one.
+- The key is checked against the account when it is saved. It is kept, not encrypted, in the app's
+  config folder (`%APPDATA%\studio.aerodirector.desktop\music.json`) and is never sent back to the UI.
+- `make_music` works the same for the directing AI, up to 600 seconds instead of 180. New sounds are
+  still made by GPT.
+- `AERODIRECTOR_ELEVENLABS_STAND_IN=http://127.0.0.1:<port>` points the app to a stand-in on the
+  same computer, for tests.
 
 ## Own model
 

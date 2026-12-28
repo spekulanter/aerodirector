@@ -218,6 +218,18 @@ fn save(app: &AppHandle, stored: &Stored) -> Result<(), ApiError> {
     std::fs::rename(&tmp, &path).map_err(|_| fail("music_failed", "config write"))
 }
 
+/// The person's own key, when there is one.
+pub(crate) fn elevenlabs_key(app: &AppHandle) -> Option<String> {
+    Some(load(app).ok()?.elevenlabs_key).filter(|key| !key.is_empty())
+}
+
+/// Keep `key`; an empty one removes it.
+pub(crate) fn set_elevenlabs_key(app: &AppHandle, key: &str) -> Result<(), ApiError> {
+    let mut stored = load(app)?;
+    stored.elevenlabs_key = key.to_owned();
+    save(app, &stored)
+}
+
 fn fail(code: &str, message: impl Into<String>) -> ApiError {
     ApiError {
         code: code.into(),

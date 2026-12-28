@@ -480,6 +480,9 @@ export function addBreath(film: Film, video: Videos, tracks: Track[], items: Acc
   return { ...made, music: { ...film.music, shape } };
 }
 
+/** A track an AI made here has its words kept, so there can be another take. */
+export const madeHere = (file: string) => /\((GPT|ElevenLabs)\)/.test(file);
+
 export const soundName = (file: string) => file.replace(/\.\w+$/, '').split(' (GPT)')[0] || file;
 
 export function nextSound(film: Film): string {

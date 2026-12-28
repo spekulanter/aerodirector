@@ -129,6 +129,31 @@ test('one model directs, and the choice of who does what is kept', async () => {
   expect(screen.getByText(/^Uprav film podľa týchto pripomienok/)).toBeInTheDocument();
 }, 10_000);
 
+test('ElevenLabs makes music only when it is chosen and has a key', async () => {
+  const user = await open();
+  const music = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Hudba' });
+  await screen.findByRole('option', { name: 'Nová od GPT…' });
+  await user.click(screen.getByRole('button', { name: /GPT/ }));
+  const box = screen.getByRole('dialog', { name: 'Kto čo robí' });
+  expect(within(box).queryByLabelText('Kľúč ElevenLabs')).not.toBeInTheDocument();
+  await user.click(within(within(box).getByRole('radiogroup', { name: 'Hudba' })).getByRole('radio', { name: 'ElevenLabs' }));
+  const key = within(box).getByLabelText('Kľúč ElevenLabs');
+  expect(key).toHaveAttribute('type', 'password');
+  // A wrong key is refused and nothing is kept.
+  await user.type(key, 'zle{Enter}');
+  await waitFor(() => expect(screen.getByText(/tento kľúč neprijal/)).toBeInTheDocument());
+  expect(within(box).queryByRole('button', { name: 'Odstrániť' })).not.toBeInTheDocument();
+  await user.clear(key);
+  await user.type(key, 'sk_stand_in_0123{Enter}');
+  await waitFor(() => expect(within(box).getByText(/Kľúč je uložený, minuté 12 % kreditov/)).toBeInTheDocument());
+  // It is never shown again.
+  expect(key).toHaveValue('');
+  await user.click(within(box).getByRole('button', { name: 'Zavrieť' }));
+  await user.selectOptions(music(), 'Nová od ElevenLabs…');
+  const order = screen.getByRole('dialog', { name: 'Nová hudba od ElevenLabs' });
+  expect(within(order).getByRole('spinbutton', { name: 'Dĺžka v sekundách' })).toHaveAttribute('max', '600');
+});
+
 test('an export says what it will be and ends with a file', async () => {
   const user = await open();
   await user.click(screen.getByRole('button', { name: 'Exportovať' }));

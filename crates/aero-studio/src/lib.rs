@@ -24,7 +24,7 @@ pub use checks::{Check, check_film, shot_of};
 pub use footage::Footage;
 pub use intros::{EdgeOrder, Intro, IntroCard, OwnCard, ReadyEdges, Room, ready_id};
 pub use making::{FilmBase, FilmOrder, MusicChoice, TemplateChoice};
-pub use music::{MusicError, Track, store_in_library};
+pub use music::{MusicError, Recipe, Track, store_in_library};
 pub use own_intros::{IntroAbout, IntroTrouble, NamePlace};
 pub use sheets::Picture;
 pub use sounds::{

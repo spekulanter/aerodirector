@@ -5,6 +5,7 @@ import type {
   AiSettings,
   Crew,
   CrewCard,
+  ElevenCard,
   EditCard,
   ExactFilm,
   ExportPlan,
@@ -163,6 +164,8 @@ export interface Engine {
   signIn: (who: Who) => Promise<void>;
   openWindow: (who: Who) => Promise<void>;
   ownModel: () => Promise<AiSettings>;
+  /** Keep a key of ElevenLabs, or forget it with an empty text. */
+  elevenKey: (key: string) => Promise<ElevenCard>;
   /** Without a key the stored one stays. */
   setOwnModel: (address: string, model: string, key: string | null) => Promise<AiSettings>;
   outside: () => Promise<McpStatus>;

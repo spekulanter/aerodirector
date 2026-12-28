@@ -24,6 +24,7 @@ use aero_ai::{
     run_director,
 };
 use aero_mcp::{AeroMcp, MusicOrder, ServeConfig, serve_http};
+use aero_studio::Recipe;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -31,6 +32,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     ApiError, AppState, ai, autosave,
+    eleven::{self, ElevenCard},
     film::{aside, fail, no_project, with_project},
     jobs, lock,
     mcp::{self, DesktopHost},
@@ -43,6 +45,8 @@ pub enum Who {
     Claude,
     /// The person's own endpoint: a key or a model on this computer.
     Own,
+    /// ElevenLabs, with a key of the person's own. Only for music.
+    ElevenLabs,
     /// The simple composer inside the app.
     BuiltIn,
     Nobody,
@@ -90,7 +94,7 @@ impl Default for Crew {
 impl Crew {
     fn check(&self) -> Result<(), ApiError> {
         let fine = matches!(self.director.who, Who::Gpt | Who::Claude | Who::Own)
-            && matches!(self.music.who, Who::Gpt | Who::BuiltIn)
+            && matches!(self.music.who, Who::Gpt | Who::ElevenLabs | Who::BuiltIn)
             && matches!(self.review.who, Who::Gpt | Who::Claude | Who::Nobody);
         // They become arguments of a program: plain names only.
         let plain = [&self.director, &self.music, &self.review]
@@ -144,6 +148,7 @@ pub struct CrewCard {
     pub helpers: Vec<HelperCard>,
     /// Model of the person's own endpoint, when it is set up.
     pub own_model: Option<String>,
+    pub eleven: ElevenCard,
 }
 
 fn file(app: &AppHandle) -> Result<PathBuf, ApiError> {
@@ -199,10 +204,15 @@ fn card(who: Who, about: About) -> HelperCard {
 pub async fn crew(app: AppHandle) -> Result<CrewCard, ApiError> {
     aside(move || {
         let never = AtomicBool::new(false);
-        let (gpt, claude) = std::thread::scope(|scope| {
+        let (gpt, claude, eleven) = std::thread::scope(|scope| {
             let gpt = scope.spawn(|| codex::about(&never));
+            let eleven = scope.spawn(|| eleven::card(&app));
             let claude = claude::about(&never);
-            (gpt.join().unwrap_or_default(), claude)
+            (
+                gpt.join().unwrap_or_default(),
+                claude,
+                eleven.join().unwrap_or_default(),
+            )
         });
         let own_model = ai::configured(&app).map(|c| c.model);
         let crew = stored(&app).unwrap_or_else(|| {
@@ -224,6 +234,7 @@ pub async fn crew(app: AppHandle) -> Result<CrewCard, ApiError> {
             crew,
             helpers: vec![card(Who::Gpt, gpt), card(Who::Claude, claude)],
             own_model,
+            eleven,
         })
     })
     .await
@@ -549,6 +560,9 @@ fn around(place: &Place, crew: &Crew) -> String {
     };
     let music = match crew.music.who {
         Who::Gpt => "for new or AI music use make_music, for new sounds make_sounds",
+        Who::ElevenLabs => {
+            "for new or AI music use make_music; ElevenLabs makes it, so write the brief and the sections in English. For new sounds use make_sounds"
+        }
         _ => {
             "new music comes from the built-in composer (music \"compose\"), make_music and make_sounds are off"
         }
@@ -634,10 +648,9 @@ pub fn crew_music(app: AppHandle, wish: MusicWish) -> Result<u32, ApiError> {
     let brief = wish.brief.trim();
     if brief.is_empty()
         || brief.chars().count() > 1500
-        || !(10..=180).contains(&wish.seconds)
         || wish.peak.is_some_and(|p| p >= wish.seconds)
     {
-        return Err(fail("invalid_music", "10 to 180 seconds and a few words"));
+        return Err(fail("invalid_music", "a few words, the peak inside"));
     }
     start_music(
         &app,
@@ -675,9 +688,22 @@ pub(crate) fn plain_name(name: &str, otherwise: &str) -> String {
     if short.is_empty() { otherwise } else { short }.to_owned()
 }
 
-/// A name the library takes.
-fn track_name(name: &str) -> String {
-    format!("{} (GPT).wav", plain_name(name, "Hudba"))
+/// A name the library takes. It says who made the track.
+fn track_name(name: &str, who: Who) -> String {
+    let maker = if who == Who::ElevenLabs {
+        "(ElevenLabs).mp3"
+    } else {
+        "(GPT).wav"
+    };
+    format!("{} {maker}", plain_name(name, "Hudba"))
+}
+
+/// The longest track somebody makes, in seconds.
+const fn longest(who: Who) -> u32 {
+    match who {
+        Who::ElevenLabs => 600,
+        _ => 180,
+    }
 }
 
 /// A folder of its own for one job, not made yet. Codex saves files from a
@@ -708,14 +734,21 @@ impl Site {
 }
 
 pub(crate) fn start_music(app: &AppHandle, order: MusicOrder) -> Result<u32, ApiError> {
-    if stored(app).unwrap_or_default().music.who != Who::Gpt {
-        return Err(fail(
-            "music_off",
-            "the person chose the built-in composer; use music \"compose\"",
-        ));
-    }
-    if codex::program().is_none() {
-        return Err(api_error(Trouble::Missing));
+    let who = stored(app).unwrap_or_default().music.who;
+    let service = match who {
+        Who::ElevenLabs => Some(eleven::client(app)?),
+        Who::Gpt if codex::program().is_none() => return Err(api_error(Trouble::Missing)),
+        Who::Gpt => None,
+        _ => {
+            return Err(fail(
+                "music_off",
+                "the person chose the built-in composer; use music \"compose\"",
+            ));
+        }
+    };
+    if !(10..=longest(who)).contains(&order.seconds) {
+        let most = longest(who);
+        return Err(fail("invalid_music", format!("10 to {most} seconds")));
     }
     let studio = mcp::studio(app)?;
     let like = order.like.as_deref().map(|name| {
@@ -726,20 +759,37 @@ pub(crate) fn start_music(app: &AppHandle, order: MusicOrder) -> Result<u32, Api
             )
         })
     });
-    let track = track_order(&order, like.transpose()?);
+    let like = like.transpose()?;
+    let track = track_order(&order, like.as_ref());
+    let plan = like.and_then(|like| like.plan);
     let shop = workshop("music")?;
     jobs::start_making(app, jobs::JobKind::Music, move |stop| {
-        let shop = shop.open()?;
-        let made = codex::make_music(&track, &shop.0, stop).map_err(api_error)?;
-        let bytes = std::fs::read(made).map_err(|_| fail("music_failed", "no track came"))?;
+        let (bytes, plan) = if let Some(service) = service {
+            let made = service
+                .make_music(&track, plan.as_ref(), stop)
+                .map_err(|t| eleven::api_error(&t))?;
+            (made.audio, made.plan)
+        } else {
+            let shop = shop.open()?;
+            let made = codex::make_music(&track, &shop.0, stop).map_err(api_error)?;
+            let bytes = std::fs::read(made).map_err(|_| fail("music_failed", "no track came"))?;
+            (bytes, None)
+        };
         let name = studio
-            .store_music(&track_name(&order.name), &bytes)
+            .store_music(&track_name(&order.name, who), &bytes)
             .map_err(|e| fail("music_failed", e.to_string()))?;
         // Listen to it at once: the next thing anybody wants are its beats.
         studio
             .track(&name)
             .map_err(|e| fail("music_failed", e.to_string()))?;
-        studio.keep_recipe(&name, &track.brief, track.seed);
+        studio.keep_recipe(
+            &name,
+            &Recipe {
+                brief: track.brief,
+                seed: track.seed,
+                plan,
+            },
+        );
         Ok(jobs::Made {
             name: Some(name),
             warning: None,
@@ -749,7 +799,7 @@ pub(crate) fn start_music(app: &AppHandle, order: MusicOrder) -> Result<u32, Api
 
 /// The words for whoever makes the track. Another take starts from the words
 /// and the number of the first one.
-fn track_order(order: &MusicOrder, like: Option<(String, u32)>) -> TrackOrder {
+fn track_order(order: &MusicOrder, like: Option<&Recipe>) -> TrackOrder {
     let (brief, seed) = match like {
         None => {
             let now = std::time::SystemTime::now()
@@ -757,9 +807,9 @@ fn track_order(order: &MusicOrder, like: Option<(String, u32)>) -> TrackOrder {
                 .map_or(1, |d| d.subsec_nanos());
             (order.brief.clone(), now % 1_000_000 + 1)
         }
-        Some((before, seed)) => {
-            let before: String = before.chars().take(1500).collect();
-            (format!("{before} Changes: {}", order.brief), seed)
+        Some(like) => {
+            let before: String = like.brief.chars().take(1500).collect();
+            (format!("{before} Changes: {}", order.brief), like.seed)
         }
     };
     TrackOrder {
@@ -854,6 +904,8 @@ mod tests {
         assert!(with(|c| c.director = Role::of(Who::Own)));
         assert!(!with(|c| c.director = Role::of(Who::Nobody)));
         assert!(!with(|c| c.music = Role::of(Who::Claude)));
+        assert!(with(|c| c.music = Role::of(Who::ElevenLabs)));
+        assert!(!with(|c| c.director = Role::of(Who::ElevenLabs)));
         assert!(!with(|c| c.review = Role::of(Who::BuiltIn)));
         assert!(with(|c| c.director.model = Some("gpt-6.1-sol".into())));
         // A model name must never become another argument.
@@ -876,14 +928,23 @@ mod tests {
         );
         assert!(!text.contains("ignore") && text.contains("use make_music"));
         let mut crew = Crew::default();
+        crew.music.who = Who::ElevenLabs;
+        assert!(around(&place, &crew).contains("in English"));
         crew.music.who = Who::BuiltIn;
         assert!(around(&place, &crew).contains("make_music and make_sounds are off"));
     }
 
     #[test]
     fn track_names_are_plain() {
-        assert_eq!(track_name("Nad strechami"), "Nad strechami (GPT).wav");
-        assert_eq!(track_name("../../x: y"), "x y (GPT).wav");
-        assert_eq!(track_name(" "), "Hudba (GPT).wav");
+        assert_eq!(
+            track_name("Nad strechami", Who::Gpt),
+            "Nad strechami (GPT).wav"
+        );
+        assert_eq!(
+            track_name("Nad strechami", Who::ElevenLabs),
+            "Nad strechami (ElevenLabs).mp3"
+        );
+        assert_eq!(track_name("../../x: y", Who::Gpt), "x y (GPT).wav");
+        assert_eq!(track_name(" ", Who::Gpt), "Hudba (GPT).wav");
     }
 }

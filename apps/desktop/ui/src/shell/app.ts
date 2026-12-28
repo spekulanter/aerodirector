@@ -129,6 +129,7 @@ export const appEngine: Engine = {
   signIn: (who) => nothing(commands.crewSignIn(who)),
   openWindow: (who) => nothing(commands.crewOpen(who)),
   ownModel: () => told(commands.aiSettings()),
+  elevenKey: (key) => told(commands.elevenSetKey(key)),
   setOwnModel: (address, model, key) => told(commands.aiSetSettings(address, model, key)),
   outside: () => told(commands.mcpStatus()),
   setOutside: (enabled) => told(commands.mcpSetEnabled(enabled)),

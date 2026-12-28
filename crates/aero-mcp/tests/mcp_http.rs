@@ -284,7 +284,7 @@ fn new_music_is_ordered_in_words_and_numbers_only() {
     let made: Value = serde_json::from_str(&order(json!({"peak": 20})).unwrap().text).unwrap();
     assert_eq!(made, json!({"job": 7, "seconds": 40, "peak": 20}));
     for bad in [
-        json!({"seconds": 181}),
+        json!({"seconds": 601}),
         json!({"seconds": 5}),
         json!({"peak": 40}),
         json!({"brief": " "}),

@@ -668,6 +668,18 @@ async crewMusic(wish: MusicWish) : Promise<Result<number, ApiError>> {
 }
 },
 /**
+ * Keep a key, or forget it with an empty one. A key the service refuses is
+ * not kept.
+ */
+async elevenSetKey(key: string) : Promise<Result<ElevenCard, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("eleven_set_key", { key }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Let the person sign in to their own program, in its own window.
  */
 async crewSignIn(who: Who) : Promise<Result<null, ApiError>> {
@@ -1034,7 +1046,7 @@ export type CrewCard = { crew: Crew; helpers: HelperCard[];
 /**
  * Model of the person's own endpoint, when it is set up.
  */
-own_model: string | null }
+own_model: string | null; eleven: ElevenCard }
 export type Edge = "in" | "out"
 /**
  * A change of the film the person may take or leave.
@@ -1130,6 +1142,19 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
  * Make these the sounds of the film, whatever it had before.
  */
 { type: "set_sounds"; sounds: Sound[] }
+export type ElevenCard = { has_key: boolean;
+/**
+ * The service does not know this key any more.
+ */
+refused: boolean;
+/**
+ * An account without a paid plan gets no music over a key.
+ */
+free: boolean;
+/**
+ * The last invoice is not paid, so an order may be refused.
+ */
+unpaid: boolean; used_percent: number | null }
 export type ExactFilm = { percent: number; path: string | null }
 /**
  * Exact seconds, used for offsets and mapped instants. Public fields permit
@@ -1811,6 +1836,10 @@ export type Who = "gpt" | "claude" |
  * The person's own endpoint: a key or a model on this computer.
  */
 "own" |
+/**
+ * ElevenLabs, with a key of the person's own. Only for music.
+ */
+"eleven_labs" |
 /**
  * The simple composer inside the app.
  */
