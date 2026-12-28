@@ -274,9 +274,7 @@ pub fn resolve(act: &Act, p: &Project, reg: &MediaRegistry, ids: &mut Minter) ->
                 usize::from(track) % p.tracks.len()
             }];
             let content = if t.kind == TrackKind::Title {
-                ClipContent::Title {
-                    text: format!("Title {pos}"),
-                }
+                ClipContent::title(format!("Title {pos}"))
             } else {
                 let candidates: Vec<&MediaInfo> = reg
                     .media
@@ -370,9 +368,7 @@ pub fn resolve(act: &Act, p: &Project, reg: &MediaRegistry, ids: &mut Minter) ->
             match kind {
                 0 => {
                     let content = if t.kind == TrackKind::Title {
-                        ClipContent::Title {
-                            text: String::new(),
-                        }
+                        ClipContent::title(String::new())
                     } else {
                         // Any registry row, including malformed and extreme ones.
                         let ms: Vec<&MediaInfo> = reg.media.values().collect();

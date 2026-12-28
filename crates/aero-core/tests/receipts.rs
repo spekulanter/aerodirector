@@ -311,9 +311,7 @@ fn all_commands() -> Vec<Command> {
         Command::AddClip {
             track: TrackId(1),
             clip_id: ClipId(8),
-            content: ClipContent::Title {
-                text: "not a raw op".into(),
-            },
+            content: ClipContent::title("not a raw op"),
             start: SeqTime(i64::MAX),
             duration: SeqTime(1),
             protected: true,
@@ -788,7 +786,7 @@ fn protection_commands() -> Vec<Command> {
         Command::AddClip {
             track: TrackId(1),
             clip_id: ClipId(8),
-            content: ClipContent::Title { text: "t".into() },
+            content: ClipContent::title("t"),
             start: SeqTime(0),
             duration: SeqTime(1),
             protected: false,
@@ -847,7 +845,7 @@ fn protection_commands_round_trip_with_lossless_decimal_wire() {
     let plain = serde_json::to_string(&protection_request(vec![Command::AddClip {
         track: TrackId(1),
         clip_id: ClipId(8),
-        content: ClipContent::Title { text: "t".into() },
+        content: ClipContent::title("t"),
         start: SeqTime(0),
         duration: SeqTime(1),
         protected: true,

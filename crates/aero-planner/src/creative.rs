@@ -6,7 +6,7 @@
 //!
 //! All time arithmetic is integer. Cuts land on beats: slot lengths are whole
 //! beats rounded to whole frames from cumulative beat positions, and every
-//! transition overlaps exactly one beat so later cuts stay on the grid.
+//! transition lasts one beat from its cut, so it never moves a later one.
 
 use super::{
     ApplyError, BookendFade, Pending, PlanError, PlannedClip, build_pool, compute_bookend_fade,
@@ -17,7 +17,7 @@ use aero_core::{
     history::{MAX_BATCH_COMMANDS, Rev},
     ids::{ClipId, MediaId},
     model::{CreativeLook, TransitionKind},
-    time::{FrameRate, MAX_SEQUENCE_FLICKS},
+    time::{FrameRate, MAX_SEQUENCE_FLICKS, SeqTime},
 };
 use std::collections::BTreeSet;
 
@@ -26,7 +26,8 @@ use std::collections::BTreeSet;
 const MAX_CLIPS: usize = 40;
 /// Commands kept free for the project look, the soundtrack and the two fades.
 const RESERVED_COMMANDS: usize = 4;
-/// Slow motion below this looks juddery on 24 to 30 fps footage.
+/// Playback speeds tried for slow motion, in percent. Each is used only when
+/// the source has enough frames for it.
 const SLOWMO_CHOICES: [u16; 4] = [50, 60, 75, 80];
 
 struct Rng(u64);
@@ -199,8 +200,6 @@ pub struct CreativePlan {
     pub sequence_rate: FrameRate,
     pub target_frames: u64,
     pub achieved_frames: u64,
-    /// Length of the rendered picture: the clips minus the transition overlaps.
-    pub picture_frames: u64,
     pub clips: Vec<PlannedClip>,
     pub speeds: Vec<(ClipId, u16)>,
     pub accents: Vec<(ClipId, CreativeLook)>,
@@ -210,7 +209,7 @@ impl CreativePlan {
     /// Whole seconds of picture, rounded up, for choosing music.
     pub fn picture_seconds(&self) -> u32 {
         let (num, den) = self.sequence_rate.fps();
-        let frames = i128::from(self.picture_frames) * i128::from(den);
+        let frames = i128::from(self.achieved_frames) * i128::from(den);
         let seconds = (frames + i128::from(num) - 1) / i128::from(num);
         u32::try_from(seconds).unwrap_or(u32::MAX)
     }
@@ -258,6 +257,7 @@ impl CreativePlan {
             requests.push(EditRequest::SetBackgroundMusic {
                 file_path: Some(file_path),
                 volume_db,
+                start: SeqTime::ZERO,
             });
         }
         Some(requests)
@@ -460,6 +460,13 @@ pub fn plan_creative(
                 .iter()
                 .copied()
                 .filter(|&pct| {
+                    // Slower than one source frame per film frame would repeat
+                    // frames and judder.
+                    if i128::from(pct) * i128::from(clip.source_rate.num) * qd
+                        < 100 * i128::from(clip.source_rate.den) * qn
+                    {
+                        return false;
+                    }
                     let eaten = frames * i128::from(pct) * i128::from(clip.source_rate.num) * qd;
                     let unit = 100 * i128::from(clip.source_rate.den) * qn;
                     eaten % unit == 0
@@ -505,14 +512,12 @@ pub fn plan_creative(
     }
     candidates.sort_by_key(|&(k, beats)| (std::cmp::Reverse(beats), k));
     candidates.truncate(transition_budget);
-    let mut overlap_frames = 0u64;
     for (k, _) in candidates {
         let limit = clips[k].sequence_frames.min(clips[k - 1].sequence_frames) / 2;
         let frames = beat_transition.min(limit);
         if frames >= 6 {
             clips[k].transition_in_frames = frames;
             clips[k].transition_kind = *rng.pick(&family);
-            overlap_frames += frames;
         }
     }
 
@@ -525,7 +530,6 @@ pub fn plan_creative(
         sequence_rate: request.sequence_rate,
         target_frames: u64::try_from(target_frames).map_err(|_| PlanError::Overflow)?,
         achieved_frames: achieved,
-        picture_frames: achieved.saturating_sub(overlap_frames),
         clips,
         speeds: slow.iter().map(|&(id, pct, _)| (id, pct)).collect(),
         accents,

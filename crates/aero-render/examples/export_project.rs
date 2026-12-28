@@ -40,6 +40,7 @@ fn main() {
         .map(|b| aero_render::BackgroundMusicSpec {
             file_path: b.file_path.clone(),
             volume_db: b.volume_db,
+            start: b.start,
         });
     let result = export_with_bgm(
         &SystemRunner,

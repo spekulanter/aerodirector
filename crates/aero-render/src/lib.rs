@@ -1,8 +1,13 @@
 //! Canonical, path-free render graph and FFmpeg adapter.
-use aero_api::{MediaDescriptor, ProjectSession, TimelineView};
+pub mod color;
+mod script;
+mod titles;
+
+use aero_api::{MediaDescriptor, ProjectSession, TimelineTitle, TimelineView};
 use aero_core::{
     ids::MediaId,
     source::ExactTime,
+    style::{ClipMotion, ColorAdjust, Finish, SpeedRamp},
     time::{FLICKS_PER_SECOND, FrameRate, Rational32, SeqTime},
 };
 use aero_media::runner::{ProcessRunner, ProcessSpec};
@@ -44,6 +49,9 @@ pub struct RenderSegment {
     pub transition_in_frames: u64,
     pub transition_kind: aero_core::model::TransitionKind,
     pub look: aero_core::model::CreativeLook,
+    pub ramp: SpeedRamp,
+    pub motion: ClipMotion,
+    pub adjust: ColorAdjust,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -54,6 +62,9 @@ pub struct RenderGraph {
     pub total_frames: u64,
     /// Creative look graded over the whole programme.
     pub look: aero_core::model::CreativeLook,
+    pub adjust: ColorAdjust,
+    pub finish: Finish,
+    pub titles: Vec<TimelineTitle>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -85,10 +96,7 @@ impl RenderGraph {
         let timeline = session
             .timeline_view()
             .map_err(|e| RenderError::Process(e.to_string()))?;
-        let mut graph =
-            Self::from_read_models(&timeline, session.media_list(), frame_rate, resolution)?;
-        graph.look = session.look();
-        Ok(graph)
+        Self::from_read_models(&timeline, session.media_list(), frame_rate, resolution)
     }
 
     pub fn from_read_models(
@@ -174,24 +182,26 @@ impl RenderGraph {
                 transition_in_frames: clip.transition_in_frames,
                 transition_kind: clip.transition_kind,
                 look: clip.look,
+                ramp: clip.ramp,
+                motion: clip.motion,
+                adjust: clip.adjust,
             });
             expected_seq = sequence_end;
         }
         if segments.is_empty() {
             return Err(RenderError::NonContiguous);
         }
-        // total_frames is the timeline extent: the sum of all segment frame
-        // counts.  Transition overlaps (xfade dissolves) are accounted for in
-        // the filter script but do NOT reduce the timeline extent — the same
-        // convention the planner uses when computing achieved_frames.  Callers
-        // that need the FFmpeg output duration can call
-        // compute_effective_transition_overlap separately.
+        // The film is exactly as long as the timeline: a transition runs over
+        // the start of its clip while the clip before plays on.
         Ok(Self {
             frame_rate: Rational32::new(num as i32, den as i32),
             resolution,
             segments,
             total_frames,
-            look: aero_core::model::CreativeLook::None,
+            look: timeline.style.look,
+            adjust: timeline.style.adjust,
+            finish: timeline.style.finish,
+            titles: timeline.titles.clone(),
         })
     }
 }
@@ -250,15 +260,13 @@ pub enum AudioMode {
     SourceAudio,
 }
 
-/// Length of the background music fade-out at the end of an export, capped at
-/// half the programme duration.
-const BGM_FADE_OUT_SECS: f64 = 2.0;
-
 /// Optional background music track mixed under clip audio during export.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BackgroundMusicSpec {
     pub file_path: PathBuf,
     pub volume_db: f64,
+    /// Where in the track the film starts.
+    pub start: SeqTime,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaQuality {
@@ -326,6 +334,7 @@ impl MediaResolver for DescriptorResolver {
     }
 }
 
+/// The filter graph with source audio or silence but no music.
 pub fn filter_script(
     graph: &RenderGraph,
     media: &[MediaDescriptor],
@@ -344,7 +353,7 @@ pub fn filter_script_with_bgm(
     audio: AudioMode,
     bgm: Option<&BackgroundMusicSpec>,
 ) -> Result<String, RenderError> {
-    filter_script_for_decode(
+    script::build(
         graph,
         media,
         resolver,
@@ -353,362 +362,7 @@ pub fn filter_script_with_bgm(
         audio,
         bgm,
     )
-}
-
-fn filter_script_for_decode(
-    graph: &RenderGraph,
-    media: &[MediaDescriptor],
-    resolver: &dyn MediaResolver,
-    settings: RenderSettings,
-    decode_mode: DecodeMode,
-    audio: AudioMode,
-    bgm: Option<&BackgroundMusicSpec>,
-) -> Result<String, RenderError> {
-    let quality = if settings == RenderSettings::Preview {
-        MediaQuality::Proxy
-    } else {
-        MediaQuality::Original
-    };
-    let paths: BTreeMap<_, _> = media.iter().map(|m| (m.id, m)).collect();
-    let (fpsn, fpsd) = (graph.frame_rate.num, graph.frame_rate.den);
-    let (width, height) = if settings == RenderSettings::Preview {
-        (960, 540)
-    } else {
-        (graph.resolution.width, graph.resolution.height)
-    };
-    let mut script = String::new();
-    let mut video_labels = Vec::new();
-    let mut audio_labels = Vec::new();
-    let include_audio = audio == AudioMode::SourceAudio && settings != RenderSettings::Preview;
-
-    for (i, s) in graph.segments.iter().enumerate() {
-        let m = paths
-            .get(&s.media_id)
-            .ok_or(RenderError::MissingMedia(s.media_id))?;
-        let _ = resolver
-            .resolve(m, quality)
-            .ok_or(RenderError::MissingPath)?;
-        let clip_look = s
-            .look
-            .video_filter()
-            .map(|f| format!(",{f}"))
-            .unwrap_or_default();
-        if decode_mode == DecodeMode::Cuda {
-            if m.frame_rate != graph.frame_rate || !clip_look.is_empty() {
-                return Err(RenderError::IncompatibleDecodeMode(decode_mode));
-            }
-            let resize = if m.resolution.width == width && m.resolution.height == height {
-                String::new()
-            } else {
-                format!(
-                    ",scale_cuda={width}:{height}:force_original_aspect_ratio=decrease,pad_cuda={width}:{height}:(ow-iw)/2:(oh-ih)/2"
-                )
-            };
-            script.push_str(&format!(
-                "[{i}:v:0]trim=end_frame={},setpts={}{resize}[v{i}];\n",
-                s.source_end_frame - s.source_first_frame,
-                video_setpts(s.speed_pct, m.frame_rate)
-            ));
-        } else {
-            script.push_str(&format!("[{i}:v:0]trim=end_frame={},setpts={},scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fpsn}/{fpsd},format=yuv420p{clip_look}[v{i}];\n",s.source_end_frame-s.source_first_frame,video_setpts(s.speed_pct, m.frame_rate)));
-        }
-        video_labels.push(format!("[v{i}]"));
-
-        // Audio handling: trim source audio where available, else synthesize silence.
-        if include_audio {
-            if m.has_audio {
-                // Trim audio to match the video trim using time-based atrim.
-                // Compute in integer microseconds to avoid float arithmetic,
-                // preserving 100μs precision (4 decimal places).
-                let start_us =
-                    (i128::from(s.source_first_frame) * i128::from(m.frame_rate.den) * 1_000_000
-                        / i128::from(m.frame_rate.num))
-                    .max(0);
-                let end_us =
-                    (i128::from(s.source_end_frame) * i128::from(m.frame_rate.den) * 1_000_000
-                        / i128::from(m.frame_rate.num))
-                    .max(1);
-                let start_secs = (start_us / 1_000_000) as u64;
-                let start_frac = ((start_us % 1_000_000) / 100) as u64;
-                let end_secs = (end_us / 1_000_000) as u64;
-                let end_frac = ((end_us % 1_000_000) / 100) as u64;
-
-                // Build audio filter chain: trim, then mute or apply gain/fades.
-                let mut audio_filters = format!(
-                    "atrim=start={}.{:04}:end={}.{:04},asetpts=PTS-STARTPTS",
-                    start_secs, start_frac, end_secs, end_frac
-                );
-                if s.speed_pct != 100 {
-                    // atempo keeps pitch; its 0.5..=2.0 range covers every speed.
-                    audio_filters.push_str(&format!(
-                        ",atempo={}.{:02},asetpts=PTS-STARTPTS",
-                        s.speed_pct / 100,
-                        s.speed_pct % 100
-                    ));
-                }
-
-                if s.muted {
-                    audio_filters.push_str(",volume=0");
-                } else {
-                    // Apply gain if non-zero.
-                    if s.audio_gain_db.abs() > f64::EPSILON {
-                        audio_filters.push_str(&format!(",volume={:.1}dB", s.audio_gain_db));
-                    }
-
-                    // Apply fade-in if non-zero.
-                    if s.audio_fade_in.0 > 0 {
-                        #[allow(clippy::float_arithmetic)]
-                        let fade_duration_secs = s.audio_fade_in.0 as f64 / 705_600_000.0;
-                        // 6 decimal places preserves sub-millisecond grid-aligned
-                        // fades (1 sample at 48kHz ≈ 0.000021s). With 3 decimals,
-                        // fades under 0.5ms become d=0.000 and are silently dropped.
-                        audio_filters
-                            .push_str(&format!(",afade=t=in:st=0:d={:.6}", fade_duration_secs));
-                    }
-
-                    // Apply fade-out if non-zero.
-                    if s.audio_fade_out.0 > 0 {
-                        #[allow(clippy::float_arithmetic)]
-                        let clip_duration_secs = (s.duration.0 as f64) / 705_600_000.0;
-                        #[allow(clippy::float_arithmetic)]
-                        let fade_duration_secs = s.audio_fade_out.0 as f64 / 705_600_000.0;
-                        #[allow(clippy::float_arithmetic)]
-                        let fade_start = clip_duration_secs - fade_duration_secs;
-                        audio_filters.push_str(&format!(
-                            ",afade=t=out:st={:.6}:d={:.6}",
-                            fade_start, fade_duration_secs
-                        ));
-                    }
-                }
-
-                script.push_str(&format!("[{i}:a:0]{audio_filters}[a{i}];\n"));
-                audio_labels.push(format!("[a{i}]"));
-            } else {
-                // No audio in source: synthesize silence of matching duration.
-                let duration_us = (i128::from(s.source_end_frame - s.source_first_frame)
-                    * i128::from(m.frame_rate.den)
-                    * 1_000_000
-                    * 100
-                    / i128::from(m.frame_rate.num)
-                    / i128::from(s.speed_pct))
-                .max(1);
-                let dur_secs = (duration_us / 1_000_000) as u64;
-                let dur_frac = ((duration_us % 1_000_000) / 100) as u64;
-                script.push_str(&format!(
-                    "anullsrc=r=48000:cl=stereo,atrim=0:{}.{:04}[a{i}];\n",
-                    dur_secs, dur_frac
-                ));
-                audio_labels.push(format!("[a{i}]"));
-            }
-        }
-    }
-
-    // Check if any LATER segment (1..n) has transitions.
-    // Segment 0 never has a transition applied (xfade starts at segment 1).
-    let has_transitions = graph
-        .segments
-        .iter()
-        .skip(1)
-        .any(|s| s.transition_in_frames > 0);
-    let last = graph.segments.len() - 1;
-
-    if has_transitions {
-        // Use xfade for transitions. The xfade offset is set so the transition
-        // OVERLAPS the end of the preceding clip (standard dissolve semantics):
-        //   offset = cumulative_frames - transition_frames
-        // This means the last `transition_frames` of the preceding clip dissolve
-        // into the first `transition_frames` of the current clip.
-        // FFmpeg xfade output = offset + transition_duration per xfade step.
-        let mut current_label = video_labels[0].clone();
-        let mut cumulative_frames = graph.segments[0].frame_count;
-        for (i, s) in graph.segments.iter().enumerate().skip(1) {
-            let out_label = if i == last {
-                "[outv]".to_string()
-            } else {
-                format!("[vfx{}]", i)
-            };
-            if s.transition_in_frames > 0 {
-                // Clamp transition duration to available frames to prevent underflow.
-                // Transition cannot exceed the preceding clip's frames or current clip's frames.
-                let transition_frames = s
-                    .transition_in_frames
-                    .min(cumulative_frames)
-                    .min(s.frame_count);
-                // xfade offset is in SECONDS, not frames. Convert: offset_frames / fps = offset_secs.
-                let offset_frames = cumulative_frames - transition_frames;
-                #[allow(clippy::float_arithmetic)]
-                let fps = graph.frame_rate.num as f64 / graph.frame_rate.den as f64;
-                #[allow(clippy::float_arithmetic)]
-                let offset_secs = offset_frames as f64 / fps;
-                #[allow(clippy::float_arithmetic)]
-                let duration_secs = transition_frames as f64 / fps;
-                // The closed enum maps to a fixed filter name; no free-form text reaches FFmpeg.
-                let xfade_type = s.transition_kind.xfade_name();
-                script.push_str(&format!(
-                    "{}{}xfade=transition={}:duration={}:offset={}{};\n",
-                    current_label,
-                    video_labels[i],
-                    xfade_type,
-                    duration_secs,
-                    offset_secs,
-                    out_label
-                ));
-                cumulative_frames += s.frame_count - transition_frames;
-            } else {
-                // concat outputs a 1/1000000 timebase, but a later xfade needs both
-                // inputs on the frame timebase, so conform the result with fps.
-                script.push_str(&format!(
-                    "{}{}concat=n=2:v=1:a=0,fps={fpsn}/{fpsd}{};\n",
-                    current_label, video_labels[i], out_label
-                ));
-                cumulative_frames += s.frame_count;
-            }
-            current_label = out_label;
-        }
-        // Handle audio separately with concat (audio doesn't xfade).
-        // Trim concatenated audio to match effective video duration so that
-        // source audio cannot extend beyond the rendered video timeline.
-        // Without this, two 30-frame clips with a 24-frame dissolve produce
-        // 36 frames of video but 60 frames of audio.
-        if include_audio && !audio_labels.is_empty() {
-            let mut inputs = String::new();
-            for a in &audio_labels {
-                inputs.push_str(a);
-            }
-            let overlap = compute_effective_transition_overlap(&graph.segments);
-            let effective_video_frames = graph.total_frames.saturating_sub(overlap);
-            if overlap > 0 && effective_video_frames < graph.total_frames {
-                #[allow(clippy::float_arithmetic)]
-                let fps = graph.frame_rate.num as f64 / graph.frame_rate.den as f64;
-                #[allow(clippy::float_arithmetic)]
-                let effective_duration_secs = effective_video_frames as f64 / fps;
-                script.push_str(&format!(
-                    "{}concat=n={}:v=0:a=1[aconc];\n[aconc]atrim=end={:.6},asetpts=PTS-STARTPTS[outa];\n",
-                    inputs,
-                    audio_labels.len(),
-                    effective_duration_secs,
-                ));
-            } else {
-                script.push_str(&format!(
-                    "{}concat=n={}:v=0:a=1[outa];\n",
-                    inputs,
-                    audio_labels.len()
-                ));
-            }
-        }
-    } else if include_audio && !audio_labels.is_empty() {
-        // Interleave video and audio labels: [v0][a0][v1][a1]...
-        let mut inputs = String::new();
-        for (v, a) in video_labels.iter().zip(audio_labels.iter()) {
-            inputs.push_str(v);
-            inputs.push_str(a);
-        }
-        script.push_str(&format!(
-            "{}concat=n={}:v=1:a=1[outv][outa];\n",
-            inputs,
-            video_labels.len()
-        ));
-    } else {
-        script.push_str(&format!(
-            "{}concat=n={}:v=1:a=0[outv]\n",
-            video_labels.join(""),
-            video_labels.len()
-        ));
-    }
-
-    // Background music mixing: when BGM is present and audio is included,
-    // mix the BGM under the clip audio. The BGM input is at index N (after
-    // all N segment inputs). Trim/pad to match video duration, apply volume,
-    // then amix with [outa].
-    if let Some(bgm_spec) = bgm.filter(|_| include_audio && settings != RenderSettings::Preview) {
-        let bgm_input_index = graph.segments.len();
-        // Compute total video duration in seconds from total_frames and frame_rate.
-        let fps_num = graph.frame_rate.num as f64;
-        let fps_den = graph.frame_rate.den as f64;
-        #[allow(clippy::float_arithmetic)]
-        let total_duration_secs = (graph.total_frames as f64 * fps_den) / fps_num;
-
-        // BGM filter chain: atrim to video duration, apply volume, pad if shorter
-        let mut bgm_filters = format!("atrim=0:{:.6},asetpts=PTS-STARTPTS", total_duration_secs);
-        if bgm_spec.volume_db.abs() > f64::EPSILON {
-            bgm_filters.push_str(&format!(",volume={:.1}dB", bgm_spec.volume_db));
-        }
-        // Pad with silence if BGM is shorter than video
-        bgm_filters.push_str(",apad");
-        // Final trim to exact video duration (apad may extend beyond)
-        bgm_filters.push_str(&format!(
-            ",atrim=0:{:.6},asetpts=PTS-STARTPTS",
-            total_duration_secs
-        ));
-        // Fade the music out over the tail so it does not cut off abruptly.
-        #[allow(clippy::float_arithmetic)]
-        let fade_secs = BGM_FADE_OUT_SECS.min(total_duration_secs / 2.0);
-        if fade_secs > 0.0 {
-            #[allow(clippy::float_arithmetic)]
-            let fade_start = total_duration_secs - fade_secs;
-            bgm_filters.push_str(&format!(",afade=t=out:st={fade_start:.6}:d={fade_secs:.6}"));
-        }
-
-        script.push_str(&format!("[{bgm_input_index}:a:0]{bgm_filters}[bgm];\n"));
-        // Mix BGM with clip audio: duration=first uses clip audio length,
-        // normalize=0 preserves original levels without renormalization.
-        script.push_str("[outa][bgm]amix=inputs=2:duration=first:normalize=0[outa]\n");
-    }
-
-    // Creative look: grade the finished programme picture. The closed enum maps
-    // to a fixed filter chain, so no free-form text reaches FFmpeg.
-    if let Some(look_filter) = graph.look.video_filter() {
-        script = script.replacen("[outv]", "[vlook]", 1);
-        if !script.trim_end().ends_with(';') {
-            script = format!("{};\n", script.trim_end());
-        }
-        script.push_str(&format!("[vlook]{look_filter}[outv]\n"));
-    }
-
-    Ok(script)
-}
-
-/// Compute the total effective transition overlap for frame accounting.
-/// This matches the clamping logic used in filter_script_for_decode to ensure
-/// modeled output length equals rendered frames.
-///
-/// Callers that need the actual FFmpeg output duration (which is shorter than
-/// the timeline extent due to xfade overlaps) can use this function.
-/// `setpts` expression that retimes a trimmed clip to its programme speed.
-/// Off normal speed the timestamps are rebuilt from the frame counter and the
-/// source rate, so container timestamp rounding cannot make `fps` pick frames
-/// unevenly.
-fn video_setpts(speed_pct: u32, source_rate: Rational32) -> String {
-    if speed_pct == 100 {
-        "PTS-STARTPTS".to_string()
-    } else {
-        format!(
-            "N*{}*100/({}*{speed_pct}*TB)",
-            source_rate.den, source_rate.num
-        )
-    }
-}
-
-fn compute_effective_transition_overlap(segments: &[RenderSegment]) -> u64 {
-    if segments.len() <= 1 {
-        return 0;
-    }
-    let mut overlap = 0u64;
-    let mut cumulative_frames = segments[0].frame_count;
-    for s in segments.iter().skip(1) {
-        if s.transition_in_frames > 0 {
-            // Clamp transition to available frames (same logic as filter generation).
-            let effective = s
-                .transition_in_frames
-                .min(cumulative_frames)
-                .min(s.frame_count);
-            overlap += effective;
-            cumulative_frames += s.frame_count - effective;
-        } else {
-            cumulative_frames += s.frame_count;
-        }
-    }
-    overlap
+    .map(|script| script.graph)
 }
 
 #[derive(Clone, Debug)]
@@ -835,18 +489,28 @@ fn build_spec_with_decode(
             "-ss".into(),
             midpoint_seek(s.source_first_frame, m.frame_rate.num, m.frame_rate.den)?.into(),
             "-i".into(),
-            p.into_os_string(),
+            absolute(&p).into_os_string(),
         ]);
     }
     // Add BGM file as additional input when present and audio is included.
-    if let Some(bgm_spec) =
-        bgm.filter(|_| audio == AudioMode::SourceAudio && settings != RenderSettings::Preview)
-    {
-        args.extend(["-i".into(), bgm_spec.file_path.clone().into_os_string()]);
+    let sound = script::has_sound(settings, audio, bgm);
+    if let Some(bgm_spec) = bgm.filter(|_| sound) {
+        args.extend(["-i".into(), absolute(&bgm_spec.file_path).into_os_string()]);
     }
-    let script =
-        filter_script_for_decode(graph, media, resolver, settings, decode_mode, audio, bgm)?;
-    fs::write(script_path, &script)?;
+    let script = script::build(graph, media, resolver, settings, decode_mode, audio, bgm)?;
+    let script_path = absolute(script_path);
+    let folder = script_path.parent().ok_or(RenderError::MissingPath)?;
+    fs::write(&script_path, &script.graph)?;
+    for (name, text) in &script.files {
+        fs::write(folder.join(name), text)?;
+    }
+    if script.needs_fonts {
+        let fonts = folder.join(script::FONTS);
+        fs::create_dir_all(&fonts)?;
+        for (name, bytes) in titles::FONT_FILES {
+            fs::write(fonts.join(name), bytes)?;
+        }
+    }
 
     // Map outputs based on whether audio is included in the filter graph.
     args.extend([
@@ -856,8 +520,7 @@ fn build_spec_with_decode(
         "[outv]".into(),
     ]);
 
-    let include_audio = audio == AudioMode::SourceAudio && settings != RenderSettings::Preview;
-    if include_audio {
+    if sound {
         args.extend([
             "-map".into(),
             "[outa]".into(),
@@ -899,18 +562,49 @@ fn build_spec_with_decode(
         };
         args.extend(["-preset".into(), preset.into()]);
     }
-    args.extend(["-f".into(), "mp4".into(), output.as_os_str().to_owned()]);
+    args.extend(["-f".into(), "mp4".into(), absolute(output).into_os_string()]);
+    let program = ffmpeg.into();
     Ok(ProcessSpec {
-        program: ffmpeg.into(),
+        // A bare name is looked up in PATH; anything longer is a place.
+        program: if program.components().count() > 1 {
+            absolute(&program)
+        } else {
+            program
+        },
+        cwd: Some(folder.to_path_buf()),
         args,
         env: vec![],
         timeout: Duration::from_secs(7200),
         capture_limit: 1024 * 1024,
     })
 }
+
+/// Folder with one render's script, colour tables, titles and fonts. It is
+/// removed when the render ends, however it ends.
+struct WorkFolder(PathBuf);
+impl WorkFolder {
+    fn new(path: PathBuf) -> Result<Self, RenderError> {
+        fs::create_dir_all(&path)?;
+        Ok(Self(path))
+    }
+    fn script(&self) -> PathBuf {
+        self.0.join("film.ffscript")
+    }
+}
+impl Drop for WorkFolder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// FFmpeg runs in the script's folder, so every other path must be absolute.
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 fn bitrate(s: RenderSettings) -> &'static str {
     match s {
-        RenderSettings::Preview => "1500k",
+        RenderSettings::Preview => "4M",
         RenderSettings::ExportSource => "16M",
         RenderSettings::Export720p => "8M",
         RenderSettings::Export1080p => "16M",
@@ -1077,7 +771,8 @@ fn export_with_bgm_inner<R: ProcessRunner>(
         .unwrap_or_default()
         .as_nanos();
     let temp = parent.join(format!(".aero-render-{stamp}.tmp.mp4"));
-    let script = parent.join(format!(".aero-render-{stamp}.ffscript"));
+    let work = WorkFolder::new(parent.join(format!(".aero-render-{stamp}")))?;
+    let script = work.script();
     let start = Instant::now();
     let mut last = Err(RenderError::Process("all encoders failed".into()));
     'attempts: for encoder in Encoder::FALLBACK {
@@ -1137,7 +832,6 @@ fn export_with_bgm_inner<R: ProcessRunner>(
                         fs::remove_file(out_path)?;
                     }
                     fs::rename(&temp, out_path)?;
-                    let _ = fs::remove_file(script);
                     progress(RenderProgress {
                         frames_done: graph.total_frames,
                         total_frames: graph.total_frames,
@@ -1166,7 +860,6 @@ fn export_with_bgm_inner<R: ProcessRunner>(
         }
     }
     let _ = fs::remove_file(temp);
-    let _ = fs::remove_file(script);
     last
 }
 
@@ -1228,7 +921,8 @@ fn export_preview_inner<R: ProcessRunner>(
     let attempt = NEXT.fetch_add(1, Ordering::Relaxed);
     let suffix = format!("{}-{attempt}", std::process::id());
     let temp = path.with_extension(format!("{suffix}.tmp.mp4"));
-    let script = path.with_extension(format!("{suffix}.ffscript"));
+    let work = WorkFolder::new(path.with_extension(format!("{suffix}.work")))?;
+    let script = work.script();
     let start = Instant::now();
     for encoder in Encoder::FALLBACK {
         for &decode_mode in decode_modes(encoder) {
@@ -1276,7 +970,6 @@ fn export_preview_inner<R: ProcessRunner>(
                         fs::remove_file(path)?;
                     }
                     fs::rename(&temp, path)?;
-                    let _ = fs::remove_file(script);
                     return Ok((encoder, decode_mode, start.elapsed()));
                 }
                 Ok(_) if cancel.is_cancelled() => {
@@ -1288,7 +981,6 @@ fn export_preview_inner<R: ProcessRunner>(
         }
     }
     let _ = fs::remove_file(temp);
-    let _ = fs::remove_file(script);
     Err(RenderError::Process("all preview encoders failed".into()))
 }
 
@@ -1578,6 +1270,7 @@ mod tests {
             Some(&BackgroundMusicSpec {
                 file_path: bgm_path.clone(),
                 volume_db: -3.0,
+                start: SeqTime::ZERO,
             }),
         )
         .unwrap();
@@ -1593,10 +1286,7 @@ mod tests {
         let multi_filter = fs::read_to_string(bgm_script).unwrap();
         assert!(multi_filter.contains("[2:a:0]"));
         assert!(multi_filter.contains("xfade=transition=fade"));
-        // Transitions overlap video, so concatenated source audio is trimmed to the
-        // effective video length (timeline extent 54 - 6 overlap = 48 frames).
-        assert!(multi_filter.contains("concat=n=2:v=0:a=1[aconc]"));
-        assert!(multi_filter.contains("[aconc]atrim=end=1.601600,asetpts=PTS-STARTPTS[outa]"));
+        assert!(multi_filter.contains("concat=n=2:v=0:a=1[outa]"));
         assert!(multi_filter.contains("amix=inputs=2:duration=first:normalize=0"));
         let _ = fs::remove_dir_all(dir);
     }
@@ -1650,9 +1340,15 @@ mod tests {
                 transition_in_frames: 0,
                 transition_kind: aero_core::model::TransitionKind::Fade,
                 look: Default::default(),
+                ramp: Default::default(),
+                motion: Default::default(),
+                adjust: Default::default(),
             }],
             total_frames: 30,
             look: Default::default(),
+            adjust: Default::default(),
+            finish: Default::default(),
+            titles: Vec::new(),
         };
 
         let media_with_audio = vec![MediaDescriptor {
@@ -1815,543 +1511,6 @@ mod tests {
     }
 
     #[test]
-    fn transition_offset_is_in_seconds_not_frames() {
-        // Blocker 1: xfade offset must be in seconds, not frames.
-        // At 30fps, 6 frames must become 0.2s, not "6".
-        let rate = Rational32::new(30, 1);
-        let segment = |first: i64, count: i64, transition| RenderSegment {
-            media_id: MediaId(1),
-            source_in: ExactTime::new(i128::from(first), 30).unwrap(),
-            source_out: ExactTime::new(i128::from(first + count), 30).unwrap(),
-            seq_start: SeqTime(first * FrameRate::Fps30.frame_flicks()),
-            duration: SeqTime(count * FrameRate::Fps30.frame_flicks()),
-            source_first_frame: first,
-            source_end_frame: first + count,
-            sequence_first_frame: first,
-            frame_count: count as u64,
-            speed_pct: 100,
-            muted: false,
-            audio_gain_db: 0.0,
-            audio_fade_in: SeqTime::ZERO,
-            audio_fade_out: SeqTime::ZERO,
-            transition_in_frames: transition,
-            transition_kind: aero_core::model::TransitionKind::Fade,
-            look: Default::default(),
-        };
-        let graph = RenderGraph {
-            frame_rate: rate,
-            resolution: OutputResolution {
-                width: 64,
-                height: 64,
-            },
-            segments: vec![segment(0, 30, 0), segment(30, 30, 24)],
-            total_frames: 36,
-            look: Default::default(),
-        };
-        let media = vec![MediaDescriptor {
-            id: MediaId(1),
-            original_path: "test.mp4".into(),
-            proxy_path: None,
-            frame_rate: rate,
-            time_base: Rational32::new(1, 30),
-            frame_count: 60,
-            duration: SrcTime::new(2_000_000_000, Rational32::new(1, 30)),
-            resolution: Resolution {
-                width: 64,
-                height: 64,
-            },
-            has_audio: false,
-            dji_summary: None,
-            srt_path: None,
-        }];
-        struct TestResolver;
-        impl MediaResolver for TestResolver {
-            fn resolve(&self, _: &MediaDescriptor, _: MediaQuality) -> Option<PathBuf> {
-                Some("test.mp4".into())
-            }
-        }
-        let script = filter_script_for_decode(
-            &graph,
-            &media,
-            &TestResolver,
-            RenderSettings::Export1080p,
-            DecodeMode::Software,
-            AudioMode::Silent,
-            None,
-        )
-        .unwrap();
-        // offset_frames = 30 - 24 = 6 frames. At 30fps: 6/30 = 0.2 seconds.
-        assert!(
-            script.contains("offset=0.2"),
-            "xfade offset must be in seconds (0.2), not frames (6). Script: {script}"
-        );
-        assert!(
-            !script.contains("offset=6"),
-            "xfade offset must NOT be in frames. Script: {script}"
-        );
-    }
-
-    #[test]
-    fn render_graph_total_frames_skips_first_segment_transition() {
-        // Blocker 2: RenderGraph should only subtract transitions for segments 1..n,
-        // not segment 0 (which never has a transition applied in the filter).
-        let rate = Rational32::new(30, 1);
-        let segment = |first: i64, count: i64, transition| RenderSegment {
-            media_id: MediaId(1),
-            source_in: ExactTime::new(i128::from(first), 30).unwrap(),
-            source_out: ExactTime::new(i128::from(first + count), 30).unwrap(),
-            seq_start: SeqTime(first * FrameRate::Fps30.frame_flicks()),
-            duration: SeqTime(count * FrameRate::Fps30.frame_flicks()),
-            source_first_frame: first,
-            source_end_frame: first + count,
-            sequence_first_frame: first,
-            frame_count: count as u64,
-            speed_pct: 100,
-            muted: false,
-            audio_gain_db: 0.0,
-            audio_fade_in: SeqTime::ZERO,
-            audio_fade_out: SeqTime::ZERO,
-            transition_in_frames: transition,
-            transition_kind: aero_core::model::TransitionKind::Fade,
-            look: Default::default(),
-        };
-
-        // Test 1: First segment has nonzero transition (should be ignored).
-        let graph_with_first_transition = RenderGraph {
-            frame_rate: rate,
-            resolution: OutputResolution {
-                width: 64,
-                height: 64,
-            },
-            segments: vec![segment(0, 30, 10), segment(30, 30, 24)],
-            total_frames: 0, // Will be computed by from_read_models logic
-            look: Default::default(),
-        };
-        // Manually compute expected: sum(frame_counts) - effective_transitions(1..n)
-        // = (30 + 30) - 24 = 36. First segment's 10 is ignored.
-        assert_eq!(
-            compute_effective_transition_overlap(&graph_with_first_transition.segments),
-            24,
-            "First segment transition must not contribute to overlap"
-        );
-
-        // Test 2: Verify has_transitions only checks segments 1..n.
-        let has_transitions = graph_with_first_transition
-            .segments
-            .iter()
-            .skip(1)
-            .any(|s| s.transition_in_frames > 0);
-        assert!(
-            has_transitions,
-            "has_transitions must detect second segment's transition"
-        );
-
-        // Test 3: If ONLY first segment has transition, has_transitions is false.
-        let graph_first_only = RenderGraph {
-            frame_rate: rate,
-            resolution: OutputResolution {
-                width: 64,
-                height: 64,
-            },
-            segments: vec![segment(0, 30, 10), segment(30, 30, 0)],
-            total_frames: 0,
-            look: Default::default(),
-        };
-        let has_transitions_first_only = graph_first_only
-            .segments
-            .iter()
-            .skip(1)
-            .any(|s| s.transition_in_frames > 0);
-        assert!(
-            !has_transitions_first_only,
-            "has_transitions must be false when only first segment has transition"
-        );
-        assert_eq!(
-            compute_effective_transition_overlap(&graph_first_only.segments),
-            0,
-            "Overlap must be zero when only first segment has transition"
-        );
-    }
-
-    #[test]
-    fn transition_duration_clamped_to_prevent_underflow() {
-        // Blocker 3: Transition duration must be clamped to available frames
-        // to prevent unsigned arithmetic underflow.
-        let rate = Rational32::new(30, 1);
-        let segment = |first: i64, count: i64, transition| RenderSegment {
-            media_id: MediaId(1),
-            source_in: ExactTime::new(i128::from(first), 30).unwrap(),
-            source_out: ExactTime::new(i128::from(first + count), 30).unwrap(),
-            seq_start: SeqTime(first * FrameRate::Fps30.frame_flicks()),
-            duration: SeqTime(count * FrameRate::Fps30.frame_flicks()),
-            source_first_frame: first,
-            source_end_frame: first + count,
-            sequence_first_frame: first,
-            frame_count: count as u64,
-            speed_pct: 100,
-            muted: false,
-            audio_gain_db: 0.0,
-            audio_fade_in: SeqTime::ZERO,
-            audio_fade_out: SeqTime::ZERO,
-            transition_in_frames: transition,
-            transition_kind: aero_core::model::TransitionKind::Fade,
-            look: Default::default(),
-        };
-
-        // Test: Transition (50 frames) exceeds both preceding clip (30 frames) and current clip (20 frames).
-        // Must be clamped to min(30, 20) = 20 to prevent underflow.
-        let mut segments = vec![segment(0, 30, 0), segment(30, 20, 50)];
-        segments[1].transition_kind = aero_core::model::TransitionKind::WipeLeft;
-        let effective_overlap = compute_effective_transition_overlap(&segments);
-
-        // The effective overlap must be the clamped value (20), not the requested value (50).
-        assert_eq!(
-            effective_overlap, 20,
-            "Transition must be clamped to min(cumulative_frames=30, segment_frames=20) = 20"
-        );
-
-        // Verify the filter script produces valid offset/duration.
-        let graph = RenderGraph {
-            frame_rate: rate,
-            resolution: OutputResolution {
-                width: 64,
-                height: 64,
-            },
-            segments: segments.clone(),
-            total_frames: 30 + 20 - effective_overlap, // 30 frames expected
-            look: Default::default(),
-        };
-        let media = vec![MediaDescriptor {
-            id: MediaId(1),
-            original_path: "test.mp4".into(),
-            proxy_path: None,
-            frame_rate: rate,
-            time_base: Rational32::new(1, 30),
-            frame_count: 50,
-            duration: SrcTime::new(1_666_666_667, Rational32::new(1, 30)),
-            resolution: Resolution {
-                width: 64,
-                height: 64,
-            },
-            has_audio: false,
-            dji_summary: None,
-            srt_path: None,
-        }];
-        struct TestResolver;
-        impl MediaResolver for TestResolver {
-            fn resolve(&self, _: &MediaDescriptor, _: MediaQuality) -> Option<PathBuf> {
-                Some("test.mp4".into())
-            }
-        }
-        let script = filter_script_for_decode(
-            &graph,
-            &media,
-            &TestResolver,
-            RenderSettings::Export1080p,
-            DecodeMode::Software,
-            AudioMode::Silent,
-            None,
-        )
-        .unwrap();
-
-        // Transition clamped to 20 frames.
-        // offset_frames = 30 - 20 = 10 frames. At 30fps: 10/30 = 0.333... seconds.
-        assert!(
-            script.contains("offset=0.333"),
-            "Offset must be computed from clamped transition. Script: {script}"
-        );
-        // duration = 20 frames / 30 fps = 0.666... seconds.
-        assert!(
-            script.contains("duration=0.666"),
-            "Duration must be clamped. Script: {script}"
-        );
-        assert!(
-            script.contains("xfade=transition=wipeleft"),
-            "Only the selected fixed transition filter is emitted. Script: {script}"
-        );
-        // Verify no negative values or invalid offsets.
-        assert!(
-            !script.contains("offset=-"),
-            "Offset must not be negative. Script: {script}"
-        );
-        assert!(
-            !script.contains("duration=-"),
-            "Duration must not be negative. Script: {script}"
-        );
-    }
-
-    #[test]
-    fn total_frames_equals_timeline_extent_with_transitions() {
-        // Regression: RenderGraph::from_session used to subtract transition
-        // overlap from total_frames, producing a frame deficit vs the planner's
-        // achieved_frames (which fills raw timeline gaps exactly).  The timeline
-        // extent is the sum of all segment durations; transition overlaps are
-        // accounted for in the filter script, not in total_frames.
-        let segment = |first: i64, count: i64, transition| RenderSegment {
-            media_id: MediaId(1),
-            source_in: ExactTime::new(i128::from(first), 30).unwrap(),
-            source_out: ExactTime::new(i128::from(first + count), 30).unwrap(),
-            seq_start: SeqTime(first * FrameRate::Fps30.frame_flicks()),
-            duration: SeqTime(count * FrameRate::Fps30.frame_flicks()),
-            source_first_frame: first,
-            source_end_frame: first + count,
-            sequence_first_frame: first,
-            frame_count: count as u64,
-            speed_pct: 100,
-            muted: false,
-            audio_gain_db: 0.0,
-            audio_fade_in: SeqTime::ZERO,
-            audio_fade_out: SeqTime::ZERO,
-            transition_in_frames: transition,
-            transition_kind: aero_core::model::TransitionKind::Fade,
-            look: Default::default(),
-        };
-
-        // 4 segments of 150 frames each with 24-frame dissolves (Cinematic).
-        // Timeline extent = 4 × 150 = 600, regardless of transitions.
-        let segments = vec![
-            segment(0, 150, 0),
-            segment(150, 150, 24),
-            segment(300, 150, 24),
-            segment(450, 150, 24),
-        ];
-        let expected_extent: u64 = segments.iter().map(|s| s.frame_count).sum();
-        let overlap = compute_effective_transition_overlap(&segments);
-        assert_eq!(overlap, 72, "3 × 24-frame dissolves");
-        assert_ne!(
-            expected_extent - overlap,
-            expected_extent,
-            "FFmpeg output would be shorter — but total_frames is timeline extent"
-        );
-        assert_eq!(expected_extent, 600);
-    }
-
-    #[test]
-    fn audio_trimmed_to_video_extent_with_dissolve() {
-        // Regression: two 30-frame source-audio clips with a 24-frame dissolve
-        // produce 36 frames of video (30+30-24) but previously produced 60
-        // frames of audio (simple concat without accounting for overlap).
-        // The filter script must trim concatenated audio to match the effective
-        // video duration.
-        let dir = std::env::temp_dir().join(format!(
-            "aero-audio-trim-test-{}-{}",
-            std::process::id(),
-            std::sync::atomic::AtomicU64::new(0).fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let source1 = dir.join("clip1.mp4");
-        let source2 = dir.join("clip2.mp4");
-        std::fs::File::create(&source1).unwrap();
-        std::fs::File::create(&source2).unwrap();
-
-        // Two 30-frame clips at 30fps with a 24-frame dissolve.
-        // Video output = 30 + 30 - 24 = 36 frames.
-        // Audio must also be 36 frames, not 60.
-        let segments = vec![
-            RenderSegment {
-                media_id: MediaId(1),
-                source_in: ExactTime::new(0, 30).unwrap(),
-                source_out: ExactTime::new(30, 30).unwrap(),
-                seq_start: SeqTime::ZERO,
-                duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
-                source_first_frame: 0,
-                source_end_frame: 30,
-                sequence_first_frame: 0,
-                frame_count: 30,
-                speed_pct: 100,
-                muted: false,
-                audio_gain_db: 0.0,
-                audio_fade_in: SeqTime::ZERO,
-                audio_fade_out: SeqTime::ZERO,
-                transition_in_frames: 0,
-                transition_kind: aero_core::model::TransitionKind::Fade,
-                look: Default::default(),
-            },
-            RenderSegment {
-                media_id: MediaId(2),
-                source_in: ExactTime::new(0, 30).unwrap(),
-                source_out: ExactTime::new(30, 30).unwrap(),
-                seq_start: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
-                duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
-                source_first_frame: 0,
-                source_end_frame: 30,
-                sequence_first_frame: 30,
-                frame_count: 30,
-                speed_pct: 100,
-                muted: false,
-                audio_gain_db: 0.0,
-                audio_fade_in: SeqTime::ZERO,
-                audio_fade_out: SeqTime::ZERO,
-                transition_in_frames: 24,
-                transition_kind: aero_core::model::TransitionKind::Fade,
-                look: Default::default(),
-            },
-        ];
-        let graph = RenderGraph {
-            frame_rate: Rational32::new(30, 1),
-            resolution: OutputResolution {
-                width: 64,
-                height: 64,
-            },
-            segments: segments.clone(),
-            total_frames: 60,
-            look: Default::default(),
-        };
-        let media = vec![
-            MediaDescriptor {
-                id: MediaId(1),
-                original_path: source1.clone(),
-                proxy_path: None,
-                frame_rate: Rational32::new(30, 1),
-                time_base: Rational32::new(1, 30),
-                frame_count: 30,
-                duration: SrcTime::new(30, Rational32::new(1, 30)),
-                resolution: Resolution {
-                    width: 64,
-                    height: 64,
-                },
-                has_audio: true,
-                dji_summary: None,
-                srt_path: None,
-            },
-            MediaDescriptor {
-                id: MediaId(2),
-                original_path: source2.clone(),
-                proxy_path: None,
-                frame_rate: Rational32::new(30, 1),
-                time_base: Rational32::new(1, 30),
-                frame_count: 30,
-                duration: SrcTime::new(30, Rational32::new(1, 30)),
-                resolution: Resolution {
-                    width: 64,
-                    height: 64,
-                },
-                has_audio: true,
-                dji_summary: None,
-                srt_path: None,
-            },
-        ];
-
-        let script = filter_script(
-            &graph,
-            &media,
-            &DescriptorResolver,
-            RenderSettings::Export1080p,
-            AudioMode::SourceAudio,
-        )
-        .expect("filter_script should succeed");
-
-        // Verify the script contains audio concat followed by atrim.
-        assert!(
-            script.contains("concat=n=2:v=0:a=1[aconc]"),
-            "should concat audio to intermediate label. Script: {script}"
-        );
-        assert!(
-            script.contains("[aconc]atrim=end="),
-            "should trim concatenated audio to effective video duration. Script: {script}"
-        );
-        assert!(
-            script.contains("[outa]"),
-            "should have final audio output label. Script: {script}"
-        );
-
-        // Verify the atrim end value matches 36 frames at 30fps = 1.2 seconds.
-        // 36 frames / 30 fps = 1.2 seconds.
-        assert!(
-            script.contains("atrim=end=1.200000"),
-            "atrim end should be 36 frames / 30fps = 1.2s. Script: {script}"
-        );
-
-        // Verify the overlap computation matches expectations.
-        let overlap = compute_effective_transition_overlap(&segments);
-        assert_eq!(overlap, 24, "single 24-frame dissolve");
-        let effective_frames = graph.total_frames.saturating_sub(overlap);
-        assert_eq!(effective_frames, 36, "30+30-24 = 36 effective video frames");
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn audio_no_trim_without_transitions() {
-        // When there are no transitions, audio should NOT be trimmed.
-        let dir = std::env::temp_dir().join(format!(
-            "aero-audio-no-trim-test-{}-{}",
-            std::process::id(),
-            std::sync::atomic::AtomicU64::new(0).fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let source = dir.join("clip.mp4");
-        std::fs::File::create(&source).unwrap();
-
-        let graph = RenderGraph {
-            frame_rate: Rational32::new(30, 1),
-            resolution: OutputResolution {
-                width: 64,
-                height: 64,
-            },
-            segments: vec![RenderSegment {
-                media_id: MediaId(1),
-                source_in: ExactTime::new(0, 30).unwrap(),
-                source_out: ExactTime::new(30, 30).unwrap(),
-                seq_start: SeqTime::ZERO,
-                duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
-                source_first_frame: 0,
-                source_end_frame: 30,
-                sequence_first_frame: 0,
-                frame_count: 30,
-                speed_pct: 100,
-                muted: false,
-                audio_gain_db: 0.0,
-                audio_fade_in: SeqTime::ZERO,
-                audio_fade_out: SeqTime::ZERO,
-                transition_in_frames: 0,
-                transition_kind: aero_core::model::TransitionKind::Fade,
-                look: Default::default(),
-            }],
-            total_frames: 30,
-            look: Default::default(),
-        };
-        let media = vec![MediaDescriptor {
-            id: MediaId(1),
-            original_path: source.clone(),
-            proxy_path: None,
-            frame_rate: Rational32::new(30, 1),
-            time_base: Rational32::new(1, 30),
-            frame_count: 30,
-            duration: SrcTime::new(30, Rational32::new(1, 30)),
-            resolution: Resolution {
-                width: 64,
-                height: 64,
-            },
-            has_audio: true,
-            dji_summary: None,
-            srt_path: None,
-        }];
-
-        let script = filter_script(
-            &graph,
-            &media,
-            &DescriptorResolver,
-            RenderSettings::Export1080p,
-            AudioMode::SourceAudio,
-        )
-        .expect("filter_script should succeed");
-
-        // No transitions: audio should concat directly to [outa], no atrim.
-        assert!(
-            !script.contains("[aconc]"),
-            "no intermediate audio label when no transitions. Script: {script}"
-        );
-        assert!(
-            !script.contains("atrim=end="),
-            "no audio trim when no transitions. Script: {script}"
-        );
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-    #[test]
     fn bgm_filter_script_includes_mixing_filters() {
         // Verify BGM filter generation produces valid FFmpeg filter syntax
         // with volume adjustment, trimming, and amix when BGM is present.
@@ -2379,9 +1538,15 @@ mod tests {
                 transition_in_frames: 0,
                 transition_kind: aero_core::model::TransitionKind::Fade,
                 look: Default::default(),
+                ramp: Default::default(),
+                motion: Default::default(),
+                adjust: Default::default(),
             }],
             total_frames: 30,
             look: Default::default(),
+            adjust: Default::default(),
+            finish: Default::default(),
+            titles: Vec::new(),
         };
 
         let media = vec![MediaDescriptor {
@@ -2412,6 +1577,7 @@ mod tests {
         let bgm = BackgroundMusicSpec {
             file_path: "bgm.mp3".into(),
             volume_db: -6.0,
+            start: SeqTime::ZERO,
         };
         let script = filter_script_with_bgm(
             &g,
@@ -2455,7 +1621,8 @@ mod tests {
             .filter(|pair| pair[0] == "-i")
             .map(|pair| pair[1].as_str())
             .collect();
-        assert_eq!(input_args, ["test.mp4", "bgm.mp3"]);
+        assert!(input_args[0].ends_with("test.mp4") && input_args[1].ends_with("bgm.mp3"));
+        assert!(input_args.iter().all(|path| Path::new(path).is_absolute()));
         let bgm_filter_index = args
             .iter()
             .position(|arg| arg == "-map")
@@ -2498,6 +1665,7 @@ mod tests {
         let bgm_zero = BackgroundMusicSpec {
             file_path: "bgm.mp3".into(),
             volume_db: 0.0,
+            start: SeqTime::ZERO,
         };
         let script_zero = filter_script_with_bgm(
             &g,
@@ -2558,7 +1726,7 @@ mod tests {
             "BGM should be ignored when audio mode is Silent. Script: {script_silent}"
         );
 
-        // Test 5: BGM is ignored for Preview (always silent)
+        // Test 5: a preview has the music but never the clips' own sound
         let media_with_proxy = vec![MediaDescriptor {
             id: MediaId(1),
             original_path: "test.mp4".into(),
@@ -2584,388 +1752,10 @@ mod tests {
             Some(&bgm),
         )
         .expect("filter_script_with_bgm should succeed");
-
+        assert!(script_preview.contains("[bgm]"), "{script_preview}");
         assert!(
-            !script_preview.contains("[bgm]"),
-            "BGM should be ignored for Preview. Script: {script_preview}"
+            !script_preview.contains("[0:a:0]"),
+            "proxies need no sound of their own: {script_preview}"
         );
-        assert!(
-            !script_preview.contains("amix"),
-            "BGM should be ignored for Preview. Script: {script_preview}"
-        );
-    }
-
-    #[test]
-    fn audio_trimmed_with_three_clips_two_transitions() {
-        // Regression: overlap accumulation across three clips with two transitions.
-        // Three 30-frame clips with two 24-frame dissolves produce:
-        // - Video: 30 + 30 + 30 - 24 - 24 = 42 frames
-        // - Audio must also be 42 frames, not 90 (simple concat) or 66 (only one overlap).
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "aero-audio-trim-3clips-test-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let source1 = dir.join("clip1.mp4");
-        let source2 = dir.join("clip2.mp4");
-        let source3 = dir.join("clip3.mp4");
-        std::fs::File::create(&source1).unwrap();
-        std::fs::File::create(&source2).unwrap();
-        std::fs::File::create(&source3).unwrap();
-
-        // Three 30-frame clips at 30fps with two 24-frame dissolves.
-        // Video output = 30 + 30 + 30 - 24 - 24 = 42 frames.
-        // Audio must also be 42 frames, not 90.
-        let segments = vec![
-            RenderSegment {
-                media_id: MediaId(1),
-                source_in: ExactTime::new(0, 30).unwrap(),
-                source_out: ExactTime::new(30, 30).unwrap(),
-                seq_start: SeqTime::ZERO,
-                duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
-                source_first_frame: 0,
-                source_end_frame: 30,
-                sequence_first_frame: 0,
-                frame_count: 30,
-                speed_pct: 100,
-                muted: false,
-                audio_gain_db: 0.0,
-                audio_fade_in: SeqTime::ZERO,
-                audio_fade_out: SeqTime::ZERO,
-                transition_in_frames: 0,
-                transition_kind: aero_core::model::TransitionKind::Fade,
-                look: Default::default(),
-            },
-            RenderSegment {
-                media_id: MediaId(2),
-                source_in: ExactTime::new(0, 30).unwrap(),
-                source_out: ExactTime::new(30, 30).unwrap(),
-                seq_start: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
-                duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
-                source_first_frame: 0,
-                source_end_frame: 30,
-                sequence_first_frame: 30,
-                frame_count: 30,
-                speed_pct: 100,
-                muted: false,
-                audio_gain_db: 0.0,
-                audio_fade_in: SeqTime::ZERO,
-                audio_fade_out: SeqTime::ZERO,
-                transition_in_frames: 24,
-                transition_kind: aero_core::model::TransitionKind::Fade,
-                look: Default::default(),
-            },
-            RenderSegment {
-                media_id: MediaId(3),
-                source_in: ExactTime::new(0, 30).unwrap(),
-                source_out: ExactTime::new(30, 30).unwrap(),
-                seq_start: SeqTime(60 * FrameRate::Fps30.frame_flicks()),
-                duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
-                source_first_frame: 0,
-                source_end_frame: 30,
-                sequence_first_frame: 60,
-                frame_count: 30,
-                speed_pct: 100,
-                muted: false,
-                audio_gain_db: 0.0,
-                audio_fade_in: SeqTime::ZERO,
-                audio_fade_out: SeqTime::ZERO,
-                transition_in_frames: 24,
-                transition_kind: aero_core::model::TransitionKind::Fade,
-                look: Default::default(),
-            },
-        ];
-        let graph = RenderGraph {
-            frame_rate: Rational32::new(30, 1),
-            resolution: OutputResolution {
-                width: 64,
-                height: 64,
-            },
-            segments: segments.clone(),
-            total_frames: 90,
-            look: Default::default(),
-        };
-        let media = vec![
-            MediaDescriptor {
-                id: MediaId(1),
-                original_path: source1.clone(),
-                proxy_path: None,
-                frame_rate: Rational32::new(30, 1),
-                time_base: Rational32::new(1, 30),
-                frame_count: 30,
-                duration: SrcTime::new(30, Rational32::new(1, 30)),
-                resolution: Resolution {
-                    width: 64,
-                    height: 64,
-                },
-                has_audio: true,
-                dji_summary: None,
-                srt_path: None,
-            },
-            MediaDescriptor {
-                id: MediaId(2),
-                original_path: source2.clone(),
-                proxy_path: None,
-                frame_rate: Rational32::new(30, 1),
-                time_base: Rational32::new(1, 30),
-                frame_count: 30,
-                duration: SrcTime::new(30, Rational32::new(1, 30)),
-                resolution: Resolution {
-                    width: 64,
-                    height: 64,
-                },
-                has_audio: true,
-                dji_summary: None,
-                srt_path: None,
-            },
-            MediaDescriptor {
-                id: MediaId(3),
-                original_path: source3.clone(),
-                proxy_path: None,
-                frame_rate: Rational32::new(30, 1),
-                time_base: Rational32::new(1, 30),
-                frame_count: 30,
-                duration: SrcTime::new(30, Rational32::new(1, 30)),
-                resolution: Resolution {
-                    width: 64,
-                    height: 64,
-                },
-                has_audio: true,
-                dji_summary: None,
-                srt_path: None,
-            },
-        ];
-
-        let script = filter_script(
-            &graph,
-            &media,
-            &DescriptorResolver,
-            RenderSettings::Export1080p,
-            AudioMode::SourceAudio,
-        )
-        .expect("filter_script should succeed");
-
-        // Verify the script contains audio concat followed by atrim.
-        assert!(
-            script.contains("concat=n=3:v=0:a=1[aconc]"),
-            "should concat 3 audio streams to intermediate label. Script: {script}"
-        );
-        assert!(
-            script.contains("[aconc]atrim=end="),
-            "should trim concatenated audio to effective video duration. Script: {script}"
-        );
-        assert!(
-            script.contains("[outa]"),
-            "should have final audio output label. Script: {script}"
-        );
-
-        // Verify the atrim end value matches 42 frames at 30fps = 1.4 seconds.
-        // 42 frames / 30 fps = 1.4 seconds.
-        assert!(
-            script.contains("atrim=end=1.400000"),
-            "atrim end should be 42 frames / 30fps = 1.4s. Script: {script}"
-        );
-
-        // Verify the overlap computation matches expectations.
-        let overlap = compute_effective_transition_overlap(&segments);
-        assert_eq!(
-            overlap, 48,
-            "two 24-frame dissolves accumulate to 48 frames"
-        );
-        let effective_frames = graph.total_frames.saturating_sub(overlap);
-        assert_eq!(
-            effective_frames, 42,
-            "30+30+30-24-24 = 42 effective video frames"
-        );
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn clip_speed_retimes_video_and_audio() {
-        let segment = |speed_pct: u32, source_frames: i64| RenderSegment {
-            media_id: MediaId(1),
-            source_in: ExactTime::ZERO,
-            source_out: ExactTime::new(i128::from(source_frames), 30).unwrap(),
-            seq_start: SeqTime::ZERO,
-            duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
-            source_first_frame: 0,
-            source_end_frame: source_frames,
-            sequence_first_frame: 0,
-            frame_count: 30,
-            speed_pct,
-            muted: false,
-            audio_gain_db: 0.0,
-            audio_fade_in: SeqTime::ZERO,
-            audio_fade_out: SeqTime::ZERO,
-            transition_in_frames: 0,
-            transition_kind: aero_core::model::TransitionKind::Fade,
-            look: Default::default(),
-        };
-        let media = vec![MediaDescriptor {
-            id: MediaId(1),
-            original_path: "test.mp4".into(),
-            proxy_path: None,
-            frame_rate: Rational32::new(30, 1),
-            time_base: Rational32::new(1, 30),
-            frame_count: 90,
-            duration: SrcTime::new(90, Rational32::new(1, 30)),
-            resolution: Resolution {
-                width: 64,
-                height: 64,
-            },
-            has_audio: true,
-            dji_summary: None,
-            srt_path: None,
-        }];
-        struct R;
-        impl MediaResolver for R {
-            fn resolve(&self, _: &MediaDescriptor, _: MediaQuality) -> Option<PathBuf> {
-                Some("test.mp4".into())
-            }
-        }
-        let script = |seg: RenderSegment| {
-            let g = RenderGraph {
-                frame_rate: Rational32::new(30, 1),
-                resolution: OutputResolution {
-                    width: 64,
-                    height: 64,
-                },
-                segments: vec![seg],
-                total_frames: 30,
-                look: Default::default(),
-            };
-            filter_script_with_bgm(
-                &g,
-                &media,
-                &R,
-                RenderSettings::Export1080p,
-                AudioMode::SourceAudio,
-                None,
-            )
-            .unwrap()
-        };
-        let normal = script(segment(100, 30));
-        assert!(normal.contains("trim=end_frame=30,setpts=PTS-STARTPTS,"));
-        assert!(!normal.contains("atempo"));
-        let fast = script(segment(200, 60));
-        assert!(fast.contains("trim=end_frame=60,setpts=N*1*100/(30*200*TB),"));
-        assert!(fast.contains("atempo=2.00,asetpts=PTS-STARTPTS"));
-        let slow = script(segment(50, 15));
-        assert!(slow.contains("trim=end_frame=15,setpts=N*1*100/(30*50*TB),"));
-        assert!(slow.contains("atempo=0.50,"));
-    }
-
-    #[test]
-    fn creative_look_grades_the_programme_after_the_cut() {
-        let mut g = RenderGraph {
-            frame_rate: Rational32::new(30, 1),
-            resolution: OutputResolution {
-                width: 64,
-                height: 64,
-            },
-            segments: vec![RenderSegment {
-                media_id: MediaId(1),
-                source_in: ExactTime::new(0, 30).unwrap(),
-                source_out: ExactTime::new(30, 30).unwrap(),
-                seq_start: SeqTime::ZERO,
-                duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
-                source_first_frame: 0,
-                source_end_frame: 30,
-                sequence_first_frame: 0,
-                frame_count: 30,
-                speed_pct: 100,
-                muted: false,
-                audio_gain_db: 0.0,
-                audio_fade_in: SeqTime::ZERO,
-                audio_fade_out: SeqTime::ZERO,
-                transition_in_frames: 0,
-                transition_kind: aero_core::model::TransitionKind::Fade,
-                look: Default::default(),
-            }],
-            total_frames: 30,
-            look: Default::default(),
-        };
-        let media = vec![MediaDescriptor {
-            id: MediaId(1),
-            original_path: "test.mp4".into(),
-            proxy_path: None,
-            frame_rate: Rational32::new(30, 1),
-            time_base: Rational32::new(1, 30),
-            frame_count: 30,
-            duration: SrcTime::new(30, Rational32::new(1, 30)),
-            resolution: Resolution {
-                width: 64,
-                height: 64,
-            },
-            has_audio: false,
-            dji_summary: None,
-            srt_path: None,
-        }];
-        struct R;
-        impl MediaResolver for R {
-            fn resolve(&self, _: &MediaDescriptor, _: MediaQuality) -> Option<PathBuf> {
-                Some("test.mp4".into())
-            }
-        }
-        let plain = filter_script_with_bgm(
-            &g,
-            &media,
-            &R,
-            RenderSettings::Export1080p,
-            AudioMode::Silent,
-            None,
-        )
-        .unwrap();
-        assert!(!plain.contains("vlook"));
-        assert!(plain.contains("[outv]"));
-
-        g.look = aero_core::model::CreativeLook::WarmCinematic;
-        let graded = filter_script_with_bgm(
-            &g,
-            &media,
-            &R,
-            RenderSettings::Export1080p,
-            AudioMode::Silent,
-            None,
-        )
-        .unwrap();
-        let filter = aero_core::model::CreativeLook::WarmCinematic
-            .video_filter()
-            .unwrap();
-        assert_eq!(
-            graded.matches("[outv]").count(),
-            1,
-            "one final picture label"
-        );
-        assert!(graded.contains("concat=n=1:v=1:a=0[vlook];"), "{graded}");
-        assert!(
-            graded.ends_with(&format!("[vlook]{filter}[outv]\n")),
-            "{graded}"
-        );
-
-        // A look on one clip grades that clip before the cut and nothing else.
-        g.look = aero_core::model::CreativeLook::None;
-        g.segments[0].look = aero_core::model::CreativeLook::Vivid;
-        let per_clip = filter_script_with_bgm(
-            &g,
-            &media,
-            &R,
-            RenderSettings::Export1080p,
-            AudioMode::Silent,
-            None,
-        )
-        .unwrap();
-        let vivid = aero_core::model::CreativeLook::Vivid
-            .video_filter()
-            .unwrap();
-        assert!(
-            per_clip.contains(&format!("format=yuv420p,{vivid}[v0];")),
-            "{per_clip}"
-        );
-        assert!(!per_clip.contains("vlook"), "{per_clip}");
     }
 }

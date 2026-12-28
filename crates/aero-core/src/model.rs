@@ -13,6 +13,9 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{ClipId, MediaId, ProjectId, TrackId};
+use crate::style::{
+    ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign, is_default, is_title_text,
+};
 use crate::time::{
     FrameRate, MAX_SEQUENCE_FLICKS, Rational32, SampleRate, SeqRange, SeqTime, SrcTime,
 };
@@ -184,8 +187,22 @@ pub enum TrackKind {
 pub enum ClipContent {
     /// Source map is relative to local clip zero, independent of placement.
     Media { media: MediaId, source: SourceMap },
-    /// A minimal title on a title track.
-    Title { text: String },
+    /// A title on a title track.
+    Title {
+        text: String,
+        #[serde(default, skip_serializing_if = "is_default")]
+        design: TitleDesign,
+    },
+}
+
+impl ClipContent {
+    /// A title with the default design.
+    pub fn title(text: impl Into<String>) -> Self {
+        Self::Title {
+            text: text.into(),
+            design: TitleDesign::default(),
+        }
+    }
 }
 
 /// A timeline item with a half-open sequence range.
@@ -228,11 +245,10 @@ pub struct Clip {
     pub audio_fade_out: SeqTime,
 
     /// Transition duration in frames (0 = hard cut from previous clip).
-    /// Default 0. Applied at clip start as a dissolve from the previous clip.
-    /// Only applies to Cinematic One Tap style; Highlight uses hard cuts.
-    /// The renderer uses FFmpeg xfade to create the dissolve effect.
-    /// The timeline stays contiguous; the output is shorter by transition_frames
-    /// per transition (xfade overlaps the frames).
+    /// The transition runs over the first frames of this clip while the
+    /// previous clip plays on past its own end (or holds its last frame when
+    /// its source has no more). The film is therefore exactly as long as the
+    /// timeline and every later cut stays where it was placed.
     #[serde(default)]
     #[serde(skip_serializing_if = "is_zero_u64")]
     pub transition_in_frames: u64,
@@ -246,6 +262,18 @@ pub struct Clip {
     #[serde(default)]
     #[serde(skip_serializing_if = "is_default_look")]
     pub look: CreativeLook,
+
+    /// Speed change inside the clip around its average speed.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub ramp: SpeedRamp,
+
+    /// Slow digital camera move.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub motion: ClipMotion,
+
+    /// Colour adjustments of this clip, applied before the looks.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub adjust: ColorAdjust,
 }
 
 pub fn default_protected() -> bool {
@@ -273,6 +301,26 @@ pub fn is_zero_u64(v: &u64) -> bool {
 }
 
 impl Clip {
+    /// A clip with no effects, transition or audio changes.
+    pub fn new(id: ClipId, seq: SeqRange, content: ClipContent, protected: bool) -> Self {
+        Self {
+            id,
+            seq,
+            content,
+            protected,
+            muted: false,
+            audio_gain_db: 0.0,
+            audio_fade_in: SeqTime::ZERO,
+            audio_fade_out: SeqTime::ZERO,
+            transition_in_frames: 0,
+            transition_kind: TransitionKind::Fade,
+            look: CreativeLook::None,
+            ramp: SpeedRamp::None,
+            motion: ClipMotion::None,
+            adjust: ColorAdjust::default(),
+        }
+    }
+
     pub fn duration(&self) -> SeqTime {
         self.seq.saturating_duration()
     }
@@ -416,6 +464,9 @@ pub struct BackgroundMusic {
     /// Volume in dB (0.0 = unity, -6.0 = half amplitude, +6.0 = double).
     /// Default 0.0 (no change). Range: -60.0 to +12.0 dB.
     pub volume_db: f64,
+    /// Where in the track the film starts.
+    #[serde(default, skip_serializing_if = "is_zero_time")]
+    pub start: SeqTime,
 }
 
 /// Whole editable project state.
@@ -439,6 +490,12 @@ pub struct Project {
     #[serde(default)]
     #[serde(skip_serializing_if = "is_default_look")]
     pub look: CreativeLook,
+    /// Colour adjustments of the whole film, applied before its look.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub adjust: ColorAdjust,
+    /// Look strength, grain, vignette, bars and the opening and closing fades.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub finish: Finish,
 }
 
 /// Fixed MVP track IDs: V1, V2, T1, A1, A2, A3.
@@ -467,6 +524,8 @@ impl Project {
             source_rules: Vec::new(),
             background_music: None,
             look: CreativeLook::None,
+            adjust: ColorAdjust::default(),
+            finish: Finish::default(),
         }
     }
 
@@ -611,6 +670,16 @@ pub enum ValidationError {
     BackgroundMusicVolumeOutOfRange { volume_db: f64 },
     #[error("background music volume is NaN")]
     BackgroundMusicVolumeNaN,
+    #[error("background music cannot start at {0}")]
+    BackgroundMusicStart(SeqTime),
+    #[error("{clip} title text is empty, too long or has control characters")]
+    InvalidTitle { clip: ClipId },
+    #[error("{clip} colour adjustment is outside -100 to 100")]
+    InvalidClipAdjust { clip: ClipId },
+    #[error("film colour adjustment is outside -100 to 100")]
+    InvalidAdjust,
+    #[error("finish values are outside their limits")]
+    InvalidFinish,
 }
 
 /// Check every timeline invariant.
@@ -659,6 +728,12 @@ pub fn validate(project: &Project, media: &MediaRegistry) -> Result<(), Validati
     }
     validate_rules(project, media)?;
     validate_background_music(project)?;
+    if !project.adjust.is_valid() {
+        return Err(ValidationError::InvalidAdjust);
+    }
+    if !project.finish.is_valid() {
+        return Err(ValidationError::InvalidFinish);
+    }
     Ok(())
 }
 
@@ -671,6 +746,9 @@ fn validate_background_music(project: &Project) -> Result<(), ValidationError> {
             return Err(ValidationError::BackgroundMusicVolumeOutOfRange {
                 volume_db: bgm.volume_db,
             });
+        }
+        if bgm.start < SeqTime::ZERO || bgm.start.flicks() > MAX_SEQUENCE_FLICKS {
+            return Err(ValidationError::BackgroundMusicStart(bgm.start));
         }
     }
     Ok(())
@@ -737,8 +815,14 @@ fn validate_clip(
             return Err(ValidationError::Misaligned { clip: id, at });
         }
     }
+    if !clip.adjust.is_valid() {
+        return Err(ValidationError::InvalidClipAdjust { clip: id });
+    }
     match &clip.content {
-        ClipContent::Title { .. } => {
+        ClipContent::Title { text, design } => {
+            if text.trim().is_empty() || !is_title_text(text) || !is_title_text(&design.subtitle) {
+                return Err(ValidationError::InvalidTitle { clip: id });
+            }
             if track.kind != TrackKind::Title {
                 return Err(ValidationError::IncompatibleTrack {
                     clip: id,

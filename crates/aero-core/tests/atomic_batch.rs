@@ -23,9 +23,7 @@ pub fn title(id: u64, at: i64) -> Command {
     Command::AddClip {
         track: T1,
         clip_id: ClipId(id),
-        content: ClipContent::Title {
-            text: format!("title {id}"),
-        },
+        content: ClipContent::title(format!("title {id}")),
         start: SeqTime(f() * at),
         duration: SeqTime(f() * 5),
         protected: true,
@@ -122,16 +120,21 @@ fn batch_size_bounds_zero_one_two_fifty_and_fifty_one() {
         BatchError::Empty
     );
     assert_eq!(
-        d.prepare_apply(Rev(0), titles(51), &reg).unwrap_err(),
+        d.prepare_apply(Rev(0), titles(MAX_BATCH_COMMANDS as u64 + 1), &reg)
+            .unwrap_err(),
         BatchError::TooMany {
-            count: 51,
+            count: MAX_BATCH_COMMANDS + 1,
             max: MAX_BATCH_COMMANDS
         }
     );
     // Shape errors win over a stale revision.
     assert_eq!(
-        d.prepare_apply(Rev(7), titles(51), &reg).unwrap_err(),
-        BatchError::TooMany { count: 51, max: 50 }
+        d.prepare_apply(Rev(7), titles(MAX_BATCH_COMMANDS as u64 + 1), &reg)
+            .unwrap_err(),
+        BatchError::TooMany {
+            count: MAX_BATCH_COMMANDS + 1,
+            max: MAX_BATCH_COMMANDS
+        }
     );
     assert_eq!(d.export_state(), before);
     for n in [1u64, 2, 50] {
@@ -227,7 +230,7 @@ fn per_command_no_change_and_checked_arithmetic_fail_with_their_index() {
     let overflow = Command::AddClip {
         track: T1,
         clip_id: ClipId(2),
-        content: ClipContent::Title { text: "x".into() },
+        content: ClipContent::title("x"),
         start: SeqTime(i64::MAX),
         duration: SeqTime(1),
         protected: true,
@@ -525,24 +528,25 @@ fn corrupt_batch_commands_order_ops_and_counts_are_rejected() {
 }
 
 #[test]
-fn restore_rejects_fifty_one_commands_even_with_matching_effects() {
+fn restore_rejects_an_oversized_batch_even_with_matching_effects() {
+    const MAX: u64 = MAX_BATCH_COMMANDS as u64;
     let (b, reg) = setup();
     let mut scratch = b.create_draft(DraftId(1));
-    scratch.apply(Rev(0), titles(50), &reg).unwrap();
-    scratch.execute(title(51, 510), &reg).unwrap();
+    scratch.apply(Rev(0), titles(MAX), &reg).unwrap();
+    scratch.execute(title(MAX + 1, (MAX as i64 + 1) * 10), &reg).unwrap();
     let extra = scratch.export_state().edits[1].ops.clone();
     let mut s: DraftState = rt(&scratch.export_state());
-    // Fold the 51st command and its effect into the one batch transaction.
+    // Fold the extra command and its effect into the one batch transaction.
     let Intent::EditBatch { commands } = &mut s.edits[0].intent else {
         unreachable!()
     };
-    commands.push(title(51, 510));
+    commands.push(title(MAX + 1, (MAX as i64 + 1) * 10));
     s.edits[0].ops.ops.extend(extra.ops);
     s.edits.truncate(1);
     s.head = Rev(1);
     assert_eq!(
         Draft::restore(s, &b, &reg).map(|_| ()),
-        Err(RestoreError::BatchSize(51))
+        Err(RestoreError::BatchSize(MAX_BATCH_COMMANDS + 1))
     );
 }
 

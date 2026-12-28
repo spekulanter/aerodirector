@@ -1,0 +1,547 @@
+//! The FFmpeg filter graph of a film.
+//!
+//! Every number and name here comes from the typed render graph. Text written
+//! by a person or an AI never enters the graph: titles go to a subtitle file
+//! and colours to `.cube` files, both under fixed names beside the script, and
+//! FFmpeg runs in that folder.
+
+use crate::{
+    AudioMode, BackgroundMusicSpec, DecodeMode, MediaQuality, MediaResolver, RenderError,
+    RenderGraph, RenderSegment, RenderSettings, color::Grade, titles,
+};
+use aero_api::MediaDescriptor;
+use aero_core::{
+    ids::MediaId,
+    style::{Bars, ClipMotion, SpeedRamp},
+    time::Rational32,
+};
+use std::collections::BTreeMap;
+
+/// Length of the background music fade-out at the end of an export, capped at
+/// half the programme duration.
+const BGM_FADE_OUT_SECS: f64 = 2.0;
+/// Folder with the title fonts, beside the script.
+pub(crate) const FONTS: &str = "fonts";
+/// How much closer a digital move gets, in percent.
+const MOTION_PERCENT: u32 = 8;
+
+/// A filter graph and the small files it reads.
+pub(crate) struct Script {
+    pub graph: String,
+    /// File name beside the script and its text.
+    pub files: Vec<(String, String)>,
+    pub needs_fonts: bool,
+}
+
+/// Size of the picture being made.
+pub(crate) fn output_size(graph: &RenderGraph, settings: RenderSettings) -> (u32, u32) {
+    if settings == RenderSettings::Preview {
+        (1280, 720)
+    } else {
+        (graph.resolution.width, graph.resolution.height)
+    }
+}
+
+/// Whether the output has a sound track. Previews carry only the music.
+pub(crate) fn has_sound(
+    settings: RenderSettings,
+    audio: AudioMode,
+    bgm: Option<&BackgroundMusicSpec>,
+) -> bool {
+    audio == AudioMode::SourceAudio && (settings != RenderSettings::Preview || bgm.is_some())
+}
+
+/// Frames the clip at `index` plays past its own end, under the transition
+/// into the next clip.
+fn tail_frames(segments: &[RenderSegment], index: usize) -> u64 {
+    segments
+        .get(index + 1)
+        .map_or(0, |next| next.transition_in_frames.min(next.frame_count))
+}
+
+/// Colours of one clip together with the film's.
+fn grade(graph: &RenderGraph, segment: &RenderSegment) -> Grade {
+    Grade::new(
+        segment.adjust,
+        segment.look,
+        graph.adjust,
+        graph.look,
+        graph.finish.look_strength,
+    )
+}
+
+/// Whether the graph needs filters that work on frames in main memory.
+fn needs_software_frames(graph: &RenderGraph) -> bool {
+    !graph.titles.is_empty()
+        || graph.finish != aero_core::style::Finish::default()
+        || graph.segments.iter().enumerate().any(|(index, s)| {
+            (index > 0 && s.transition_in_frames > 0)
+                || s.motion != ClipMotion::None
+                || !grade(graph, s).is_neutral()
+        })
+}
+
+#[allow(
+    clippy::float_arithmetic,
+    reason = "FFmpeg takes these times in seconds; frame counts stay exact"
+)]
+pub(crate) fn build(
+    graph: &RenderGraph,
+    media: &[MediaDescriptor],
+    resolver: &dyn MediaResolver,
+    settings: RenderSettings,
+    decode_mode: DecodeMode,
+    audio: AudioMode,
+    bgm: Option<&BackgroundMusicSpec>,
+) -> Result<Script, RenderError> {
+    let quality = if settings == RenderSettings::Preview {
+        MediaQuality::Proxy
+    } else {
+        MediaQuality::Original
+    };
+    let by_id: BTreeMap<MediaId, &MediaDescriptor> = media.iter().map(|m| (m.id, m)).collect();
+    let mut videos = Vec::with_capacity(graph.segments.len());
+    for segment in &graph.segments {
+        let video = *by_id
+            .get(&segment.media_id)
+            .ok_or(RenderError::MissingMedia(segment.media_id))?;
+        resolver
+            .resolve(video, quality)
+            .ok_or(RenderError::MissingPath)?;
+        videos.push(video);
+    }
+    if decode_mode == DecodeMode::Cuda
+        && (needs_software_frames(graph) || videos.iter().any(|m| m.frame_rate != graph.frame_rate))
+    {
+        return Err(RenderError::IncompatibleDecodeMode(decode_mode));
+    }
+
+    let size = output_size(graph, settings);
+    let sound = has_sound(settings, audio, bgm);
+    let seconds = |frames: u64| {
+        frames as f64 * f64::from(graph.frame_rate.den) / f64::from(graph.frame_rate.num)
+    };
+    let mut steps: Vec<String> = Vec::new();
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut tables: BTreeMap<Grade, String> = BTreeMap::new();
+
+    for (i, (segment, video)) in graph.segments.iter().zip(&videos).enumerate() {
+        let grade = grade(graph, segment);
+        let table = if grade.is_neutral() {
+            None
+        } else {
+            let next = format!("look{}.cube", tables.len());
+            let name = tables.entry(grade).or_insert_with(|| {
+                files.push((next.clone(), grade.cube()));
+                next
+            });
+            Some(name.clone())
+        };
+        let chain = if decode_mode == DecodeMode::Cuda {
+            cuda_chain(segment, video, size)
+        } else {
+            picture_chain(
+                segment,
+                video,
+                size,
+                graph.frame_rate,
+                tail_frames(&graph.segments, i),
+                table.as_deref(),
+            )
+        };
+        steps.push(format!("[{i}:v:0]{chain}[v{i}]"));
+        if sound {
+            steps.push(sound_chain(
+                i,
+                segment,
+                video,
+                settings != RenderSettings::Preview,
+            ));
+        }
+    }
+
+    let finishing = finishing(graph, size, &mut files);
+    let film = if finishing.is_empty() {
+        "[outv]"
+    } else {
+        "[film]"
+    };
+    let count = graph.segments.len();
+    let labels = |kind: char| -> String { (0..count).map(|i| format!("[{kind}{i}]")).collect() };
+    let blended = graph
+        .segments
+        .iter()
+        .skip(1)
+        .any(|s| s.transition_in_frames > 0);
+    if blended {
+        join_with_transitions(graph, film, &seconds, &mut steps);
+        if sound {
+            steps.push(format!("{}concat=n={count}:v=0:a=1[outa]", labels('a')));
+        }
+    } else if sound {
+        let pairs: String = (0..count).map(|i| format!("[v{i}][a{i}]")).collect();
+        steps.push(format!("{pairs}concat=n={count}:v=1:a=1{film}[outa]"));
+    } else {
+        steps.push(format!("{}concat=n={count}:v=1:a=0{film}", labels('v')));
+    }
+
+    if let Some(music) = bgm.filter(|_| sound) {
+        let closing_fade = seconds(u64::from(graph.finish.fade_out_frames));
+        let total = seconds(graph.total_frames);
+        steps.push(format!(
+            "[{count}:a:0]{}[bgm]",
+            music_chain(music, total, closing_fade)
+        ));
+        // Mix music with clip audio: duration=first uses clip audio length,
+        // normalize=0 preserves original levels without renormalization.
+        steps.push("[outa][bgm]amix=inputs=2:duration=first:normalize=0[outa]".into());
+    }
+    if !finishing.is_empty() {
+        steps.push(format!("[film]{}[outv]", finishing.join(",")));
+    }
+    let mut text = steps.join(";\n");
+    text.push('\n');
+    Ok(Script {
+        graph: text,
+        files,
+        needs_fonts: !graph.titles.is_empty(),
+    })
+}
+
+/// One clip decoded on the graphics card and kept there.
+fn cuda_chain(s: &RenderSegment, m: &MediaDescriptor, (width, height): (u32, u32)) -> String {
+    let resize = if m.resolution.width == width && m.resolution.height == height {
+        String::new()
+    } else {
+        format!(
+            ",scale_cuda={width}:{height}:force_original_aspect_ratio=decrease,pad_cuda={width}:{height}:(ow-iw)/2:(oh-ih)/2"
+        )
+    };
+    format!(
+        "trim=end_frame={},setpts={}{resize}",
+        s.source_end_frame - s.source_first_frame,
+        video_setpts(s, m.frame_rate)
+    )
+}
+
+/// One clip: its frames retimed, fitted, moved and coloured. The result is
+/// `frame_count + tail` frames long.
+fn picture_chain(
+    s: &RenderSegment,
+    m: &MediaDescriptor,
+    (width, height): (u32, u32),
+    rate: Rational32,
+    tail: u64,
+    table: Option<&str>,
+) -> String {
+    let span = s.source_end_frame - s.source_first_frame;
+    let extra = extra_source_frames(s, m, rate, tail);
+    // A digital move enlarges the picture, so it starts from more pixels when
+    // the source has them.
+    let moving = s.motion != ClipMotion::None;
+    let (w, h) = if moving && m.resolution.width * 5 >= width * 6 {
+        (width / 8 * 10, height / 8 * 10)
+    } else {
+        (width, height)
+    };
+    let mut chain = format!(
+        "trim=end_frame={},setpts={},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps={}/{},format=yuv420p",
+        span + extra,
+        video_setpts(s, m.frame_rate),
+        rate.num,
+        rate.den,
+    );
+    let frames = s.frame_count + tail;
+    if tail > 0 {
+        // The last frame is held when the source ends before the transition.
+        chain.push_str(&format!(
+            ",tpad=stop_mode=clone:stop={tail},trim=end_frame={frames}"
+        ));
+    }
+    if moving {
+        chain.push_str(&format!(",{}", motion_filter(s.motion, frames)));
+        if (w, h) != (width, height) {
+            chain.push_str(&format!(",scale={width}:{height}"));
+        }
+    }
+    if let Some(name) = table {
+        chain.push_str(&format!(
+            ",setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709,format=gbrp10le,lut3d=file={name}:interp=tetrahedral,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"
+        ));
+    }
+    chain
+}
+
+/// Source frames after the clip's out point that the transition can use.
+fn extra_source_frames(s: &RenderSegment, m: &MediaDescriptor, rate: Rational32, tail: u64) -> i64 {
+    if tail == 0 {
+        return 0;
+    }
+    let end_speed = i128::from(s.speed_pct) * i128::from(100 + s.ramp.bend_pct()) / 100;
+    let wanted = i128::from(tail) * end_speed * i128::from(m.frame_rate.num) * i128::from(rate.den)
+        / (100 * i128::from(m.frame_rate.den) * i128::from(rate.num))
+        + 1;
+    let left = i128::from(m.frame_count) - i128::from(s.source_end_frame);
+    i64::try_from(wanted.min(left).max(0)).unwrap_or(0)
+}
+
+/// `setpts` expression that retimes a trimmed clip to its programme speed.
+/// Off normal speed the timestamps are rebuilt from the frame counter and the
+/// source rate, so container timestamp rounding cannot make `fps` pick frames
+/// unevenly.
+fn video_setpts(s: &RenderSegment, source: Rational32) -> String {
+    let (num, den, speed) = (source.num, source.den, s.speed_pct);
+    if s.ramp != SpeedRamp::None {
+        // Speed runs in a straight line from 1-k to 1+k of the average, so the
+        // source position is (1-k)u + ku² of the clip at the fraction u of its
+        // length. This is that curve solved for u. After the out point the
+        // clip keeps its final speed.
+        let span = s.source_end_frame - s.source_first_frame;
+        let length = format!("({span}*{den}*100/({num}*{speed}))");
+        let k = format!("({}/100)", s.ramp.bend_pct());
+        return format!(
+            "'if(lt(N,{span}),(sqrt((1-{k})*(1-{k})+4*{k}*N/{span})-(1-{k}))/(2*{k}),1+(N-{span})/({span}*(1+{k})))*{length}/TB'"
+        );
+    }
+    if speed == 100 {
+        "PTS-STARTPTS".to_string()
+    } else {
+        format!("N*{den}*100/({num}*{speed}*TB)")
+    }
+}
+
+/// A slow digital camera move over `frames` frames. The corners of the visible
+/// part move by fractions of a pixel, so the picture never steps.
+fn motion_filter(motion: ClipMotion, frames: u64) -> String {
+    let last = frames.saturating_sub(1).max(1);
+    let p = format!("min(on/{last},1)");
+    // Part of the width and height that is cut off, and where the visible part
+    // sits inside it (0.5 is the middle).
+    let most = format!("({MOTION_PERCENT}/{})", 100 + MOTION_PERCENT);
+    let (cut, x, y) = match motion {
+        ClipMotion::None => ("0".into(), "0.5".into(), "0.5".into()),
+        ClipMotion::PushIn => (format!("{most}*{p}"), "0.5".into(), "0.5".into()),
+        ClipMotion::PullOut => (format!("{most}*(1-{p})"), "0.5".into(), "0.5".into()),
+        ClipMotion::DriftLeft => (most, format!("(1-{p})"), "0.5".into()),
+        ClipMotion::DriftRight => (most, p, "0.5".into()),
+        ClipMotion::DriftUp => (most, "0.5".into(), format!("(1-{p})")),
+        ClipMotion::DriftDown => (most, "0.5".to_string(), p),
+    };
+    let left = format!("W*{cut}*{x}");
+    let right = format!("W-W*{cut}*(1-{x})");
+    let top = format!("H*{cut}*{y}");
+    let bottom = format!("H-H*{cut}*(1-{y})");
+    format!(
+        "perspective=x0='{left}':y0='{top}':x1='{right}':y1='{top}':x2='{left}':y2='{bottom}':x3='{right}':y3='{bottom}':interpolation=cubic:eval=frame"
+    )
+}
+
+/// Blend or cut the clips together. A transition runs over the first frames of
+/// its clip while the clip before plays on, so every cut stays on its frame.
+fn join_with_transitions(
+    graph: &RenderGraph,
+    film: &str,
+    seconds: &dyn Fn(u64) -> f64,
+    steps: &mut Vec<String>,
+) {
+    let last = graph.segments.len() - 1;
+    let mut before = "[v0]".to_string();
+    let mut frames = graph.segments[0].frame_count;
+    for (i, s) in graph.segments.iter().enumerate().skip(1) {
+        let out = if i == last {
+            film.to_string()
+        } else {
+            format!("[j{i}]")
+        };
+        let blend = s.transition_in_frames.min(s.frame_count);
+        if blend > 0 {
+            // The closed enum maps to a fixed filter name; no free-form text
+            // reaches FFmpeg.
+            steps.push(format!(
+                "{before}[v{i}]xfade=transition={}:duration={}:offset={}{out}",
+                s.transition_kind.xfade_name(),
+                seconds(blend),
+                seconds(frames),
+            ));
+        } else {
+            // concat outputs a 1/1000000 timebase, but a later xfade needs both
+            // inputs on the frame timebase, so conform the result with fps.
+            steps.push(format!(
+                "{before}[v{i}]concat=n=2:v=1:a=0,fps={}/{}{out}",
+                graph.frame_rate.num, graph.frame_rate.den
+            ));
+        }
+        frames += s.frame_count;
+        before = out;
+    }
+}
+
+/// The last pass over the whole film: corners, grain, fades, bars and titles.
+#[allow(
+    clippy::float_arithmetic,
+    reason = "filter strengths, no time or frame arithmetic"
+)]
+fn finishing(
+    graph: &RenderGraph,
+    (width, height): (u32, u32),
+    files: &mut Vec<(String, String)>,
+) -> Vec<String> {
+    let finish = graph.finish;
+    let mut filters = Vec::new();
+    if finish.vignette > 0 {
+        filters.push(format!(
+            "vignette=angle={:.4}",
+            0.75 * f64::from(finish.vignette) / 100.0
+        ));
+    }
+    if finish.grain > 0 {
+        filters.push(format!(
+            "noise=c0s={}:c0f=t+u",
+            (u32::from(finish.grain) * 24).div_ceil(100)
+        ));
+    }
+    if finish.fade_in_frames > 0 {
+        filters.push(format!("fade=t=in:s=0:n={}", finish.fade_in_frames));
+    }
+    if finish.fade_out_frames > 0 {
+        let start = graph
+            .total_frames
+            .saturating_sub(u64::from(finish.fade_out_frames));
+        filters.push(format!("fade=t=out:s={start}:n={}", finish.fade_out_frames));
+    }
+    let bar = bar_height(finish.bars, width, height);
+    if bar > 0 {
+        filters.push(format!("drawbox=x=0:y=0:w=iw:h={bar}:c=black:t=fill"));
+        filters.push(format!(
+            "drawbox=x=0:y=ih-{bar}:w=iw:h={bar}:c=black:t=fill"
+        ));
+    }
+    if !graph.titles.is_empty() {
+        files.push(("titles.ass".into(), titles::subtitles(&graph.titles)));
+        filters.push(format!("ass=filename=titles.ass:fontsdir={FONTS}"));
+    }
+    filters
+}
+
+/// Height of one black bar in pixels, always even.
+fn bar_height(bars: Bars, width: u32, height: u32) -> u32 {
+    let visible = match bars {
+        Bars::None => return 0,
+        Bars::Wide => width / 2,
+        Bars::Cinema => width * 100 / 239,
+    };
+    height.saturating_sub(visible) / 4 * 2
+}
+
+fn sound_chain(i: usize, s: &RenderSegment, m: &MediaDescriptor, own_sound: bool) -> String {
+    if !m.has_audio || !own_sound {
+        // No audio in source: synthesize silence of matching duration.
+        let duration_us = (i128::from(s.source_end_frame - s.source_first_frame)
+            * i128::from(m.frame_rate.den)
+            * 1_000_000
+            * 100
+            / i128::from(m.frame_rate.num)
+            / i128::from(s.speed_pct))
+        .max(1);
+        return format!(
+            "anullsrc=r=48000:cl=stereo,atrim=0:{}.{:04}[a{i}]",
+            duration_us / 1_000_000,
+            duration_us % 1_000_000 / 100
+        );
+    }
+    // Trim audio to match the video trim using time-based atrim. Compute in
+    // integer microseconds, preserving 100 µs precision (4 decimal places).
+    let at = |frame: i64| {
+        i128::from(frame) * i128::from(m.frame_rate.den) * 1_000_000 / i128::from(m.frame_rate.num)
+    };
+    let start = at(s.source_first_frame).max(0);
+    let end = at(s.source_end_frame).max(1);
+    let mut filters = format!(
+        "atrim=start={}.{:04}:end={}.{:04},asetpts=PTS-STARTPTS",
+        start / 1_000_000,
+        start % 1_000_000 / 100,
+        end / 1_000_000,
+        end % 1_000_000 / 100
+    );
+    if s.speed_pct != 100 {
+        // atempo keeps pitch but cannot go below half speed in one step.
+        let mut speed = s.speed_pct;
+        if speed < 50 {
+            filters.push_str(",atempo=0.50");
+            speed *= 2;
+        }
+        filters.push_str(&format!(
+            ",atempo={}.{:02},asetpts=PTS-STARTPTS",
+            speed / 100,
+            speed % 100
+        ));
+    }
+    if s.muted {
+        filters.push_str(",volume=0");
+    } else {
+        filters.push_str(&gain_and_fades(s));
+    }
+    format!("[{i}:a:0]{filters}[a{i}]")
+}
+
+#[allow(
+    clippy::float_arithmetic,
+    reason = "FFmpeg takes fade times in seconds"
+)]
+fn gain_and_fades(s: &RenderSegment) -> String {
+    let seconds = |t: aero_core::time::SeqTime| t.0 as f64 / 705_600_000.0;
+    let mut filters = String::new();
+    if s.audio_gain_db.abs() > f64::EPSILON {
+        filters.push_str(&format!(",volume={:.1}dB", s.audio_gain_db));
+    }
+    // 6 decimal places preserve sub-millisecond grid-aligned fades (1 sample at
+    // 48 kHz ≈ 0.000021 s). With 3 decimals, fades under 0.5 ms become d=0.000
+    // and are silently dropped.
+    if s.audio_fade_in.0 > 0 {
+        filters.push_str(&format!(
+            ",afade=t=in:st=0:d={:.6}",
+            seconds(s.audio_fade_in)
+        ));
+    }
+    if s.audio_fade_out.0 > 0 {
+        let length = seconds(s.audio_fade_out);
+        filters.push_str(&format!(
+            ",afade=t=out:st={:.6}:d={length:.6}",
+            seconds(s.duration) - length
+        ));
+    }
+    filters
+}
+
+/// The music from its start point, as long as the film and faded out with it.
+#[allow(
+    clippy::float_arithmetic,
+    reason = "FFmpeg takes these times in seconds"
+)]
+fn music_chain(music: &BackgroundMusicSpec, total: f64, closing_fade: f64) -> String {
+    let start = music.start.0 as f64 / 705_600_000.0;
+    let mut filters = if start > 0.0 {
+        format!("atrim={start:.6}:{:.6},asetpts=PTS-STARTPTS", start + total)
+    } else {
+        format!("atrim=0:{total:.6},asetpts=PTS-STARTPTS")
+    };
+    if music.volume_db.abs() > f64::EPSILON {
+        filters.push_str(&format!(",volume={:.1}dB", music.volume_db));
+    }
+    // Pad with silence if the music is shorter than the film, then trim to the
+    // exact film length because apad may extend beyond it.
+    filters.push_str(&format!(",apad,atrim=0:{total:.6},asetpts=PTS-STARTPTS"));
+    if start > 0.0 {
+        // Starting inside a track would click.
+        filters.push_str(",afade=t=in:st=0:d=0.05");
+    }
+    let fade = BGM_FADE_OUT_SECS.max(closing_fade).min(total / 2.0);
+    if fade > 0.0 {
+        filters.push_str(&format!(",afade=t=out:st={:.6}:d={fade:.6}", total - fade));
+    }
+    filters
+}
+
+#[cfg(test)]
+#[path = "script_tests.rs"]
+mod tests;

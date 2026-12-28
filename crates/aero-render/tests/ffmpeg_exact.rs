@@ -168,6 +168,9 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
         transition_in_frames: transition,
         transition_kind: aero_core::model::TransitionKind::Fade,
         look: Default::default(),
+        ramp: Default::default(),
+        motion: Default::default(),
+        adjust: Default::default(),
     };
     let graph = RenderGraph {
         frame_rate: rate,
@@ -176,14 +179,13 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
             height: 64,
         },
         segments: vec![segment(0, 30, 0), segment(30, 30, 24)],
-        // Correct dissolve contract: xfade overlaps the previous clip.
-        // offset_frames = prev_frames - transition = 30 - 24 = 6 frames.
-        // offset_secs = 6 frames / 30 fps = 0.2 seconds.
-        // output = offset + transition = 6 + 24 = 30 from first xfade step,
-        // plus remaining second-clip frames: 30 - 24 = 6.
-        // Total = 30 + 6 = 36 = sum(frame_counts) - sum(transitions) = 60 - 24.
-        total_frames: 36,
+        // The dissolve runs over the first frames of its clip, so the film is
+        // as long as its clips together.
+        total_frames: 60,
         look: Default::default(),
+        adjust: Default::default(),
+        finish: Default::default(),
+        titles: Vec::new(),
     };
     let media = vec![descriptor(&source, rate, Rational32::new(1, 30))];
     let script = dir.join("dissolve.filter");
@@ -210,6 +212,7 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
         }
     }
     let child = ffmpeg_command(&spec.program, spec.args.clone())
+        .current_dir(spec.cwd.as_ref().unwrap())
         .output()
         .unwrap();
     assert!(
@@ -220,8 +223,8 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
     assert_eq!(frame_md5(&ff, &output).len(), graph.total_frames as usize);
     let filter = std::fs::read_to_string(script).unwrap();
     assert!(filter.contains("xfade=transition=fade"));
-    // xfade offset is in SECONDS, not frames: 6 frames / 30 fps = 0.2s
-    assert!(filter.contains("offset=0.2"));
+    // xfade offset is in SECONDS, not frames: the cut at 30 frames / 30 fps.
+    assert!(filter.contains("offset=1"));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -268,6 +271,9 @@ fn ffmpeg_dissolve_after_a_plain_cut_keeps_matching_timebases() {
         transition_in_frames: transition,
         transition_kind: aero_core::model::TransitionKind::Fade,
         look: Default::default(),
+        ramp: Default::default(),
+        motion: Default::default(),
+        adjust: Default::default(),
     };
     let graph = RenderGraph {
         frame_rate: rate,
@@ -276,14 +282,13 @@ fn ffmpeg_dissolve_after_a_plain_cut_keeps_matching_timebases() {
             height: 64,
         },
         segments: vec![segment(0, 30, 0), segment(30, 30, 0), segment(60, 30, 12)],
-        // Correct dissolve contract: xfade overlaps the previous clip.
-        // offset_frames = prev_frames - transition = 30 - 24 = 6 frames.
-        // offset_secs = 6 frames / 30 fps = 0.2 seconds.
-        // output = offset + transition = 6 + 24 = 30 from first xfade step,
-        // plus remaining second-clip frames: 30 - 24 = 6.
-        // Total = 30 + 6 = 36 = sum(frame_counts) - sum(transitions) = 60 - 24.
-        total_frames: 78,
+        // The dissolve runs over the first frames of its clip, so the film is
+        // as long as its clips together.
+        total_frames: 90,
         look: Default::default(),
+        adjust: Default::default(),
+        finish: Default::default(),
+        titles: Vec::new(),
     };
     let media = vec![descriptor(&source, rate, Rational32::new(1, 30))];
     let script = dir.join("mixed.filter");
@@ -310,6 +315,7 @@ fn ffmpeg_dissolve_after_a_plain_cut_keeps_matching_timebases() {
         }
     }
     let child = ffmpeg_command(&spec.program, spec.args.clone())
+        .current_dir(spec.cwd.as_ref().unwrap())
         .output()
         .unwrap();
     assert!(
@@ -397,10 +403,16 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
                 transition_in_frames: if i == 0 { 0 } else { 6 },
                 transition_kind: aero_core::model::TransitionKind::Fade,
                 look: Default::default(),
+                ramp: Default::default(),
+                motion: Default::default(),
+                adjust: Default::default(),
             })
             .collect(),
-        total_frames: 78,
+        total_frames: 90,
         look: Default::default(),
+        adjust: Default::default(),
+        finish: Default::default(),
+        titles: Vec::new(),
     };
     let mut media_descriptor = descriptor(&source, rate, Rational32::new(1, 30));
     // Deliberately silent source audio verifies that the BGM still makes it
@@ -420,6 +432,7 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
         Some(&BackgroundMusicSpec {
             file_path: soundtrack.clone(),
             volume_db: -6.0,
+            start: SeqTime::ZERO,
         }),
     )
     .unwrap();
@@ -447,6 +460,7 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
         }
     }
     let child = ffmpeg_command(&spec.program, spec.args.clone())
+        .current_dir(spec.cwd.as_ref().unwrap())
         .output()
         .unwrap();
     assert!(
@@ -454,14 +468,11 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
         "{}",
         String::from_utf8_lossy(&child.stderr)
     );
-    assert_eq!(frame_md5(&ff, &dir.join("mix.mp4")).len(), 78);
+    assert_eq!(frame_md5(&ff, &dir.join("mix.mp4")).len(), 90);
     let graph_script = std::fs::read_to_string(dir.join("mix.filter")).unwrap();
     assert!(graph_script.contains("[3:a:0]"));
     assert_eq!(graph_script.matches("xfade=transition=fade").count(), 2);
-    // Transition overlaps shorten the video, so the audio concat is trimmed to
-    // the video timeline extent before the BGM mix.
-    assert!(graph_script.contains("concat=n=3:v=0:a=1[aconc]"));
-    assert!(graph_script.contains("[aconc]atrim=end="));
+    assert!(graph_script.contains("concat=n=3:v=0:a=1[outa]"));
     let probe = ffmpeg_command(
         &ff,
         ["-v", "error", "-i"]
@@ -552,6 +563,9 @@ fn ffmpeg_cut_reorder_is_frame_exact() {
             transition_in_frames: 0,
             transition_kind: aero_core::model::TransitionKind::Fade,
             look: Default::default(),
+            ramp: Default::default(),
+            motion: Default::default(),
+            adjust: Default::default(),
         });
         let _ = index;
     }
@@ -564,6 +578,9 @@ fn ffmpeg_cut_reorder_is_frame_exact() {
         segments: segs,
         total_frames: 30,
         look: Default::default(),
+        adjust: Default::default(),
+        finish: Default::default(),
+        titles: Vec::new(),
     };
     let media = vec![descriptor(
         &source,
@@ -682,6 +699,9 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
         transition_in_frames: 0,
         transition_kind: aero_core::model::TransitionKind::Fade,
         look: Default::default(),
+        ramp: Default::default(),
+        motion: Default::default(),
+        adjust: Default::default(),
     };
     let graph = RenderGraph {
         frame_rate: Rational32::new(30_000, 1001),
@@ -692,6 +712,9 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
         segments: vec![segment],
         total_frames: 30,
         look: Default::default(),
+        adjust: Default::default(),
+        finish: Default::default(),
+        titles: Vec::new(),
     };
     let media = vec![descriptor(
         &source,
@@ -722,6 +745,7 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
         }
     }
     let child = ffmpeg_command(&spec.program, spec.args.clone())
+        .current_dir(spec.cwd.as_ref().unwrap())
         .output()
         .unwrap();
     assert!(
@@ -802,6 +826,9 @@ fn ffmpeg_deep_seek_is_frame_exact() {
         transition_in_frames: 0,
         transition_kind: aero_core::model::TransitionKind::Fade,
         look: Default::default(),
+        ramp: Default::default(),
+        motion: Default::default(),
+        adjust: Default::default(),
     };
     let graph = RenderGraph {
         frame_rate: Rational32::new(30_000, 1001),
@@ -812,6 +839,9 @@ fn ffmpeg_deep_seek_is_frame_exact() {
         segments: vec![segment],
         total_frames: count as u64,
         look: Default::default(),
+        adjust: Default::default(),
+        finish: Default::default(),
+        titles: Vec::new(),
     };
     let mut media = vec![descriptor(
         &source,
@@ -915,6 +945,9 @@ fn export_speed(
         transition_in_frames: 0,
         transition_kind: aero_core::model::TransitionKind::Fade,
         look: Default::default(),
+        ramp: Default::default(),
+        motion: Default::default(),
+        adjust: Default::default(),
     };
     let graph = RenderGraph {
         frame_rate: Rational32::new(30, 1),
@@ -925,6 +958,9 @@ fn export_speed(
         segments: vec![segment],
         total_frames: seq_frames as u64,
         look: Default::default(),
+        adjust: Default::default(),
+        finish: Default::default(),
+        titles: Vec::new(),
     };
     let mut media = vec![descriptor(
         source,
@@ -1076,6 +1112,9 @@ fn ffmpeg_renders_every_transition_and_look() {
             transition_in_frames: transition,
             transition_kind: kind,
             look: Default::default(),
+            ramp: Default::default(),
+            motion: Default::default(),
+            adjust: Default::default(),
         };
         let graph = RenderGraph {
             frame_rate: rate,
@@ -1084,8 +1123,11 @@ fn ffmpeg_renders_every_transition_and_look() {
                 height: 64,
             },
             segments: vec![segment(0, 30, 0), segment(30, 30, 0), segment(60, 30, 10)],
-            total_frames: 80,
+            total_frames: 90,
             look,
+            adjust: Default::default(),
+            finish: Default::default(),
+            titles: Vec::new(),
         };
         let media = vec![descriptor(&source, rate, Rational32::new(1, 30))];
         let output = dir.join(format!("{name}.mkv"));
@@ -1111,6 +1153,7 @@ fn ffmpeg_renders_every_transition_and_look() {
             }
         }
         let child = ffmpeg_command(&spec.program, spec.args.clone())
+            .current_dir(spec.cwd.as_ref().unwrap())
             .output()
             .unwrap();
         assert!(
@@ -1118,7 +1161,7 @@ fn ffmpeg_renders_every_transition_and_look() {
             "{name}: {}",
             String::from_utf8_lossy(&child.stderr)
         );
-        assert_eq!(frame_md5(&ff, &output).len(), 80, "{name}");
+        assert_eq!(frame_md5(&ff, &output).len(), 90, "{name}");
     };
     for kind in aero_core::model::TransitionKind::ALL {
         render(

@@ -16,7 +16,7 @@ pub enum SourceMapError {
     TimeBaseMismatch,
     #[error("source range or presentation intervals are malformed")]
     InvalidRange,
-    #[error("clip speed must be between 50% and 200%")]
+    #[error("clip speed must be between 25% and 800%")]
     InvalidSpeed,
 }
 
@@ -117,8 +117,8 @@ impl ExactTime {
 }
 
 pub const SPEED_NORMAL_PCT: u16 = 100;
-pub const SPEED_MIN_PCT: u16 = 50;
-pub const SPEED_MAX_PCT: u16 = 200;
+pub const SPEED_MIN_PCT: u16 = 25;
+pub const SPEED_MAX_PCT: u16 = 800;
 
 fn normal_speed() -> u16 {
     SPEED_NORMAL_PCT

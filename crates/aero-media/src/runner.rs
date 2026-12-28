@@ -24,6 +24,8 @@ pub struct ProcessSpec {
     pub args: Vec<OsString>,
     /// Explicit environment overrides added to the inherited environment.
     pub env: Vec<(OsString, OsString)>,
+    /// Folder to run in; `None` keeps this process's own.
+    pub cwd: Option<PathBuf>,
     pub timeout: Duration,
     pub capture_limit: usize,
 }
@@ -34,6 +36,7 @@ impl ProcessSpec {
             program: program.into(),
             args: Vec::new(),
             env: Vec::new(),
+            cwd: None,
             timeout,
             capture_limit: DEFAULT_CAPTURE_LIMIT,
         }
@@ -127,6 +130,15 @@ pub enum RunError {
     Cancelled,
 }
 
+/// The program in its folder; arguments and streams are up to the caller.
+fn command(spec: &ProcessSpec) -> Command {
+    let mut command = Command::new(&spec.program);
+    if let Some(folder) = &spec.cwd {
+        command.current_dir(folder);
+    }
+    command
+}
+
 /// Launches processes. Implemented by [`SystemRunner`] and by fakes in tests.
 pub trait ProcessRunner {
     fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, RunError>;
@@ -158,7 +170,7 @@ impl ProcessRunner for SystemRunner {
     fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, RunError> {
         let program = spec.program.display().to_string();
         let start = Instant::now();
-        let mut child = Command::new(&spec.program)
+        let mut child = command(spec)
             .args(&spec.args)
             .envs(spec.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null())
@@ -195,7 +207,7 @@ impl ProcessRunner for SystemRunner {
         use std::sync::mpsc;
         let program = spec.program.display().to_string();
         let start = Instant::now();
-        let mut child = Command::new(&spec.program)
+        let mut child = command(spec)
             .args(&spec.args)
             .envs(spec.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null())

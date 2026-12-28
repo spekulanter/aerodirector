@@ -506,6 +506,9 @@ fn default_export_is_silent() {
         transition_in_frames: 0,
         transition_kind: aero_core::model::TransitionKind::Fade,
         look: Default::default(),
+        ramp: Default::default(),
+        motion: Default::default(),
+        adjust: Default::default(),
     };
 
     let graph = RenderGraph {
@@ -517,6 +520,9 @@ fn default_export_is_silent() {
         segments: vec![segment],
         total_frames: 30,
         look: Default::default(),
+        adjust: Default::default(),
+        finish: Default::default(),
+        titles: Vec::new(),
     };
 
     let media = vec![MediaDescriptor {
@@ -609,6 +615,9 @@ fn source_audio_export_includes_audio_stream() {
         transition_in_frames: 0,
         transition_kind: aero_core::model::TransitionKind::Fade,
         look: Default::default(),
+        ramp: Default::default(),
+        motion: Default::default(),
+        adjust: Default::default(),
     };
 
     let graph = RenderGraph {
@@ -620,6 +629,9 @@ fn source_audio_export_includes_audio_stream() {
         segments: vec![segment],
         total_frames: 30,
         look: Default::default(),
+        adjust: Default::default(),
+        finish: Default::default(),
+        titles: Vec::new(),
     };
 
     let media = vec![MediaDescriptor {
@@ -736,6 +748,9 @@ fn mixed_audio_timeline_synthesizes_silence() {
         transition_in_frames: 0,
         transition_kind: aero_core::model::TransitionKind::Fade,
         look: Default::default(),
+        ramp: Default::default(),
+        motion: Default::default(),
+        adjust: Default::default(),
     };
 
     let segment2 = RenderSegment {
@@ -756,6 +771,9 @@ fn mixed_audio_timeline_synthesizes_silence() {
         transition_in_frames: 0,
         transition_kind: aero_core::model::TransitionKind::Fade,
         look: Default::default(),
+        ramp: Default::default(),
+        motion: Default::default(),
+        adjust: Default::default(),
     };
 
     let graph = RenderGraph {
@@ -767,6 +785,9 @@ fn mixed_audio_timeline_synthesizes_silence() {
         segments: vec![segment1, segment2],
         total_frames: 60,
         look: Default::default(),
+        adjust: Default::default(),
+        finish: Default::default(),
+        titles: Vec::new(),
     };
 
     let media = vec![
@@ -977,6 +998,9 @@ fn audio_trim_matches_video_trim() {
         transition_in_frames: 0,
         transition_kind: aero_core::model::TransitionKind::Fade,
         look: Default::default(),
+        ramp: Default::default(),
+        motion: Default::default(),
+        adjust: Default::default(),
     };
 
     let graph = RenderGraph {
@@ -988,6 +1012,9 @@ fn audio_trim_matches_video_trim() {
         segments: vec![segment],
         total_frames: 30,
         look: Default::default(),
+        adjust: Default::default(),
+        finish: Default::default(),
+        titles: Vec::new(),
     };
 
     let media = vec![MediaDescriptor {
@@ -1101,6 +1128,9 @@ fn audio_trim_with_offset_over_one_second() {
         transition_in_frames: 0,
         transition_kind: aero_core::model::TransitionKind::Fade,
         look: Default::default(),
+        ramp: Default::default(),
+        motion: Default::default(),
+        adjust: Default::default(),
     };
 
     let graph = RenderGraph {
@@ -1112,6 +1142,9 @@ fn audio_trim_with_offset_over_one_second() {
         segments: vec![segment],
         total_frames: 30,
         look: Default::default(),
+        adjust: Default::default(),
+        finish: Default::default(),
+        titles: Vec::new(),
     };
 
     let media = vec![MediaDescriptor {
@@ -1247,6 +1280,9 @@ fn render_with_audio_params(
         transition_in_frames: 0,
         transition_kind: aero_core::model::TransitionKind::Fade,
         look: Default::default(),
+        ramp: Default::default(),
+        motion: Default::default(),
+        adjust: Default::default(),
     };
 
     let graph = RenderGraph {
@@ -1258,6 +1294,9 @@ fn render_with_audio_params(
         segments: vec![segment],
         total_frames: frames as u64,
         look: Default::default(),
+        adjust: Default::default(),
+        finish: Default::default(),
+        titles: Vec::new(),
     };
 
     let media = vec![MediaDescriptor {
@@ -1495,6 +1534,9 @@ fn sub_millisecond_fade_preserved_in_filter_script() {
         transition_in_frames: 0,
         transition_kind: aero_core::model::TransitionKind::Fade,
         look: Default::default(),
+        ramp: Default::default(),
+        motion: Default::default(),
+        adjust: Default::default(),
     };
 
     let graph = RenderGraph {
@@ -1506,6 +1548,9 @@ fn sub_millisecond_fade_preserved_in_filter_script() {
         segments: vec![segment],
         total_frames: frames as u64,
         look: Default::default(),
+        adjust: Default::default(),
+        finish: Default::default(),
+        titles: Vec::new(),
     };
 
     let media = vec![MediaDescriptor {

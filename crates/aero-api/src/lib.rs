@@ -5,13 +5,18 @@ use aero_core::{
     ids::{ClipId, DraftId, MediaId, ProjectId, TrackId},
     model::{
         ClipContent, MediaInfo, MediaRegistry, PinnedRange, Project, SourceRule, SourceRuleKind,
-        V1, validate,
+        T1, V1, validate,
     },
     protection::{ProtectionViolation, check_automatic_result},
     snapshot::{SnapshotHash, snapshot_hash},
     source::{ExactTime, SourceMap},
+    style::{ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign},
     time::{FLICKS_PER_SECOND, FrameRate, Rational32, SeqRange, SeqTime, SrcTime},
 };
+mod notes;
+use notes::ShotNotes;
+pub use notes::{NoteError, ShotNote, ShotRole};
+
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -160,14 +165,55 @@ pub enum EditRequest {
         clip_id: ClipId,
         look: aero_core::model::CreativeLook,
     },
-    /// Set or clear the project-level background music track.
+    /// Set the speed change inside one clip around its own speed.
+    SetSpeedRamp {
+        clip_id: ClipId,
+        ramp: SpeedRamp,
+    },
+    /// Set the slow digital camera move of one clip.
+    SetMotion {
+        clip_id: ClipId,
+        motion: ClipMotion,
+    },
+    /// Set the colour adjustments of one clip.
+    SetClipAdjust {
+        clip_id: ClipId,
+        adjust: ColorAdjust,
+    },
+    /// Put a title over the picture from `at` for `duration`.
+    AddTitle {
+        clip_id: ClipId,
+        text: String,
+        design: TitleDesign,
+        at: SeqTime,
+        duration: SeqTime,
+    },
+    /// Change what a title says and how it looks.
+    SetTitle {
+        clip_id: ClipId,
+        text: String,
+        design: TitleDesign,
+    },
     /// Set the project-wide creative look (rendered into preview and export).
     SetLook {
         look: aero_core::model::CreativeLook,
     },
+    /// Set the project-wide colour adjustments.
+    SetAdjust {
+        adjust: ColorAdjust,
+    },
+    /// Set look strength, grain, vignette, bars and the opening and closing
+    /// fades of the whole film.
+    SetFinish {
+        finish: Finish,
+    },
+    /// Set or clear the project-level background music track.
     SetBackgroundMusic {
         file_path: Option<String>,
         volume_db: f64,
+        /// Where in the track the film starts.
+        #[serde(default)]
+        start: SeqTime,
     },
 }
 
@@ -202,11 +248,48 @@ pub struct TimelineClip {
     pub transition_kind: aero_core::model::TransitionKind,
     #[serde(default)]
     pub look: aero_core::model::CreativeLook,
+    #[serde(default)]
+    pub ramp: SpeedRamp,
+    #[serde(default)]
+    pub motion: ClipMotion,
+    #[serde(default)]
+    pub adjust: ColorAdjust,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct TimelineTitle {
+    pub clip_id: ClipId,
+    pub text: String,
+    pub design: TitleDesign,
+    pub sequence_start: SeqTime,
+    pub duration: SeqTime,
+    pub protected: bool,
+}
+/// What applies to the whole film.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct FilmStyle {
+    pub look: aero_core::model::CreativeLook,
+    pub adjust: ColorAdjust,
+    pub finish: Finish,
+    pub music: Option<FilmMusic>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct FilmMusic {
+    /// File name in the music library.
+    pub file: String,
+    pub volume_db: f64,
+    pub start: SeqTime,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TimelineView {
     pub clips: Vec<TimelineClip>,
+    #[serde(default)]
+    pub titles: Vec<TimelineTitle>,
+    #[serde(default)]
+    pub style: FilmStyle,
     pub pinned_ranges: Vec<PinnedRange>,
     pub source_rules: Vec<SourceRule>,
 }
@@ -226,6 +309,8 @@ pub enum SessionError {
     UnknownMedia(MediaId),
     #[error("invalid source range")]
     InvalidSourceRange,
+    #[error("{0} is not a title")]
+    NotATitle(ClipId),
     #[error("source duration cannot be represented in sequence flicks")]
     InexactDuration,
     /// A mixed-rate source window shorter than one frame-lattice step: it
@@ -262,6 +347,8 @@ pub enum SessionError {
     UnknownFormatVersion(u32),
     #[error("project file has invalid core/media state: {0}")]
     InvalidProject(String),
+    #[error(transparent)]
+    Note(#[from] NoteError),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -272,8 +359,13 @@ struct ProjectFile {
     media: Vec<MediaDescriptor>,
     ui: serde_json::Value,
     resolution: Resolution,
+    /// What is on the shots; added in version 3.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<ShotNote>,
 }
-const FORMAT_VERSION: u32 = 2;
+/// 1: before protection. 2: protection, pins and source rules. 3: shot notes,
+/// titles with a design, ramps, digital moves, colour adjustments and finish.
+const FORMAT_VERSION: u32 = 3;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 pub struct ProjectSession {
@@ -282,6 +374,7 @@ pub struct ProjectSession {
     media: Vec<MediaDescriptor>,
     resolution: Resolution,
     ui: serde_json::Value,
+    notes: ShotNotes,
 }
 
 impl ProjectSession {
@@ -295,6 +388,7 @@ impl ProjectSession {
             media: Vec::new(),
             resolution,
             ui: serde_json::Value::Null,
+            notes: ShotNotes::default(),
         }
     }
     pub fn register_media(&mut self, descriptor: MediaDescriptor) -> Result<(), SessionError> {
@@ -414,6 +508,10 @@ impl ProjectSession {
             | EditRequest::ReplaceSource { clip_id, .. }
             | EditRequest::SetSpeed { clip_id, .. }
             | EditRequest::SetClipLook { clip_id, .. }
+            | EditRequest::SetSpeedRamp { clip_id, .. }
+            | EditRequest::SetMotion { clip_id, .. }
+            | EditRequest::SetClipAdjust { clip_id, .. }
+            | EditRequest::SetTitle { clip_id, .. }
             | EditRequest::Move { clip_id, .. }
             | EditRequest::Reorder { clip_id, .. } => vec![*clip_id],
             EditRequest::RippleDelete { track_id, range } => project
@@ -564,13 +662,59 @@ impl ProjectSession {
                 clip: clip_id,
                 look,
             },
+            EditRequest::SetSpeedRamp { clip_id, ramp } => Command::SetSpeedRamp {
+                clip: clip_id,
+                ramp,
+            },
+            EditRequest::SetMotion { clip_id, motion } => Command::SetMotion {
+                clip: clip_id,
+                motion,
+            },
+            EditRequest::SetClipAdjust { clip_id, adjust } => Command::SetClipAdjust {
+                clip: clip_id,
+                adjust,
+            },
+            EditRequest::AddTitle {
+                clip_id,
+                text,
+                design,
+                at,
+                duration,
+            } => Command::AddClip {
+                track: T1,
+                clip_id,
+                content: ClipContent::Title { text, design },
+                start: at,
+                duration,
+                protected: true,
+            },
+            EditRequest::SetTitle {
+                clip_id,
+                text,
+                design,
+            } => {
+                if !base
+                    .find_clip(clip_id)
+                    .is_some_and(|(_, c)| matches!(c.content, ClipContent::Title { .. }))
+                {
+                    return Err(SessionError::NotATitle(clip_id));
+                }
+                Command::ReplaceContent {
+                    clip: clip_id,
+                    content: ClipContent::Title { text, design },
+                }
+            }
             EditRequest::SetLook { look } => Command::SetLook { look },
+            EditRequest::SetAdjust { adjust } => Command::SetAdjust { adjust },
+            EditRequest::SetFinish { finish } => Command::SetFinish { finish },
             EditRequest::SetBackgroundMusic {
                 file_path,
                 volume_db,
+                start,
             } => Command::SetBackgroundMusic {
                 file_path: file_path.map(std::path::PathBuf::from),
                 volume_db,
+                start,
             },
         })
     }
@@ -722,6 +866,36 @@ impl ProjectSession {
     pub fn media_list(&self) -> &[MediaDescriptor] {
         &self.media
     }
+    /// Notes about what is on the shots, by media and position.
+    pub fn shot_notes(&self) -> &[ShotNote] {
+        self.notes.all()
+    }
+    /// Add notes, replacing earlier ones about the same part of the footage.
+    /// Like the media list, notes describe the footage and not the film, so
+    /// they are not part of undo.
+    pub fn note_shots(&mut self, notes: Vec<ShotNote>) -> Result<(), SessionError> {
+        self.notes = self.notes.with(notes, &self.media)?;
+        Ok(())
+    }
+    /// What applies to the whole film: look, colours, finish and music.
+    pub fn style(&self) -> FilmStyle {
+        let project = self.branch.project();
+        FilmStyle {
+            look: project.look,
+            adjust: project.adjust,
+            finish: project.finish,
+            music: project.background_music.as_ref().map(|music| FilmMusic {
+                file: music
+                    .file_path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                volume_db: music.volume_db,
+                start: music.start,
+            }),
+        }
+    }
     pub fn look(&self) -> aero_core::model::CreativeLook {
         self.branch.project().look
     }
@@ -730,8 +904,19 @@ impl ProjectSession {
     }
     pub fn timeline_view(&self) -> Result<TimelineView, SessionError> {
         let mut clips = Vec::new();
+        let mut titles = Vec::new();
         for track in &self.branch.project().tracks {
             for clip in track.ordered() {
+                if let ClipContent::Title { text, design } = &clip.content {
+                    titles.push(TimelineTitle {
+                        clip_id: clip.id,
+                        text: text.clone(),
+                        design: design.clone(),
+                        sequence_start: clip.seq.start,
+                        duration: clip.duration(),
+                        protected: clip.protected,
+                    });
+                }
                 if let ClipContent::Media { media, source } = &clip.content {
                     let source_in = source
                         .mapped_time(SeqTime::ZERO)
@@ -755,6 +940,9 @@ impl ProjectSession {
                         transition_in_frames: clip.transition_in_frames,
                         transition_kind: clip.transition_kind,
                         look: clip.look,
+                        ramp: clip.ramp,
+                        motion: clip.motion,
+                        adjust: clip.adjust,
                     });
                 }
             }
@@ -762,6 +950,8 @@ impl ProjectSession {
         let project = self.branch.project();
         Ok(TimelineView {
             clips,
+            titles,
+            style: self.style(),
             pinned_ranges: project.pinned_ranges.clone(),
             source_rules: project.source_rules.clone(),
         })
@@ -800,6 +990,7 @@ impl ProjectSession {
                     media: self.media.clone(),
                     ui: self.ui.clone(),
                     resolution: self.resolution,
+                    notes: self.notes.all().to_vec(),
                 },
             )?;
             writer.flush()?;
@@ -825,7 +1016,7 @@ impl ProjectSession {
             .ok_or_else(|| {
                 SessionError::InvalidProject("missing or invalid format_version".into())
             })?;
-        if version != FORMAT_VERSION && version != 1 {
+        if !(1..=FORMAT_VERSION).contains(&version) {
             return Err(SessionError::UnknownFormatVersion(version));
         }
         if version == 1 && has_v2_fields(&value) {
@@ -842,9 +1033,11 @@ impl ProjectSession {
             registry.insert(media_info(m)?);
         }
         validate(&file.core, &registry).map_err(|e| SessionError::InvalidProject(e.to_string()))?;
+        let notes = ShotNotes::default().with(file.notes, &file.media)?;
         let branch = Branch::new(file.core, &registry)
             .map_err(|e| SessionError::InvalidProject(e.to_string()))?;
         Ok(Self {
+            notes,
             branch,
             registry,
             media: file.media,
@@ -1340,13 +1533,13 @@ mod tests {
             s.apply_batch(Rev(0), vec![]),
             Err(SessionError::Batch(BatchError::Empty))
         ));
-        let many: Vec<EditRequest> = (1..=51u64).map(|i| append(i, 1)).collect();
+        let many: Vec<EditRequest> = (1..=MAX_BATCH_COMMANDS as u64 + 1)
+            .map(|i| append(i, 1))
+            .collect();
         assert!(matches!(
             s.apply_batch(Rev(0), many),
-            Err(SessionError::Batch(BatchError::TooMany {
-                count: 51,
-                max: 50
-            }))
+            Err(SessionError::Batch(BatchError::TooMany { count, max: MAX_BATCH_COMMANDS }))
+                if count == MAX_BATCH_COMMANDS + 1
         ));
         assert_eq!(s.snapshot_hash(), before);
         assert_eq!(s.revision_state().revision, Rev(0));
@@ -1443,10 +1636,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("aero-api-version-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("project.json");
-        fs::write(&path, r#"{"format_version":3,"core":{},"media":[],"ui":null,"resolution":{"width":1,"height":1}}"#).unwrap();
+        fs::write(&path, r#"{"format_version":4,"core":{},"media":[],"ui":null,"resolution":{"width":1,"height":1}}"#).unwrap();
         assert!(matches!(
             ProjectSession::open(&path),
-            Err(SessionError::UnknownFormatVersion(3))
+            Err(SessionError::UnknownFormatVersion(4))
         ));
         fs::remove_dir_all(dir).unwrap();
     }

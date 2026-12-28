@@ -4,7 +4,7 @@ use aero_core::{
     history::Rev,
     ids::{ClipId, MediaId, ProjectId},
     source::ExactTime,
-    time::{FrameRate, Rational32, SrcTime},
+    time::{FrameRate, Rational32, SeqTime, SrcTime},
 };
 use aero_media::runner::{
     Captured, ProcessOutput, ProcessRunner, ProcessSpec, RunError, Termination,
@@ -282,6 +282,7 @@ fn missing_background_music_is_skipped_with_warning() {
         Some(&BackgroundMusicSpec {
             file_path: fixture.dir.join("missing-audio.wav"),
             volume_db: -6.0,
+            start: SeqTime::ZERO,
         }),
         |_| {},
     )
@@ -354,6 +355,7 @@ fn unrelated_render_error_does_not_retry_without_music_or_warn_about_music() {
         Some(&BackgroundMusicSpec {
             file_path: soundtrack,
             volume_db: -6.0,
+            start: SeqTime::ZERO,
         }),
         |_| {},
     );

@@ -30,6 +30,7 @@ fn report() -> (MediaId, aero_analysis::AnalysisReport) {
     (
         MediaId(1),
         aero_analysis::AnalysisReport {
+            shots: Vec::new(),
             version: aero_analysis::REPORT_VERSION,
             frame_rate: aero_analysis::FrameRate {
                 num: 30_000,

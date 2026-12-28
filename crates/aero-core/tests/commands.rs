@@ -270,9 +270,7 @@ fn free_track_rejects_overlap_and_misalignment() {
 fn track_kind_compatibility() {
     let reg = registry();
     let mut b = Branch::new(new_project(RATE), &reg).unwrap();
-    let title = ClipContent::Title {
-        text: "Hello".into(),
-    };
+    let title = ClipContent::title("Hello");
     let err = b
         .execute(
             Command::AddClip {
@@ -923,9 +921,7 @@ fn clips_may_end_at_but_not_past_the_24h_cap() {
     let f = FrameRate::Fps25.frame_flicks();
     let cap = aero_core::time::MAX_SEQUENCE_FLICKS;
     assert_eq!(cap % f, 0);
-    let title = |id| ClipContent::Title {
-        text: format!("{id}"),
-    };
+    let title = |id| ClipContent::title(format!("{id}"));
     let ok = Command::AddClip {
         track: T1,
         clip_id: ClipId(1),

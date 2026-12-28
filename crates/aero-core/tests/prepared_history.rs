@@ -16,9 +16,7 @@ fn add(id: u64) -> Command {
     Command::AddClip {
         track: T1,
         clip_id: ClipId(id),
-        content: ClipContent::Title {
-            text: format!("title {id}"),
-        },
+        content: ClipContent::title(format!("title {id}")),
         start: SeqTime(FrameRate::Fps25.frame_flicks() * (id as i64) * 3),
         duration: SeqTime(FrameRate::Fps25.frame_flicks()),
         protected: true,

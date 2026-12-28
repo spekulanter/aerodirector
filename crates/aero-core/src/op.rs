@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{ClipId, TrackId};
 use crate::model::{BackgroundMusic, Clip, CreativeLook, PinnedRange, Project, SourceRule};
+use crate::style::{ColorAdjust, Finish};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -40,6 +41,14 @@ pub enum Op {
     UpdateLook {
         before: CreativeLook,
         after: CreativeLook,
+    },
+    UpdateAdjust {
+        before: ColorAdjust,
+        after: ColorAdjust,
+    },
+    UpdateFinish {
+        before: Finish,
+        after: Finish,
     },
 }
 
@@ -76,6 +85,14 @@ impl Op {
                 after: before.clone(),
             },
             Op::UpdateLook { before, after } => Op::UpdateLook {
+                before: *after,
+                after: *before,
+            },
+            Op::UpdateAdjust { before, after } => Op::UpdateAdjust {
+                before: *after,
+                after: *before,
+            },
+            Op::UpdateFinish { before, after } => Op::UpdateFinish {
                 before: *after,
                 after: *before,
             },
@@ -140,6 +157,18 @@ impl Op {
                     return Err(OpError::ProjectMetaPrecondition);
                 }
                 project.look = *after;
+            }
+            Op::UpdateAdjust { before, after } => {
+                if project.adjust != *before {
+                    return Err(OpError::ProjectMetaPrecondition);
+                }
+                project.adjust = *after;
+            }
+            Op::UpdateFinish { before, after } => {
+                if project.finish != *before {
+                    return Err(OpError::ProjectMetaPrecondition);
+                }
+                project.finish = *after;
             }
         }
         Ok(())

@@ -52,6 +52,8 @@ impl From<SessionError> for ApiError {
             | SessionError::History(_)
             | SessionError::Command(_)
             | SessionError::Protection(_)
+            | SessionError::NotATitle(_)
+            | SessionError::Note(_)
             | SessionError::ManualOnly => "invalid_edit",
             SessionError::Json(_) => "invalid_project",
         };

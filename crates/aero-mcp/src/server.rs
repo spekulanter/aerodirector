@@ -783,6 +783,7 @@ impl AeroMcp {
                 vec![EditRequest::SetBackgroundMusic {
                     file_path: Some(path),
                     volume_db: p.volume_db.unwrap_or(0.0),
+                    start: aero_core::time::SeqTime::ZERO,
                 }],
                 json!({}),
             ))
@@ -799,6 +800,7 @@ impl AeroMcp {
                 vec![EditRequest::SetBackgroundMusic {
                     file_path: None,
                     volume_db: 0.0,
+                    start: aero_core::time::SeqTime::ZERO,
                 }],
                 json!({}),
             ))

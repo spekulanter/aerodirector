@@ -102,7 +102,7 @@ fn half_speed_covers_half_the_source() {
 fn speed_outside_the_range_or_past_the_media_is_refused() {
     let mut s = session();
     append(&mut s, 1, 0, 6);
-    for bad in [0u16, 49, 201, 1000] {
+    for bad in [0u16, 24, 801, 5000] {
         assert!(speed(&mut s, 1, bad).is_err(), "{bad}");
     }
     // 6 s at 2x needs 12 s of source but the media is 10 s long.

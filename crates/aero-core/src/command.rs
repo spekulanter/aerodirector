@@ -18,6 +18,7 @@ use crate::model::{
     ValidationError, validate,
 };
 use crate::op::{Op, OpGroup};
+use crate::style::{ClipMotion, ColorAdjust, Finish, SpeedRamp};
 use crate::time::{MAX_SEQUENCE_FLICKS, SeqRange, SeqTime};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -106,13 +107,27 @@ pub enum Command {
         clip: ClipId,
         look: crate::model::CreativeLook,
     },
+    /// Set the speed change inside one clip.
+    SetSpeedRamp { clip: ClipId, ramp: SpeedRamp },
+    /// Set the slow digital camera move of one clip.
+    SetMotion { clip: ClipId, motion: ClipMotion },
+    /// Set the colour adjustments of one clip.
+    SetClipAdjust { clip: ClipId, adjust: ColorAdjust },
     /// Set or clear the project-level background music track.
     SetBackgroundMusic {
         file_path: Option<std::path::PathBuf>,
         volume_db: f64,
+        /// Where in the track the film starts.
+        #[serde(default)]
+        #[serde(skip_serializing_if = "crate::model::is_zero_time")]
+        start: SeqTime,
     },
     /// Set the project-wide creative look.
     SetLook { look: CreativeLook },
+    /// Set the project-wide colour adjustments.
+    SetAdjust { adjust: ColorAdjust },
+    /// Set the finishing pass of the whole film.
+    SetFinish { finish: Finish },
 }
 
 impl Command {
@@ -138,6 +153,11 @@ impl Command {
             Command::SetClipLook { .. } => "set_clip_look",
             Command::SetBackgroundMusic { .. } => "set_background_music",
             Command::SetLook { .. } => "set_look",
+            Command::SetSpeedRamp { .. } => "set_speed_ramp",
+            Command::SetMotion { .. } => "set_motion",
+            Command::SetClipAdjust { .. } => "set_clip_adjust",
+            Command::SetAdjust { .. } => "set_adjust",
+            Command::SetFinish { .. } => "set_finish",
         }
     }
 }
@@ -180,6 +200,8 @@ pub enum CommandError {
     Overflow,
     #[error("command changes nothing")]
     NoChange,
+    #[error("{0} is a title, not a shot")]
+    NotAShot(ClipId),
     #[error(transparent)]
     Invalid(#[from] ValidationError),
 }
@@ -340,20 +362,13 @@ impl Compiler {
                 if *duration <= SeqTime::ZERO {
                     return Err(CommandError::NonPositiveDuration);
                 }
-                let clip = Clip {
-                    id: *clip_id,
-                    seq: SeqRange::from_start_duration(*start, *duration)
+                let clip = Clip::new(
+                    *clip_id,
+                    SeqRange::from_start_duration(*start, *duration)
                         .ok_or(CommandError::Overflow)?,
-                    content: content.clone(),
-                    protected: *protected,
-                    muted: false,
-                    audio_gain_db: 0.0,
-                    audio_fade_in: SeqTime::ZERO,
-                    audio_fade_out: SeqTime::ZERO,
-                    transition_in_frames: 0,
-                    transition_kind: crate::model::TransitionKind::default(),
-                    look: crate::model::CreativeLook::None,
-                };
+                    content.clone(),
+                    *protected,
+                );
                 self.insert(*track, clip)
             }
             Command::RemoveClip { clip } => {
@@ -422,16 +437,18 @@ impl Compiler {
                     id: *new_clip_id,
                     seq: SeqRange::new(*at, c.seq.end),
                     content: shift_source(&c.content, c.id, offset)?,
-                    protected: c.protected,
-                    muted: c.muted,
-                    audio_gain_db: c.audio_gain_db,
                     audio_fade_in: SeqTime::ZERO,
                     audio_fade_out: right_fade_out,
                     transition_in_frames: 0,
                     transition_kind: crate::model::TransitionKind::default(),
-                    look: crate::model::CreativeLook::None,
+                    // Half of a ramp is not the same ramp around the same
+                    // average, so both halves play at the constant speed.
+                    ramp: SpeedRamp::None,
+                    // Looks, colours, motion, gain and protection carry over.
+                    ..c.clone()
                 };
                 let mut left = c.clone();
+                left.ramp = SpeedRamp::None;
                 left.seq.end = *at;
                 left.audio_fade_in = left_fade_in;
                 left.audio_fade_out = SeqTime::ZERO;
@@ -563,14 +580,46 @@ impl Compiler {
                 self.update(track, &c, after);
                 Ok(())
             }
+            Command::SetSpeedRamp { clip, ramp } => {
+                let (track, _, c) = self.locate(*clip)?;
+                if !matches!(c.content, ClipContent::Media { .. }) {
+                    return Err(CommandError::NotAShot(*clip));
+                }
+                let mut after = c.clone();
+                after.ramp = *ramp;
+                self.update(track, &c, after);
+                Ok(())
+            }
+            Command::SetMotion { clip, motion } => {
+                let (track, _, c) = self.locate(*clip)?;
+                if !matches!(c.content, ClipContent::Media { .. }) {
+                    return Err(CommandError::NotAShot(*clip));
+                }
+                let mut after = c.clone();
+                after.motion = *motion;
+                self.update(track, &c, after);
+                Ok(())
+            }
+            Command::SetClipAdjust { clip, adjust } => {
+                let (track, _, c) = self.locate(*clip)?;
+                if !matches!(c.content, ClipContent::Media { .. }) {
+                    return Err(CommandError::NotAShot(*clip));
+                }
+                let mut after = c.clone();
+                after.adjust = *adjust;
+                self.update(track, &c, after);
+                Ok(())
+            }
             Command::SetBackgroundMusic {
                 file_path,
                 volume_db,
+                start,
             } => {
                 let before = self.work.background_music.clone();
                 let after = file_path.as_ref().map(|path| BackgroundMusic {
                     file_path: path.clone(),
                     volume_db: *volume_db,
+                    start: *start,
                 });
                 if before == after {
                     return Err(CommandError::NoChange);
@@ -586,6 +635,28 @@ impl Compiler {
                 self.emit(Op::UpdateLook {
                     before,
                     after: *look,
+                });
+                Ok(())
+            }
+            Command::SetAdjust { adjust } => {
+                let before = self.work.adjust;
+                if before == *adjust {
+                    return Err(CommandError::NoChange);
+                }
+                self.emit(Op::UpdateAdjust {
+                    before,
+                    after: *adjust,
+                });
+                Ok(())
+            }
+            Command::SetFinish { finish } => {
+                let before = self.work.finish;
+                if before == *finish {
+                    return Err(CommandError::NoChange);
+                }
+                self.emit(Op::UpdateFinish {
+                    before,
+                    after: *finish,
                 });
                 Ok(())
             }
@@ -746,14 +817,7 @@ impl Compiler {
                     id: c.id,
                     seq: SeqRange::new(range.start, sub(s.end, len)?),
                     content: shift_source(&c.content, c.id, cut)?,
-                    protected: c.protected,
-                    muted: c.muted,
-                    audio_gain_db: c.audio_gain_db,
-                    audio_fade_in: c.audio_fade_in,
-                    audio_fade_out: c.audio_fade_out,
-                    transition_in_frames: c.transition_in_frames,
-                    transition_kind: c.transition_kind,
-                    look: c.look,
+                    ..c.clone()
                 };
                 // Reduce fade_in by the removed duration from the start.
                 let audio_grid = AUDIO_GRID.sample_flicks();

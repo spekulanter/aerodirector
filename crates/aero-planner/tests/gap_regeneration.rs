@@ -38,6 +38,7 @@ fn media(id: u64, (num, den): (i32, i32), frames: u64) -> MediaDescriptor {
 
 fn report(rate: (u32, u32), frames: u64, windows: &[(u64, u64, u16)]) -> AnalysisReport {
     AnalysisReport {
+        shots: Vec::new(),
         version: REPORT_VERSION,
         frame_rate: aero_analysis::FrameRate::new(rate.0, rate.1).unwrap(),
         frame_count: frames,

@@ -1,0 +1,273 @@
+//! How a film looks beyond its cuts: speed ramps, slow digital camera moves,
+//! colour adjustments, the finishing pass and titles.
+//!
+//! Everything here is a closed set or a bounded integer. The renderer turns
+//! these values into its own fixed filters, so no caller supplies filter text.
+
+use serde::{Deserialize, Serialize};
+
+pub fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+/// How the speed changes inside one clip. The clip's own speed stays the
+/// average, so the ramp never changes which part of the source is used, only
+/// how its frames are spread over the clip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum SpeedRamp {
+    #[default]
+    None,
+    /// Starts at half the clip's speed and ends at one and a half times it.
+    SpeedUp,
+    /// Starts at one and a half times the clip's speed and ends at half of it.
+    SlowDown,
+}
+
+impl SpeedRamp {
+    pub const ALL: [Self; 3] = [Self::None, Self::SpeedUp, Self::SlowDown];
+
+    /// Change of speed from the average to the end of the clip, in percent of
+    /// the average. The start differs by the same amount the other way.
+    pub const fn bend_pct(self) -> i32 {
+        match self {
+            Self::None => 0,
+            Self::SpeedUp => 50,
+            Self::SlowDown => -50,
+        }
+    }
+
+    /// Slowest speed inside a clip with this average speed, in percent.
+    pub const fn slowest_pct(self, average: u16) -> u16 {
+        match self {
+            Self::None => average,
+            Self::SpeedUp | Self::SlowDown => average / 2,
+        }
+    }
+}
+
+/// A slow digital camera move inside the frame, for shots that stand still.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum ClipMotion {
+    #[default]
+    None,
+    PushIn,
+    PullOut,
+    DriftLeft,
+    DriftRight,
+    DriftUp,
+    DriftDown,
+}
+
+impl ClipMotion {
+    pub const ALL: [Self; 7] = [
+        Self::None,
+        Self::PushIn,
+        Self::PullOut,
+        Self::DriftLeft,
+        Self::DriftRight,
+        Self::DriftUp,
+        Self::DriftDown,
+    ];
+}
+
+/// Manual colour adjustments, each from -100 to 100 with 0 meaning untouched.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(deny_unknown_fields, default)]
+pub struct ColorAdjust {
+    #[serde(skip_serializing_if = "is_default")]
+    pub exposure: i8,
+    #[serde(skip_serializing_if = "is_default")]
+    pub contrast: i8,
+    #[serde(skip_serializing_if = "is_default")]
+    pub highlights: i8,
+    #[serde(skip_serializing_if = "is_default")]
+    pub shadows: i8,
+    /// Negative is cooler, positive warmer.
+    #[serde(skip_serializing_if = "is_default")]
+    pub temperature: i8,
+    /// Negative is greener, positive more magenta.
+    #[serde(skip_serializing_if = "is_default")]
+    pub tint: i8,
+    #[serde(skip_serializing_if = "is_default")]
+    pub saturation: i8,
+    /// Saturation of the muted colours only.
+    #[serde(skip_serializing_if = "is_default")]
+    pub vibrance: i8,
+}
+
+impl ColorAdjust {
+    pub const LIMIT: i8 = 100;
+
+    pub fn is_valid(&self) -> bool {
+        [
+            self.exposure,
+            self.contrast,
+            self.highlights,
+            self.shadows,
+            self.temperature,
+            self.tint,
+            self.saturation,
+            self.vibrance,
+        ]
+        .iter()
+        .all(|v| (-Self::LIMIT..=Self::LIMIT).contains(v))
+    }
+}
+
+/// Black bars that give the picture a wider, cinema-like shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum Bars {
+    #[default]
+    None,
+    /// 2:1.
+    Wide,
+    /// 2.39:1.
+    Cinema,
+}
+
+/// The finishing pass over the whole film.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(deny_unknown_fields, default)]
+pub struct Finish {
+    /// How much of the creative look is used, 0 to 100 percent.
+    pub look_strength: u8,
+    /// Film grain, 0 to 100.
+    #[serde(skip_serializing_if = "is_default")]
+    pub grain: u8,
+    /// Darkened corners, 0 to 100.
+    #[serde(skip_serializing_if = "is_default")]
+    pub vignette: u8,
+    #[serde(skip_serializing_if = "is_default")]
+    pub bars: Bars,
+    /// Fade from black at the start, in frames.
+    #[serde(skip_serializing_if = "is_default")]
+    pub fade_in_frames: u16,
+    /// Fade to black at the end, in frames.
+    #[serde(skip_serializing_if = "is_default")]
+    pub fade_out_frames: u16,
+}
+
+impl Default for Finish {
+    fn default() -> Self {
+        Self {
+            look_strength: 100,
+            grain: 0,
+            vignette: 0,
+            bars: Bars::None,
+            fade_in_frames: 0,
+            fade_out_frames: 0,
+        }
+    }
+}
+
+impl Finish {
+    /// Longest opening or closing fade, in frames.
+    pub const MAX_FADE_FRAMES: u16 = 300;
+
+    pub fn is_valid(&self) -> bool {
+        self.look_strength <= 100
+            && self.grain <= 100
+            && self.vignette <= 100
+            && self.fade_in_frames <= Self::MAX_FADE_FRAMES
+            && self.fade_out_frames <= Self::MAX_FADE_FRAMES
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum TitleStyle {
+    /// Widely spaced capitals, for the name of the film.
+    #[default]
+    Cinematic,
+    /// A light serif, for quiet films.
+    Elegant,
+    /// Tall heavy capitals, for fast films.
+    Bold,
+    /// A small line of text, for places and dates.
+    Caption,
+}
+
+impl TitleStyle {
+    pub const ALL: [Self; 4] = [Self::Cinematic, Self::Elegant, Self::Bold, Self::Caption];
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum TitlePosition {
+    #[default]
+    Center,
+    LowerLeft,
+    LowerCenter,
+    UpperLeft,
+}
+
+/// Everything about a title except its main text.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(deny_unknown_fields, default)]
+pub struct TitleDesign {
+    /// Smaller second line, may be empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub subtitle: String,
+    #[serde(skip_serializing_if = "is_default")]
+    pub style: TitleStyle,
+    #[serde(skip_serializing_if = "is_default")]
+    pub position: TitlePosition,
+}
+
+/// Longest title line, in characters.
+pub const MAX_TITLE_CHARS: usize = 120;
+
+/// Whether `text` can be one line of a title: short and without control
+/// characters (line breaks included).
+pub fn is_title_text(text: &str) -> bool {
+    text.chars().count() <= MAX_TITLE_CHARS && !text.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_serialize_to_almost_nothing() {
+        assert_eq!(
+            serde_json::to_string(&ColorAdjust::default()).unwrap(),
+            "{}"
+        );
+        assert_eq!(
+            serde_json::to_string(&TitleDesign::default()).unwrap(),
+            "{}"
+        );
+        let finish: Finish = serde_json::from_str("{}").unwrap();
+        assert_eq!(finish, Finish::default());
+    }
+
+    #[test]
+    fn limits_are_checked() {
+        let too_much = ColorAdjust {
+            contrast: -101,
+            ..ColorAdjust::default()
+        };
+        assert!(!too_much.is_valid());
+        assert!(
+            !Finish {
+                grain: 101,
+                ..Finish::default()
+            }
+            .is_valid()
+        );
+        assert!(is_title_text("Západ nad jazerom"));
+        assert!(!is_title_text("dva\nriadky"));
+        assert!(!is_title_text(&"a".repeat(121)));
+    }
+}

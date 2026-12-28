@@ -496,12 +496,35 @@ enum ReceiptCommand {
         clip: ClipId,
         look: crate::model::CreativeLook,
     },
+    SetSpeedRamp {
+        clip: ClipId,
+        ramp: crate::style::SpeedRamp,
+    },
+    SetMotion {
+        clip: ClipId,
+        motion: crate::style::ClipMotion,
+    },
+    SetClipAdjust {
+        clip: ClipId,
+        adjust: crate::style::ColorAdjust,
+    },
+    // `start` is absent when zero, so rows written before it existed keep
+    // their digest.
     SetBackgroundMusic {
         file_path: Option<std::path::PathBuf>,
         volume_db: f64,
+        #[serde(default, skip_serializing_if = "crate::model::is_zero_time")]
+        #[serde(with = "seq_decimal")]
+        start: SeqTime,
     },
     SetLook {
         look: crate::model::CreativeLook,
+    },
+    SetAdjust {
+        adjust: crate::style::ColorAdjust,
+    },
+    SetFinish {
+        finish: crate::style::Finish,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -571,14 +594,21 @@ impl From<Command> for ReceiptCommand {
                 Self::SetTransition { clip, frames, kind }
             }
             Command::SetClipLook { clip, look } => Self::SetClipLook { clip, look },
+            Command::SetSpeedRamp { clip, ramp } => Self::SetSpeedRamp { clip, ramp },
+            Command::SetMotion { clip, motion } => Self::SetMotion { clip, motion },
+            Command::SetClipAdjust { clip, adjust } => Self::SetClipAdjust { clip, adjust },
             Command::SetBackgroundMusic {
                 file_path,
                 volume_db,
+                start,
             } => Self::SetBackgroundMusic {
                 file_path,
                 volume_db,
+                start,
             },
             Command::SetLook { look } => Self::SetLook { look },
+            Command::SetAdjust { adjust } => Self::SetAdjust { adjust },
+            Command::SetFinish { finish } => Self::SetFinish { finish },
         }
     }
 }
@@ -648,14 +678,21 @@ impl From<ReceiptCommand> for Command {
                 Self::SetTransition { clip, frames, kind }
             }
             ReceiptCommand::SetClipLook { clip, look } => Self::SetClipLook { clip, look },
+            ReceiptCommand::SetSpeedRamp { clip, ramp } => Self::SetSpeedRamp { clip, ramp },
+            ReceiptCommand::SetMotion { clip, motion } => Self::SetMotion { clip, motion },
+            ReceiptCommand::SetClipAdjust { clip, adjust } => Self::SetClipAdjust { clip, adjust },
             ReceiptCommand::SetBackgroundMusic {
                 file_path,
                 volume_db,
+                start,
             } => Self::SetBackgroundMusic {
                 file_path,
                 volume_db,
+                start,
             },
             ReceiptCommand::SetLook { look } => Self::SetLook { look },
+            ReceiptCommand::SetAdjust { adjust } => Self::SetAdjust { adjust },
+            ReceiptCommand::SetFinish { finish } => Self::SetFinish { finish },
         }
     }
 }

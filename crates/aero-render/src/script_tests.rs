@@ -1,0 +1,285 @@
+use super::*;
+use crate::{BackgroundMusicSpec, OutputResolution, filter_script, filter_script_with_bgm};
+use aero_api::{Resolution, TimelineTitle};
+use aero_core::{
+    ids::ClipId,
+    model::{CreativeLook, TransitionKind},
+    source::ExactTime,
+    style::{ColorAdjust, Finish, TitleDesign},
+    time::{FrameRate, SeqTime, SrcTime},
+};
+use std::path::PathBuf;
+
+const FRAME: i64 = 23_520_000;
+
+/// A 30-frame clip at 30 fps from the middle of a 300-frame source.
+fn segment(index: i64, transition: u64) -> RenderSegment {
+    assert_eq!(FRAME, FrameRate::Fps30.frame_flicks());
+    RenderSegment {
+        media_id: MediaId(1),
+        source_in: ExactTime::new(100, 30).unwrap(),
+        source_out: ExactTime::new(130, 30).unwrap(),
+        seq_start: SeqTime(index * 30 * FRAME),
+        duration: SeqTime(30 * FRAME),
+        source_first_frame: 100,
+        source_end_frame: 130,
+        sequence_first_frame: index * 30,
+        frame_count: 30,
+        speed_pct: 100,
+        muted: false,
+        audio_gain_db: 0.0,
+        audio_fade_in: SeqTime::ZERO,
+        audio_fade_out: SeqTime::ZERO,
+        transition_in_frames: transition,
+        transition_kind: TransitionKind::WipeLeft,
+        look: CreativeLook::None,
+        ramp: SpeedRamp::None,
+        motion: ClipMotion::None,
+        adjust: ColorAdjust::default(),
+    }
+}
+
+fn graph(segments: Vec<RenderSegment>) -> RenderGraph {
+    RenderGraph {
+        frame_rate: Rational32::new(30, 1),
+        resolution: OutputResolution {
+            width: 64,
+            height: 36,
+        },
+        total_frames: segments.iter().map(|s| s.frame_count).sum(),
+        segments,
+        look: CreativeLook::None,
+        adjust: ColorAdjust::default(),
+        finish: Finish::default(),
+        titles: Vec::new(),
+    }
+}
+
+fn media(has_audio: bool) -> Vec<MediaDescriptor> {
+    vec![MediaDescriptor {
+        id: MediaId(1),
+        original_path: "test.mp4".into(),
+        proxy_path: Some("proxy.mp4".into()),
+        frame_rate: Rational32::new(30, 1),
+        time_base: Rational32::new(1, 30),
+        frame_count: 300,
+        duration: SrcTime::new(300, Rational32::new(1, 30)),
+        resolution: Resolution {
+            width: 64,
+            height: 36,
+        },
+        has_audio,
+        dji_summary: None,
+        srt_path: None,
+    }]
+}
+
+struct Anywhere;
+impl MediaResolver for Anywhere {
+    fn resolve(&self, _: &MediaDescriptor, _: MediaQuality) -> Option<PathBuf> {
+        Some("test.mp4".into())
+    }
+}
+
+fn silent(graph: &RenderGraph) -> Script {
+    build(
+        graph,
+        &media(false),
+        &Anywhere,
+        RenderSettings::Export1080p,
+        DecodeMode::Software,
+        AudioMode::Silent,
+        None,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_transition_starts_at_the_cut_and_the_film_keeps_its_length() {
+    let g = graph(vec![segment(0, 0), segment(1, 12), segment(2, 0)]);
+    let script = filter_script(
+        &g,
+        &media(true),
+        &Anywhere,
+        RenderSettings::Export1080p,
+        AudioMode::SourceAudio,
+    )
+    .unwrap();
+    // The first clip plays 12 frames on; 13 are read so that rounding can
+    // never leave it short.
+    assert!(
+        script.contains("[0:v:0]trim=end_frame=43,setpts=PTS-STARTPTS,"),
+        "{script}"
+    );
+    assert!(script.contains("tpad=stop_mode=clone:stop=12,trim=end_frame=42[v0]"));
+    // Seconds, not frames: the cut is at frame 30 of 30 fps.
+    assert!(
+        script.contains("[v0][v1]xfade=transition=wipeleft:duration=0.4:offset=1[j1]"),
+        "{script}"
+    );
+    assert!(script.contains("[j1][v2]concat=n=2:v=1:a=0,fps=30/1[outv]"));
+    // The sound follows the timeline and is never cut short.
+    assert!(script.contains("[a0][a1][a2]concat=n=3:v=0:a=1[outa]"));
+    assert!(!script.contains("atrim=end"));
+}
+
+#[test]
+fn a_transition_never_outlasts_its_clip_and_the_first_clip_has_none() {
+    let mut short = segment(1, 90);
+    short.frame_count = 10;
+    let script = silent(&graph(vec![segment(0, 20), short])).graph;
+    assert_eq!(script.matches("xfade").count(), 1);
+    assert!(script.contains(&format!("duration={}:offset=1[outv]", 10.0 / 30.0)));
+    let one = silent(&graph(vec![segment(0, 20)])).graph;
+    assert!(!one.contains("xfade") && !one.contains("tpad"), "{one}");
+}
+
+#[test]
+fn a_clip_at_the_end_of_its_source_holds_its_last_frame() {
+    let mut last = segment(0, 0);
+    (last.source_first_frame, last.source_end_frame) = (270, 300);
+    let script = silent(&graph(vec![last, segment(1, 12)])).graph;
+    assert!(script.contains("[0:v:0]trim=end_frame=30,"), "{script}");
+    assert!(script.contains("tpad=stop_mode=clone:stop=12"));
+}
+
+#[test]
+fn speed_retimes_picture_and_sound() {
+    let script = |speed: u32, frames: i64| {
+        let mut s = segment(0, 0);
+        s.speed_pct = speed;
+        s.source_end_frame = s.source_first_frame + frames;
+        filter_script(
+            &graph(vec![s]),
+            &media(true),
+            &Anywhere,
+            RenderSettings::Export1080p,
+            AudioMode::SourceAudio,
+        )
+        .unwrap()
+    };
+    let normal = script(100, 30);
+    assert!(normal.contains("trim=end_frame=30,setpts=PTS-STARTPTS,"));
+    assert!(!normal.contains("atempo"));
+    let fast = script(200, 60);
+    assert!(fast.contains("trim=end_frame=60,setpts=N*1*100/(30*200*TB),"));
+    assert!(fast.contains("atempo=2.00,asetpts=PTS-STARTPTS"));
+    let slow = script(25, 8);
+    assert!(slow.contains("setpts=N*1*100/(30*25*TB),"));
+    assert!(slow.contains(",atempo=0.50,atempo=0.50,"));
+}
+
+#[test]
+fn each_mix_of_colours_is_one_table_applied_before_the_cut() {
+    let mut warm = segment(1, 0);
+    warm.look = CreativeLook::GoldenHour;
+    let mut g = graph(vec![segment(0, 0), warm, segment(2, 0)]);
+    let plain = silent(&g);
+    assert_eq!(plain.files.len(), 1);
+    assert!(!plain.graph.contains("lut3d=file=look1"));
+    g.look = CreativeLook::Moody;
+    let script = silent(&g);
+    let names: Vec<_> = script.files.iter().map(|f| f.0.as_str()).collect();
+    assert_eq!(names, ["look0.cube", "look1.cube"]);
+    assert_eq!(script.graph.matches("lut3d=file=look0.cube").count(), 2);
+    assert_eq!(script.graph.matches("lut3d=file=look1.cube").count(), 1);
+    g.finish.look_strength = 0;
+    assert_eq!(
+        silent(&g).files.len(),
+        1,
+        "only the clip's own look is left"
+    );
+}
+
+#[test]
+fn finishing_runs_once_over_the_whole_film() {
+    let mut g = graph(vec![segment(0, 0), segment(1, 10)]);
+    g.finish = Finish {
+        grain: 25,
+        vignette: 40,
+        bars: Bars::Cinema,
+        fade_in_frames: 12,
+        fade_out_frames: 24,
+        ..Finish::default()
+    };
+    g.titles = vec![TimelineTitle {
+        clip_id: ClipId(9),
+        text: "'; quit [outv]".into(),
+        design: TitleDesign::default(),
+        sequence_start: SeqTime::ZERO,
+        duration: SeqTime(30 * FRAME),
+        protected: true,
+    }];
+    let script = silent(&g);
+    assert!(
+        script.graph.contains(";\n[film]vignette=angle=0.3000,noise=c0s=6:c0f=t+u,fade=t=in:s=0:n=12,fade=t=out:s=36:n=24,drawbox=x=0:y=0:w=iw:h=4:"),
+        "{}",
+        script.graph
+    );
+    assert!(
+        script
+            .graph
+            .ends_with("ass=filename=titles.ass:fontsdir=fonts[outv]\n")
+    );
+    // The title's words are only in the subtitle file.
+    assert!(!script.graph.contains("quit"));
+    assert!(script.needs_fonts && script.files.iter().any(|f| f.0 == "titles.ass"));
+}
+
+#[test]
+fn effects_need_frames_outside_the_graphics_card() {
+    let cuda = |g: &RenderGraph| {
+        build(
+            g,
+            &media(false),
+            &Anywhere,
+            RenderSettings::Export1080p,
+            DecodeMode::Cuda,
+            AudioMode::Silent,
+            None,
+        )
+    };
+    assert!(cuda(&graph(vec![segment(0, 0), segment(1, 0)])).is_ok());
+    let mut moving = segment(0, 0);
+    moving.motion = ClipMotion::PushIn;
+    let mut graded = graph(vec![segment(0, 0)]);
+    graded.look = CreativeLook::Vivid;
+    for g in [
+        graph(vec![moving]),
+        graph(vec![segment(0, 0), segment(1, 8)]),
+        graded,
+    ] {
+        assert!(matches!(
+            cuda(&g),
+            Err(RenderError::IncompatibleDecodeMode(DecodeMode::Cuda))
+        ));
+    }
+}
+
+#[test]
+fn music_starts_where_it_is_told_and_fades_with_the_picture() {
+    let mut g = graph(vec![segment(0, 0), segment(1, 0), segment(2, 0), {
+        let mut long = segment(3, 0);
+        long.frame_count = 210;
+        long
+    }]);
+    g.finish.fade_out_frames = 90;
+    let music = BackgroundMusicSpec {
+        file_path: "song.mp3".into(),
+        volume_db: 0.0,
+        start: SeqTime(12 * 30 * FRAME),
+    };
+    let script = filter_script_with_bgm(
+        &g,
+        &media(false),
+        &Anywhere,
+        RenderSettings::Preview,
+        AudioMode::SourceAudio,
+        Some(&music),
+    )
+    .unwrap();
+    assert!(
+        script.contains("[4:a:0]atrim=12.000000:22.000000,asetpts=PTS-STARTPTS,apad,atrim=0:10.000000,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.05,afade=t=out:st=7.000000:d=3.000000[bgm]"),
+        "{script}"
+    );
+}

@@ -604,6 +604,7 @@ fn start_render(
         .map(|bgm| aero_render::BackgroundMusicSpec {
             file_path: bgm.file_path.clone(),
             volume_db: bgm.volume_db,
+            start: bgm.start,
         });
     if expected.is_some() {
         for entry in state.jobs.entries.lock().expect("jobs lock").values_mut() {

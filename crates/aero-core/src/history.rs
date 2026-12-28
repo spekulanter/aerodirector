@@ -78,7 +78,7 @@ pub enum Intent {
 }
 
 /// Maximum Commands in one `timeline_apply` batch.
-pub const MAX_BATCH_COMMANDS: usize = 50;
+pub const MAX_BATCH_COMMANDS: usize = 400;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -833,9 +833,7 @@ mod tests {
         Command::AddClip {
             track: T1,
             clip_id: ClipId(1),
-            content: ClipContent::Title {
-                text: "test".into(),
-            },
+            content: ClipContent::title("test"),
             start: SeqTime::ZERO,
             duration: SeqTime(FrameRate::Fps25.frame_flicks()),
             protected: true,

@@ -438,7 +438,7 @@ fn save_open_preserves_protection_pins_and_rules() {
     let path = tmp("roundtrip");
     s.save(&path).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("\"format_version\":2"));
+    assert!(text.contains("\"format_version\":3"));
     assert!(text.contains("\"protected\":false"));
     let mut o = ProjectSession::open(&path).unwrap();
     assert_eq!(o.snapshot_hash(), s.snapshot_hash());
@@ -461,7 +461,7 @@ fn save_open_preserves_protection_pins_and_rules() {
 }
 
 #[test]
-fn legacy_v1_file_opens_all_protected_and_resaves_as_v2() {
+fn legacy_v1_file_opens_all_protected_and_resaves_as_v3() {
     let s = mixed();
     let path = tmp("legacy");
     s.save(&path).unwrap();
@@ -481,7 +481,7 @@ fn legacy_v1_file_opens_all_protected_and_resaves_as_v2() {
     assert!(
         std::fs::read_to_string(&path)
             .unwrap()
-            .contains("\"format_version\":2")
+            .contains("\"format_version\":3")
     );
     // A v1 file carrying protection fields is malformed.
     v["core"]["pinned_ranges"] = serde_json::json!([]);
@@ -515,9 +515,9 @@ fn open_rejects_malformed_ranges_and_unsupported_versions() {
     );
     let mut v0 = good.clone();
     v0["format_version"] = 0.into();
-    let mut v3 = good;
-    v3["format_version"] = 3.into();
-    for bad in [reversed, empty_pin, v0, v3] {
+    let mut v4 = good;
+    v4["format_version"] = 4.into();
+    for bad in [reversed, empty_pin, v0, v4] {
         std::fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
         assert!(ProjectSession::open(&path).is_err());
     }
@@ -527,7 +527,7 @@ fn open_rejects_malformed_ranges_and_unsupported_versions() {
 /// `fixtures/project_v1_original.json` was written by the *unmodified* base
 /// (81efe22) `ProjectSession::save`, not hand-edited: two appends and a split.
 #[test]
-fn original_v1_project_file_loads_unchanged_and_resaves_as_v2_with_same_state_bytes() {
+fn original_v1_project_file_loads_unchanged_and_resaves_as_v3_with_same_state_bytes() {
     let original = include_str!("fixtures/project_v1_original.json");
     assert!(original.starts_with("{\"format_version\":1,"));
     for new_field in ["protected", "pinned_ranges", "source_rules"] {
@@ -545,7 +545,7 @@ fn original_v1_project_file_loads_unchanged_and_resaves_as_v2_with_same_state_by
     let resaved = std::fs::read_to_string(&path).unwrap();
     assert_eq!(
         resaved,
-        original.replacen("\"format_version\":1", "\"format_version\":2", 1)
+        original.replacen("\"format_version\":1", "\"format_version\":3", 1)
     );
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }

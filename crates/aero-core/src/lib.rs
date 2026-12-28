@@ -6,6 +6,7 @@
 //! * [`ids`]: stable typed IDs.
 //! * [`model`]: Project, Track, Clip and the timeline invariants.
 //! * [`command`] and [`op`]: typed Commands compiled to invertible Ops (ADR 0002).
+//! * [`style`]: ramps, digital moves, colour adjustments, finish and titles.
 //! * [`history`]: undo/redo and strict draft acceptance (ADR 0004, ADR 0032).
 //! * [`snapshot`]: canonical serialization and the BLAKE3 snapshot hash.
 #![forbid(unsafe_code)]
@@ -19,4 +20,5 @@ pub mod protection;
 pub mod receipts;
 pub mod snapshot;
 pub mod source;
+pub mod style;
 pub mod time;

@@ -35,6 +35,7 @@ fn media(id: u64, (num, den): (i32, i32), frames: u64) -> MediaDescriptor {
 
 fn report(rate: (u32, u32), frames: u64, windows: &[(u64, u64, u16)]) -> AnalysisReport {
     AnalysisReport {
+        shots: Vec::new(),
         version: REPORT_VERSION,
         frame_rate: aero_analysis::FrameRate::new(rate.0, rate.1).unwrap(),
         frame_count: frames,
@@ -152,17 +153,43 @@ fn cuts_land_on_beats_and_transitions_keep_them_there() {
     let p = plan_creative(&creative(3, 60, Some(Recipe::EpicReveal)), &media, &reports).unwrap();
     let beat = 30.0 * 60.0 / f64::from(p.bpm);
     let mut start = 0u64;
-    let mut overlaps = 0u64;
     for clip in &p.clips {
-        overlaps += clip.transition_in_frames;
-        let video_start = (start - overlaps) as f64;
-        let beats = video_start / beat;
+        let beats = start as f64 / beat;
         assert!(
-            (beats - beats.round()).abs() < 0.12 * (1.0 + overlaps as f64 / 30.0),
-            "cut at {video_start} is {beats} beats"
+            (beats - beats.round()).abs() < 0.12,
+            "cut at {start} is {beats} beats"
         );
         start += clip.sequence_frames;
     }
+}
+
+#[test]
+fn slow_motion_needs_a_source_with_enough_frames() {
+    let (slow_media, slow_reports) = fixtures();
+    let mut fast_media = slow_media.clone();
+    let mut fast_reports = slow_reports.clone();
+    for m in &mut fast_media {
+        m.frame_rate = Rational32::new(60, 1);
+        m.time_base = Rational32::new(1, 60);
+        m.frame_count = 6000;
+        m.duration = SrcTime::new(6000, Rational32::new(1, 60));
+    }
+    for (_, r) in &mut fast_reports {
+        *r = report((60, 1), 6000, &windows(12, 480));
+    }
+    let slowed = |media: &[MediaDescriptor], reports: &[(MediaId, AnalysisReport)]| {
+        (0..30)
+            .flat_map(|seed| {
+                let request = creative(seed, 60, Some(Recipe::MoodyFilm));
+                plan_creative(&request, media, reports).unwrap().speeds
+            })
+            .map(|(_, pct)| pct)
+            .collect::<Vec<_>>()
+    };
+    // Every 30 fps frame is needed in a 30 fps film.
+    assert!(slowed(&slow_media, &slow_reports).is_empty());
+    let speeds = slowed(&fast_media, &fast_reports);
+    assert!(!speeds.is_empty() && speeds.iter().all(|pct| (50..100).contains(pct)));
 }
 
 #[test]
@@ -172,7 +199,7 @@ fn the_plan_fits_one_batch_applies_and_renders() {
         let p = plan_creative(&creative(seed, 90, None), &media, &reports).unwrap();
         let requests = p.requests(Some(("music.wav".into(), -6.0))).unwrap();
         assert!(
-            requests.len() <= 50,
+            requests.len() <= aero_core::history::MAX_BATCH_COMMANDS,
             "seed {seed}: {} commands",
             requests.len()
         );
