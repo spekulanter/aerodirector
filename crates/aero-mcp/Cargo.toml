@@ -15,7 +15,7 @@ aero-planner = { path = "../aero-planner" }
 aero-render = { path = "../aero-render" }
 aero-studio = { path = "../aero-studio" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-rmcp = { version = "3.8.0", features = ["server", "macros", "transport-streamable-http-server", "transport-io"] }
+rmcp = { version = "3.8.0", features = ["server", "client", "macros", "transport-streamable-http-server", "transport-streamable-http-client-reqwest", "transport-io"] }
 base64 = "0.23"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -23,7 +23,7 @@ tokio = { version = "1", features = ["net", "rt-multi-thread", "macros"] }
 tokio-util = "0.7"
 
 [dev-dependencies]
-rmcp = { version = "3.8.0", features = ["client", "transport-streamable-http-client-reqwest"] }
+aero-media = { path = "../aero-media" }
 anyhow = "1"
 
 [lints]

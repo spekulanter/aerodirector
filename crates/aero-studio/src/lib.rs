@@ -15,7 +15,7 @@ mod video;
 pub use checks::{Check, check_film, shot_of};
 pub use footage::Footage;
 pub use making::{FilmBase, FilmOrder, MusicChoice, TemplateChoice};
-pub use music::{MusicError, Track};
+pub use music::{MusicError, Track, store_in_library};
 pub use sheets::Picture;
 pub use video::{FilmVideo, VideoError};
 

@@ -372,8 +372,8 @@ pub async fn generate_music(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let file_name = mcp::store_in_library(&dir, &format!("generated-{stamp}.mp3"), &bytes)
-        .map_err(|m| fail("music_failed", m))?;
+    let file_name = aero_studio::store_in_library(&dir, &format!("generated-{stamp}.mp3"), &bytes)
+        .map_err(|m| fail("music_failed", m.to_string()))?;
     {
         let mut guard = state
             .project

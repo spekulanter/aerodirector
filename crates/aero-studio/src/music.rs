@@ -165,40 +165,44 @@ impl Studio {
         Some(rhythm)
     }
 
-    /// Save a new track under `name`. A taken name gets a number; an existing
-    /// file is never replaced. Returns the name it got.
+    /// Save a new track in the library. Returns the name it got.
     pub fn store_music(&self, name: &str, bytes: &[u8]) -> Result<String, MusicError> {
-        if !is_music_name(name) {
-            return Err(MusicError::Unknown(name.to_owned()));
-        }
-        let folder = &self.places.music;
-        std::fs::create_dir_all(folder).map_err(|_| MusicError::Full)?;
-        let part =
-            |p: Option<&std::ffi::OsStr>| p.and_then(|s| s.to_str()).unwrap_or_default().to_owned();
-        let (stem, extension) = (
-            part(Path::new(name).file_stem()),
-            part(Path::new(name).extension()),
-        );
-        for n in 1..1000u32 {
-            let name = if n == 1 {
-                name.to_owned()
-            } else {
-                format!("{stem}-{n}.{extension}")
-            };
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(folder.join(&name))
-            {
-                Ok(mut file) => {
-                    use std::io::Write;
-                    file.write_all(bytes).map_err(|_| MusicError::Full)?;
-                    return Ok(name);
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(_) => return Err(MusicError::Full),
-            }
-        }
-        Err(MusicError::Full)
+        store_in_library(&self.places.music, name, bytes)
     }
+}
+
+/// Save a new track under `name`. A taken name gets a number; an existing
+/// file is never replaced. Returns the name it got.
+pub fn store_in_library(folder: &Path, name: &str, bytes: &[u8]) -> Result<String, MusicError> {
+    if !is_music_name(name) {
+        return Err(MusicError::Unknown(name.to_owned()));
+    }
+    std::fs::create_dir_all(folder).map_err(|_| MusicError::Full)?;
+    let part =
+        |p: Option<&std::ffi::OsStr>| p.and_then(|s| s.to_str()).unwrap_or_default().to_owned();
+    let (stem, extension) = (
+        part(Path::new(name).file_stem()),
+        part(Path::new(name).extension()),
+    );
+    for n in 1..1000u32 {
+        let name = if n == 1 {
+            name.to_owned()
+        } else {
+            format!("{stem}-{n}.{extension}")
+        };
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(folder.join(&name))
+        {
+            Ok(mut file) => {
+                use std::io::Write;
+                file.write_all(bytes).map_err(|_| MusicError::Full)?;
+                return Ok(name);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(MusicError::Full),
+        }
+    }
+    Err(MusicError::Full)
 }

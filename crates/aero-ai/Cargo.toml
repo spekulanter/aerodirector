@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 aero-mcp = { path = "../aero-mcp" }
+base64 = "0.23"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "native-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -15,6 +16,7 @@ serde_json = "1"
 [dev-dependencies]
 aero-api = { path = "../aero-api" }
 aero-core = { path = "../aero-core" }
+aero-studio = { path = "../aero-studio" }
 
 [lints]
 workspace = true

@@ -18,6 +18,7 @@ aero-music = { path = "../../crates/aero-music" }
 aero-render = { path = "../../crates/aero-render" }
 aero-core = { path = "../../crates/aero-core" }
 aero-mcp = { path = "../../crates/aero-mcp" }
+aero-studio = { path = "../../crates/aero-studio" }
 aero-ai = { path = "../../crates/aero-ai" }
 aero-api = { path = "../../crates/aero-api", features = ["specta"] }
 serde = { version = "1", features = ["derive"] }

@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use aero_mcp::AeroMcp;
+use base64::Engine;
 use serde_json::{Value, json};
 
 /// One model turn: takes the conversation and the tools, returns the assistant
@@ -11,15 +12,13 @@ pub trait Llm {
     fn chat(&self, messages: &[Value], tools: &[Value]) -> Result<Value, String>;
 }
 
-const SYSTEM_PROMPT: &str = "You are the director assistant inside AeroDirector, a video editor for drone footage. \
-Change the open project only through the provided tools. Call get_project first and pass its `revision` to every edit. \
-Times are in frames. Clips the person made or protected, and pinned ranges, cannot be changed: do not try to work around that. \
-Keep changes minimal and do what was asked. When you are done, reply with a short plain-language summary of what you changed.";
-
 /// Rounds of tool calls allowed for one request.
-const MAX_ROUNDS: usize = 16;
+const MAX_ROUNDS: usize = 40;
 /// Tool results longer than this are cut so one call cannot flood the model.
-const MAX_RESULT_CHARS: usize = 12_000;
+const MAX_RESULT_CHARS: usize = 24_000;
+/// Older sheets are taken out of the conversation again: they are large and
+/// their notes stay in the project.
+const SHEETS_KEPT: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectorOutcome {
@@ -31,8 +30,8 @@ pub struct DirectorOutcome {
 }
 
 fn undo_depth(mcp: &AeroMcp) -> Option<u64> {
-    let text = mcp.call_tool("get_project", json!({})).ok()?;
-    serde_json::from_str::<Value>(&text).ok()?["undo_depth"].as_u64()
+    let reply = mcp.call_tool("get_project", json!({})).ok()?;
+    serde_json::from_str::<Value>(&reply.text).ok()?["undo_depth"].as_u64()
 }
 
 fn clip(text: String) -> String {
@@ -42,6 +41,22 @@ fn clip(text: String) -> String {
     let mut cut: String = text.chars().take(MAX_RESULT_CHARS).collect();
     cut.push_str("… (truncated)");
     cut
+}
+
+/// Take pictures out of all but the last `keep` messages that have some. Says
+/// whether anything was taken out.
+fn drop_pictures(messages: &mut [Value], keep: usize) -> bool {
+    let with: Vec<usize> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m["role"] == "user" && m["content"].is_array())
+        .map(|(i, _)| i)
+        .collect();
+    let old = with.len().saturating_sub(keep);
+    for i in &with[..old] {
+        messages[*i]["content"] = json!("(Pictures were here.)");
+    }
+    old > 0
 }
 
 /// Run one request. `cancel` is checked between rounds.
@@ -54,16 +69,25 @@ pub fn run_director(
     let tools = mcp.tool_definitions();
     let depth_before = undo_depth(mcp).ok_or("no project is open")?;
     let mut messages = vec![
-        json!({"role": "system", "content": SYSTEM_PROMPT}),
+        json!({"role": "system", "content": AeroMcp::instructions()}),
         json!({"role": "user", "content": request}),
     ];
     let mut tool_calls = 0u32;
+    let mut sees = true;
     let mut reply = None;
     for _ in 0..MAX_ROUNDS {
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled".into());
         }
-        let message = llm.chat(&messages, &tools)?;
+        let message = match llm.chat(&messages, &tools) {
+            Err(_) if sees && drop_pictures(&mut messages, 0) => {
+                // A model without eyes refuses pictures; it still gets the
+                // measurements.
+                sees = false;
+                llm.chat(&messages, &tools)?
+            }
+            answer => answer?,
+        };
         let calls = message["tool_calls"]
             .as_array()
             .cloned()
@@ -73,6 +97,7 @@ pub fn run_director(
             reply = Some(message["content"].as_str().unwrap_or("").trim().to_owned());
             break;
         }
+        let mut pictures: Vec<Value> = Vec::new();
         for call in calls {
             let name = call["function"]["name"].as_str().unwrap_or_default();
             let args = call["function"]["arguments"]
@@ -85,7 +110,18 @@ pub fn run_director(
             };
             tool_calls += 1;
             let content = match result {
-                Ok(text) => clip(text),
+                Ok(reply) => {
+                    if sees {
+                        pictures.extend(reply.pictures.iter().map(|jpeg| {
+                            let data = base64::engine::general_purpose::STANDARD.encode(jpeg);
+                            json!({
+                                "type": "image_url",
+                                "image_url": { "url": format!("data:image/jpeg;base64,{data}") },
+                            })
+                        }));
+                    }
+                    clip(reply.text)
+                }
                 Err(e) => format!("error: {e}"),
             };
             messages.push(json!({
@@ -93,6 +129,15 @@ pub fn run_director(
                 "tool_call_id": call["id"],
                 "content": content,
             }));
+        }
+        // This protocol takes pictures from the user only, never from a tool.
+        if !pictures.is_empty() {
+            pictures.insert(
+                0,
+                json!({"type": "text", "text": "Pictures from the tools above."}),
+            );
+            messages.push(json!({"role": "user", "content": pictures}));
+            drop_pictures(&mut messages, SHEETS_KEPT);
         }
     }
     let depth_after = undo_depth(mcp).unwrap_or(depth_before);

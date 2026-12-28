@@ -25,6 +25,9 @@ mod mcp;
 mod musicgen;
 mod waveform;
 
+/// Folder name of the app's settings, the same as in `tauri.conf.json`.
+const IDENTIFIER: &str = "studio.aerodirector.desktop";
+
 #[derive(Clone, Debug, Serialize, Type)]
 pub struct ApiError {
     pub code: String,
@@ -587,9 +590,18 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
     ])
 }
 fn main() {
+    // Started by an AI client: no window, only the connection to the app.
+    if std::env::args().nth(1).as_deref() == Some("--mcp") {
+        if let Err(why) = mcp::connect_client() {
+            eprintln!("{why}");
+            std::process::exit(1);
+        }
+        return;
+    }
     tauri::Builder::default()
         .manage(AppState::default())
         .manage(mcp::McpState::default())
+        .manage(mcp::StudioState::default())
         .manage(ai::AiState::default())
         .manage(musicgen::MusicState::default())
         .setup(|app| {
@@ -614,6 +626,16 @@ mod tests {
         time::{Rational32, SrcTime},
     };
     use tauri::Manager;
+
+    #[test]
+    fn the_ai_connection_reads_the_settings_of_this_app() {
+        let config = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json"),
+        )
+        .unwrap();
+        let config: serde_json::Value = serde_json::from_str(&config).unwrap();
+        assert_eq!(config["identifier"], IDENTIFIER);
+    }
 
     #[test]
     fn generated_bindings_match() {

@@ -7,6 +7,7 @@
 //! as *automatic* edits, so clips the person made or protected stay untouched;
 //! protection can only be added, never removed, through this server.
 
+mod bridge;
 mod clock;
 mod edit;
 mod frames;
@@ -17,6 +18,7 @@ mod music;
 mod server;
 mod view;
 
+pub use bridge::{AppAddress, FindApp, bridge_between, serve_bridge, serve_stdio};
 pub use host::{Activity, ExportSize, Host, HostResult, Outcome};
 pub use http::{ServeConfig, serve_http};
 pub use music::music_prompt;

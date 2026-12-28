@@ -1294,100 +1294,44 @@ pub fn cancel_job(state: State<'_, AppState>, id: u32) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn mcp_style(style: aero_mcp::JobStyle) -> OneTapStyle {
-    match style {
-        aero_mcp::JobStyle::Cinematic => OneTapStyle::Cinematic,
-        aero_mcp::JobStyle::Highlight => OneTapStyle::Highlight,
-    }
-}
-
-/// Start a job on behalf of the MCP server. The AI never names a path: exports
-/// go to `exports/` beside the project file under a fresh name and never
-/// overwrite.
-pub(crate) fn mcp_start_job(
+/// Export the film into the project's exports folder under a new name.
+pub(crate) fn mcp_export(
     app: &tauri::AppHandle,
-    request: aero_mcp::JobRequest,
+    size: aero_mcp::ExportSize,
 ) -> Result<u32, ApiError> {
-    use aero_mcp::{ExportKind, JobRequest};
     let state = app.state::<AppState>();
-    let root = cache_root(app)?;
-    let emit = emitter(app.clone());
-    match request {
-        JobRequest::OneTap {
-            expected_revision,
-            style,
-            target_seconds,
-        } => start_one_tap(
-            &state,
-            Rev(expected_revision),
-            mcp_style(style),
-            target_seconds,
-            OneTapBookendFade::default(),
-            root,
-            ffmpeg_program(),
-            emit,
-        ),
-        JobRequest::RegenerateTail {
-            expected_revision,
-            style,
-            target_seconds,
-        }
-        | JobRequest::RegenerateUnprotected {
-            expected_revision,
-            style,
-            target_seconds,
-        } => start_regeneration(
-            &state,
-            Rev(expected_revision),
-            mcp_style(style),
-            target_seconds,
-            if matches!(request, JobRequest::RegenerateTail { .. }) {
-                RegenScope::EndOfTimeline
-            } else {
-                RegenScope::AllUnprotectedParts
-            },
-            root,
-            ffmpeg_program(),
-            emit,
-        ),
-        JobRequest::Export { preset } => {
-            let dir = {
-                let guard = state.project.lock().map_err(|_| error("render_failed"))?;
-                guard
-                    .as_ref()
-                    .ok_or_else(|| error("no_project"))?
-                    .path
-                    .as_ref()
-                    .and_then(|p| p.parent())
-                    .map(|p| p.join("exports"))
-                    .ok_or_else(|| error("project_not_saved"))?
-            };
-            let stamp = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
-            let preset = match preset {
-                ExportKind::Source => ExportPreset::ExportSource,
-                ExportKind::P720 => ExportPreset::Export720p,
-                ExportKind::P1080 => ExportPreset::Export1080p,
-                ExportKind::K4 => ExportPreset::Export4K30,
-                ExportKind::P1080Vertical => ExportPreset::Export1080pVertical,
-                ExportKind::K4Vertical => ExportPreset::Export4KVertical,
-            };
-            start_render(
-                &state,
-                None,
-                Some((
-                    preset,
-                    dir.join(format!("ai-export-{stamp}.mp4")),
-                    false,
-                    true,
-                )),
-                root,
-                emit,
-            )
-        }
-    }
+    let dir = {
+        let guard = state.project.lock().map_err(|_| error("render_failed"))?;
+        guard
+            .as_ref()
+            .ok_or_else(|| error("no_project"))?
+            .path
+            .as_ref()
+            .and_then(|p| p.parent())
+            .map(|p| p.join("exports"))
+            .ok_or_else(|| error("project_not_saved"))?
+    };
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let preset = match size {
+        aero_mcp::ExportSize::P720 => ExportPreset::Export720p,
+        aero_mcp::ExportSize::P1080 => ExportPreset::Export1080p,
+        aero_mcp::ExportSize::K4 => ExportPreset::Export4K30,
+    };
+    start_render(
+        &state,
+        None,
+        Some((
+            preset,
+            dir.join(format!("AeroDirector-{stamp}.mp4")),
+            false,
+            true,
+        )),
+        cache_root(app)?,
+        emitter(app.clone()),
+    )
 }
 
 /// Job state for the AI: progress and a file name, never a path.
@@ -1400,35 +1344,23 @@ pub(crate) fn mcp_job_json(state: &AppState, id: u32) -> Result<serde_json::Valu
         .get(&id)
         .map(|e| e.status.clone())
         .ok_or_else(|| error("unknown_job"))?;
-    let completion = status.completion.as_ref().map(|c| {
-        serde_json::json!({
-            "file_name": c.path.as_deref().and_then(|p| std::path::Path::new(p).file_name())
-                .map(|n| n.to_string_lossy().into_owned()),
-            "revision": c.revision.map(|r| r.0),
-            "wall_time_ms": c.wall_time_ms,
-            "warning": c.warning,
-            "one_tap": c.one_tap.as_ref().map(|o| serde_json::json!({
-                "requested_seconds": o.requested_seconds,
-                "target_frames": o.target_frames,
-                "achieved_frames": o.achieved_frames,
-                "shortfall_frames": o.shortfall_frames,
-            })),
-            "regeneration": c.regeneration.as_ref().map(|r| serde_json::json!({
-                "changed": r.changed,
-                "requested_seconds": r.requested_seconds,
-                "target_frames": r.target_frames,
-            })),
-        })
-    });
+    let done = status.completion.as_ref();
     Ok(serde_json::json!({
-        "job_id": status.id,
-        "kind": format!("{:?}", status.kind),
-        "state": format!("{:?}", status.state),
-        "percent": status.percent,
-        "frames_done": status.frames_done,
-        "total_frames": status.total_frames,
+        "job": status.id,
+        "state": match status.state {
+            JobState::Queued => "queued",
+            JobState::Running => "running",
+            JobState::Done => "done",
+            JobState::Failed => "failed",
+            JobState::Cancelled => "cancelled",
+        },
+        "percent": status.frames_done.zip(status.total_frames)
+            .map(|(done, total)| done * 100 / total.max(1)),
         "error": status.error.as_ref().map(|e| e.code.clone()),
-        "result": completion,
+        "file": done.and_then(|c| c.path.as_deref())
+            .and_then(|p| std::path::Path::new(p).file_name())
+            .map(|n| n.to_string_lossy().into_owned()),
+        "warning": done.and_then(|c| c.warning.clone()),
     }))
 }
 
@@ -1686,7 +1618,7 @@ fn start_one_tap_creative(
                 })
                 .flatten()
                 .and_then(|bytes| {
-                    crate::mcp::store_in_library(
+                    aero_studio::store_in_library(
                         &music_dir,
                         &format!("creative-{seed}.mp3"),
                         &bytes,
@@ -1704,7 +1636,7 @@ fn start_one_tap_creative(
                 }))
                 .ok()
                 .and_then(|wav| {
-                    crate::mcp::store_in_library(&music_dir, &format!("creative-{seed}.wav"), &wav)
+                    aero_studio::store_in_library(&music_dir, &format!("creative-{seed}.wav"), &wav)
                         .ok()
                 })
             });

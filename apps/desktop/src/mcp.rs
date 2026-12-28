@@ -1,23 +1,26 @@
 //! Opt-in local MCP server inside the app (see `aero-mcp`).
 //!
 //! Off by default. When enabled it listens on 127.0.0.1 only and every request
-//! needs the bearer token shown in Settings. AI edits go through the same
+//! needs a bearer token. AI programs get it through `aerodirector --mcp`. AI edits go through the same
 //! `ProjectSession` as the UI, are saved like any edit and the UI is told to
 //! refresh. Nothing here exposes a path, a command line or a deletion.
 
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    process::Stdio,
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 use aero_api::ProjectSession;
-use aero_mcp::{Host, HostResult, JobRequest, ServeConfig, serve_http};
+use aero_mcp::{Activity, AppAddress, ExportSize, Host, HostResult, ServeConfig, serve_http};
+use aero_studio::{Places, Studio};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio_util::sync::CancellationToken;
 
-use super::{ApiError, AppState, OpenProject, autosave, jobs};
+use super::{ApiError, AppState, IDENTIFIER, OpenProject, autosave, jobs};
 
 /// Fixed so a client configuration keeps working between runs.
 const PORT: u16 = 37411;
@@ -69,7 +72,9 @@ impl Host for DesktopHost {
             .project
             .lock()
             .map_err(|_| "the project is busy".to_string())?;
-        let project = guard.as_mut().ok_or("no project is open")?;
+        let project = guard
+            .as_mut()
+            .ok_or("no project is open; the person has to open or create one in AeroDirector")?;
         let outcome = op(&mut project.session)?;
         if outcome.changed {
             autosave(project).map_err(|e| format!("could not save the project: {}", e.code))?;
@@ -78,107 +83,56 @@ impl Host for DesktopHost {
         Ok(outcome)
     }
 
-    fn start_job(&self, request: JobRequest) -> Result<serde_json::Value, String> {
-        let id = jobs::mcp_start_job(&self.app, request).map_err(|e| e.code)?;
-        Ok(serde_json::json!({ "job_id": id }))
+    fn studio(&self) -> Result<Arc<Studio>, String> {
+        studio(&self.app).map_err(|e| e.message)
     }
 
-    fn music_files(&self) -> Result<Vec<String>, String> {
-        let dir = music_dir(&self.app).map_err(|e| e.message)?;
-        let mut names: Vec<String> = std::fs::read_dir(&dir)
-            .map_err(|_| "the music library is empty or unreadable".to_string())?
-            .filter_map(Result::ok)
-            .filter(|e| e.path().is_file())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| is_music_name(n))
-            .collect();
-        names.sort();
-        Ok(names)
+    fn export(&self, size: ExportSize) -> Result<serde_json::Value, String> {
+        let job = jobs::mcp_export(&self.app, size).map_err(|e| e.code)?;
+        Ok(serde_json::json!({ "job": job }))
     }
 
-    fn store_music(&self, file_name: &str, bytes: Vec<u8>) -> Result<String, String> {
-        if file_name.contains(['/', '\\', ':']) || !is_music_name(file_name) {
-            return Err("use a plain file name".into());
-        }
-        let dir = music_dir(&self.app).map_err(|e| e.message)?;
-        store_in_library(&dir, file_name, &bytes)
+    fn job_status(&self, job: u32) -> Result<serde_json::Value, String> {
+        jobs::mcp_job_json(&self.app.state::<AppState>(), job).map_err(|e| e.code)
     }
 
-    fn music_path(&self, name: &str) -> Result<String, String> {
-        // A plain file name only: no folders, no parent steps, a music extension.
-        if name.is_empty()
-            || name.contains(['/', '\\', ':'])
-            || name == "."
-            || name == ".."
-            || !is_music_name(name)
-        {
-            return Err("use a file name from list_music".into());
-        }
-        let path = music_dir(&self.app).map_err(|e| e.message)?.join(name);
-        if !path.is_file() {
-            return Err(format!("{name} is not in the music library"));
-        }
-        Ok(path.to_string_lossy().into_owned())
+    fn cancel_job(&self, job: u32) -> Result<serde_json::Value, String> {
+        jobs::mcp_cancel_job(&self.app.state::<AppState>(), job).map_err(|e| e.code)?;
+        Ok(serde_json::json!({ "job": job, "cancel_requested": true }))
     }
 
-    fn job_status(&self, job_id: u32) -> Result<serde_json::Value, String> {
-        jobs::mcp_job_json(&self.app.state::<AppState>(), job_id).map_err(|e| e.code)
-    }
-
-    fn cancel_job(&self, job_id: u32) -> Result<serde_json::Value, String> {
-        jobs::mcp_cancel_job(&self.app.state::<AppState>(), job_id).map_err(|e| e.code)?;
-        Ok(serde_json::json!({ "job_id": job_id, "cancel_requested": true }))
+    fn activity(&self, activity: Activity) {
+        let _ = self.app.emit("ai-activity", activity);
     }
 }
 
-/// Save `bytes` as a new file in the music library. A taken name gets a number;
-/// an existing file is never replaced.
-pub(crate) fn store_in_library(
-    dir: &std::path::Path,
-    file_name: &str,
-    bytes: &[u8],
-) -> Result<String, String> {
-    let stem = std::path::Path::new(file_name)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("track")
-        .to_owned();
-    let ext = std::path::Path::new(file_name)
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("wav")
-        .to_owned();
-    for n in 0..1000u32 {
-        let name = if n == 0 {
-            file_name.to_owned()
-        } else {
-            format!("{stem}-{n}.{ext}")
-        };
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(dir.join(&name))
-        {
-            Ok(mut file) => {
-                use std::io::Write;
-                file.write_all(bytes)
-                    .map_err(|_| "could not save the track".to_string())?;
-                return Ok(name);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return Err("could not save the track".into()),
-        }
+/// Footage analysis, music and film making, shared by the screen and the AI.
+#[derive(Default)]
+pub struct StudioState(OnceLock<Arc<Studio>>);
+
+pub(crate) fn studio(app: &AppHandle) -> Result<Arc<Studio>, ApiError> {
+    let state = app.state::<StudioState>();
+    if let Some(studio) = state.0.get() {
+        return Ok(studio.clone());
     }
-    Err("too many tracks with that name".into())
-}
-
-const MUSIC_EXTENSIONS: [&str; 6] = ["mp3", "wav", "m4a", "flac", "ogg", "aac"];
-
-fn is_music_name(name: &str) -> bool {
-    std::path::Path::new(name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| MUSIC_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+    let places = Places {
+        ffmpeg: jobs::ffmpeg_program(),
+        cache: app
+            .path()
+            .app_cache_dir()
+            .map_err(|_| internal("cache dir"))?
+            .join("studio"),
+        music: music_dir(app)?,
+        templates: app
+            .path()
+            .app_config_dir()
+            .map_err(|_| internal("config dir"))?
+            .join("templates"),
+    };
+    Ok(state
+        .0
+        .get_or_init(|| Arc::new(Studio::new(places)))
+        .clone())
 }
 
 /// The folder the AI may choose soundtracks from (created on first use).
@@ -255,6 +209,56 @@ fn stop(mcp: &McpState) {
     {
         r.ct.cancel();
     }
+}
+
+/// `aerodirector --mcp`: what Claude Code, Codex and Claude Desktop start. It
+/// passes their calls on to the open app and opens the app when it is closed.
+pub fn connect_client() -> Result<(), String> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    runtime.block_on(aero_mcp::serve_bridge(Arc::new(find_app)))
+}
+
+fn answers() -> bool {
+    std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], PORT)),
+        Duration::from_millis(400),
+    )
+    .is_ok()
+}
+
+fn find_app() -> Result<AppAddress, String> {
+    let settings = std::env::var_os("APPDATA")
+        .map(|dir| PathBuf::from(dir).join(IDENTIFIER).join("mcp.json"))
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str::<Stored>(&text).ok())
+        .filter(|s| s.enabled)
+        .ok_or(
+            "The connection is switched off. Ask the person to open AeroDirector and switch on \
+             the AI connection in the AI panel, then call again.",
+        )?;
+    if !answers() {
+        let app = std::env::current_exe().map_err(|e| e.to_string())?;
+        std::process::Command::new(app)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "AeroDirector is closed and could not be started")?;
+        let until = Instant::now() + Duration::from_secs(20);
+        while !answers() {
+            if Instant::now() > until {
+                return Err("AeroDirector is starting; call again in a moment".into());
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+    Ok(AppAddress {
+        url: format!("http://127.0.0.1:{PORT}/mcp"),
+        token: settings.token,
+    })
 }
 
 /// Bind the loopback port and serve until stopped.

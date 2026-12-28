@@ -1176,10 +1176,18 @@ fn tool(spec: &Spec) -> Tool {
     )
 }
 
+pub(crate) fn server_config() -> ServerConfig {
+    ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        .with_instructions(INSTRUCTIONS)
+}
+
+pub(crate) fn list() -> ListToolsResult {
+    ListToolsResult::with_all_items(TOOLS.iter().map(tool).collect())
+}
+
 impl ServerHandler for AeroMcp {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_instructions(INSTRUCTIONS)
+        server_config()
     }
 
     async fn list_tools(
@@ -1187,9 +1195,7 @@ impl ServerHandler for AeroMcp {
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(
-            TOOLS.iter().map(tool).collect(),
-        ))
+        Ok(list())
     }
 
     async fn call_tool(
