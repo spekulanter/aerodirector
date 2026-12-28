@@ -58,14 +58,16 @@ fn candidates_avoid_black_and_blurred_segments() {
     );
     let report = analyze(&clip, None, FrameRate::new(30, 1).unwrap(), 540).unwrap();
     assert!(!report.candidates.is_empty());
+    assert_eq!(report.shots[0].source_in_frame, 0);
+    assert_eq!(report.shots.last().unwrap().source_out_frame, 540);
     for c in report.candidates {
         assert!(
             c.source_in_frame >= 300,
             "candidate overlaps black/blurred segment: {c:?}"
         );
         assert!(
-            c.source_out_frame <= 510,
-            "candidate overlaps final edge penalty: {c:?}"
+            c.source_out_frame <= 540,
+            "candidate leaves the recording: {c:?}"
         );
     }
     fs::remove_dir_all(root).unwrap();

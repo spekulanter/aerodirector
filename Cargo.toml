@@ -17,3 +17,11 @@ unsafe_code = "deny"
 [workspace.lints.clippy]
 # AGENTS.md: never use floating point for time arithmetic.
 float_arithmetic = "deny"
+
+# Picture measurement is unusably slow without optimisation, also in tests.
+[profile.dev.package.aero-analysis]
+opt-level = 3
+[profile.dev.package.rustfft]
+opt-level = 3
+[profile.dev.package.num-complex]
+opt-level = 3

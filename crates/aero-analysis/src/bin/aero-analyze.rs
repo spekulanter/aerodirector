@@ -42,11 +42,11 @@ fn run() -> Result<(), String> {
         .args([
             "-v",
             "error",
-            "-count_frames",
+            "-count_packets",
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=nb_read_frames,r_frame_rate",
+            "stream=nb_read_packets,r_frame_rate",
             "-of",
             "json",
         ])
@@ -58,10 +58,10 @@ fn run() -> Result<(), String> {
     }
     let json: Value = serde_json::from_slice(&probe.stdout).map_err(|e| e.to_string())?;
     let stream = &json["streams"][0];
-    let frame_count = stream["nb_read_frames"]
+    let frame_count = stream["nb_read_packets"]
         .as_str()
         .and_then(|s| s.parse().ok())
-        .or_else(|| stream["nb_read_frames"].as_u64())
+        .or_else(|| stream["nb_read_packets"].as_u64())
         .ok_or("ffprobe did not return frame count")?;
     let rate_str = stream["r_frame_rate"]
         .as_str()
@@ -73,6 +73,18 @@ fn run() -> Result<(), String> {
     )
     .ok_or("frame rate must be positive")?;
     let report: AnalysisReport = cached_report(&out, &proxy, srt.as_deref(), rate, frame_count)?;
+    for shot in &report.shots {
+        let issues: Vec<&str> = shot.issues.iter().map(|i| i.name()).collect();
+        println!(
+            "{:>6}..{:<6} {:<9} speed {:>4} score {:>4} {}",
+            shot.source_in_frame,
+            shot.source_out_frame,
+            shot.kind.name(),
+            shot.speed,
+            shot.score,
+            issues.join(",")
+        );
+    }
     for (i, c) in report.candidates.iter().take(10).enumerate() {
         println!(
             "{}. frames {}..{} score {} — {}",

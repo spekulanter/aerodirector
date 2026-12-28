@@ -1,5 +1,9 @@
 //! Deterministic, low-cost proxy analysis. Image scores use integer units;
 //! frame/time mapping remains exact rational arithmetic throughout.
+pub mod motion;
+pub mod sheet;
+pub mod shots;
+
 use aero_dji::{Claim, Field, Rational, ReadBudget, SrtCue, Value, parse_srt};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -7,15 +11,25 @@ use std::{
     io::Read,
     path::Path,
     process::{Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
 
-pub const REPORT_VERSION: u32 = 2;
-const WIDTH: usize = 160;
-const HEIGHT: usize = 90;
+use motion::{Pair, Track, Tracker, summarize};
+use shots::{Shot, ShotKind, find_shots, kind_of, sample_quality};
+
+pub const REPORT_VERSION: u32 = 3;
+const WIDTH: usize = motion::WIDTH / 2;
+const HEIGHT: usize = motion::HEIGHT / 2;
 const PIXELS: usize = WIDTH * HEIGHT;
+/// The motion tracker sees every frame; every third one becomes a sample.
+const FRAMES_PER_SAMPLE: usize = 3;
+/// The tracker compares frames this many steps (about half a second) apart.
+const BASELINE: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FrameRate {
@@ -29,8 +43,13 @@ impl FrameRate {
     pub fn frame_at_ms(self, ms: u64) -> u64 {
         (u128::from(ms) * u128::from(self.num) / (1000 * u128::from(self.den))) as u64
     }
+    /// Source frames between two frames given to the motion tracker (about 6/s).
+    pub fn motion_step(self) -> u64 {
+        u64::from(self.num).div_ceil(6 * u64::from(self.den))
+    }
+    /// Source frames between two samples (about 2/s).
     pub fn sample_step(self) -> u64 {
-        (u64::from(self.num) + 2 * u64::from(self.den) - 1) / (2 * u64::from(self.den))
+        self.motion_step() * FRAMES_PER_SAMPLE as u64
     }
     pub fn frames_for_seconds(self, seconds: u32) -> u64 {
         u64::from(seconds) * u64::from(self.num) / u64::from(self.den)
@@ -83,8 +102,20 @@ pub struct SampleMetrics {
     pub sharpness: u32,
     /// Mean absolute difference from prior sampled image, in luma units.
     pub motion: u8,
+    /// Camera motion around this moment, measured from the picture.
+    pub track: Track,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub telemetry: Option<TelemetryFeatures>,
+}
+impl SampleMetrics {
+    /// Taking off or landing: telemetry says less than half a metre from the
+    /// take-off height. DJI `rel_alt` is in metres.
+    pub fn near_ground(&self) -> bool {
+        self.telemetry
+            .as_ref()
+            .and_then(|t| t.altitude_m)
+            .is_some_and(|a| milli(a).abs() < 500)
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Candidate {
@@ -99,6 +130,9 @@ pub struct AnalysisReport {
     pub frame_rate: FrameRate,
     pub frame_count: u64,
     pub samples: Vec<SampleMetrics>,
+    /// The whole recording divided into shots, in source order.
+    #[serde(default)]
+    pub shots: Vec<Shot>,
     pub candidates: Vec<Candidate>,
 }
 
@@ -124,11 +158,14 @@ impl Ffmpeg<'_> {
 }
 pub const CANCELLED: &str = "analysis cancelled";
 
-/// Run to completion, or kill and wait for the child once `cancel` is set.
-fn run_cancellable(
+/// Read fixed-size frames from the child as they arrive, so a long recording
+/// never sits in memory. The child is killed and reaped once `cancel` is set.
+fn stream_frames(
     command: &mut Command,
     ffmpeg: Ffmpeg,
-) -> Result<(bool, Vec<u8>, Vec<u8>), String> {
+    frame_bytes: usize,
+    mut on_frame: impl FnMut(&[u8]),
+) -> Result<(), String> {
     if ffmpeg.cancelled() {
         return Err(CANCELLED.into());
     }
@@ -138,134 +175,254 @@ fn run_cancellable(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("launch ffmpeg: {e}"))?;
-    let drain = |pipe: Option<Box<dyn Read + Send>>| {
-        thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut bytes);
-            }
-            bytes
-        })
+    let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err("ffmpeg pipes are missing".into());
     };
-    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
-    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
-    let status = loop {
-        if ffmpeg.cancelled() {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = stdout.join();
-            let _ = stderr.join();
-            return Err(CANCELLED.into());
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => thread::sleep(Duration::from_millis(20)),
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("wait for ffmpeg: {e}"));
-            }
-        }
-    };
-    let join = |h: thread::JoinHandle<Vec<u8>>| h.join().map_err(|_| "ffmpeg pipe reader panicked");
-    Ok((status.success(), join(stdout)?, join(stderr)?))
-}
-
-/// Decode frames selected by integer source frame number. With fixed CFR proxy,
-/// one sample every ceil(rate/2) frames is approximately two samples/sec.
-pub fn sample_proxy(proxy: &Path, rate: FrameRate) -> Result<Vec<(u64, Vec<u8>)>, String> {
-    sample_proxy_with(proxy, rate, Ffmpeg::path())
-}
-
-pub fn sample_proxy_with(
-    proxy: &Path,
-    rate: FrameRate,
-    ffmpeg: Ffmpeg,
-) -> Result<Vec<(u64, Vec<u8>)>, String> {
-    let step = rate.sample_step();
-    let filter =
-        format!("select=not(mod(n\\,{step})),scale={WIDTH}:{HEIGHT}:flags=area,format=gray");
-    let (success, stdout, stderr) = run_cancellable(
-        Command::new(ffmpeg.program)
-            .args(["-v", "error", "-i"])
-            .arg(proxy)
-            .args([
-                "-vf",
-                &filter,
-                "-fps_mode",
-                "passthrough",
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                "gray",
-                "-",
-            ]),
-        ffmpeg,
-    )?;
-    if !success {
-        return Err(format!(
-            "ffmpeg failed: {}",
-            String::from_utf8_lossy(&stderr)
-        ));
-    }
-    if stdout.len() % PIXELS != 0 {
-        return Err("ffmpeg returned a partial frame".into());
-    }
-    let chunks = stdout.as_chunks::<PIXELS>().0;
-    Ok(chunks
-        .iter()
-        .enumerate()
-        .map(|(i, p)| ((i as u64) * step, p.to_vec()))
-        .collect())
-}
-
-pub fn measure_samples(frames: &[(u64, Vec<u8>)]) -> Vec<SampleMetrics> {
-    let mut previous: Option<&[u8]> = None;
-    frames
-        .iter()
-        .map(|(index, p)| {
-            let sum: u64 = p.iter().map(|&v| u64::from(v)).sum();
-            let clipped = p.iter().filter(|&&v| v <= 8 || v >= 247).count();
-            let mut lap_sum = 0i64;
-            let mut lap_sq = 0u128;
-            let mut n = 0u64;
-            for y in 1..HEIGHT - 1 {
-                for x in 1..WIDTH - 1 {
-                    let i = y * WIDTH + x;
-                    let l = 4 * i64::from(p[i])
-                        - i64::from(p[i - 1])
-                        - i64::from(p[i + 1])
-                        - i64::from(p[i - WIDTH])
-                        - i64::from(p[i + WIDTH]);
-                    lap_sum += l;
-                    lap_sq += (l * l) as u128;
-                    n += 1;
+    let (send, frames) = mpsc::sync_channel::<Result<Vec<u8>, String>>(16);
+    let reader = thread::spawn(move || {
+        loop {
+            let mut frame = vec![0u8; frame_bytes];
+            let mut filled = 0;
+            while filled < frame_bytes {
+                match stdout.read(&mut frame[filled..]) {
+                    Ok(0) => break,
+                    Ok(n) => filled += n,
+                    Err(e) => {
+                        let _ = send.send(Err(format!("read ffmpeg output: {e}")));
+                        return;
+                    }
                 }
             }
-            let mean_lap = lap_sum / n as i64;
-            let sharpness = (lap_sq / u128::from(n))
-                .saturating_sub((mean_lap * mean_lap) as u128)
-                .min(u128::from(u32::MAX)) as u32;
-            let motion = previous
-                .map(|q| {
-                    (p.iter()
-                        .zip(q)
-                        .map(|(&a, &b)| u64::from(a.abs_diff(b)))
-                        .sum::<u64>()
-                        / PIXELS as u64) as u8
-                })
-                .unwrap_or(0);
-            previous = Some(p);
-            SampleMetrics {
-                frame_index: *index,
-                mean_luma: (sum / PIXELS as u64) as u8,
-                clipped_per_mille: (clipped * 1000 / PIXELS) as u16,
-                sharpness,
-                motion,
-                telemetry: None,
+            if filled == 0 {
+                return;
             }
+            let whole = filled == frame_bytes;
+            let message = if whole {
+                Ok(frame)
+            } else {
+                Err("ffmpeg returned a partial frame".into())
+            };
+            if send.send(message).is_err() || !whole {
+                return;
+            }
+        }
+    });
+    let messages = thread::spawn(move || {
+        let mut text = Vec::new();
+        let _ = stderr.read_to_end(&mut text);
+        text
+    });
+    let mut problem = None;
+    loop {
+        if ffmpeg.cancelled() {
+            problem = Some(CANCELLED.to_string());
+            break;
+        }
+        match frames.recv_timeout(Duration::from_millis(20)) {
+            Ok(Ok(frame)) => on_frame(&frame),
+            Ok(Err(e)) => {
+                problem = Some(e);
+                break;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    drop(frames);
+    if problem.is_some() {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|e| format!("wait for ffmpeg: {e}"))?;
+    let _ = reader.join();
+    let messages = messages.join().unwrap_or_default();
+    match problem {
+        Some(e) if e == CANCELLED => Err(e),
+        _ if !status.success() => Err(format!(
+            "ffmpeg failed: {}",
+            String::from_utf8_lossy(&messages)
+        )),
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+/// Everything measured from the picture: samples and one fingerprint for each.
+#[derive(Default)]
+struct Measured {
+    samples: Vec<SampleMetrics>,
+    fingerprints: Vec<String>,
+}
+
+/// Turns the frames of one recording into samples.
+struct Meter {
+    tracker: Tracker,
+    step: u64,
+    seen: usize,
+    /// Frames waiting for the tracker, which works on several at once.
+    waiting: Vec<Vec<u8>>,
+    pairs: Vec<Option<Pair>>,
+    previous: Option<Vec<u8>>,
+    measured: Measured,
+}
+
+impl Meter {
+    fn new(rate: FrameRate) -> Self {
+        let step = rate.motion_step();
+        // Exact baseline length in microseconds; the tracker only scales by it.
+        let micros = u128::from(step) * BASELINE as u128 * 1_000_000 * u128::from(rate.den)
+            / u128::from(rate.num);
+        Self {
+            tracker: Tracker::new(BASELINE, Duration::from_micros(micros as u64).as_secs_f32()),
+            step,
+            seen: 0,
+            waiting: Vec::new(),
+            pairs: Vec::new(),
+            previous: None,
+            measured: Measured::default(),
+        }
+    }
+
+    /// Next gray frame of `motion::WIDTH` x `motion::HEIGHT`.
+    fn push(&mut self, frame: &[u8]) {
+        self.waiting.push(frame.to_vec());
+        if self.waiting.len() == 64 {
+            self.track();
+        }
+        if self.seen.is_multiple_of(FRAMES_PER_SAMPLE) {
+            let small = halve(frame);
+            self.measured.fingerprints.push(fingerprint(&small));
+            self.measured.samples.push(measure(
+                &small,
+                self.previous.as_deref(),
+                self.seen as u64 * self.step,
+            ));
+            self.previous = Some(small);
+        }
+        self.seen += 1;
+    }
+
+    fn track(&mut self) {
+        let frames = std::mem::take(&mut self.waiting);
+        self.pairs.extend(self.tracker.push(&frames));
+    }
+
+    fn finish(mut self) -> Measured {
+        self.track();
+        for (i, sample) in self.measured.samples.iter_mut().enumerate() {
+            // A pair ending at `p` describes the moment `p - 1.5`; take one
+            // second of pairs around the sample.
+            let centre = i * FRAMES_PER_SAMPLE;
+            let from = centre.saturating_sub(1).max(BASELINE);
+            let to = (centre + 5).min(self.pairs.len());
+            let near: Vec<Pair> = self
+                .pairs
+                .get(from.min(to)..to)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|p| *p)
+                .collect();
+            let near = if near.is_empty() {
+                // The very end of the recording: use the last measurements.
+                self.pairs.iter().rev().filter_map(|p| *p).take(3).collect()
+            } else {
+                near
+            };
+            sample.track = summarize(&near);
+        }
+        self.measured
+    }
+}
+
+/// Average 2 x 2 pixels.
+fn halve(frame: &[u8]) -> Vec<u8> {
+    (0..PIXELS)
+        .map(|i| {
+            let (x, y) = (i % WIDTH * 2, i / WIDTH * 2);
+            let at = |x: usize, y: usize| u16::from(frame[y * motion::WIDTH + x]);
+            ((at(x, y) + at(x + 1, y) + at(x, y + 1) + at(x + 1, y + 1) + 2) / 4) as u8
         })
         .collect()
+}
+
+/// Mean brightness of 16 x 9 cells as hex digits.
+fn fingerprint(p: &[u8]) -> String {
+    use std::fmt::Write;
+    let (w, h) = (WIDTH / 16, HEIGHT / 9);
+    let mut text = String::with_capacity(16 * 9 * 2);
+    for cell in 0..16 * 9 {
+        let (x0, y0) = (cell % 16 * w, cell / 16 * h);
+        let sum: usize = (y0..y0 + h)
+            .flat_map(|y| &p[y * WIDTH + x0..y * WIDTH + x0 + w])
+            .map(|v| usize::from(*v))
+            .sum();
+        let _ = write!(text, "{:02x}", sum / (w * h));
+    }
+    text
+}
+
+fn measure(p: &[u8], previous: Option<&[u8]>, frame_index: u64) -> SampleMetrics {
+    let sum: u64 = p.iter().map(|&v| u64::from(v)).sum();
+    let clipped = p.iter().filter(|&&v| v <= 8 || v >= 247).count();
+    let mut lap_sum = 0i64;
+    let mut lap_sq = 0u128;
+    let mut n = 0u64;
+    for y in 1..HEIGHT - 1 {
+        for x in 1..WIDTH - 1 {
+            let i = y * WIDTH + x;
+            let l = 4 * i64::from(p[i])
+                - i64::from(p[i - 1])
+                - i64::from(p[i + 1])
+                - i64::from(p[i - WIDTH])
+                - i64::from(p[i + WIDTH]);
+            lap_sum += l;
+            lap_sq += (l * l) as u128;
+            n += 1;
+        }
+    }
+    let mean_lap = lap_sum / n as i64;
+    let sharpness = (lap_sq / u128::from(n))
+        .saturating_sub((mean_lap * mean_lap) as u128)
+        .min(u128::from(u32::MAX)) as u32;
+    let motion = previous.map_or(0, |q| {
+        (p.iter()
+            .zip(q)
+            .map(|(&a, &b)| u64::from(a.abs_diff(b)))
+            .sum::<u64>()
+            / PIXELS as u64) as u8
+    });
+    SampleMetrics {
+        frame_index,
+        mean_luma: (sum / PIXELS as u64) as u8,
+        clipped_per_mille: (clipped * 1000 / PIXELS) as u16,
+        sharpness,
+        motion,
+        track: Track::Flat,
+        telemetry: None,
+    }
+}
+
+/// Decode evenly spaced frames, selected by source frame number, and measure
+/// them.
+fn measure_proxy(proxy: &Path, rate: FrameRate, ffmpeg: Ffmpeg) -> Result<Measured, String> {
+    let filter = format!(
+        "select=not(mod(n\\,{})),scale={}:{}:flags=area,format=gray",
+        rate.motion_step(),
+        motion::WIDTH,
+        motion::HEIGHT
+    );
+    let mut meter = Meter::new(rate);
+    stream_frames(
+        Command::new(ffmpeg.program)
+            .args(["-v", "error", "-nostdin", "-i"])
+            .arg(proxy)
+            .args(["-map", "0:v:0", "-vf", &filter])
+            .args(["-fps_mode", "passthrough", "-f", "rawvideo"])
+            .args(["-pix_fmt", "gray", "-"]),
+        ffmpeg,
+        motion::PIXELS,
+        |frame| meter.push(frame),
+    )?;
+    Ok(meter.finish())
 }
 
 fn rational_claim(claims: &[Claim], field: Field) -> Option<ExactValue> {
@@ -329,112 +486,12 @@ pub fn attach_telemetry(samples: &mut [SampleMetrics], cues: &[SrtCue], rate: Fr
     }
 }
 
-fn quality(s: &SampleMetrics, frame: u64, total: u64, rate: FrameRate, telemetry: bool) -> i64 {
-    let mut score = 1000i64;
-    if s.mean_luma < 35 {
-        score -= 500;
-    } else if s.mean_luma < 55 {
-        score -= 220;
-    }
-    if s.clipped_per_mille > 100 {
-        score -= 450;
-    } else if s.clipped_per_mille > 30 {
-        score -= 180;
-    }
-    if s.sharpness < 5 {
-        score -= 750;
-    } else if s.sharpness < 18 {
-        score -= 180;
-    }
-    if s.motion < 2 {
-        score -= 700;
-    } else if s.motion > 45 {
-        score -= 220;
-    }
-    let edge = rate.frames_for_seconds(4);
-    if frame < edge || total.saturating_sub(frame) < edge {
-        score -= 320;
-    }
-    // Takeoff/landing gate in milli-metres, like the spread checks in
-    // `window_adjustment`: DJI `rel_alt` is metres, so 500 means 0.5 m over
-    // ground, not 500 m (which would penalise every real flight).
-    if telemetry
-        && s.telemetry
-            .as_ref()
-            .and_then(|t| t.altitude_m)
-            .is_some_and(|a| milli(a) < 500)
-    {
-        score -= 220;
-    }
-    score.max(0)
-}
-
 fn milli(value: ExactValue) -> i128 {
     i128::from(value.numerator) * 1000 / i128::from(value.denominator)
 }
 
-fn range_milli(values: impl Iterator<Item = ExactValue>) -> Option<i128> {
-    let mut values = values.map(milli);
-    let first = values.next()?;
-    let second = values.next()?;
-    let (min, max) = values.fold((first.min(second), first.max(second)), |(lo, hi), value| {
-        (lo.min(value), hi.max(value))
-    });
-    Some(max - min)
-}
-
-fn window_adjustment(samples: &[&SampleMetrics]) -> (i64, bool) {
-    let motions: Vec<i64> = samples
-        .iter()
-        .skip(1)
-        .map(|sample| i64::from(sample.motion))
-        .collect();
-    let jerk = motions
-        .windows(2)
-        .map(|pair| (pair[1] - pair[0]).abs())
-        .sum::<i64>()
-        / motions.len().saturating_sub(1).max(1) as i64;
-    let smooth = motions.len() < 2 || jerk <= 12;
-    let mut adjustment = 0;
-    let sharp_count = samples
-        .iter()
-        .filter(|sample| sample.sharpness >= 18)
-        .count();
-    if sharp_count * 2 < samples.len() {
-        // A single sharp frame cannot rescue a window dominated by blur.
-        adjustment -= 400;
-    }
-    if smooth && motions.iter().any(|&motion| motion >= 2) {
-        adjustment += 70;
-    } else if jerk > 28 {
-        adjustment -= 220;
-    }
-
-    if let Some(spread) = range_milli(
-        samples
-            .iter()
-            .filter_map(|sample| sample.telemetry.as_ref()?.horizontal_speed_mps),
-    ) {
-        if spread <= 3_000 {
-            adjustment += 80;
-        } else if spread > 8_000 {
-            adjustment -= 100;
-        }
-    }
-    if range_milli(
-        samples
-            .iter()
-            .filter_map(|sample| sample.telemetry.as_ref()?.altitude_m),
-    )
-    .is_some_and(|spread| spread <= 5_000)
-    {
-        adjustment += 40;
-    }
-    (adjustment, smooth)
-}
-
-/// Candidate rules: try exact 3, 5 and 8 second windows, average integer sample
-/// quality, then greedily retain highest-scoring non-overlapping windows.
+/// Windows of 3, 5 and 8 seconds with even camera work, best first and without
+/// overlaps. Planners cut their clips from these.
 pub fn rank_candidates(
     samples: &[SampleMetrics],
     frame_count: u64,
@@ -443,77 +500,53 @@ pub fn rank_candidates(
     if samples.is_empty() {
         return vec![];
     }
-    let telem = samples.iter().any(|s| s.telemetry.is_some());
+    let rated: Vec<(i64, ShotKind)> = samples
+        .iter()
+        .map(|s| (sample_quality(s).0, kind_of(s.track)))
+        .collect();
     let mut all = Vec::new();
-    for seconds in [3, 5, 8] {
+    for seconds in [3u32, 5, 8] {
         let length = rate.frames_for_seconds(seconds).max(1);
         let mut start = 0;
         while start + length <= frame_count {
             let end = start + length;
-            let selected: Vec<_> = samples
-                .iter()
-                .filter(|s| s.frame_index >= start && s.frame_index < end)
-                .collect();
-            if !selected.is_empty() {
-                let base_score = selected
-                    .iter()
-                    .map(|s| quality(s, s.frame_index, frame_count, rate, telem))
-                    .sum::<i64>()
-                    / selected.len() as i64;
-                let (adjustment, smooth) = window_adjustment(&selected);
-                let score = (base_score + adjustment).clamp(0, 1000) as u16;
-                if score >= 350 {
-                    let mut reasons = Vec::new();
-                    if selected
-                        .iter()
-                        .all(|s| s.mean_luma >= 55 && s.clipped_per_mille <= 30)
-                    {
-                        reasons.push("well exposed with little clipping".into());
-                    }
-                    if selected.iter().all(|s| s.sharpness >= 18) {
-                        reasons.push("consistently sharp".into());
-                    }
-                    if selected.iter().any(|s| (2..=45).contains(&s.motion)) {
-                        reasons.push("visible, controlled motion".into());
-                    }
-                    if smooth && selected.len() > 2 {
-                        reasons.push("smooth motion across the window".into());
-                    }
-                    if selected
-                        .iter()
-                        .filter_map(|s| s.telemetry.as_ref())
-                        .any(|t| t.horizontal_speed_mps.is_some() || t.altitude_m.is_some())
-                    {
-                        reasons.push("DJI telemetry supports the shot".into());
-                    }
-                    if selected.iter().filter_map(|s| s.telemetry.as_ref()).count() > 1
-                        && (range_milli(
-                            selected
-                                .iter()
-                                .filter_map(|s| s.telemetry.as_ref()?.horizontal_speed_mps),
-                        )
-                        .is_some_and(|spread| spread <= 3_000)
-                            || range_milli(
-                                selected
-                                    .iter()
-                                    .filter_map(|s| s.telemetry.as_ref()?.altitude_m),
-                            )
-                            .is_some_and(|spread| spread <= 5_000))
-                    {
-                        reasons.push("altitude or speed stays consistent".into());
-                    }
-                    if reasons.is_empty() {
-                        reasons.push("acceptable overall image quality".into());
-                    }
-                    all.push(Candidate {
-                        source_in_frame: start,
-                        source_out_frame: end,
-                        score,
-                        reasons,
-                    });
-                }
-            }
+            let from = samples.partition_point(|s| s.frame_index < start);
+            let to = samples.partition_point(|s| s.frame_index < end);
             start += rate.sample_step();
+            let window = &rated[from..to];
+            if window.is_empty() {
+                continue;
+            }
+            let count = window.len() as i64;
+            let mean = window.iter().map(|(q, _)| q).sum::<i64>() / count;
+            // One bad moment is visible, so the worst sample counts too.
+            let worst = window.iter().map(|(q, _)| *q).min().unwrap_or(0);
+            let kind = shots::dominant(window.iter().map(|(_, k)| *k));
+            let same = window.iter().filter(|(_, k)| *k == kind).count() as i64;
+            let mut score = (mean * 3 + worst) / 4 + i64::from(seconds) * 4;
+            if same * 10 < count * 8 {
+                score -= 160;
+            }
+            if !kind.is_calm() {
+                score -= 200;
+            }
+            let score = score.clamp(0, 1000) as u16;
+            if score < 350 {
+                continue;
+            }
+            let mut reasons = vec![format!("camera move: {}", kind.name())];
+            if samples[from..to].iter().all(|s| s.sharpness >= 18) {
+                reasons.push("consistently sharp".into());
+            }
+            if worst >= 700 {
+                reasons.push("steady and well exposed".into());
+            }
+            all.push(Candidate {
+                source_in_frame: end - length,
+                source_out_frame: end,
+                score,
+                reasons,
+            });
         }
     }
     all.sort_by_key(|c| std::cmp::Reverse(c.score));
@@ -523,12 +556,11 @@ pub fn rank_candidates(
             c.source_out_frame <= x.source_in_frame || c.source_in_frame >= x.source_out_frame
         }) {
             chosen.push(c);
-            if chosen.len() == 12 {
+            if chosen.len() == 24 {
                 break;
             }
         }
     }
-    chosen.sort_by_key(|c| std::cmp::Reverse(c.score));
     chosen
 }
 
@@ -548,19 +580,23 @@ pub fn analyze_with(
     frame_count: u64,
     ffmpeg: Ffmpeg,
 ) -> Result<AnalysisReport, String> {
-    let frames = sample_proxy_with(proxy, rate, ffmpeg)?;
-    let mut samples = measure_samples(&frames);
+    let Measured {
+        mut samples,
+        fingerprints,
+    } = measure_proxy(proxy, rate, ffmpeg)?;
     if let Some(path) = srt
         && let Ok(text) = fs::read_to_string(path)
     {
         attach_telemetry(&mut samples, &parse_srt(&text, ReadBudget::default()), rate);
     }
+    let shots = find_shots(&samples, &fingerprints, frame_count, rate);
     let candidates = rank_candidates(&samples, frame_count, rate);
     Ok(AnalysisReport {
         version: REPORT_VERSION,
         frame_rate: rate,
         frame_count,
         samples,
+        shots,
         candidates,
     })
 }
@@ -608,7 +644,7 @@ pub fn cached_report_with(
     }
     fs::write(
         path,
-        serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?,
+        serde_json::to_vec(&report).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
     Ok(report)
@@ -621,6 +657,13 @@ mod tests {
         env,
         time::{SystemTime, UNIX_EPOCH},
     };
+    /// A steady move with the given pan (hundredths of a percent per second).
+    fn moving(pan: i32) -> Track {
+        Track::Ok(motion::CameraMotion {
+            pan,
+            ..Default::default()
+        })
+    }
     #[test]
     fn exact_rates_map_frames_and_telemetry_time() {
         assert_eq!(FrameRate::new(30000, 1001).unwrap().frame_at_ms(1000), 29);
@@ -642,6 +685,7 @@ mod tests {
             clipped_per_mille: 0,
             sharpness: 20,
             motion: 5,
+            track: moving(300),
             telemetry: None,
         }];
         attach_telemetry(&mut samples, &cues, FrameRate::new(30000, 1001).unwrap());
@@ -650,33 +694,77 @@ mod tests {
     fn series(kind: &str) -> Vec<SampleMetrics> {
         (0..400)
             .map(|i| {
-                let (luma, sharp, motion) = match kind {
-                    "dark" => (2, 40, 8),
-                    "blur" => (100, 1, 8),
-                    "static" => (100, 40, 0),
-                    "jerky" => (100, 40, if i % 2 == 0 { 0 } else { 60 }),
-                    _ => (110, 40, 12),
+                let (luma, sharp, track) = match kind {
+                    "dark" => (2, 40, moving(300)),
+                    "blur" => (100, 1, moving(300)),
+                    "still" => (100, 40, moving(0)),
+                    "lost" => (100, 40, Track::Lost),
+                    "shaky" => (
+                        100,
+                        40,
+                        Track::Ok(motion::CameraMotion {
+                            pan: 300,
+                            jitter: 300,
+                            ..Default::default()
+                        }),
+                    ),
+                    _ => (110, 40, moving(300)),
                 };
                 SampleMetrics {
                     frame_index: i * 15,
                     mean_luma: luma,
                     clipped_per_mille: if kind == "dark" { 1000 } else { 0 },
                     sharpness: sharp,
-                    motion,
+                    motion: 5,
+                    track,
                     telemetry: None,
                 }
             })
             .collect()
     }
     #[test]
-    fn windows_reject_dark_blurry_and_static_and_rank_ideal() {
+    fn windows_reject_bad_pictures_and_keep_calm_ones() {
         let rate = FrameRate::new(30, 1).unwrap();
-        for k in ["dark", "blur", "static", "jerky"] {
+        for k in ["dark", "blur", "lost", "shaky"] {
             assert!(rank_candidates(&series(k), 6000, rate).is_empty(), "{k}");
         }
-        let c = rank_candidates(&series("ideal"), 6000, rate);
-        assert!(!c.is_empty());
-        assert!(c[0].score > 800);
+        // Holding still is a valid shot, a slow move is a better one.
+        let still = rank_candidates(&series("still"), 6000, rate);
+        let slow = rank_candidates(&series("slow move"), 6000, rate);
+        assert!(still[0].score > 800, "{:?}", still[0]);
+        assert!(slow[0].score > still[0].score);
+    }
+    #[test]
+    fn a_recording_is_divided_into_shots_without_gaps() {
+        let rate = FrameRate::new(30, 1).unwrap();
+        let mut samples = series("slow move");
+        for (i, s) in samples.iter_mut().enumerate() {
+            s.track = match i {
+                0..60 => moving(300),
+                60..62 => moving(-300), // a blip, too short for a shot
+                62..100 => moving(300),
+                100..160 => Track::Ok(motion::CameraMotion {
+                    zoom: 400,
+                    ..Default::default()
+                }),
+                _ => moving(0),
+            };
+        }
+        let shots = find_shots(&samples, &[], 6000, rate);
+        assert_eq!(shots[0].source_in_frame, 0);
+        assert_eq!(shots.last().unwrap().source_out_frame, 6000);
+        for pair in shots.windows(2) {
+            assert_eq!(pair[0].source_out_frame, pair[1].source_in_frame);
+        }
+        for shot in &shots {
+            let length = shot.source_out_frame - shot.source_in_frame;
+            assert!((90..=360).contains(&length), "{shot:?}");
+        }
+        let kinds: Vec<_> = shots.iter().map(|s| s.kind).collect();
+        assert!(kinds.contains(&ShotKind::PanRight));
+        assert!(kinds.contains(&ShotKind::PushIn));
+        assert!(kinds.contains(&ShotKind::Still));
+        assert!(!kinds.contains(&ShotKind::PanLeft));
     }
     fn fixture_report(rate: FrameRate) -> AnalysisReport {
         AnalysisReport {
@@ -689,8 +777,10 @@ mod tests {
                 clipped_per_mille: 0,
                 sharpness: 20,
                 motion: 5,
+                track: moving(300),
                 telemetry: None,
             }],
+            shots: vec![],
             candidates: vec![Candidate {
                 source_in_frame: 30,
                 source_out_frame: 180,
@@ -745,7 +835,9 @@ mod tests {
             program: Path::new("aero-no-such-ffmpeg"),
             cancel: None,
         };
-        let error = sample_proxy_with(Path::new("x.mp4"), rate, missing).unwrap_err();
+        let error = measure_proxy(Path::new("x.mp4"), rate, missing)
+            .map(|_| ())
+            .unwrap_err();
         assert!(error.starts_with("launch ffmpeg"), "{error}");
         // Already cancelled: nothing is launched and no cache is written.
         let cancel = AtomicBool::new(true);
@@ -788,7 +880,7 @@ mod tests {
                 cancel: Some(&cancel),
             };
             assert_eq!(
-                run_cancellable(&mut command, running).unwrap_err(),
+                stream_frames(&mut command, running, 1 << 20, |_| ()).unwrap_err(),
                 CANCELLED
             );
         });
@@ -815,19 +907,13 @@ mod tests {
         );
     }
     #[test]
-    fn altitude_penalty_is_sub_metre_not_500_metres() {
-        let rate = FrameRate::new(30, 1).unwrap();
-        let with_altitude = |alt: (i64, u64)| SampleMetrics {
-            frame_index: 3000,
-            mean_luma: 110,
-            clipped_per_mille: 0,
-            sharpness: 40,
-            motion: 12,
+    fn only_the_last_half_metre_counts_as_near_ground() {
+        let at = |numerator, denominator| SampleMetrics {
             telemetry: Some(TelemetryFeatures {
                 time_ms: 100_000,
                 altitude_m: Some(ExactValue {
-                    numerator: alt.0,
-                    denominator: alt.1,
+                    numerator,
+                    denominator,
                 }),
                 altitude_change_m: None,
                 horizontal_speed_mps: None,
@@ -836,21 +922,117 @@ mod tests {
                 ev: None,
                 gimbal_pitch_deg: None,
             }),
+            ..series("slow move").remove(200)
         };
-        let no_telemetry = SampleMetrics {
-            telemetry: None,
-            ..with_altitude((0, 1))
+        // Mini 3 cruise altitude is a few metres above ground, and a flight
+        // into a valley is below the take-off point.
+        assert!(!at(125, 10).near_ground());
+        assert!(!at(-40, 1).near_ground());
+        assert!(at(45, 100).near_ground());
+        assert_eq!(
+            sample_quality(&at(45, 100)).0,
+            sample_quality(&at(125, 10)).0 - 220
+        );
+    }
+
+    /// A smooth random landscape that can be sampled anywhere.
+    fn terrain(x: f32, y: f32) -> f32 {
+        #![allow(clippy::float_arithmetic)]
+        let corner = |ix: i32, iy: i32| {
+            let mut h =
+                (ix as u32).wrapping_mul(0x9E37_79B1) ^ (iy as u32).wrapping_mul(0x85EB_CA6B);
+            h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+            h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+            ((h ^ (h >> 15)) & 0xFFFF) as f32 / 65535.0
         };
-        // Mini 3 cruise altitude is a few metres above ground; that must not be
-        // penalised as takeoff/landing.
-        assert_eq!(
-            quality(&with_altitude((125, 10)), 3000, 6000, rate, true),
-            quality(&no_telemetry, 3000, 6000, rate, true)
-        );
-        // Under 0.5 m is on/near the ground and keeps the -220 penalty.
-        assert_eq!(
-            quality(&with_altitude((45, 100)), 3000, 6000, rate, true),
-            quality(&no_telemetry, 3000, 6000, rate, true) - 220
-        );
+        let layer = |x: f32, y: f32| {
+            let (fx, fy) = (x - x.floor(), y - y.floor());
+            let (ix, iy) = (x.floor() as i32, y.floor() as i32);
+            let ease = |t: f32| t * t * (3.0 - 2.0 * t);
+            let (u, v) = (ease(fx), ease(fy));
+            let top = corner(ix, iy) * (1.0 - u) + corner(ix + 1, iy) * u;
+            let low = corner(ix, iy + 1) * (1.0 - u) + corner(ix + 1, iy + 1) * u;
+            top * (1.0 - v) + low * v
+        };
+        90.0 * layer(x / 40.0, y / 40.0)
+            + 70.0 * layer(x / 13.0, y / 13.0)
+            + 50.0 * layer(x / 5.0, y / 5.0)
+    }
+
+    /// Film `terrain` for `seconds` at 6 frames per second; `camera` gives the
+    /// view centre in pixels and the zoom factor at a time in seconds.
+    fn film(seconds: f32, camera: impl Fn(f32) -> (f32, f32, f32)) -> Vec<Shot> {
+        #![allow(clippy::float_arithmetic)]
+        let rate = FrameRate::new(30, 1).unwrap();
+        let mut meter = Meter::new(rate);
+        let frames = (seconds * 6.0) as usize;
+        for n in 0..frames {
+            let (cx, cy, zoom) = camera(n as f32 / 6.0);
+            let frame: Vec<u8> = (0..motion::PIXELS)
+                .map(|i| {
+                    let x = (i % motion::WIDTH) as f32 - 160.0;
+                    let y = (i / motion::WIDTH) as f32 - 90.0;
+                    terrain(cx + x / zoom, cy + y / zoom) as u8
+                })
+                .collect();
+            meter.push(&frame);
+        }
+        let measured = meter.finish();
+        find_shots(
+            &measured.samples,
+            &measured.fingerprints,
+            frames as u64 * rate.motion_step(),
+            rate,
+        )
+    }
+
+    #[test]
+    fn camera_moves_are_recognised_from_the_picture() {
+        #![allow(clippy::float_arithmetic)]
+        // 1 % of the frame width is 3.2 px, of the height 1.8 px.
+        type Camera = fn(f32) -> (f32, f32, f32);
+        let calm: [(ShotKind, Camera); 7] = [
+            (ShotKind::Still, |_| (500.0, 500.0, 1.0)),
+            (ShotKind::PanRight, |t| (500.0 + 6.4 * t, 500.0, 1.0)),
+            (ShotKind::PanLeft, |t| (500.0 - 16.0 * t, 500.0, 1.0)),
+            (ShotKind::Forward, |t| (500.0, 500.0 - 5.4 * t, 1.0)),
+            (ShotKind::Backward, |t| (500.0, 500.0 + 5.4 * t, 1.0)),
+            (ShotKind::PushIn, |t| (500.0, 500.0, 1.0 + 0.02 * t)),
+            (ShotKind::PullOut, |t| (500.0, 500.0, 1.6 - 0.03 * t)),
+        ];
+        for (kind, camera) in calm {
+            let shots = film(8.0, camera);
+            assert_eq!(shots.len(), 1, "{kind:?}: {shots:?}");
+            assert_eq!(shots[0].kind, kind, "{shots:?}");
+            assert!(shots[0].score >= 850, "{kind:?}: {shots:?}");
+        }
+        // Gusts of wind and an aimless fast sweep are not usable.
+        let shaky = film(8.0, |t| {
+            (
+                500.0 + 9.0 * (9.0 * t).sin() + 6.0 * (17.0 * t).sin(),
+                500.0 + 8.0 * (11.0 * t).sin(),
+                1.0,
+            )
+        });
+        let sweep = film(8.0, |t| {
+            (500.0 + 220.0 * t, 500.0 + 60.0 * (3.0 * t).sin(), 1.0)
+        });
+        for shots in [shaky, sweep] {
+            assert!(shots.iter().all(|s| s.score < 500), "{shots:?}");
+            assert!(
+                shots.iter().all(|s| s.kind == ShotKind::Restless),
+                "{shots:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn alike_pictures_are_found_despite_exposure() {
+        let shots = film(4.0, |_| (500.0, 500.0, 1.0));
+        let other = film(4.0, |_| (4500.0, 900.0, 1.0));
+        let print = &shots[0].fingerprint;
+        assert_eq!(shots::likeness(print, print), 1000);
+        assert!(shots::likeness(print, &other[0].fingerprint) < 600);
+        assert_eq!(shots::likeness(print, ""), 0);
     }
 }
