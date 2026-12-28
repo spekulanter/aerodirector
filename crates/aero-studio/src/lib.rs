@@ -1,0 +1,94 @@
+//! Everything the app and an AI director share when they work on a film.
+//!
+//! The project itself stays with the host (it owns saving, undo and the
+//! screen). This crate looks at the footage, listens to the music, makes film
+//! plans, renders the exact preview and checks the result. It never changes a
+//! source file and its replies never contain a path.
+
+mod checks;
+mod footage;
+mod making;
+mod music;
+mod sheets;
+mod video;
+
+pub use checks::{Check, check_film, shot_of};
+pub use footage::Footage;
+pub use making::{FilmBase, FilmOrder, MusicChoice, TemplateChoice};
+pub use music::{MusicError, Track};
+pub use sheets::Picture;
+pub use video::{FilmVideo, VideoError};
+
+use std::path::{Path, PathBuf};
+
+/// Folders and programs the studio works with.
+#[derive(Clone, Debug)]
+pub struct Places {
+    pub ffmpeg: PathBuf,
+    /// Files the studio can make again.
+    pub cache: PathBuf,
+    /// Music library.
+    pub music: PathBuf,
+    /// Templates made by the person or an AI.
+    pub templates: PathBuf,
+}
+
+pub struct Studio {
+    places: Places,
+    footage: footage::Desk,
+    video: video::Room,
+}
+
+impl Studio {
+    pub fn new(places: Places) -> Self {
+        Self {
+            places,
+            footage: footage::Desk::default(),
+            video: video::Room::default(),
+        }
+    }
+
+    pub fn places(&self) -> &Places {
+        &self.places
+    }
+
+    fn ffmpeg(&self) -> aero_analysis::Ffmpeg<'_> {
+        aero_analysis::Ffmpeg {
+            program: &self.places.ffmpeg,
+            cancel: None,
+        }
+    }
+}
+
+/// A short stable name for something, so cached files match only it.
+fn fingerprint(parts: &[&str]) -> String {
+    // FNV-1a, 64 bits, twice with different starts.
+    let hash = |start: u64| {
+        parts
+            .iter()
+            .flat_map(|p| p.bytes().chain([0]))
+            .fold(start, |h, b| {
+                (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01B3)
+            })
+    };
+    format!(
+        "{:016x}{:016x}",
+        hash(0xCBF2_9CE4_8422_2325),
+        hash(0x9AE1_6A3B_2F90_404F)
+    )
+}
+
+/// The same file with the same content, as far as size and time tell.
+fn file_fingerprint(path: &Path) -> String {
+    let about = std::fs::metadata(path).ok();
+    let size = about.as_ref().map_or(0, std::fs::Metadata::len);
+    let time = about
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    fingerprint(&[
+        &path.to_string_lossy(),
+        &size.to_string(),
+        &time.to_string(),
+    ])
+}

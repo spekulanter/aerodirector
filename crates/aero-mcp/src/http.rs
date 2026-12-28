@@ -14,7 +14,7 @@ use rmcp::transport::streamable_http_server::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::server::{AeroMcp, Host};
+use crate::{host::Host, server::AeroMcp};
 
 /// What the HTTP server needs besides the listener.
 pub struct ServeConfig {

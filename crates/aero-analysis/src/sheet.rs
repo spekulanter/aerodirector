@@ -1,10 +1,11 @@
 //! Contact sheets: many small labelled pictures in one JPEG, so an AI can look
 //! at a whole flight or a whole film at once. Nothing but pixels and the short
 //! labels given here ends up in the picture: no paths, no position data.
+use aero_media::runner::quiet_command;
 use std::{
     io::Write,
     path::PathBuf,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::atomic::{AtomicUsize, Ordering},
     thread,
 };
@@ -61,7 +62,7 @@ fn picture(tile: &Tile, width: usize, height: usize, ffmpeg: Ffmpeg) -> Result<V
     );
     let mut pixels = Vec::new();
     stream_frames(
-        Command::new(ffmpeg.program)
+        quiet_command(ffmpeg.program)
             .args([
                 "-v",
                 "error",
@@ -127,7 +128,7 @@ impl Canvas {
     }
 
     fn jpeg(&self, ffmpeg: Ffmpeg) -> Result<Vec<u8>, String> {
-        let mut child = Command::new(ffmpeg.program)
+        let mut child = quiet_command(ffmpeg.program)
             .args(["-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24"])
             .args(["-video_size", &format!("{}x{}", self.width, self.height)])
             .args(["-i", "-", "-frames:v", "1", "-pix_fmt", "yuvj420p"])

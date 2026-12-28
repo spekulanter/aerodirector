@@ -6,6 +6,7 @@ fn spec(seed: u64, mood: Mood) -> ComposeSpec {
         bpm: 110,
         seconds: 60,
         mood,
+        peak_bar: None,
     }
 }
 
@@ -43,6 +44,7 @@ fn it_renders_and_longest_edit_fits() {
         bpm: 140,
         seconds: 90,
         mood: Mood::Bright,
+        peak_bar: Some(12),
     };
     let wav = render_wav(&compose(&long)).unwrap();
     assert!(wav.len() > 1_000_000);

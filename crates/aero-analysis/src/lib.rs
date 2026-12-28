@@ -5,6 +5,7 @@ pub mod sheet;
 pub mod shots;
 
 use aero_dji::{Claim, Field, Rational, ReadBudget, SrtCue, Value, parse_srt};
+use aero_media::runner::quiet_command;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -412,7 +413,7 @@ fn measure_proxy(proxy: &Path, rate: FrameRate, ffmpeg: Ffmpeg) -> Result<Measur
     );
     let mut meter = Meter::new(rate);
     stream_frames(
-        Command::new(ffmpeg.program)
+        quiet_command(ffmpeg.program)
             .args(["-v", "error", "-nostdin", "-i"])
             .arg(proxy)
             .args(["-map", "0:v:0", "-vf", &filter])

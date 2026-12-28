@@ -1,0 +1,602 @@
+//! `edit_film`: several edits as one, all or nothing.
+
+use crate::clock::{Seconds, frame, time};
+use aero_api::{EditRequest, MediaDescriptor, ProjectSession, TimelineClip};
+use aero_core::{
+    command::Edge,
+    ids::ClipId,
+    model::{CreativeLook, TransitionKind},
+    source::ExactTime,
+    style::{
+        Bars, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign, TitlePosition, TitleStyle,
+    },
+    time::{FrameRate, SeqTime},
+};
+use aero_planner::{FilmShot, eaten, next_clip_id};
+use aero_studio::Studio;
+use rmcp::schemars;
+use serde::Deserialize;
+use serde_json::Value;
+
+/// One edit. Which fields it needs depends on `do`; see guide "editing".
+#[derive(Clone, Debug, Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct Step {
+    /// add, delete, move, replace, trim, split, speed, motion, transition, look, adjust, finish, title or music.
+    #[serde(rename = "do")]
+    #[schemars(required)]
+    pub action: String,
+    /// Clip or title, for example "c5".
+    pub clip: Option<String>,
+    /// Shot from look_at_footage, for example "S3-07".
+    pub shot: Option<String>,
+    /// Place in the film, 1 is first.
+    pub position: Option<u32>,
+    /// Film time in seconds.
+    pub at: Option<Seconds>,
+    /// Length in seconds.
+    pub seconds: Option<Seconds>,
+    /// Seconds into the shot where the clip starts.
+    pub from: Option<Seconds>,
+    /// trim: "end" (default) or "start".
+    pub edge: Option<String>,
+    /// Playback speed, 100 is normal.
+    pub percent: Option<u16>,
+    /// none, speed_up or slow_down.
+    pub ramp: Option<String>,
+    /// Slow digital camera move.
+    pub motion: Option<String>,
+    /// Kind of transition into the clip.
+    pub transition: Option<String>,
+    /// Length of the transition; 0 is a hard cut.
+    pub transition_seconds: Option<Seconds>,
+    pub look: Option<String>,
+    pub look_strength: Option<u8>,
+    pub exposure: Option<i8>,
+    pub contrast: Option<i8>,
+    pub highlights: Option<i8>,
+    pub shadows: Option<i8>,
+    pub temperature: Option<i8>,
+    pub tint: Option<i8>,
+    pub saturation: Option<i8>,
+    pub vibrance: Option<i8>,
+    pub grain: Option<u8>,
+    pub vignette: Option<u8>,
+    /// Black bars: none, wide or cinema.
+    pub bars: Option<String>,
+    /// Opening fade in seconds.
+    pub fade_in: Option<Seconds>,
+    /// Closing fade in seconds.
+    pub fade_out: Option<Seconds>,
+    pub text: Option<String>,
+    pub subtitle: Option<String>,
+    /// Title style: cinematic, elegant, bold or caption.
+    pub style: Option<String>,
+    /// Where the title sits: center, lower_left, lower_center or upper_left.
+    pub place: Option<String>,
+    /// Music file from list_music, or "none".
+    pub file: Option<String>,
+    /// Loudness change in decibels, -60 to 12.
+    pub volume_db: Option<Seconds>,
+    /// Seconds into the track where the film starts.
+    pub start: Option<Seconds>,
+}
+
+/// `c5`, or the long form the project file uses.
+pub fn clip_id(text: &str) -> Result<ClipId, String> {
+    let text = text.trim();
+    text.strip_prefix(['c', 'C'])
+        .and_then(|n| n.parse().ok().map(ClipId))
+        .or_else(|| text.parse().ok())
+        .ok_or_else(|| format!("{text:?} is not a clip; clips look like c5"))
+}
+
+/// One of the fixed names of `T`.
+fn named<T: serde::de::DeserializeOwned>(text: &str, what: &str) -> Result<T, String> {
+    serde_json::from_value(Value::String(text.trim().to_lowercase()))
+        .map_err(|_| format!("unknown {what} {text:?}; guide \"editing\" lists the names"))
+}
+
+fn needed<'a, T>(value: &'a Option<T>, what: &str) -> Result<&'a T, String> {
+    value.as_ref().ok_or_else(|| format!("needs {what}"))
+}
+
+pub struct Desk<'a> {
+    pub session: &'a ProjectSession,
+    pub shots: &'a [FilmShot],
+    pub studio: &'a Studio,
+}
+
+/// Edits for one step and the clips it creates.
+pub struct Built {
+    pub requests: Vec<EditRequest>,
+    pub created: Vec<ClipId>,
+}
+
+impl Desk<'_> {
+    fn rate(&self) -> FrameRate {
+        self.session.sequence_settings().0
+    }
+
+    fn clips(&self) -> Result<Vec<TimelineClip>, String> {
+        let mut clips = self
+            .session
+            .timeline_view()
+            .map_err(|e| e.to_string())?
+            .clips;
+        clips.sort_by_key(|c| c.sequence_start);
+        Ok(clips)
+    }
+
+    fn clip(&self, step: &Step) -> Result<TimelineClip, String> {
+        let name = needed(&step.clip, "clip")?;
+        let id = clip_id(name)?;
+        self.clips()?
+            .into_iter()
+            .find(|c| c.clip_id == id)
+            .ok_or_else(|| format!("there is no clip {name}"))
+    }
+
+    fn shot(&self, step: &Step) -> Result<(&FilmShot, &MediaDescriptor), String> {
+        let name = needed(&step.shot, "shot")?;
+        let shot = self
+            .shots
+            .iter()
+            .find(|s| s.id.eq_ignore_ascii_case(name.trim()))
+            .ok_or_else(|| format!("there is no shot {name}"))?;
+        let media = self
+            .session
+            .media_list()
+            .iter()
+            .find(|m| m.id == shot.media_id)
+            .ok_or("its video is missing")?;
+        Ok((shot, media))
+    }
+
+    /// First source frame for `frames` film frames of a shot: as asked, or so
+    /// that the clearest frame is in the middle.
+    fn source_start(
+        &self,
+        step: &Step,
+        shot: &FilmShot,
+        media: &MediaDescriptor,
+        source: i128,
+    ) -> Result<i128, String> {
+        let start = match step.from {
+            Some(from) => {
+                let rate = media.frame_rate;
+                i128::from(shot.in_frame)
+                    + i128::from(from.0) * i128::from(rate.num) / (1000 * i128::from(rate.den))
+            }
+            None => (i128::from(shot.key_frame) - source / 2)
+                .min(i128::from(shot.out_frame) - source)
+                .max(i128::from(shot.in_frame)),
+        };
+        if start < 0 || start + source > i128::from(media.frame_count) {
+            return Err(format!(
+                "{} has not that much footage; use a shorter clip or another start",
+                shot.id
+            ));
+        }
+        Ok(start)
+    }
+
+    pub fn build(&self, step: &Step) -> Result<Built, String> {
+        let mut created = Vec::new();
+        let requests = match step.action.trim() {
+            "add" => self.add(step, &mut created)?,
+            "delete" => vec![EditRequest::Delete {
+                clip_id: clip_id(needed(&step.clip, "clip")?)?,
+            }],
+            "move" => {
+                let clip = self.clip(step)?;
+                let to = *needed(&step.position, "position")?;
+                let count = self.clips()?.len();
+                if to == 0 || to as usize > count {
+                    return Err(format!("position goes from 1 to {count}"));
+                }
+                vec![EditRequest::Reorder {
+                    clip_id: clip.clip_id,
+                    to_index: to as usize - 1,
+                }]
+            }
+            "replace" => {
+                let clip = self.clip(step)?;
+                let (shot, media) = self.shot(step)?;
+                let frames = self.frames_of(clip.duration)?;
+                let source = eaten(frames, clip.speed_pct, media.frame_rate, self.rate())
+                    .ok_or("the frame rates do not fit")?;
+                let start = self.source_start(step, shot, media, source)?;
+                vec![EditRequest::ReplaceSource {
+                    clip_id: clip.clip_id,
+                    media_id: media.id,
+                    source_in: source_time(media, start)?,
+                }]
+            }
+            "trim" => self.trim(step)?,
+            "split" => {
+                let clip = self.clip(step)?;
+                let right = next_clip_id(self.session).map_err(|e| e.to_string())?;
+                created.push(right);
+                vec![EditRequest::Split {
+                    clip_id: clip.clip_id,
+                    at: time(self.rate(), *needed(&step.at, "at")?)?,
+                    right_clip_id: right,
+                }]
+            }
+            "speed" => {
+                let clip = self.clip(step)?;
+                let mut out = Vec::new();
+                if step.percent.is_none() && step.ramp.is_none() {
+                    return Err("needs percent or ramp".into());
+                }
+                if let Some(speed_pct) = step.percent.filter(|p| *p != clip.speed_pct) {
+                    out.push(EditRequest::SetSpeed {
+                        clip_id: clip.clip_id,
+                        speed_pct,
+                    });
+                }
+                if let Some(name) = &step.ramp {
+                    let ramp: SpeedRamp = named(name, "ramp")?;
+                    if ramp != clip.ramp {
+                        out.push(EditRequest::SetSpeedRamp {
+                            clip_id: clip.clip_id,
+                            ramp,
+                        });
+                    }
+                }
+                out
+            }
+            "motion" => {
+                let clip = self.clip(step)?;
+                vec![EditRequest::SetMotion {
+                    clip_id: clip.clip_id,
+                    motion: named(needed(&step.motion, "motion")?, "motion")?,
+                }]
+            }
+            "transition" => {
+                let clip = self.clip(step)?;
+                vec![self.transition(step, clip.clip_id)?]
+            }
+            "look" => self.look(step)?,
+            "adjust" => self.adjust(step)?,
+            "finish" => self.finish(step)?,
+            "title" => self.title(step, &mut created)?,
+            "music" => vec![self.music(step)?],
+            other => {
+                return Err(format!(
+                    "unknown step {other:?}; use add, delete, move, replace, trim, split, speed, motion, transition, look, adjust, finish, title or music"
+                ));
+            }
+        };
+        Ok(Built { requests, created })
+    }
+
+    fn frames_of(&self, length: SeqTime) -> Result<u64, String> {
+        self.rate()
+            .seq_to_frame_exact(length)
+            .and_then(|f| u64::try_from(f).ok())
+            .ok_or_else(|| "the clip is not aligned to frames".into())
+    }
+
+    fn add(&self, step: &Step, created: &mut Vec<ClipId>) -> Result<Vec<EditRequest>, String> {
+        let (shot, media) = self.shot(step)?;
+        let rate = self.rate();
+        let speed = step.percent.unwrap_or(100);
+        let source_length = i128::from(shot.out_frame) - i128::from(shot.in_frame);
+        let (fn_, fd) = rate.fps();
+        // Whole shot in film frames at this speed.
+        let longest = source_length * 100 * i128::from(media.frame_rate.den) * i128::from(fn_)
+            / (i128::from(speed.max(1)) * i128::from(media.frame_rate.num) * i128::from(fd));
+        let frames = match step.seconds {
+            Some(length) => frame(rate, length),
+            None => frame(rate, Seconds(4000)).min(i64::try_from(longest).unwrap_or(i64::MAX)),
+        };
+        let frames = u64::try_from(frames)
+            .ok()
+            .filter(|f| *f > 0)
+            .ok_or("the clip would have no length")?;
+        let source = eaten(frames, speed, media.frame_rate, rate)
+            .ok_or("this speed and length do not fit the frame rates; try another length")?;
+        let start = self.source_start(step, shot, media, source)?;
+        // Placed at normal speed; the speed step then takes in the rest.
+        let plain =
+            eaten(frames, 100, media.frame_rate, rate).ok_or("the frame rates do not fit")?;
+        let clip_id = next_clip_id(self.session).map_err(|e| e.to_string())?;
+        created.push(clip_id);
+        let (source_in, source_out) = (
+            source_time(media, start)?,
+            source_time(media, start + plain)?,
+        );
+        let clips = self.clips()?;
+        let at = match step.position {
+            Some(0) => return Err("position starts at 1".into()),
+            Some(n) => clips.get(n as usize - 1).map(|c| c.sequence_start),
+            None => None,
+        };
+        let mut out = vec![match at {
+            Some(at) => EditRequest::Insert {
+                clip_id,
+                media_id: media.id,
+                at,
+                source_in,
+                source_out,
+            },
+            None => EditRequest::Append {
+                clip_id,
+                media_id: media.id,
+                source_in,
+                source_out,
+            },
+        }];
+        if speed != 100 {
+            out.push(EditRequest::SetSpeed {
+                clip_id,
+                speed_pct: speed,
+            });
+        }
+        if let Some(ramp) = &step.ramp {
+            let ramp: SpeedRamp = named(ramp, "ramp")?;
+            if ramp != SpeedRamp::None {
+                out.push(EditRequest::SetSpeedRamp { clip_id, ramp });
+            }
+        }
+        if let Some(motion) = &step.motion {
+            let motion: ClipMotion = named(motion, "motion")?;
+            if motion != ClipMotion::None {
+                out.push(EditRequest::SetMotion { clip_id, motion });
+            }
+        }
+        if step.transition.is_some() {
+            out.push(self.transition(step, clip_id)?);
+        }
+        Ok(out)
+    }
+
+    fn trim(&self, step: &Step) -> Result<Vec<EditRequest>, String> {
+        let clip = self.clip(step)?;
+        let length = time(self.rate(), *needed(&step.seconds, "seconds")?)?;
+        if length.0 <= 0 {
+            return Err("the clip would have no length; use delete".into());
+        }
+        let (edge, delta) = match step.edge.as_deref().unwrap_or("end") {
+            "end" => (Edge::Out, length.0 - clip.duration.0),
+            "start" => (Edge::In, clip.duration.0 - length.0),
+            other => return Err(format!("edge is start or end, not {other:?}")),
+        };
+        if delta == 0 {
+            return Ok(Vec::new());
+        }
+        Ok(vec![EditRequest::Trim {
+            clip_id: clip.clip_id,
+            edge,
+            delta: SeqTime(delta),
+        }])
+    }
+
+    fn transition(&self, step: &Step, clip_id: ClipId) -> Result<EditRequest, String> {
+        let kind = match &step.transition {
+            Some(name) if name == "none" => {
+                return Ok(EditRequest::SetTransition {
+                    clip_id,
+                    frames: 0,
+                    kind: TransitionKind::Fade,
+                });
+            }
+            Some(name) => named(name, "transition")?,
+            None if step.transition_seconds.is_some() => TransitionKind::Fade,
+            None => return Err("needs transition".into()),
+        };
+        let length = step.transition_seconds.unwrap_or(Seconds(700));
+        Ok(EditRequest::SetTransition {
+            clip_id,
+            frames: u64::try_from(frame(self.rate(), length))
+                .map_err(|_| "a transition cannot have a negative length")?,
+            kind,
+        })
+    }
+
+    fn look(&self, step: &Step) -> Result<Vec<EditRequest>, String> {
+        let look: CreativeLook = named(needed(&step.look, "look")?, "look")?;
+        if step.clip.is_some() {
+            return Ok(vec![EditRequest::SetClipLook {
+                clip_id: self.clip(step)?.clip_id,
+                look,
+            }]);
+        }
+        let style = self.session.style();
+        let mut out = Vec::new();
+        if look != style.look {
+            out.push(EditRequest::SetLook { look });
+        }
+        if let Some(look_strength) = step
+            .look_strength
+            .filter(|s| *s != style.finish.look_strength)
+        {
+            out.push(EditRequest::SetFinish {
+                finish: Finish {
+                    look_strength,
+                    ..style.finish
+                },
+            });
+        }
+        Ok(out)
+    }
+
+    fn adjust(&self, step: &Step) -> Result<Vec<EditRequest>, String> {
+        let clip = match step.clip {
+            Some(_) => Some(self.clip(step)?),
+            None => None,
+        };
+        let now = clip
+            .as_ref()
+            .map_or_else(|| self.session.style().adjust, |c| c.adjust);
+        let adjust = ColorAdjust {
+            exposure: step.exposure.unwrap_or(now.exposure),
+            contrast: step.contrast.unwrap_or(now.contrast),
+            highlights: step.highlights.unwrap_or(now.highlights),
+            shadows: step.shadows.unwrap_or(now.shadows),
+            temperature: step.temperature.unwrap_or(now.temperature),
+            tint: step.tint.unwrap_or(now.tint),
+            saturation: step.saturation.unwrap_or(now.saturation),
+            vibrance: step.vibrance.unwrap_or(now.vibrance),
+        };
+        if adjust == now {
+            return Ok(Vec::new());
+        }
+        Ok(vec![match clip {
+            Some(clip) => EditRequest::SetClipAdjust {
+                clip_id: clip.clip_id,
+                adjust,
+            },
+            None => EditRequest::SetAdjust { adjust },
+        }])
+    }
+
+    fn finish(&self, step: &Step) -> Result<Vec<EditRequest>, String> {
+        let now = self.session.style().finish;
+        let fade = |wanted: Option<Seconds>, now: u16| -> Result<u16, String> {
+            match wanted {
+                None => Ok(now),
+                Some(s) => u16::try_from(frame(self.rate(), s))
+                    .map_err(|_| "a fade lasts 0 to 10 seconds".into()),
+            }
+        };
+        let finish = Finish {
+            look_strength: step.look_strength.unwrap_or(now.look_strength),
+            grain: step.grain.unwrap_or(now.grain),
+            vignette: step.vignette.unwrap_or(now.vignette),
+            bars: match &step.bars {
+                Some(name) => named::<Bars>(name, "bars")?,
+                None => now.bars,
+            },
+            fade_in_frames: fade(step.fade_in, now.fade_in_frames)?,
+            fade_out_frames: fade(step.fade_out, now.fade_out_frames)?,
+        };
+        Ok(if finish == now {
+            Vec::new()
+        } else {
+            vec![EditRequest::SetFinish { finish }]
+        })
+    }
+
+    fn title(&self, step: &Step, created: &mut Vec<ClipId>) -> Result<Vec<EditRequest>, String> {
+        let rate = self.rate();
+        let old = match &step.clip {
+            None => None,
+            Some(name) => {
+                let id = clip_id(name)?;
+                Some(
+                    self.session
+                        .timeline_view()
+                        .map_err(|e| e.to_string())?
+                        .titles
+                        .into_iter()
+                        .find(|t| t.clip_id == id)
+                        .ok_or_else(|| format!("{name} is not a title"))?,
+                )
+            }
+        };
+        let before = old.as_ref().map(|t| t.design.clone()).unwrap_or_default();
+        let design = TitleDesign {
+            subtitle: step.subtitle.clone().unwrap_or(before.subtitle),
+            style: match &step.style {
+                Some(name) => named::<TitleStyle>(name, "style")?,
+                None => before.style,
+            },
+            position: match &step.place {
+                Some(name) => named::<TitlePosition>(name, "place")?,
+                None => before.position,
+            },
+        };
+        let text = match (&step.text, &old) {
+            (Some(text), _) => text.trim().to_owned(),
+            (None, Some(old)) => old.text.clone(),
+            (None, None) => return Err("needs text".into()),
+        };
+        if let Some(old) = &old
+            && step.at.is_none()
+            && step.seconds.is_none()
+        {
+            return Ok(vec![EditRequest::SetTitle {
+                clip_id: old.clip_id,
+                text,
+                design,
+            }]);
+        }
+        let at = match (step.at, &old) {
+            (Some(at), _) => time(rate, at)?,
+            (None, Some(old)) => old.sequence_start,
+            (None, None) => time(rate, Seconds(700))?,
+        };
+        let duration = match (step.seconds, &old) {
+            (Some(length), _) => time(rate, length)?,
+            (None, Some(old)) => old.duration,
+            (None, None) => time(rate, Seconds(4000))?,
+        };
+        let clip_id = next_clip_id(self.session).map_err(|e| e.to_string())?;
+        created.push(clip_id);
+        let mut out = Vec::new();
+        if let Some(old) = old {
+            out.push(EditRequest::Delete {
+                clip_id: old.clip_id,
+            });
+        }
+        out.push(EditRequest::AddTitle {
+            clip_id,
+            text,
+            design,
+            at,
+            duration,
+        });
+        Ok(out)
+    }
+
+    fn music(&self, step: &Step) -> Result<EditRequest, String> {
+        let now = self.session.background_music().cloned();
+        let volume_db = match (step.volume_db, &now) {
+            // Text to number: decibels are not time.
+            (Some(db), _) => crate::clock::decimal(db.0, 1000).as_f64().unwrap_or(0.0),
+            (None, Some(now)) => now.volume_db,
+            (None, None) => 0.0,
+        };
+        if step.file.as_deref() == Some("none") {
+            return Ok(EditRequest::SetBackgroundMusic {
+                file_path: None,
+                volume_db: 0.0,
+                start: SeqTime::ZERO,
+            });
+        }
+        let start = |now: SeqTime| step.start.map_or(now, |s| SeqTime(s.0 * 705_600));
+        if start(SeqTime::ZERO) < SeqTime::ZERO {
+            return Err("the track cannot start before its beginning".into());
+        }
+        Ok(match (&step.file, now) {
+            (Some(name), _) => EditRequest::SetBackgroundMusic {
+                file_path: Some(
+                    self.studio
+                        .music_path(name)
+                        .map_err(|e| e.to_string())?
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+                volume_db,
+                start: start(SeqTime::ZERO),
+            },
+            (None, Some(now)) => EditRequest::SetBackgroundMusic {
+                file_path: Some(now.file_path.to_string_lossy().into_owned()),
+                volume_db,
+                start: start(now.start),
+            },
+            (None, None) => return Err("needs file".into()),
+        })
+    }
+}
+
+fn source_time(media: &MediaDescriptor, frame: i128) -> Result<ExactTime, String> {
+    ExactTime::new(
+        frame * i128::from(media.frame_rate.den),
+        i128::from(media.frame_rate.num),
+    )
+    .map_err(|e| e.to_string())
+}

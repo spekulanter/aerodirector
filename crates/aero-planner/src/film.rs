@@ -22,7 +22,7 @@ use aero_core::{
     time::{FrameRate, Rational32, SeqTime},
 };
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::{borrow::Borrow, collections::BTreeSet};
 
 /// Most shots in one film.
 pub const MAX_FILM_SHOTS: usize = 80;
@@ -81,9 +81,9 @@ impl FilmShot {
 }
 
 /// Every shot of the footage with its note, in the order it was filmed.
-pub fn film_shots(
+pub fn film_shots<R: Borrow<AnalysisReport>>(
     media: &[MediaDescriptor],
-    reports: &[(MediaId, AnalysisReport)],
+    reports: &[(MediaId, R)],
     notes: &[ShotNote],
 ) -> Vec<FilmShot> {
     let mut shots = Vec::new();
@@ -91,7 +91,7 @@ pub fn film_shots(
         let Some((_, report)) = reports.iter().find(|(id, _)| *id == video.id) else {
             continue;
         };
-        for (index, shot) in report.shots.iter().enumerate() {
+        for (index, shot) in report.borrow().shots.iter().enumerate() {
             let (from, to) = (shot.source_in_frame, shot.source_out_frame);
             // The note that covers most of the shot, if it covers half of it.
             let note = notes
@@ -220,6 +220,8 @@ pub struct Compose {
     pub mood: String,
     pub seconds: u32,
     pub seed: u64,
+    /// Bar on which the film reaches its peak.
+    pub peak_bar: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -326,7 +328,7 @@ struct Slot {
 
 /// Source frames that `frames` film frames eat at `speed`, when that is a
 /// whole number.
-fn eaten(frames: u64, speed: u16, source: Rational32, film: FrameRate) -> Option<i128> {
+pub fn eaten(frames: u64, speed: u16, source: Rational32, film: FrameRate) -> Option<i128> {
     let (qn, qd) = film.fps();
     let over = i128::from(frames) * i128::from(speed) * i128::from(source.num) * i128::from(qd);
     let unit = 100 * i128::from(source.den) * i128::from(qn);
@@ -427,6 +429,7 @@ pub fn plan_film(request: &FilmRequest, shots: &[FilmShot]) -> Result<FilmPlan, 
             mood: template.mood.clone(),
             seconds,
             seed: request.seed,
+            peak_bar: peak_bar(template, &slots),
         }),
         clips,
         frames,
@@ -796,6 +799,13 @@ fn music_start(grid: &Grid, template: &Template, slots: &[Slot], total: usize) -
     } else {
         start - (start - beats.first_bar) % 4
     }
+}
+
+/// Bar on which the act with the peak starts, unless it opens the film.
+fn peak_bar(template: &Template, slots: &[Slot]) -> Option<u32> {
+    let first = slots.iter().position(|s| template.acts[s.act].peak)?;
+    let beats: usize = slots[..first].iter().map(|s| s.beats).sum();
+    u32::try_from(beats / 4).ok().filter(|bar| *bar > 0)
 }
 
 /// Exact clips: cut frames from the grid, the best part of every shot,

@@ -1700,6 +1700,7 @@ fn start_one_tap_creative(
                     bpm: plan.bpm,
                     seconds: plan.picture_seconds(),
                     mood: music_mood(mood),
+                    peak_bar: None,
                 }))
                 .ok()
                 .and_then(|wav| {

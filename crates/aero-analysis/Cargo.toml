@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 aero-dji = { path = "../aero-dji" }
+aero-media = { path = "../aero-media" }
 font8x8 = "0.3"
 rustfft = "6"
 serde = { version = "1", features = ["derive"] }

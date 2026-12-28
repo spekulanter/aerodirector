@@ -1,0 +1,37 @@
+//! The guides an AI reads before it works.
+
+use aero_planner::Template;
+
+const TOPICS: [(&str, &str); 5] = [
+    ("directing", include_str!("../guides/directing.md")),
+    ("editing", include_str!("../guides/editing.md")),
+    ("templates", include_str!("../guides/templates.md")),
+    ("music", include_str!("../guides/music.md")),
+    ("checking", include_str!("../guides/checking.md")),
+];
+
+pub fn text(topic: &str, templates: &[Template]) -> Result<String, String> {
+    let (_, text) = TOPICS
+        .iter()
+        .find(|(name, _)| *name == topic)
+        .ok_or_else(|| {
+            let names: Vec<&str> = TOPICS.iter().map(|(name, _)| *name).collect();
+            format!("there is no guide {topic:?}; read {}", names.join(", "))
+        })?;
+    let list: String = templates
+        .iter()
+        .map(|t| {
+            format!(
+                "- `{}` ({}): {} Tempo {} to {}.\n",
+                t.id, t.name, t.guide, t.tempo.0, t.tempo.1
+            )
+        })
+        .collect();
+    let example = templates
+        .first()
+        .and_then(|t| serde_json::to_string(t).ok())
+        .unwrap_or_default();
+    Ok(text
+        .replace("{{templates}}\n", &list)
+        .replace("{{example}}", &example))
+}

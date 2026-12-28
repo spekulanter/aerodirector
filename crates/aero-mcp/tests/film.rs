@@ -1,0 +1,294 @@
+//! The whole way of an AI director over real (generated) footage: look, note,
+//! make, look, check, edit.
+
+mod common;
+
+use base64::Engine;
+use common::{ask, client, good, has_ffmpeg, real_host, refused, start};
+use serde_json::{Value, json};
+
+fn is_jpeg(picture: &str) -> bool {
+    base64::engine::general_purpose::STANDARD
+        .decode(picture)
+        .is_ok_and(|bytes| bytes.starts_with(&[0xFF, 0xD8]) && bytes.len() > 5_000)
+}
+
+fn number(v: &Value) -> f64 {
+    v.as_f64().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ai_sees_the_footage_makes_a_film_and_checks_it() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let host = real_host();
+    let (uri, ct) = start(host.clone()).await;
+    let c = client(&uri).await;
+
+    // Look.
+    let seen = ask(&c, "look_at_footage", json!({})).await;
+    assert!(!seen.failed, "{}", seen.value);
+    assert_eq!(seen.pictures.len(), 1);
+    assert!(is_jpeg(&seen.pictures[0]));
+    let shots = seen.value["shots"].as_array().unwrap().clone();
+    assert!(shots.len() >= 6, "{}", seen.value);
+    assert_eq!(seen.value["videos"][0]["name"], "FLIGHT_1.mp4");
+    assert!(!seen.value.to_string().contains("private"));
+    let id = |n: usize| shots[n]["shot"].as_str().unwrap().to_owned();
+    let closer = ask(&c, "look_at_footage", json!({"shots": [id(0), id(1)]})).await;
+    assert!(is_jpeg(&closer.pictures[0]));
+    assert_eq!(closer.value["shots"].as_array().unwrap().len(), 2);
+
+    // Note.
+    let saved = good(
+        &c,
+        "note_shots",
+        json!({"notes": [
+            {"shot": id(0), "rating": 5, "role": "hero", "subject": "jazero"},
+            {"shot": id(1), "rating": 5, "role": "opening"},
+            {"shot": id(2), "rating": 1},
+            {"shot": id(3), "rating": 4, "role": "build"},
+            {"shot": id(4), "rating": 4, "role": "detail"},
+            {"shot": id(5), "rating": 4, "role": "closing"},
+        ]}),
+    )
+    .await;
+    assert_eq!(saved["saved"], 6);
+    let why = refused(
+        &c,
+        "note_shots",
+        json!({"notes": [{"shot": "S99-01", "rating": 3}]}),
+    )
+    .await;
+    assert!(why.contains("S99-01"), "{why}");
+
+    // A rehearsal changes nothing.
+    let order = json!({"template": "odhalenie", "seconds": 16, "title": "Nad jazerom", "music": "compose", "dry_run": true});
+    let plan = good(&c, "make_film", order.clone()).await;
+    assert_eq!(plan["dry_run"], true);
+    assert!(
+        good(&c, "get_project", json!({})).await["clips"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(host.studio.music_files().is_empty());
+
+    // Make.
+    let mut order = order;
+    order["dry_run"] = json!(false);
+    let film = good(&c, "make_film", order.clone()).await;
+    let clips = film["clips"].as_array().unwrap();
+    assert!((number(&film["seconds"]) - 16.0).abs() < 1.6, "{film}");
+    assert_eq!(clips[0]["shot"], id(1), "the opening as noted");
+    assert!(clips.iter().all(|c| c["shot"] != id(2).as_str()));
+    let project = good(&c, "get_project", json!({})).await;
+    assert_eq!(project["titles"][0]["text"], "Nad jazerom");
+    assert_eq!(project["undo_depth"], 1);
+
+    // Look at the result and check it.
+    let result = ask(&c, "look_at_film", json!({})).await;
+    assert!(!result.failed, "{}", result.value);
+    assert!(is_jpeg(&result.pictures[0]));
+    let part = ask(
+        &c,
+        "look_at_film",
+        json!({"from": 1, "to": 3.5, "pictures": 6}),
+    )
+    .await;
+    assert!(is_jpeg(&part.pictures[0]));
+    let report = good(&c, "check_film", json!({"seconds": 16})).await;
+    let failed: Vec<&Value> = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["ok"] == false)
+        .collect();
+    assert!(failed.is_empty(), "{failed:#?}");
+    assert_eq!(report["passed"], true);
+    let names: Vec<&str> = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["check"].as_str().unwrap())
+        .collect();
+    for expected in ["cuts follow the music", "no black picture", "sound level"] {
+        assert!(names.contains(&expected), "{names:?}");
+    }
+
+    // The person watching was told how many pictures left the computer.
+    let sent: u32 = host.seen.lock().unwrap().iter().map(|a| a.pictures).sum();
+    assert!(sent >= 6 + 8 + 6, "{sent}");
+    ct.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn edits_come_in_batches_that_happen_whole_or_not_at_all() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let host = real_host();
+    let (uri, ct) = start(host.clone()).await;
+    let c = client(&uri).await;
+    let shot = |n: u32| format!("S{n}-01");
+
+    // A film by hand, in one step.
+    let made = good(
+        &c,
+        "edit_film",
+        json!({"steps": [
+            {"do": "add", "shot": shot(1), "seconds": 3},
+            {"do": "add", "shot": shot(2), "seconds": 2, "percent": 200, "ramp": "speed_up"},
+            {"do": "add", "shot": shot(3), "seconds": 4, "position": 1, "motion": "push_in"},
+            {"do": "transition", "clip": "c2", "transition": "dissolve", "transition_seconds": 0.5},
+            {"do": "title", "text": "Leto", "subtitle": "2026", "style": "elegant", "at": 0.5, "seconds": 3},
+            {"do": "look", "look": "golden_hour", "look_strength": 70},
+            {"do": "adjust", "clip": "c1", "exposure": 10, "contrast": -5},
+            {"do": "finish", "bars": "cinema", "vignette": 20, "fade_out": 1},
+        ], "expect": {"seconds": [8.9, 9.1], "clips": 3}}),
+    )
+    .await;
+    assert_eq!(made["created"], json!(["c1", "c2", "c3", "c4"]));
+    let order: Vec<&str> = made["clips"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["clip"].as_str().unwrap())
+        .collect();
+    assert_eq!(order, ["c3", "c1", "c2"]);
+    assert_eq!(made["clips"][2]["percent"], 200);
+    assert_eq!(made["clips"][2]["ramp"], "speed_up");
+    assert_eq!(made["clips"][2]["transition"], "dissolve");
+    assert_eq!(
+        made["clips"][1]["adjust"],
+        json!({"exposure": 10, "contrast": -5})
+    );
+    let project = good(&c, "get_project", json!({})).await;
+    assert_eq!(project["undo_depth"], 1, "one step to undo");
+    assert_eq!(project["style"]["look"], "golden_hour");
+    assert_eq!(project["style"]["bars"], "cinema");
+    assert_eq!(project["titles"][0]["subtitle"], "2026");
+    let revision = project["revision"].as_u64().unwrap();
+
+    // The failing step is named and nothing of the batch stays.
+    let why = refused(
+        &c,
+        "edit_film",
+        json!({"steps": [
+            {"do": "trim", "clip": "c1", "seconds": 2},
+            {"do": "speed", "clip": "c1", "percent": 900},
+        ]}),
+    )
+    .await;
+    assert!(why.starts_with("step 2 (speed) failed"), "{why}");
+    let why = refused(
+        &c,
+        "edit_film",
+        json!({"steps": [{"do": "delete", "clip": "c1"}], "expect": {"clips": 3}}),
+    )
+    .await;
+    assert!(why.contains("not what you expected"), "{why}");
+    refused(
+        &c,
+        "edit_film",
+        json!({"steps": [{"do": "delete", "clip": "c1"}], "expected_revision": revision + 7}),
+    )
+    .await;
+    let trial = good(
+        &c,
+        "edit_film",
+        json!({"steps": [{"do": "delete", "clip": "c1"}], "dry_run": true}),
+    )
+    .await;
+    assert_eq!(trial["clips"].as_array().unwrap().len(), 2);
+    let after = good(&c, "get_project", json!({})).await;
+    assert_eq!(after["revision"], revision, "nothing changed so far");
+
+    // Every other step.
+    let more = good(
+        &c,
+        "edit_film",
+        json!({"steps": [
+            {"do": "split", "clip": "c3", "at": 1.5},
+            {"do": "replace", "clip": "c1", "shot": shot(4), "from": 0},
+            {"do": "move", "clip": "c2", "position": 1},
+            {"do": "trim", "clip": "c1", "seconds": 2, "edge": "start"},
+            {"do": "motion", "clip": "c1", "motion": "drift_left"},
+            {"do": "title", "clip": "c4", "text": "Jeseň", "at": 1},
+            {"do": "transition", "clip": "c2", "transition": "none"},
+        ]}),
+    )
+    .await;
+    assert_eq!(more["seconds"], 8.01);
+    assert_eq!(more["clips"][0]["clip"], "c2");
+    let project = good(&c, "get_project", json!({})).await;
+    assert_eq!(project["titles"].as_array().unwrap().len(), 1);
+    assert_eq!(project["titles"][0]["text"], "Jeseň");
+    assert_eq!(project["titles"][0]["subtitle"], "2026");
+
+    // Protection holds against every tool.
+    good(&c, "protect_clips", json!({"clips": ["c1"]})).await;
+    let why = refused(
+        &c,
+        "edit_film",
+        json!({"steps": [{"do": "delete", "clip": "c1"}]}),
+    )
+    .await;
+    assert!(why.contains("protected"), "{why}");
+    let why = refused(
+        &c,
+        "make_film",
+        json!({"template": "energia", "seconds": 10, "music": "none"}),
+    )
+    .await;
+    assert!(why.contains("protected"), "{why}");
+
+    // Back and forth.
+    let back = good(&c, "undo", json!({"steps": 2})).await;
+    assert_eq!(back["steps"], 2);
+    let forth = good(&c, "redo", json!({})).await;
+    assert_eq!(forth["seconds"], 8.01);
+    ct.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_check_finds_what_is_wrong_with_a_film() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let (uri, ct) = start(real_host()).await;
+    let c = client(&uri).await;
+    good(
+        &c,
+        "edit_film",
+        json!({"steps": [
+            {"do": "add", "shot": "S1-01", "seconds": 3, "from": 0},
+            {"do": "add", "shot": "S1-01", "seconds": 3, "from": 1},
+            {"do": "add", "shot": "S2-01", "seconds": 0.3},
+            {"do": "add", "shot": "S3-01", "seconds": 2, "percent": 50},
+            {"do": "title", "text": "Hm", "at": 0, "seconds": 1},
+        ]}),
+    )
+    .await;
+    let report = good(&c, "check_film", json!({"seconds": 30})).await;
+    assert_eq!(report["passed"], false);
+    let failed: Vec<&str> = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["ok"] == false)
+        .map(|c| c["check"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        failed,
+        [
+            "length",
+            "no footage twice",
+            "slow motion is smooth",
+            "clips are long enough to see",
+            "titles can be read",
+        ]
+    );
+    ct.cancel();
+}

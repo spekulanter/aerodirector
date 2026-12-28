@@ -58,6 +58,8 @@ pub struct ComposeSpec {
     /// and ends with the renderer's fade-out.
     pub seconds: u32,
     pub mood: Mood,
+    /// Bar on which the music opens up; without it about two fifths in.
+    pub peak_bar: Option<u32>,
 }
 
 struct Rng(u64);
@@ -103,13 +105,22 @@ pub fn compose(spec: &ComposeSpec) -> Score {
     let bass_pattern = rng.below(3);
     let melody_start = 7 + u32::try_from(rng.below(3)).unwrap_or(0);
 
+    let peak = spec
+        .peak_bar
+        .unwrap_or((bars * 2).div_ceil(5))
+        .clamp(1, bars - 1);
     let part = |bar: u32| {
-        let at = bar * 100 / bars;
-        match at {
-            0..=11 => Part::Intro,
-            12..=39 => Part::Build,
-            40..=79 => Part::Peak,
-            _ => Part::Outro,
+        if bar >= peak {
+            // The last third after the peak winds down.
+            if (bar - peak) * 3 < (bars - peak) * 2 {
+                Part::Peak
+            } else {
+                Part::Outro
+            }
+        } else if bar * 10 < peak * 3 {
+            Part::Intro
+        } else {
+            Part::Build
         }
     };
 

@@ -368,6 +368,7 @@ struct ProjectFile {
 const FORMAT_VERSION: u32 = 3;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
+#[derive(Clone)]
 pub struct ProjectSession {
     branch: Branch,
     registry: MediaRegistry,

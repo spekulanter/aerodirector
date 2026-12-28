@@ -701,7 +701,7 @@ fn soundtrack_has_audio(ffmpeg: &Path, soundtrack: &Path) -> Result<bool, Render
             "ffprobe"
         })
     };
-    let output = std::process::Command::new(probe)
+    let output = aero_media::runner::quiet_command(probe)
         .args([
             "-v",
             "error",
@@ -882,22 +882,37 @@ pub fn render_preview<R: ProcessRunner>(
     cancel: &CancellationToken,
     progress: impl FnMut(RenderProgress),
 ) -> Result<PreviewJob, RenderError> {
-    // Previews are always silent (AudioMode::Silent) per MVP spec.
     let path = cache.join("preview").join(format!("{revision}.mp4"));
+    render_film_preview(
+        runner, graph, media, resolver, ffmpeg, &path, cancel, None, progress,
+    )
+}
+
+/// Render the small preview to `path`, with the film's music when it is given
+/// and can be read. An existing file stays until the new one is complete.
+#[allow(clippy::too_many_arguments)]
+pub fn render_film_preview<R: ProcessRunner>(
+    runner: &R,
+    graph: &RenderGraph,
+    media: &[MediaDescriptor],
+    resolver: &dyn MediaResolver,
+    ffmpeg: impl Into<PathBuf>,
+    path: &Path,
+    cancel: &CancellationToken,
+    music: Option<&BackgroundMusicSpec>,
+    progress: impl FnMut(RenderProgress),
+) -> Result<PreviewJob, RenderError> {
+    let ffmpeg = ffmpeg.into();
     fs::create_dir_all(path.parent().ok_or(RenderError::MissingPath)?)?;
+    let music = match music {
+        Some(spec) if soundtrack_has_audio(&ffmpeg, &spec.file_path)? => Some(spec),
+        _ => None,
+    };
     let (encoder, decode_mode, wall_time) = export_preview_inner(
-        runner,
-        graph,
-        media,
-        resolver,
-        ffmpeg.into(),
-        &path,
-        cancel,
-        progress,
-        AudioMode::Silent,
+        runner, graph, media, resolver, ffmpeg, path, cancel, progress, music,
     )?;
     Ok(PreviewJob {
-        path,
+        path: path.to_path_buf(),
         wall_time,
         encoder,
         decode_mode,
@@ -913,8 +928,13 @@ fn export_preview_inner<R: ProcessRunner>(
     path: &Path,
     cancel: &CancellationToken,
     mut progress: impl FnMut(RenderProgress),
-    audio: AudioMode,
+    music: Option<&BackgroundMusicSpec>,
 ) -> Result<(Encoder, DecodeMode, Duration), RenderError> {
+    let audio = if music.is_some() {
+        AudioMode::SourceAudio
+    } else {
+        AudioMode::Silent
+    };
     // Preview uses the same graph and temp+rename publishing policy.
     // Requests for the same revision can overlap while cancellation takes effect.
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -940,7 +960,7 @@ fn export_preview_inner<R: ProcessRunner>(
                 encoder,
                 decode_mode,
                 audio,
-                None,
+                music,
             ) {
                 Ok(spec) => spec,
                 Err(RenderError::IncompatibleDecodeMode(_)) => continue,

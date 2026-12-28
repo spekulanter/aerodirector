@@ -31,6 +31,7 @@ name = "aero-analysis"
 version = "0.1.0"
 dependencies = [
  "aero-dji",
+ "aero-media",
  "font8x8",
  "rustfft",
  "serde",
@@ -73,11 +74,16 @@ dependencies = [
 name = "aero-mcp"
 version = "0.1.0"
 dependencies = [
+ "aero-analysis",
  "aero-api",
  "aero-core",
  "aero-music",
+ "aero-planner",
+ "aero-render",
+ "aero-studio",
  "anyhow",
  "axum",
+ "base64 0.23.1",
  "rmcp",
  "serde",
  "serde_json",
@@ -128,6 +134,21 @@ dependencies = [
  "aero-core",
  "aero-media",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "aero-studio"
+version = "0.1.0"
+dependencies = [
+ "aero-analysis",
+ "aero-api",
+ "aero-core",
+ "aero-media",
+ "aero-music",
+ "aero-planner",
+ "aero-render",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

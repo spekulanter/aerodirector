@@ -1,0 +1,17 @@
+# Templates
+
+A template decides acts, shot lengths in beats, transitions, colours, finish and the title style. Choose by what the footage feels like, not by its place on the list. `make_film` takes an id in `template`, or a whole template in `own_template`. `save_template` keeps one for later.
+
+Bundled:
+{{templates}}
+
+## Writing your own
+Start from this and change it. Every field is checked; the error says what is wrong.
+```json
+{{example}}
+```
+- `tempo` and `mood` (epic, calm, warm, dark, bright) choose or compose the music.
+- `max_motion`: fastest movement that suits the film, 1400 very calm, 2800 lively, 6500 fast.
+- `in_order`: keep the order of filming.
+- Acts: `share` in percent, together 100. `beats` are shot lengths (4 beats = one bar). `roles` and `moves` say what fits. `hard_cuts` is the percentage of cuts without a transition. `speeds` are playback speeds to try, best first. One act may have `peak`: its first shot lands on the high point of the music.
+- `ramp_into_peak` speeds up through the last shot before the peak. `still_motion` gives standing shots a slow digital move.

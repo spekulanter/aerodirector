@@ -7,11 +7,16 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+aero-analysis = { path = "../aero-analysis" }
 aero-api = { path = "../aero-api" }
 aero-core = { path = "../aero-core" }
 aero-music = { path = "../aero-music" }
+aero-planner = { path = "../aero-planner" }
+aero-render = { path = "../aero-render" }
+aero-studio = { path = "../aero-studio" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-rmcp = { version = "3.8.0", features = ["server", "macros", "transport-streamable-http-server"] }
+rmcp = { version = "3.8.0", features = ["server", "macros", "transport-streamable-http-server", "transport-io"] }
+base64 = "0.23"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["net", "rt-multi-thread", "macros"] }

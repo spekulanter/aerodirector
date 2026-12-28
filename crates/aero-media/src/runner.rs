@@ -130,9 +130,23 @@ pub enum RunError {
     Cancelled,
 }
 
+/// A command that opens no console window of its own. The app has no console,
+/// so without this Windows would flash one for every FFmpeg call.
+pub fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut, reason = "changed on Windows only")]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 /// The program in its folder; arguments and streams are up to the caller.
 fn command(spec: &ProcessSpec) -> Command {
-    let mut command = Command::new(&spec.program);
+    let mut command = quiet_command(&spec.program);
     if let Some(folder) = &spec.cwd {
         command.current_dir(folder);
     }
