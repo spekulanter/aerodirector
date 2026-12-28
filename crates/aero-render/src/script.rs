@@ -28,8 +28,8 @@ const MOTION_PERCENT: u32 = 8;
 /// A filter graph and the small files it reads.
 pub(crate) struct Script {
     pub graph: String,
-    /// File name beside the script and its text.
-    pub files: Vec<(String, String)>,
+    /// File name beside the script and its content.
+    pub files: Vec<(String, Vec<u8>)>,
     pub needs_fonts: bool,
 }
 
@@ -122,7 +122,7 @@ pub(crate) fn build(
         frames as f64 * f64::from(graph.frame_rate.den) / f64::from(graph.frame_rate.num)
     };
     let mut steps: Vec<String> = Vec::new();
-    let mut files: Vec<(String, String)> = Vec::new();
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut tables: BTreeMap<Grade, String> = BTreeMap::new();
 
     for (i, (segment, video)) in graph.segments.iter().zip(&videos).enumerate() {
@@ -132,7 +132,7 @@ pub(crate) fn build(
         } else {
             let next = format!("look{}.cube", tables.len());
             let name = tables.entry(grade).or_insert_with(|| {
-                files.push((next.clone(), grade.cube()));
+                files.push((next.clone(), grade.cube().into_bytes()));
                 next
             });
             Some(name.clone())
@@ -266,7 +266,7 @@ fn picture_chain(
     }
     if let Some(name) = table {
         chain.push_str(&format!(
-            ",setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709,format=gbrp10le,lut3d=file={name}:interp=tetrahedral,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"
+            ",setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709,format=gbrp16le,lut3d=file={name}:interp=tetrahedral,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"
         ));
     }
     chain
@@ -384,14 +384,19 @@ fn join_with_transitions(
 fn finishing(
     graph: &RenderGraph,
     (width, height): (u32, u32),
-    files: &mut Vec<(String, String)>,
+    files: &mut Vec<(String, Vec<u8>)>,
 ) -> Vec<String> {
     let finish = graph.finish;
     let mut filters = Vec::new();
     if finish.vignette > 0 {
+        // FFmpeg's own vignette works on one core only. Laying one dark
+        // picture over the film looks the same and costs almost nothing.
+        files.push((
+            "corners.pam".into(),
+            dark_corners(finish.vignette, width / 4, height / 4),
+        ));
         filters.push(format!(
-            "vignette=angle={:.4}",
-            0.75 * f64::from(finish.vignette) / 100.0
+            "null[bright];movie=filename=corners.pam,scale={width}:{height}:flags=bicubic,format=yuva420p[corners];[bright][corners]overlay=format=yuv420"
         ));
     }
     if finish.grain > 0 {
@@ -417,10 +422,38 @@ fn finishing(
         ));
     }
     if !graph.titles.is_empty() {
-        files.push(("titles.ass".into(), titles::subtitles(&graph.titles)));
+        files.push((
+            "titles.ass".into(),
+            titles::subtitles(&graph.titles).into_bytes(),
+        ));
         filters.push(format!("ass=filename=titles.ass:fontsdir={FONTS}"));
     }
     filters
+}
+
+/// A black picture that is clear in the middle and covers the corners the way
+/// a lens darkens them: light falls with the fourth power of the cosine.
+#[allow(
+    clippy::float_arithmetic,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a picture, no time or frame arithmetic"
+)]
+fn dark_corners(strength: u8, width: u32, height: u32) -> Vec<u8> {
+    let mut file = format!(
+        "P7\nWIDTH {width}\nHEIGHT {height}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n"
+    )
+    .into_bytes();
+    let angle = 0.75 * f64::from(strength) / 100.0;
+    let (cx, cy) = (f64::from(width) / 2.0, f64::from(height) / 2.0);
+    for y in 0..height {
+        for x in 0..width {
+            let far = (f64::from(x) + 0.5 - cx).hypot(f64::from(y) + 0.5 - cy) / cx.hypot(cy);
+            let dark = 1.0 - (angle * far).cos().powi(4);
+            file.extend([0, 0, 0, (dark * 255.0).round() as u8]);
+        }
+    }
+    file
 }
 
 /// Height of one black bar in pixels, always even.

@@ -212,7 +212,7 @@ fn finishing_runs_once_over_the_whole_film() {
     }];
     let script = silent(&g);
     assert!(
-        script.graph.contains(";\n[film]vignette=angle=0.3000,noise=c0s=6:c0f=t+u,fade=t=in:s=0:n=12,fade=t=out:s=36:n=24,drawbox=x=0:y=0:w=iw:h=4:"),
+        script.graph.contains(";\n[film]null[bright];movie=filename=corners.pam,scale=64:36:flags=bicubic,format=yuva420p[corners];[bright][corners]overlay=format=yuv420,noise=c0s=6:c0f=t+u,fade=t=in:s=0:n=12,fade=t=out:s=36:n=24,drawbox=x=0:y=0:w=iw:h=4:"),
         "{}",
         script.graph
     );

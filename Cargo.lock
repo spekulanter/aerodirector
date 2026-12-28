@@ -112,6 +112,8 @@ dependencies = [
  "aero-analysis",
  "aero-api",
  "aero-core",
+ "aero-media",
+ "aero-music",
  "aero-render",
  "serde",
  "serde_json",
