@@ -38,7 +38,7 @@ export function LivePreview({ onExact }: { onExact?: () => void }) {
     } catch {
       return null;
     }
-  }, [rate.num, rate.den]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rate.num, rate.den]);
 
   const clips = state?.timeline.clips ?? [];
   const entries = useMemo(
@@ -171,7 +171,7 @@ export function LivePreview({ onExact }: { onExact?: () => void }) {
         timecodeRef.current.textContent = frameTimecode(timeToFrame(t / FLICKS_PER_SECOND, rate), rate);
       }
     },
-    [prepare, rate.num, rate.den], // eslint-disable-line react-hooks/exhaustive-deps
+    [prepare, rate.num, rate.den],
   );
 
   const publish = useCallback(

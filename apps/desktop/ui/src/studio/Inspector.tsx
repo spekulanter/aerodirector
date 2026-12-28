@@ -115,25 +115,12 @@ export function Inspector({ clip, onExport, onQuickAdjust, onOneTap, onImport, d
     await edit(toggle.request);
   };
 
-  if (!clip) {
-    const totalDurationFlicks = computeTimelineDurationFlicks(clips);
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto' }}>
-        <h3>Inspector</h3>
-        <ProjectSummary sequenceRate={sequenceRate} totalDurationFlicks={totalDurationFlicks} />
-        {mode === 'native' && <LookSection look={state?.look ?? 'none'} edit={edit} busy={busy} />}
-        <div style={{ flex: 1 }} />
-        <Button primary onClick={onExport} style={{ marginTop: 'var(--space-4)', width: '100%' }}>Export</Button>
-        <Button onClick={onQuickAdjust} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Quick Adjust</Button>
-        <Button onClick={onOneTap} disabled={disabled} style={{ marginTop: 'var(--space-2)', width: '100%' }}>One Tap / Regenerate</Button>
-        <Button onClick={onImport} disabled={disabled} style={{ marginTop: 'var(--space-2)', width: '100%' }}>Import Media</Button>
-      </div>
-    );
-  }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto' }}>
       <h3>Inspector</h3>
-      <TimelineSummary clips={clips} sequenceRate={sequenceRate} />
+      {clip
+        ? <TimelineSummary clips={clips} sequenceRate={sequenceRate} />
+        : <ProjectSummary sequenceRate={sequenceRate} totalDurationFlicks={computeTimelineDurationFlicks(clips)} />}
       {mode === 'native' && <LookSection look={state?.look ?? 'none'} edit={edit} busy={busy} />}
       {clip ? (
         <>

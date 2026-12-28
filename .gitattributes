@@ -1,0 +1,6 @@
+# Text is stored and checked out with LF; the DJI parser fixtures are compared byte for byte.
+* text=auto
+crates/aero-dji/tests/fixtures/*.srt text eol=lf
+*.rs text eol=lf
+*.mp4 binary
+*.bin binary
