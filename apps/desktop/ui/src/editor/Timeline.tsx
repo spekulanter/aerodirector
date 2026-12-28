@@ -10,9 +10,10 @@ import { beatFrames } from '../film/sounds.ts';
 import { clockText, secondsText, useFrame } from '../player/clock.ts';
 import { follow, useShotZone } from '../ui/drag.tsx';
 import { MusicLane, SoundsLane, soundRows } from './SoundLanes.tsx';
+import { ClipMarks, marksText, SpeedCurve } from './ClipMarks.tsx';
 import { readyPictures } from '../film/ready.ts';
 import { IconButton } from '../ui/parts.tsx';
-import { shotsText, t, transitions } from '../i18n/sk.ts';
+import { shotsText, t, titleAnimations, transitions } from '../i18n/sk.ts';
 
 const ZOOM_MIN = 1;
 const ZOOM_MAX = 12;
@@ -69,7 +70,7 @@ function Thumbs({ clip, wide }: { clip: Clip; wide: number }) {
 
 export function Timeline() {
   const {
-    film, clock, length, shot, shots, video, tracks, ready, marked, select, apply, touchedByAi, copy, pasteCopied, canPaste, cut,
+    film, clock, length, shot, shots, video, tracks, ready, marked, select, apply, touchedByAi, copy, pasteCopied, canPaste, cut, openPart,
   } = useFilm();
   const [zoom, setZoom] = useState(1);
   const [snap, setSnap] = useState(true);
@@ -347,6 +348,7 @@ export function Timeline() {
                 >
                   <i className="edge start" onPointerDown={(e) => pressTitle(e, title.id, 'start')} />
                   {title.text}
+                  {title.animation !== 'own' && <small>{titleAnimations[title.animation]}</small>}
                   <i className="edge end" onPointerDown={(e) => pressTitle(e, title.id, 'end')} />
                 </div>
               );
@@ -366,7 +368,7 @@ export function Timeline() {
                   key={clip.id}
                   role="button"
                   tabIndex={0}
-                  aria-label={`Záber ${index + 1}: ${name}`}
+                  aria-label={`Záber ${index + 1}: ${name}${marksText(clip)}`}
                   className={`clip ${marked.includes(clip.id) ? 'chosen' : ''} ${touchedByAi.has(clip.id) ? 'by-ai' : ''} ${lifted ? 'lifted' : ''} ${before ? 'drop-before' : ''}`}
                   style={{
                     left,
@@ -382,21 +384,19 @@ export function Timeline() {
                   }}
                 >
                   <Thumbs clip={clip} wide={frames * scale} />
+                  <SpeedCurve clip={clip} />
                   {clip.transitionFrames > 0 && (
                     <span
                       className="blend"
                       style={{ width: clip.transitionFrames * scale }}
-                      title={transitions[clip.transition]}
+                      title={`Prechod: ${transitions[clip.transition]}, ${secondsText(clip.transitionFrames, film.rate)}`}
                     />
                   )}
                   <span className="clip-name">
                     {clip.protected && <Lock />}
                     {name}
                   </span>
-                  <span className="clip-about">
-                    {secondsText(frames, film.rate)}
-                    {clip.percent !== 100 && ` · ${clip.percent} %`}
-                  </span>
+                  <ClipMarks clip={clip} frames={frames} wide={frames * scale} rate={film.rate} onOpen={openPart} />
                   <i className="edge start" onPointerDown={(e) => pressEdge(e, clip, at, 'start')} />
                   <i className="edge end" onPointerDown={(e) => pressEdge(e, clip, at, 'end')} />
                 </div>

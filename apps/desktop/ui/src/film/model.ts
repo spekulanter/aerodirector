@@ -40,6 +40,8 @@ export interface Video {
   height: number;
   /** Where the player gets it; null when only pictures exist. */
   url: string | null;
+  /** The day it was filmed, `YYYY-MM-DD`, when the drone knew. */
+  filmed: string | null;
 }
 
 /** One usable part of a video. */
@@ -85,9 +87,13 @@ export interface Clip {
   protected: boolean;
 }
 
+/** The settings of a clip come in three parts. */
+export type ClipPart = 'clip' | 'colour' | 'cut';
+
 export type TitleStyle = 'cinematic' | 'elegant' | 'bold' | 'caption';
 /** How the letters arrive; `own` is the quiet way of the style. */
 export type TitleAnimation = 'own' | 'typing' | 'letters' | 'words' | 'rise' | 'focus' | 'slam' | 'wipe';
+export type TitleColor = 'white' | 'gold' | 'coral' | 'sky' | 'mint';
 export type TitlePlace = 'center' | 'lower_center' | 'lower_left' | 'upper_left';
 
 export interface Title {
@@ -97,6 +103,11 @@ export interface Title {
   style: TitleStyle;
   place: TitlePlace;
   animation: TitleAnimation;
+  /** Family name of a font on this computer; empty is the font of the style. */
+  font: string;
+  /** Percent of the usual size. */
+  size: number;
+  color: TitleColor;
   at: number;
   frames: number;
   /** The person's own work. */

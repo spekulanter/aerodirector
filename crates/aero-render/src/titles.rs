@@ -5,7 +5,7 @@
 
 use aero_api::TimelineTitle;
 use aero_core::{
-    style::{TitleAnimation, TitlePosition, TitleStyle},
+    style::{THEME_FONTS, TitleAnimation, TitleColor, TitleDesign, TitlePosition, TitleStyle},
     time::{FLICKS_PER_SECOND, SeqTime},
 };
 use std::fmt::Write;
@@ -58,8 +58,8 @@ impl Canvas {
     }
 }
 
-struct Face {
-    font: &'static str,
+struct Face<'a> {
+    font: &'a str,
     size: i64,
     /// Extra space between letters.
     spacing: i64,
@@ -70,7 +70,7 @@ struct Face {
     fade: (i64, i64),
 }
 
-const fn face(style: TitleStyle) -> Face {
+const fn face(style: TitleStyle) -> Face<'static> {
     match style {
         TitleStyle::Cinematic => Face {
             font: "Marcellus",
@@ -105,6 +105,48 @@ const fn face(style: TitleStyle) -> Face {
             fade: (450, 400),
         },
     }
+}
+
+/// The face of a title, with the font and the size the person chose. A font of
+/// their own is written as it is typed: capitals and wide spaces belong to the
+/// fonts of the styles.
+fn chosen_face(design: &TitleDesign) -> Face<'_> {
+    let usual = face(design.style);
+    let percent = i64::from(design.size.0);
+    if design.font.is_empty() {
+        return Face {
+            size: usual.size * percent / 100,
+            spacing: usual.spacing * percent / 100,
+            ..usual
+        };
+    }
+    let (scale, letter) = THEME_FONTS
+        .iter()
+        .find(|f| f.family == design.font)
+        .map_or((100, OWN_LETTER), |f| {
+            (i64::from(f.scale), i64::from(f.letter))
+        });
+    Face {
+        font: &design.font,
+        size: usual.size * percent * scale / 10_000,
+        spacing: 2,
+        letter,
+        capitals: false,
+        fade: usual.fade,
+    }
+}
+
+/// Width of a letter of a font nobody measured: rather too wide than out of
+/// the picture.
+const OWN_LETTER: i64 = 560;
+
+/// The colour of the letters, when it is not the usual one.
+fn paint(color: TitleColor) -> String {
+    if color == TitleColor::White {
+        return String::new();
+    }
+    let [r, g, b] = color.rgb();
+    format!("\\c&H{b:02X}{g:02X}{r:02X}&")
 }
 
 /// `h:mm:ss.cc`, rounded down to the centisecond ASS can store.
@@ -153,13 +195,13 @@ fn halo(out: &mut String, times: &str, tags: &str, size: i64, text: &str) {
 
 /// One line drawn three times: the halo, a small shadow for a clean edge, then
 /// the text itself.
-fn line(out: &mut String, times: &str, tags: &str, size: i64, text: &str) {
+fn line(out: &mut String, times: &str, tags: &str, size: i64, text: &str, paint: &str) {
     halo(out, times, tags, size, text);
     let _ = writeln!(
         out,
         "Dialogue: 1,{times},T,,0,0,0,,{{{tags}\\c&H000000&\\1a{SHADOW}\\blur{SOFT}}}{text}"
     );
-    let _ = writeln!(out, "Dialogue: 2,{times},T,,0,0,0,,{{{tags}}}{text}");
+    let _ = writeln!(out, "Dialogue: 2,{times},T,,0,0,0,,{{{tags}{paint}}}{text}");
 }
 
 /// How transparent the small shadow is, and how soft.
@@ -311,10 +353,11 @@ fn animated(
         length - fade_out,
     );
     halo(out, &all, &tags, size, &plain);
+    let paint = paint(title.design.color);
     // The small shadow and the letters move alike.
     for (layer, colour, alpha, copied, soft) in [
         (1, "\\c&H000000&", SHADOW, "&HA7&", SOFT),
-        (2, "", "&H00&", "&H45&", 0),
+        (2, paint.as_str(), "&H00&", "&H45&", 0),
     ] {
         let colour = format!("{colour}\\1a{alpha}\\blur{soft}");
         let mut event = |times: &str, tags: &str, text: &str| {
@@ -423,7 +466,7 @@ pub(crate) fn subtitles(titles: &[TimelineTitle], size: (u32, u32)) -> String {
 fn block(out: &mut String, title: &TimelineTitle, canvas: Canvas, times: &str, length: i64) {
     let (width, height) = (canvas.width, canvas.height);
     let (side, low) = (width * 130 / 1920, height * 19 / 108);
-    let face = face(title.design.style);
+    let face = chosen_face(&title.design);
     let main = if face.capitals {
         title.text.trim().to_uppercase()
     } else {
@@ -439,12 +482,24 @@ fn block(out: &mut String, title: &TimelineTitle, canvas: Canvas, times: &str, l
     } else {
         1000
     };
-    let size = (face.size * shrink / 1000).max(24);
+    let size = (face.size * shrink / 1000).max(16);
     let spacing = face.spacing * shrink / 1000;
-    let sub_size = if title.design.style == TitleStyle::Caption {
-        32
+    let percent = i64::from(title.design.size.0);
+    let caption = title.design.style == TitleStyle::Caption;
+    let sub_size = percent
+        * if caption {
+            32
+        } else {
+            (size * 36 / percent).clamp(30, 46)
+        }
+        / 100;
+    // The second line stays inside the picture too.
+    let sub_space = if caption { 1 } else { 6 };
+    let sub_wide = letters(sub).saturating_mul(sub_size * 52 / 100 + sub_space);
+    let sub_size = if sub_wide > room {
+        (sub_size * room / sub_wide).max(16)
     } else {
-        (size * 36 / 100).clamp(30, 46)
+        sub_size
     };
 
     // The anchor of the main line, and the way the second line hangs from it.
@@ -473,7 +528,8 @@ fn block(out: &mut String, title: &TimelineTitle, canvas: Canvas, times: &str, l
             &fade,
             length,
         );
-        line(out, times, &tags, size, &literal(&main));
+        let paint = paint(title.design.color);
+        line(out, times, &tags, size, &literal(&main), &paint);
         0
     } else {
         let placed = Placed {
@@ -496,16 +552,11 @@ fn block(out: &mut String, title: &TimelineTitle, canvas: Canvas, times: &str, l
             ready * 3 / 4
         };
         let tags = format!(
-            "\\an{align}\\fnBarlow Medium\\fs{sub_size}\\fsp{}\\pos({x},{sub_y})\\fade(255,24,255,{late},{},{},{length})",
-            if title.design.style == TitleStyle::Caption {
-                1
-            } else {
-                6
-            },
+            "\\an{align}\\fnBarlow Medium\\fs{sub_size}\\fsp{sub_space}\\pos({x},{sub_y})\\fade(255,24,255,{late},{},{},{length})",
             late + fade_in,
             length - fade_out,
         );
-        line(out, times, &tags, sub_size, &literal(sub));
+        line(out, times, &tags, sub_size, &literal(sub), "");
     }
 }
 
@@ -550,7 +601,7 @@ fn own(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aero_core::{ids::ClipId, style::TitleDesign};
+    use aero_core::{ids::ClipId, style::TitleSize};
 
     fn title(text: &str, style: TitleStyle) -> TimelineTitle {
         TimelineTitle {
@@ -559,8 +610,7 @@ mod tests {
             design: TitleDesign {
                 subtitle: "leto 2026".into(),
                 style,
-                position: TitlePosition::Center,
-                animation: TitleAnimation::Own,
+                ..TitleDesign::default()
             },
             sequence_start: SeqTime(FLICKS_PER_SECOND * 61 + FLICKS_PER_SECOND / 2),
             duration: SeqTime(FLICKS_PER_SECOND * 3),
@@ -602,6 +652,40 @@ mod tests {
         };
         assert_eq!(size("Tatry"), 210);
         assert!(size(&"Vysoké Tatry ".repeat(6)) < 80);
+    }
+
+    #[test]
+    fn font_size_and_colour_are_the_persons_choice() {
+        let mut big = title("Leto", TitleStyle::Bold);
+        big.design.size = TitleSize(50);
+        let file = subtitles(&[big.clone()], (1920, 1080));
+        assert!(file.contains("\\fnBebas Neue\\fs105\\fsp3"), "{file}");
+        assert!(!file.contains("\\c&H6B"), "{file}");
+        big.design.font = "Segoe Script".into();
+        big.design.size = TitleSize(100);
+        big.design.color = TitleColor::Gold;
+        for animation in TitleAnimation::ALL {
+            big.design.animation = animation;
+            let file = subtitles(&[big.clone()], (1920, 1080));
+            assert!(file.contains("\\fnSegoe Script\\fs262\\fsp2"), "{file}");
+            // As typed, not in capitals; the letters are gold, the shadow is not.
+            assert!(!file.contains("LETO"), "{file}");
+            for line in file.lines().filter(|l| l.contains("Segoe Script")) {
+                let gold = line.contains("\\c&H6BC9F2&");
+                assert_eq!(gold, line.starts_with("Dialogue: 2"), "{line}");
+            }
+        }
+        // Even the largest name stays in the picture.
+        big.design.size = TitleSize(250);
+        big.text = "Prázdniny pri mori s celou rodinou".into();
+        big.design.subtitle = "a ešte dlhší druhý riadok pod ním".into();
+        let file = subtitles(&[big], (1920, 1080));
+        let size: i64 = file
+            .split("\\fs")
+            .nth(1)
+            .and_then(|s| s.split('\\').next()?.parse().ok())
+            .unwrap();
+        assert!(size * 480 / 1000 * 34 <= 1575, "{size}");
     }
 
     #[test]

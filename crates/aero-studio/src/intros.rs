@@ -337,6 +337,7 @@ impl Studio {
             },
             has_audio: video.has_audio,
             dji_summary: None,
+            filmed_on: None,
             srt_path: None,
             role: intro.role,
         };

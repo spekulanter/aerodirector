@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import type { WishedAccents, WishedEffects, WishedPace } from '../bindings.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
+import { allDays } from '../film/titles.ts';
 import { composer, roleText, useCrew } from '../ai/crew.tsx';
 import { Button, Segment } from '../ui/parts.tsx';
 import { NO_EDGE, useEdges } from '../film/ready.ts';
@@ -15,6 +16,8 @@ export interface Wish {
   template: string | null;
   seconds: number;
   title: string;
+  /** The day of filming under the name, or alone in the corner. */
+  date: boolean;
   /** A track of the library, or `auto`, `compose`, `none`. */
   music: string;
   pace: WishedPace;
@@ -89,7 +92,8 @@ export function MakePanel({
   onMusic: () => void;
   busy: boolean;
 }) {
-  const { film, tracks, shots, shelfReady } = useFilm();
+  const { film, videos, tracks, shots, shelfReady } = useFilm();
+  const day = allDays(videos);
   const { card } = useCrew();
   const maker = composer(card);
   const [own, setOwn] = useState(false);
@@ -174,6 +178,12 @@ export function MakePanel({
             onChange={(e) => onWish({ ...wish, title: e.target.value })}
           />
         </label>
+        {day && (
+          <label className="switch" title={`${day}, pod názvom alebo sám v rohu`}>
+            <input type="checkbox" checked={wish.date} onChange={(e) => onWish({ ...wish, date: e.target.checked })} />
+            <span>Dátum</span>
+          </label>
+        )}
         <label className="field row grow">
           <span>Podpis</span>
           <input

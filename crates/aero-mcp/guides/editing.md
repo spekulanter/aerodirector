@@ -17,7 +17,7 @@ Send all steps of one idea in one call. Either every step happens (one undo) or 
 | look | look | clip (without it the whole film), look_strength 0 to 100 for the film |
 | adjust | any of exposure, contrast, highlights, shadows, temperature, tint, saturation, vibrance (-100 to 100) | clip (without it the whole film) |
 | finish | any of grain, vignette, look_strength (0 to 100), bars: none, wide, cinema, fade_in, fade_out (seconds) | |
-| title | text | clip (change this title), at, seconds, subtitle, style, place, animation |
+| title | text | clip (change this title), at, seconds, subtitle, style, place, animation, font, size (50 to 250 percent), color |
 | music | file from list_music, or "none" | volume_db, start (seconds into the track), fade_in, fade_out |
 | music_part | at, file from list_music or "none" for silence | seconds (without it to the next cut), start (seconds into the track), blend (default 0.3) |
 | music_volume | at, volume_db (added to the level of the music, 0 is as it was) | seconds (without it to the end), blend (default 0.5) |
@@ -40,6 +40,8 @@ Accents are the sounds of the edit itself; they stay on their cut when the film 
 Looks: none, natural_pop, warm_cinematic, golden_hour, cool_teal, moody, faded, vivid, black_white.
 Title styles: cinematic, elegant, bold, caption. Places: center, lower_left, lower_center, upper_left.
 Title animations: own (quiet, belongs to the style), typing (as if typed; places, dates), letters and words (one after the other, soft), rise (from behind an invisible edge), focus (blurred to sharp; drama), slam (lands large to small; on a beat), wipe (uncovered from the left). One kind per film is enough.
+Title fonts: own (belongs to the style; take it when nothing asks for more), script (a neat hand: family, travel diary), handwriting (light and loose: summer, children), festive (weddings, celebrations), typewriter (places, dates, documentary), poster (sport, action), modern (cities, technology), heavy (one loud word), light (quiet landscapes), classic (history, castles). Choose by what the film is about, one font for all its titles. Colours: white, gold, coral, sky, mint; white reads best, a colour only for the name of the film. Raise `size` when a name is hard to read over the picture.
+The day of filming: `filmed` of a video in the first page of `look_at_footage`. Write it the way the person's language does, as the subtitle under the name or as a small caption with typing. Only when they ask for it or when the film is about one day, a trip or a celebration.
 
 Rules of the film:
 - Trimming, deleting and adding shift everything after it, so cuts leave the beat. Rebuild with `make_film` and `shots` when the music matters.

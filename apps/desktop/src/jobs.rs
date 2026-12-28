@@ -510,6 +510,7 @@ fn start_import(
                         },
                         has_audio: media.has_audio,
                         dji_summary: media.dji_summary,
+                        filmed_on: media.filmed_on,
                         srt_path: media.srt_path,
                         role: Default::default(),
                     })

@@ -77,6 +77,7 @@ export function videosOf(media: FilmScreen['media'], url: Url): Video[] {
     width: m.resolution.width,
     height: m.resolution.height,
     url: url(m.proxy_path ?? m.original_path),
+    filmed: m.filmed_on ?? null,
   }));
 }
 
@@ -250,6 +251,9 @@ export function filmOf(screen: EngineScreen, name: string, videos: Video[]): Fil
       style: t.design.style ?? 'cinematic',
       place: t.design.position ?? 'center',
       animation: t.design.animation ?? 'own',
+      font: t.design.font ?? '',
+      size: t.design.size ?? 100,
+      color: t.design.color ?? 'white',
       at: framesOf(t.sequence_start, rate),
       frames: framesOf(t.duration, rate),
       protected: t.protected ?? false,
@@ -296,7 +300,7 @@ export function arrangementOf(film: Film): Arrangement {
     titles: film.titles.map((t) => ({
       clip_id: engineId('clp', Number(t.id.slice(1))),
       text: t.text,
-      design: { subtitle: t.subtitle, style: t.style, position: t.place, animation: t.animation },
+      design: { subtitle: t.subtitle, style: t.style, position: t.place, animation: t.animation, font: t.font, size: t.size, color: t.color },
       at: t.at,
       frames: t.frames,
       protected: t.protected,

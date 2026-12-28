@@ -1243,6 +1243,10 @@ export type FilmStyle = { look: CreativeLook; adjust: ColorAdjust; finish: Finis
  */
 export type FilmWish = { template: string; seconds: number; title: string;
 /**
+ * Under the name; without one a small caption, for example the day.
+ */
+subtitle: string;
+/**
  * "auto", "none", "compose" or a file of the library.
  */
 music: string; pace: WishedPace; effects: WishedEffects;
@@ -1341,7 +1345,11 @@ url: string;
  * Secret the client sends as `Authorization: Bearer <token>`.
  */
 token: string; error: string | null }
-export type MediaDescriptor = { id: string; original_path: string; proxy_path: string | null; frame_rate: Rational32; time_base: Rational32; frame_count: number; duration: SrcTime; resolution: Resolution; has_audio: boolean; dji_summary: JsonValue | null; srt_path: string | null; role: MediaRole }
+export type MediaDescriptor = { id: string; original_path: string; proxy_path: string | null; frame_rate: Rational32; time_base: Rational32; frame_count: number; duration: SrcTime; resolution: Resolution; has_audio: boolean; dji_summary: JsonValue | null;
+/**
+ * The day the drone wrote into the file, `YYYY-MM-DD`.
+ */
+filmed_on?: string | null; srt_path: string | null; role: MediaRole }
 /**
  * What a video is for the film.
  */
@@ -1753,14 +1761,26 @@ export type TitleAnimation =
  */
 "wipe"
 /**
+ * Colour of the main line. The second one stays white.
+ */
+export type TitleColor = "white" | "gold" | "coral" | "sky" | "mint"
+/**
  * Everything about a title except its main text.
  */
 export type TitleDesign = {
 /**
  * Smaller second line, may be empty.
  */
-subtitle: string; style: TitleStyle; position: TitlePosition; animation: TitleAnimation }
+subtitle: string; style: TitleStyle; position: TitlePosition; animation: TitleAnimation;
+/**
+ * Family name of a font on this computer. Empty is the font of the style.
+ */
+font: string; size: TitleSize; color: TitleColor }
 export type TitlePosition = "center" | "lower_left" | "lower_center" | "upper_left"
+/**
+ * Percent of the size a style usually has.
+ */
+export type TitleSize = number
 export type TitleStyle =
 /**
  * Widely spaced capitals, for the name of the film.

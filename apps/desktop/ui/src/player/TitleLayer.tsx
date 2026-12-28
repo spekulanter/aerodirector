@@ -2,24 +2,59 @@ import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { milliseconds } from '../film/model.ts';
-import type { Title, TitleAnimation, TitleStyle } from '../film/model.ts';
+import type { Title, TitleAnimation, TitlePlace, TitleStyle } from '../film/model.ts';
+import { COLORS, FONTS } from '../film/titles.ts';
 import { arrivalAt, partsOf } from './arrive.ts';
 import { useFrame } from './clock.ts';
 
 // The same faces as in `crates/aero-render/src/titles.rs`, on a canvas 1920
 // wide. Subtitle files measure letters by their full height, CSS by the em
-// square; `em` is the font's own ratio of the two.
+// square; `em` is the font's own ratio of the two. Some fonts have two sets of
+// heights: `drop` is how much lower, in ems, the export puts their letters.
 const FACES: Record<
   TitleStyle,
-  { font: string; em: number; size: number; spacing: number; letter: number; capitals: boolean; fade: [number, number] }
+  { font: string; em: number; drop: number; size: number; spacing: number; letter: number; capitals: boolean; fade: [number, number] }
 > = {
-  cinematic: { font: 'Marcellus', em: 0.7975, size: 96, spacing: 22, letter: 0.7, capitals: true, fade: [1100, 900] },
-  elegant: { font: 'Gilda Display', em: 0.7819, size: 112, spacing: 2, letter: 0.52, capitals: false, fade: [900, 800] },
-  bold: { font: 'Bebas Neue', em: 0.7692, size: 210, spacing: 6, letter: 0.4, capitals: true, fade: [120, 220] },
-  caption: { font: 'Barlow', em: 0.7348, size: 46, spacing: 1, letter: 0.52, capitals: false, fade: [450, 400] },
+  cinematic: { font: 'Marcellus', em: 0.7975, drop: 0, size: 96, spacing: 22, letter: 0.7, capitals: true, fade: [1100, 900] },
+  elegant: { font: 'Gilda Display', em: 0.7819, drop: 0.046, size: 112, spacing: 2, letter: 0.52, capitals: false, fade: [900, 800] },
+  bold: { font: 'Bebas Neue', em: 0.7692, drop: 0, size: 210, spacing: 6, letter: 0.4, capitals: true, fade: [120, 220] },
+  caption: { font: 'Barlow', em: 0.7348, drop: 0.032, size: 46, spacing: 1, letter: 0.52, capitals: false, fade: [450, 400] },
 };
 
+type Letter = Pick<Title, 'style' | 'font' | 'size'>;
+
+/** How large the em square of a font is inside the height a subtitle file
+ * measures. Known fonts are written down; for others the browser is asked. */
+const measured = new Map<string, number>();
+function emOf(font: string): number {
+  const known = FONTS[font]?.em ?? measured.get(font);
+  if (known !== undefined) return known;
+  const pen = document.createElement('canvas').getContext('2d');
+  if (!pen) return 0.8;
+  pen.font = `100px "${font}"`;
+  const size = pen.measureText('H');
+  const em = 100 / (size.fontBoundingBoxAscent + size.fontBoundingBoxDescent);
+  measured.set(font, em);
+  return em;
+}
+
+/** The face with the font and the size the person chose, as in the export. */
+function faceOf({ style, font, size }: Letter) {
+  const usual = FACES[style];
+  const part = size / 100;
+  if (!font) return { ...usual, size: usual.size * part, spacing: usual.spacing * part };
+  const { scale, letter } = FONTS[font] ?? { scale: 100, letter: 560 };
+  return { ...usual, font, em: emOf(font), drop: FONTS[font]?.drop ?? 0, size: (usual.size * part * scale) / 100, spacing: 2, letter: letter / 1000, capitals: false };
+}
+
 const wide = (pixels: number) => `${(pixels / 1920) * 100}cqw`;
+/** The dark glow under a line this tall, as the export draws it: a wide soft
+ * outline. */
+const glow = (size: number): CSSProperties => ({
+  WebkitTextStroke: `${wide(size * 0.6)} rgb(0 0 0 / 46%)`,
+  filter: `blur(${wide(Math.min(60, size * 0.3) * 0.85)})`,
+});
+
 const between = (value: number) => Math.max(0, Math.min(1, value));
 
 /** The letters of an animation the person chose. */
@@ -46,7 +81,7 @@ function Letters({ text, animation, size, at, length }: { text: string; animatio
   }
   return (
     <>
-      <i className="title-halo" style={{ opacity: now.halo }}>
+      <i className="title-halo" style={{ ...glow(size), opacity: now.halo }}>
         {text}
       </i>
       <i className="title-frame" style={frame}>
@@ -64,14 +99,28 @@ function Letters({ text, animation, size, at, length }: { text: string; animatio
   );
 }
 
-type Shown = Pick<Title, 'text' | 'subtitle' | 'style' | 'place' | 'animation'>;
+/** Where the main line is held, on a canvas 1080 tall, and by which point. */
+const PLACES: Record<TitlePlace, { left: string; y: number; hold: string; origin: string }> = {
+  center: { left: '50%', y: 530, hold: 'translate(-50%, -50%)', origin: 'center' },
+  lower_center: { left: '50%', y: 890, hold: 'translate(-50%, -100%)', origin: 'bottom' },
+  lower_left: { left: wide(130), y: 890, hold: 'translateY(-100%)', origin: 'left bottom' },
+  upper_left: { left: wide(130), y: 180, hold: 'none', origin: 'left top' },
+};
+
+type Shown = Letter & Pick<Title, 'text' | 'subtitle' | 'place' | 'animation' | 'color'>;
 
 function TitleView({ title, at, length }: { title: Shown; at: number; length: number }) {
-  const face = FACES[title.style];
+  const face = faceOf(title);
   const text = face.capitals ? title.text.toLocaleUpperCase('sk') : title.text;
   const width = Math.max(1, text.length) * (face.size * face.letter + face.spacing);
   const shrink = Math.min(1, (1920 * 0.82) / width);
-  const size = Math.max(24, face.size * shrink);
+  const size = Math.max(16, face.size * shrink);
+  const caption = title.style === 'caption';
+  const part = title.size / 100;
+  const usualSub = (caption ? 32 : Math.min(46, Math.max(30, (size * 0.36) / part))) * part;
+  const subSpace = caption ? 1 : 6;
+  const subWidth = Math.max(1, title.subtitle.length) * (usualSub * 0.52 + subSpace);
+  const subSize = Math.max(16, usualSub * Math.min(1, (1920 * 0.82) / subWidth));
   const fadeIn = Math.min(face.fade[0], length / 3);
   const fadeOut = Math.min(face.fade[1], length / 3);
   const leaving = (length - at) / fadeOut;
@@ -80,8 +129,18 @@ function TitleView({ title, at, length }: { title: Shown; at: number; length: nu
     fontSize: wide(size * face.em),
     lineHeight: wide(size),
     letterSpacing: wide(face.spacing * shrink),
+    color: COLORS.find((c) => c.value === title.color)?.css,
   };
   const own = title.animation === 'own';
+  const place = PLACES[title.place];
+  /** Below the point that holds the main line. */
+  const below = { center: size * 0.62 + subSize, lower_center: subSize + 14, lower_left: subSize + 14, upper_left: size + 10 }[title.place];
+  const held = (lower: number): CSSProperties => ({
+    left: place.left,
+    top: `calc(${(place.y / 1080) * 100}% + ${wide(lower)})`,
+    transform: place.hold,
+  });
+  letters.transformOrigin = place.origin;
   let late = fadeIn / 2;
   if (own) {
     const drift = title.style === 'cinematic' ? 1 + (at / length) * 0.34 : 1;
@@ -96,20 +155,37 @@ function TitleView({ title, at, length }: { title: Shown; at: number; length: nu
     late = arrivalAt(title.animation, parts, at, length).ready * 0.75;
   }
   return (
-    <div className={`title-place ${title.place}`} style={{ opacity: between(own ? Math.min(at / fadeIn, leaving) : leaving) }}>
-      <strong className={own ? 'own' : ''} style={letters}>
-        {own ? text : <Letters text={text} animation={title.animation} size={size} at={at} length={length} />}
-      </strong>
+    <div className="title-place" style={{ opacity: between(own ? Math.min(at / fadeIn, leaving) : leaving) }}>
+      <div style={held(size * face.em * face.drop)}>
+        <strong style={letters}>
+          {own ? (
+            <>
+              <i className="title-halo" style={glow(size)}>
+                {text}
+              </i>
+              <i className="title-letters">{text}</i>
+            </>
+          ) : (
+            <Letters text={text} animation={title.animation} size={size} at={at} length={length} />
+          )}
+        </strong>
+      </div>
       {title.subtitle && (
-        <span
-          style={{
-            fontSize: wide((title.style === 'caption' ? 32 : Math.min(46, Math.max(30, size * 0.36))) * 0.7348),
-            letterSpacing: wide(title.style === 'caption' ? 1 : 6),
-            opacity: between((at - late) / fadeIn),
-          }}
-        >
-          {title.subtitle}
-        </span>
+        <div style={held(below + subSize * FACES.caption.em * FACES.caption.drop)}>
+          <span
+            style={{
+              fontSize: wide(subSize * FACES.caption.em),
+              lineHeight: wide(subSize),
+              letterSpacing: wide(subSpace),
+              opacity: between((at - late) / fadeIn),
+            }}
+          >
+            <i className="title-halo" style={glow(subSize)}>
+              {title.subtitle}
+            </i>
+            <i className="title-letters">{title.subtitle}</i>
+          </span>
+        </div>
       )}
     </div>
   );
@@ -139,14 +215,26 @@ const SAMPLE = 2600;
 const SAMPLE_LETTERS: Record<TitleStyle, number> = { cinematic: 20, elegant: 24, bold: 29, caption: 20 };
 
 /** Canvas width at which the text fits a button. */
-function sampleWidth(text: string, style: TitleStyle): number {
-  const face = FACES[style];
+function sampleWidth(text: string, style: TitleStyle, font: string): number {
+  const face = faceOf({ style, font, size: 100 });
   const long = text.length * (face.size * face.letter + face.spacing);
-  return Math.min((SAMPLE_LETTERS[style] / face.size) * 1920, (112 / long) * 1920);
+  return Math.min((SAMPLE_LETTERS[style] / FACES[style].size) * 1920, (112 / long) * 1920);
 }
 
 /** A title on a button: it stands still, and moves while `moving`. */
-export function TitleSample({ text, style, animation, moving }: { text: string; style: TitleStyle; animation: TitleAnimation; moving: boolean }) {
+export function TitleSample({
+  text,
+  style,
+  font = '',
+  animation,
+  moving,
+}: {
+  text: string;
+  style: TitleStyle;
+  font?: string;
+  animation: TitleAnimation;
+  moving: boolean;
+}) {
   const [at, setAt] = useState(SAMPLE / 2);
   const start = useRef(0);
   useEffect(() => {
@@ -165,8 +253,8 @@ export function TitleSample({ text, style, animation, moving }: { text: string; 
   }, [moving]);
   return (
     <div className="title-sample" aria-hidden="true">
-      <div style={{ width: sampleWidth(text, style) }}>
-        <TitleView title={{ text, style, animation, place: 'center', subtitle: '' }} at={at} length={SAMPLE} />
+      <div style={{ width: sampleWidth(text, style, font) }}>
+        <TitleView title={{ text, style, font, animation, place: 'center', subtitle: '', size: 100, color: 'white' }} at={at} length={SAMPLE} />
       </div>
     </div>
   );

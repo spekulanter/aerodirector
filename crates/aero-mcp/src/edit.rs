@@ -9,8 +9,8 @@ use aero_core::{
     sound::{Accent, MusicShape, Sound, SoundPlace, Tune},
     source::ExactTime,
     style::{
-        Bars, ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleAnimation, TitleDesign,
-        TitlePosition, TitleStyle,
+        Bars, ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, THEME_FONTS, TitleAnimation,
+        TitleColor, TitleDesign, TitlePosition, TitleSize, TitleStyle,
     },
     time::{FrameRate, SeqTime},
 };
@@ -83,6 +83,13 @@ pub struct Step {
     /// How the letters arrive: own (belongs to the style), typing, letters, words, rise, focus,
     /// slam or wipe.
     pub animation: Option<String>,
+    /// Font of the title: own (belongs to the style), script, handwriting, festive, typewriter,
+    /// poster, modern, heavy, light or classic.
+    pub font: Option<String>,
+    /// Size of the title in percent of the usual one, 50 to 250.
+    pub size: Option<u16>,
+    /// Colour of the title: white, gold, coral, sky or mint.
+    pub color: Option<String>,
     /// Music file from list_music, or "none".
     pub file: Option<String>,
     /// Loudness change in decibels, -60 to 12.
@@ -133,6 +140,16 @@ pub fn clip_id(text: &str) -> Result<ClipId, String> {
 fn named<T: serde::de::DeserializeOwned>(text: &str, what: &str) -> Result<T, String> {
     serde_json::from_value(Value::String(text.trim().to_lowercase()))
         .map_err(|_| format!("unknown {what} {text:?}; guide \"editing\" lists the names"))
+}
+
+/// The family behind a theme. Any other font is the person's choice.
+fn theme_font(name: &str) -> Result<String, String> {
+    let name = name.trim().to_lowercase();
+    THEME_FONTS
+        .iter()
+        .find(|f| f.name == name)
+        .map(|f| f.family.to_owned())
+        .ok_or_else(|| format!("unknown font {name:?}; guide \"editing\" lists the names"))
 }
 
 fn needed<'a, T>(value: &'a Option<T>, what: &str) -> Result<&'a T, String> {
@@ -575,7 +592,24 @@ impl Desk<'_> {
                 Some(name) => named::<TitleAnimation>(name, "animation")?,
                 None => before.animation,
             },
+            font: match step.font.as_deref() {
+                Some("own") => String::new(),
+                Some(name) => theme_font(name)?,
+                None => before.font,
+            },
+            size: step.size.map_or(before.size, TitleSize),
+            color: match &step.color {
+                Some(name) => named::<TitleColor>(name, "color")?,
+                None => before.color,
+            },
         };
+        if !design.is_valid() {
+            return Err(format!(
+                "size is {} to {} percent and the subtitle one short line",
+                TitleSize::LEAST,
+                TitleSize::MOST
+            ));
+        }
         let text = match (&step.text, &old) {
             (Some(text), _) => text.trim().to_owned(),
             (None, Some(old)) => old.text.clone(),

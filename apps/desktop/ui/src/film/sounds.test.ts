@@ -14,7 +14,7 @@ import {
 
 const rate = { num: 30, den: 1 };
 const videos: Video[] = [1, 2].map((id) => ({
-  id, name: `${id}.mp4`, role: id === 2 ? 'intro' : 'footage', rate, frames: 900, width: 1920, height: 1080, url: null,
+  id, name: `${id}.mp4`, role: id === 2 ? 'intro' : 'footage', rate, frames: 900, width: 1920, height: 1080, url: null, filmed: null,
 }));
 const video = (id: number) => videos.find((v) => v.id === id);
 const clip = (id: string, values: Partial<Clip> = {}): Clip => ({
@@ -117,7 +117,7 @@ test('music is cut, replaced and joined without moving the rest', () => {
 
 test('beats come from the track that plays', () => {
   const track = (file: string, beats: number[]): Track => ({
-    file, url: null, bpm: 60, milliseconds: 60_000, beats, firstBar: 0, peak: 0, wave: [],
+    file, url: null, filmed: null, bpm: 60, milliseconds: 60_000, beats, firstBar: 0, peak: 0, wave: [],
   });
   const tracks = [track('a.mp3', [4000, 4500, 5000, 5500, 6000]), track('b.mp3', [7100, 7600, 8100])];
   const f = { ...film(), music: playIn(cutMusic(music(), 1000)!, 1, 'b.mp3', 7000) };
@@ -172,7 +172,7 @@ test('muffled stretches join and split', () => {
 
 test('the music holds its breath for one bar before a drop', () => {
   const beats = Array.from({ length: 40 }, (_, i) => i * 500);
-  const tracks: Track[] = [{ file: 'a.mp3', url: null, bpm: 120, milliseconds: 60_000, beats, firstBar: 0, peak: 0, wave: [] }];
+  const tracks: Track[] = [{ file: 'a.mp3', url: null, filmed: null, bpm: 120, milliseconds: 60_000, beats, firstBar: 0, peak: 0, wave: [] }];
   const items = [accent('riser', 4030, 4000), accent('impact', 2400, 10), accent('drop', 2600, 30)];
   const long = { ...film([], [clip('c1', { frames: 120 }), clip('c2')]), music: { ...music(), start: 0 } };
   const made = addBreath(long, video, tracks, items, 'c2')!;

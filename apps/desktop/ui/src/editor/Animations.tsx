@@ -8,11 +8,13 @@ const ALL = Object.keys(titleAnimations) as TitleAnimation[];
 /** Each way for letters to arrive, shown by its own name. */
 export function Animations({
   style,
+  font = '',
   value,
   disabled = false,
   onChoose,
 }: {
   style: TitleStyle;
+  font?: string;
   value: TitleAnimation | null;
   disabled?: boolean;
   onChoose: (animation: TitleAnimation) => void;
@@ -33,7 +35,7 @@ export function Animations({
           onFocus={() => setMoving(one)}
           onBlur={() => setMoving(null)}
         >
-          <TitleSample text={titleAnimations[one]} style={style} animation={one} moving={moving === one} />
+          <TitleSample text={titleAnimations[one]} style={style} font={font} animation={one} moving={moving === one} />
         </button>
       ))}
     </div>

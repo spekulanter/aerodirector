@@ -29,6 +29,7 @@ fn media(id: u64, (num, den): (i32, i32), frames: u64) -> MediaDescriptor {
         },
         has_audio: false,
         dji_summary: None,
+        filmed_on: None,
         srt_path: None,
         role: Default::default(),
     }

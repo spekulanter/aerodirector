@@ -6,7 +6,7 @@ use aero_api::{MediaDescriptor, ProjectSession, ShotNote};
 use aero_core::{
     model::CreativeLook,
     sound::SoundPlace,
-    style::{ClipEffect, ClipMotion, ColorAdjust, SpeedRamp},
+    style::{ClipEffect, ClipMotion, ColorAdjust, SpeedRamp, THEME_FONTS, TitleColor, TitleSize},
     time::FrameRate,
 };
 use aero_planner::FilmShot;
@@ -138,14 +138,18 @@ pub fn videos_json(media: &[MediaDescriptor], shots: &[FilmShot]) -> Vec<Value> 
         .iter()
         .map(|m| {
             let (num, den) = video_rate(m);
-            json!({
+            let mut row = json!({
                 "video": m.id.0,
                 "name": file_name(&m.original_path),
                 "seconds": seconds_of(m.frame_count.cast_signed(), (num, den)),
                 "fps": decimal((num * 100 + den / 2) / den.max(1), 100),
                 "size": format!("{}x{}", m.resolution.width, m.resolution.height),
                 "shots": shots.iter().filter(|s| s.media_id == m.id).count(),
-            })
+            });
+            if let Some(day) = &m.filmed_on {
+                row["filmed"] = json!(day);
+            }
+            row
         })
         .collect()
 }
@@ -195,7 +199,7 @@ pub fn film_json(session: &ProjectSession, shots: &[FilmShot]) -> Result<Value, 
         .titles
         .iter()
         .map(|t| {
-            json!({
+            let mut row = json!({
                 "clip": format!("c{}", t.clip_id.0),
                 "text": t.text,
                 "subtitle": t.design.subtitle,
@@ -204,7 +208,19 @@ pub fn film_json(session: &ProjectSession, shots: &[FilmShot]) -> Result<Value, 
                 "at": rate.seq_to_frame_exact(t.sequence_start).map(|f| seconds(rate, f)),
                 "seconds": rate.seq_to_frame_exact(t.duration).map(|f| seconds(rate, f)),
                 "protected": t.protected,
-            })
+            });
+            let design = &t.design;
+            if !design.font.is_empty() {
+                let theme = THEME_FONTS.iter().find(|f| f.family == design.font);
+                row["font"] = json!(theme.map_or(design.font.as_str(), |f| f.name));
+            }
+            if design.size != TitleSize::default() {
+                row["size"] = json!(design.size.0);
+            }
+            if design.color != TitleColor::White {
+                row["color"] = name_of(design.color);
+            }
+            row
         })
         .collect();
     let (num, den) = rate.fps();

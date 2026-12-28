@@ -237,6 +237,7 @@ export function addTitle(
   at: number,
   style: TitleStyle,
   animation: TitleAnimation = 'own',
+  more: Partial<Pick<Title, 'text' | 'font'>> = {},
 ): { film: Film; id: string } | null {
   const end = filmFrames(film);
   const frames = Math.min(end, Math.round((3.5 * film.rate.num) / film.rate.den));
@@ -248,6 +249,10 @@ export function addTitle(
     style,
     place: style === 'caption' ? 'lower_left' : 'center',
     animation,
+    font: '',
+    size: 100,
+    color: 'white',
+    ...more,
     at: Math.max(0, Math.min(at, end - frames)),
     frames,
     protected: true,

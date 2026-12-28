@@ -16,6 +16,7 @@ import { codeOf, EngineError } from '../film/engine.ts';
 import type { Engine, FilmCard, Screen } from '../film/engine.ts';
 import { FilmProvider, useFilm } from '../film/FilmProvider.tsx';
 import type { Notice } from '../film/FilmProvider.tsx';
+import { allDays } from '../film/titles.ts';
 import { troubleText, videosText } from '../i18n/sk.ts';
 import { Player } from '../player/Player.tsx';
 import { Transport } from '../player/Transport.tsx';
@@ -123,6 +124,7 @@ type Open = 'export' | 'exact' | 'crew' | 'music' | null;
 
 function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
   const { engine, film, desk, videos, tracks, say } = useFilm();
+  const day = allDays(videos);
   const [mode, setMode] = useState<Mode>('quick');
   const [open, setOpen] = useState<Open>(null);
   const [order, setOrder] = useState<MusicOrder>({});
@@ -135,6 +137,7 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
     template: film.clips.length > 0 ? 'odhalenie' : null,
     seconds: 30,
     title: film.titles[0]?.text ?? '',
+    date: false,
     music: 'auto',
     pace: 'style',
     effects: 'style',
@@ -185,6 +188,7 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
     if (wish.outro && wish.outro !== 'none') parts.push(`Na koniec daj záver ${wish.outro}.`);
     if (wish.accents === 'none') parts.push('Bez zvukov strihu.');
     if (wish.accents === 'full') parts.push('Použi výrazné zvuky strihu.');
+    if (day && wish.date) parts.push(`${wish.title ? 'Pod názov' : 'Na začiatok malým písmom'} daj dátum natočenia „${day}“.`);
     if (wish.signOff.trim()) parts.push(`Na konci nech je podpis „${wish.signOff.trim()}“.`);
     director.ask(parts.join(' '));
   };
@@ -195,10 +199,10 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
     const music = tracks.some((t) => t.file === wish.music) || !wish.music.includes('.') ? wish.music : 'auto';
     setMaking(true);
     setAtStake(0);
-    const { signOff, ...rest } = wish;
+    const { signOff, date, ...rest } = wish;
     try {
       await desk.take(() =>
-        engine.make({ ...rest, sign_off: signOff, template, music, variant: variant.current, replace_own }),
+        engine.make({ ...rest, subtitle: (date && day) || '', sign_off: signOff, template, music, variant: variant.current, replace_own }),
       );
       variant.current += 1;
       if (wish.music === 'auto' && tracks.length === 0) {

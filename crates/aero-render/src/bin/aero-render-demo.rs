@@ -90,6 +90,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
             has_audio: false,
             dji_summary: None,
+            filmed_on: None,
             srt_path: None,
             role: Default::default(),
         };

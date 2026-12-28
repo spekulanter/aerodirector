@@ -635,6 +635,8 @@ pub struct FilmWish {
     pub template: String,
     pub seconds: u32,
     pub title: String,
+    /// Under the name; without one a small caption, for example the day.
+    pub subtitle: String,
     /// "auto", "none", "compose" or a file of the library.
     pub music: String,
     pub pace: WishedPace,
@@ -660,11 +662,12 @@ pub async fn film_make(app: AppHandle, wish: FilmWish) -> Result<FilmScreen, Api
         let state = app.state::<AppState>();
         let studio = mcp::studio(&app)?;
         let title = wish.title.trim().to_owned();
+        let subtitle = wish.subtitle.trim().to_owned();
         let edges = EdgeOrder {
             intro: wish.intro,
             outro: wish.outro,
             title: (!title.is_empty()).then(|| title.clone()),
-            subtitle: None,
+            subtitle: (!subtitle.is_empty()).then(|| subtitle.clone()),
         };
         let rate = with_project(&state, |p| Ok(p.session.sequence_settings().0))?;
         let ready = studio
@@ -708,7 +711,7 @@ pub async fn film_make(app: AppHandle, wish: FilmWish) -> Result<FilmScreen, Api
             picks: Vec::new(),
             // It stands in the opening when there is one.
             title: if opens { String::new() } else { title },
-            subtitle: String::new(),
+            subtitle: if opens { String::new() } else { subtitle },
             sign_off: wish.sign_off.trim().to_owned(),
             accents: match wish.accents {
                 WishedAccents::None => Some(Accents::None),

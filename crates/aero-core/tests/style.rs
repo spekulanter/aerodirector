@@ -102,6 +102,7 @@ fn every_effect_is_one_undoable_edit_and_survives_a_save() {
         style: TitleStyle::Elegant,
         position: TitlePosition::LowerLeft,
         animation: TitleAnimation::Typing,
+        ..TitleDesign::default()
     };
     let commands = vec![
         Command::SetSpeedRamp {

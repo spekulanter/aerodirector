@@ -64,6 +64,7 @@ const readyVideos: Video[] = READY.map((r, i) => ({
   width: 640,
   height: 360,
   url: `intros/${r.id}.mp4`,
+  filmed: null,
 }));
 
 /** The film between another opening and closing, as the engine does it. */
@@ -255,7 +256,7 @@ export function demoEngine(start: Loaded): Engine {
     await step('note_shots', 700, 8);
     const music = chooseTrack('auto', loaded.tracks, template);
     const now = film();
-    const order = { template, seconds, title: now.titles[0]?.text ?? now.name, music, variant: lively ? 1 : 0 };
+    const order = { template, seconds, title: now.titles[0]?.text ?? now.name, subtitle: '', music, variant: lively ? 1 : 0 };
     byAi(planDemo(now, order, shots, loaded.videos));
     await step('make_film', 900, film().clips.length);
     await step('look_at_film', 1300, null, 9);
@@ -353,7 +354,7 @@ export function demoEngine(start: Loaded): Engine {
         return Promise.reject(new EngineError('own_changes', String(own(film()))));
       }
       const empty = { ...film(), clips: [], titles: [] };
-      const order = { template, seconds: wish.seconds, title: wish.title, variant: wish.variant, music: chooseTrack(wish.music, loaded.tracks, template) };
+      const order = { template, seconds: wish.seconds, title: wish.title, subtitle: wish.subtitle, variant: wish.variant, music: chooseTrack(wish.music, loaded.tracks, template) };
       const name = (clips: Clip[]) => loaded.videos.find((v) => v.id === clips[0]?.video)?.name ?? 'none';
       const now = edgesOf(film(), (id) => loaded.videos.find((v) => v.id === id));
       const made = planDemo(empty, order, shots, loaded.videos);

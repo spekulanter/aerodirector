@@ -13,7 +13,7 @@ import { linkShots } from './fromEngine.ts';
 import { clipAt, filmFrames, milliseconds, musicSpan } from './model.ts';
 import { cutMusicAt, followCuts, needsMix, pasteSounds, PLAIN, putPart, stretches } from './sounds.ts';
 import type { AccentItem, SoundItem } from './sounds.ts';
-import type { Film, Ready, Shot, Span, Template, Track, Video } from './model.ts';
+import type { ClipPart, Film, Ready, Shot, Span, Template, Track, Video } from './model.ts';
 
 /** Something the person should know, shown for a moment. */
 export interface Notice {
@@ -50,6 +50,9 @@ export interface FilmTools {
   marked: string[];
   select: (id: string | null, how?: Choose) => void;
   mark: (ids: string[]) => void;
+  /** Which settings of the chosen clip are open. */
+  part: ClipPart;
+  openPart: (part: ClipPart) => void;
   copy: () => void;
   pasteCopied: () => void;
   duplicate: () => void;
@@ -162,6 +165,7 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
   const [shelf, setShelf] = useState<Shelf | null>(null);
   const [jobs, setJobs] = useState<JobStatus[]>([]);
   const [notes, setNotes] = useState(0);
+  const [part, openPart] = useState<ClipPart>('clip');
   const wanted = useRef(new Map<number, Span | null>());
   const [sounds, setSounds] = useState<SoundItem[]>([]);
   const [accents, setAccents] = useState<AccentItem[]>([]);
@@ -365,6 +369,8 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
       revision,
       saved: desk.saved,
       desk,
+      part,
+      openPart,
       touchedByAi: desk.touched,
       rate: (id, rating) => {
         setFootage((f) => ({ ...f, shots: f.shots.map((s) => (s.id === id ? { ...s, rating } : s)) }));
@@ -408,7 +414,7 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
     };
     // `desk.version` stands for everything the desk holds.
   }, [
-    engine, film, videos, missing, shots, footage.pending, shelf, clock, length, video, marked, select, copied, apply,
+    engine, film, videos, missing, shots, part, footage.pending, shelf, clock, length, video, marked, select, copied, apply,
     canUndo, canRedo, revision, desk, desk.version, setFootage, jobs, refreshShelf, notice, sounds, accents, refreshSounds, ideas, refreshIdeas, mix,
   ]);
   return <Context.Provider value={tools}>{children}</Context.Provider>;

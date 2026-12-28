@@ -119,8 +119,8 @@ model name and an optional API key. The key is kept in the app's config folder
 (`%APPDATA%\studio.aerodirector.desktop\ai.json`) and is never sent back to the UI.
 
 Choose "Vlastný model" for directing. Sending a request sends your text, the tool list and
-the clip list (file names and frames) to the endpoint; nothing is sent otherwise. It also gets
-small pictures of the footage and the film when it looks at them (a model that cannot see gets the
+the clip list (file names, frames and the day of filming) to the endpoint; nothing is sent
+otherwise. It also gets small pictures of the footage and the film when it looks at them (a model that cannot see gets the
 text only). A request may take up to 40 rounds of tool calls. "Undo these edits" reverts everything
 the request changed.
 

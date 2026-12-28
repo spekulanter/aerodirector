@@ -173,6 +173,7 @@ async fn edits_come_in_batches_that_happen_whole_or_not_at_all() {
     assert_eq!(project["style"]["look"], "golden_hour");
     assert_eq!(project["style"]["bars"], "cinema");
     assert_eq!(project["titles"][0]["subtitle"], "2026");
+    assert!(project["titles"][0].get("font").is_none(), "{project}");
     let revision = project["revision"].as_u64().unwrap();
 
     // The failing step is named and nothing of the batch stays.
@@ -231,7 +232,7 @@ async fn edits_come_in_batches_that_happen_whole_or_not_at_all() {
             {"do": "move", "clip": "c2", "position": 1},
             {"do": "trim", "clip": "c1", "seconds": 2, "edge": "start"},
             {"do": "motion", "clip": "c1", "motion": "drift_left"},
-            {"do": "title", "clip": "c4", "text": "Jeseň", "at": 1},
+            {"do": "title", "clip": "c4", "text": "Jeseň", "at": 1, "font": "script", "size": 140, "color": "gold"},
             {"do": "transition", "clip": "c2", "transition": "none"},
         ]}),
     )
@@ -242,6 +243,20 @@ async fn edits_come_in_batches_that_happen_whole_or_not_at_all() {
     assert_eq!(project["titles"].as_array().unwrap().len(), 1);
     assert_eq!(project["titles"][0]["text"], "Jeseň");
     assert_eq!(project["titles"][0]["subtitle"], "2026");
+    assert_eq!(project["titles"][0]["font"], "script");
+    assert_eq!(project["titles"][0]["size"], 140);
+    assert_eq!(project["titles"][0]["color"], "gold");
+    for wrong in [
+        json!({"font": "Segoe Script"}),
+        json!({"size": 300}),
+        json!({"color": "#ff0000"}),
+    ] {
+        let mut step = json!({"do": "title", "clip": project["titles"][0]["clip"]});
+        step.as_object_mut()
+            .unwrap()
+            .extend(wrong.as_object().unwrap().clone());
+        refused(&c, "edit_film", json!({"steps": [step]})).await;
+    }
 
     // Protection holds against every tool.
     good(&c, "protect_clips", json!({"clips": ["c1"]})).await;

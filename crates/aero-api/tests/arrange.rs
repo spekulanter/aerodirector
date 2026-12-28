@@ -41,6 +41,7 @@ fn session() -> ProjectSession {
             },
             has_audio: true,
             dji_summary: None,
+            filmed_on: None,
             srt_path: None,
             role: Default::default(),
         })

@@ -75,6 +75,9 @@ pub struct MediaDescriptor {
     pub has_audio: bool,
     #[cfg_attr(feature = "specta", specta(type = Option<serde_json::Value>))]
     pub dji_summary: Option<serde_json::Value>,
+    /// The day the drone wrote into the file, `YYYY-MM-DD`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filmed_on: Option<String>,
     #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub srt_path: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "MediaRole::is_footage")]
@@ -1389,6 +1392,7 @@ mod tests {
             },
             has_audio: true,
             dji_summary: Some(serde_json::json!({"model":"Mini 3"})),
+            filmed_on: Some("2026-04-12".into()),
             srt_path: None,
             role: Default::default(),
         })
@@ -1440,6 +1444,7 @@ mod tests {
             },
             has_audio: true,
             dji_summary: None,
+            filmed_on: None,
             srt_path: None,
             role: Default::default(),
         })

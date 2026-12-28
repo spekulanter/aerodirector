@@ -7,7 +7,7 @@ import { NO_ADJUST } from '../player/grade.ts';
 import { framesOf } from './fromEngine.ts';
 
 const rate = { num: 30_000, den: 1001 };
-const video: Video = { id: 1, name: 'a.mp4', role: 'footage', rate, frames: 600, width: 1280, height: 720, url: null };
+const video: Video = { id: 1, name: 'a.mp4', role: 'footage', rate, frames: 600, width: 1280, height: 720, url: null, filmed: null };
 const shot = (id: string, from: number, frames: number): Shot => ({
   id,
   video: 1,
@@ -151,7 +151,7 @@ test('a title the person moves is theirs, one that is pushed along is not', () =
 
 test('a track starts on a bar that brings its high point into the film', () => {
   const beats = Array.from({ length: 100 }, (_, i) => 100 + i * 500);
-  const track: Track = { file: 'a.mp3', url: null, bpm: 120, milliseconds: 50_000, beats, firstBar: 0, peak: 27_000, wave: [] };
+  const track: Track = { file: 'a.mp3', url: null, filmed: null, bpm: 120, milliseconds: 50_000, beats, firstBar: 0, peak: 27_000, wave: [] };
   const start = edit.startIn(track, 12_000);
   assert.equal((start - 100) % 2000, 0);
   assert.ok(start < 27_000 && start + 12_000 > 27_000, String(start));

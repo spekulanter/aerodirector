@@ -37,6 +37,8 @@ pub struct ImportedMedia {
     pub height: u32,
     pub has_audio: bool,
     pub dji_summary: Option<Value>,
+    /// The day the drone wrote into the file, `YYYY-MM-DD`.
+    pub filmed_on: Option<String>,
     pub srt_path: Option<PathBuf>,
     pub thumbnail_path: Option<PathBuf>,
     pub encoder: Option<String>,
@@ -376,6 +378,14 @@ fn probe(path: &Path) -> Result<(ProbeFacts, Vec<u8>), ImportError> {
     }
 }
 
+/// The day of the recording. A drone whose clock was never set writes a day
+/// from long ago; that is no day at all.
+fn filmed_on(probe_json: &[u8]) -> Option<String> {
+    let facts = parse_ffprobe_json(probe_json, ReadBudget::default()).ok()?;
+    let day = facts.creation_time?.get(..10)?.to_owned();
+    (day.as_str() >= "2010-01-01").then_some(day)
+}
+
 fn dji_summary(path: &Path, probe_json: &[u8], srt_path: Option<&Path>) -> Option<Value> {
     let mut file = fs::File::open(path).ok()?;
     let file_len = file.metadata().ok()?.len();
@@ -602,6 +612,7 @@ fn import_one_with_progress(
         height: facts.height,
         has_audio: facts.has_audio,
         dji_summary,
+        filmed_on: filmed_on(&source_json),
         srt_path,
         thumbnail_path: Some(thumb),
         encoder: Some(encoder),
@@ -741,6 +752,22 @@ mod tests {
                 Rational32::new(n, d)
             );
         }
+    }
+    #[test]
+    fn the_day_of_filming_comes_from_the_file() {
+        let day = |time: &str| {
+            let json = format!(
+                r#"{{"streams":[{{"codec_type":"video","codec_name":"h264"}}],"format":{{"tags":{{"creation_time":"{time}"}}}}}}"#
+            );
+            filmed_on(json.as_bytes())
+        };
+        assert_eq!(
+            day("2020-05-09T11:11:45.000000Z").as_deref(),
+            Some("2020-05-09")
+        );
+        // The clock was never set.
+        assert_eq!(day("1970-01-01T00:00:00.000000Z"), None);
+        assert_eq!(day("yesterday"), None);
     }
     #[test]
     fn pairs_srt_case_insensitively() {

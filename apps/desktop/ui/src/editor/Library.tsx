@@ -3,8 +3,10 @@ import { useFilm } from '../film/FilmProvider.tsx';
 import type { DirectorState } from '../ai/Director.tsx';
 import type { MusicOrder } from '../ai/MusicWindow.tsx';
 import { addTitle, changeTitle } from '../film/edit.ts';
-import type { TitleAnimation, TitleStyle } from '../film/model.ts';
+import type { Title, TitleAnimation, TitleStyle } from '../film/model.ts';
+import { filmedTexts, THEMES } from '../film/titles.ts';
 import { Animations } from './Animations.tsx';
+import { Faces } from './Faces.tsx';
 import { EffectsTab } from './Effects.tsx';
 import { IntrosTab } from './Intros.tsx';
 import { MusicTab } from './Music.tsx';
@@ -14,11 +16,12 @@ import { Segment } from '../ui/parts.tsx';
 import { t, titleStyles } from '../i18n/sk.ts';
 
 function TitleTab() {
-  const { apply, clock, select, selected, film } = useFilm();
+  const { apply, clock, select, selected, film, videos } = useFilm();
   const chosen = film.titles.find((title) => title.id === selected);
-  const add = (style: TitleStyle, animation: TitleAnimation = 'own') =>
+  const days = filmedTexts(film, videos);
+  const add = (style: TitleStyle, animation: TitleAnimation = 'own', more: Partial<Pick<Title, 'text' | 'font'>> = {}) =>
     apply('Pridať nápis', (f) => {
-      const made = addTitle(f, clock.frame, style, animation);
+      const made = addTitle(f, clock.frame, style, animation, more);
       if (made) select(made.id);
       return made?.film ?? null;
     });
@@ -39,9 +42,27 @@ function TitleTab() {
           </button>
         ))}
       </div>
+      <h3>Tematické písma</h3>
+      <Faces
+        value={null}
+        only={THEMES.filter((theme) => theme.font)}
+        disabled={film.clips.length === 0}
+        onChoose={({ style, font }) => add(style, 'own', { font })}
+      />
+      {days.length > 0 && (
+        <div className="days">
+          <span>Dátum natočenia</span>
+          {days.map((day) => (
+            <button key={day} type="button" disabled={film.clips.length === 0} onClick={() => add('caption', 'typing', { text: day })}>
+              {day}
+            </button>
+          ))}
+        </div>
+      )}
       <h3>{chosen ? `Animácia nápisu ${chosen.text}` : 'Nápis s animáciou'}</h3>
       <Animations
         style={chosen?.style ?? 'cinematic'}
+        font={chosen?.font}
         value={chosen?.animation ?? null}
         disabled={film.clips.length === 0}
         onChoose={animate}

@@ -24,7 +24,7 @@ use aero_core::{
     sound::{Muffled, MusicShape, Sound},
     style::{
         ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleAnimation, TitleDesign,
-        TitlePosition,
+        TitlePosition, TitleStyle,
     },
     time::{FrameRate, Rational32},
 };
@@ -1148,7 +1148,10 @@ fn cut(
 
 /// The name of the film over its first picture.
 fn title(request: &FilmRequest, grid: &Grid, clips: &[FilmClip], frames: u64) -> Option<FilmTitle> {
-    let text = request.title.trim();
+    let (name, below) = (request.title.trim(), request.subtitle.trim());
+    // Only a day or a place: a small line in the corner.
+    let alone = name.is_empty();
+    let text = if alone { below } else { name };
     if text.is_empty() {
         return None;
     }
@@ -1162,11 +1165,21 @@ fn title(request: &FilmRequest, grid: &Grid, clips: &[FilmClip], frames: u64) ->
     (length > 0).then(|| FilmTitle {
         clip_id: ClipId(request.first_clip_id.0 + clips.len() as u64),
         text: text.to_owned(),
-        design: TitleDesign {
-            subtitle: request.subtitle.trim().to_owned(),
-            style: request.template.title.style,
-            position: request.template.title.position,
-            animation: request.template.title.animation,
+        design: if alone {
+            TitleDesign {
+                style: TitleStyle::Caption,
+                position: TitlePosition::LowerLeft,
+                animation: TitleAnimation::Typing,
+                ..TitleDesign::default()
+            }
+        } else {
+            TitleDesign {
+                subtitle: below.to_owned(),
+                style: request.template.title.style,
+                position: request.template.title.position,
+                animation: request.template.title.animation,
+                ..TitleDesign::default()
+            }
         },
         at_frame: at,
         frames: length,
@@ -1195,6 +1208,7 @@ fn sign_off(
             style: request.template.title.style,
             position: TitlePosition::Center,
             animation: TitleAnimation::Focus,
+            ..TitleDesign::default()
         },
         at_frame: frames - length,
         frames: length,

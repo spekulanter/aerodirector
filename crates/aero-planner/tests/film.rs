@@ -7,7 +7,7 @@ use aero_api::{EditRequest, MediaDescriptor, ProjectSession, Resolution, ShotNot
 use aero_core::{
     ids::{ClipId, MediaId, ProjectId},
     sound::Accent,
-    style::{ClipEffect, SpeedRamp},
+    style::{ClipEffect, SpeedRamp, TitlePosition, TitleStyle},
     time::{FrameRate, Rational32, SrcTime},
 };
 use aero_planner::{
@@ -35,6 +35,7 @@ fn media(id: u64, (num, den): (i32, i32), frames: u64) -> MediaDescriptor {
         resolution: HD,
         has_audio: false,
         dji_summary: None,
+        filmed_on: None,
         srt_path: None,
         role: Default::default(),
     }
@@ -522,6 +523,27 @@ fn jumps(plan: &FilmPlan, shots: &[FilmShot]) -> i64 {
         .map(|w| find(&w[0].shot).contrast_to(find(&w[1].shot)))
         .sum::<i64>()
         / count
+}
+
+#[test]
+fn a_day_without_a_name_is_a_small_caption() {
+    let (clips, reports) = footage(8);
+    let shots = film_shots(&clips, &reports, &[]);
+    let mut wish = request("odhalenie", 20);
+    wish.title = String::new();
+    assert!(plan_film(&wish, &shots).unwrap().title.is_none());
+    wish.subtitle = "12. apríla 2026".into();
+    let alone = plan_film(&wish, &shots).unwrap().title.unwrap();
+    assert_eq!(alone.text, "12. apríla 2026");
+    assert_eq!(alone.design.style, TitleStyle::Caption);
+    assert_eq!(alone.design.position, TitlePosition::LowerLeft);
+    assert_eq!(alone.design.subtitle, "");
+    wish.title = "Jar".into();
+    let under = plan_film(&wish, &shots).unwrap().title.unwrap();
+    assert_eq!(
+        (under.text.as_str(), under.design.subtitle.as_str()),
+        ("Jar", "12. apríla 2026")
+    );
 }
 
 #[test]

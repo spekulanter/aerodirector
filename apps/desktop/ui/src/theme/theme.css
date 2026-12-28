@@ -159,20 +159,14 @@ html.next #storage-calc-root { display: none; }
 .play:hover:not(:disabled) { background: #fff; }
 
 .titles { position: absolute; inset: 0; pointer-events: none; }
-.title-place { position: absolute; display: flex; flex-direction: column; color: #fcfaf6; white-space: nowrap; }
+.title-place { position: absolute; inset: 0; color: #fcfaf6; white-space: nowrap; }
+.title-place > div { position: absolute; }
 /* The same halo, shadow and letters as in the export. */
-.title-place strong { position: relative; font-weight: 400; }
-.title-place strong.own { text-shadow: 0 0 0.1em rgb(0 0 0 / 62%), 0 0 0.45em rgb(0 0 0 / 50%), 0 0 0.9em rgb(0 0 0 / 42%); }
-.title-place span { position: relative; font-family: 'Barlow'; font-weight: 500; text-shadow: 0 0 0.2em rgb(0 0 0 / 62%), 0 0 0.7em rgb(0 0 0 / 55%); }
-/* Letters that arrive one by one: the halo is its own layer under them. */
+.title-place :is(strong, span) { position: relative; display: block; font-weight: 400; } .title-place span { font-family: 'Barlow'; font-weight: 500; }
 .title-place i { font-style: normal; white-space: pre; }
-.title-halo { position: absolute; inset: 0; color: transparent; text-shadow: 0 0 0.45em rgb(0 0 0 / 50%), 0 0 0.9em rgb(0 0 0 / 42%); }
+.title-halo { position: absolute; inset: 0; color: transparent; }
 .title-frame, .title-letters { position: relative; display: block; }
-.title-letters { text-shadow: 0 0 0.1em rgb(0 0 0 / 62%); }
-.title-place.center { inset: 0; align-items: center; justify-content: center; }
-.title-place.lower_center { left: 0; right: 0; bottom: 14%; align-items: center; }
-.title-place.lower_left { left: 6.8%; bottom: 14%; }
-.title-place.upper_left { left: 6.8%; top: 16.7%; }
+.title-letters { text-shadow: 0 0 0.8cqw rgb(0 0 0 / 72%); }
 
 /* quick mode ----------------------------------------------------------- */
 
@@ -420,6 +414,13 @@ html.next #storage-calc-root { display: none; }
 .faces button { height: 40px; text-align: center; border-radius: var(--round); background: var(--raised); font-size: 17px; }
 .faces button.bold { font-size: 22px; }
 .faces button.caption { font: 500 14px 'Barlow'; }
+.faces button.theme { font-weight: 400; line-height: 1; } .faces button[disabled] { opacity: 0.5; }
+.days { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .days span { color: var(--dim); font-size: 13px; width: 100%; }
+.days button { height: 30px; padding: 0 11px; border-radius: var(--round); background: var(--raised); } .days button:hover:not(:disabled) { background: var(--hover); }
+.days button[aria-pressed='true'] { box-shadow: 0 0 0 2px var(--accent); }
+.colors { display: flex; gap: 10px; padding: 3px; } .colors button { width: 28px; height: 28px; border-radius: 50%; }
+.colors button[aria-checked='true'] { box-shadow: 0 0 0 2px var(--panel, var(--ground)), 0 0 0 4px var(--accent); }
+.other-font input { width: 100%; margin: 8px 0; }
 .faces button[aria-checked='true'] { box-shadow: 0 0 0 2px var(--accent); }
 
 /* timeline */
@@ -448,7 +449,13 @@ html.next #storage-calc-root { display: none; }
 .thumbs { position: absolute; inset: 0; display: flex; }
 .thumbs img { flex: 1; min-width: 0; height: 100%; object-fit: cover; }
 .clip-name, .clip-about { position: absolute; z-index: 1; left: 9px; right: 9px; font-size: 13px; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-.clip-name { top: 7px; padding-bottom: 3px; } .clip-about { bottom: 6px; font-family: var(--numbers); font-weight: 500; }
+.clip-name { top: 7px; padding-bottom: 3px; } .clip-about { bottom: 5px; left: 7px; right: 7px; display: flex; align-items: center; gap: 4px; height: 18px; font-family: var(--numbers); font-weight: 500; }
+.clip-about > span { flex: none; } .clip-about > span:first-child:not(.clip-mark) { margin: 0 3px 0 2px; }
+.clip-mark { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 3px; border-radius: 4px; background: rgb(8 10 12 / 88%); color: var(--ink); font: 500 12px 'Barlow'; pointer-events: auto; cursor: pointer; }
+.clip-mark:hover { background: var(--accent); color: var(--accent-ink); } .clip-mark svg { width: 12px; height: 12px; }
+.speed-curve { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; width: 100%; height: 100%; pointer-events: none; }
+.speed-curve polygon { fill: rgb(91 184 232 / 26%); } .speed-curve polyline { fill: none; stroke: #a5dcf7; stroke-width: 2; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 2px rgb(0 0 0 / 80%)); }
+.title-block small { margin-left: 8px; color: var(--faint); font-size: 12px; }
 .clip-name svg { width: 11px; height: 11px; margin-right: 4px; vertical-align: -1px; }
 .blend { position: absolute; inset: 0 auto 0 0; z-index: 1; background: linear-gradient(to top right, rgb(255 255 255 / 30%) 49.5%, transparent 50.5%); }
 .edge { position: absolute; z-index: 3; top: 0; bottom: 0; width: 9px; cursor: ew-resize; touch-action: none; }

@@ -10,6 +10,7 @@ export interface Order {
   template: Template;
   seconds: number;
   title: string;
+  subtitle: string;
   music: Track | null;
   variant: number;
 }
@@ -74,17 +75,22 @@ export function planDemo(film: Film, order: Order, shots: Shot[], videos: Video[
   const wanted = music ? music.peak - peakAt * beat : 0;
   const start = bar.reduce((best, b) => (Math.abs(b - wanted) < Math.abs(best - wanted) ? b : best), bar[0] ?? 0);
   const id = `c${made.clips.length + 1}`;
+  // Only a day: a small line in the corner.
+  const name = order.title.trim() || order.subtitle.trim();
   return {
     ...made,
-    titles: order.title.trim()
+    titles: name
       ? [
           {
             id,
-            text: order.title.trim(),
-            subtitle: '',
-            style: template.id === 'energia' || template.id === 'mesto-a-stavby' ? 'bold' : 'cinematic',
-            place: 'center',
+            text: name,
+            subtitle: order.title.trim() ? order.subtitle.trim() : '',
+            style: !order.title.trim() ? 'caption' : template.id === 'energia' || template.id === 'mesto-a-stavby' ? 'bold' : 'cinematic',
+            place: order.title.trim() ? 'center' : 'lower_left',
             animation: 'own',
+            font: '',
+            size: 100,
+            color: 'white',
             at: 20,
             frames: toFrames(4, film.rate),
             protected: false,

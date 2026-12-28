@@ -6,7 +6,7 @@ import type { Clip, Film, Video } from './model.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 
 const rate = { num: 30, den: 1 };
-const sampleVideos: Video[] = [1, 2, 3, 4].map((id) => ({ id, name: `${id}.mp4`, rate, frames: 900, width: 3840, height: 2160, url: null }));
+const sampleVideos: Video[] = [1, 2, 3, 4].map((id) => ({ id, name: `${id}.mp4`, rate, frames: 900, width: 3840, height: 2160, url: null, filmed: null }));
 const sampleFilm: Film = {
   name: 'Skúška',
   rate,

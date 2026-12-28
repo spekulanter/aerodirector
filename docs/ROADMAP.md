@@ -127,6 +127,10 @@ and an AI director that can do everything both can.
 - [x] Eight ways for the letters of a title to arrive (typing, letter by letter, word by word,
       rising, focusing, landing, uncovering, the quiet way of the style), the same in the preview
       and the export.
+- [x] Titles: nine more fonts for a theme (from Windows), any other font of the computer, size,
+      colour, and the day of filming in one click.
+- [x] The timeline shows what is done to a clip: transition, speed with its curve, zoom, effect and
+      own colours; a click on a mark opens its settings.
 - [x] Seven ready-made openings and closings (`crates/aero-studio/intros`) with their own sound,
       and own ones: from a video, or from a short film made in the Studio; renamed, moved, deleted.
 - [ ] The owner has tried it on real projects; then the old screens and calculators go.

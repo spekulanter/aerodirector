@@ -308,6 +308,102 @@ impl TitleAnimation {
     ];
 }
 
+/// Colour of the main line. The second one stays white.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum TitleColor {
+    #[default]
+    White,
+    Gold,
+    Coral,
+    Sky,
+    Mint,
+}
+
+impl TitleColor {
+    pub const ALL: [Self; 5] = [Self::White, Self::Gold, Self::Coral, Self::Sky, Self::Mint];
+
+    /// Red, green and blue. The preview has the same numbers.
+    pub const fn rgb(self) -> [u8; 3] {
+        match self {
+            Self::White => [0xfc, 0xfa, 0xf6],
+            Self::Gold => [0xf2, 0xc9, 0x6b],
+            Self::Coral => [0xff, 0x9a, 0x7a],
+            Self::Sky => [0x9f, 0xd4, 0xf5],
+            Self::Mint => [0xa8, 0xe6, 0xc1],
+        }
+    }
+}
+
+/// Percent of the size a style usually has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(transparent)]
+pub struct TitleSize(pub u16);
+
+impl Default for TitleSize {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
+impl TitleSize {
+    pub const LEAST: u16 = 50;
+    pub const MOST: u16 = 250;
+}
+
+/// A font that comes with Windows, for a theme. The app does not bring it
+/// along; the export and the preview take it from the computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThemeFont {
+    /// The word an AI uses.
+    pub name: &'static str,
+    pub family: &'static str,
+    /// Percent; some fonts are drawn small in their square.
+    pub scale: u16,
+    /// Width of a wide line, a letter in thousandths of the size.
+    pub letter: u16,
+}
+
+const fn theme_font(
+    name: &'static str,
+    family: &'static str,
+    scale: u16,
+    letter: u16,
+) -> ThemeFont {
+    ThemeFont {
+        name,
+        family,
+        scale,
+        letter,
+    }
+}
+
+/// All of them have the letters of Slovak and Czech.
+pub const THEME_FONTS: [ThemeFont; 9] = [
+    theme_font("script", "Segoe Script", 125, 480),
+    theme_font("handwriting", "Ink Free", 105, 490),
+    theme_font("festive", "Gabriola", 200, 240),
+    theme_font("typewriter", "Courier New", 100, 535),
+    theme_font("poster", "Impact", 95, 410),
+    theme_font("modern", "Bahnschrift", 100, 490),
+    theme_font("heavy", "Segoe UI Black", 100, 500),
+    theme_font("light", "Segoe UI Light", 110, 410),
+    theme_font("classic", "Georgia", 95, 560),
+];
+
+/// Whether `name` can be the name of a font. It is written into a subtitle
+/// file, so nothing in it may give orders there.
+pub fn is_font_name(name: &str) -> bool {
+    name.chars().count() <= 64
+        && name.trim() == name
+        && !name.starts_with(['@', '-', '.'])
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || " -_.&'+".contains(c))
+}
+
 /// Everything about a title except its main text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -322,6 +418,21 @@ pub struct TitleDesign {
     pub position: TitlePosition,
     #[serde(skip_serializing_if = "is_default")]
     pub animation: TitleAnimation,
+    /// Family name of a font on this computer. Empty is the font of the style.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub font: String,
+    #[serde(skip_serializing_if = "is_default")]
+    pub size: TitleSize,
+    #[serde(skip_serializing_if = "is_default")]
+    pub color: TitleColor,
+}
+
+impl TitleDesign {
+    pub fn is_valid(&self) -> bool {
+        is_title_text(&self.subtitle)
+            && is_font_name(&self.font)
+            && (TitleSize::LEAST..=TitleSize::MOST).contains(&self.size.0)
+    }
 }
 
 /// Longest title line, in characters.
@@ -368,5 +479,16 @@ mod tests {
         assert!(is_title_text("Západ nad jazerom"));
         assert!(!is_title_text("dva\nriadky"));
         assert!(!is_title_text(&"a".repeat(121)));
+        assert!(THEME_FONTS.iter().all(|f| is_font_name(f.family)));
+        assert!(is_font_name("") && is_font_name("Písmo č. 5"));
+        for wrong in ["a\\b", "a{b", "a}b", "a,b", "a\nb", " a", "@a"] {
+            assert!(!is_font_name(wrong), "{wrong}");
+        }
+        let mut design = TitleDesign::default();
+        assert!(design.is_valid());
+        // What has its usual value is not written, so older files stay the same.
+        assert_eq!(serde_json::to_string(&design).unwrap(), "{}");
+        design.size = TitleSize(251);
+        assert!(!design.is_valid());
     }
 }

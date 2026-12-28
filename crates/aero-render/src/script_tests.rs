@@ -74,6 +74,7 @@ pub(crate) fn media(has_audio: bool) -> Vec<MediaDescriptor> {
         },
         has_audio,
         dji_summary: None,
+        filmed_on: None,
         srt_path: None,
         role: Default::default(),
     }]

@@ -162,6 +162,7 @@ fn open(folder: &Path, videos: &[String]) -> Result<ProjectSession, String> {
                 },
                 has_audio: facts.has_audio,
                 dji_summary: None,
+                filmed_on: None,
                 srt_path: None,
                 role: Default::default(),
             })

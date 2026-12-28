@@ -84,6 +84,7 @@ export function sample(): Loaded {
     width: 3840,
     height: 2160,
     url: null,
+    filmed: i < 8 ? '2026-08-14' : '2026-08-15',
   }));
   const shots: Shot[] = SUBJECTS.map(([subject, role, move, rating], i) => ({
     id: `S${i + 1}-01`,
@@ -141,7 +142,7 @@ export function sample(): Loaded {
       adjust: NO_ADJUST,
       protected: false,
     })),
-    titles: [{ id: 'c8', text: 'Ráno v doline', subtitle: '', style: 'cinematic', place: 'center', animation: 'own', at: 24, frames: 130, protected: false }],
+    titles: [{ id: 'c8', text: 'Ráno v doline', subtitle: '', style: 'cinematic', place: 'center', animation: 'own', font: '', size: 100, color: 'white', at: 24, frames: 130, protected: false }],
     music: { file: tracks[0]!.file, start: 46_956, volume: 0, shape: PLAIN },
     sounds: [],
     style: {

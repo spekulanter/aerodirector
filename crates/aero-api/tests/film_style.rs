@@ -38,6 +38,7 @@ fn session() -> ProjectSession {
         },
         has_audio: false,
         dji_summary: None,
+        filmed_on: None,
         srt_path: None,
         role: Default::default(),
     })
@@ -97,6 +98,7 @@ fn a_styled_film_is_one_step_back_and_opens_again() {
         style: TitleStyle::Bold,
         position: TitlePosition::LowerCenter,
         animation: TitleAnimation::Rise,
+        ..TitleDesign::default()
     };
     let adjust = ColorAdjust {
         shadows: 20,

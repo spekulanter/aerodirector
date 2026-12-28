@@ -1,7 +1,6 @@
 import type { MusicOrder } from '../ai/MusicWindow.tsx';
 import { Animations } from './Animations.tsx';
 import { MusicPanel, SoundPanel } from './SoundPanels.tsx';
-import { useState } from 'react';
 import { Lock, LockOpen, Trash2 } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Clip, FilmStyle, Title, Video } from '../film/model.ts';
@@ -9,6 +8,8 @@ import { change, changeAll, changeTitle, remove, setSpeed, slip, slowest, trim }
 import { NO_ADJUST } from '../player/grade.ts';
 import type { ColorAdjust, Look } from '../player/grade.ts';
 import { secondsText } from '../player/clock.ts';
+import { filmedTexts, LEAST_SIZE, MOST_SIZE } from '../film/titles.ts';
+import { Colors, Faces, OtherFont } from './Faces.tsx';
 import { Button, Field, Graded, Pick, Segment, Slider, Stars } from '../ui/parts.tsx';
 import {
   bars,
@@ -19,7 +20,6 @@ import {
   ramps,
   shotsText,
   titlePlaces,
-  titleStyles,
   transitions,
 } from '../i18n/sk.ts';
 
@@ -74,8 +74,7 @@ export function LookGrid({ value, picture, onChange }: { value: Look; picture: s
 }
 
 function ClipPanel({ clip, source }: { clip: Clip; source: Video }) {
-  const { film, apply, shot, rate } = useFilm();
-  const [tab, setTab] = useState<'clip' | 'colour' | 'cut'>('clip');
+  const { film, apply, shot, rate, part: tab, openPart: setTab } = useFilm();
   const seconds = (frames: number) => secondsText(frames, film.rate);
   const own = shot(clip.shot);
   const first = film.clips[0]?.id === clip.id;
@@ -272,7 +271,8 @@ function ManyPanel({ clips, ids }: { clips: Clip[]; ids: string[] }) {
 }
 
 function TitlePanel({ title }: { title: Title }) {
-  const { film, apply, length, clock } = useFilm();
+  const { film, videos, apply, length, clock } = useFilm();
+  const days = filmedTexts(film, videos, title.at);
   const seconds = (frames: number) => secondsText(frames, film.rate);
   const set = (values: Partial<Title>) => apply('Nápis', (f) => changeTitle(f, title.id, values), { join: true });
   return (
@@ -289,25 +289,37 @@ function TitlePanel({ title }: { title: Title }) {
           <span>Druhý riadok</span>
           <input type="text" maxLength={80} value={title.subtitle} onChange={(e) => set({ subtitle: e.target.value })} />
         </label>
-        <Field label="Štýl písma">
-          <div className="faces" role="radiogroup" aria-label="Štýl písma">
-            {choices(titleStyles).map((s) => (
-              <button
-                key={s.value}
-                type="button"
-                role="radio"
-                aria-checked={s.value === title.style}
-                className={`face ${s.value}`}
-                onClick={() => set({ style: s.value })}
-              >
-                {s.text}
+        {days.length > 0 && (
+          <div className="days" role="group" aria-label="Dátum natočenia do druhého riadka">
+            <span>Dátum natočenia</span>
+            {days.map((day) => (
+              <button key={day} type="button" aria-pressed={title.subtitle === day} onClick={() => set({ subtitle: day })}>
+                {day}
               </button>
             ))}
           </div>
+        )}
+        <Field label="Štýl písma">
+          <Faces value={title} onChoose={({ style, font }) => set({ style, font })} />
+        </Field>
+        <OtherFont key={title.id} font={title.font} onChoose={(font) => set({ font })} />
+        <Slider
+          label="Veľkosť"
+          min={LEAST_SIZE}
+          max={MOST_SIZE}
+          step={5}
+          unit=" %"
+          neutral={100}
+          value={title.size}
+          onChange={(size) => set({ size })}
+        />
+        <Field label="Farba">
+          <Colors value={title.color} onChange={(color) => set({ color })} />
         </Field>
         <Field label="Animácia">
           <Animations
             style={title.style}
+            font={title.font}
             value={title.animation}
             onChoose={(animation) => {
               set({ animation });

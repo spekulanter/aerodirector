@@ -901,7 +901,7 @@ fn validate_clip(
     }
     match &clip.content {
         ClipContent::Title { text, design } => {
-            if text.trim().is_empty() || !is_title_text(text) || !is_title_text(&design.subtitle) {
+            if text.trim().is_empty() || !is_title_text(text) || !design.is_valid() {
                 return Err(ValidationError::InvalidTitle { clip: id });
             }
             if track.kind != TrackKind::Title {

@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { demoEngine, loadDemo } from './demo.ts';
@@ -76,7 +76,7 @@ test('the studio shows the same film and changes the look of a clip', async () =
   const user = await open();
   await user.click(screen.getByRole('radio', { name: 'Štúdio' }));
   const timeline = screen.getByRole('region', { name: 'Časová os' });
-  const third = within(timeline).getByRole('button', { name: 'Záber 3: chata pri lese' });
+  const third = within(timeline).getByRole('button', { name: /^Záber 3: chata pri lese/ });
   third.focus();
   await user.keyboard('{Enter}');
   const panel = screen.getByRole('region', { name: 'Vlastnosti' });
@@ -184,6 +184,12 @@ test('an opening carries the name of the film and is taken away again', async ()
   await waitFor(() => expect(shots()).toHaveLength(8));
 });
 
+const studio = async () => {
+  const user = await open();
+  await user.click(screen.getByRole('radio', { name: 'Štúdio' }));
+  return user;
+};
+
 test('a caption is added with an animation, which can be changed later', async () => {
   const user = await open();
   await user.click(screen.getByRole('radio', { name: 'Štúdio' }));
@@ -195,6 +201,47 @@ test('a caption is added with an animation, which can be changed later', async (
   expect(within(panel).getByRole('button', { name: 'Písanie' })).toHaveAttribute('aria-pressed', 'true');
   await user.click(within(panel).getByRole('button', { name: 'Dopad' }));
   expect(within(library).getByRole('button', { name: 'Dopad' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('the timeline shows what is done to a clip, and a mark opens its settings', async () => {
+  const user = await studio();
+  const timeline = screen.getByRole('region', { name: 'Časová os' });
+  const third = () => within(timeline).getByRole('button', { name: /^Záber 3:/ });
+  await user.click(third());
+  const panel = screen.getByRole('region', { name: 'Vlastnosti' });
+  await user.selectOptions(within(panel).getByRole('combobox', { name: 'Priebeh rýchlosti' }), 'Zrýchľuje');
+  await user.selectOptions(within(panel).getByRole('combobox', { name: 'Pohyb obrazu' }), 'Priblížiť');
+  await user.selectOptions(within(panel).getByRole('combobox', { name: 'Efekt' }), 'Snový svit');
+  await user.click(within(panel).getByRole('radio', { name: 'Prechod' }));
+  await user.selectOptions(within(panel).getByRole('combobox', { name: /^Prechod/ }), 'Švih doľava');
+  expect(third()).toHaveAccessibleName(/, prechod Švih doľava, rýchlosť Zrýchľuje, pohyb obrazu Priblížiť, efekt Snový svit$/);
+  await user.click(within(third()).getByTitle('Efekt: Snový svit'));
+  expect(within(panel).getByRole('combobox', { name: 'Efekt' })).toBeInTheDocument();
+  await user.click(within(third()).getByTitle('Prechod: Švih doľava'));
+  expect(within(panel).getByRole('combobox', { name: /^Prechod/ })).toHaveValue('whip_left');
+});
+
+test('a caption gets a font, a size, a colour and the day of filming', async () => {
+  const user = await studio();
+  await user.click(screen.getByRole('radio', { name: 'Nápisy' }));
+  const library = screen.getByRole('complementary', { name: 'Knižnica' });
+  await user.click(within(library).getByRole('radio', { name: 'Písaný rukou' }));
+  const panel = screen.getByRole('region', { name: 'Vlastnosti' });
+  expect(within(panel).getByRole('radio', { name: 'Písaný rukou' })).toBeChecked();
+  await user.click(within(panel).getByRole('radio', { name: 'Plagát' }));
+  expect(within(panel).getByRole('radio', { name: 'Plagát' })).toBeChecked();
+  await user.click(within(panel).getByRole('radio', { name: 'Zlatá' }));
+  expect(within(panel).getByRole('radio', { name: 'Zlatá' })).toBeChecked();
+  fireEvent.change(within(panel).getByRole('slider', { name: 'Veľkosť' }), { target: { value: '150' } });
+  expect(within(panel).getByRole('slider', { name: 'Veľkosť' })).toHaveValue('150');
+  const day = within(panel).getAllByRole('button', { name: /2026$/ })[0]!;
+  await user.click(day);
+  expect(within(panel).getByRole('textbox', { name: 'Druhý riadok' })).toHaveValue(day.textContent);
+  // Alone it is a small caption of its own.
+  const titles = () => within(screen.getByRole('region', { name: 'Časová os' })).queryAllByRole('button', { name: /2026/ });
+  expect(titles()).toHaveLength(0);
+  await user.click(within(library).getAllByRole('button', { name: /2026$/ })[0]!);
+  await waitFor(() => expect(titles()).toHaveLength(1));
 });
 
 test('an own opening is added, renamed and deleted, a built-in one is hidden', async () => {
@@ -223,11 +270,6 @@ test('an own opening is added, renamed and deleted, a built-in one is hidden', a
   expect(await within(library).findByRole('button', { name: 'Upraviť Svetlo' })).toBeInTheDocument();
 }, 10_000);
 
-const studio = async () => {
-  const user = await open();
-  await user.click(screen.getByRole('radio', { name: 'Štúdio' }));
-  return user;
-};
 const soundsOnLane = () => within(screen.getByRole('region', { name: 'Časová os' })).queryAllByRole('button', { name: /^Zvuk:/ });
 
 test('the AI finds what can be heard, and only the chosen sounds are made', async () => {
