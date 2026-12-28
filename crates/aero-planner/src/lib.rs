@@ -15,7 +15,7 @@
 use aero_analysis::{AnalysisReport, REPORT_VERSION};
 use aero_api::{EditRequest, MediaDescriptor, ProjectSession, SessionError};
 use aero_core::{
-    history::{MAX_BATCH_COMMANDS, Rev},
+    history::Rev,
     ids::{ClipId, MediaId},
     source::ExactTime,
     time::{FLICKS_PER_SECOND, FrameRate, MAX_SEQUENCE_FLICKS, Rational32, SeqTime},
@@ -283,7 +283,7 @@ pub enum ApplyError {
     },
     #[error("media {0} changed since the plan was built")]
     MediaChanged(MediaId),
-    #[error("plan has duplicate clip ids or exceeds {MAX_BATCH_COMMANDS} batch commands")]
+    #[error("plan has duplicate clip ids or exceeds {PLAN_COMMANDS} batch commands")]
     InvalidPlan,
     #[error(transparent)]
     Session(#[from] SessionError),
@@ -572,6 +572,10 @@ fn materialize(
     Ok((clips, outcomes))
 }
 
+/// Edits in one plan of the simple One Tap and of regeneration. Longer batches
+/// are allowed; these films have never needed them.
+pub(crate) const PLAN_COMMANDS: usize = 50;
+
 /// Build a deterministic plan. Report and candidate input order never affects
 /// the result; malformed reports are rejected, overlapping candidates skipped.
 pub fn plan(
@@ -592,10 +596,10 @@ pub fn plan(
     // so max clips = 24. Highlight style generates N+2 commands (N Append +
     // 2 SetAudioFade), so max clips = 48.
     let max_clips = match request.style {
-        Style::Cinematic if request.bookend_fade == BookendFade::None => MAX_BATCH_COMMANDS / 2,
-        Style::Cinematic => (MAX_BATCH_COMMANDS - 1) / 2,
-        Style::Highlight if request.bookend_fade == BookendFade::None => MAX_BATCH_COMMANDS,
-        Style::Highlight => MAX_BATCH_COMMANDS - 2,
+        Style::Cinematic if request.bookend_fade == BookendFade::None => PLAN_COMMANDS / 2,
+        Style::Cinematic => (PLAN_COMMANDS - 1) / 2,
+        Style::Highlight if request.bookend_fade == BookendFade::None => PLAN_COMMANDS,
+        Style::Highlight => PLAN_COMMANDS - 2,
     };
 
     let mut pool = build_pool(request.style, request.sequence_rate, media, reports)?;
@@ -669,7 +673,7 @@ pub fn apply_initial_plan(
             .filter(|c| c.transition_in_frames > 0)
             .count()
         + audio_fades;
-    if command_count > MAX_BATCH_COMMANDS || ids.len() != plan.clips.len() {
+    if command_count > PLAN_COMMANDS || ids.len() != plan.clips.len() {
         return Err(ApplyError::InvalidPlan);
     }
     let (rate, _) = session.sequence_settings();

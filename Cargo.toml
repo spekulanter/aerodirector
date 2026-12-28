@@ -21,6 +21,11 @@ float_arithmetic = "deny"
 # Picture measurement is unusably slow without optimisation, also in tests.
 [profile.dev.package.aero-analysis]
 opt-level = 3
+# Random-input tests of the parsers and the edit model run for a minute unoptimised.
+[profile.dev.package.aero-dji]
+opt-level = 2
+[profile.dev.package.aero-core]
+opt-level = 2
 [profile.dev.package.rustfft]
 opt-level = 3
 [profile.dev.package.num-complex]

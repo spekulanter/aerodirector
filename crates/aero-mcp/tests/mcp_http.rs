@@ -442,7 +442,7 @@ async fn set_speed_changes_playback_but_not_the_clip_length() {
     let (err, _) = call(
         &c,
         "set_speed",
-        json!({"expected_revision": rev(&p), "clip_id": clip, "speed_percent": 500}),
+        json!({"expected_revision": rev(&p), "clip_id": clip, "speed_percent": 900}),
     )
     .await;
     assert!(err);

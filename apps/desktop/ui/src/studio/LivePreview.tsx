@@ -4,7 +4,7 @@ import { useProject } from '../project/store';
 import { isTauriEnvironment } from '../env';
 import { frameFlicks, parseFrameRate } from '../api/time';
 import { frameTimecode, timeToFrame } from './previewTransport';
-import { currentPlayhead, publishPlayhead, sequenceToVideo, subscribePlayhead, videoToSequence } from './playheadSync';
+import { currentPlayhead, publishPlayhead, subscribePlayhead } from './playheadSync';
 import { buildSchedule, FLICKS_PER_SECOND, locate, scheduleDuration, sourceTimeAt, type LiveEntry } from './liveSchedule';
 import { transitionFrame } from './liveTransition';
 import { lookCss } from './lookCss';
@@ -67,8 +67,6 @@ export function LivePreview({ onExact }: { onExact?: () => void }) {
   const lastPublishRef = useRef(0);
   const entriesRef = useRef<LiveEntry[]>(entries);
   entriesRef.current = entries;
-  const clipsRef = useRef(clips);
-  clipsRef.current = clips;
   const urlsRef = useRef(urls);
   urlsRef.current = urls;
   const lookRef = useRef(look);
@@ -180,7 +178,7 @@ export function LivePreview({ onExact }: { onExact?: () => void }) {
       const now = performance.now();
       if (!force && now - lastPublishRef.current < 66) return;
       lastPublishRef.current = now;
-      const seq = videoToSequence(Math.round(t), clipsRef.current, frameFlicksNum);
+      const seq = Math.round(t);
       const snapped = Math.round(seq / frameFlicksNum) * frameFlicksNum;
       if (snapped !== currentPlayhead()) publishPlayhead(snapped, 'player');
     },
@@ -262,7 +260,7 @@ export function LivePreview({ onExact }: { onExact?: () => void }) {
     return subscribePlayhead((flicks, source) => {
       if (source !== 'timeline') return;
       if (playingRef.current) pause();
-      seek(sequenceToVideo(flicks, clipsRef.current, frameFlicksNum), true);
+      seek(flicks, true);
     });
   }, [frameFlicksNum, pause, seek]);
 

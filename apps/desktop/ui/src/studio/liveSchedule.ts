@@ -1,6 +1,6 @@
-// Pure timing model of the live preview. Times are flicks on the "video" clock:
-// the sequence clock shortened by each transition overlap, the same clock the
-// rendered preview and playheadSync use.
+// Pure timing model of the live preview. Times are flicks from the start of the
+// film. A transition runs over the first frames of its clip while the clip
+// before plays on past its own end, as in the rendered film.
 import type { CreativeLook, TransitionKind } from '../bindings.ts';
 
 export const FLICKS_PER_SECOND = 705_600_000;
@@ -21,7 +21,6 @@ export interface LiveEntry {
   index: number;
   clipId: string;
   mediaId: string;
-  /** Start on the video clock. */
   start: number;
   duration: number;
   /** Length of the blend with the previous clip, in flicks (0 = hard cut). */
@@ -36,19 +35,16 @@ export interface LiveEntry {
 
 export function buildSchedule(clips: LiveClipInput[], frameFlicks: number): LiveEntry[] {
   const ordered = [...clips].sort((a, b) => a.sequence_start - b.sequence_start);
-  let total = 0;
   return ordered.map((clip, index) => {
     let overlap = 0;
     if (index > 0 && clip.transition_in_frames > 0) {
-      const prev = ordered[index - 1];
-      overlap = Math.min(clip.transition_in_frames * frameFlicks, Math.min(prev.duration, clip.duration));
+      overlap = Math.min(clip.transition_in_frames * frameFlicks, clip.duration);
     }
-    total += overlap;
     return {
       index,
       clipId: clip.clip_id,
       mediaId: clip.media_id,
-      start: clip.sequence_start - total,
+      start: clip.sequence_start,
       duration: clip.duration,
       overlap,
       kind: clip.transition_kind,

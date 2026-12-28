@@ -523,7 +523,7 @@ fn one_tap_applies_one_undoable_revision_from_cached_analysis() {
     redo(state.clone(), Rev(2)).unwrap();
     assert_eq!(get_state_inner(&state).unwrap().timeline, applied.timeline);
     // A manual edit of a generated clip protects exactly that clip, in one
-    // undo action, and survives save/open (v2 file).
+    // undo action, and survives save/open (v3 file).
     let target = applied.timeline.clips[1].clone();
     let trimmed = apply_edit_inner(
         &state,
@@ -547,8 +547,8 @@ fn one_tap_applies_one_undoable_revision_from_cached_analysis() {
     let file = std::fs::read_to_string(&saved).unwrap();
     assert!(
         file.replace(char::is_whitespace, "")
-            .contains("\"format_version\":2"),
-        "saved as v2"
+            .contains("\"format_version\":3"),
+        "saved as v3"
     );
     let on_disk = ProjectSession::open(&saved).unwrap();
     assert_eq!(on_disk.timeline_view().unwrap(), manual.timeline);

@@ -66,25 +66,7 @@ export const demoApi = {
     },
   }),
   applyEdit: async (expectedRevision: string, request: EditRequest): Promise<string> => {
-    if (
-      request.type === 'trim' ||
-      request.type === 'move' ||
-      request.type === 'reorder' ||
-      request.type === 'insert' ||
-      request.type === 'set_protected' ||
-      request.type === 'set_muted' ||
-      request.type === 'set_pinned_range' ||
-      request.type === 'set_source_rule' ||
-      request.type === 'replace_source' ||
-      request.type === 'set_speed' ||
-      request.type === 'set_look' ||
-      request.type === 'set_clip_look' ||
-      request.type === 'set_audio_gain' ||
-      request.type === 'set_audio_fade_in' ||
-      request.type === 'set_audio_fade_out' ||
-      request.type === 'set_background_music' ||
-      request.type === 'set_transition'
-    ) {
+    if (request.type !== 'append' && request.type !== 'split' && request.type !== 'delete' && request.type !== 'ripple_delete') {
       notSimulated(`${request.type} edit`);
     }
     lastRevision = await mockApplyEdit(expectedRevision, request);

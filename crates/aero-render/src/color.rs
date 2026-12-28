@@ -334,8 +334,8 @@ fn recipe(look: CreativeLook) -> Recipe {
             white: 1.0,
         },
         CreativeLook::Moody => Recipe {
-            contrast: 1.32,
-            pivot: 0.46,
+            contrast: 1.42,
+            pivot: 0.50,
             greens: (-10.0, 0.52, -0.05),
             blues: (-8.0, 0.66, -0.06),
             saturation: 0.82,
@@ -343,7 +343,7 @@ fn recipe(look: CreativeLook) -> Recipe {
             middle: [0.0, 0.0, 0.004],
             lights: [0.012, 0.004, -0.010],
             black: 0.020,
-            white: 0.94,
+            white: 0.93,
         },
         CreativeLook::Faded => Recipe {
             contrast: 0.96,

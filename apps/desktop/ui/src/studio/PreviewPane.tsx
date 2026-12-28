@@ -12,7 +12,7 @@ import { PREVIEW_IDLE_INITIAL, PREVIEW_IDLE_MS, reducePreviewIdle, type PreviewI
 import { frameFlicks, parseFrameRate } from '../api/time';
 import { timeToFrame, frameToTime, frameTimecode, clampFrame } from './previewTransport';
 import { formatResolution } from './previewResolution';
-import { currentPlayhead, publishPlayhead, sequenceToVideo, subscribePlayhead, videoToSequence } from './playheadSync';
+import { currentPlayhead, publishPlayhead, subscribePlayhead } from './playheadSync';
 import { feedbackForToggle, FEEDBACK_DURATION_MS, type FeedbackIcon } from './previewFeedback';
 
 const PLAYBACK_RATES = [0.5, 1, 1.5, 2] as const;
@@ -123,10 +123,8 @@ export function PreviewPane() {
   }, [rate, videoSrc]);
 
   // Shared playhead: the Timeline drives the player, and the player drives the
-  // Timeline while it plays or is scrubbed. Clocks differ by transition overlap.
+  // Timeline while it plays or is scrubbed.
   const FLICKS = 705_600_000;
-  const clipsRef = useRef(state?.timeline.clips ?? []);
-  clipsRef.current = state?.timeline.clips ?? [];
   const frameFlicksNum = useMemo(() => {
     try {
       return Number(frameFlicks(rate));
@@ -139,7 +137,7 @@ export function PreviewPane() {
     const seekTo = (flicks: number) => {
       const video = videoRef.current;
       if (!video || frameFlicksNum === null) return;
-      const t = sequenceToVideo(flicks, clipsRef.current, frameFlicksNum) / FLICKS;
+      const t = flicks / FLICKS;
       if (Math.abs(video.currentTime - t) > 0.0005) video.currentTime = t;
     };
     const off = subscribePlayhead((flicks, source) => {
@@ -158,7 +156,7 @@ export function PreviewPane() {
     const video = videoRef.current;
     if (!video || frameFlicksNum === null) return;
     const push = () => {
-      const seq = videoToSequence(Math.round(video.currentTime * FLICKS), clipsRef.current, frameFlicksNum);
+      const seq = Math.round(video.currentTime * FLICKS);
       const snapped = Math.round(seq / frameFlicksNum) * frameFlicksNum;
       if (snapped !== currentPlayhead()) publishPlayhead(snapped, 'player');
     };

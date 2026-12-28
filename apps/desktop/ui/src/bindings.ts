@@ -379,6 +379,38 @@ export type AiSettings = { base_url: string; model: string;
 has_key: boolean }
 export type ApiError = { code: string; message: string }
 export type BackgroundMusicState = { file_path: string; volume_db: number }
+/**
+ * Black bars that give the picture a wider, cinema-like shape.
+ */
+export type Bars = "none" |
+/**
+ * 2:1.
+ */
+"wide" |
+/**
+ * 2.39:1.
+ */
+"cinema"
+/**
+ * A slow digital camera move inside the frame, for shots that stand still.
+ */
+export type ClipMotion = "none" | "push_in" | "pull_out" | "drift_left" | "drift_right" | "drift_up" | "drift_down"
+/**
+ * Manual colour adjustments, each from -100 to 100 with 0 meaning untouched.
+ */
+export type ColorAdjust = { exposure: number; contrast: number; highlights: number; shadows: number;
+/**
+ * Negative is cooler, positive warmer.
+ */
+temperature: number;
+/**
+ * Negative is greener, positive more magenta.
+ */
+tint: number; saturation: number;
+/**
+ * Saturation of the muted colours only.
+ */
+vibrance: number }
 export type Completion = { path: string | null; revision: string | null; wall_time_ms: number; imported: string[]; thumbnails: Thumbnail[];
 /**
  * Present only for One Tap; other job completions are unchanged.
@@ -496,10 +528,42 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
  */
 { type: "set_clip_look"; clip_id: string; look: CreativeLook } |
 /**
- * Set or clear the project-level background music track.
+ * Set the speed change inside one clip around its own speed.
+ */
+{ type: "set_speed_ramp"; clip_id: string; ramp: SpeedRamp } |
+/**
+ * Set the slow digital camera move of one clip.
+ */
+{ type: "set_motion"; clip_id: string; motion: ClipMotion } |
+/**
+ * Set the colour adjustments of one clip.
+ */
+{ type: "set_clip_adjust"; clip_id: string; adjust: ColorAdjust } |
+/**
+ * Put a title over the picture from `at` for `duration`.
+ */
+{ type: "add_title"; clip_id: string; text: string; design: TitleDesign; at: number; duration: number } |
+/**
+ * Change what a title says and how it looks.
+ */
+{ type: "set_title"; clip_id: string; text: string; design: TitleDesign } |
+/**
  * Set the project-wide creative look (rendered into preview and export).
  */
-{ type: "set_look"; look: CreativeLook } | { type: "set_background_music"; file_path: string | null; volume_db: number }
+{ type: "set_look"; look: CreativeLook } |
+/**
+ * Set the project-wide colour adjustments.
+ */
+{ type: "set_adjust"; adjust: ColorAdjust } |
+/**
+ * Set look strength, grain, vignette, bars and the opening and closing
+ * fades of the whole film.
+ */
+{ type: "set_finish"; finish: Finish } |
+/**
+ * Set or clear the project-level background music track.
+ */
+{ type: "set_background_music"; file_path: string | null; volume_db: number; start?: number }
 /**
  * Exact seconds, used for offsets and mapped instants. Public fields permit
  * typed validation of untrusted input. Canonical form is reduced, den > 0;
@@ -507,6 +571,39 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
  */
 export type ExactTime = { num: string; den: string }
 export type ExportPreset = "ExportSource" | "Export720p" | "Export1080p" | "Export4K30" | "Export1080pVertical" | "Export4KVertical"
+export type FilmMusic = {
+/**
+ * File name in the music library.
+ */
+file: string; volume_db: number; start: number }
+/**
+ * What applies to the whole film.
+ */
+export type FilmStyle = { look: CreativeLook; adjust: ColorAdjust; finish: Finish; music: FilmMusic | null }
+/**
+ * The finishing pass over the whole film.
+ */
+export type Finish = {
+/**
+ * How much of the creative look is used, 0 to 100 percent.
+ */
+look_strength: number;
+/**
+ * Film grain, 0 to 100.
+ */
+grain: number;
+/**
+ * Darkened corners, 0 to 100.
+ */
+vignette: number; bars: Bars;
+/**
+ * Fade from black at the start, in frames.
+ */
+fade_in_frames: number;
+/**
+ * Fade to black at the end, in frames.
+ */
+fade_out_frames: number }
 export type Fit = "Recommended" | "Possible" | "TooHeavy"
 /**
  * Supported sequence frame rates, all exact rationals (PROJECT_FORMAT).
@@ -617,6 +714,20 @@ export type SourceRuleKind =
  */
 "prefer"
 /**
+ * How the speed changes inside one clip. The clip's own speed stays the
+ * average, so the ramp never changes which part of the source is used, only
+ * how its frames are spread over the clip.
+ */
+export type SpeedRamp = "none" |
+/**
+ * Starts at half the clip's speed and ends at one and a half times it.
+ */
+"speed_up" |
+/**
+ * Starts at one and a half times the clip's speed and ends at half of it.
+ */
+"slow_down"
+/**
  * A native source timestamp: `ticks * time_base` seconds.
  *
  * Ticks may exceed 2^53, so they serialize as a decimal string.
@@ -627,8 +738,35 @@ export type TimelineClip = { clip_id: string; media_id: string; sequence_start: 
 /**
  * Constant playback speed in percent (100 = normal).
  */
-speed_pct: number; protected: boolean; muted: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number; transition_kind: TransitionKind; look?: CreativeLook }
-export type TimelineView = { clips: TimelineClip[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
+speed_pct: number; protected: boolean; muted: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number; transition_kind: TransitionKind; look?: CreativeLook; ramp?: SpeedRamp; motion?: ClipMotion; adjust?: ColorAdjust }
+export type TimelineTitle = { clip_id: string; text: string; design: TitleDesign; sequence_start: number; duration: number; protected: boolean }
+export type TimelineView = { clips: TimelineClip[]; titles?: TimelineTitle[]; style?: FilmStyle; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
+/**
+ * Everything about a title except its main text.
+ */
+export type TitleDesign = {
+/**
+ * Smaller second line, may be empty.
+ */
+subtitle: string; style: TitleStyle; position: TitlePosition }
+export type TitlePosition = "center" | "lower_left" | "lower_center" | "upper_left"
+export type TitleStyle =
+/**
+ * Widely spaced capitals, for the name of the film.
+ */
+"cinematic" |
+/**
+ * A light serif, for quiet films.
+ */
+"elegant" |
+/**
+ * Tall heavy capitals, for fast films.
+ */
+"bold" |
+/**
+ * A small line of text, for places and dates.
+ */
+"caption"
 /**
  * Per-clip transition style. Every variant maps to a fixed renderer filter name.
  */

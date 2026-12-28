@@ -429,7 +429,7 @@ fn batch_limit_is_an_explicit_shortfall() {
         &reports,
     )
     .unwrap();
-    // Highlight: 48 clips + 2 audio fades = 50 commands (MAX_BATCH_COMMANDS).
+    // Highlight: 48 clips + 2 audio fades = 50 commands (PLAN_COMMANDS).
     assert_eq!(p.clips.len(), 48);
     assert_eq!((p.achieved_frames, p.shortfall_frames), (1440, 1260));
     assert_eq!(p.shortfall_reason, Some(Shortfall::BatchLimit));
@@ -487,8 +487,8 @@ fn cinematic_batch_limit_at_24_clips_with_49_commands() {
 fn apply_rejects_plan_exceeding_max_batch_commands() {
     // Regression: apply_initial_plan must count actual commands (Append +
     // SetTransition + SetAudioFade), not just clips. A Cinematic plan with 25 clips produces
-    // 25 + 24 + 2 = 51 commands, exceeding MAX_BATCH_COMMANDS (50).
-    use aero_core::history::MAX_BATCH_COMMANDS;
+    // 25 + 24 + 2 = 51 commands, exceeding PLAN_COMMANDS (50).
+    const PLAN_COMMANDS: usize = 50;
 
     let media = [media(1, (30, 1), 3000)];
     let reports = [(MediaId(1), report((30, 1), 3000, &windows(60, 30)))];
@@ -509,7 +509,7 @@ fn apply_rejects_plan_exceeding_max_batch_commands() {
     extra.sequence_frames = 30;
     extra.transition_in_frames = 24;
     p.clips.push(extra);
-    // 25 clips with 24 transitions and 2 audio fades = 51 commands > MAX_BATCH_COMMANDS.
+    // 25 clips with 24 transitions and 2 audio fades = 51 commands > PLAN_COMMANDS.
     let command_count = p.clips.len()
         + p.clips
             .iter()
@@ -517,13 +517,13 @@ fn apply_rejects_plan_exceeding_max_batch_commands() {
             .count()
         + 2; // 2 audio fade commands
     assert_eq!(command_count, 51);
-    assert!(command_count > MAX_BATCH_COMMANDS);
+    assert!(command_count > PLAN_COMMANDS);
 
     let mut s = session(FrameRate::Fps30, &media);
     let err = apply_initial_plan(&mut s, Rev(0), &p).unwrap_err();
     assert!(
         matches!(err, ApplyError::InvalidPlan),
-        "expected InvalidPlan for {command_count} commands > {MAX_BATCH_COMMANDS}, got {err:?}"
+        "expected InvalidPlan for {command_count} commands > {PLAN_COMMANDS}, got {err:?}"
     );
     // Session must be unchanged after rejection.
     assert_eq!(s.timeline_view().unwrap().clips.len(), 0);

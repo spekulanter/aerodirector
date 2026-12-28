@@ -276,17 +276,17 @@ pub fn plan_regeneration(
     let budget = limit_frames - anchor_frames;
 
     let tail = &clips[retained..];
-    if tail.len() > MAX_BATCH_COMMANDS {
+    if tail.len() > PLAN_COMMANDS {
         return Err(RegenError::BatchLimit {
             commands: tail.len(),
-            max: MAX_BATCH_COMMANDS,
+            max: PLAN_COMMANDS,
         });
     }
-    let max_adds = MAX_BATCH_COMMANDS - tail.len();
+    let max_adds = PLAN_COMMANDS - tail.len();
     if budget > 0 && max_adds == 0 {
         return Err(RegenError::BatchLimit {
             commands: tail.len() + 1,
-            max: MAX_BATCH_COMMANDS,
+            max: PLAN_COMMANDS,
         });
     }
 
@@ -808,11 +808,11 @@ pub fn plan_gap_regeneration(
 
     let gap_delete_count: usize = all_gap_plans.iter().map(|g| g.delete.len()).sum();
     let gap_insert_count: usize = all_gap_plans.iter().map(|g| g.clips.len()).sum();
-    let max_adds = MAX_BATCH_COMMANDS
+    let max_adds = PLAN_COMMANDS
         .checked_sub(gap_delete_count + gap_insert_count + tail.len())
         .ok_or(GapRegenError::BatchLimit {
             commands: gap_delete_count + gap_insert_count + tail.len() + 1,
-            max: MAX_BATCH_COMMANDS,
+            max: PLAN_COMMANDS,
         })?;
 
     let (chosen, decisions, left) = if effective_tail_budget > 0 {
@@ -903,10 +903,10 @@ pub fn plan_gap_regeneration(
     }
 
     let total_commands = gap_delete_count + gap_insert_count + tail.len() + tail_clips.len();
-    if total_commands > MAX_BATCH_COMMANDS {
+    if total_commands > PLAN_COMMANDS {
         return Err(GapRegenError::BatchLimit {
             commands: total_commands,
-            max: MAX_BATCH_COMMANDS,
+            max: PLAN_COMMANDS,
         });
     }
 

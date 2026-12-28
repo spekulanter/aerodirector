@@ -533,7 +533,9 @@ fn restore_rejects_an_oversized_batch_even_with_matching_effects() {
     let (b, reg) = setup();
     let mut scratch = b.create_draft(DraftId(1));
     scratch.apply(Rev(0), titles(MAX), &reg).unwrap();
-    scratch.execute(title(MAX + 1, (MAX as i64 + 1) * 10), &reg).unwrap();
+    scratch
+        .execute(title(MAX + 1, (MAX as i64 + 1) * 10), &reg)
+        .unwrap();
     let extra = scratch.export_state().edits[1].ops.clone();
     let mut s: DraftState = rt(&scratch.export_state());
     // Fold the extra command and its effect into the one batch transaction.
