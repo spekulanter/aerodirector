@@ -308,7 +308,7 @@ const TOOLS: &[Spec] = &[
     Spec {
         name: "look_at_film",
         title: "Look at the film",
-        about: "See the finished film exactly as it will be exported: one picture per clip, or `pictures` evenly between `from` and `to`. Renders first when needed; if it answers that rendering goes on, call again.",
+        about: "See the finished film exactly as it will be exported: one picture per clip and title, or `pictures` evenly between `from` and `to`. Renders first when needed; if it answers that rendering goes on, call again.",
         read_only: true,
         schema: schema_of::<SeeParams>,
         run: |s, a| s.look_at_film(&read::<SeeParams>(a)?),
@@ -787,9 +787,18 @@ impl AeroMcp {
                 .map(|f| (f.cast_unsigned(), format!("{}s", seconds(rate, f))))
                 .collect()
         } else {
-            // One picture per clip, after its transition.
+            // One picture per clip, and one per title: a title over a busy or
+            // bright picture is the most common flaw.
             let step = spans.len().div_ceil(PAGE).max(1);
-            spans
+            let titles = view.titles.iter().take(6).filter_map(|t| {
+                let from = rate.seq_to_frame_exact(t.sequence_start)?;
+                let half = rate.seq_to_frame_exact(t.duration)? / 2;
+                Some((
+                    (from + half).clamp(0, end - 1).cast_unsigned(),
+                    format!("title c{} {}s", t.clip_id.0, seconds(rate, from)),
+                ))
+            });
+            let mut frames: Vec<(u64, String)> = spans
                 .iter()
                 .zip(&clips)
                 .step_by(step)
@@ -803,7 +812,10 @@ impl AeroMcp {
                         ),
                     )
                 })
-                .collect()
+                .chain(titles)
+                .collect();
+            frames.sort_by_key(|(at, _)| *at);
+            frames
         };
         let sheet = studio.film_sheet(&video, rate, &frames)?;
         Ok(Reply {

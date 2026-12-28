@@ -1,6 +1,8 @@
 //! Developer tool: prints the rhythm of a track. Reads mono 32-bit float
 //! samples at 22,050 Hz from standard input:
 //! ffmpeg -i song.mp3 -ac 1 -ar 22050 -f f32le - | rhythm
+#![allow(clippy::float_arithmetic, reason = "printed for people")]
+
 use std::io::Read;
 
 fn main() {

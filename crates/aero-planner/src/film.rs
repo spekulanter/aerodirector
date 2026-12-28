@@ -726,7 +726,7 @@ fn fit_lengths(
                     * i128::from(shot.rate.num)
                     * i128::from(request.rate.fps().1));
         let mut beats = 0;
-        while beats < 64 && i128::from(grid.frame(beats + 1)) + 1 <= film_frames {
+        while beats < 64 && i128::from(grid.frame(beats + 1)) < film_frames {
             beats += 1;
         }
         beats
@@ -896,7 +896,7 @@ fn cut(
             && matches!(shot.kind, ShotKind::Still | ShotKind::Unclear)
         {
             moves += 1;
-            if moves % 2 == 0 {
+            if moves.is_multiple_of(2) {
                 ClipMotion::PushIn
             } else {
                 ClipMotion::PullOut
@@ -1017,6 +1017,7 @@ impl FilmPlan {
 /// Replace the generated film on the timeline by this one, as one undo step.
 /// Clips a person made or changed are never replaced; with any of those on the
 /// timeline nothing happens and the error says how many there are.
+#[allow(clippy::float_arithmetic, reason = "decibels, not time")]
 pub fn apply_film(
     session: &mut ProjectSession,
     expected: Rev,

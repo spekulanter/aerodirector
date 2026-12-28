@@ -116,15 +116,29 @@ fn letters(text: &str) -> i64 {
     i64::try_from(text.chars().count()).unwrap_or(i64::MAX)
 }
 
+/// A soft pool of shade behind the whole title. White letters need it over
+/// blossoms, clouds and white walls; over dark ground nobody notices it.
+fn shade(
+    out: &mut String,
+    times: &str,
+    fade: &str,
+    (left, right): (i64, i64),
+    (top, bottom): (i64, i64),
+) {
+    let _ = writeln!(
+        out,
+        "Dialogue: 0,{times},T,,0,0,0,,{{\\an7\\pos(0,0)\\c&H000000&\\1a&H86&\\bord0\\blur60{fade}\\p1}}m {left} {top} l {right} {top} {right} {bottom} {left} {bottom}"
+    );
+}
+
 /// One line drawn twice: a soft shadow that keeps it readable over bright sky,
 /// then the text itself.
-#[allow(clippy::too_many_arguments)]
 fn line(out: &mut String, times: &str, tags: &str, text: &str) {
     let _ = writeln!(
         out,
-        "Dialogue: 0,{times},T,,0,0,0,,{{{tags}\\c&H000000&\\1a&H70&\\blur14}}{text}"
+        "Dialogue: 1,{times},T,,0,0,0,,{{{tags}\\c&H000000&\\1a&H48&\\blur9}}{text}"
     );
-    let _ = writeln!(out, "Dialogue: 1,{times},T,,0,0,0,,{{{tags}}}{text}");
+    let _ = writeln!(out, "Dialogue: 2,{times},T,,0,0,0,,{{{tags}}}{text}");
 }
 
 /// The subtitle file for these titles.
@@ -212,6 +226,28 @@ fn block(out: &mut String, title: &TimelineTitle, times: &str, length: i64) {
             )
         }
     };
+    let half = wide.min(room) / 2 + 30;
+    let middle = match align {
+        1 | 7 => x + half - 30,
+        _ => x,
+    };
+    let (top, bottom) = match align {
+        1 | 2 => (y - size, y),
+        7 => (y, y + size),
+        _ => (y - size / 2, y + size / 2),
+    };
+    let bottom = if sub.is_empty() {
+        bottom
+    } else {
+        sub_y.max(bottom)
+    };
+    shade(
+        out,
+        times,
+        &fade,
+        (middle - half, middle + half),
+        (top + size / 8, bottom - size / 8),
+    );
     line(out, times, &tags, &literal(&main));
     if !sub.is_empty() {
         let late = (fade_in / 2).min(length / 6);
@@ -255,7 +291,8 @@ mod tests {
         assert!(file.contains("0:01:01.50,0:01:04.50"), "{file}");
         assert!(file.contains("ZÁPAD NAD JAZEROM"));
         assert!(file.contains("leto 2026"));
-        assert_eq!(file.matches("Dialogue:").count(), 4);
+        // The shade, then a shadow and the letters for each line.
+        assert_eq!(file.matches("Dialogue:").count(), 5);
     }
 
     #[test]

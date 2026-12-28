@@ -40,7 +40,40 @@ impl std::error::Error for MusicError {}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Track {
     pub file: String,
+    pub length_ms: u32,
     pub rhythm: Option<Rhythm>,
+    /// Loudness from 0 to 100, evenly spread over the track.
+    pub wave: Vec<u8>,
+}
+
+/// What was heard in a file, as it is remembered.
+#[derive(Serialize, Deserialize)]
+struct Heard {
+    length_ms: u32,
+    rhythm: Option<Rhythm>,
+    wave: Vec<u8>,
+}
+
+/// Points of the loudness curve: about two per second of a usual song.
+const WAVE_POINTS: usize = 480;
+
+/// The loudness curve, scaled so that the loudest point is 100.
+#[allow(clippy::float_arithmetic, reason = "loudness, not time")]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "between 0 and 100"
+)]
+fn wave(samples: &[f32]) -> Vec<u8> {
+    let step = samples.len().div_ceil(WAVE_POINTS).max(1);
+    let loud: Vec<f32> = samples
+        .chunks(step)
+        .map(|part| (part.iter().map(|v| v * v).sum::<f32>() / part.len() as f32).sqrt())
+        .collect();
+    let most = loud.iter().copied().fold(0.0, f32::max).max(1e-6);
+    loud.iter()
+        .map(|v| (v / most * 100.0).round() as u8)
+        .collect()
 }
 
 pub(crate) fn is_music_name(name: &str) -> bool {
@@ -79,12 +112,14 @@ impl Studio {
     /// Listen to a track, or remember what was heard last time.
     pub fn track(&self, name: &str) -> Result<Track, MusicError> {
         let path = self.music_path(name)?;
-        let rhythm = self
+        let heard = self
             .listen(&path)
             .ok_or_else(|| MusicError::Unreadable(name.to_owned()))?;
         Ok(Track {
             file: name.to_owned(),
-            rhythm,
+            length_ms: heard.length_ms,
+            rhythm: heard.rhythm,
+            wave: heard.wave,
         })
     }
 
@@ -117,17 +152,16 @@ impl Studio {
         heard.into_iter().map(|(_, track)| track).collect()
     }
 
-    /// Rhythm of an audio file: `None` when it cannot be read, `Some(None)`
-    /// when it has no beat.
-    fn listen(&self, path: &Path) -> Option<Option<Rhythm>> {
+    /// Listen to an audio file; `None` when it cannot be read.
+    fn listen(&self, path: &Path) -> Option<Heard> {
         let store = self
             .places
             .cache
             .join("rhythm")
-            .join(format!("{}-1.json", file_fingerprint(path)));
+            .join(format!("{}-2.json", file_fingerprint(path)));
         if let Some(known) = std::fs::read(&store)
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<Option<Rhythm>>(&bytes).ok())
+            .and_then(|bytes| serde_json::from_slice::<Heard>(&bytes).ok())
         {
             return Some(known);
         }
@@ -156,13 +190,18 @@ impl Studio {
             .iter()
             .map(|b| f32::from_le_bytes(*b))
             .collect();
-        let rhythm = find_rhythm(&samples);
-        if let (Some(folder), Ok(text)) = (store.parent(), serde_json::to_vec(&rhythm)) {
+        let heard = Heard {
+            length_ms: u32::try_from(samples.len() as u64 * 1000 / u64::from(BEAT_SAMPLE_RATE))
+                .unwrap_or(u32::MAX),
+            rhythm: find_rhythm(&samples),
+            wave: wave(&samples),
+        };
+        if let (Some(folder), Ok(text)) = (store.parent(), serde_json::to_vec(&heard)) {
             // Only a cache: without it the track is heard again next time.
             let _ = std::fs::create_dir_all(folder);
             let _ = std::fs::write(&store, text);
         }
-        Some(rhythm)
+        Some(heard)
     }
 
     /// Save a new track in the library. Returns the name it got.

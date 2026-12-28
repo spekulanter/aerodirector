@@ -136,6 +136,7 @@ dependencies = [
  "aero-api",
  "aero-core",
  "aero-media",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -152,6 +153,7 @@ dependencies = [
  "aero-render",
  "serde",
  "serde_json",
+ "specta",
 ]
 
 [[package]]

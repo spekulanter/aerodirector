@@ -1,0 +1,70 @@
+// What the AI director is doing, in words a person follows.
+
+import { many, picturesText, shotsText } from '../i18n/sk.ts';
+
+export interface Activity {
+  tool: string;
+  done: boolean;
+  ok: boolean;
+  /** Small pictures that left the computer. */
+  pictures: number;
+  count: number | null;
+  error: string | null;
+}
+
+export interface Entry extends Activity {
+  id: number;
+}
+
+type Words = { now: string; done: (count: number | null) => string };
+
+const WORDS: Record<string, Words> = {
+  guide: { now: 'Číta návod', done: () => 'Prečítal si návod' },
+  get_project: { now: 'Pozerá projekt', done: () => 'Pozrel si projekt' },
+  look_at_footage: {
+    now: 'Pozerá zábery',
+    done: (n) => (n ? `Pozrel ${shotsText(n)}` : 'Pozrel zábery'),
+  },
+  note_shots: {
+    now: 'Hodnotí zábery',
+    done: (n) => (n ? `Ohodnotil ${shotsText(n)}` : 'Ohodnotil zábery'),
+  },
+  make_film: { now: 'Skladá film', done: (n) => (n ? `Zložil film, ${shotsText(n)}` : 'Zložil film') },
+  look_at_film: { now: 'Pozerá výsledok', done: () => 'Pozrel si hotový film' },
+  check_film: {
+    now: 'Kontroluje film',
+    done: (n) => (n ? `Kontrola našla ${many(n, 'nedostatok', 'nedostatky', 'nedostatkov')}` : 'Kontrola prešla'),
+  },
+  edit_film: { now: 'Upravuje film', done: () => 'Upravil film' },
+  undo: { now: 'Vracia zmenu', done: () => 'Vrátil zmenu späť' },
+  redo: { now: 'Obnovuje zmenu', done: () => 'Obnovil zmenu' },
+  protect_clips: { now: 'Zamyká zábery', done: () => 'Zamkol zábery' },
+  list_music: { now: 'Počúva hudbu', done: (n) => (n ? `Vypočul ${many(n, 'skladbu', 'skladby', 'skladieb')}` : 'Vypočul hudbu') },
+  compose_music: { now: 'Skladá hudbu', done: () => 'Zložil hudbu' },
+  save_template: { now: 'Ukladá štýl', done: () => 'Uložil štýl' },
+  export_film: { now: 'Spúšťa export', done: () => 'Spustil export' },
+  wait: { now: 'Čaká na export', done: () => 'Počkal na export' },
+};
+
+export function describe(a: Activity): string {
+  const words = WORDS[a.tool];
+  if (!words) return a.done ? 'Hotovo' : 'Pracuje';
+  if (!a.done) return `${words.now}…`;
+  if (!a.ok) return `${words.now}: nepodarilo sa, skúša inak`;
+  return words.done(a.count);
+}
+
+export function sentText(pictures: number): string {
+  return pictures === 0
+    ? 'Zatiaľ z počítača nič neodišlo.'
+    : `${pictures > 1 && pictures < 5 ? 'Odišli' : pictures === 1 ? 'Odišiel' : 'Odišlo'} ${picturesText(pictures)}. Žiadne video ani poloha.`;
+}
+
+/** A finished step takes the place of the same step while it ran. */
+export function follow(log: Entry[], next: Activity): Entry[] {
+  const last = log.at(-1);
+  if (next.done && last && !last.done && last.tool === next.tool) {
+    return [...log.slice(0, -1), { ...next, id: last.id }];
+  }
+  return [...log, { ...next, id: (last?.id ?? 0) + 1 }];
+}

@@ -146,7 +146,9 @@ impl TransitionKind {
     /// Fixed FFmpeg `xfade` filter name; callers cannot supply arbitrary text.
     pub const fn xfade_name(self) -> &'static str {
         match self {
-            Self::Fade => "fade",
+            // FFmpeg's own "dissolve" swaps single pixels at random, which looks
+            // like noise. Editors mean a soft blend.
+            Self::Fade | Self::Dissolve => "fade",
             Self::WipeLeft => "wipeleft",
             Self::WipeRight => "wiperight",
             Self::WipeUp => "wipeup",
@@ -157,7 +159,6 @@ impl TransitionKind {
             Self::SlideDown => "slidedown",
             Self::FadeBlack => "fadeblack",
             Self::FadeWhite => "fadewhite",
-            Self::Dissolve => "dissolve",
             Self::CircleOpen => "circleopen",
             Self::CircleClose => "circleclose",
             Self::Radial => "radial",

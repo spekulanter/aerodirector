@@ -136,6 +136,7 @@ fn music() -> FilmMusicChoice {
     }
 }
 
+#[allow(clippy::float_arithmetic, reason = "compared with a tolerance")]
 fn seconds(frames: u64) -> f64 {
     frames as f64 * 1001.0 / 30_000.0
 }

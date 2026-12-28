@@ -505,4 +505,52 @@ mod tests {
         assert!(cube.starts_with("LUT_3D_SIZE 33\n"));
         assert_eq!(cube.lines().count(), 1 + SIZE.pow(3));
     }
+
+    /// The live preview computes the same table in TypeScript. Both sides are
+    /// held to these numbers.
+    #[test]
+    fn the_live_preview_has_the_same_colours() {
+        let colours = [
+            [0.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0],
+            [0.5, 0.5, 0.5],
+            [0.9, 0.2, 0.1],
+            [0.2, 0.45, 0.15],
+            [0.35, 0.55, 0.85],
+            [0.8, 0.7, 0.55],
+            [0.06, 0.09, 0.12],
+        ];
+        let odd = ColorAdjust {
+            exposure: 25,
+            contrast: 30,
+            highlights: -40,
+            shadows: 35,
+            temperature: 20,
+            tint: -15,
+            saturation: 10,
+            vibrance: 45,
+        };
+        let mut rows = Vec::new();
+        for film in CreativeLook::ALL {
+            for (clip, clip_look, strength) in [
+                (ColorAdjust::default(), CreativeLook::None, 100),
+                (odd, CreativeLook::Faded, 60),
+            ] {
+                let grade = Grade::new(clip, clip_look, ColorAdjust::default(), film, strength);
+                rows.push(serde_json::json!({
+                    "clip": clip, "clip_look": clip_look, "film_look": film, "strength": strength,
+                    "out": colours.map(|c| grade.apply(c).map(|v| (v * 10_000.0).round() as i32)),
+                }));
+            }
+        }
+        let wanted = serde_json::json!({ "colours": colours, "rows": rows });
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../apps/desktop/ui/src/player/grade.vectors.json");
+        if std::env::var_os("AERODIRECTOR_GENERATE_VECTORS").is_some() {
+            std::fs::write(&path, format!("{wanted}\n")).unwrap();
+        }
+        let kept: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(kept["rows"], wanted["rows"]);
+    }
 }

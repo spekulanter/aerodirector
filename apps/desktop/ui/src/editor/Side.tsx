@@ -1,0 +1,25 @@
+import { useState } from 'react';
+import type { DirectorState } from '../ai/Director.tsx';
+import { Director } from '../ai/Director.tsx';
+import { Segment } from '../ui/parts.tsx';
+import { t } from '../i18n/sk.ts';
+import { Inspector } from './Inspector.tsx';
+
+/** The right side of the Studio: properties, or the director. */
+export function Side({ director }: { director: DirectorState }) {
+  const [side, setSide] = useState<'properties' | 'director'>('properties');
+  return (
+    <div className="studio-side">
+      <Segment
+        label="Pravý panel"
+        value={side}
+        onChange={setSide}
+        options={[
+          { value: 'properties', text: t.properties },
+          { value: 'director', text: director.busy ? `${t.director} pracuje` : t.director },
+        ]}
+      />
+      {side === 'properties' ? <Inspector /> : <Director director={director} />}
+    </div>
+  );
+}

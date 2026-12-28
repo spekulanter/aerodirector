@@ -23,4 +23,4 @@ Roles: `opening` sets the scene (calm, wide or mysterious), `build` carries forw
 15 to 30 s is a teaser, 45 to 75 s a short film, 90 to 150 s only with really varied footage. A shorter film of strong shots beats a longer one. About one shot per 3 to 5 s for calm films, 1 to 2 s for energetic ones.
 
 ## Speak the person's language
-Titles are in the person's language, short, a place or a feeling: two to four words. No emoji. Say in plain words what you made and ask nothing you can find out by looking.
+Titles are in the person's language, short, a place or a feeling: two to four words. No emoji. A title needs a calm, even part of the picture behind it: sky, water, a field. If the first shot is busy, put the title on the next calm one (`edit_film` title with `at`). Say in plain words what you made and ask nothing you can find out by looking.

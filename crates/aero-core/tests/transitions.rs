@@ -140,7 +140,6 @@ fn transition_kinds_are_closed_and_serialize_legacy_fade_by_default() {
         (TransitionKind::SlideDown, "slidedown"),
         (TransitionKind::FadeBlack, "fadeblack"),
         (TransitionKind::FadeWhite, "fadewhite"),
-        (TransitionKind::Dissolve, "dissolve"),
         (TransitionKind::CircleOpen, "circleopen"),
         (TransitionKind::CircleClose, "circleclose"),
         (TransitionKind::Radial, "radial"),
@@ -157,6 +156,12 @@ fn transition_kinds_are_closed_and_serialize_legacy_fade_by_default() {
         );
     }
     assert!(serde_json::from_str::<TransitionKind>("\"arbitrary_filter\"").is_err());
+    // Saved under its own name, drawn as a soft blend.
+    assert_eq!(
+        serde_json::to_string(&TransitionKind::Dissolve).unwrap(),
+        "\"dissolve\""
+    );
+    assert_eq!(TransitionKind::Dissolve.xfade_name(), "fade");
 }
 
 #[test]

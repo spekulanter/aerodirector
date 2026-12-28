@@ -1,0 +1,313 @@
+import { useEffect, useRef, useState } from 'react';
+import { clipAt, milliseconds, sourceFrame, speedAt } from '../film/model.ts';
+import type { Clip, Film, Placed, Track, Video } from '../film/model.ts';
+import { useFilm } from '../film/FilmProvider.tsx';
+import type { Clock } from './clock.ts';
+import { Stage } from './stage.ts';
+import type { Layer } from './stage.ts';
+import { TitleLayer } from './TitleLayer.tsx';
+
+/** Videos kept open: the clips around the playhead. */
+const OPEN = 5;
+
+const BAR_RATIO = { none: 0, wide: 2, cinema: 2.39 } as const;
+
+export function barHeight(bars: Film['style']['bars']): number {
+  const ratio = BAR_RATIO[bars];
+  return ratio === 0 ? 0 : (1 - 16 / 9 / ratio) / 2;
+}
+
+interface Source {
+  element: HTMLVideoElement;
+  used: number;
+}
+
+function colours(film: Film, clip: Clip, local: number): Pick<Layer, 'grade' | 'motion' | 'part'> {
+  const { adjust, look, strength } = film.style;
+  return {
+    grade: { clip: clip.adjust, clipLook: clip.look, film: adjust, filmLook: look, strength },
+    motion: clip.motion,
+    part: clip.frames > 1 ? local / (clip.frames - 1) : 0,
+  };
+}
+
+/** Shows the film on a canvas: opens, seeks and plays the videos it needs. */
+class Projector {
+  private readonly sources = new Map<string, Source>();
+  private readonly stills = new Map<string, HTMLImageElement>();
+  private readonly stage: Stage;
+  private uses = 0;
+
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly clock: Clock,
+    private readonly video: (id: number) => Video | undefined,
+    private readonly still: (clip: Clip) => string | undefined,
+    private readonly shown: () => void,
+  ) {
+    this.stage = new Stage(canvas);
+  }
+
+  private source(clip: Clip): HTMLVideoElement | null {
+    const video = this.video(clip.video);
+    if (!video?.url) return null;
+    const key = `${clip.id}:${clip.video}`;
+    let source = this.sources.get(key);
+    if (!source) {
+      const element = document.createElement('video');
+      element.crossOrigin = 'anonymous';
+      element.muted = true;
+      element.playsInline = true;
+      element.preload = 'auto';
+      element.src = video.url;
+      element.addEventListener('seeked', this.redraw);
+      element.addEventListener('loadeddata', this.redraw);
+      source = { element, used: 0 };
+      this.sources.set(key, source);
+    }
+    this.uses += 1;
+    source.used = this.uses;
+    return source.element;
+  }
+
+  private film: Film | null = null;
+
+  private waiting = 0;
+
+  /** Draw once more soon, however many videos report at the same time. */
+  private redraw = () => {
+    if (this.waiting || this.clock.playing) return;
+    this.waiting = requestAnimationFrame(() => {
+      this.waiting = 0;
+      if (this.film && !this.clock.playing) this.draw(this.film);
+    });
+  };
+
+  /** Bring a clip's video to the wanted moment and hand it over when it has a
+   * picture. */
+  private layer(film: Film, clip: Clip, local: number, plays: boolean): Layer | null {
+    const video = this.video(clip.video);
+    const element = this.source(clip);
+    if (!video) return null;
+    if (!element) return this.stillLayer(film, clip, local);
+    // Never past the last picture: a video cannot be brought there, and asking
+    // again on every try would keep it busy for ever.
+    const picture = Math.min(video.frames - 1, sourceFrame(clip, local, film.rate, video.rate));
+    const exact = ((picture + 0.5) * video.rate.den) / video.rate.num;
+    const wanted = Math.min(exact, (Number.isFinite(element.duration) ? element.duration : exact) - 0.001);
+    const off = Math.abs(element.currentTime - wanted);
+    const half = video.rate.den / video.rate.num / 2;
+    if (plays) {
+      const speed = Math.min(4, Math.max(0.1, speedAt(clip, local)));
+      if (Math.abs(element.playbackRate - speed) > 0.02) element.playbackRate = speed;
+      if (element.paused) {
+        if (off > half) element.currentTime = wanted;
+        void element.play().catch(() => undefined);
+      } else if (off > 0.2 && !element.seeking) {
+        element.currentTime = wanted;
+      }
+    } else {
+      if (!element.paused) element.pause();
+      if (off > half && !element.seeking) element.currentTime = wanted;
+    }
+    if (element.readyState < 2) return null;
+    return { picture: element, width: element.videoWidth, height: element.videoHeight, ...colours(film, clip, local) };
+  }
+
+  /** Without a video a picture of the shot stands in. */
+  private stillLayer(film: Film, clip: Clip, local: number): Layer | null {
+    const src = this.still(clip);
+    if (!src) return null;
+    let picture = this.stills.get(src);
+    if (!picture) {
+      picture = new Image();
+      picture.onload = this.redraw;
+      picture.src = src;
+      this.stills.set(src, picture);
+    }
+    if (!picture.complete || picture.naturalWidth === 0) return null;
+    return { picture, width: picture.naturalWidth, height: picture.naturalHeight, ...colours(film, clip, local) };
+  }
+
+  draw(film: Film) {
+    this.film = film;
+    const { frame, playing } = this.clock;
+    const here = clipAt(film, frame);
+    if (!here) return;
+    const local = frame - here.at;
+    const now = this.layer(film, here.clip, local, playing);
+    const previous = film.clips[here.index - 1];
+    const blending = previous !== undefined && local < here.clip.transitionFrames;
+    const before = blending ? this.layer(film, previous, previous.frames + local, playing) : null;
+    this.prepare(film, here, local);
+    this.tidy(here, blending);
+    if (!now) return;
+    const { style } = film;
+    const total = film.clips.reduce((sum, c) => sum + c.frames, 0);
+    let light = 1;
+    // A resting film shows its first shot, not the black it opens from.
+    if (style.fadeIn > 0 && (playing || frame > 0)) light = Math.min(light, frame / style.fadeIn);
+    if (style.fadeOut > 0) light = Math.min(light, (total - 1 - frame) / style.fadeOut);
+    this.stage.draw({
+      now,
+      before,
+      transition: here.clip.transition,
+      blend: here.clip.transitionFrames > 0 ? local / here.clip.transitionFrames : 1,
+      vignette: style.vignette,
+      grain: style.grain,
+      light: Math.max(0, light),
+      bar: barHeight(style.bars),
+    });
+    this.shown();
+  }
+
+  /** Open the next clip early, so the cut does not wait for it. */
+  private prepare(film: Film, here: Placed, local: number) {
+    const next = film.clips[here.index + 1];
+    if (!next || here.clip.frames - local > 75) return;
+    const video = this.video(next.video);
+    const element = this.source(next);
+    if (!element || !video || !element.paused || element.seeking) return;
+    const start = ((next.from + 0.5) * video.rate.den) / video.rate.num;
+    if (Math.abs(element.currentTime - start) > 0.02) element.currentTime = start;
+  }
+
+  private tidy(here: Placed, blending: boolean) {
+    const playing = new Set([here.clip.id]);
+    const before = this.film?.clips[here.index - 1];
+    if (blending && before) playing.add(before.id);
+    for (const [key, source] of this.sources) {
+      if (!playing.has(key.split(':')[0]!) && !source.element.paused) source.element.pause();
+    }
+    while (this.sources.size > OPEN) {
+      const [key, oldest] = [...this.sources].reduce((a, b) => (a[1].used <= b[1].used ? a : b));
+      this.close(oldest.element);
+      this.sources.delete(key);
+    }
+  }
+
+  private close(element: HTMLVideoElement) {
+    element.removeEventListener('seeked', this.redraw);
+    element.removeEventListener('loadeddata', this.redraw);
+    element.pause();
+    element.removeAttribute('src');
+    element.load();
+  }
+
+  resize(width: number) {
+    const scale = Math.min(1920, Math.round(width * window.devicePixelRatio));
+    const height = Math.round((scale * 9) / 16);
+    if (this.canvas.width !== scale || this.canvas.height !== height) {
+      this.canvas.width = scale;
+      this.canvas.height = height;
+      this.redraw();
+    }
+  }
+
+  dispose() {
+    cancelAnimationFrame(this.waiting);
+    this.sources.forEach((s) => this.close(s.element));
+    this.sources.clear();
+    this.stage.dispose();
+  }
+}
+
+/** The film's music, following the clock. */
+function useMusic(film: Film, track: Track | undefined, clock: Clock, length: number) {
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const url = track?.url ?? null;
+  useEffect(() => {
+    if (!url) return;
+    const element = new Audio(url);
+    element.preload = 'auto';
+    audio.current = element;
+    return () => {
+      element.pause();
+      element.removeAttribute('src');
+      audio.current = null;
+    };
+  }, [url]);
+  const { music, rate, style } = film;
+  useEffect(() => {
+    const follow = () => {
+      const element = audio.current;
+      if (!element || !music) return;
+      const wanted = (music.start + milliseconds(clock.frame, rate)) / 1000;
+      if (!clock.playing) {
+        element.pause();
+        return;
+      }
+      const left = milliseconds(length - clock.frame, rate);
+      const closing = Math.max(400, milliseconds(style.fadeOut, rate));
+      element.volume = Math.min(1, 10 ** (music.volume / 20)) * Math.min(1, left / closing);
+      if (Math.abs(element.currentTime - wanted) > 0.12) element.currentTime = wanted;
+      if (element.paused) void element.play().catch(() => undefined);
+    };
+    follow();
+    return clock.listen(follow);
+  }, [music, rate, style.fadeOut, clock, length, url]);
+}
+
+export function Player() {
+  const { film, clock, length, video, tracks, shot } = useFilm();
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
+  const projector = useRef<Projector | null>(null);
+  const [shown, setShown] = useState(false);
+  const [broken, setBroken] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const latest = useRef(film);
+  latest.current = film;
+  const still = useRef<(clip: Clip) => string | undefined>(() => undefined);
+  still.current = (clip) => shot(clip.shot)?.pictures[1];
+
+  useEffect(() => {
+    const surface = canvas.current;
+    if (!surface || !frame.current) return;
+    let made: Projector;
+    try {
+      made = new Projector(surface, clock, video, (clip) => still.current(clip), () => setShown(true));
+    } catch {
+      setBroken(true);
+      return;
+    }
+    projector.current = made;
+    const draw = () => made.draw(latest.current);
+    const stop = clock.listen(draw);
+    const watch = new ResizeObserver(([entry]) => entry && made.resize(entry.contentRect.width));
+    watch.observe(frame.current);
+    // A driver update or sleep can take the graphics away; start on a new canvas.
+    const lost = () => setAttempt((n) => n + 1);
+    surface.addEventListener('webglcontextlost', lost);
+    draw();
+    return () => {
+      stop();
+      watch.disconnect();
+      surface.removeEventListener('webglcontextlost', lost);
+      made.dispose();
+      projector.current = null;
+    };
+  }, [clock, video, attempt]);
+
+  useEffect(() => {
+    projector.current?.draw(film);
+  }, [film]);
+  useMusic(
+    film,
+    tracks.find((t) => t.file === film.music?.file),
+    clock,
+    length,
+  );
+
+  const first = shot(film.clips[0]?.shot ?? null)?.pictures[0];
+  return (
+    <div className="player">
+      <div className="player-picture" ref={frame} onClick={() => clock.toggle()}>
+        <canvas ref={canvas} key={attempt} />
+        {!shown && first && <img src={first} alt="" />}
+        {broken && <p className="player-note">Grafická karta nevie ukázať živý náhľad.</p>}
+        <TitleLayer />
+      </div>
+    </div>
+  );
+}

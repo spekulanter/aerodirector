@@ -84,15 +84,15 @@ fn listen(samples: &[f32]) -> Moments {
         let mut onset = 0.0;
         let mut felt = 0.0;
         let mut low = 0.0;
-        for band in 0..BANDS {
+        for (band, before) in before.iter_mut().enumerate() {
             let (from, to) = (edge(band), edge(band + 1).min(WINDOW / 2));
             let sum: f32 = buffer[from.min(to)..to.max(from + 1).min(WINDOW / 2)]
                 .iter()
                 .map(|c| c.norm())
                 .sum();
             let level = (1.0 + 20.0 * sum).ln();
-            let rise = (level - before[band]).max(0.0);
-            before[band] = level;
+            let rise = (level - *before).max(0.0);
+            *before = level;
             onset += rise;
             felt += rise * (0.4 + 2.6 * (1.0 - band as f32 / BANDS as f32).powi(3));
             if band < BANDS / 5 {

@@ -2,6 +2,9 @@
 //! stdout. For trying real AI clients.
 //!
 //! headless <folder> <music folder or -> <video> ...
+//! headless <folder> <music folder or -> --screen
+//!
+//! The second form prints what the app's screen would get, for its demo mode.
 //!
 //! Makes `<folder>/film.aero.json` from the videos (or opens it), saves every
 //! change there and writes exports next to it. `<folder>/log.jsonl` keeps what
@@ -18,14 +21,14 @@ use aero_render::{
     AudioMode, BackgroundMusicSpec, CancellationToken, DescriptorResolver, OutputResolution,
     RenderGraph, RenderSettings, export_with_bgm,
 };
-use aero_studio::{Places, Studio};
+use aero_studio::{FilmBase, Places, Studio};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io::Write,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 struct Headless {
@@ -42,7 +45,7 @@ impl Host for Headless {
         let outcome = op(&mut session)?;
         if outcome.changed {
             session
-                .save(&self.folder.join("film.aero.json"))
+                .save(self.folder.join("film.aero.json"))
                 .map_err(|e| e.to_string())?;
         }
         Ok(outcome)
@@ -189,5 +192,25 @@ async fn main() -> Result<(), String> {
         start: Instant::now(),
         folder,
     };
+    if videos.first().is_some_and(|v| v == "--screen") {
+        return screen(&host);
+    }
     serve_stdio(Arc::new(host)).await
+}
+
+fn screen(host: &Headless) -> Result<(), String> {
+    let session = host.session.lock().map_err(|_| "busy")?;
+    let base = FilmBase::of(&session).map_err(|e| e.to_string())?;
+    let footage = host.studio.footage(&base.media, Duration::from_secs(600));
+    let value = json!({
+        "timeline": session.timeline_view().map_err(|e| e.to_string())?,
+        "media": session.media_list(),
+        "sequence": session.sequence_settings(),
+        "music": session.background_music(),
+        "footage": host.studio.footage_cards(&base, &footage),
+        "tracks": host.studio.track_cards(),
+        "templates": host.studio.template_cards(),
+    });
+    println!("{value}");
+    Ok(())
 }
