@@ -73,7 +73,7 @@ fn picture(tile: &Tile, width: usize, height: usize, ffmpeg: Ffmpeg) -> Result<V
                 "-ss",
                 &seek_time(tile.frame, tile.rate),
             ])
-            .arg("-i")
+            .args(["-protocol_whitelist", "file", "-i"])
             .arg(&tile.video)
             .args(["-map", "0:v:0", "-frames:v", "1", "-vf", &filter])
             .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-"]),

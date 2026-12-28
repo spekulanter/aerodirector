@@ -63,7 +63,7 @@ pub(crate) fn compute(path: &Path) -> Result<Waveform, ApiError> {
         .capture_limit(MAX_PCM_BYTES)
         .arg("-v")
         .arg("error")
-        .arg("-i")
+        .args(["-protocol_whitelist", "file", "-i"])
         .arg(path.as_os_str())
         .args(["-vn", "-ac", "1", "-ar", "4000", "-f", "s16le", "-"]);
     let out = SystemRunner

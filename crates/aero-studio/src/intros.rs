@@ -358,7 +358,9 @@ impl Studio {
             command.args(["-v", "error", "-y"]);
             match &intro.source {
                 Source::Inside(_) => command.args(["-f", "mp4", "-i", "pipe:0"]),
-                Source::File(path) => command.arg("-i").arg(path),
+                Source::File(path) => command
+                    .args(["-protocol_whitelist", "file", "-i"])
+                    .arg(path),
             };
             let mut child = command
                 .arg("-vf")

@@ -20,7 +20,7 @@ use std::{
 
 use aero_ai::{
     OpenAiCompatible,
-    helpers::{About, Access, Request, Trouble, claude, codex, codex::TrackOrder},
+    helpers::{About, Access, Request, Trouble, claude, codex, codex::TrackOrder, is_thread},
     run_director,
 };
 use aero_mcp::{AeroMcp, MusicOrder, ServeConfig, serve_http};
@@ -275,11 +275,13 @@ struct Talk {
 }
 
 fn talk_of(session: &aero_api::ProjectSession) -> Talk {
-    session
+    let mut talk: Talk = session
         .ui_state()
         .get("talk")
         .and_then(|t| serde_json::from_value(t.clone()).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    talk.threads.retain(|_, id| is_thread(id));
+    talk
 }
 
 fn change_talk(app: &AppHandle, change: impl FnOnce(&mut Talk)) -> Result<(), ApiError> {

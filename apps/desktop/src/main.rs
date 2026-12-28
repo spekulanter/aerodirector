@@ -12,7 +12,7 @@ use aero_core::{
 use serde::Serialize;
 use specta::Type;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Mutex,
         atomic::{AtomicU64, Ordering},
@@ -28,6 +28,7 @@ mod graphics;
 mod jobs;
 mod mcp;
 mod musicgen;
+mod places;
 mod sounds;
 mod update;
 mod waveform;
@@ -282,8 +283,26 @@ fn project_new(
 }
 #[tauri::command]
 #[specta::specta]
-fn project_open(state: State<'_, AppState>, path: String) -> Result<ProjectState, ApiError> {
-    let session = ProjectSession::open(&path).map_err(|e| open_error(&path, e))?;
+fn project_open(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<ProjectState, ApiError> {
+    let session = places::open(&app, Path::new(&path)).map_err(|e| open_error(&path, e))?;
+    open_session(state, session, path)
+}
+/// The tests have no window whose folders tell the known servers.
+#[cfg(test)]
+fn open_saved(state: State<'_, AppState>, path: String) -> Result<ProjectState, ApiError> {
+    let session =
+        places::open_from(Path::new(&path), Vec::new()).map_err(|e| open_error(&path, e))?;
+    open_session(state, session, path)
+}
+fn open_session(
+    state: State<'_, AppState>,
+    session: ProjectSession,
+    path: String,
+) -> Result<ProjectState, ApiError> {
     let mut guard = lock(&state)?;
     state.jobs.cancel_all();
     *guard = Some(OpenProject {
@@ -307,6 +326,7 @@ fn relink_media(
     new_path: String,
 ) -> Result<ProjectState, ApiError> {
     let new_path = PathBuf::from(new_path);
+    places::trust(&app, [new_path.as_path()]);
     let facts = aero_media::import::probe_facts(&new_path).map_err(|_| ApiError {
         code: "relink_unreadable".into(),
         message: "that file could not be read as video".into(),
@@ -820,7 +840,7 @@ mod tests {
                 project_settings(state.clone()).unwrap_err().code,
                 "no_project"
             );
-            project_open(state.clone(), path).unwrap();
+            open_saved(state.clone(), path).unwrap();
             // Reads the opened session's rate with no clips; never mutates.
             assert_eq!(project_settings(state.clone()).unwrap().sequence_rate, rate);
             assert_eq!(get_state(state.clone()).unwrap().revision, revision);
@@ -887,7 +907,7 @@ mod tests {
         let path = dir.join("project.json");
         project_save_as(state_handle.clone(), path.to_string_lossy().into_owned()).unwrap();
         project_close(state_handle.clone()).unwrap();
-        project_open(state_handle, path.to_string_lossy().into_owned()).unwrap();
+        open_saved(state_handle, path.to_string_lossy().into_owned()).unwrap();
         let after = get_state(app.state::<AppState>()).unwrap();
         assert_eq!(before.timeline, after.timeline);
         assert_eq!(
@@ -934,7 +954,7 @@ mod tests {
         let app = tauri::test::mock_app();
         app.manage(AppState::default());
         let state = app.state::<AppState>();
-        let err = project_open(state, "/nonexistent/path/that/does/not/exist.json".into())
+        let err = open_saved(state, "/nonexistent/path/that/does/not/exist.json".into())
             .err()
             .expect("open must fail");
         assert_eq!(err.code, "not_found");
@@ -1180,7 +1200,7 @@ mod tests {
         let app = tauri::test::mock_app();
         app.manage(AppState::default());
         let state = app.state::<AppState>();
-        let err = project_open(state, r"\\aero-offline-host.invalid\share\p.json".into())
+        let err = open_saved(state, r"\\aero-offline-host.invalid\share\p.json".into())
             .err()
             .expect("open must fail");
         assert_ne!(err.code, "not_found");

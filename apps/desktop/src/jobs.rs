@@ -413,6 +413,7 @@ pub fn import_media(
     state: State<'_, AppState>,
     paths: Vec<String>,
 ) -> Result<u32, ApiError> {
+    places::trust(&app, paths.iter().map(Path::new));
     start_import(&state, paths, cache_root(&app)?, emitter(app))
 }
 fn start_import(
@@ -1493,8 +1494,10 @@ pub(crate) fn mcp_job_json(state: &AppState, id: u32) -> Result<serde_json::Valu
         "percent": status.frames_done.zip(status.total_frames)
             .map(|(done, total)| done * 100 / total.max(1)),
         "error": status.error.as_ref().map(|e| match e.code.as_str() {
-            // Says what to tell the person; never holds a path.
-            "helper_limit" | "helper_signed_out" | "helper_missing" => e.message.clone(),
+            // Says what to tell the person, never what the helper wrote.
+            "helper_limit" => "the allowance of the person's plan is used up".to_owned(),
+            "helper_signed_out" => "the program is not signed in".to_owned(),
+            "helper_missing" => "the program is not installed".to_owned(),
             code => code.to_owned(),
         }),
         "file": done.and_then(|c| c.path.as_deref())

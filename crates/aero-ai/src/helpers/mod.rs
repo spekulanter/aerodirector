@@ -42,6 +42,15 @@ pub struct Request<'a> {
     pub folder: &'a Path,
 }
 
+/// Whether this can be the id of a conversation. Films carry it, also those
+/// that somebody else made, and a program would read a text that begins with a
+/// dash as one of its options.
+pub fn is_thread(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && !id.starts_with('-')
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
     pub text: String,

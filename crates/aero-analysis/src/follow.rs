@@ -681,6 +681,8 @@ pub fn follow(
                 "-nostdin",
                 "-ss",
                 &format!("{start:.6}"),
+                "-protocol_whitelist",
+                "file",
                 "-i",
             ])
             .arg(video)

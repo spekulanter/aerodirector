@@ -134,7 +134,7 @@ fn native_synthetic_import_preview_export_and_session_cancellation() {
     let saved = root.join("project.json");
     project_save_as(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
     project_close(state.clone()).unwrap();
-    project_open(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
+    open_saved(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
     assert_eq!(get_state(state.clone()).unwrap().thumbnails.len(), 1);
     let settings = state
         .project
@@ -269,7 +269,7 @@ fn native_synthetic_import_preview_export_and_session_cancellation() {
     running_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     project_close(state.clone()).unwrap();
     assert_eq!(wait(&state, active_preview).state, JobState::Cancelled);
-    project_open(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
+    open_saved(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
     // A closed/superseded session cannot receive a queued import or export.
     let release = barrier(&state.jobs);
     let stale = start_import(
@@ -725,7 +725,7 @@ fn one_tap_cancel_and_close_never_apply() {
     }
     let release = barrier(&state.jobs);
     release.send(()).unwrap(); // drains the cancelled running work
-    project_open(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
+    open_saved(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
     assert_untouched(&state, Rev(0));
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -1214,7 +1214,7 @@ fn regenerate_tail_cancel_and_close_never_apply() {
     }
     let release = barrier(&state.jobs);
     release.send(()).unwrap(); // drains the cancelled running work
-    project_open(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
+    open_saved(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
     assert_eq!(
         get_state_inner(&state).unwrap().timeline,
         before.timeline,
@@ -1571,7 +1571,7 @@ fn regenerate_unprotected_stale_cancel_and_close_never_apply() {
     }
     let release = barrier(&state.jobs);
     release.send(()).unwrap();
-    project_open(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
+    open_saved(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
     assert_eq!(
         get_state_inner(&state).unwrap().timeline,
         before.timeline,
@@ -1785,7 +1785,7 @@ fn real_flight_import_edit_reopen_preview_and_exports() {
     let before = get_state(state.clone()).unwrap();
     assert!(!before.dirty);
     project_close(state.clone()).unwrap();
-    let reopened = project_open(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
+    let reopened = open_saved(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
     assert_eq!(reopened.timeline, before.timeline);
     assert!(
         reopened.media == before.media,
@@ -1836,7 +1836,7 @@ fn real_flight_import_edit_reopen_preview_and_exports() {
         "edit must last 1-2 minutes"
     );
     project_close(state.clone()).unwrap();
-    let persisted = project_open(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
+    let persisted = open_saved(state.clone(), saved.to_string_lossy().into_owned()).unwrap();
     assert_eq!(persisted.timeline, trimmed, "continued edits must persist");
     rev = persisted.revision.revision;
 

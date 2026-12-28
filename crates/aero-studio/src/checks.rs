@@ -430,7 +430,14 @@ fn decibels(text: &str) -> Option<i32> {
 fn watch(studio: &Studio, video: &Path) -> Seen {
     let mut seen = Seen::default();
     let Ok(output) = quiet_command(&studio.places().ffmpeg)
-        .args(["-hide_banner", "-nostats", "-nostdin", "-i"])
+        .args([
+            "-hide_banner",
+            "-nostats",
+            "-nostdin",
+            "-protocol_whitelist",
+            "file",
+            "-i",
+        ])
         .arg(video)
         .args(["-vf", "scale=320:-2,blackdetect=d=0.2:pix_th=0.06"])
         .args(["-af", "volumedetect", "-f", "null", "-"])

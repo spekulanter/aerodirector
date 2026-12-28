@@ -1,6 +1,6 @@
 //! Import, probe, poster and editorially frame-exact proxy generation.
 use crate::runner::{ProcessRunner, ProcessSpec, SystemRunner};
-use crate::tools;
+use crate::{probe::input_args, tools};
 use aero_core::time::{Rational32, SrcTime};
 use aero_dji::{
     ReadBudget, ResolveInput, UserOverrides, boxes, build_telemetry_series, parse_ffprobe_json,
@@ -242,11 +242,8 @@ pub fn pair_srt(video: &Path, siblings: &[PathBuf]) -> Option<PathBuf> {
 }
 
 pub fn proxy_args(input: &Path, output: &Path, facts: &ProbeFacts, encoder: &str) -> Vec<OsString> {
-    let mut args: Vec<OsString> = ["-hide_banner", "-y", "-i"]
-        .into_iter()
-        .map(Into::into)
-        .collect();
-    args.push(input.as_os_str().to_owned());
+    let mut args: Vec<OsString> = ["-hide_banner", "-y"].into_iter().map(Into::into).collect();
+    args.extend(input_args(input));
     args.extend(["-map", "0:v:0"].into_iter().map(Into::into));
     if facts.has_audio {
         args.extend(
@@ -329,7 +326,7 @@ fn probe(path: &Path) -> Result<(ProbeFacts, Vec<u8>), ImportError> {
         .collect();
     let mut args = args;
     args.extend(["-of", "json"].into_iter().map(Into::into));
-    args.push(path.as_os_str().into());
+    args.extend(input_args(path));
     let out = SystemRunner
         .run(
             &ProcessSpec::new(&ffprobe, Duration::from_secs(3600))
@@ -361,7 +358,7 @@ fn probe(path: &Path) -> Result<(ProbeFacts, Vec<u8>), ImportError> {
                             "-of",
                             "json",
                         ])
-                        .arg(path.as_os_str()),
+                        .args(input_args(path)),
                 )
                 .map_err(|e| ImportError::Probe(e.to_string()))?;
             if !fallback.success() || fallback.stdout.truncated {
@@ -502,8 +499,7 @@ fn import_one_with_progress(
         .into_iter()
         .map(Into::into)
         .chain([seek.into()])
-        .chain(["-i".into()])
-        .chain([path.as_os_str().to_owned()])
+        .chain(input_args(path))
         .chain(
             ["-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "3"]
                 .into_iter()
@@ -576,10 +572,10 @@ fn import_one_with_progress(
         });
     if srt_path.is_none() && embedded_mov_text {
         let extracted = cache.join(format!("{id}.srt"));
-        let args: Vec<OsString> = ["-hide_banner", "-y", "-i"]
+        let args: Vec<OsString> = ["-hide_banner", "-y"]
             .into_iter()
             .map(Into::into)
-            .chain([path.as_os_str().to_owned()])
+            .chain(input_args(path))
             .chain(["-map", "0:s:0", "-c:s", "srt"].into_iter().map(Into::into))
             .chain([extracted.as_os_str().to_owned()])
             .collect();

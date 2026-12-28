@@ -707,7 +707,8 @@ pub fn render_soundtrack<R: ProcessRunner>(
     let done = absolute(&work.0.join("mix.wav"));
     let mut args: Vec<OsString> = ["-hide_banner", "-y", "-v", "error"].map(Into::into).into();
     for file in &mix.files {
-        args.extend(["-i".into(), absolute(file).into_os_string()]);
+        args.extend(["-protocol_whitelist", "file", "-i"].map(OsString::from));
+        args.push(absolute(file).into_os_string());
     }
     args.extend(["-/filter_complex".into(), script.into_os_string()]);
     args.extend(["-map", "[out]", "-c:a", "pcm_s16le", "-f", "wav"].map(OsString::from));

@@ -261,7 +261,7 @@ fn take_picture(ffmpeg: &Path, video: &Path, time: &str, picture: &Path) {
     // Written beside and renamed, so the screen never loads half a picture.
     let part = picture.with_extension("part");
     let made = quiet_command(ffmpeg)
-        .args(["-v", "error", "-nostdin", "-y", "-ss", time, "-i"])
+        .args(["-v", "error", "-nostdin", "-y", "-ss", time, "-protocol_whitelist", "file", "-i"])
         .arg(video)
         .args(["-map", "0:v:0", "-frames:v", "1"])
         .args(["-vf", "scale=480:270:force_original_aspect_ratio=decrease:flags=area,pad=480:270:(ow-iw)/2:(oh-ih)/2"])

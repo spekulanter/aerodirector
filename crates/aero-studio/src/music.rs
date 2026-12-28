@@ -252,7 +252,14 @@ impl Studio {
             return Some(known);
         }
         let mut child = quiet_command(&self.places.ffmpeg)
-            .args(["-v", "error", "-nostdin", "-i"])
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-protocol_whitelist",
+                "file",
+                "-i",
+            ])
             .arg(path)
             .args(["-map", "0:a:0", "-ac", "1", "-ar"])
             .arg(BEAT_SAMPLE_RATE.to_string())

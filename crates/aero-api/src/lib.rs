@@ -1083,7 +1083,16 @@ impl ProjectSession {
         result
     }
     pub fn open(path: impl AsRef<Path>) -> Result<Self, SessionError> {
-        let value: serde_json::Value = serde_json::from_reader(File::open(path)?)?;
+        Self::open_with(path, &|_| None)
+    }
+    /// Open a film that somebody else may have made. `instead` hears every
+    /// path in it before anything uses one, and may give another for it.
+    pub fn open_with(
+        path: impl AsRef<Path>,
+        instead: &dyn Fn(&Path) -> Option<PathBuf>,
+    ) -> Result<Self, SessionError> {
+        let mut value: serde_json::Value = serde_json::from_reader(File::open(path)?)?;
+        judge_paths(&mut value, instead);
         let version = value
             .get("format_version")
             .and_then(serde_json::Value::as_u64)
@@ -1119,6 +1128,31 @@ impl ProjectSession {
             resolution: file.resolution,
             ui: file.ui,
         })
+    }
+}
+
+/// Every path in a film file has a name that ends with `_path`.
+fn judge_paths(value: &mut serde_json::Value, instead: &dyn Fn(&Path) -> Option<PathBuf>) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            // Notes of the interface are words, not files.
+            for (name, field) in fields.iter_mut().filter(|(name, _)| *name != "ui") {
+                match field.as_str() {
+                    Some(text) if name.ends_with("_path") => {
+                        if let Some(other) = instead(Path::new(text)) {
+                            *field = other.to_string_lossy().into_owned().into();
+                        }
+                    }
+                    _ => judge_paths(field, instead),
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                judge_paths(item, instead);
+            }
+        }
+        _ => {}
     }
 }
 

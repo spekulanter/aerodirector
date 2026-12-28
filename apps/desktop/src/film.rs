@@ -30,7 +30,9 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Manager, State};
 
-use super::{ApiError, AppState, OpenProject, PROJECT_IDS, autosave, jobs, lock, mcp, open_error};
+use super::{
+    ApiError, AppState, OpenProject, PROJECT_IDS, autosave, jobs, lock, mcp, open_error, places,
+};
 
 /// File of a film inside its own folder.
 const FILE: &str = "film.aero.json";
@@ -223,7 +225,7 @@ fn changed(path: &Path) -> u32 {
 }
 
 fn entry(app: &AppHandle, path: &Path) -> Option<FilmEntry> {
-    let session = ProjectSession::open(path).ok()?;
+    let session = places::open(app, path).ok()?;
     let view = session.timeline_view().ok()?;
     let length: i64 = view.clips.iter().map(|c| c.duration.0).sum();
     // The first shot without a title over it says most about the film.
@@ -357,6 +359,7 @@ fn film_rate(video: Option<&Path>) -> FrameRate {
 pub async fn film_new(app: AppHandle, paths: Vec<String>) -> Result<FilmScreen, ApiError> {
     aside(move || {
         let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        places::trust(&app, paths.iter().map(PathBuf::as_path));
         let rate = film_rate(first_video(&paths).as_deref());
         let name = first_name(&paths);
         let films = films_folder(&app)?;
@@ -408,7 +411,7 @@ fn show(app: &AppHandle, session: ProjectSession, path: PathBuf) -> Result<FilmS
 #[specta::specta]
 pub async fn film_open(app: AppHandle, path: String) -> Result<FilmScreen, ApiError> {
     aside(move || {
-        let mut session = ProjectSession::open(&path).map_err(|e| open_error(&path, e))?;
+        let mut session = places::open(&app, Path::new(&path)).map_err(|e| open_error(&path, e))?;
         mcp::studio(&app)?.restore_intros(&mut session);
         let path = PathBuf::from(path);
         remember(&app, &path);
@@ -887,6 +890,7 @@ pub fn film_history(state: State<'_, AppState>, steps: i32) -> Result<FilmScreen
 #[specta::specta]
 pub async fn film_find_videos(app: AppHandle, folder: String) -> Result<u32, ApiError> {
     aside(move || {
+        places::trust(&app, [Path::new(&folder)]);
         let state = app.state::<AppState>();
         let missing: Vec<MediaDescriptor> = with_project(&state, |p| {
             Ok(p.session

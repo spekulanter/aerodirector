@@ -98,6 +98,18 @@ tools that read.
 Music comes from Codex's own Sound skill. It saves its file through `node_repl`, a helper
 Codex brings along, so that one stays on while it makes music.
 
+Making sound therefore allows Codex more than directing does. So the descriptions an AI writes for
+it are cut down to plain words first (no paths, addresses, quotes or line breaks), what it answers
+is never handed on to the AI that asked, and everything the Sound skill does not need is off.
+
+## Films from other people
+
+A film file names its videos and sounds. Before anything uses such a path, `apps/desktop/src/places.rs`
+judges it by its text: drives of this computer are fine, network servers only when the person took
+videos or films from them before. Anything else is looked for beside the film and shown as missing.
+FFmpeg opens local files only (`-protocol_whitelist file`). The conversation ids a film keeps are
+used only when they look like ids, so they cannot become options of an AI program.
+
 GPT and Claude are started as the programs already installed on the computer, with the sign-in kept
 by those programs. The app never reads it. Each request gets its own short-lived tool server on this
 computer, all other tools of the program are switched off, and it works in an empty folder. Models

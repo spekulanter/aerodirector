@@ -281,7 +281,15 @@ impl Studio {
         for encoder in encoders {
             let mut command = quiet_command(&self.places.ffmpeg);
             command
-                .args(["-v", "error", "-nostdin", "-y", "-i"])
+                .args([
+                    "-v",
+                    "error",
+                    "-nostdin",
+                    "-y",
+                    "-protocol_whitelist",
+                    "file",
+                    "-i",
+                ])
                 .arg(from);
             if !has_sound {
                 command.args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]);
@@ -316,7 +324,7 @@ impl Studio {
             command
                 .args(["-v", "error", "-nostdin", "-y", "-ss"])
                 .arg(format!("{}.{:03}", at / 1000, at % 1000))
-                .arg("-i")
+                .args(["-protocol_whitelist", "file", "-i"])
                 .arg(video)
                 .args(["-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "4"])
                 .arg(picture);
@@ -326,7 +334,15 @@ impl Studio {
         }
         let mut command = quiet_command(&self.places.ffmpeg);
         command
-            .args(["-v", "error", "-nostdin", "-y", "-i"])
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-y",
+                "-protocol_whitelist",
+                "file",
+                "-i",
+            ])
             .arg(video)
             .args(["-vf", "scale=640:-2,fps=30", "-c:v", "libx264"])
             .args([

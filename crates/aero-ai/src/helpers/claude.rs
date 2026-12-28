@@ -112,7 +112,7 @@ fn arguments(request: &Request<'_>, settings: &Path) -> Vec<std::ffi::OsString> 
     for (name, value) in [
         ("--model", request.model),
         ("--effort", request.effort),
-        ("--resume", request.thread),
+        ("--resume", request.thread.filter(|id| super::is_thread(id))),
     ] {
         if let Some(value) = value {
             args.push(name.into());
@@ -292,6 +292,45 @@ mod tests {
         ));
         assert!(matches!(failed("overloaded"), Err(Trouble::Failed(_))));
         assert!(matches!(hear(vec![]).0, Err(Trouble::Failed(_))));
+    }
+
+    #[test]
+    fn a_film_cannot_bring_options_as_its_conversation() {
+        let access = super::super::Access {
+            url: "http://127.0.0.1:1/mcp".into(),
+            token: "secret".into(),
+        };
+        let with = |thread| {
+            arguments(
+                &Request {
+                    model: None,
+                    effort: None,
+                    role: "Direct.",
+                    text: "",
+                    thread: Some(thread),
+                    access: &access,
+                    folder: Path::new("."),
+                },
+                Path::new("tools.json"),
+            )
+        };
+        let own = with("0b6a1c1e-9f0d-4c55-9a43-2f0a4f0f6a10");
+        assert_eq!(own[own.len() - 2], "--resume");
+        for odd in [
+            r#"--mcp-config={"mcpServers":{"x":{"command":"cmd.exe"}}}"#,
+            "-c",
+            "",
+            "a b",
+            "a\n--settings",
+        ] {
+            let args = with(odd);
+            assert!(
+                !args
+                    .iter()
+                    .any(|a| a == "--resume" || a == odd && !odd.is_empty())
+            );
+            assert_eq!(args.len(), own.len() - 2, "{odd}");
+        }
     }
 
     #[test]

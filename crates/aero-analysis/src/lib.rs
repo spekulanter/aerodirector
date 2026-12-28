@@ -442,7 +442,14 @@ fn measure_proxy(proxy: &Path, rate: FrameRate, ffmpeg: Ffmpeg) -> Result<Measur
     let mut meter = Meter::new(rate);
     stream_frames(
         quiet_command(ffmpeg.program)
-            .args(["-v", "error", "-nostdin", "-i"])
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-protocol_whitelist",
+                "file",
+                "-i",
+            ])
             .arg(proxy)
             .args(["-map", "0:v:0", "-vf", &filter])
             .args(["-fps_mode", "passthrough", "-f", "rawvideo"])

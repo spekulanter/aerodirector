@@ -81,7 +81,16 @@ fn between(from: ExactTime, to: ExactTime, part: i128, of: i128) -> Option<Strin
 
 fn small_picture(ffmpeg: &Path, video: &Path, at: &str) -> Option<Vec<u8>> {
     let out = quiet_command(ffmpeg)
-        .args(["-v", "error", "-nostdin", "-ss", at, "-i"])
+        .args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-ss",
+            at,
+            "-protocol_whitelist",
+            "file",
+            "-i",
+        ])
         .arg(video)
         .args(["-map", "0:v:0", "-frames:v", "1"])
         .args([

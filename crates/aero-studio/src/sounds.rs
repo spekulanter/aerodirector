@@ -252,7 +252,14 @@ impl Studio {
             return Some(known);
         }
         let out = quiet_command(&self.places().ffmpeg)
-            .args(["-v", "error", "-nostdin", "-i"])
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-protocol_whitelist",
+                "file",
+                "-i",
+            ])
             .arg(path)
             .args(["-map", "0:a:0", "-ac", "1", "-ar", &RATE.to_string()])
             .args(["-t", &MAX_SECONDS.to_string(), "-f", "f32le", "-"])
@@ -307,7 +314,14 @@ impl Studio {
         let wanted = if tie == Tie::Moment { EVENT_DB } else { AIR_DB };
         let gain = (wanted - heard.loud_tenths as f32 / 10.0).clamp(-MOST_GAIN_DB, MOST_GAIN_DB);
         let out = quiet_command(&self.places().ffmpeg)
-            .args(["-v", "error", "-nostdin", "-i"])
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-protocol_whitelist",
+                "file",
+                "-i",
+            ])
             .arg(made)
             .args(["-map", "0:a:0", "-af"])
             .arg(format!(

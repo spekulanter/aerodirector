@@ -574,6 +574,8 @@ fn build_spec_with_decode(
         args.extend([
             "-ss".into(),
             midpoint_seek(s.source_first_frame, m.frame_rate.num, m.frame_rate.den)?.into(),
+            "-protocol_whitelist".into(),
+            "file".into(),
             "-i".into(),
             absolute(&p).into_os_string(),
         ]);
@@ -581,7 +583,8 @@ fn build_spec_with_decode(
     // Add BGM file as additional input when present and audio is included.
     let sound = script::has_sound(settings, audio, bgm);
     if let Some(bgm_spec) = bgm.filter(|_| sound) {
-        args.extend(["-i".into(), absolute(&bgm_spec.file_path).into_os_string()]);
+        args.extend(["-protocol_whitelist", "file", "-i"].map(OsString::from));
+        args.push(absolute(&bgm_spec.file_path).into_os_string());
     }
     let script = script::build(graph, media, resolver, settings, decode_mode, audio, bgm)?;
     let script_path = absolute(script_path);
