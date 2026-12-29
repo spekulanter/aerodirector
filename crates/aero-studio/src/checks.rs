@@ -4,7 +4,10 @@
 use crate::Studio;
 use aero_analysis::shots::ShotKind;
 use aero_api::{ProjectSession, ShotRole};
-use aero_core::time::{FrameRate, SeqTime};
+use aero_core::{
+    model::TransitionKind,
+    time::{FrameRate, SeqTime},
+};
 use aero_media::runner::quiet_command;
 use aero_planner::{FilmShot, is_smooth};
 use aero_render::{OutputResolution, RenderGraph, RenderSegment};
@@ -51,6 +54,8 @@ fn list(clips: &[String]) -> String {
 
 /// Shots whose lengths differ less than this look like a slide show, in percent.
 const VARIED: u64 = 28;
+/// The same for films of a few long views, 6 seconds each or more.
+const VARIED_VIEWS: u64 = 15;
 
 /// How much shot lengths differ from their average, in percent of it. Films of
 /// a few shots have no rhythm to speak of.
@@ -59,6 +64,30 @@ fn variety(lengths: &[u64]) -> Option<u64> {
     let whole: u64 = lengths.iter().sum();
     let off: u64 = lengths.iter().map(|n| (n * count).abs_diff(whole)).sum();
     (whole > 0).then(|| off * 100 / (whole * count))
+}
+
+/// Longest part of a lively film without a calm shot, in seconds.
+const BREATHLESS: i64 = 18;
+
+/// The longest run of frames in which no shot is calm: long enough to look
+/// around, not sped up. `None` for films too short to need a rest.
+fn breathless(shots: &[(u64, bool)], rate: FrameRate) -> Option<u64> {
+    let (num, den) = rate.fps();
+    let second = |tenths: i64| u64::try_from(num * tenths / (den * 10).max(1)).unwrap_or(0);
+    let whole: u64 = shots.iter().map(|s| s.0).sum();
+    if whole < second(200) {
+        return None;
+    }
+    let (mut now, mut longest) = (0, 0);
+    for (frames, hurried) in shots {
+        if *frames >= second(25) && !hurried {
+            now = 0;
+        } else {
+            now += frames;
+            longest = longest.max(now);
+        }
+    }
+    Some(longest)
 }
 
 /// Tenths of a second as text.
@@ -242,16 +271,38 @@ pub fn check_film(
             lengths.iter().copied().min().unwrap_or(0),
             lengths.iter().copied().max().unwrap_or(0),
         );
+        let whole: u64 = lengths.iter().sum();
+        let views =
+            i128::from(whole) * i128::from(den) >= i128::from(num) * 6 * lengths.len() as i128;
+        let least = if views { VARIED_VIEWS } else { VARIED };
         checks.push(Check::new(
             "rhythm changes",
-            variety >= VARIED,
-            format!("shot lengths differ from their average by {VARIED}% or more"),
+            variety >= least,
+            format!("shot lengths differ from their average by {least}% or more"),
             format!(
                 "{variety}%, shots from {} to {}",
                 seconds(rate, short),
                 seconds(rate, long)
             ),
             "nearly equal shots are boring: hold the best pictures 6 s or longer and cut runs of 1 to 2 s between them; make_film without `seconds` for the shots does this by itself",
+        ));
+    }
+
+    let pace: Vec<(u64, bool)> = segments
+        .iter()
+        .map(|s| {
+            // A town as a model has to be fast.
+            let hurried = s.speed_pct > 100 && s.effect != aero_core::style::ClipEffect::Miniature;
+            (s.frame_count, hurried)
+        })
+        .collect();
+    if let Some(run) = breathless(&pace, rate) {
+        checks.push(Check::new(
+            "calm shots between the fast ones",
+            i128::from(run) * i128::from(den) <= i128::from(num * BREATHLESS),
+            format!("no more than {BREATHLESS} s without one"),
+            seconds(rate, run),
+            "a film that only rushes tires: put a shot with a quiet camera at normal speed there, 3 to 5 s long",
         ));
     }
 
@@ -392,10 +443,21 @@ pub fn check_film(
         let under = aero_render::music_frames(&graph, media);
         let first = ms(under.start.max(fades));
         let last = ms(under.end.min(graph.total_frames.saturating_sub(tail)));
+        // A blend through black is meant to be black in the middle.
+        let blends: Vec<(u64, u64)> = segments
+            .iter()
+            .filter(|s| s.transition_kind == TransitionKind::FadeBlack)
+            .map(|s| {
+                let at = u64::try_from(s.sequence_first_frame).unwrap_or(0);
+                (ms(at), ms(at + s.transition_in_frames))
+            })
+            .collect();
+        let meant = |from: u64, to: u64| blends.iter().any(|b| from + 50 >= b.0 && to <= b.1 + 50);
         let black: Vec<String> = seen
             .black
             .iter()
             .filter(|(from, to)| *to > first + 100 && *from + 100 < last)
+            .filter(|(from, to)| !meant(*from, *to))
             .map(|(from, to)| {
                 format!(
                     "{}.{}-{}.{} s",
@@ -506,6 +568,20 @@ fn watch(studio: &Studio, video: &Path) -> Seen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_film_that_only_rushes_is_found() {
+        let rate = FrameRate::Fps30;
+        let run = |n: usize| vec![(30, true); n];
+        // Half a minute of short and sped-up shots.
+        assert_eq!(breathless(&run(30), rate), Some(900));
+        // The same with a calm shot in the middle.
+        let film = [run(13), vec![(120, false)], run(13)].concat();
+        assert_eq!(breathless(&film, rate), Some(390));
+        // A long shot that races is no rest, a short calm one neither.
+        assert_eq!(breathless(&[(600, true), (60, false)], rate), Some(660));
+        assert_eq!(breathless(&run(10), rate), None);
+    }
 
     #[test]
     fn nearly_equal_shots_are_found() {

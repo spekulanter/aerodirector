@@ -254,7 +254,20 @@ pub struct Answer {
     pub pictures: Vec<String>,
 }
 
+/// Asks, and asks again when the app says that it is still at work, as a busy
+/// computer makes it do.
 pub async fn ask(c: &Client, tool: &'static str, args: Value) -> Answer {
+    let mut answer = ask_once(c, tool, args.clone()).await;
+    for _ in 0..5 {
+        if !answer.value.to_string().contains("; call again") {
+            break;
+        }
+        answer = ask_once(c, tool, args.clone()).await;
+    }
+    answer
+}
+
+async fn ask_once(c: &Client, tool: &'static str, args: Value) -> Answer {
     let args = args.as_object().cloned().unwrap_or_default();
     let result = c
         .call_tool(CallToolRequestParams::new(tool).with_arguments(args))

@@ -4,7 +4,7 @@
     "name": "Filmová",
     "about": "Orchester, ktorý pomaly rastie k veľkému vrcholu. Hory, hrady, veľké výhľady.",
     "tempo": [84, 98],
-    "templates": ["odhalenie", "filmova-drama"],
+    "templates": ["velke-vyhlady", "odhalenie", "filmova-drama"],
     "brief": "Cinematic orchestral score for wide aerial views: soft strings and a lone horn at the start, pulsing low strings in the build, then full orchestra with deep drums at the high point, and a long ringing last chord."
   },
   {
@@ -28,7 +28,7 @@
     "name": "Chillout",
     "about": "Mäkký pomalý rytmus a teplé elektrické piano. Podvečer, dvor, voda.",
     "tempo": [80, 94],
-    "templates": ["zlata-hodina", "spomienky"],
+    "templates": ["zlata-hodina", "velke-vyhlady", "spomienky"],
     "brief": "Warm chillout for a summer evening: mellow electric piano, round bass, soft laid-back drums with brushed hats, a gentle guitar phrase, vinyl warmth. Relaxed groove that gets a little fuller at the high point and ends softly."
   },
   {
@@ -68,7 +68,7 @@
     "name": "Hory a dedina",
     "about": "Drevená píšťala, husle a gitara. Naše dediny, salaše a kopce.",
     "tempo": [74, 96],
-    "templates": ["cestovatelsky-dennik", "pokojna-krajina"],
+    "templates": ["velke-vyhlady", "cestovatelsky-dennik", "pokojna-krajina"],
     "brief": "Gentle Central European folk colours in a modern film setting: a deep wooden shepherd's flute, solo violin, cimbalom touches, fingerpicked guitar and warm strings. Homely and wide, a simple singable melody that blooms at the high point, a quiet flute at the end."
   },
   {

@@ -1,12 +1,12 @@
 import { useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { useFilm } from '../film/FilmProvider.tsx';
-import { applyRecipe, nearestCut, RECIPES } from '../film/effects.ts';
+import { applyRecipe, nearestCut, OFFERED_EFFECTS, RECIPES } from '../film/effects.ts';
 import type { Recipe, RecipeId } from '../film/effects.ts';
 import { slowest } from '../film/edit.ts';
 import { clipAt, RAMPS } from '../film/model.ts';
 import type { Clip, ReadyRamp } from '../film/model.ts';
-import { EFFECTS, MOTIONS } from '../player/effects.ts';
+import { MOTIONS } from '../player/effects.ts';
 import type { Look } from '../player/grade.ts';
 import { TRANSITION_GROUPS } from '../player/transitions.ts';
 import type { Transition } from '../player/transitions.ts';
@@ -22,7 +22,7 @@ const TRANSITION_TILES = TRANSITION_GROUPS.map(({ id, items }) => ({
 }));
 const MOTION_TILES = MOTIONS.map((motion) => ({ motion, recipe: { motion } }));
 const SPEED_TILES = [50, 100, 150, 200, 400].map((percent) => ({ percent, recipe: { percent } }));
-const EFFECT_TILES = EFFECTS.map((effect) => ({ effect, recipe: { effect } }));
+const EFFECT_TILES = OFFERED_EFFECTS.map((effect) => ({ effect, recipe: { effect } }));
 const RAMP_TILES = RAMPS.map((ramp) => ({ ramp, recipe: { ramp } }));
 const RAMP_SIGNS: Record<ReadyRamp, string> = { none: '→', speed_up: '↗', slow_down: '↘', dip: '↘↗', surge: '↗↘', freeze: '❚❚' };
 const RECIPE_IDS = Object.keys(RECIPES) as RecipeId[];

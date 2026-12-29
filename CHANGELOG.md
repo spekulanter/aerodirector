@@ -11,16 +11,21 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 - **Priečinok na filmy** si vieš zvoliť, napríklad na väčšom disku. Doterajšie filmy ostanú tam, kde sú.
 - **Čo má mať každý nový film:** dĺžka, tempo, efekty, zvuky strihu, dátum a podpis.
 - **Prechod priamo na strihu.** Medzi každými dvoma zábermi je tlačidlo, ktoré ukáže všetky prechody na tvojich záberoch. Funguje v Rýchlom strihu aj v Štúdiu.
-- **Tri nové prechody:** Do rytmu (obraz vletí do druhého a na údere jemne odskočí), Prelet do obrazu a Prelínanie so zoomom.
+- **Štyri nové prechody:** Bleskový nájazd (obraz sa prudko priblíži a ďalší hneď pokojne stojí), Do rytmu (obraz vletí do druhého a na údere mäkko dosadne), Prelet do obrazu a Prelínanie so zoomom.
+- **Nový štýl Veľké výhľady** na hory, vodu a širokú krajinu: dlhé pokojné zábery, medzi nimi bleskový nájazd a tichý koniec.
 - **Zvukové stopy vždy na očiach.** Časová os ukazuje hudbu, zvuky a zvuky strihu aj vtedy, keď sú prázdne, a každá má tlačidlo na pridanie. Na bežné zvuky, napríklad auto, vtáky alebo vodu, stačí kliknúť.
 
 ### Opravené
 - **Po zavretí sa appka nedala znova otvoriť.** Ostala bežať bez okna. Teraz sa zavretím naozaj ukončí, najprv uloží poslednú zmenu, a ak práve beží export alebo pracuje AI, spýta sa.
-- **Niektoré filmy sa nezložili**, keď záber siahal po úplný koniec videa z dronu Fimi.
+- **Zrýchlené a spomalené zábery sa vo filme netrasú.** Pri rýchlostiach ako 150 alebo 250 % a pri plynulej zmene rýchlosti obraz poskakoval. Teraz ide plynulo a má prirodzenú pohybovú neostrosť.
+- **Farby záberov sa pri výbere naozaj porovnávajú**, preto vo filme nestoja vedľa seba dva zábery tej istej lúky. Appka kvôli tomu staršie videá raz premeria znova.
+- **Niektoré filmy sa nezložili**, keď záber siahal po úplný koniec videa z dronu Fimi, alebo keď po efekte Miniatúra nasledoval mäkký prechod.
 
 ### Zmenené
 - **Film sa otvorí tam, kde si skončil:** v rovnakom režime, na rovnakom mieste a s rovnakými voľbami.
-- **Strih už nie je rovnomerný.** Dlhé zábery sa striedajú s krátkymi, pred vrcholom hudby sa strih zrýchľuje a najlepší záber dostane viac času. V živších štýloch zábery preletia a na dôležitom mieste spomalia.
+- **Strih už nie je rovnomerný.** Dlhé zábery sa striedajú s krátkymi, pred vrcholom hudby sa strih zrýchľuje a najlepší záber dostane viac času. V živších štýloch zábery preletia a na dôležitom mieste spomalia, a medzi rýchlymi vždy príde pokojný záber.
+- **Pulz a Otras sa už nepoužívajú.** Obraz pri nich poskakoval na každý úder. Zmizli z ponuky, staré filmy s nimi sa prehrajú ako predtým.
+- **Štýly Odhalenie a Spomienky sú pokojnejšie**, zábery v nich dostali viac času.
 - **AI režisér si najprv zvolí nápad**, okolo ktorého film postaví, a kontrola filmu odhalí strih, ktorý je príliš rovnomerný.
 - **Prechody sadnú na úder hudby.** Nový obraz príde presne na úder, predtým prišiel o kúsok neskôr.
 - **V Rýchlom strihu sa filmom posúvaš ťahaním** rovnako ako v Štúdiu. Vybraný záber presunieš za úchyt v jeho rohu.

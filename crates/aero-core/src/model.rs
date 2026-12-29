@@ -140,11 +140,14 @@ pub enum TransitionKind {
     Portal,
     /// Both pictures come closer while one melts into the other.
     ZoomBlend,
+    /// A violent rush into the picture, a hard cut, and the next one comes to
+    /// rest. Over in a third of a second.
+    ZoomPunch,
 }
 
 impl TransitionKind {
     /// Every transition, for tests and pickers.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::Fade,
         Self::WipeLeft,
         Self::WipeRight,
@@ -176,16 +179,25 @@ impl TransitionKind {
         Self::BeatZoom,
         Self::Portal,
         Self::ZoomBlend,
+        Self::ZoomPunch,
     ];
 
     /// How far into a transition the eye sees the change, in percent. A
     /// transition that starts this much before a beat changes the picture on it.
     pub const fn change_pct(self) -> u64 {
         match self {
-            Self::BeatZoom => 40,
+            Self::BeatZoom | Self::ZoomPunch => 40,
             // The next clip only begins to show here.
             Self::Portal => 60,
             _ => 50,
+        }
+    }
+
+    /// The longest that still looks right, in milliseconds.
+    pub const fn longest_ms(self) -> u64 {
+        match self {
+            Self::ZoomPunch => 340,
+            _ => 2000,
         }
     }
 
@@ -224,7 +236,8 @@ impl TransitionKind {
             | Self::Glitch
             | Self::BeatZoom
             | Self::Portal
-            | Self::ZoomBlend => return None,
+            | Self::ZoomBlend
+            | Self::ZoomPunch => return None,
         })
     }
 }

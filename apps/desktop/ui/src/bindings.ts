@@ -2182,7 +2182,12 @@ export type TransitionKind = "fade" | "wipeleft" | "wiperight" | "wipeup" | "wip
 /**
  * Both pictures come closer while one melts into the other.
  */
-"zoomblend"
+"zoomblend" |
+/**
+ * A violent rush into the picture, a hard cut, and the next one comes to
+ * rest. Over in a third of a second.
+ */
+"zoompunch"
 /**
  * A point of the volume curve. Between two points the level goes straight.
  */

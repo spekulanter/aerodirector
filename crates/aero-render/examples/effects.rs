@@ -143,7 +143,7 @@ fn main() {
     };
     for kind in TransitionKind::ALL {
         render(format!("cut-{kind:?}"), &|s| {
-            s.transition_in_frames = 15;
+            s.transition_in_frames = (kind.longest_ms() * 30 / 1000).min(15);
             s.transition_kind = kind;
         });
     }

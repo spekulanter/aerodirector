@@ -63,6 +63,7 @@ export const TRANSITION_KIND_LABELS: Record<TransitionKind, string> = {
   beatzoom: 'Beat zoom',
   portal: 'Portal',
   zoomblend: 'Zoom blend',
+  zoompunch: 'Zoom punch',
 };
 
 export type TransitionPresetAction =

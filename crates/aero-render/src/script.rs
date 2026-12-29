@@ -167,7 +167,12 @@ pub(crate) fn build(
         && (needs_software_frames(graph, &videos)
             || settings.output().is_some()
             || videos.iter().any(|m| m.frame_rate != graph.frame_rate)
-            || graph.segments.iter().any(RenderSegment::is_uneven))
+            || graph.segments.iter().any(RenderSegment::is_uneven)
+            || graph
+                .segments
+                .iter()
+                .zip(&videos)
+                .any(|(s, m)| falls_between(s, m, graph.frame_rate)))
     {
         return Err(RenderError::IncompatibleDecodeMode(decode_mode));
     }
@@ -219,7 +224,12 @@ pub(crate) fn build(
             };
             let mut chain = picture_chain(segment, video, &style, tail, table.as_deref(), &shown);
             if let Some(more) = effects::finish(segment.effect, i, &shown, &mut files) {
-                chain.push_str(&format!(",{more}"));
+                // A second picture inside an effect leaves another time base, and a
+                // blend refuses clips that count time in different ways.
+                chain.push_str(&format!(
+                    ",{more},settb={}/{}",
+                    graph.frame_rate.den, graph.frame_rate.num
+                ));
             }
             chain
         };
@@ -371,7 +381,9 @@ fn picture_chain(
 ) -> String {
     let ((width, height), rate, pixels) = (style.size, style.rate, style.pixels);
     let span = s.source_end_frame - s.source_first_frame;
-    let extra = extra_source_frames(s, m, rate, tail);
+    let flows = falls_between(s, m, rate);
+    // The last picture of a clip that flows leans on the frame after it.
+    let extra = extra_source_frames(s, m, rate, tail + if flows { 2 } else { 0 });
     // A digital move enlarges the picture, so it starts from more pixels when
     // the source has them.
     let camera = effects::camera(s.motion, s.effect, shown);
@@ -397,12 +409,19 @@ fn picture_chain(
             "scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
         )
     };
+    let (num, den) = (rate.num, rate.den);
+    let timed = if flows {
+        format!(
+            "format={pixels},framerate=fps={}/{den}:interp_start=0:interp_end=255:flags=0,tmix=frames=2,select='mod(n,2)',setpts=N*{den}/({num}*TB),fps={num}/{den}",
+            i64::from(num) * 2
+        )
+    } else {
+        format!("fps={num}/{den},format={pixels}")
+    };
     let mut chain = format!(
-        "trim=end_frame={},setpts={},{fitted},fps={}/{},format={pixels}",
+        "trim=end_frame={},setpts={},{fitted},{timed}",
         span + extra,
         video_setpts(s, m.frame_rate),
-        rate.num,
-        rate.den,
     );
     let frames = s.frame_count + tail;
     let held = if s.ramp == SpeedRamp::Freeze {
@@ -412,7 +431,7 @@ fn picture_chain(
     };
     // A clip that ends inside a frame of its video would play all of that
     // frame, at quarter speed four frames of the film.
-    let held = held + if s.is_uneven() { 4 } else { 0 };
+    let held = held + if s.is_uneven() || flows { 4 } else { 0 };
     if held > 0 {
         // The last frame is held when the source ends before the transition.
         chain.push_str(&format!(
@@ -431,6 +450,24 @@ fn picture_chain(
         ));
     }
     chain
+}
+
+/// Whether pictures of the film fall between frames of the video. Taking the
+/// nearest frame then skips now one and now two of them, and a steady flight
+/// trembles. Such clips are shown as a camera would film them at that speed:
+/// every picture is the mean of two moments, each mixed from its neighbours.
+fn falls_between(s: &RenderSegment, m: &MediaDescriptor, rate: Rational32) -> bool {
+    if s.ramp == SpeedRamp::Freeze || s.ramp.speeds().len() > 1 {
+        return true;
+    }
+    if s.speed_pct == 100 {
+        return false;
+    }
+    let step = i128::from(s.speed_pct) * i128::from(m.frame_rate.num) * i128::from(rate.den);
+    let whole = 100 * i128::from(m.frame_rate.den) * i128::from(rate.num);
+    // 30 pictures a second in a film of 29.97 are close enough.
+    let off = (step % whole).min(whole - step % whole);
+    off * 50 > whole
 }
 
 /// Source frames after the clip's out point that the transition can use.

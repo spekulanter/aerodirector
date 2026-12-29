@@ -114,7 +114,7 @@ fn main() {
             );
         }
         println!(
-            "{:<10}{:<8}{:>5} frames {:>4}% {:<10} score {:<4} {:?} {:?} {} {:?}",
+            "{:<10}{:<8}{:>5} frames {:>4}% {:<10} score {:<4} {:?} {:?} {} {:?} {:?}",
             clip.act,
             clip.shot,
             clip.frames,
@@ -124,7 +124,8 @@ fn main() {
             clip.ramp,
             clip.motion,
             clip.transition_frames,
-            clip.transition
+            clip.transition,
+            clip.effect
         );
     }
     println!(

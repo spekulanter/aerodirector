@@ -10,7 +10,7 @@
     {"name": "closing", "share": 16, "beats": [8], "roles": ["closing"], "moves": ["pull_out", "still"], "hard_cuts": 0, "transitions": ["dissolve"]}
   ],
   "look": "cool_teal", "look_strength": 85, "grain": 6, "vignette": 16, "bars": "wide",
-  "fade_in_ms": 800, "fade_out_ms": 1600, "still_motion": true, "ramp_into_peak": true, "flights": 4,
+  "fade_in_ms": 800, "fade_out_ms": 1600, "still_motion": true, "ramp_into_peak": true, "flights": 4, "rests": 4,
   "accents": "soft",
   "title": {"style": "bold", "position": "lower_left"}
 }

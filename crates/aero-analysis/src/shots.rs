@@ -107,6 +107,9 @@ pub struct Shot {
     /// Positive for red and yellow light, negative for blue; 0 is gray.
     #[serde(default)]
     pub warmth: i16,
+    /// Positive for green, negative for purple; 0 is gray.
+    #[serde(default)]
+    pub green: i16,
     /// Sharp frame that represents the shot.
     pub key_frame: u64,
     /// Coarse 16 x 9 gray picture of the key frame, two hex digits per cell.
@@ -335,6 +338,7 @@ fn rate_shot(samples: &[SampleMetrics], fingerprints: &[String], from: u64, to: 
         issues,
         light: u8::try_from(mean_of(|s| i64::from(s.mean_luma))).unwrap_or(0),
         warmth: i16::try_from(mean_of(|s| i64::from(s.warmth))).unwrap_or(0),
+        green: i16::try_from(mean_of(|s| i64::from(s.green))).unwrap_or(0),
         key_frame: key.map_or(from, |(_, s)| s.frame_index),
         fingerprint: key
             .and_then(|(i, _)| fingerprints.get(*i))

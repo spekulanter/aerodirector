@@ -178,6 +178,30 @@ fn speed_retimes_picture_and_sound() {
 }
 
 #[test]
+fn a_speed_between_frames_is_mixed_and_a_whole_one_is_not() {
+    let script = |speed: u32, ramp: SpeedRamp| {
+        let mut s = segment(0, 0);
+        (s.speed_pct, s.ramp) = (speed, ramp);
+        s.source_end_frame = s.source_first_frame + i64::from(speed) * 3 / 10;
+        silent(&graph(vec![s])).graph
+    };
+    for (speed, ramp) in [
+        (150, SpeedRamp::None),
+        (250, SpeedRamp::None),
+        (50, SpeedRamp::None),
+        (200, SpeedRamp::Dip),
+        (100, SpeedRamp::Freeze),
+    ] {
+        let script = script(speed, ramp);
+        assert!(script.contains("framerate=fps=60/1:"), "{speed}: {script}");
+        assert!(script.contains("tpad=stop_mode=clone"), "{speed}");
+    }
+    for speed in [100, 200, 300] {
+        assert!(!script(speed, SpeedRamp::None).contains("framerate"));
+    }
+}
+
+#[test]
 fn each_mix_of_colours_is_one_table_applied_before_the_cut() {
     let mut warm = segment(1, 0);
     warm.look = CreativeLook::GoldenHour;

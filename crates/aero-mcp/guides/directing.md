@@ -28,6 +28,10 @@ Then give the film three set pieces, not more: places where the edit itself does
 ## Rhythm: never equal shots
 Nearly equal lengths are the surest way to bore people, and `check_film` measures it. Think in phrases, as music does: long, short, short, longer. Before the high point shots get shorter and shorter; on it the best one stays. A calm film varies from 3 to 9 seconds, a lively one from half a second to 6. `make_film` does this by itself when you leave out `seconds` of the shots; give a length only to a shot that needs one, for example the hero.
 
+Fast is only fast next to slow. Every 10 to 15 seconds of a lively film hold one calm shot for 3 to 5 seconds at normal speed, with a quiet camera, and let the runs of short and sped-up shots stand around it. Never make the picture shake or jump for effect.
+
+Mountains, water and wide land ask for the opposite: few shots of 8 to 15 seconds, each a different height or direction, joined by `zoompunch` between two wide views and by a dissolve when the place changes. Begin near people or a building and pull away until the land opens; let one departure race and slow down; end small and quiet and go to black.
+
 ## Order
 - Go from one idea to the next: far to near, low to high, morning to evening, road to destination.
 - Neighbours should differ in size or subject, but the direction of movement may continue.

@@ -55,6 +55,7 @@ impl Join<'_> {
             T::BeatZoom => self.beat_zoom(),
             T::Portal => self.portal(),
             T::ZoomBlend => self.zoom_blend(),
+            T::ZoomPunch => self.zoom_punch(),
             _ => self.blur(),
         }
     }
@@ -239,16 +240,30 @@ impl Join<'_> {
         )
     }
 
-    /// Rushes into the first picture; the second one lands, goes a little too
-    /// far and settles.
+    /// Rushes into the first picture; the second one comes to rest softly.
     fn beat_zoom(&mut self) -> Vec<String> {
         let i = self.index;
         let mut steps = vec![
             self.zoomed(&format!("ja{i}"), &format!("jp{i}"), RUSH_IN, None),
-            self.zoomed(&format!("jb{i}"), &format!("jq{i}"), BOUNCE, None),
+            self.zoomed(&format!("jb{i}"), &format!("jq{i}"), LANDING, None),
         ];
         steps.extend(self.blend_of(["jp", "jq"], (0.34, 0.48), &format!("[jo{i}]")));
         steps
+    }
+
+    /// Four frames of a violent rush into the first picture, a hard cut, and the
+    /// second one comes to rest from a little further away.
+    fn zoom_punch(&mut self) -> Vec<String> {
+        let i = self.index;
+        // The same frame as in the preview.
+        let cut = ((self.frames * 2 + 2) / 5).clamp(1, self.frames - 1);
+        vec![
+            self.zoomed(&format!("ja{i}"), &format!("jp{i}"), PUNCH, None),
+            self.zoomed(&format!("jb{i}"), &format!("jq{i}"), REST, None),
+            format!("[jp{i}]trim=end_frame={cut}[jc{i}]"),
+            format!("[jq{i}]trim=start_frame={cut},setpts=PTS-STARTPTS[jd{i}]"),
+            format!("[jc{i}][jd{i}]concat=n=2:v=1:a=0,{}[jo{i}]", self.fps()),
+        ]
     }
 
     /// Both cameras fly forward and the pictures melt into each other.
@@ -433,8 +448,9 @@ impl Join<'_> {
 
 // Scales of the zooming cameras. `P` is the part of the transition that passed.
 const RUSH_IN: &str = "pow(2.1,pow(min(1,P/0.48),2))";
-const BOUNCE: &str =
-    "(1-0.4*exp(-2.3*max(0,P-0.3)/0.7)*cos(5.3*max(0,P-0.3)/0.7)*(1-max(0,P-0.3)/0.7))";
+const LANDING: &str = "(1-0.4*exp(-2.6*max(0,P-0.3)/0.7)*(1-max(0,P-0.3)/0.7))";
+const PUNCH: &str = "pow(4.2,pow(min(1,P/0.4),2))";
+const REST: &str = "(1-0.1*pow(1-max(0,P-0.4)/0.6,2))";
 const AWAY: &str = "(1+0.38*P*P)";
 const CLOSER: &str = "(1-0.24*pow(1-P,2))";
 const EASED: &str = "(P*P*(3-2*P))";

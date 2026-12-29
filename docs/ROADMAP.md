@@ -135,7 +135,8 @@ and an AI director that can do everything both can.
       and own ones: from a video, or from a short film made in the Studio; renamed, moved, deleted.
 - [ ] The owner has tried it on real projects; then the old screens and calculators go.
 - [x] Effects kit: whip pan, zoom blur, spin, blur, light leak and glitch transitions, five clip
-      effects (beat pulse, beat shake, miniature, dream, sunlight), five speed ramps with a freeze
+      effects (miniature, dream, sunlight; beat pulse and shake only play in old films, the owner
+      found them bad), five speed ramps with a freeze
       frame, snap zoom and horizon roll, five more templates (13 in all). The preview draws the same
       formulas as the export (`player/effects.ts` and `aero-render/src/effects.rs`, `joins.rs`).
 - [x] Music in parts with a volume curve, and a second track with the sounds of what the pictures
@@ -144,7 +145,7 @@ and an AI director that can do everything both can.
       (`crates/aero-music/src/accents.rs`) that stay on their cuts, and the breath before a drop
       (music behind a wall, a rise, a hit). Learnt from a professional showreel together with
       cutting by contrast, ending where the film began and a name over the last picture; the
-      Showreel template does all of it, the others as much as suits them (14 templates in all).
+      Showreel template does all of it, the others as much as suits them (15 templates in all).
       A breath comes only where the music is strong after the cut (energy of the beats), and muffled
       music goes with its cut when the film changes.
 - [x] Padding in the sound mix has a fixed end; without one FFmpeg now and then never finished.
@@ -158,8 +159,13 @@ and an AI director that can do everything both can.
 - [x] Shot lengths come in phrases of long and short (`crates/aero-planner/src/rhythm.rs`), faster
       towards the high point; some shots race and slow down on their subject; a transition changes
       the picture on the beat, not after it. `check_film` finds films with nearly equal shots.
-- [x] Three transitions that travel into the next picture (beatzoom, portal, zoomblend), a button on
+- [x] Four transitions that travel into the next picture (beatzoom, portal, zoomblend and zoompunch,
+      measured on a film the owner cut by hand, like the template Veľké výhľady), a button on
       every cut in both modes, and sound tracks that are there before they hold a sound.
+- [x] Lively films rest: `rests` in a template places calm shots between the fast ones, and
+      `check_film` finds films that only rush. Neighbours never share light and colours.
+- [x] Speeds that fall between frames are mixed like a camera shutter does (`falls_between` in
+      `crates/aero-render/src/script.rs`); taking the nearest frame made the picture tremble.
 - [ ] Stabilisation, frame interpolation for slow motion.
 - [x] An installer for one person without administrator rights, one running copy, and updates from the
       normal releases on GitHub (`apps/desktop/src/update.rs`, `.github/workflows/release.yml`).

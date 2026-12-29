@@ -1,6 +1,7 @@
 /** Ways from one shot to the next, the same as in the export. */
 export const TRANSITIONS = [
   'none',
+  'zoom_punch',
   'beat_zoom',
   'portal',
   'zoom_through',

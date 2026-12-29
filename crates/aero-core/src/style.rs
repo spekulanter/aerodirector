@@ -171,6 +171,12 @@ pub enum ClipEffect {
 }
 
 impl ClipEffect {
+    /// The picture jumps on every beat, which looks like a fault. Films that
+    /// have it still play, but nothing puts it into a film any more.
+    pub fn jolts(self) -> bool {
+        matches!(self, Self::Pulse | Self::Shake)
+    }
+
     pub const ALL: [Self; 6] = [
         Self::None,
         Self::Pulse,

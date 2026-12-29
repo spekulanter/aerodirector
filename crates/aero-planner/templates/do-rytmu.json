@@ -1,16 +1,16 @@
 {
   "id": "do-rytmu", "name": "Do rytmu",
-  "about": "Obraz pulzuje na každý úder, strihy trhá glitch a zoom. Na výraznú hudbu.",
-  "guide": "For music with a strong beat. Everything answers the beat: short shots, a pulse on each one at the peak, torn cuts. Take shots that are easy to read in half a second, one subject each.",
+  "about": "Strihy presne na údery, medzi nimi glitch a zoom. Na výraznú hudbu.",
+  "guide": "For music with a strong beat. The cuts answer the beat: runs of short shots, torn cuts, and a calm shot before the next run. Take shots that are easy to read in half a second, one subject each.",
   "tempo": [118, 138], "mood": "dark", "max_motion": 5200,
   "acts": [
-    {"name": "hook", "share": 10, "beats": [2], "roles": ["hero", "opening"], "moves": ["forward", "push_in", "spin"], "hard_cuts": 100, "transitions": ["fade"], "effect": "pulse"},
+    {"name": "hook", "share": 10, "beats": [2], "roles": ["hero", "opening"], "moves": ["forward", "push_in", "spin"], "hard_cuts": 100, "transitions": ["fade"]},
     {"name": "build", "share": 34, "beats": [4, 4, 2, 2], "roles": ["build", "detail"], "moves": ["forward", "pan_left", "pan_right", "push_in"], "hard_cuts": 60, "transitions": ["beatzoom", "whipleft", "whipright"], "speeds": [200, 100]},
-    {"name": "peak", "share": 40, "beats": [2, 2, 4], "roles": ["hero", "detail"], "moves": ["forward", "push_in", "spin", "pull_out"], "hard_cuts": 60, "transitions": ["beatzoom", "glitch"], "speeds": [200, 100], "enter_hard": true, "peak": true, "breath": true, "effect": "pulse"},
+    {"name": "peak", "share": 40, "beats": [2, 2, 4], "roles": ["hero", "detail"], "moves": ["forward", "push_in", "spin", "pull_out"], "hard_cuts": 60, "transitions": ["beatzoom", "glitch"], "speeds": [200, 100], "enter_hard": true, "peak": true, "breath": true},
     {"name": "closing", "share": 16, "beats": [8], "roles": ["closing"], "moves": ["pull_out", "backward", "still"], "hard_cuts": 100, "transitions": ["fade"]}
   ],
   "look": "moody", "look_strength": 70, "grain": 10, "vignette": 20, "bars": "none",
-  "fade_in_ms": 0, "fade_out_ms": 1000, "still_motion": true, "ramp_into_peak": true, "flights": 3,
+  "fade_in_ms": 0, "fade_out_ms": 1000, "still_motion": true, "ramp_into_peak": true, "flights": 3, "rests": 5,
   "accents": "full",
   "contrast": 70,
   "title": {"style": "bold", "position": "center", "animation": "slam"}

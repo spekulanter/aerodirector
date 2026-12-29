@@ -84,6 +84,7 @@ fn footage(videos: u64) -> (Vec<MediaDescriptor>, Vec<(MediaId, AnalysisReport)>
                     issues: vec![],
                     light: 60 + ((m.id.0 * 37 + n * 53) % 140) as u8,
                     warmth: ((m.id.0 * 13 + n * 17) % 40) as i16 - 20,
+                    green: ((m.id.0 * 7 + n * 11) % 36) as i16 - 6,
                     key_frame: n * 300 + 150,
                     fingerprint: picture(m.id.0 * 100 + n),
                 })
@@ -416,6 +417,7 @@ fn a_clip_avoids_the_moment_when_the_camera_jerks() {
             sharpness: 900,
             motion: 10,
             warmth: 0,
+            green: 0,
             track: if n < 4 { Track::Lost } else { Track::Ok(calm) },
             telemetry: None,
         })
@@ -674,7 +676,13 @@ fn shots_are_never_equally_long() {
             wish.music = tune;
             let plan = plan_film(&wish, &shots).unwrap();
             let found = variety(&plan);
-            assert!(found >= 28, "{} {length}: {found}", template.id);
+            // A film of a few long views has less room for it.
+            let least = if template.id == "velke-vyhlady" {
+                15
+            } else {
+                28
+            };
+            assert!(found >= least, "{} {length}: {found}", template.id);
 
             // The same when a director chooses the shots and not their lengths.
             wish.picks = shots
@@ -704,9 +712,6 @@ fn a_lively_film_has_moments_where_the_edit_does_something() {
     check_clips(&plan, &shots);
     // Some shots race and slow down on their subject.
     assert!(plan.clips.iter().any(|c| c.ramp == SpeedRamp::Dip));
-    // A run of short shots beats with the music on the high point.
-    let peak: Vec<_> = plan.clips.iter().filter(|c| c.act == "peak").collect();
-    assert!(peak.iter().any(|c| c.effect == ClipEffect::Pulse));
     // A transition is over the beat, and its sound is heard there.
     let rushing = plan
         .clips
@@ -727,6 +732,34 @@ fn a_lively_film_has_moments_where_the_edit_does_something() {
     assert!(plain.clips.iter().all(|c| {
         c.ramp == SpeedRamp::None && c.effect == ClipEffect::None && c.transition_frames == 0
     }));
+}
+
+#[test]
+fn fast_films_rest_between_their_runs_and_never_jolt() {
+    let (clips, reports) = footage(8);
+    let shots = film_shots(&clips, &reports, &[]);
+    for template in Template::bundled() {
+        for effects in [Effects::AsTemplate, Effects::Many] {
+            for tune in [Some(music()), None] {
+                let mut wish = request(&template.id, 60);
+                wish.template = template.clone().tuned(Pace::AsTemplate, effects);
+                wish.music = tune;
+                let plan = plan_film(&wish, &shots).unwrap();
+                check_clips(&plan, &shots);
+                assert!(plan.clips.iter().all(|c| !c.effect.jolts()));
+                let inside = &plan.clips[1..plan.clips.len() - 1];
+                let calm = inside
+                    .iter()
+                    .filter(|c| c.speed_pct <= 100 && c.ramp == SpeedRamp::None)
+                    .filter(|c| c.frames >= 75);
+                assert!(
+                    calm.count() >= usize::from(template.rests / 2),
+                    "{} {effects:?}",
+                    template.id
+                );
+            }
+        }
+    }
 }
 
 #[test]

@@ -1065,8 +1065,8 @@ fn export_ramp(
 }
 
 /// Constant speed keeps the programme length and picks the right source frames:
-/// 2x takes every second frame, 0.5x shows every frame twice. The oracle is the
-/// same pipeline at normal speed over the whole source.
+/// 2x takes every second frame, 3x every third. The oracle is the same pipeline
+/// at normal speed over the whole source.
 #[test]
 fn ffmpeg_constant_speed_selects_the_expected_source_frames() {
     let Some(ff) = ffmpeg() else { return };
@@ -1100,7 +1100,7 @@ fn ffmpeg_constant_speed_selects_the_expected_source_frames() {
     let distinct: std::collections::HashSet<_> = all[60..120].iter().collect();
     assert_eq!(distinct.len(), 60, "source frames must be distinct");
     let (first, seq_frames) = (60i64, 30i64);
-    for (speed_pct, span) in [(200u32, 60i64), (50, 15)] {
+    for (speed_pct, span) in [(200u32, 60i64), (300, 90)] {
         let got = export_speed(
             &ff,
             &dir,
@@ -1118,17 +1118,46 @@ fn ffmpeg_constant_speed_selects_the_expected_source_frames() {
             .collect();
         let expected: Vec<Option<usize>> = (0..seq_frames)
             .map(|j| {
-                let src = if speed_pct == 200 { 2 * j } else { j / 2 };
-                Some((first + src) as usize)
+                // Of three frames the middle one.
+                let step = i64::from(speed_pct) / 100;
+                Some((first + j * step + step / 3) as usize)
             })
             .collect();
         assert_eq!(picked, expected, "speed {speed_pct}");
     }
 }
 
+/// Which moment of the source every picture of an export shows, in thousandths
+/// of a frame, from a source that gets brighter by three steps a frame.
+fn moments(ff: &Path, file: &Path, dark: i64) -> Vec<i64> {
+    let out = ffmpeg_command(
+        ff,
+        ["-v", "error", "-i"]
+            .into_iter()
+            .map(std::ffi::OsString::from)
+            .chain(std::iter::once(file.as_os_str().to_owned()))
+            .chain(
+                ["-vf", "format=yuv420p,extractplanes=y", "-f", "rawvideo"]
+                    .into_iter()
+                    .chain(["-pix_fmt", "gray", "-"])
+                    .map(std::ffi::OsString::from),
+            ),
+    )
+    .output()
+    .unwrap();
+    assert!(out.status.success());
+    out.stdout
+        .chunks(32 * 32)
+        .map(|picture| {
+            let light: i64 = picture.iter().map(|v| i64::from(*v)).sum();
+            dark * 1000 + (light * 1000 / 1024 - 16_000) / 3
+        })
+        .collect()
+}
+
 /// Most speeds end a clip inside a frame of its video. The film still has its
-/// exact number of frames and shows what the preview shows, a frame at most
-/// away from it.
+/// exact number of frames, and they pass evenly: a picture between two frames
+/// of the video is mixed from both and does not jump to one of them.
 #[test]
 fn ffmpeg_plays_any_speed() {
     let Some(ff) = ffmpeg() else { return };
@@ -1140,7 +1169,10 @@ fn ffmpeg_plays_any_speed() {
     let mut args: Vec<String> = ["-v", "error", "-f", "lavfi", "-i"]
         .map(String::from)
         .to_vec();
-    args.push("color=c=gray:size=32x32:rate=30,geq=lum=16+mod(N*3\\,200):cb=128:cr=128".into());
+    let (first, dark) = (60_i64, 58_i64);
+    args.push(format!(
+        "color=c=gray:size=32x32:rate=30,geq=lum=clip(16+(N-{dark})*3\\,16\\,235):cb=128:cr=128"
+    ));
     args.extend(
         [
             "-frames:v",
@@ -1156,48 +1188,59 @@ fn ffmpeg_plays_any_speed() {
     );
     args.push(source.to_string_lossy().into_owned());
     run(&ff, &args);
-    let all = export_speed(&ff, &dir, &source, "every", 0, 300, 300, 100);
     let own = SpeedRamp::Own(SpeedCurve([100, 100, 60, 40, 35, 40, 60, 100, 100]));
-    let first = 60_i64;
     for (percent, ramp) in [
-        (135_u32, SpeedRamp::None),
+        (135_i64, SpeedRamp::None),
+        (150, SpeedRamp::None),
         (85, SpeedRamp::None),
+        (50, SpeedRamp::None),
         (25, SpeedRamp::None),
         (220, SpeedRamp::None),
         (220, own),
         (135, SpeedRamp::SpeedUp),
+        (135, SpeedRamp::Dip),
         (135, SpeedRamp::Freeze),
     ] {
         let frames = 31_i64;
-        let span = (frames * i64::from(percent) + 99) / 100;
-        let name = format!("any{percent}{}", ramp == own);
+        let span = (frames * percent + 99) / 100;
+        let name = format!("any{percent}{ramp:?}").replace(|c: char| !c.is_alphanumeric(), "");
         let got = export_ramp(
             &ff,
             &dir,
             &source,
             &name,
             (first, span, frames),
-            percent,
+            u32::try_from(percent).unwrap(),
             ramp,
         );
         assert_eq!(got.len(), frames as usize, "{percent} {ramp:?}");
-        let seen: Vec<i64> = got
+        let seen: Vec<i64> = moments(&ff, &dir.join(format!("{name}.mkv")), dark)
             .iter()
-            .map(|g| all.iter().position(|a| a == g).unwrap() as i64 - first)
+            .map(|m| m - first * 1000)
             .collect();
-        assert!(seen.is_sorted(), "{percent} {ramp:?}: {seen:?}");
-        assert!(seen[0] <= 1, "{percent} {ramp:?}: {seen:?}");
-        let last = *seen.last().unwrap();
-        let step = (i64::from(percent) + 99) / 100 * 2;
+        let steps: Vec<i64> = seen.windows(2).map(|w| w[1] - w[0]).collect();
+        // One step of brightness is a third of a frame.
         assert!(
-            last < span && last + step >= span - 1,
+            steps.iter().all(|s| *s >= -340),
+            "{percent} {ramp:?}: {seen:?}"
+        );
+        assert!(
+            (-340..=1500).contains(&seen[0]),
+            "{percent} {ramp:?}: {seen:?}"
+        );
+        let last = *seen.last().unwrap();
+        assert!(
+            last <= (span + 1) * 1000 && last + percent * 25 >= (span - 2) * 1000,
             "{percent} {ramp:?}: {seen:?}"
         );
         if ramp == SpeedRamp::None {
-            for (i, frame) in (0_i64..).zip(&seen) {
-                let wanted = i * i64::from(percent) / 100;
-                assert!((frame - wanted).abs() <= 1, "{percent}: {seen:?}");
+            for (i, moment) in (0_i64..).zip(&seen) {
+                // The middle of the time in which the picture is taken.
+                let wanted = i * percent * 10 + percent * 5 / 2;
+                assert!((moment - wanted).abs() <= 500, "{percent}: {seen:?}");
             }
+            let even = |s: &i64| (s - percent * 10).abs() <= 700;
+            assert!(steps.iter().all(even), "{percent}: {steps:?}");
         }
     }
 }
@@ -1274,7 +1317,8 @@ fn ffmpeg_renders_every_transition_and_look() {
             sounds: Vec::new(),
             graphics: Vec::new(),
         };
-        change(&mut graph.segments[1]);
+        // One after a hard cut and one that a transition blends in.
+        graph.segments[1..].iter_mut().for_each(change);
         let media = vec![descriptor(&source, rate, Rational32::new(1, 30))];
         let output = dir.join(format!("{name}.mkv"));
         let mut spec = build_spec(

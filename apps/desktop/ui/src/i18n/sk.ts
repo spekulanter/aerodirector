@@ -149,6 +149,7 @@ export const transitions: Record<Transition, string> = {
   whip_right: 'Švih doprava',
   whip_up: 'Švih nahor',
   whip_down: 'Švih nadol',
+  zoom_punch: 'Bleskový nájazd',
   zoom_through: 'Zoom cez strih',
   beat_zoom: 'Do rytmu',
   portal: 'Prelet do obrazu',
@@ -167,16 +168,17 @@ export const transitionGroups: Record<TransitionGroup, string> = {
 
 /** Ready-made effects: several settings of a clip at once. */
 export const recipes: Record<RecipeId, { name: string; about: string }> = {
+  punch: { name: 'Bleskový nájazd', about: 'Obraz sa prudko priblíži, rozmaže a ďalší hneď pokojne stojí.' },
   ramp: { name: 'Speed ramp', about: 'Rýchlo, v strede spomalí a zas rýchlo.' },
   throw: { name: 'Švih', about: 'Kamera švihne do záberu a spomalí.' },
   through: { name: 'Prelet', about: 'Rozmazaný zoom cez strih, záber zrýchľuje.' },
-  beat: { name: 'Do rytmu', about: 'Obraz preletí do ďalšieho a pulzuje na každý úder.' },
+  beat: { name: 'Do rytmu', about: 'Obraz preletí do ďalšieho a mäkko dosadne.' },
   fly: { name: 'Prelet do obrazu', about: 'Ďalší záber vyrastie zo stredu toho predošlého.' },
   melt: { name: 'Plynulé priblíženie', about: 'Oba zábery sa približujú a rozplynú do seba.' },
   model: { name: 'Miniatúra', about: 'Krajina ako model, dvakrát rýchlejšia.' },
   sunny: { name: 'Slnečný deň', about: 'Únik svetla a slnko v rohu obrazu.' },
   memory: { name: 'Spomienka', about: 'Rozostrenie a jemný svit.' },
-  action: { name: 'Akcia', about: 'Glitch a otras na každý úder.' },
+  action: { name: 'Akcia', about: 'Glitch cez strih a záber o polovicu rýchlejší.' },
   turn: { name: 'Otočka', about: 'Obraz sa pretočí do ďalšieho záberu.' },
   stop: { name: 'Stop na konci', about: 'Záber sa priblíži a zastane.' },
   calm: { name: 'Pokojné priblíženie', about: 'Dlhé prelínanie a pomalý zoom.' },

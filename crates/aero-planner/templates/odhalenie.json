@@ -5,8 +5,8 @@
   "tempo": [84, 98], "mood": "epic", "max_motion": 2200,
   "acts": [
     {"name": "opening", "share": 22, "beats": [8], "roles": ["opening"], "moves": ["still", "forward", "push_in"], "hard_cuts": 0, "transitions": ["dissolve"]},
-    {"name": "build", "share": 30, "beats": [4, 4, 8], "roles": ["build", "detail"], "moves": ["forward", "push_in", "pan_left", "pan_right"], "hard_cuts": 60, "transitions": ["zoomblend", "dissolve"]},
-    {"name": "peak", "share": 32, "beats": [8, 4, 4], "roles": ["hero"], "moves": ["pull_out", "forward", "spin"], "hard_cuts": 70, "transitions": ["zoomblend"], "enter_hard": true, "peak": true},
+    {"name": "build", "share": 30, "beats": [8, 4, 8], "roles": ["build", "detail"], "moves": ["forward", "push_in", "pan_left", "pan_right"], "hard_cuts": 60, "transitions": ["zoomblend", "dissolve"]},
+    {"name": "peak", "share": 32, "beats": [8, 8, 4], "roles": ["hero"], "moves": ["pull_out", "forward", "spin"], "hard_cuts": 70, "transitions": ["zoomblend"], "enter_hard": true, "peak": true},
     {"name": "closing", "share": 16, "beats": [8], "roles": ["closing"], "moves": ["pull_out", "still", "backward"], "hard_cuts": 0, "transitions": ["dissolve"]}
   ],
   "look": "warm_cinematic", "look_strength": 90, "grain": 10, "vignette": 20, "bars": "cinema",

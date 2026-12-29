@@ -24,7 +24,7 @@ use std::{
 use motion::{Pair, Track, Tracker, summarize};
 use shots::{Shot, ShotKind, find_shots, kind_of, sample_quality};
 
-pub const REPORT_VERSION: u32 = 4;
+pub const REPORT_VERSION: u32 = 5;
 const WIDTH: usize = motion::WIDTH / 2;
 const HEIGHT: usize = motion::HEIGHT / 2;
 const PIXELS: usize = WIDTH * HEIGHT;
@@ -107,6 +107,9 @@ pub struct SampleMetrics {
     /// Positive for red and yellow light, negative for blue; 0 is gray.
     #[serde(default)]
     pub warmth: i16,
+    /// Positive for green, negative for purple; 0 is gray.
+    #[serde(default)]
+    pub green: i16,
     /// Camera motion around this moment, measured from the picture.
     pub track: Track,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -288,7 +291,7 @@ impl Meter {
     }
 
     /// Next gray frame of `motion::WIDTH` x `motion::HEIGHT`.
-    fn push(&mut self, frame: &[u8], warmth: i16) {
+    fn push(&mut self, frame: &[u8], (warmth, green): (i16, i16)) {
         self.waiting.push(frame.to_vec());
         if self.waiting.len() == 64 {
             self.track();
@@ -298,6 +301,7 @@ impl Meter {
             self.measured.fingerprints.push(fingerprint(&small));
             self.measured.samples.push(SampleMetrics {
                 warmth,
+                green,
                 ..measure(
                     &small,
                     self.previous.as_deref(),
@@ -405,6 +409,7 @@ fn measure(p: &[u8], previous: Option<&[u8]>, frame_index: u64) -> SampleMetrics
         sharpness,
         motion,
         warmth: 0,
+        green: 0,
         track: Track::Flat,
         telemetry: None,
     }
@@ -414,25 +419,29 @@ fn measure(p: &[u8], previous: Option<&[u8]>, frame_index: u64) -> SampleMetrics
 /// on the right one.
 const COLOR_ROWS: usize = 4;
 
-fn warmth(color: &[u8]) -> i16 {
+/// How warm and how green the picture is.
+fn tint(color: &[u8]) -> (i16, i16) {
     let half = motion::WIDTH / 2;
-    let sum: i64 = color
-        .chunks(motion::WIDTH)
-        .map(|row| {
-            let total = |part: &[u8]| part.iter().map(|v| i64::from(*v)).sum::<i64>();
-            total(&row[half..]) - total(&row[..half])
-        })
-        .sum();
-    i16::try_from(sum / (half * COLOR_ROWS) as i64).unwrap_or(0)
+    let (mut blue, mut red) = (0i64, 0i64);
+    for row in color.chunks(motion::WIDTH) {
+        let total = |part: &[u8]| part.iter().map(|v| i64::from(*v) - 128).sum::<i64>();
+        blue += total(&row[..half]);
+        red += total(&row[half..]);
+    }
+    let mean = |sum: i64| i16::try_from(sum / (half * COLOR_ROWS) as i64).unwrap_or(0);
+    (mean(red - blue), mean(-red - blue))
 }
 
 /// Decode evenly spaced frames, selected by source frame number, and measure
 /// them.
 fn measure_proxy(proxy: &Path, rate: FrameRate, ffmpeg: Ffmpeg) -> Result<Measured, String> {
-    // The picture in gray, with a few rows of its two colour planes below.
+    // The picture in gray, with a few rows of its two colour planes below. The
+    // format before the split is needed: FFmpeg would hand both sides a gray
+    // picture otherwise.
     let filter = format!(
-        "select=not(mod(n\\,{})),scale={w}:{h}:flags=area,split[a][b];[a]format=gray[gray];\
-         [b]format=yuv444p,extractplanes=u+v[u][v];[u]scale={half}:{COLOR_ROWS}:flags=area[u];\
+        "select=not(mod(n\\,{})),scale={w}:{h}:flags=area,format=yuv444p,split[a][b];\
+         [a]format=gray[gray];\
+         [b]extractplanes=u+v[u][v];[u]scale={half}:{COLOR_ROWS}:flags=area[u];\
          [v]scale={half}:{COLOR_ROWS}:flags=area[v];[u][v]hstack[color];[gray][color]vstack",
         rate.motion_step(),
         w = motion::WIDTH,
@@ -458,7 +467,7 @@ fn measure_proxy(proxy: &Path, rate: FrameRate, ffmpeg: Ffmpeg) -> Result<Measur
         motion::PIXELS + COLOR_ROWS * motion::WIDTH,
         |frame| {
             let (gray, color) = frame.split_at(motion::PIXELS);
-            meter.push(gray, warmth(color));
+            meter.push(gray, tint(color));
         },
     )?;
     Ok(meter.finish())
@@ -725,6 +734,7 @@ mod tests {
             sharpness: 20,
             motion: 5,
             warmth: 0,
+            green: 0,
             track: moving(300),
             telemetry: None,
         }];
@@ -757,6 +767,7 @@ mod tests {
                     sharpness: sharp,
                     motion: 5,
                     warmth: 0,
+                    green: 0,
                     track,
                     telemetry: None,
                 }
@@ -819,6 +830,7 @@ mod tests {
                 sharpness: 20,
                 motion: 5,
                 warmth: 0,
+                green: 0,
                 track: moving(300),
                 telemetry: None,
             }],
@@ -1017,7 +1029,7 @@ mod tests {
                     terrain(cx + x / zoom, cy + y / zoom) as u8
                 })
                 .collect();
-            meter.push(&frame, 0);
+            meter.push(&frame, (0, 0));
         }
         let measured = meter.finish();
         find_shots(

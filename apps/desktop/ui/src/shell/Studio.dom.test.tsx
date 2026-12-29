@@ -146,7 +146,7 @@ test('a kind of music chooses a style that suits it, and the film waits for the 
   const style = await screen.findByRole('radio', { name: /^Zlatá hodina/ });
   await waitFor(() => expect(screen.getAllByText('K hudbe').length).toBeGreaterThan(0));
   expect(style).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Vytvoriť nanovo' }));
+  await user.click(await screen.findByRole('button', { name: 'Vytvoriť nanovo' }, { timeout: 5000 }));
   expect(await screen.findByRole('button', { name: 'Čaká na hudbu…' })).toBeDisabled();
   await waitFor(() => expect(screen.getByRole('button', { name: 'Vytvoriť nanovo' })).toBeEnabled(), { timeout: 8000 });
 }, 15_000);

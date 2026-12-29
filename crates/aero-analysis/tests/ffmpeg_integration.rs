@@ -72,3 +72,31 @@ fn candidates_avoid_black_and_blurred_segments() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn the_colour_of_the_light_is_measured() {
+    let measured = |color: &str| {
+        let clip = env::temp_dir().join(format!("aero-tint-{}-{color}.mp4", std::process::id()));
+        let source = format!("color=c={color}:s=640x360:r=30:d=3");
+        let made = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", &source])
+            .args(["-c:v", "libx264", "-preset", "ultrafast"])
+            .args(["-pix_fmt", "yuv420p"])
+            .arg(&clip)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let report = analyze(&clip, None, FrameRate::new(30, 1).unwrap(), 90).unwrap();
+        fs::remove_file(&clip).unwrap();
+        let sample = report.samples[1].clone();
+        (sample.warmth, sample.green)
+    };
+    let (warm, _) = measured("0xc08040");
+    let (cold, _) = measured("0x4080c0");
+    assert!(warm > 30 && cold < -30, "{warm} {cold}");
+    let (_, meadow) = measured("0x508030");
+    let (_, purple) = measured("0x804080");
+    assert!(meadow > 20 && purple < -20, "{meadow} {purple}");
+    let (none, neither) = measured("0x808080");
+    assert!(none.abs() <= 1 && neither.abs() <= 1, "{none} {neither}");
+}

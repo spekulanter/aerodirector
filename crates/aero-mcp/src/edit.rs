@@ -53,7 +53,7 @@ pub struct Step {
     pub curve: Option<Vec<u8>>,
     /// Digital camera move.
     pub motion: Option<String>,
-    /// What happens to the picture: none, pulse, shake, miniature, dream or sunlight.
+    /// What happens to the picture: none, miniature, dream or sunlight.
     pub effect: Option<String>,
     /// Kind of transition into the clip.
     pub transition: Option<String>,
@@ -156,6 +156,16 @@ pub fn clip_id(text: &str) -> Result<ClipId, String> {
 pub(crate) fn named<T: serde::de::DeserializeOwned>(text: &str, what: &str) -> Result<T, String> {
     serde_json::from_value(Value::String(text.trim().to_lowercase()))
         .map_err(|_| format!("unknown {what} {text:?}; guide \"editing\" lists the names"))
+}
+
+fn clip_effect(text: &str) -> Result<ClipEffect, String> {
+    let effect: ClipEffect = named(text, "effect")?;
+    if effect.jolts() {
+        return Err(format!(
+            "{text} makes the picture jump on every beat and people do not like it; use none, miniature, dream or sunlight"
+        ));
+    }
+    Ok(effect)
 }
 
 /// The family behind a theme. Any other font is the person's choice.
@@ -397,7 +407,7 @@ impl Desk<'_> {
                 let clip = self.clip(step)?;
                 vec![EditRequest::SetEffect {
                     clip_id: clip.clip_id,
-                    effect: named(needed(&step.effect, "effect")?, "effect")?,
+                    effect: clip_effect(needed(&step.effect, "effect")?)?,
                 }]
             }
             "transition" => {
@@ -538,7 +548,7 @@ impl Desk<'_> {
             }
         }
         if let Some(effect) = &step.effect {
-            let effect: ClipEffect = named(effect, "effect")?;
+            let effect = clip_effect(effect)?;
             if effect != ClipEffect::None {
                 out.push(EditRequest::SetEffect { clip_id, effect });
             }

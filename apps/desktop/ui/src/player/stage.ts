@@ -71,6 +71,7 @@ const KINDS: Record<Transition, number> = {
   beat_zoom: 27,
   portal: 28,
   zoom_blend: 29,
+  zoom_punch: 30,
 };
 
 const EFFECT_KINDS: Record<Effect, number> = {
@@ -223,13 +224,25 @@ float melted(float from, float to) {
   float start = floor(from * frames + 0.5), end = max(start + 1.0, floor(to * frames + 0.5));
   return clamp((floor(blend * frames + 0.001) - start) / (end - start), 0.0, 1.0);
 }
-vec3 bounce() {
+vec3 landing() {
   float m = melted(0.34, 0.48);
   vec3 sum = vec3(0.0);
   for (int i = 0; i < 12; i++) {
     float t = blend + float(i) / 12.0 / frames, u = max(0.0, t - 0.3) / 0.7;
     if (m < 1.0) sum += (1.0 - m) * a(zoomed(pow(2.1, pow(min(1.0, t / 0.48), 2.0))), 4);
-    if (m > 0.0) sum += m * b(zoomed(1.0 - 0.4 * exp(-2.3 * u) * cos(5.3 * u) * (1.0 - u)), 4);
+    if (m > 0.0) sum += m * b(zoomed(1.0 - 0.4 * exp(-2.6 * u) * (1.0 - u)), 4);
+  }
+  return sum / 12.0;
+}
+// A violent rush, a hard cut on a whole frame, and the next picture comes to rest.
+vec3 punched() {
+  bool first = floor(blend * frames + 0.001) < clamp(floor((frames * 2.0 + 2.0) / 5.0), 1.0, frames - 1.0);
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < 12; i++) {
+    float t = blend + float(i) / 12.0 / frames;
+    sum += first
+      ? a(zoomed(pow(4.2, pow(min(1.0, t / 0.4), 2.0))), 4)
+      : b(zoomed(1.0 - 0.1 * pow(1.0 - max(0.0, t - 0.4) / 0.6, 2.0)), 4);
   }
   return sum / 12.0;
 }
@@ -261,9 +274,10 @@ vec3 portal() {
 vec3 joined() {
   float p = blend, q = 1.0 - blend;
   if (p >= 1.0) return b(uv);
+  if (kind == 30) return punched();
   if (kind == 29) return closer();
   if (kind == 28) return portal();
-  if (kind == 27) return bounce();
+  if (kind == 27) return landing();
   if (kind >= 26) return glitch();
   if (kind == 25) return leak();
   if (kind == 24) return blurred();

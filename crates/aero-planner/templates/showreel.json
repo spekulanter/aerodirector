@@ -11,6 +11,6 @@
     {"name": "home", "share": 16, "beats": [16, 12], "roles": ["closing"], "moves": ["pull_out", "backward", "still"], "hard_cuts": 100, "transitions": [], "speeds": [100]}
   ],
   "look": "vivid", "look_strength": 70, "grain": 4, "vignette": 12, "bars": "none",
-  "fade_in_ms": 0, "fade_out_ms": 1800, "still_motion": true, "ramp_into_peak": true, "flights": 2,
+  "fade_in_ms": 0, "fade_out_ms": 1800, "still_motion": true, "ramp_into_peak": true, "flights": 2, "rests": 4,
   "title": {"style": "bold", "position": "center", "animation": "focus"}
 }

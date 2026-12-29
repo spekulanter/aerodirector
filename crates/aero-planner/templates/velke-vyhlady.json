@@ -1,0 +1,16 @@
+{
+  "id": "velke-vyhlady", "name": "Veľké výhľady",
+  "about": "Dlhé pokojné zábery krajiny, medzi nimi bleskový nájazd, na konci ticho a stmavenie.",
+  "guide": "For mountains, water and wide land. Open close to people or a building and pull away until the land opens up. Hold every view long enough to look around. The quick zoom joins two wide views, soft blends come later, one departure races and slows down. End small and quiet: a path, a forest, somebody far away, then black.",
+  "tempo": [78, 92], "mood": "warm", "max_motion": 2200,
+  "acts": [
+    {"name": "arrival", "share": 20, "beats": [16], "roles": ["opening"], "moves": ["pull_out", "backward", "push_in"], "hard_cuts": 0, "transitions": ["dissolve"]},
+    {"name": "views", "share": 34, "beats": [16, 12], "roles": ["build", "hero"], "moves": ["forward", "still", "push_in", "pull_out"], "hard_cuts": 0, "transitions": ["zoompunch"]},
+    {"name": "journey", "share": 30, "beats": [12, 16], "roles": ["hero", "detail"], "moves": ["forward", "spin", "pull_out", "pan_left", "pan_right"], "hard_cuts": 0, "transitions": ["zoompunch", "dissolve"], "peak": true},
+    {"name": "farewell", "share": 16, "beats": [12], "roles": ["closing"], "moves": ["still", "pull_out", "push_in"], "hard_cuts": 0, "transitions": ["dissolve"]}
+  ],
+  "look": "natural_pop", "look_strength": 80, "grain": 0, "vignette": 0, "bars": "none",
+  "fade_in_ms": 0, "fade_out_ms": 2400, "still_motion": true, "flights": 1, "contrast": 45,
+  "accents": "soft",
+  "title": {"style": "cinematic", "position": "center"}
+}

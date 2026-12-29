@@ -62,9 +62,13 @@ pub fn sound_of(kind: TransitionKind) -> Option<Accent> {
     match kind {
         T::WhipLeft | T::WhipRight | T::WhipUp | T::WhipDown | T::Spin => Some(Accent::Whoosh),
         T::BeatZoom | T::Portal => Some(Accent::Whoosh),
-        T::ZoomThrough | T::ZoomIn | T::SlideLeft | T::SlideRight | T::SlideUp | T::SlideDown => {
-            Some(Accent::Swish)
-        }
+        T::ZoomPunch
+        | T::ZoomThrough
+        | T::ZoomIn
+        | T::SlideLeft
+        | T::SlideRight
+        | T::SlideUp
+        | T::SlideDown => Some(Accent::Swish),
         T::LightLeak | T::FadeWhite => Some(Accent::Shimmer),
         T::Glitch | T::Pixelize => Some(Accent::Glitch),
         _ => None,

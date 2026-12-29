@@ -115,9 +115,11 @@ fn kind(beats: &[u32]) -> (usize, usize) {
 /// The shortest and the longest shot of an act with these lengths, in
 /// milliseconds. Only the last picture of a film may stay longer.
 pub(crate) fn bounds_ms(beats: &[u32]) -> (u64, u64) {
-    match kind(beats).0 {
-        0 => (1800, 9000),
-        1 => (900, 6500),
+    match kind(beats) {
+        // Wide land may be looked at for a long time.
+        (0, 2) => (5000, 16_000),
+        (0, _) => (1800, 9000),
+        (1, _) => (900, 6500),
         _ => (450, 4500),
     }
 }

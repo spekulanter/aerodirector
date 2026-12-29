@@ -147,6 +147,10 @@ pub struct Template {
     /// matters and slow down there. Only where the footage has the frames.
     #[serde(default, skip_serializing_if = "is_default")]
     pub flights: u8,
+    /// Calm shots a minute, at normal speed and long enough to look around,
+    /// between the fast ones. Without them a fast film only rushes.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub rests: u8,
     /// How much neighbours should differ in light, colour and place: 0 flows
     /// from like to like, 100 jumps from night to snow.
     #[serde(default = "some_contrast")]
@@ -191,8 +195,9 @@ pub enum TemplateError {
 
 const MOODS: [&str; 5] = ["epic", "calm", "warm", "dark", "bright"];
 
-const BUNDLED: [&str; 14] = [
+const BUNDLED: [&str; 15] = [
     include_str!("../templates/odhalenie.json"),
+    include_str!("../templates/velke-vyhlady.json"),
     include_str!("../templates/zlata-hodina.json"),
     include_str!("../templates/pokojna-krajina.json"),
     include_str!("../templates/cestovatelsky-dennik.json"),
@@ -270,6 +275,7 @@ impl Template {
                 Effects::Many => {
                     act.hard_cuts = act.hard_cuts.min(FEW_HARD_CUTS);
                     for kind in [
+                        TransitionKind::ZoomPunch,
                         TransitionKind::BeatZoom,
                         TransitionKind::Portal,
                         TransitionKind::ZoomThrough,
@@ -280,9 +286,6 @@ impl Template {
                         if !act.transitions.contains(&kind) {
                             act.transitions.push(kind);
                         }
-                    }
-                    if act.peak && act.effect == ClipEffect::None {
-                        act.effect = ClipEffect::Pulse;
                     }
                 }
             }
