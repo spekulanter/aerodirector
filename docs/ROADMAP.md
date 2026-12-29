@@ -131,7 +131,7 @@ and an AI director that can do everything both can.
       colour, and the day of filming in one click.
 - [x] The timeline shows what is done to a clip: transition, speed with its curve, zoom, effect and
       own colours; a click on a mark opens its settings.
-- [x] Seven ready-made openings and closings (`crates/aero-studio/intros`) with their own sound,
+- [x] Eight ready-made openings and closings (`crates/aero-studio/intros`) with their own sound,
       and own ones: from a video, or from a short film made in the Studio; renamed, moved, deleted.
 - [ ] The owner has tried it on real projects; then the old screens and calculators go.
 - [x] Effects kit: whip pan, zoom blur, spin, blur, light leak and glitch transitions, five clip

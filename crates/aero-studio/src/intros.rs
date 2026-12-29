@@ -86,7 +86,7 @@ macro_rules! ready {
 const BELOW: TitlePosition = TitlePosition::LowerCenter;
 const MIDDLE: TitlePosition = TitlePosition::Center;
 
-static INTROS: [BuiltIn; 7] = [
+static INTROS: [BuiltIn; 8] = [
     ready!(
         "svetlo",
         "Svetlo",
@@ -121,6 +121,13 @@ static INTROS: [BuiltIn; 7] = [
         Intro,
         Some((2700, 3400, BELOW)),
         "Dron preletí okolo a nechá za sebou svetelnú stopu."
+    ),
+    ready!(
+        "suciastky",
+        "Súčiastky",
+        Intro,
+        Some((5500, 2000, BELOW)),
+        "Dron sa rozletí na súčiastky, spomalí a zloží sa späť."
     ),
     ready!(
         "odlet",
@@ -717,4 +724,49 @@ fn last_id(
         .chain(titles.into_iter().flatten().map(|t| t.clip_id.0))
         .max()
         .unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Mean brightness of the first and of the last frame, 0 to 255.
+    fn edges_of(path: &Path) -> (u64, u64) {
+        let mut command = quiet_command(aero_media::tools::ffmpeg());
+        command.args(["-v", "error", "-i"]).arg(path);
+        command.args(["-vf", "scale=32:18,format=gray", "-f", "rawvideo", "-"]);
+        let pixels = command.output().unwrap().stdout;
+        let mean = |frame: &[u8]| frame.iter().map(|p| u64::from(*p)).sum::<u64>() / 576;
+        (mean(&pixels[..576]), mean(&pixels[pixels.len() - 576..]))
+    }
+
+    #[test]
+    fn every_opening_is_dark_at_its_edges_and_has_time_for_the_name_and_pictures() {
+        let folder = std::env::temp_dir().join(format!("aero-openings-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let shown =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/ui/public/intros");
+        for intro in &INTROS {
+            for n in 0..4 {
+                assert!(shown.join(format!("{}-{n}.jpg", intro.id)).is_file());
+            }
+            assert!(shown.join(format!("{}.mp4", intro.id)).is_file());
+            if !aero_media::tools::are_there() {
+                continue;
+            }
+            let path = folder.join(format!("{}.mp4", intro.id));
+            std::fs::write(&path, intro.video).unwrap();
+            let facts = aero_media::import::probe_facts(&path).unwrap();
+            assert_eq!((facts.width, facts.height), (2560, 1440), "{}", intro.id);
+            assert!(facts.has_audio, "{}", intro.id);
+            let rate = u64::try_from(facts.frame_rate.num).unwrap();
+            let long = facts.frame_count * 1000 / rate;
+            if let Some((from, lasts, _)) = intro.title {
+                assert!(u64::from(from + lasts) <= long, "{} {long}", intro.id);
+            }
+            let (first, last) = edges_of(&path);
+            assert!(first < 6 && last < 6, "{} {first} {last}", intro.id);
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 }

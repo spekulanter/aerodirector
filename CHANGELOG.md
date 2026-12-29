@@ -2,6 +2,11 @@
 
 Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)“ za dátumom vydá verziu, ktorú appka sama neponúka.
 
+## [Nevydané]
+
+### Pridané
+- **Intro Súčiastky.** Dron sa rozletí na súčiastky, v spomalení vidno dosky, motory, batériu aj šošovky kamery, a potom sa naraz zloží späť a roztočí vrtule. Má osem sekúnd a vlastnú zvučku, názov filmu sa ukáže na konci. Vyberie ho aj AI.
+
 ## [0.3.1] - 2026-12-29
 
 ### Opravené

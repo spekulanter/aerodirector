@@ -52,16 +52,18 @@ const READY: Ready[] = [
   { id: 'objektiv', name: 'Objektív', about: 'Priblíženie až do objektívu a cvaknutie spúšte.', role: 'intro', own: null },
   { id: 'start', name: 'Štart', about: 'Vrtule sa roztočia a dron vzlietne, pohľad zhora.', role: 'intro', own: null },
   { id: 'prelet', name: 'Prelet', about: 'Dron preletí okolo a nechá za sebou svetelnú stopu.', role: 'intro', own: null },
+  { id: 'suciastky', name: 'Súčiastky', about: 'Dron sa rozletí na súčiastky, spomalí a zloží sa späť.', role: 'intro', own: null },
   { id: 'odlet', name: 'Odlet', about: 'Dron odlieta do diaľky, ostane po ňom svetielko.', role: 'outro', own: null },
   { id: 'zotmenie', name: 'Zotmenie', about: 'Vrtule sa zastavia a svetlá zhasnú.', role: 'outro', own: null },
 ];
 const READY_FROM = 9000;
+const readySeconds = (id: string) => (id === 'suciastky' ? 8 : 6.5);
 const readyVideos: Video[] = READY.map((r, i) => ({
   id: READY_FROM + i,
   name: r.id,
   role: r.role,
   rate: { num: 30, den: 1 },
-  frames: 195,
+  frames: readySeconds(r.id) * 30,
   width: 640,
   height: 360,
   url: `intros/${r.id}.mp4`,
@@ -77,7 +79,7 @@ function surround(film: Film, videos: Video[], intro: string | null, outro: stri
     video: readyVideos.find((v) => v.name === id)!.id,
     shot: null,
     from: 0,
-    frames: toFrames(6.4, film.rate),
+    frames: toFrames(readySeconds(id) - 0.1, film.rate),
     percent: 100,
     ramp: 'none',
     motion: 'none',

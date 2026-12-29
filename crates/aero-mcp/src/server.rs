@@ -187,7 +187,7 @@ struct FilmParams {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct EdgeParams {
-    /// svetlo, nalet, objektiv, start, prelet, or "none" to take it away.
+    /// svetlo, nalet, objektiv, start, prelet, suciastky, or "none" to take it away.
     intro: Option<String>,
     /// odlet, zotmenie, or "none" to take it away.
     outro: Option<String>,
@@ -405,7 +405,7 @@ const TOOLS: &[Spec] = &[
     Spec {
         name: "set_intro",
         title: "Opening and closing",
-        about: "Put a ready-made opening or closing around the film, or take it away: a drone on black with its own sound, 6.5 s, one undo step. The music waits for the end of the opening and stops before the closing. Only when the person wants one.",
+        about: "Put a ready-made opening or closing around the film, or take it away: a drone on black with its own sound, 6.5 or 8 s, one undo step. The music waits for the end of the opening and stops before the closing. Only when the person wants one.",
         read_only: false,
         schema: schema_of::<EdgeParams>,
         run: |s, a| s.set_intro(read::<EdgeParams>(a)?),

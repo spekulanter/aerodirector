@@ -382,6 +382,14 @@ async fn a_ready_made_opening_carries_the_name_and_stays_when_the_film_is_made_a
         "{failed:?}"
     );
 
+    // A longer one shows the name when its drone is whole again.
+    good(&c, "set_intro", json!({"intro": "suciastky"})).await;
+    let film = good(&c, "get_project", json!({})).await;
+    assert_eq!(film["clips"][0]["ready_made"], "suciastky");
+    assert!((number(&film["clips"][0]["seconds"]) - 8.0).abs() < 0.05);
+    assert_eq!(film["titles"][0]["text"], "Druhý let");
+    assert!((number(&film["titles"][0]["at"]) - 5.5).abs() < 0.05);
+
     // Taken away, the name goes back into the film.
     let gone = json!({"intro": "none", "outro": "none"});
     good(&c, "set_intro", gone).await;
@@ -394,7 +402,7 @@ async fn a_ready_made_opening_carries_the_name_and_stays_when_the_film_is_made_a
             .all(|c| c["ready_made"].is_null())
     );
     assert_eq!(film["titles"][0]["text"], "Druhý let");
-    assert_eq!(film["undo_depth"], 4);
+    assert_eq!(film["undo_depth"], 5);
     ct.cancel();
 }
 
