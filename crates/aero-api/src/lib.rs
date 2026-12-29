@@ -554,7 +554,13 @@ impl ProjectSession {
             }
         }
         if automatic {
-            check_automatic_result(self.branch.project(), draft.project())?;
+            let closings: Vec<MediaId> = self
+                .media
+                .iter()
+                .filter(|m| m.role == MediaRole::Outro)
+                .map(|m| m.id)
+                .collect();
+            check_automatic_result(self.branch.project(), draft.project(), &closings)?;
         }
         self.branch
             .accept(&draft, &self.registry)

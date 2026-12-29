@@ -2,6 +2,18 @@
 
 Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)“ za dátumom vydá verziu, ktorú appka sama neponúka.
 
+## [Nevydané]
+
+### Zmenené
+- **Intrá sú bez nápisov.** Appka do nich už nevkladá názov filmu ani projektu, preto sa hodia ku každému filmu. Titulok, ktorý napíšeš, sa ukáže až na prvom zábere. Pri intre Cez objektív počká, kým kamera preletí objektívom.
+- Pri vlastnom intre je zobrazenie názvu filmu na začiatku vypnuté, zapneš ho v jeho úprave.
+
+### Opravené
+- V intre Cez objektív sa otvorí vždy ten záber, ktorý je na časovej osi prvý, aj keď prvý záber presunieš, zmažeš, skrátiš alebo pred neho vložíš iný. Doteraz prechod ostal na starom zábere.
+- Pridanie intra už neoznačí prvý záber a titulok ako tvoju vlastnú úpravu. Appka sa preto pri novom vytvorení filmu zbytočne nepýta a AI ich môže meniť.
+- AI vie skrátiť alebo predĺžiť film aj vtedy, keď má na konci hotový záver. Doteraz takú úpravu appka odmietla.
+- Keď nová verzia prinesie intro s iným zvukom alebo obrazom, appka ho použije hneď a nesiahne po starej kópii. Hotové filmy ostanú, aké sú.
+
 ## [0.4.0] - 2026-12-29
 
 ### Pridané

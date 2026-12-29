@@ -85,7 +85,7 @@ export function IntrosTab() {
       <p className="hint">
         {empty
           ? 'Najprv vytvor film, potom mu pridáš intro.'
-          : 'Názov filmu sa ukáže v intre, prepíšeš ho ako každý nápis. Hudba začne až po ňom.'}
+          : 'Intrá sú bez nápisov, hodia sa ku každému filmu. Titulok sa ukáže až na prvom zábere a hudba začne po intre.'}
       </p>
       {PARTS.map(({ edge, title, none }) => (
         <section key={edge} className="ready">

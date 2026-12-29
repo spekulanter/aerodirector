@@ -22,7 +22,7 @@ function first(work: IntroWork, film: string): ReadyAbout {
   if (work.what === 'one') return { name: work.one.name, role: work.one.role, title: work.one.own?.title ?? null };
   if (work.what === 'film') return { name: film, role: 'intro', title: null };
   const name = (work.path.split(/[\\/]/).pop() ?? '').replace(/\.\w+$/, '');
-  return { name, role: 'intro', title: { from_ms: 1500, place: 'lower_center' } };
+  return { name, role: 'intro', title: null };
 }
 
 export function IntroWindow({ work, onClose }: { work: IntroWork; onClose: () => void }) {

@@ -5,7 +5,7 @@
 //! can be accepted. There is no caller-supplied bypass flag: the check compares
 //! the two projects only.
 
-use crate::ids::{ClipId, TrackId};
+use crate::ids::{ClipId, MediaId, TrackId};
 use crate::model::{Clip, ClipContent, Project, SourceRuleKind};
 use crate::source::SourceMapError;
 
@@ -45,14 +45,26 @@ fn in_range(project: &Project, track: TrackId, seq: crate::time::SeqRange) -> Ve
 /// Reject `after` unless it keeps every protected clip of `before` exactly
 /// (track, position, content, protection), leaves every pinned range exactly
 /// as it was, and places no changed/new clip on a never-use source interval.
+/// Clips of `closings`, the ready-made videos after the end of the film, are
+/// only pushed along when the film gets longer or shorter.
 pub fn check_automatic_result(
     before: &Project,
     after: &Project,
+    closings: &[MediaId],
 ) -> Result<(), ProtectionViolation> {
+    let pushed = |old: &Clip, new: &Clip| {
+        matches!(&old.content, ClipContent::Media { media, .. } if closings.contains(media))
+            && old.duration() == new.duration()
+            && *old
+                == Clip {
+                    seq: old.seq,
+                    ..new.clone()
+                }
+    };
     for track in &before.tracks {
         for clip in track.clips.values().filter(|c| c.protected) {
             match locate(after, clip.id) {
-                Some((t, c)) if t == track.id && c == clip => {}
+                Some((t, c)) if t == track.id && (c == clip || pushed(clip, c)) => {}
                 _ => return Err(ProtectionViolation::ProtectedClipChanged(clip.id)),
             }
         }

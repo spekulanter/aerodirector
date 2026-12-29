@@ -181,18 +181,18 @@ fn automatic_result_check_compares_complete_candidate() {
     b.execute(add(2, 25, false), &reg).unwrap();
     let base = b.project().clone();
     // Identity and unprotected edits pass.
-    check_automatic_result(&base, &base).unwrap();
+    check_automatic_result(&base, &base, &[]).unwrap();
     let mut gen_edit = b.clone();
     gen_edit
         .execute(Command::RemoveClip { clip: ClipId(2) }, &reg)
         .unwrap();
-    check_automatic_result(&base, gen_edit.project()).unwrap();
+    check_automatic_result(&base, gen_edit.project(), &[]).unwrap();
     // Removing, or flipping, a protected clip does not.
     let mut del = b.clone();
     del.execute(Command::RemoveClip { clip: ClipId(1) }, &reg)
         .unwrap();
     assert_eq!(
-        check_automatic_result(&base, del.project()),
+        check_automatic_result(&base, del.project(), &[]),
         Err(ProtectionViolation::ProtectedClipChanged(ClipId(1)))
     );
     let mut flip = b.clone();
@@ -204,7 +204,30 @@ fn automatic_result_check_compares_complete_candidate() {
         &reg,
     )
     .unwrap();
-    assert!(check_automatic_result(&base, flip.project()).is_err());
+    assert!(check_automatic_result(&base, flip.project(), &[]).is_err());
+}
+
+#[test]
+fn a_closing_is_pushed_along_by_a_film_that_gets_shorter() {
+    let (mut b, reg) = branch();
+    b.execute(add(1, 0, false), &reg).unwrap();
+    b.execute(add(2, 25, true), &reg).unwrap();
+    let base = b.project().clone();
+    b.execute(Command::RemoveClip { clip: ClipId(1) }, &reg)
+        .unwrap();
+    assert_ne!(
+        b.project().find_clip(ClipId(2)).unwrap().1.seq,
+        base.find_clip(ClipId(2)).unwrap().1.seq
+    );
+    assert_eq!(
+        check_automatic_result(&base, b.project(), &[]),
+        Err(ProtectionViolation::ProtectedClipChanged(ClipId(2)))
+    );
+    check_automatic_result(&base, b.project(), &[MediaId(3)]).unwrap();
+    // It still cannot be taken away.
+    b.execute(Command::RemoveClip { clip: ClipId(2) }, &reg)
+        .unwrap();
+    assert!(check_automatic_result(&base, b.project(), &[MediaId(3)]).is_err());
 }
 
 #[test]

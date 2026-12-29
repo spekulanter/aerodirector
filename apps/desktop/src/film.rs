@@ -766,7 +766,19 @@ fn arrange(
         for sound in &mut film.sounds {
             sound.file_path = place_of(&sound.file_path, &known, |name| studio.sound_path(name))?;
         }
-        let revision = project.session.arrange(expected_revision, &film)?;
+        // The person's change first, on a copy: what the program adds to it is
+        // not their own work.
+        let mut changed = project.session.clone();
+        changed.arrange(expected_revision, &film)?;
+        let mut whole = changed.arrangement()?;
+        let before = project.session.arrangement()?;
+        let revision = if studio.begin_in_lens(&changed, &before, &mut whole) {
+            project
+                .session
+                .arrange_by_program(expected_revision, &whole)?
+        } else {
+            project.session.arrange(expected_revision, &film)?
+        };
         if revision != expected_revision {
             autosave(project)?;
         }
@@ -856,7 +868,7 @@ pub async fn film_make(app: AppHandle, wish: FilmWish) -> Result<FilmScreen, Api
         let ready = studio
             .ready_edges(&edges, rate)
             .map_err(|e| fail("make_failed", e))?;
-        let (base, own, opens) = with_project(&state, |p| {
+        let (base, own, named) = with_project(&state, |p| {
             let (film, _) = p
                 .session
                 .arrangement()?
@@ -864,7 +876,7 @@ pub async fn film_make(app: AppHandle, wish: FilmWish) -> Result<FilmScreen, Api
             Ok((
                 FilmBase::of(&p.session)?,
                 film.own_work(),
-                ready.opens(&p.session),
+                ready.names(&p.session),
             ))
         })?;
         if own > 0 && !wish.replace_own {
@@ -892,9 +904,9 @@ pub async fn film_make(app: AppHandle, wish: FilmWish) -> Result<FilmScreen, Api
             template: TemplateChoice::Own(Box::new(template)),
             seconds: Some(wish.seconds),
             picks: Vec::new(),
-            // It stands in the opening when there is one.
-            title: if opens { String::new() } else { title },
-            subtitle: if opens { String::new() } else { subtitle },
+            // An opening the person added may show it.
+            title: if named { String::new() } else { title },
+            subtitle: if named { String::new() } else { subtitle },
             sign_off: wish.sign_off.trim().to_owned(),
             accents: match wish.accents {
                 WishedAccents::None => Some(Accents::None),

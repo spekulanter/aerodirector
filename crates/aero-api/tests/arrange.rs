@@ -182,8 +182,16 @@ fn what_the_person_changes_is_theirs_and_the_rest_only_moves() {
     for clip in &mut wanted.clips {
         clip.protected = false;
     }
-    s.arrange(rev, &wanted).unwrap();
+    let rev = s.arrange(rev, &wanted).unwrap();
     assert!(now(&s).iter().all(|c| !c.4));
+    // What the program changes on its own is nobody's work.
+    wanted.clips[1].transition_frames = 20;
+    wanted.clips[1].transition_kind = TransitionKind::Lens;
+    let rev = s.arrange_by_program(rev, &wanted).unwrap();
+    assert!(now(&s).iter().all(|c| !c.4));
+    wanted.clips[1].transition_frames = 10;
+    s.arrange(rev, &wanted).unwrap();
+    assert!(now(&s)[1].4);
 }
 
 #[test]

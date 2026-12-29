@@ -144,7 +144,7 @@ test('the first shot appears in the lens of the long opening', async () => {
   await waitFor(() => expect(screen.queryByRole('button', { name: /: Cez objektív$/ })).not.toBeInTheDocument());
 }, 10_000);
 
-test('an opening carries the name of the film and is taken away again', async () => {
+test('an opening leaves the name to the film and is taken away again', async () => {
   const user = await open();
   const intro = () => screen.getByRole('combobox', { name: 'Intro' });
   await user.selectOptions(await screen.findByRole('combobox', { name: 'Intro' }), 'Nálet');
@@ -156,6 +156,9 @@ test('an opening carries the name of the film and is taken away again', async ()
   expect(within(library).getByRole('button', { name: /^Nálet/ })).toHaveAttribute('aria-pressed', 'true');
   await user.click(within(library).getByRole('button', { name: /^Odlet/ }));
   const timeline = screen.getByRole('region', { name: 'Časová os' });
+  // Nothing is written in the opening: the title starts after it.
+  const px = (name: RegExp) => within(timeline).getByRole('button', { name }).style;
+  await waitFor(() => expect(parseFloat(px(/^Ráno v doline/).left)).toBeGreaterThan(parseFloat(px(/^Záber 1: Nálet/).width)));
   const shots = () => within(timeline).getAllByRole('button', { name: /^Záber/ });
   await waitFor(() => expect(shots()).toHaveLength(9));
   expect(shots()[0]).toHaveAccessibleName('Záber 1: Nálet');

@@ -17,8 +17,8 @@ hole in every frame and the formula of the transition belong together.
   in the two that end with `8se`. The inside of the FIMI drones is imagined, no photographs of it were
   found. Nothing was taken from another model, and they carry no logo or name of a maker. Rendered in Blender (Cycles). Their sounds are synthesised for them, `suciastky`
   with a layer made by GPT.
-- `aero_studio::intros()` names them, says where the name of the film has room and turns a copy into
-  the frame rate of the film that uses it.
+- `aero_studio::intros()` names them and turns a copy into the frame rate of the film that uses it.
+- Nothing is written in them, so they suit every film. The name of the film stands over its first shot.
 - The small previews of the interface are in `apps/desktop/ui/public/intros`.
 
 People add their own in the Studio (tab Intro); those live in the app's data folder with a list

@@ -193,7 +193,7 @@ struct EdgeParams {
     intro: Option<String>,
     /// odlet, zotmenie, or "none" to take it away.
     outro: Option<String>,
-    /// Name of the film over the opening. Without it the film's first title moves there.
+    /// Name of the film over its first shot. Ready-made openings carry no text.
     title: Option<String>,
     subtitle: Option<String>,
 }
@@ -861,8 +861,8 @@ impl AeroMcp {
             subtitle: p.subtitle.clone(),
         };
         let ready = studio.ready_edges(&edges, base.rate)?;
-        // The name of the film stands in the opening when there is one.
-        let opens = self.reading(|s| Ok(ready.opens(s)))?;
+        // An opening the person added may show the name of the film.
+        let named = self.reading(|s| Ok(ready.names(s)))?;
         let template = match (p.own_template, p.template) {
             (Some(_), Some(_)) => return Err("give template or own_template, not both".into()),
             (Some(own), None) => TemplateChoice::Own(Box::new(
@@ -891,7 +891,7 @@ impl AeroMcp {
                     })
                 })
                 .collect::<Result<_, String>>()?,
-            title: if opens { String::new() } else { title },
+            title: if named { String::new() } else { title },
             subtitle: p.subtitle.unwrap_or_default(),
             sign_off: p.sign_off.unwrap_or_default(),
             accents: p.accents,
@@ -1131,6 +1131,18 @@ impl AeroMcp {
                 }
                 created.extend(built.created.iter().map(|c| format!("c{}", c.0)));
             }
+            // An opening may end in a lens where the first shot appears.
+            let arranged = |s: &ProjectSession| s.arrangement().map_err(|e| e.to_string());
+            let mut whole = arranged(&trial)?;
+            let whole = studio
+                .begin_in_lens(&trial, &arranged(session)?, &mut whole)
+                .then_some(whole);
+            if let Some(film) = &whole {
+                let at = trial.revision_state().revision;
+                trial
+                    .arrange_by_program(at, film)
+                    .map_err(|e| format!("{e}. Nothing was changed."))?;
+            }
             let clips = clips_json(&trial, &shots)?;
             if let Some(expect) = &p.expect {
                 let rate = trial.sequence_settings().0;
@@ -1162,9 +1174,11 @@ impl AeroMcp {
             }
             let changed = !p.dry_run && !requests.is_empty();
             if changed {
-                session
-                    .apply_automatic_batch(now, std::mem::take(&mut requests))
-                    .map_err(|e| format!("{}. Nothing was changed.", explain(&e.to_string())))?;
+                match &whole {
+                    Some(film) => session.arrange_by_program(now, film),
+                    None => session.apply_automatic_batch(now, std::mem::take(&mut requests)),
+                }
+                .map_err(|e| format!("{}. Nothing was changed.", explain(&e.to_string())))?;
             }
             if p.dry_run {
                 value["dry_run"] = json!(true);

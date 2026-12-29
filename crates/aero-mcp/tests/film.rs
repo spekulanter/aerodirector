@@ -327,7 +327,7 @@ async fn the_check_finds_what_is_wrong_with_a_film() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_ready_made_opening_carries_the_name_and_stays_when_the_film_is_made_again() {
+async fn a_ready_made_opening_has_no_text_and_stays_when_the_film_is_made_again() {
     if !has_ffmpeg() {
         return;
     }
@@ -346,8 +346,11 @@ async fn a_ready_made_opening_carries_the_name_and_stays_when_the_film_is_made_a
     assert_eq!(clips[0]["ready_made"], "svetlo");
     assert_eq!(clips[clips.len() - 1]["ready_made"], "zotmenie");
     assert_eq!(film["titles"].as_array().unwrap().len(), 1, "{film}");
+    // The name stays where it was: over the first shot of the film.
     assert_eq!(film["titles"][0]["text"], "Nad jazerom");
-    assert!((number(&film["titles"][0]["at"]) - 2.3).abs() < 0.05);
+    let name_from_film =
+        |film: &Value| number(&film["titles"][0]["at"]) - number(&film["clips"][0]["seconds"]);
+    assert!((name_from_film(&film) - 0.7).abs() < 0.05, "{film}");
     // The edges are no footage to choose from.
     let footage = ask(&c, "look_at_footage", json!({})).await;
     assert!(!footage.value.to_string().contains("svetlo"));
@@ -382,13 +385,13 @@ async fn a_ready_made_opening_carries_the_name_and_stays_when_the_film_is_made_a
         "{failed:?}"
     );
 
-    // A longer one shows the name when its drone is whole again.
+    // A longer one leaves the name to the film too.
     good(&c, "set_intro", json!({"intro": "suciastky"})).await;
     let film = good(&c, "get_project", json!({})).await;
     assert_eq!(film["clips"][0]["ready_made"], "suciastky");
     assert!((number(&film["clips"][0]["seconds"]) - 8.0).abs() < 0.05);
     assert_eq!(film["titles"][0]["text"], "Druhý let");
-    assert!((number(&film["titles"][0]["at"]) - 5.5).abs() < 0.05);
+    assert!((name_from_film(&film) - 0.7).abs() < 0.05, "{film}");
     for id in [
         "stavebnica",
         "rontgen",
@@ -423,13 +426,40 @@ async fn a_ready_made_opening_carries_the_name_and_stays_when_the_film_is_made_a
         assert!((flight - first.min(1.4)).abs() < 0.05, "{flight} {first}");
         let opening = number(&film["clips"][0]["seconds"]);
         assert!((opening + flight - 11.8).abs() < 0.05, "{opening} {flight}");
+        // The name waits until the camera is through the lens.
+        assert_eq!(film["titles"].as_array().unwrap().len(), 1, "{film}");
         assert_eq!(film["titles"][0]["text"], "Druhý let");
+        let waits = name_from_film(&film);
+        assert!((waits - flight.max(0.7)).abs() < 0.05, "{waits} {flight}");
     }
     good(&c, "set_intro", json!({ "outro": "odlet" })).await;
     let film = good(&c, "get_project", json!({})).await;
     assert_eq!(film["clips"][1]["transition"], "lens");
 
-    // Taken away, the name goes back into the film.
+    // Whichever shot comes first is the one seen in the lens, in one undo step.
+    let depth = |film: &Value| film["undo_depth"].as_u64().unwrap();
+    let steps = depth(&film);
+    let second = film["clips"][2]["clip"].clone();
+    let step = json!({"steps": [{"do": "delete", "clip": film["clips"][1]["clip"]}]});
+    good(&c, "edit_film", step).await;
+    let film = good(&c, "get_project", json!({})).await;
+    assert_eq!(film["clips"][1]["clip"], second);
+    assert_eq!(film["clips"][1]["transition"], "lens");
+    assert_eq!(depth(&film), steps + 1);
+    good(&c, "undo", json!({})).await;
+    let film = good(&c, "get_project", json!({})).await;
+    assert_ne!(film["clips"][1]["clip"], second);
+    assert_eq!(film["clips"][1]["transition"], "lens");
+
+    // Another name for the film.
+    let name = json!({"title": "Tretí let", "subtitle": "Orava"});
+    good(&c, "set_intro", name).await;
+    let film = good(&c, "get_project", json!({})).await;
+    assert_eq!(film["titles"].as_array().unwrap().len(), 1, "{film}");
+    assert_eq!(film["titles"][0]["text"], "Tretí let");
+    assert!(name_from_film(&film) > 0.6, "{film}");
+
+    // Taken away, the name stays in the film.
     let gone = json!({"intro": "none", "outro": "none"});
     good(&c, "set_intro", gone).await;
     let film = good(&c, "get_project", json!({})).await;
@@ -440,10 +470,10 @@ async fn a_ready_made_opening_carries_the_name_and_stays_when_the_film_is_made_a
             .iter()
             .all(|c| c["ready_made"].is_null())
     );
-    assert_eq!(film["titles"][0]["text"], "Druhý let");
+    assert_eq!(film["titles"][0]["text"], "Tretí let");
     // Every change of an edge is one step: 4 before the long openings, then 6
-    // of 8 s, 5 into the lens, the closing and this one.
-    assert_eq!(film["undo_depth"], 4 + 6 + 5 + 1 + 1);
+    // of 8 s, 5 into the lens, the closing, the name and this one.
+    assert_eq!(film["undo_depth"], 4 + 6 + 5 + 1 + 1 + 1);
     ct.cancel();
 }
 

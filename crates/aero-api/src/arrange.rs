@@ -81,6 +81,13 @@ pub struct Arrangement {
     pub graphics: Vec<Graphic>,
 }
 
+/// Who changes the film.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hand {
+    Person,
+    Program,
+}
+
 const FLICKS_PER_MS: i64 = aero_core::time::FLICKS_PER_SECOND / 1000;
 
 /// The frame of the video that is nearest to this moment.
@@ -152,14 +159,33 @@ impl ProjectSession {
     /// person changed is theirs from then on: it becomes protected. Nothing
     /// happens when the film already is like this.
     pub fn arrange(&mut self, expected: Rev, film: &Arrangement) -> Result<Rev, SessionError> {
+        self.arrange_by(Hand::Person, expected, film)
+    }
+
+    /// The same for what the program changes on its own, such as the shot next to
+    /// a new opening: nothing becomes the person's own work by it.
+    pub fn arrange_by_program(
+        &mut self,
+        expected: Rev,
+        film: &Arrangement,
+    ) -> Result<Rev, SessionError> {
+        self.arrange_by(Hand::Program, expected, film)
+    }
+
+    fn arrange_by(
+        &mut self,
+        hand: Hand,
+        expected: Rev,
+        film: &Arrangement,
+    ) -> Result<Rev, SessionError> {
         self.check_revision(expected)?;
         let now = self.branch.project();
         let mut wanted = Vec::new();
-        let clips = self.arranged_clips(now, &film.clips)?;
+        let clips = self.arranged_clips(now, &film.clips, hand)?;
         if now.track(V1).is_some_and(|t| t.ordered() != refs(&clips)) {
             wanted.push(Command::Arrange { track: V1, clips });
         }
-        let titles = arranged_titles(now, &film.titles)?;
+        let titles = arranged_titles(now, &film.titles, hand)?;
         if now
             .track(T1)
             .is_some_and(|t| sorted(t.clips.values().collect()) != sorted(refs(&titles)))
@@ -262,6 +288,7 @@ impl ProjectSession {
         &self,
         now: &Project,
         clips: &[ArrangedClip],
+        hand: Hand,
     ) -> Result<Vec<Clip>, SessionError> {
         let frame = now.frame_rate.frame_flicks();
         let mut at = 0;
@@ -311,7 +338,7 @@ impl ProjectSession {
                             ..clip.clone()
                         }
             });
-            clip.protected = wanted.protected || changed;
+            clip.protected = wanted.protected || (hand == Hand::Person && changed);
             out.push(clip);
         }
         Ok(out)
@@ -380,7 +407,11 @@ fn source_from(
     })
 }
 
-fn arranged_titles(now: &Project, titles: &[ArrangedTitle]) -> Result<Vec<Clip>, SessionError> {
+fn arranged_titles(
+    now: &Project,
+    titles: &[ArrangedTitle],
+    hand: Hand,
+) -> Result<Vec<Clip>, SessionError> {
     let frame = now.frame_rate.frame_flicks();
     titles
         .iter()
@@ -406,7 +437,7 @@ fn arranged_titles(now: &Project, titles: &[ArrangedTitle]) -> Result<Vec<Clip>,
                     Ok(Clip {
                         seq,
                         content,
-                        protected: wanted.protected || !same,
+                        protected: wanted.protected || (hand == Hand::Person && !same),
                         ..old.clone()
                     })
                 }

@@ -112,12 +112,10 @@ function surround(film: Film, videos: Video[], intro: string | null, outro: stri
   const lens = intoLens(intro) && first ? { transition: 'lens' as const, transitionFrames: flight } : {};
   const body = first ? [intro === null ? first : { ...first, transition: 'none' as const, transitionFrames: 0, ...lens }, ...rest] : [];
   const by = long(before) - long(old.intro);
-  // The first title is the film's name; it goes into the opening.
-  const titles = film.titles.map((t, i) =>
-    i === 0 && intro !== null
-      ? { ...t, at: toFrames(intro === 'none' ? 0.8 : 2.7, film.rate), frames: toFrames(3.4, film.rate), place: 'lower_center' as const }
-      : { ...t, at: Math.max(0, t.at + by) },
-  );
+  // Nothing is written in an opening; a name waits until the camera is through
+  // the lens.
+  const seen = long(before) + (intoLens(intro) ? flight : 0);
+  const titles = film.titles.map((t, i) => ({ ...t, at: Math.max(i === 0 ? seen : 0, t.at + by) }));
   return keepTitlesInside({ ...film, clips: [...before, ...body, ...edge(outro, old.outro, 1)], titles });
 }
 
