@@ -71,13 +71,21 @@ const FROM_KIND = new Map(TRANSITIONS.map((t) => [kindOf(t), t]));
 
 type Url = (path: string) => string;
 
+/** Frames that lie inside the video for their whole time, as the engine counts
+ * them: some recorders write a length that ends a little before the last one. */
+export function wholeFrames(m: Pick<FilmScreen['media'][number], 'duration' | 'frame_rate' | 'frame_count'>): number {
+  const { ticks, time_base: base } = m.duration;
+  const time = BigInt(ticks) * BigInt(base.num) * BigInt(m.frame_rate.num);
+  return Math.min(m.frame_count, Number(time / (BigInt(base.den) * BigInt(m.frame_rate.den))));
+}
+
 export function videosOf(media: FilmScreen['media'], url: Url): Video[] {
   return media.map((m) => ({
     id: number(m.id),
     name: (m.role ?? 'footage') === 'footage' ? fileName(m.original_path) : readyId(m.original_path),
     role: m.role ?? 'footage',
     rate: m.frame_rate,
-    frames: m.frame_count,
+    frames: wholeFrames(m),
     width: m.resolution.width,
     height: m.resolution.height,
     url: url(m.proxy_path ?? m.original_path),

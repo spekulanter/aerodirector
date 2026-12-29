@@ -130,6 +130,18 @@ pub struct ModelCard {
     pub efforts: Vec<String>,
     pub default_effort: Option<String>,
     pub is_default: bool,
+    /// A newer one of its kind took its place.
+    pub older: bool,
+}
+
+/// One allowance of a plan.
+#[derive(Serialize, Type)]
+pub struct LimitCard {
+    /// How long one allowance has to last: five hours, or a week.
+    pub minutes: u32,
+    pub used_percent: u8,
+    /// When it is full again, in seconds since 1970.
+    pub again_at: Option<u32>,
 }
 
 #[derive(Serialize, Type)]
@@ -138,8 +150,6 @@ pub struct HelperCard {
     pub installed: bool,
     pub signed_in: bool,
     pub models: Vec<ModelCard>,
-    /// How much of the plan's allowance is used, in percent.
-    pub used_percent: Option<u8>,
 }
 
 #[derive(Serialize, Type)]
@@ -191,9 +201,9 @@ fn card(who: Who, about: About) -> HelperCard {
                 efforts: m.efforts,
                 default_effort: m.default_effort,
                 is_default: m.is_default,
+                older: m.older,
             })
             .collect(),
-        used_percent: about.used_percent,
     }
 }
 
@@ -236,6 +246,30 @@ pub async fn crew(app: AppHandle) -> Result<CrewCard, ApiError> {
             own_model,
             eleven,
         })
+    })
+    .await
+}
+
+/// What is left of the plan of GPT or Claude. Empty when there is no plan or
+/// the program does not say. Takes longer than `crew`, so it is asked apart.
+#[tauri::command]
+#[specta::specta]
+pub async fn crew_limits(who: Who) -> Result<Vec<LimitCard>, ApiError> {
+    aside(move || {
+        let never = AtomicBool::new(false);
+        let limits = match who {
+            Who::Gpt => codex::limits(&never),
+            Who::Claude => claude::limits(&never),
+            _ => Vec::new(),
+        };
+        Ok(limits
+            .into_iter()
+            .map(|l| LimitCard {
+                minutes: l.minutes,
+                used_percent: l.used_percent,
+                again_at: l.again_at,
+            })
+            .collect())
     })
     .await
 }

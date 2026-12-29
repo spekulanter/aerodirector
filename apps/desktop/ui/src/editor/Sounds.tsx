@@ -88,6 +88,20 @@ function Found({ director }: { director: DirectorState }) {
   );
 }
 
+/** What drones often film, for whoever does not know what to write. */
+const EXAMPLES: { name: string; text: string; tie: Tie }[] = [
+  { name: 'Auto', text: 'Auto prejde po asfaltovej ceste zľava doprava', tie: 'moment' },
+  { name: 'Vietor', text: 'Mierny vietor vysoko nad krajinou', tie: 'shot' },
+  { name: 'Vtáky', text: 'Vtáky v lese skoro ráno', tie: 'shot' },
+  { name: 'Voda', text: 'Pokojné jazero, drobné vlnky na brehu', tie: 'shot' },
+  { name: 'More', text: 'Morské vlny narážajú na pláž', tie: 'shot' },
+  { name: 'Ľudia', text: 'Ľudia sa zabávajú na záhradnej oslave v diaľke', tie: 'shot' },
+  { name: 'Ohňostroj', text: 'Ohňostroj, tri výbuchy s praskaním a ozvenou', tie: 'moment' },
+  { name: 'Zvony', text: 'Kostolné zvony v dedine z diaľky', tie: 'shot' },
+  { name: 'Traktor', text: 'Traktor pracuje na poli', tie: 'shot' },
+  { name: 'Vlak', text: 'Vlak prejde po trati', tie: 'moment' },
+];
+
 const LENGTHS: Record<Tie, number> = { moment: 5, shot: 15, film: 25 };
 
 /** A sound in the person's own words, for where the player stands. */
@@ -110,8 +124,23 @@ function Own() {
     setBusy(false);
   };
   return (
-    <details className="own-sound">
-      <summary>Vlastný zvuk od GPT</summary>
+    <section className="own-sound" aria-label="Vlastný zvuk">
+      <h3>Napíš, čo má byť počuť</h3>
+      <div className="examples">
+        {EXAMPLES.map((e) => (
+          <button
+            key={e.name}
+            type="button"
+            onClick={() => {
+              setText(e.text);
+              setTie(e.tie);
+              setSeconds(LENGTHS[e.tie]);
+            }}
+          >
+            {e.name}
+          </button>
+        ))}
+      </div>
       <textarea
         rows={2}
         maxLength={400}
@@ -136,7 +165,7 @@ function Own() {
       <Button tone="ai" icon={<Sparkles />} disabled={busy || !text.trim() || film.clips.length === 0} onClick={() => void make()}>
         Vyrobiť zvuk
       </Button>
-    </details>
+    </section>
   );
 }
 
@@ -157,7 +186,7 @@ function Accents() {
   };
   return (
     <section className="accents" aria-label="Zvuky strihu">
-      <h3>Zvuky strihu</h3>
+      <p className="hint">Švihy, nárasty a údery na strihoch. Klikni na zvuk a pôjde na strih najbližšie k prehrávaču.</p>
       <Button icon={<Waves />} disabled={!cut || accents.length === 0} onClick={breathe}>
         Nádych pred dropom
       </Button>
@@ -195,10 +224,10 @@ function Accents() {
   );
 }
 
-export function SoundsTab({ director }: { director: DirectorState }) {
+/** What can be heard in the videos: found by the AI, ordered or from a file. */
+function VideoSounds({ director }: { director: DirectorState }) {
   const { engine, film, video, sounds, refreshSounds, clock, apply, select, say } = useFilm();
   const hearing = useHearing();
-  const empty = film.clips.length === 0;
   const playing = new Set(heard(film, video).map((h) => h.sound.id));
   const silent = film.sounds.filter((s) => !playing.has(s.id));
   const bring = async () => {
@@ -216,8 +245,13 @@ export function SoundsTab({ director }: { director: DirectorState }) {
       return made?.film ?? null;
     });
   return (
-    <div className="library-body">
-      <Button tone="ai" icon={<AudioLines />} disabled={director.busy || empty} onClick={() => director.look('sounds', '')}>
+    <>
+      <Button
+        tone="ai"
+        icon={<AudioLines />}
+        disabled={director.busy || film.clips.length === 0}
+        onClick={() => director.look('sounds', '')}
+      >
         Nájsť zvuky vo filme
       </Button>
       <Progress director={director} about="sounds" />
@@ -226,7 +260,6 @@ export function SoundsTab({ director }: { director: DirectorState }) {
         AI si prejde malé náhľady filmu a vypíše, čo by v ňom bolo počuť. Vyrobí sa až to, čo si vyberieš.
       </p>
       <Own />
-      <Accents />
       {silent.length > 0 && (
         <section className="found" aria-label="Zvuky bez záberu">
           <h3>Nepočuť, ich záber si vystrihol</h3>
@@ -272,6 +305,24 @@ export function SoundsTab({ director }: { director: DirectorState }) {
           );
         })}
       </ul>
+    </>
+  );
+}
+
+export function SoundsTab({ director, part }: { director: DirectorState; part: 'sounds' | 'accents' }) {
+  const { openLibrary } = useFilm();
+  return (
+    <div className="library-body">
+      <Segment
+        label="Druh zvukov"
+        value={part}
+        onChange={openLibrary}
+        options={[
+          { value: 'sounds', text: 'Podľa videa' },
+          { value: 'accents', text: 'Zvuky strihu' },
+        ]}
+      />
+      {part === 'accents' ? <Accents /> : <VideoSounds director={director} />}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import type { WishedAccents, WishedEffects, WishedPace } from '../bindings.ts';
+import type { WishedAccents } from '../bindings.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Genre } from '../film/model.ts';
 import { allDays } from '../film/titles.ts';
@@ -11,45 +11,9 @@ import type { Edge } from '../film/ready.ts';
 import { t, whoNames } from '../i18n/sk.ts';
 import { FilmStrip } from './FilmStrip.tsx';
 import { Styles } from './Styles.tsx';
+import { ACCENTS, EFFECTS, LENGTHS, lengthText, PACES } from './wish.ts';
+import type { Wish } from './wish.ts';
 
-export interface Wish {
-  /** Null leaves everything to the director. */
-  template: string | null;
-  seconds: number;
-  title: string;
-  /** The day of filming under the name, or alone in the corner. */
-  date: boolean;
-  /** A track of the library, `auto`, `compose`, `none`, or `genre:` and the
-   * kind of a new track. */
-  music: string;
-  pace: WishedPace;
-  effects: WishedEffects;
-  /** Whooshes, risers and hits on the cuts. */
-  accents: WishedAccents;
-  /** A name over the last picture. */
-  signOff: string;
-  /** Null keeps what the film has. */
-  intro: string | null;
-  outro: string | null;
-}
-
-const PACES: { value: WishedPace; text: string }[] = [
-  { value: 'calm', text: 'Pokojné' },
-  { value: 'style', text: 'Podľa štýlu' },
-  { value: 'fast', text: 'Svižné' },
-];
-const EFFECTS: { value: WishedEffects; text: string }[] = [
-  { value: 'none', text: 'Žiadne' },
-  { value: 'style', text: 'Podľa štýlu' },
-  { value: 'many', text: 'Veľa' },
-];
-const ACCENTS: { value: WishedAccents; text: string }[] = [
-  { value: 'style', text: 'Podľa štýlu' },
-  { value: 'full', text: 'Výrazné' },
-  { value: 'none', text: 'Bez' },
-];
-
-const LENGTHS = ['15', '30', '60', '90', '180'] as const;
 /** Opens the window for a new track instead of choosing one. */
 const ORDER = '+gpt';
 const GENRE = 'genre:';
@@ -131,7 +95,7 @@ export function MakePanel({
               if (value !== 'own') onWish({ ...wish, seconds: Number(value) });
             }}
             options={[
-              ...LENGTHS.map((l) => ({ value: l as string, text: Number(l) < 100 ? `${l} s` : `${Number(l) / 60} min` })),
+              ...LENGTHS.map((l) => ({ value: l as string, text: lengthText(l) })),
               { value: 'own', text: 'Iná' },
             ]}
           />

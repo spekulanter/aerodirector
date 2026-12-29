@@ -61,6 +61,7 @@ pub fn sound_of(kind: TransitionKind) -> Option<Accent> {
     use TransitionKind as T;
     match kind {
         T::WhipLeft | T::WhipRight | T::WhipUp | T::WhipDown | T::Spin => Some(Accent::Whoosh),
+        T::BeatZoom | T::Portal => Some(Accent::Whoosh),
         T::ZoomThrough | T::ZoomIn | T::SlideLeft | T::SlideRight | T::SlideUp | T::SlideDown => {
             Some(Accent::Swish)
         }
@@ -90,6 +91,8 @@ pub(crate) struct Cut<'a> {
     pub shot: &'a FilmShot,
     pub act: &'a Act,
     pub at_ms: u32,
+    /// How long after its start the clip has taken over the picture.
+    pub late_ms: u32,
     /// The start of the bar before the cut.
     pub bar_before_ms: u32,
     pub new_act: bool,
@@ -112,7 +115,7 @@ pub(crate) fn plan(template: &Template, cuts: &[Cut<'_>]) -> (Vec<PlannedAccent>
         let one = |accent, db_tenths: i16| PlannedAccent {
             clip_id: clip.clip_id,
             accent,
-            offset_ms: 0,
+            offset_ms: i32::try_from(cut.late_ms).unwrap_or(0),
             length_ms: None,
             db_tenths: db_tenths + quieter,
         };

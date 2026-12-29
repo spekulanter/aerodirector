@@ -236,7 +236,7 @@ fn cuts_fall_on_beats_and_the_peak_shot_on_the_high_point_of_the_music() {
     let mut at = 0;
     let mut peak = None;
     for clip in &plan.clips {
-        let ms = f64::from(start_ms) + seconds(at) * 1000.0;
+        let ms = f64::from(start_ms) + seconds(at + clip.change_frames()) * 1000.0;
         let off = (ms - 200.0).rem_euclid(600.0);
         assert!(
             off.min(600.0 - off) < 18.0,
@@ -651,4 +651,105 @@ fn templates_are_checked() {
     ] {
         assert!(with(key, value).is_err(), "{key}");
     }
+}
+
+/// How much shot lengths differ from their average, in percent of it.
+fn variety(plan: &FilmPlan) -> u64 {
+    let count = plan.clips.len() as u64;
+    let off: u64 = plan
+        .clips
+        .iter()
+        .map(|c| (c.frames * count).abs_diff(plan.frames))
+        .sum();
+    off * 100 / (plan.frames * count)
+}
+
+#[test]
+fn shots_are_never_equally_long() {
+    let (clips, reports) = footage(8);
+    let shots = film_shots(&clips, &reports, &[]);
+    for template in Template::bundled() {
+        for (length, tune) in [(45, Some(music())), (90, None)] {
+            let mut wish = request(&template.id, length);
+            wish.music = tune;
+            let plan = plan_film(&wish, &shots).unwrap();
+            let found = variety(&plan);
+            assert!(found >= 28, "{} {length}: {found}", template.id);
+
+            // The same when a director chooses the shots and not their lengths.
+            wish.picks = shots
+                .iter()
+                .step_by(3)
+                .map(|s| Pick {
+                    shot: s.id.clone(),
+                    milliseconds: None,
+                    speed_pct: None,
+                })
+                .collect();
+            let chosen = plan_film(&wish, &shots).unwrap();
+            assert_eq!(chosen.clips.len(), wish.picks.len());
+            let found = variety(&chosen);
+            assert!(found >= 28, "{} {length} chosen: {found}", template.id);
+        }
+    }
+}
+
+#[test]
+fn a_lively_film_has_moments_where_the_edit_does_something() {
+    let (clips, reports) = footage(8);
+    let shots = film_shots(&clips, &reports, &[]);
+    let mut wish = request("energia", 60);
+    wish.music = Some(music());
+    let plan = plan_film(&wish, &shots).unwrap();
+    check_clips(&plan, &shots);
+    // Some shots race and slow down on their subject.
+    assert!(plan.clips.iter().any(|c| c.ramp == SpeedRamp::Dip));
+    // A run of short shots beats with the music on the high point.
+    let peak: Vec<_> = plan.clips.iter().filter(|c| c.act == "peak").collect();
+    assert!(peak.iter().any(|c| c.effect == ClipEffect::Pulse));
+    // A transition is over the beat, and its sound is heard there.
+    let rushing = plan
+        .clips
+        .iter()
+        .find(|c| c.transition_frames > 0 && sound_of(c.transition).is_some())
+        .unwrap();
+    let heard = plan
+        .accents
+        .iter()
+        .find(|a| a.clip_id == rushing.clip_id)
+        .unwrap();
+    let late = i64::try_from(rushing.change_frames() * 1001 / 30).unwrap();
+    assert!((i64::from(heard.offset_ms) - late).abs() <= 1);
+
+    // Nothing of that when the person wants a plain film.
+    wish.template = wish.template.tuned(Pace::AsTemplate, Effects::None);
+    let plain = plan_film(&wish, &shots).unwrap();
+    assert!(plain.clips.iter().all(|c| {
+        c.ramp == SpeedRamp::None && c.effect == ClipEffect::None && c.transition_frames == 0
+    }));
+}
+
+#[test]
+fn a_film_never_reaches_behind_the_written_length_of_a_video() {
+    // Real recordings of one drone end seven ticks before their last frame does.
+    let (mut clips, reports) = footage(3);
+    for video in &mut clips {
+        video.time_base = Rational32::new(1, 30_000);
+        video.duration = SrcTime::new(1800 * 1001 - 7, video.time_base);
+        assert_eq!(video.whole_frames(), 1799);
+    }
+    assert_eq!(footage(1).0[0].whole_frames(), 1800);
+    let shots = film_shots(&clips, &reports, &[]);
+    let mut wish = request("cisty-strih", 20);
+    wish.seconds = None;
+    // The last ten seconds of a video, wanted whole.
+    wish.picks = vec![Pick {
+        shot: "S2-06".into(),
+        milliseconds: Some(20_000),
+        speed_pct: None,
+    }];
+    let plan = plan_film(&wish, &shots).unwrap();
+    let mut s = session(&clips);
+    let before = s.revision_state().revision;
+    apply_film(&mut s, before, &plan).unwrap();
 }

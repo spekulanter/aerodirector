@@ -1,7 +1,8 @@
 //! Codex through its app server: one JSON message per line in both directions.
 
 use super::{
-    About, Access, Answer, Ending, Model, Request, Trouble, find, home, lines, next, start,
+    About, Access, Answer, Ending, Limit, Model, Request, Trouble, find, home, lines, next,
+    percent, start,
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -253,14 +254,10 @@ pub fn about(stop: &AtomicBool) -> About {
             });
         }
         let models = server.ask("model/list", &json!({}), stop)?;
-        let limits = server
-            .ask("account/rateLimits/read", &json!({}), stop)
-            .unwrap_or_default();
         Ok(About {
             installed: true,
             signed_in,
             models: models_of(&models),
-            used_percent: used(&limits["rateLimits"]),
         })
     })
     .unwrap_or(About {
@@ -293,17 +290,34 @@ fn models_of(list: &Value) -> Vec<Model> {
                     .collect(),
                 default_effort: text_of(&m["defaultReasoningEffort"]),
                 is_default: m["isDefault"] == true,
+                older: false,
             })
         })
         .collect()
 }
 
-fn used(limits: &Value) -> Option<u8> {
+/// What is left of the plan. Asks the account, not a model.
+pub fn limits(stop: &AtomicBool) -> Vec<Limit> {
+    with_server(&[], None, None, stop, |server| {
+        let answer = server.ask("account/rateLimits/read", &json!({}), stop)?;
+        Ok(limits_of(&answer["rateLimits"]))
+    })
+    .unwrap_or_default()
+}
+
+fn limits_of(limits: &Value) -> Vec<Limit> {
     ["primary", "secondary"]
         .iter()
-        .filter_map(|which| limits[which]["usedPercent"].as_u64())
-        .max()
-        .and_then(|percent| u8::try_from(percent.min(100)).ok())
+        .filter_map(|which| {
+            let limit = &limits[which];
+            let number = |name: &str| limit[name].as_u64().and_then(|n| u32::try_from(n).ok());
+            Some(Limit {
+                minutes: number("windowDurationMins")?,
+                used_percent: percent(&limit["usedPercent"])?,
+                again_at: number("resetsAt"),
+            })
+        })
+        .collect()
 }
 
 /// The helper that comes with Codex; its Sound skill saves files only through
@@ -896,9 +910,19 @@ mod tests {
         assert_eq!(models.len(), 1);
         assert_eq!((models[0].id.as_str(), models[0].is_default), ("a", true));
         assert_eq!(models[0].efforts, ["low"]);
-        assert_eq!(
-            used(&json!({"primary": {"usedPercent": 3}, "secondary": {"usedPercent": 40}})),
-            Some(40)
-        );
+    }
+
+    #[test]
+    fn both_allowances_of_the_plan_are_read() {
+        let limits = limits_of(&json!({
+            "primary": {"usedPercent": 54, "windowDurationMins": 300, "resetsAt": 1_798_500_223},
+            "secondary": {"usedPercent": 25, "windowDurationMins": 10_080, "resetsAt": null},
+        }));
+        let short: Vec<_> = limits
+            .iter()
+            .map(|l| (l.minutes, l.used_percent, l.again_at))
+            .collect();
+        assert_eq!(short, [(300, 54, Some(1_798_500_223)), (10_080, 25, None)]);
+        assert!(limits_of(&Value::Null).is_empty());
     }
 }

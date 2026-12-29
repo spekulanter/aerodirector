@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronLeft, LoaderCircle, Redo2, Undo2, Upload } from 'lucide-react';
+import { ChevronLeft, LoaderCircle, Redo2, Settings, Undo2, Upload } from 'lucide-react';
 import type { JobStatus } from '../bindings.ts';
 import { codeOf } from '../film/engine.ts';
 import { runningJobs, useFilm } from '../film/FilmProvider.tsx';
@@ -105,11 +105,13 @@ export function TopBar({
   mode,
   onMode,
   onHome,
+  onSettings,
   onExport,
 }: {
   mode: Mode;
   onMode: (mode: Mode) => void;
   onHome: () => void;
+  onSettings: () => void;
   onExport: () => void;
 }) {
   const { film, undo, redo, canUndo, canRedo, saved } = useFilm();
@@ -140,6 +142,9 @@ export function TopBar({
         </IconButton>
         <IconButton name={`${t.redo} (Ctrl+Y)`} onClick={redo} disabled={!canRedo}>
           <Redo2 />
+        </IconButton>
+        <IconButton name="Nastavenia" onClick={onSettings}>
+          <Settings />
         </IconButton>
         <Button tone="main" icon={<Upload />} onClick={onExport} disabled={film.clips.length === 0}>
           {t.export}

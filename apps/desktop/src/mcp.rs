@@ -22,7 +22,9 @@ use specta::Type;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio_util::sync::CancellationToken;
 
-use super::{ApiError, AppState, IDENTIFIER, OpenProject, autosave, crew, export, jobs, sounds};
+use super::{
+    ApiError, AppState, IDENTIFIER, OpenProject, autosave, crew, export, jobs, sounds, waiting,
+};
 
 /// Fixed so a client configuration keeps working between runs.
 const PORT: u16 = 37411;
@@ -116,6 +118,7 @@ impl Host for DesktopHost {
     }
 
     fn cancel_job(&self, job: u32) -> Result<serde_json::Value, String> {
+        waiting::forget(&self.app, job);
         jobs::mcp_cancel_job(&self.app.state::<AppState>(), job).map_err(|e| e.code)?;
         Ok(serde_json::json!({ "job": job, "cancel_requested": true }))
     }

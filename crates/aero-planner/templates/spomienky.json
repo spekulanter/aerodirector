@@ -5,12 +5,12 @@
   "tempo": [70, 86], "mood": "warm", "max_motion": 1700,
   "acts": [
     {"name": "opening", "share": 22, "beats": [8], "roles": ["opening"], "moves": ["still", "forward", "pan_left", "pan_right"], "hard_cuts": 0, "transitions": ["blur"], "effect": "dream"},
-    {"name": "moments", "share": 36, "beats": [8, 4], "roles": ["build", "detail"], "moves": ["still", "push_in", "pan_left", "pan_right"], "hard_cuts": 15, "transitions": ["blur", "dissolve"]},
-    {"name": "peak", "share": 24, "beats": [8], "roles": ["hero"], "moves": ["pull_out", "forward", "spin"], "hard_cuts": 0, "transitions": ["lightleak"], "peak": true, "effect": "sunlight"},
+    {"name": "moments", "share": 36, "beats": [4, 8, 4], "roles": ["build", "detail"], "moves": ["still", "push_in", "pan_left", "pan_right"], "hard_cuts": 40, "transitions": ["zoomblend", "blur", "dissolve"]},
+    {"name": "peak", "share": 24, "beats": [4, 8, 4], "roles": ["hero"], "moves": ["pull_out", "forward", "spin"], "hard_cuts": 40, "transitions": ["lightleak", "zoomblend"], "peak": true, "effect": "sunlight"},
     {"name": "closing", "share": 18, "beats": [8], "roles": ["closing"], "moves": ["still", "pull_out", "backward"], "hard_cuts": 0, "transitions": ["blur"], "effect": "dream"}
   ],
   "look": "faded", "look_strength": 70, "grain": 18, "vignette": 24, "bars": "none",
-  "fade_in_ms": 1600, "fade_out_ms": 2600, "still_motion": true, "ramp_into_peak": false,
+  "fade_in_ms": 1600, "fade_out_ms": 2600, "still_motion": true, "ramp_into_peak": false, "flights": 2,
   "contrast": 15,
   "title": {"style": "elegant", "position": "center", "animation": "letters"}
 }

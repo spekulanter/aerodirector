@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { FileVideo, FolderOpen, FolderPlus, Play } from 'lucide-react';
+import { FileVideo, FolderOpen, FolderPlus, Play, Settings } from 'lucide-react';
 import type { FilmCard } from '../film/engine.ts';
 import { shotsText, whenText } from '../i18n/sk.ts';
-import { Button } from '../ui/parts.tsx';
-import { AboutCard, AboutWindow } from './About.tsx';
+import type { Section } from '../settings/SettingsWindow.tsx';
+import { Button, IconButton } from '../ui/parts.tsx';
+import { AboutCard } from './About.tsx';
 import type { About } from './About.tsx';
 import { Mark } from './TopBar.tsx';
 
@@ -22,7 +23,7 @@ export function Home({
   onVideos,
   onFolder,
   onFile,
-  onOldLook,
+  onSettings,
   about,
 }: {
   films: FilmCard[];
@@ -33,10 +34,9 @@ export function Home({
   onVideos: () => void;
   onFolder: () => void;
   onFile: () => void;
-  onOldLook: (() => void) | null;
+  onSettings: (section: Section) => void;
   about: About;
 }) {
-  const [more, setMore] = useState(false);
   const [picture, setPicture] = useState(true);
   const [latest, ...older] = films;
   useEffect(() => setPicture(true), [latest?.id]);
@@ -64,6 +64,9 @@ export function Home({
       <header className="home-brand">
         <Mark />
         <span>AeroDirector</span>
+        <IconButton name="Nastavenia" onClick={() => onSettings('ai')}>
+          <Settings />
+        </IconButton>
       </header>
       <section className="home-films" aria-label="Filmy">
         <div className="home-new">
@@ -91,19 +94,14 @@ export function Home({
         <Button tone="quiet" onClick={onFile} disabled={busy}>
           Otvoriť film zo súboru
         </Button>
-        {onOldLook && (
-          <Button tone="quiet" onClick={onOldLook}>
-            Starý vzhľad
-          </Button>
-        )}
+        <span>Všetko sa ukladá samo. Film otvoríš tam, kde si skončil.</span>
         {about.app && (
-          <Button tone="quiet" className="home-version" onClick={() => setMore(true)}>
+          <Button tone="quiet" className="home-version" onClick={() => onSettings('about')}>
             Verzia {about.app.version}
           </Button>
         )}
       </footer>
-      <AboutCard about={about} onMore={() => setMore(true)} />
-      {more && <AboutWindow about={about} onClose={() => setMore(false)} />}
+      <AboutCard about={about} onMore={() => onSettings('about')} />
     </main>
   );
 }

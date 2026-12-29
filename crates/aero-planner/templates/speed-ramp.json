@@ -5,8 +5,8 @@
   "tempo": [108, 126], "mood": "epic", "max_motion": 6500,
   "acts": [
     {"name": "hook", "share": 16, "beats": [4], "roles": ["hero", "opening"], "moves": ["forward", "push_in", "spin"], "hard_cuts": 100, "transitions": ["fade"], "speeds": [250, 200], "ramp": "slow_down"},
-    {"name": "rush", "share": 34, "beats": [4, 4, 8], "roles": ["build", "detail"], "moves": ["forward", "pan_left", "pan_right", "push_in"], "hard_cuts": 35, "transitions": ["whipleft", "whipright", "zoomthrough"], "speeds": [300, 250], "ramp": "dip"},
-    {"name": "peak", "share": 34, "beats": [4], "roles": ["hero", "detail"], "moves": ["forward", "push_in", "spin", "pull_out"], "hard_cuts": 35, "transitions": ["zoomthrough", "whipup"], "speeds": [300, 250], "enter_hard": true, "peak": true, "breath": true, "ramp": "dip"},
+    {"name": "rush", "share": 34, "beats": [4, 4, 8], "roles": ["build", "detail"], "moves": ["forward", "pan_left", "pan_right", "push_in"], "hard_cuts": 35, "transitions": ["whipleft", "whipright", "beatzoom"], "speeds": [300, 250], "ramp": "dip"},
+    {"name": "peak", "share": 34, "beats": [4], "roles": ["hero", "detail"], "moves": ["forward", "push_in", "spin", "pull_out"], "hard_cuts": 35, "transitions": ["portal", "zoomthrough", "whipup"], "speeds": [300, 250], "enter_hard": true, "peak": true, "breath": true, "ramp": "dip"},
     {"name": "closing", "share": 16, "beats": [8], "roles": ["closing"], "moves": ["pull_out", "backward", "forward"], "hard_cuts": 0, "transitions": ["zoomthrough"], "speeds": [200, 100], "ramp": "slow_down"}
   ],
   "look": "cool_teal", "look_strength": 75, "grain": 6, "vignette": 14, "bars": "none",

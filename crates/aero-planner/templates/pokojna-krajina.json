@@ -5,12 +5,12 @@
   "tempo": [66, 80], "mood": "calm", "max_motion": 1400,
   "acts": [
     {"name": "opening", "share": 22, "beats": [8], "roles": ["opening"], "moves": ["still", "forward", "push_in"], "hard_cuts": 0, "transitions": ["dissolve"]},
-    {"name": "journey", "share": 34, "beats": [8], "roles": ["build", "detail"], "moves": ["forward", "pan_left", "pan_right", "still"], "hard_cuts": 10, "transitions": ["dissolve", "fade"]},
+    {"name": "journey", "share": 34, "beats": [8], "roles": ["build", "detail"], "moves": ["forward", "pan_left", "pan_right", "still"], "hard_cuts": 10, "transitions": ["dissolve", "zoomblend"]},
     {"name": "peak", "share": 26, "beats": [8], "roles": ["hero"], "moves": ["forward", "pull_out"], "hard_cuts": 0, "transitions": ["dissolve"], "peak": true},
     {"name": "closing", "share": 18, "beats": [8], "roles": ["closing"], "moves": ["still", "pull_out", "backward"], "hard_cuts": 0, "transitions": ["dissolve"]}
   ],
   "look": "natural_pop", "look_strength": 100, "grain": 0, "vignette": 12, "bars": "none",
-  "fade_in_ms": 1800, "fade_out_ms": 3000, "still_motion": true, "ramp_into_peak": false,
+  "fade_in_ms": 1800, "fade_out_ms": 3000, "still_motion": true, "ramp_into_peak": false, "flights": 1,
   "contrast": 5,
   "title": {"style": "elegant", "position": "lower_left"}
 }

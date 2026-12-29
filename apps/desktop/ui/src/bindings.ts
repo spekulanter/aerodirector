@@ -385,6 +385,41 @@ async filmOpen(path: string) : Promise<Result<FilmScreen, ApiError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Where new films and their exports are kept.
+ */
+async filmFolder() : Promise<Result<FilmFolder, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_folder") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Keep new films somewhere else; nothing is moved. Without a path it is the
+ * usual folder again.
+ */
+async filmFolderSet(path: string | null) : Promise<Result<FilmFolder, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_folder_set", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Videos and folders the open film still waits for and that are there. Those
+ * on their way right now are left out.
+ */
+async filmWaiting() : Promise<Result<string[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_waiting") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async filmScreen() : Promise<Result<FilmScreen, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("film_screen") };
@@ -596,6 +631,18 @@ async filmExport(wish: ExportWish, path: string | null) : Promise<Result<number,
 async crew() : Promise<Result<CrewCard, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("crew") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * What is left of the plan of GPT or Claude. Empty when there is no plan or
+ * the program does not say. Takes longer than `crew`, so it is asked apart.
+ */
+async crewLimits(who: Who) : Promise<Result<LimitCard[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("crew_limits", { who }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -820,6 +867,13 @@ async filmSound() : Promise<Result<FilmSound | null, ApiError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * The answer of the window: everything is saved and the app may end, or the
+ * person stays.
+ */
+async appClose(now: boolean) : Promise<void> {
+    await TAURI_INVOKE("app_close", { now });
 },
 async aboutApp() : Promise<AboutApp> {
     return await TAURI_INVOKE("about_app");
@@ -1294,6 +1348,11 @@ export type FilmEntry = { path: string; name: string; shots: number; millisecond
  * Seconds since 1970.
  */
 changed: number; picture: string | null }
+export type FilmFolder = { path: string;
+/**
+ * The app chose it itself.
+ */
+usual: boolean }
 export type FilmLibrary = { tracks: TrackCard[]; templates: TemplateCard[]; intros: IntroCard[];
 /**
  * Built-in openings the person does not want to see.
@@ -1535,11 +1594,7 @@ export type Held = { keys: Key[];
  * Whether there was enough to hold on to.
  */
 sure: boolean }
-export type HelperCard = { who: Who; installed: boolean; signed_in: boolean; models: ModelCard[];
-/**
- * How much of the plan's allowance is used, in percent.
- */
-used_percent: number | null }
+export type HelperCard = { who: Who; installed: boolean; signed_in: boolean; models: ModelCard[] }
 export type IdeasCard = { sounds: SoundIdea[]; edits: EditCard[] }
 /**
  * What the person says about an opening or closing.
@@ -1571,6 +1626,18 @@ export type Key = { frame: number; spots: Spot[];
  * thousandths.
  */
 zoom: number }
+/**
+ * One allowance of a plan.
+ */
+export type LimitCard = {
+/**
+ * How long one allowance has to last: five hours, or a week.
+ */
+minutes: number; used_percent: number;
+/**
+ * When it is full again, in seconds since 1970.
+ */
+again_at: number | null }
 export type McpStatus = { enabled: boolean; running: boolean;
 /**
  * Address to give the AI client, e.g. `http://127.0.0.1:37411/mcp`.
@@ -1601,7 +1668,11 @@ export type MediaRole =
  * A ready-made closing with its own sound. The music ends before it.
  */
 "outro"
-export type ModelCard = { id: string; name: string; efforts: string[]; default_effort: string | null; is_default: boolean }
+export type ModelCard = { id: string; name: string; efforts: string[]; default_effort: string | null; is_default: boolean;
+/**
+ * A newer one of its kind took its place.
+ */
+older: boolean }
 /**
  * A stretch where the music sounds as if from behind a wall. It comes back at
  * once at the end, which is what makes a drop feel like one.
@@ -2099,7 +2170,19 @@ export type TransitionKind = "fade" | "wipeleft" | "wiperight" | "wipeup" | "wip
 /**
  * Torn stripes and split colours.
  */
-"glitch"
+"glitch" |
+/**
+ * Rushes into the picture and lands in the next one with a bounce.
+ */
+"beatzoom" |
+/**
+ * The next clip grows out of the middle of the picture.
+ */
+"portal" |
+/**
+ * Both pictures come closer while one melts into the other.
+ */
+"zoomblend"
 /**
  * A point of the volume curve. Between two points the level goes straight.
  */

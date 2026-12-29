@@ -85,6 +85,20 @@ pub struct MediaDescriptor {
     pub role: MediaRole,
 }
 
+impl MediaDescriptor {
+    /// Frames that lie inside the video for their whole time. Some recorders
+    /// write a length that ends a little before the last frame does, and a clip
+    /// must never reach behind it.
+    pub fn whole_frames(&self) -> u64 {
+        let (base, rate) = (self.duration.time_base, self.frame_rate);
+        let time = i128::from(self.duration.ticks) * i128::from(base.num) * i128::from(rate.num);
+        let frame = i128::from(base.den) * i128::from(rate.den);
+        u64::try_from(time.checked_div(frame).unwrap_or(0))
+            .unwrap_or(0)
+            .min(self.frame_count)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]

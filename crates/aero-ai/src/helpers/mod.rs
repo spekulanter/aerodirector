@@ -90,6 +90,8 @@ pub struct Model {
     pub efforts: Vec<String>,
     pub default_effort: Option<String>,
     pub is_default: bool,
+    /// Still there, but a newer one of its kind took its place.
+    pub older: bool,
 }
 
 /// What is known about a program without asking a model anything.
@@ -98,8 +100,52 @@ pub struct About {
     pub installed: bool,
     pub signed_in: bool,
     pub models: Vec<Model>,
-    /// The fuller of the plan's limits, in percent.
-    pub used_percent: Option<u8>,
+}
+
+/// One allowance of the plan: how much of it is gone, and when it is full
+/// again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limit {
+    /// How long one allowance has to last: five hours, or a week.
+    pub minutes: u32,
+    pub used_percent: u8,
+    /// Seconds since 1970.
+    pub again_at: Option<u32>,
+}
+
+fn percent(value: &Value) -> Option<u8> {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    value.as_f64().map(|p| p.clamp(0.0, 100.0).round() as u8)
+}
+
+/// Seconds since 1970 of `2026-12-28T23:20:00+00:00`.
+fn seconds(text: &str) -> Option<u32> {
+    let number = |from: usize, to: usize| text.get(from..to)?.parse::<i64>().ok();
+    let (year, month, day) = (number(0, 4)?, number(5, 7)?, number(8, 10)?);
+    let (hour, minute, second) = (number(11, 13)?, number(14, 16)?, number(17, 19)?);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let zone = text
+        .get(19..)?
+        .trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+    let ahead = match zone.as_bytes().first() {
+        None | Some(b'Z') => 0,
+        Some(sign @ (b'+' | b'-')) => {
+            let part = |from: usize, to: usize| zone.get(from..to)?.parse::<i64>().ok();
+            let minutes = part(1, 3)? * 60 + part(4, 6)?;
+            if *sign == b'-' { -minutes } else { minutes }
+        }
+        Some(_) => return None,
+    };
+    // Days since 1970, with years that begin in March.
+    let (y, m) = if month > 2 {
+        (year, month - 3)
+    } else {
+        (year - 1, month + 9)
+    };
+    let days = y * 365 + y / 4 - y / 100 + y / 400 + (m * 153 + 2) / 5 + day - 1 - 719_468;
+    u32::try_from(days * 86_400 + hour * 3600 + (minute - ahead) * 60 + second).ok()
 }
 
 /// How long a program may be silent before it counts as stuck. Tools of this
@@ -193,6 +239,30 @@ impl Drop for Ending {
         if !matches!(self.0.try_wait(), Ok(Some(_))) {
             let _ = self.0.kill();
             let _ = self.0.wait();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_are_read_with_their_zone() {
+        assert_eq!(seconds("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(seconds("2024-02-29T12:00:00+00:00"), Some(1_709_208_000));
+        let same = Some(1_798_500_000);
+        assert_eq!(seconds("2026-12-28T23:20:00+00:00"), same);
+        assert_eq!(seconds("2026-12-29T00:20:00.123456+01:00"), same);
+        assert_eq!(seconds("2026-12-28T18:20:00-05:00"), same);
+        for odd in [
+            "",
+            "soon",
+            "2026-13-01T00:00:00Z",
+            "2026-12-28",
+            "2026-12-28T23:20:00 x",
+        ] {
+            assert_eq!(seconds(odd), None, "{odd}");
         }
     }
 }

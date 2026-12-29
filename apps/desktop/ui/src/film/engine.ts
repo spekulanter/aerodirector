@@ -11,8 +11,10 @@ import type {
   ExactFilm,
   ExportPlan,
   ExportWish,
+  FilmFolder,
   FilmWish,
   JobStatus,
+  LimitCard,
   McpStatus,
   MusicWish,
   Place,
@@ -26,6 +28,8 @@ import type { Film, Genre, Graphic, GraphicKey, Ready, ReadyTitle, Shot, Templat
 
 /** The open film as the app has it. */
 export interface Screen {
+  /** The same as on the card of this film. */
+  id: string;
   film: Film;
   videos: Video[];
   /** Videos that are not where they used to be. */
@@ -93,7 +97,9 @@ export type News =
   | { what: 'job'; job: JobStatus }
   /** Files from Windows over the window, and let go. */
   | { what: 'over'; over: boolean }
-  | { what: 'dropped'; paths: string[] };
+  | { what: 'dropped'; paths: string[] }
+  /** The person closes the window; `work` would be lost. */
+  | { what: 'closing'; work: boolean };
 
 export class EngineError extends Error {
   readonly code: string;
@@ -115,6 +121,13 @@ export interface Engine {
   create: (paths: string[]) => Promise<Screen>;
   open: (id: string) => Promise<Screen>;
   screen: () => Promise<Screen>;
+  /** Videos the open film still waits for, because the app was closed or
+   * another film opened while they were being prepared. */
+  waiting: () => Promise<string[]>;
+  /** Where new films are kept. */
+  folder: () => Promise<FilmFolder>;
+  /** Null is the usual folder. */
+  setFolder: (path: string | null) => Promise<FilmFolder>;
   rename: (name: string) => Promise<Screen>;
   /** Take videos into the film; a job. */
   bring: (paths: string[]) => Promise<number>;
@@ -150,6 +163,8 @@ export interface Engine {
 
   crew: () => Promise<CrewCard>;
   setCrew: (crew: Crew) => Promise<void>;
+  /** What is left of the plan of GPT or Claude. */
+  limits: (who: Who) => Promise<LimitCard[]>;
   talk: () => Promise<Word[]>;
   forgetTalk: () => Promise<void>;
   ask: (text: string, place: Place) => Promise<Word>;
@@ -187,6 +202,8 @@ export interface Engine {
   installUpdate: () => Promise<void>;
   setAutomaticUpdate: (on: boolean) => Promise<void>;
   installFfmpeg: () => Promise<void>;
+  /** The answer to `closing`: end the program, or stay. */
+  close: (now: boolean) => Promise<void>;
 
   cancel: (job: number) => Promise<void>;
   reveal: (path: string) => Promise<void>;

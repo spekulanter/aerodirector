@@ -2,6 +2,33 @@
 
 Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)“ za dátumom vydá verziu, ktorú appka sama neponúka.
 
+## [0.3.0] - 2026-12-29
+
+### Pridané
+- **Nastavenia.** Koliesko nájdeš v úvode aj pri otvorenom filme. Sú v nich AI, filmy a informácie o appke.
+- **Presné modely Claude.** Appka ukazuje celé názvy s verziou, napríklad Claude Opus 5.6, a pozná aj staršie verzie.
+- **Zostatok predplatného** pri GPT aj Claude: koľko zostáva z päťhodinového a týždenného limitu a kedy sa obnoví.
+- **Priečinok na filmy** si vieš zvoliť, napríklad na väčšom disku. Doterajšie filmy ostanú tam, kde sú.
+- **Čo má mať každý nový film:** dĺžka, tempo, efekty, zvuky strihu, dátum a podpis.
+- **Prechod priamo na strihu.** Medzi každými dvoma zábermi je tlačidlo, ktoré ukáže všetky prechody na tvojich záberoch. Funguje v Rýchlom strihu aj v Štúdiu.
+- **Tri nové prechody:** Do rytmu (obraz vletí do druhého a na údere jemne odskočí), Prelet do obrazu a Prelínanie so zoomom.
+- **Zvukové stopy vždy na očiach.** Časová os ukazuje hudbu, zvuky a zvuky strihu aj vtedy, keď sú prázdne, a každá má tlačidlo na pridanie. Na bežné zvuky, napríklad auto, vtáky alebo vodu, stačí kliknúť.
+
+### Opravené
+- **Po zavretí sa appka nedala znova otvoriť.** Ostala bežať bez okna. Teraz sa zavretím naozaj ukončí, najprv uloží poslednú zmenu, a ak práve beží export alebo pracuje AI, spýta sa.
+- **Niektoré filmy sa nezložili**, keď záber siahal po úplný koniec videa z dronu Fimi.
+
+### Zmenené
+- **Film sa otvorí tam, kde si skončil:** v rovnakom režime, na rovnakom mieste a s rovnakými voľbami.
+- **Strih už nie je rovnomerný.** Dlhé zábery sa striedajú s krátkymi, pred vrcholom hudby sa strih zrýchľuje a najlepší záber dostane viac času. V živších štýloch zábery preletia a na dôležitom mieste spomalia.
+- **AI režisér si najprv zvolí nápad**, okolo ktorého film postaví, a kontrola filmu odhalí strih, ktorý je príliš rovnomerný.
+- **Prechody sadnú na úder hudby.** Nový obraz príde presne na úder, predtým prišiel o kúsok neskôr.
+- **V Rýchlom strihu sa filmom posúvaš ťahaním** rovnako ako v Štúdiu. Vybraný záber presunieš za úchyt v jeho rohu.
+- **Horná lišta okna je tmavá.**
+- **Prerušené pridávanie videí pokračuje samo**, keď film otvoríš znova. Predtým sa nestihnuté videá stratili.
+- **Návrat do otvoreného filmu** z úvodu už neruší export ani inú prácu, ktorá beží.
+- Starý vzhľad z úvodu zmizol.
+
 ## [0.2.0] - 2026-12-28
 
 Prvá verzia s inštalátorom. Appka je od základu prerobená: z videí z dronu spraví krátky film na hudbu.

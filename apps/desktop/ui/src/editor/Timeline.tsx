@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, PointerEvent as Press, WheelEvent } from 'react';
-import { ClipboardPaste, Copy, Film as FilmIcon, Lock, AudioLines, Magnet, MapPin, Music, Scissors, Trash2, Type, Waves, ZoomIn, ZoomOut } from 'lucide-react';
+import type { CSSProperties, PointerEvent as Press, ReactNode, WheelEvent } from 'react';
+import { ClipboardPaste, Copy, Film as FilmIcon, Lock, AudioLines, Magnet, MapPin, Music, Plus, Scissors, Trash2, Type, Waves, ZoomIn, ZoomOut } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Choose } from '../film/FilmProvider.tsx';
 import { musicSpan, placed, toFrames } from '../film/model.ts';
@@ -9,6 +9,7 @@ import { changeTitle, clipOf, insert, move, remove, trim } from '../film/edit.ts
 import { beatFrames } from '../film/sounds.ts';
 import { clockText, secondsText, useFrame } from '../player/clock.ts';
 import { follow, useShotZone } from '../ui/drag.tsx';
+import { Joins } from './Joins.tsx';
 import { graphicRows, GraphicsLane } from './GraphicsLane.tsx';
 import { MusicLane, SoundsLane, soundRows } from './SoundLanes.tsx';
 import { ClipMarks, marksText, SpeedCurve } from './ClipMarks.tsx';
@@ -69,9 +70,33 @@ function Thumbs({ clip, wide }: { clip: Clip; wide: number }) {
   );
 }
 
+/** The name of a lane and the way to put something into it. */
+function LaneHead({ icon, name, add, onAdd }: { icon: ReactNode; name: string; add: string; onAdd: () => void }) {
+  return (
+    <span>
+      {icon}
+      <b>{name}</b>
+      <IconButton name={add} onClick={onAdd}>
+        <Plus />
+      </IconButton>
+    </span>
+  );
+}
+
+function EmptyLane({ onAdd, children }: { onAdd: () => void; children: ReactNode }) {
+  return (
+    <div className="lane empty-lane">
+      <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={onAdd}>
+        <Plus />
+        {children}
+      </button>
+    </div>
+  );
+}
+
 export function Timeline() {
   const {
-    film, clock, length, shot, shots, video, tracks, ready, marked, select, apply, touchedByAi, copy, pasteCopied, canPaste, cut, openPart,
+    film, clock, length, shot, shots, video, tracks, ready, marked, select, apply, touchedByAi, copy, pasteCopied, canPaste, cut, openPart, openLibrary,
   } = useFilm();
   const [zoom, setZoom] = useState(1);
   const [snap, setSnap] = useState(true);
@@ -236,18 +261,14 @@ export function Timeline() {
     setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z * (e.deltaY < 0 ? 1.2 : 1 / 1.2))));
   };
 
-  /** Heights of the lanes for sounds and for accents, when there are any. */
-  const extra = [
-    { rows: heardRows, each: 25 },
-    { rows: accentRows, each: 20 },
-  ]
-    .filter((lane) => lane.rows.length > 0)
-    .map((lane) => `${Math.max(...lane.rows.map((h) => h.row + 1)) * lane.each + 3}px`);
+  const high = (inRows: { row: number }[], each: number) => `${Math.max(1, ...inRows.map((h) => h.row + 1)) * each + 3}px`;
   const lanes = {
     '--title-rows': Math.max(1, ...[...rows.values()].map((r) => r + 1)),
-    '--extra': extra.join(' '),
-    ...(drawnRows.length > 0 ? { '--graphics': `${Math.max(...drawnRows.map((g) => g.row + 1)) * 25 + 3}px` } : {}),
+    '--extra': `${high(heardRows, 25)} ${high(accentRows, 20)}`,
+    ...(drawnRows.length > 0 ? { '--graphics': high(drawnRows, 25) } : {}),
   } as CSSProperties;
+  /** Sounds over each other need more room than the usual timeline has. */
+  const tall = Math.max(0, ...heardRows.map((h) => h.row)) + Math.max(0, ...accentRows.map((h) => h.row));
   const ruler = { scale, pulled, frameAt };
   const stepSeconds = [1, 2, 5, 10, 30, 60].find((s) => toFrames(s, film.rate) * scale > 64) ?? 120;
   const ticks = Array.from(
@@ -259,7 +280,12 @@ export function Timeline() {
 
   let x = 0;
   return (
-    <section className={`timeline ${extra.length > 0 ? 'with-sounds' : ''} ${extra.length > 1 ? 'with-both' : ''} ${drawnRows.length > 0 ? 'with-graphics' : ''}`} aria-label="Časová os" onWheel={onWheel} style={lanes}>
+    <section
+      className={`timeline ${tall > 0 ? 'with-more' : ''} ${tall > 1 ? 'with-most' : ''} ${drawnRows.length > 0 ? 'with-graphics' : ''}`}
+      aria-label="Časová os"
+      onWheel={onWheel}
+      style={lanes}
+    >
       <div className="timeline-tools">
         <IconButton name="Rozdeliť tu (S)" onClick={cut}>
           <Scissors />
@@ -301,32 +327,14 @@ export function Timeline() {
           <ZoomIn />
         </IconButton>
       </div>
-      <div className="timeline-heads" aria-hidden="true">
+      <div className="timeline-heads">
         <span />
-        <span title={t.titles}>
-          <Type />
-        </span>
-        {drawnRows.length > 0 && (
-          <span title="Grafika">
-            <MapPin />
-          </span>
-        )}
-        <span title={t.video}>
-          <FilmIcon />
-        </span>
-        <span title={t.music}>
-          <Music />
-        </span>
-        {heardRows.length > 0 && (
-          <span title={t.sounds}>
-            <AudioLines />
-          </span>
-        )}
-        {accentRows.length > 0 && (
-          <span title="Zvuky strihu">
-            <Waves />
-          </span>
-        )}
+        <LaneHead icon={<Type />} name={t.titles} add="Pridať nápis" onAdd={() => openLibrary('titles')} />
+        {drawnRows.length > 0 && <LaneHead icon={<MapPin />} name="Grafika" add="Pridať grafiku" onAdd={() => openLibrary('graphics')} />}
+        <LaneHead icon={<FilmIcon />} name={t.video} add="Pridať záber" onAdd={() => openLibrary('shots')} />
+        <LaneHead icon={<Music />} name={t.music} add="Pridať hudbu" onAdd={() => openLibrary('music')} />
+        <LaneHead icon={<AudioLines />} name={t.sounds} add="Pridať zvuk k videu" onAdd={() => openLibrary('sounds')} />
+        <LaneHead icon={<Waves />} name="Zvuky strihu" add="Pridať zvuk strihu" onAdd={() => openLibrary('accents')} />
       </div>
       <div className="timeline-scroll" ref={scroller}>
         <div
@@ -411,10 +419,19 @@ export function Timeline() {
                 </div>
               );
             })}
+            {drag === null && <Joins wide={(frames) => frames * scale} left={(frame) => frame * scale - 1} />}
           </div>
-          <MusicLane ruler={ruler} />
-          {heardRows.length > 0 && <SoundsLane ruler={ruler} rows={heardRows} />}
-          {accentRows.length > 0 && <SoundsLane ruler={ruler} rows={accentRows} accents />}
+          {film.music ? <MusicLane ruler={ruler} /> : <EmptyLane onAdd={() => openLibrary('music')}>Pridať hudbu</EmptyLane>}
+          {heardRows.length > 0 ? (
+            <SoundsLane ruler={ruler} rows={heardRows} />
+          ) : (
+            <EmptyLane onAdd={() => openLibrary('sounds')}>Pridať zvuky k videu: auto, vtáky, voda, ľudia</EmptyLane>
+          )}
+          {accentRows.length > 0 ? (
+            <SoundsLane ruler={ruler} rows={accentRows} accents />
+          ) : (
+            <EmptyLane onAdd={() => openLibrary('accents')}>Pridať zvuky strihu: švihy, nárasty, údery</EmptyLane>
+          )}
           <Playhead wide={wide} />
         </div>
       </div>

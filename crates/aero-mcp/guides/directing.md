@@ -13,6 +13,21 @@ Leave out: take-off and landing, the pilot, shadows of the drone, aimless turnin
 
 Roles: `opening` sets the scene (calm, wide or mysterious), `build` carries forward, `hero` is the best moment and goes on the peak of the music, `detail` is a short look at one thing, `closing` lets go (pull-out, rising, last light), `skip` never use.
 
+## An idea first
+Before you call `make_film`, finish this sentence for yourself: "This film shows ... by ...". A film of good shots in a row is a slide show; one idea makes it a film. Take the one the footage offers:
+- **From detail to whole**: textures, water, a roof, tracks, all close and quick; then the picture that shows where we are.
+- **One day**: first light to last light, colours grow warmer, the end is still.
+- **A road**: everything moves the same way, each cut goes further, until something stops us.
+- **The thing itself**: the tower, the lake, the house is only hinted at three times, then we see it.
+- **Two worlds**: still and wild, old and new, above and below take turns, faster and faster, and meet in the last shot.
+- **A circle**: the last picture is the first one, in another light or from higher up.
+- **People**: they are small in a large land, then near, then small again.
+
+Then give the film three set pieces, not more: places where the edit itself does something. Good ones: a run of 4 to 6 details of one or two beats before the high point; a long flight that races and slows down on the subject (`ramp` dip); a breath and a drop; a beatzoom on the strongest beat; a portal into the next place; one picture held twice as long as anything else. Everything between them stays simple, or nothing stands out.
+
+## Rhythm: never equal shots
+Nearly equal lengths are the surest way to bore people, and `check_film` measures it. Think in phrases, as music does: long, short, short, longer. Before the high point shots get shorter and shorter; on it the best one stays. A calm film varies from 3 to 9 seconds, a lively one from half a second to 6. `make_film` does this by itself when you leave out `seconds` of the shots; give a length only to a shot that needs one, for example the hero.
+
 ## Order
 - Go from one idea to the next: far to near, low to high, morning to evening, road to destination.
 - Neighbours should differ in size or subject, but the direction of movement may continue.
@@ -25,7 +40,7 @@ Look at the footage and choose one. Mixing both makes a film without character.
 **It flows** (nature, water, sunset, memories): neighbours are alike in light and colour, movement goes on across the cut, shots are 4 to 8 seconds, dissolves are fine, the edit itself is silent (`accents` none).
 
 **It hits** (city, cars, sport, many different places): what a professional showreel does, measured:
-- Only hard cuts. No transition effect at all. The power comes from what stands next to each other.
+- Mostly hard cuts. The power comes from what stands next to each other. A showreel has no transition effect at all; other lively films have one kind of their own, on strong beats only (beatzoom, portal, whips).
 - One shot is one bar of the music, about 2.5 seconds; now and then two beats or two bars. The important cuts are on the first beat of a bar.
 - Neighbours are opposites: night then snow, fire then ice, inside then summit, fast then still. `look_at_footage` says `light` for this ("dark", "bright, cold"). Never two of the same place in a row, except on purpose near the end.
 - The shot is already moving when it comes in and still moving when it goes; cut away before the move ends. A shot that gets faster (`ramp` speed_up) leads into the cut.
@@ -42,7 +57,7 @@ Look at the footage and choose one. Mixing both makes a film without character.
 When the film is about a place, a trip, a building or a piece of land, moving graphics tell more than a title: a label on the house, a route over the valley, the outline of a plot. Read guide "graphics" before the first one. A film about light and mood needs none.
 
 ## Length
-15 to 30 s is a teaser, 45 to 75 s a short film, 90 to 150 s only with really varied footage. A shorter film of strong shots beats a longer one. About one shot per 3 to 5 s for calm films, 1 to 2 s for energetic ones.
+15 to 30 s is a teaser, 45 to 75 s a short film, 90 to 150 s only with really varied footage. A shorter film of strong shots beats a longer one. On average one shot per 4 to 5 s for calm films, per 2 to 3 s for energetic ones.
 
 ## Speak the person's language
 Titles are in the person's language, short, a place or a feeling: two to four words. No emoji. A title needs a calm, even part of the picture behind it: sky, water, a field. If the first shot is busy, put the title on the next calm one (`edit_film` title with `at`). Say in plain words what you made and ask nothing you can find out by looking.

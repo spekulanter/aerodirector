@@ -2,7 +2,6 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState } from 're
 import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { composer, CrewProvider, useCrew } from '../ai/crew.tsx';
-import { CrewWindow } from '../ai/CrewWindow.tsx';
 import { Director, useDirector } from '../ai/Director.tsx';
 import { MusicWindow } from '../ai/MusicWindow.tsx';
 import type { MusicOrder } from '../ai/MusicWindow.tsx';
@@ -23,13 +22,19 @@ import { Player } from '../player/Player.tsx';
 import { Transport } from '../player/Transport.tsx';
 import { ClipTools } from '../quick/ClipTools.tsx';
 import { genreOf, MakePanel } from '../quick/MakePanel.tsx';
-import type { Wish } from '../quick/MakePanel.tsx';
 import { ShotList } from '../quick/ShotList.tsx';
+import { usual } from '../quick/wish.ts';
+import type { Wish } from '../quick/wish.ts';
+import { SettingsWindow } from '../settings/SettingsWindow.tsx';
+import type { Section } from '../settings/SettingsWindow.tsx';
 import { DraggedShot } from '../ui/drag.tsx';
 import { Button, IconButton } from '../ui/parts.tsx';
 import { Window } from '../ui/Window.tsx';
 import { useAbout } from './About.tsx';
+import type { About } from './About.tsx';
 import { Home } from './Home.tsx';
+import { keepLeft, leftAt } from './left.ts';
+import type { Left } from './left.ts';
 import { TopBar } from './TopBar.tsx';
 import type { Mode } from './TopBar.tsx';
 import '../theme/theme.css';
@@ -122,13 +127,26 @@ function NoticeView({ notice, onClose }: { notice: Notice; onClose: () => void }
   );
 }
 
-type Open = 'export' | 'exact' | 'crew' | 'music' | null;
+type Open = 'export' | 'exact' | 'music' | null;
 
-function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
-  const { engine, film, desk, videos, tracks, templates, genres, whenMade, say } = useFilm();
+function Workspace({
+  bring,
+  again,
+  left,
+  onHome,
+  onSettings,
+}: {
+  bring: string[];
+  /** The film was opened again and still waits for these videos. */
+  again: boolean;
+  left: Left | undefined;
+  onHome: () => void;
+  onSettings: (section: Section) => void;
+}) {
+  const { engine, clock, film, desk, videos, tracks, templates, genres, whenMade, say } = useFilm();
   const { card } = useCrew();
   const day = allDays(videos);
-  const [mode, setMode] = useState<Mode>('quick');
+  const [mode, setMode] = useState<Mode>(left?.mode ?? 'quick');
   const [open, setOpen] = useState<Open>(null);
   const [order, setOrder] = useState<MusicOrder>({});
   const [exporting, setExporting] = useState<number | null>(null);
@@ -140,17 +158,30 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
   const variant = useRef(0);
   const [wish, setWish] = useState<Wish>({
     template: film.clips.length > 0 ? 'odhalenie' : null,
-    seconds: 30,
     title: film.titles[0]?.text ?? '',
-    date: false,
     music: 'auto',
-    pace: 'style',
-    effects: 'style',
-    accents: 'style',
-    signOff: '',
     intro: null,
     outro: null,
+    ...usual(),
+    ...left?.wish,
   });
+  // The next time the film opens the same way.
+  const { id } = desk.truth;
+  useEffect(() => {
+    let last = '';
+    const keep = () => {
+      const now = { mode, at: clock.frame, wish };
+      const text = JSON.stringify(now);
+      if (text !== last) keepLeft(id, now);
+      last = text;
+    };
+    keep();
+    const every = setInterval(keep, 3000);
+    return () => {
+      clearInterval(every);
+      keep();
+    };
+  }, [id, mode, wish, clock]);
   const director = useDirector();
   const openExport = useCallback(() => setOpen('export'), []);
   const close = () => setOpen(null);
@@ -173,7 +204,8 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
     if (brought.current) return;
     brought.current = true;
     take(bring);
-  }, [bring, take]);
+    if (again && bring.length > 0) say({ text: 'Pridávam videá, ktoré sa minule nestihli pripraviť.' });
+  }, [bring, again, take, say]);
   useEffect(
     () =>
       engine.listen((news) => {
@@ -268,6 +300,7 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
           if (director.busy) say({ text: troubleText('busy'), tone: 'warn' });
           else void desk.flush().finally(onHome);
         }}
+        onSettings={() => onSettings('ai')}
         onExport={openExport}
       />
       {mode === 'quick' ? <ShotList onBring={take} /> : <Library director={director} onBring={take} onMusic={orderMusic} />}
@@ -292,13 +325,12 @@ function Workspace({ bring, onHome }: { bring: string[]; onHome: () => void }) {
         <Timeline />
       )}
       {mode === 'quick' ? (
-        <Director director={director} onCrew={() => setOpen('crew')} />
+        <Director director={director} onCrew={() => onSettings('ai')} />
       ) : (
-        <Side director={director} onCrew={() => setOpen('crew')} onMusic={orderMusic} />
+        <Side director={director} onCrew={() => onSettings('ai')} onMusic={orderMusic} />
       )}
       {open === 'export' && <ExportWindow job={exporting} onJob={setExporting} onClose={close} />}
       {open === 'exact' && <ExactWindow onClose={close} />}
-      {open === 'crew' && <CrewWindow onClose={close} />}
       {open === 'music' && <MusicWindow order={order} onClose={close} />}
       {atStake > 0 && (
         <Window
@@ -345,30 +377,36 @@ interface OpenFilm {
   id: number;
   screen: Screen;
   bring: string[];
+  again: boolean;
+  left: Left | undefined;
 }
 
-function Rooms({ engine, onOldLook }: { engine: Engine; onOldLook: (() => void) | null }) {
+function Rooms({ engine }: { engine: Engine }) {
   const [films, setFilms] = useState<FilmCard[] | null>(null);
   const [now, setNow] = useState<OpenFilm | null>(null);
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const count = useRef(0);
-  const about = useAbout(engine);
+  const about: About = useAbout(engine);
+  const [settings, setSettings] = useState<Section | null>(null);
 
-  const show = useCallback(async (find: () => Promise<Screen>, bring: string[] = []) => {
+  /** `bring` are the videos of a new film; one that is opened again knows
+   * itself what it still waits for. */
+  const show = useCallback(async (find: () => Promise<Screen>, bring: string[] | null = null) => {
     setBusy(true);
     setNotice(null);
     try {
       const screen = await find();
+      const waiting = bring ?? (await engine.waiting().catch(() => []));
       count.current += 1;
-      setNow({ id: count.current, screen, bring });
+      setNow({ id: count.current, screen, bring: waiting, again: bring === null, left: leftAt(screen.id) });
     } catch (error) {
       setNotice({ text: troubleText(codeOf(error)), tone: 'warn' });
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [engine]);
   const start = useCallback(
     async (pick: () => Promise<string[]>) => {
       const paths = await pick();
@@ -377,7 +415,19 @@ function Rooms({ engine, onOldLook }: { engine: Engine; onOldLook: (() => void) 
     [engine, show],
   );
 
+  /** The window was asked to close while something still goes on. */
+  const [closing, setClosing] = useState(false);
   const home = now === null;
+  useEffect(
+    () =>
+      engine.listen((news) => {
+        if (news.what !== 'closing') return;
+        if (news.work) setClosing(true);
+        // An open film answers itself, when it is saved.
+        else if (home) void engine.close(true);
+      }),
+    [engine, home],
+  );
   useEffect(() => {
     if (!home) return;
     engine.films().then(setFilms, () => setFilms([]));
@@ -387,13 +437,38 @@ function Rooms({ engine, onOldLook }: { engine: Engine; onOldLook: (() => void) 
     });
   }, [engine, home, start]);
 
+  const stay = () => {
+    setClosing(false);
+    void engine.close(false);
+  };
+  const settingsWindow = settings && (
+    <SettingsWindow engine={engine} about={about} start={settings} onClose={() => setSettings(null)} />
+  );
+  const question = closing && (
+    <Window
+      title="Zavrieť, aj keď sa ešte pracuje?"
+      about="Export alebo práca AI, ktorá teraz beží, by sa prerušila. Film je uložený."
+      onClose={() => stay()}
+    >
+      <footer className="answers">
+        <Button onClick={() => void engine.close(true)}>Zavrieť aj tak</Button>
+        <Button tone="main" onClick={() => stay()}>
+          Nechať dokončiť
+        </Button>
+      </footer>
+    </Window>
+  );
   if (now) {
     return (
-      <Safe key={now.id}>
-        <FilmProvider engine={engine} first={now.screen}>
-          <Workspace bring={now.bring} onHome={() => setNow(null)} />
-        </FilmProvider>
-      </Safe>
+      <>
+        <Safe key={now.id}>
+          <FilmProvider engine={engine} first={now.screen} at={now.left?.at}>
+            <Workspace bring={now.bring} again={now.again} left={now.left} onHome={() => setNow(null)} onSettings={setSettings} />
+          </FilmProvider>
+        </Safe>
+        {settingsWindow}
+        {question}
+      </>
     );
   }
   if (!films) return null;
@@ -411,16 +486,18 @@ function Rooms({ engine, onOldLook }: { engine: Engine; onOldLook: (() => void) 
             if (path !== null) await show(() => engine.open(path));
           })
         }
-        onOldLook={onOldLook}
+        onSettings={setSettings}
         about={about}
       />
+      {settingsWindow}
+      {question}
       {notice && <NoticeView notice={notice} onClose={() => setNotice(null)} />}
     </>
   );
 }
 
 /** `engine` is null until it is there. */
-export function NextApp({ engine, onOldLook = null }: { engine: Engine | null; onOldLook?: (() => void) | null }) {
+export function NextApp({ engine }: { engine: Engine | null }) {
   useEffect(() => {
     document.documentElement.lang = 'sk';
     document.documentElement.classList.add('next');
@@ -430,10 +507,10 @@ export function NextApp({ engine, onOldLook = null }: { engine: Engine | null; o
     () =>
       engine && (
         <CrewProvider engine={engine}>
-          <Rooms engine={engine} onOldLook={onOldLook} />
+          <Rooms engine={engine} />
         </CrewProvider>
       ),
-    [engine, onOldLook],
+    [engine],
   );
   return <div className="next-root">{room}</div>;
 }

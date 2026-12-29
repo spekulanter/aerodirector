@@ -49,6 +49,18 @@ fn list(clips: &[String]) -> String {
     }
 }
 
+/// Shots whose lengths differ less than this look like a slide show, in percent.
+const VARIED: u64 = 28;
+
+/// How much shot lengths differ from their average, in percent of it. Films of
+/// a few shots have no rhythm to speak of.
+fn variety(lengths: &[u64]) -> Option<u64> {
+    let count = u64::try_from(lengths.len()).ok().filter(|n| *n >= 6)?;
+    let whole: u64 = lengths.iter().sum();
+    let off: u64 = lengths.iter().map(|n| (n * count).abs_diff(whole)).sum();
+    (whole > 0).then(|| off * 100 / (whole * count))
+}
+
 /// Tenths of a second as text.
 fn seconds(rate: FrameRate, frames: u64) -> String {
     let (num, den) = rate.fps();
@@ -213,15 +225,35 @@ pub fn check_film(
     ));
 
     let (num, den) = rate.fps();
-    let shortest = u64::try_from(num * 7 / (den * 10).max(1)).unwrap_or(20);
+    // A run of details may have half a second each, the eye catches that.
+    let shortest = u64::try_from(num * 4 / (den * 10).max(1)).unwrap_or(12);
     let blinks = which(&|_, s| s.frame_count < shortest);
     checks.push(Check::new(
         "clips are long enough to see",
         blinks.is_empty(),
-        "0.7 s or more",
+        "0.4 s or more",
         list(&blinks),
         "make these clips longer or delete them",
     ));
+
+    let lengths: Vec<u64> = segments.iter().map(|s| s.frame_count).collect();
+    if let Some(variety) = variety(&lengths) {
+        let (short, long) = (
+            lengths.iter().copied().min().unwrap_or(0),
+            lengths.iter().copied().max().unwrap_or(0),
+        );
+        checks.push(Check::new(
+            "rhythm changes",
+            variety >= VARIED,
+            format!("shot lengths differ from their average by {VARIED}% or more"),
+            format!(
+                "{variety}%, shots from {} to {}",
+                seconds(rate, short),
+                seconds(rate, long)
+            ),
+            "nearly equal shots are boring: hold the best pictures 6 s or longer and cut runs of 1 to 2 s between them; make_film without `seconds` for the shots does this by itself",
+        ));
+    }
 
     let rejected: Vec<String> = which(&|_, s| {
         shot_of(shots, s)
@@ -319,7 +351,11 @@ pub fn check_film(
                 let cuts: Vec<u64> = segments
                     .iter()
                     .skip(1)
-                    .filter_map(|s| u64::try_from(s.sequence_first_frame).ok())
+                    // A transition is seen when the new picture takes over.
+                    .filter_map(|s| {
+                        let late = s.transition_in_frames * s.transition_kind.change_pct() / 100;
+                        Some(u64::try_from(s.sequence_first_frame).ok()? + late)
+                    })
                     .filter(|at| *at > under.start && *at < under.end)
                     .map(|at| ms(at - under.start))
                     .collect();
@@ -470,6 +506,20 @@ fn watch(studio: &Studio, video: &Path) -> Seen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nearly_equal_shots_are_found() {
+        // Tenths of a second. The first film was called boring by its owner.
+        let boring = [
+            31, 77, 46, 61, 62, 54, 62, 54, 23, 39, 69, 54, 69, 61, 95, 38,
+        ];
+        let lively = [40, 5, 5, 8, 46, 38, 32, 18, 10, 10, 10, 20, 47, 41, 10, 65];
+        assert!(variety(&boring).unwrap() < VARIED);
+        assert!(variety(&lively).unwrap() > VARIED);
+        assert_eq!(variety(&[50; 12]), Some(0));
+        // Too few shots to have a rhythm.
+        assert_eq!(variety(&[50; 5]), None);
+    }
 
     #[test]
     fn ffmpeg_numbers_are_read_exactly() {

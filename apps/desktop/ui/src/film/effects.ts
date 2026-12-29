@@ -12,6 +12,8 @@ export type RecipeId =
   | 'throw'
   | 'through'
   | 'beat'
+  | 'fly'
+  | 'melt'
   | 'model'
   | 'sunny'
   | 'memory'
@@ -39,7 +41,9 @@ export const RECIPES: Record<RecipeId, Recipe> = {
   ramp: { percent: 250, ramp: 'dip' },
   throw: { transition: 'whip_left', seconds: 0.5, percent: 150, ramp: 'slow_down' },
   through: { transition: 'zoom_through', seconds: 0.5, motion: 'push_in', percent: 150, ramp: 'speed_up' },
-  beat: { transition: 'zoom_through', seconds: 0.35, effect: 'pulse' },
+  beat: { transition: 'beat_zoom', seconds: 0.7, effect: 'pulse' },
+  fly: { transition: 'portal', seconds: 0.9, motion: 'push_in' },
+  melt: { transition: 'zoom_blend', seconds: 1.1, motion: 'push_in', percent: 100, ramp: 'none' },
   model: { effect: 'miniature', percent: 200, ramp: 'none' },
   sunny: { transition: 'light_leak', seconds: 0.9, effect: 'sunlight' },
   memory: { transition: 'blur', seconds: 0.9, effect: 'dream', motion: 'push_in', percent: 100, ramp: 'none' },
@@ -54,8 +58,18 @@ export const RECIPES: Record<RecipeId, Recipe> = {
   chapter: { transition: 'circle_open', seconds: 0.8, motion: 'pull_out' },
 };
 
-/** Length a transition gets when it had none, in seconds. */
+/** How long a transition takes when nobody said it, in seconds. */
 const USUAL = 0.6;
+const NATURAL: Partial<Record<Transition, number>> = {
+  beat_zoom: 0.7,
+  portal: 0.9,
+  zoom_blend: 1,
+  dissolve: 0.9,
+  blur: 0.8,
+  light_leak: 0.9,
+  fade_black: 1,
+};
+const naturally = (transition: Transition, film: Film) => toFrames(NATURAL[transition] ?? USUAL, film.rate);
 
 /** Give clips a recipe. The first clip of the film has nothing to come from,
  * so it gets everything but the transition. */
@@ -82,7 +96,10 @@ export function applyRecipe(
           ? 0
           : recipe.seconds !== undefined
             ? toFrames(recipe.seconds, film.rate)
-            : clip.transitionFrames || toFrames(USUAL, film.rate);
+            : // A length the person chose stays, the usual one follows the kind.
+              clip.transitionFrames > 0 && clip.transitionFrames !== naturally(clip.transition, film)
+              ? clip.transitionFrames
+              : naturally(recipe.transition, film);
     }
     return change(next, id, values);
   }, film);

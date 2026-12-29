@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react';
-import type { ReactNode } from 'react';
 import { ExternalLink, LogIn, RefreshCw } from 'lucide-react';
-import type { AiSettings, Crew, ElevenCard, McpStatus, Role, Who } from '../bindings.ts';
+import type { AiSettings, Crew, ElevenCard, HelperCard, LimitCard, McpStatus, ModelCard, Role, Who } from '../bindings.ts';
 import { codeOf } from '../film/engine.ts';
-import { useFilm } from '../film/FilmProvider.tsx';
-import { effortText, programs, troubleText, whoNames } from '../i18n/sk.ts';
+import { againText, effortText, limitName, programs, troubleText, whoNames } from '../i18n/sk.ts';
+import type { Say } from '../settings/say.ts';
 import { Button, Segment } from '../ui/parts.tsx';
-import { Window } from '../ui/Window.tsx';
-import { helperOf, useCrew } from './crew.tsx';
+import { helperOf, modelOf, useCrew } from './crew.tsx';
 
 const JOBS: { key: keyof Crew; name: string; about: string; who: Who[]; model: boolean }[] = [
   { key: 'director', name: 'Réžia', about: 'Vyberá zábery, strihá a mení film.', who: ['gpt', 'claude', 'own'], model: true },
@@ -15,12 +13,20 @@ const JOBS: { key: keyof Crew; name: string; about: string; who: Who[]; model: b
   { key: 'review', name: 'Kontrola', about: 'Pozrie si hotový film a poradí. Nič nemení.', who: ['nobody', 'gpt', 'claude'], model: true },
 ];
 
+const choices = (models: ModelCard[]) =>
+  models.map((m) => (
+    <option key={m.id} value={m.id}>
+      {m.name}
+    </option>
+  ));
+
 function ModelChoice({ role, onChange }: { role: Role; onChange: (role: Role) => void }) {
   const { card } = useCrew();
   const helper = helperOf(card, role);
   if (!helper || helper.models.length === 0) return null;
-  const model = helper.models.find((m) => m.id === role.model) ?? helper.models.find((m) => m.is_default);
+  const model = modelOf(helper, role);
   const usual = helper.models.find((m) => m.is_default);
+  const older = helper.models.filter((m) => m.older);
   return (
     <>
       <select
@@ -29,11 +35,8 @@ function ModelChoice({ role, onChange }: { role: Role; onChange: (role: Role) =>
         onChange={(e) => onChange({ who: role.who, model: e.target.value || null, effort: null })}
       >
         <option value="">{usual ? `Bežný (${usual.name})` : 'Bežný model'}</option>
-        {helper.models.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.name}
-          </option>
-        ))}
+        {choices(helper.models.filter((m) => !m.older))}
+        {older.length > 0 && <optgroup label="Staršie verzie">{choices(older)}</optgroup>}
       </select>
       {model && model.efforts.length > 0 && (
         <select
@@ -55,9 +58,8 @@ function ModelChoice({ role, onChange }: { role: Role; onChange: (role: Role) =>
   );
 }
 
-function OwnModel() {
-  const { engine, say } = useFilm();
-  const { ask } = useCrew();
+function OwnModel({ say }: { say: Say }) {
+  const { engine, ask } = useCrew();
   const [now, setNow] = useState<AiSettings | null>(null);
   const [key, setKey] = useState('');
   useEffect(() => {
@@ -109,8 +111,7 @@ function elevenText(now: ElevenCard | undefined): string {
 }
 
 /** A key of the person's own. It is checked, kept, and never shown again. */
-function ElevenKey() {
-  const { say } = useFilm();
+function ElevenKey({ say }: { say: Say }) {
   const { card, setElevenKey } = useCrew();
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
@@ -160,48 +161,82 @@ function ElevenKey() {
   );
 }
 
-function Programs({ act }: { act: (work: Promise<void>) => void }) {
-  const { engine } = useFilm();
-  const { card, asking, ask } = useCrew();
-  const state = (who: Who): ReactNode => {
-    const helper = card?.helpers.find((h) => h.who === who);
-    if (!helper) return 'zisťujem';
-    if (!helper.installed) return 'nie je v počítači';
-    if (!helper.signed_in) return 'neprihlásený';
-    return helper.used_percent === null ? 'prihlásený' : `prihlásený, minuté ${helper.used_percent} % limitu`;
-  };
+/** How much of the plan is left, one line for each allowance. */
+function Limits({ limits }: { limits: LimitCard[] | undefined }) {
+  if (!limits) return <p className="hint">Zisťujem zostatok.</p>;
+  if (limits.length === 0) return <p className="hint">Zostatok tento účet neukazuje.</p>;
   return (
-    <ul className="programs">
-      {(['gpt', 'claude'] as const).map((who) => {
-        const helper = card?.helpers.find((h) => h.who === who);
+    <dl className="limits">
+      {limits.map((limit) => {
+        const left = 100 - limit.used_percent;
         return (
-          <li key={who} className={helper?.signed_in ? 'fine' : ''}>
-            <strong>{programs[who]}</strong>
-            <span>{state(who)}</span>
-            {helper?.installed && !helper.signed_in && (
-              <Button tone="quiet" icon={<LogIn />} onClick={() => act(engine.signIn(who))}>
-                Prihlásiť
-              </Button>
-            )}
-            {helper?.installed && (
-              <Button tone="quiet" icon={<ExternalLink />} onClick={() => act(engine.openWindow(who))}>
-                Otvoriť v okne
-              </Button>
-            )}
-          </li>
+          <div key={limit.minutes} className={left <= 15 ? 'low' : ''}>
+            <dt>{limitName(limit.minutes)}</dt>
+            <dd>zostáva {left} %</dd>
+            <dd>
+              <meter min={0} max={100} value={left} aria-label={`Zostatok, ${limitName(limit.minutes)}`} />
+              {limit.again_at !== null && <small>obnoví sa {againText(limit.again_at * 1000)}</small>}
+            </dd>
+          </div>
         );
       })}
-      <li>
-        <Button tone="quiet" icon={<RefreshCw className={asking ? 'turning' : ''} />} onClick={() => act(ask())} disabled={asking}>
-          Zistiť znova
-        </Button>
-      </li>
-    </ul>
+    </dl>
   );
 }
 
-function Outside() {
-  const { engine, say } = useFilm();
+function stateText(helper: HelperCard | undefined): string {
+  if (!helper) return 'zisťujem';
+  if (!helper.installed) return 'nie je v počítači';
+  return helper.signed_in ? 'prihlásený' : 'neprihlásený';
+}
+
+/** The person's own programs behind GPT and Claude. */
+function Accounts({ act }: { act: (work: Promise<void>) => void }) {
+  const { engine, card, asking, ask, limits, askLimits } = useCrew();
+  useEffect(askLimits, [askLimits]);
+  return (
+    <section className="accounts" aria-label="Účty">
+      {(['gpt', 'claude'] as const).map((who) => {
+        const helper = card?.helpers.find((h) => h.who === who);
+        return (
+          <article key={who} className={helper?.signed_in ? 'fine' : ''} aria-label={whoNames[who]}>
+            <h3>{whoNames[who]}</h3>
+            <p>
+              {programs[who]}, {stateText(helper)}
+            </p>
+            {helper?.signed_in && <Limits limits={limits[who]} />}
+            {helper?.installed && (
+              <div>
+                {!helper.signed_in && (
+                  <Button tone="main" icon={<LogIn />} onClick={() => act(engine.signIn(who))}>
+                    Prihlásiť
+                  </Button>
+                )}
+                <Button tone="quiet" icon={<ExternalLink />} onClick={() => act(engine.openWindow(who))}>
+                  Otvoriť v okne
+                </Button>
+              </div>
+            )}
+          </article>
+        );
+      })}
+      <Button
+        tone="quiet"
+        icon={<RefreshCw className={asking ? 'turning' : ''} />}
+        onClick={() => {
+          act(ask());
+          askLimits();
+        }}
+        disabled={asking}
+      >
+        Zistiť znova
+      </Button>
+    </section>
+  );
+}
+
+function Outside({ say }: { say: Say }) {
+  const { engine } = useCrew();
   const [now, setNow] = useState<McpStatus | null>(null);
   useEffect(() => {
     engine.outside().then(setNow, () => undefined);
@@ -224,55 +259,56 @@ function Outside() {
   );
 }
 
-export function CrewWindow({ onClose }: { onClose: () => void }) {
+/** The AI part of the settings. */
+export function CrewPanel({ say }: { say: Say }) {
   const { card, set } = useCrew();
-  const { say } = useFilm();
   const act = (work: Promise<void>) =>
     void work.catch((error: unknown) => say({ text: troubleText(codeOf(error)), tone: 'warn' }));
   const crew = card?.crew;
   const claude = crew && Object.values(crew).some((role) => role.who === 'claude');
   return (
-    <Window
-      title="Kto čo robí"
-      className="crew"
-      about="Film riadi vždy jeden model. Dvaja by si navzájom prepisovali prácu, preto ten druhý skladá hudbu alebo radí."
-      onClose={onClose}
-    >
-      {crew ? (
-        JOBS.map((job) => {
-          const role = crew[job.key];
-          const change = (next: Role) => act(set({ ...crew, [job.key]: next }));
-          return (
-            <section key={job.key} className="job">
-              <div>
-                <h3>{job.name}</h3>
-                <p>{job.about}</p>
-              </div>
-              <div className="job-choice">
-                <Segment
-                  label={job.name}
-                  value={role.who}
-                  options={job.who.map((who) => ({ value: who, text: whoNames[who] }))}
-                  onChange={(who) => change({ who, model: null, effort: null })}
-                />
-                {job.model && <ModelChoice role={role} onChange={change} />}
-              </div>
-              {role.who === 'own' && <OwnModel />}
-              {role.who === 'eleven_labs' && <ElevenKey />}
-            </section>
-          );
-        })
-      ) : (
-        <p className="hint">Zisťujem, ktoré modely máš k dispozícii.</p>
-      )}
-      <Programs act={act} />
-      {claude && (
+    <>
+      <Accounts act={act} />
+      <section className="jobs" aria-label="Kto čo robí">
+        <h3>Kto čo robí</h3>
         <p className="hint">
-          Claude tu beží cez tvoje prihlásenie v Claude Code. Pravidlá Anthropicu takúto osobnú appku výslovne neriešia,
-          istejšie je otvoriť ho vo vlastnom okne.
+          Film riadi vždy jeden model. Dvaja by si navzájom prepisovali prácu, preto ten druhý skladá hudbu alebo radí.
         </p>
-      )}
-      <Outside />
-    </Window>
+        {crew ? (
+          JOBS.map((job) => {
+            const role = crew[job.key];
+            const change = (next: Role) => act(set({ ...crew, [job.key]: next }));
+            return (
+              <div key={job.key} className="job">
+                <div>
+                  <h4>{job.name}</h4>
+                  <p>{job.about}</p>
+                </div>
+                <div className="job-choice">
+                  <Segment
+                    label={job.name}
+                    value={role.who}
+                    options={job.who.map((who) => ({ value: who, text: whoNames[who] }))}
+                    onChange={(who) => change({ who, model: null, effort: null })}
+                  />
+                  {job.model && <ModelChoice role={role} onChange={change} />}
+                </div>
+                {role.who === 'own' && <OwnModel say={say} />}
+                {role.who === 'eleven_labs' && <ElevenKey say={say} />}
+              </div>
+            );
+          })
+        ) : (
+          <p className="hint">Zisťujem, ktoré modely máš k dispozícii.</p>
+        )}
+        {claude && (
+          <p className="hint">
+            Claude tu beží cez tvoje prihlásenie v Claude Code. Pravidlá Anthropicu takúto osobnú appku výslovne neriešia,
+            istejšie je otvoriť ho vo vlastnom okne.
+          </p>
+        )}
+      </section>
+      <Outside say={say} />
+    </>
   );
 }

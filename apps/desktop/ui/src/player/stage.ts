@@ -68,6 +68,9 @@ const KINDS: Record<Transition, number> = {
   blur: 24,
   light_leak: 25,
   glitch: 26,
+  beat_zoom: 27,
+  portal: 28,
+  zoom_blend: 29,
 };
 
 const EFFECT_KINDS: Record<Effect, number> = {
@@ -214,9 +217,53 @@ vec3 glitch() {
   if (blend < 0.5) return vec3(a(r, 8).r, a(g, 8).g, a(l, 8).b);
   return vec3(b(r, 8).r, b(g, 8).g, b(l, 8).b);
 }
+vec2 zoomed(float scale) { return (uv - 0.5) / scale + 0.5; }
+// A blend between two parts of the transition, in whole frames.
+float melted(float from, float to) {
+  float start = floor(from * frames + 0.5), end = max(start + 1.0, floor(to * frames + 0.5));
+  return clamp((floor(blend * frames + 0.001) - start) / (end - start), 0.0, 1.0);
+}
+vec3 bounce() {
+  float m = melted(0.34, 0.48);
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < 12; i++) {
+    float t = blend + float(i) / 12.0 / frames, u = max(0.0, t - 0.3) / 0.7;
+    if (m < 1.0) sum += (1.0 - m) * a(zoomed(pow(2.1, pow(min(1.0, t / 0.48), 2.0))), 4);
+    if (m > 0.0) sum += m * b(zoomed(1.0 - 0.4 * exp(-2.3 * u) * cos(5.3 * u) * (1.0 - u)), 4);
+  }
+  return sum / 12.0;
+}
+vec3 closer() {
+  float m = melted(0.2, 0.8);
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < 12; i++) {
+    float t = blend + float(i) / 12.0 / frames;
+    if (m < 1.0) sum += (1.0 - m) * a(zoomed(1.0 + 0.38 * t * t), 4);
+    if (m > 0.0) sum += m * b(zoomed(1.0 - 0.24 * (1.0 - t) * (1.0 - t)), 4);
+  }
+  return sum / 12.0;
+}
+vec3 portal() {
+  vec3 around = vec3(0.0), inside = vec3(0.0);
+  float mask = 0.0, soft = 0.012;
+  for (int i = 0; i < 12; i++) {
+    float t = blend + float(i) / 12.0 / frames;
+    float near = pow(1.0 / 0.07, t * t * (3.0 - 2.0 * t)), size = 0.07 * near;
+    around += a(zoomed(near), 4);
+    inside += b(zoomed(size), 4);
+    vec2 edge = (0.5 * size * (1.0 + 4.0 * soft) - abs(uv - 0.5)) * vec2(1.0, 1.0 / aspect) / soft;
+    vec2 cover = 1.0 / (1.0 + exp(-1.7 * edge));
+    mask += cover.x * cover.y;
+  }
+  float come = min(1.0, floor(blend * frames + 0.001) / 3.0);
+  return mix(around, inside, mask / 12.0 * come) / 12.0;
+}
 vec3 joined() {
   float p = blend, q = 1.0 - blend;
   if (p >= 1.0) return b(uv);
+  if (kind == 29) return closer();
+  if (kind == 28) return portal();
+  if (kind == 27) return bounce();
   if (kind >= 26) return glitch();
   if (kind == 25) return leak();
   if (kind == 24) return blurred();

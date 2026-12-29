@@ -3,7 +3,7 @@ import { useFilm } from '../film/FilmProvider.tsx';
 import type { DirectorState } from '../ai/Director.tsx';
 import type { MusicOrder } from '../ai/MusicWindow.tsx';
 import { addTitle, changeTitle } from '../film/edit.ts';
-import type { Title, TitleAnimation, TitleStyle } from '../film/model.ts';
+import type { LibraryPart, Title, TitleAnimation, TitleStyle } from '../film/model.ts';
 import { filmedTexts, THEMES } from '../film/titles.ts';
 import { Animations } from './Animations.tsx';
 import { Faces } from './Faces.tsx';
@@ -81,16 +81,17 @@ export function Library({
   onBring: (paths: string[]) => void;
   onMusic: (order?: MusicOrder) => void;
 }) {
-  const { tracks, shelfReady, film } = useFilm();
+  const { tracks, shelfReady, film, library, openLibrary } = useFilm();
   // A film without music and nothing to choose from: that comes first.
   const silent = shelfReady && tracks.length === 0 && film.clips.length > 0;
-  const [tab, setTab] = useState<'shots' | 'music' | 'sounds' | 'titles' | 'graphics' | 'effects' | 'intros'>(silent ? 'music' : 'shots');
+  const [first] = useState<LibraryPart>(silent ? 'music' : 'shots');
+  const tab = library ?? first;
   return (
     <aside className="library" aria-label={t.library}>
       <Segment
         label={t.library}
-        value={tab}
-        onChange={setTab}
+        value={tab === 'accents' ? 'sounds' : tab}
+        onChange={openLibrary}
         options={[
           { value: 'shots', text: t.shots },
           { value: 'music', text: t.music },
@@ -103,7 +104,7 @@ export function Library({
       />
       {tab === 'shots' && <ShotList onBring={onBring} />}
       {tab === 'music' && <MusicTab director={director} onMusic={onMusic} />}
-      {tab === 'sounds' && <SoundsTab director={director} />}
+      {(tab === 'sounds' || tab === 'accents') && <SoundsTab director={director} part={tab} />}
       {tab === 'titles' && <TitleTab />}
       {tab === 'graphics' && <GraphicsTab />}
       {tab === 'effects' && <EffectsTab />}

@@ -2,7 +2,8 @@
 //!
 //! film <out.mp4> <template> <seconds> <seed> <title> <music or -> <video> <report.json> ...
 //!
-//! Reports come from `aero-analyze`. Prints the cut list and exports 1080p.
+//! Reports come from `aero-analyze`. Prints the cut list and exports 1080p;
+//! with `-` instead of a file it only prints.
 use aero_analysis::AnalysisReport;
 use aero_api::{MediaDescriptor, ProjectSession, Resolution};
 use aero_core::{
@@ -105,6 +106,13 @@ fn main() {
     let plan = plan_film(&request, &shots).expect("plan");
     for clip in &plan.clips {
         let shot = shots.iter().find(|s| s.id == clip.shot).expect("shot");
+        let end = clip.in_frame + (clip.frames * u64::from(clip.speed_pct)).div_ceil(100);
+        if end > shot.media_frames {
+            println!(
+                "OUTSIDE {} {}..{end} of {}..{} in {}",
+                clip.shot, clip.in_frame, shot.in_frame, shot.out_frame, shot.media_frames
+            );
+        }
         println!(
             "{:<10}{:<8}{:>5} frames {:>4}% {:<10} score {:<4} {:?} {:?} {} {:?}",
             clip.act,
@@ -123,6 +131,9 @@ fn main() {
         "{} frames, music {:?}, {:?}",
         plan.frames, plan.music, plan.remarks
     );
+    if out == "-" {
+        return;
+    }
     let revision = session.revision_state().revision;
     apply_film(&mut session, revision, &plan).expect("apply");
     let graph = RenderGraph::from_session(

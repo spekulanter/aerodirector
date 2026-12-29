@@ -134,11 +134,17 @@ pub enum TransitionKind {
     LightLeak,
     /// Torn stripes and split colours.
     Glitch,
+    /// Rushes into the picture and lands in the next one with a bounce.
+    BeatZoom,
+    /// The next clip grows out of the middle of the picture.
+    Portal,
+    /// Both pictures come closer while one melts into the other.
+    ZoomBlend,
 }
 
 impl TransitionKind {
     /// Every transition, for tests and pickers.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 31] = [
         Self::Fade,
         Self::WipeLeft,
         Self::WipeRight,
@@ -167,7 +173,21 @@ impl TransitionKind {
         Self::Blur,
         Self::LightLeak,
         Self::Glitch,
+        Self::BeatZoom,
+        Self::Portal,
+        Self::ZoomBlend,
     ];
+
+    /// How far into a transition the eye sees the change, in percent. A
+    /// transition that starts this much before a beat changes the picture on it.
+    pub const fn change_pct(self) -> u64 {
+        match self {
+            Self::BeatZoom => 40,
+            // The next clip only begins to show here.
+            Self::Portal => 60,
+            _ => 50,
+        }
+    }
 
     /// Fixed FFmpeg `xfade` filter name; callers cannot supply arbitrary text.
     /// `None` when the renderer builds the transition itself.
@@ -201,7 +221,10 @@ impl TransitionKind {
             | Self::Spin
             | Self::Blur
             | Self::LightLeak
-            | Self::Glitch => return None,
+            | Self::Glitch
+            | Self::BeatZoom
+            | Self::Portal
+            | Self::ZoomBlend => return None,
         })
     }
 }

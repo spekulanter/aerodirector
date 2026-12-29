@@ -93,6 +93,7 @@ pub struct TemplateCard {
 
 impl From<Template> for TemplateCard {
     fn from(t: Template) -> Self {
+        let mut pattern = t.pattern(64).into_iter();
         Self {
             id: t.id,
             name: t.name,
@@ -107,7 +108,7 @@ impl From<Template> for TemplateCard {
                 .map(|a| ActCard {
                     name: a.name,
                     share: a.share,
-                    beats: a.beats,
+                    beats: pattern.next().unwrap_or(a.beats),
                     peak: a.peak,
                 })
                 .collect(),

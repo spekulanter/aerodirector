@@ -5,12 +5,12 @@
   "tempo": [100, 116], "mood": "epic", "max_motion": 3200,
   "acts": [
     {"name": "opening", "share": 18, "beats": [8], "roles": ["opening"], "moves": ["forward", "still", "push_in"], "hard_cuts": 0, "transitions": ["fade"]},
-    {"name": "streets", "share": 34, "beats": [4], "roles": ["build", "detail"], "moves": ["forward", "pan_left", "pan_right", "spin"], "hard_cuts": 90, "transitions": ["smoothleft", "smoothright"]},
-    {"name": "peak", "share": 32, "beats": [4, 4, 2, 2], "roles": ["hero", "detail"], "moves": ["spin", "pull_out", "forward"], "hard_cuts": 95, "transitions": ["zoomin"], "speeds": [200, 100], "enter_hard": true, "peak": true},
+    {"name": "streets", "share": 34, "beats": [4], "roles": ["build", "detail"], "moves": ["forward", "pan_left", "pan_right", "spin"], "hard_cuts": 75, "transitions": ["smoothleft", "smoothright", "portal"]},
+    {"name": "peak", "share": 32, "beats": [4, 4, 2, 2], "roles": ["hero", "detail"], "moves": ["spin", "pull_out", "forward"], "hard_cuts": 75, "transitions": ["beatzoom", "zoomthrough"], "speeds": [200, 100], "enter_hard": true, "peak": true},
     {"name": "closing", "share": 16, "beats": [8], "roles": ["closing"], "moves": ["pull_out", "still"], "hard_cuts": 0, "transitions": ["dissolve"]}
   ],
   "look": "cool_teal", "look_strength": 85, "grain": 6, "vignette": 16, "bars": "wide",
-  "fade_in_ms": 800, "fade_out_ms": 1600, "still_motion": true, "ramp_into_peak": true,
+  "fade_in_ms": 800, "fade_out_ms": 1600, "still_motion": true, "ramp_into_peak": true, "flights": 4,
   "accents": "soft",
   "title": {"style": "bold", "position": "lower_left"}
 }

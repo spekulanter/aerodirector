@@ -20,6 +20,7 @@ use std::{
 };
 use tauri::{Manager, State};
 mod ai;
+mod closing;
 mod crew;
 mod eleven;
 mod export;
@@ -31,6 +32,7 @@ mod musicgen;
 mod places;
 mod sounds;
 mod update;
+mod waiting;
 mod waveform;
 
 /// Folder name of the app's settings, the same as in `tauri.conf.json`.
@@ -617,6 +619,9 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         film::films,
         film::film_new,
         film::film_open,
+        film::film_folder,
+        film::film_folder_set,
+        waiting::film_waiting,
         film::film_screen,
         film::film_rename,
         film::film_footage,
@@ -637,6 +642,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         export::export_plan,
         export::film_export,
         crew::crew,
+        crew::crew_limits,
         crew::crew_set,
         crew::crew_talk,
         crew::crew_forget,
@@ -658,6 +664,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         sounds::accent_library,
         sounds::sound_add,
         sounds::film_sound,
+        closing::app_close,
         update::about_app,
         update::update_look,
         update::update_fetch,
@@ -693,6 +700,9 @@ fn main() {
         .manage(sounds::IdeasState::default())
         .manage(musicgen::MusicState::default())
         .manage(update::UpdateState::default())
+        .manage(waiting::WaitingState::default())
+        .manage(closing::ClosingState::default())
+        .on_window_event(closing::heard)
         .setup(|app| {
             let root = app.path().app_cache_dir()?.join("jobs");
             std::fs::create_dir_all(&root)?;
@@ -756,6 +766,20 @@ mod tests {
             cleaned.replace("\r\n", "\n")
         );
     }
+    /// Every window but the main one would keep the app running unseen after the
+    /// main one is closed, and nobody could open it again.
+    #[test]
+    fn the_app_has_one_window() {
+        let config = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json"),
+        )
+        .unwrap();
+        let config: serde_json::Value = serde_json::from_str(&config).unwrap();
+        let windows = config["app"]["windows"].as_array().unwrap();
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0]["label"], "main");
+    }
+
     // Registered commands come from the generated bindings (already pinned to
     // `commands()` by `generated_bindings_match`); the ACL manifest and the main
     // capability must grant exactly those, minus the test-only seeding hook.

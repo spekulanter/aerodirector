@@ -24,6 +24,7 @@ const nothing = (answer: Promise<Result<null, ApiError>>) => told(answer).then((
 function screenOf(screen: FilmScreen): Screen {
   const videos = videosOf(screen.media, url);
   return {
+    id: screen.path ?? '',
     film: filmOf(screen, screen.name, videos),
     videos,
     missing: screen.missing_media.map(videoNumber),
@@ -77,6 +78,9 @@ export const appEngine: Engine = {
   create: async (paths) => screenOf(await told(commands.filmNew(paths))),
   open: async (path) => screenOf(await told(commands.filmOpen(path))),
   screen: async () => screenOf(await told(commands.filmScreen())),
+  waiting: () => told(commands.filmWaiting()),
+  folder: () => told(commands.filmFolder()),
+  setFolder: (path) => told(commands.filmFolderSet(path)),
   rename: async (name) => screenOf(await told(commands.filmRename(name))),
   bring: (paths) => told(commands.importMedia(paths)),
   findVideos: (folder) => told(commands.filmFindVideos(folder)),
@@ -118,6 +122,7 @@ export const appEngine: Engine = {
 
   crew: () => told(commands.crew()),
   setCrew: (crew) => nothing(commands.crewSet(crew)),
+  limits: (who) => told(commands.crewLimits(who)),
   talk: () => told(commands.crewTalk()),
   forgetTalk: () => nothing(commands.crewForget()),
   ask: async (text, place) => (await told(commands.crewAsk(text, place))).word,
@@ -147,6 +152,9 @@ export const appEngine: Engine = {
   installUpdate: () => nothing(commands.updateInstall()),
   setAutomaticUpdate: (on) => nothing(commands.updateAutomatic(on)),
   installFfmpeg: () => nothing(commands.ffmpegInstall()),
+  close: async (now) => {
+    await commands.appClose(now);
+  },
   cancel: (job) => nothing(commands.cancelJob(job)),
   reveal: (path) => nothing(commands.revealInExplorer(path)),
 
@@ -163,6 +171,7 @@ export const appEngine: Engine = {
     const job = (status: JobStatus) => hear({ what: 'job', job: status });
     const all = [
       listen('project-changed', () => hear({ what: 'changed' })),
+      listen<{ work: boolean }>('closing', (e) => hear({ what: 'closing', work: e.payload.work })),
       listen('ideas-changed', () => hear({ what: 'ideas' })),
       listen<Activity>('ai-activity', (e) => hear({ what: 'activity', activity: e.payload })),
       listen<{ text: string }>('crew-writes', (e) => hear({ what: 'writes', text: e.payload.text })),

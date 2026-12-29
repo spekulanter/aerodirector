@@ -4,6 +4,7 @@
 //! more. A template only holds closed choices and bounded numbers, so a wrong
 //! one is refused with a reason and can never do anything unexpected.
 
+use crate::rhythm::{self, Rhythm};
 use aero_analysis::shots::ShotKind;
 use aero_api::ShotRole;
 use aero_core::{
@@ -19,8 +20,11 @@ pub struct Act {
     pub name: String,
     /// Percent of the film.
     pub share: u32,
-    /// Shot lengths to choose from, in beats.
+    /// Usual shot lengths, in beats. They say how calm or fast the act is; how
+    /// long and short shots follow each other is up to `rhythm`.
     pub beats: Vec<u32>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub rhythm: Rhythm,
     pub roles: Vec<ShotRole>,
     /// Camera moves that suit this part, best first.
     pub moves: Vec<ShotKind>,
@@ -139,6 +143,10 @@ pub struct Template {
     /// Speed up through the last shot before the peak.
     #[serde(default)]
     pub ramp_into_peak: bool,
+    /// Shots a minute that change their speed on the way: they race to what
+    /// matters and slow down there. Only where the footage has the frames.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub flights: u8,
     /// How much neighbours should differ in light, colour and place: 0 flows
     /// from like to like, 100 jumps from night to snow.
     #[serde(default = "some_contrast")]
@@ -216,6 +224,29 @@ impl Template {
         Ok(template)
     }
 
+    /// How a film in this style is cut, for a small drawing: shot lengths of
+    /// every act in a film of `beats` beats.
+    pub fn pattern(&self, beats: u32) -> Vec<Vec<u32>> {
+        let peak = self.acts.iter().position(|a| a.peak);
+        let mut turn = 0;
+        self.acts
+            .iter()
+            .enumerate()
+            .map(|(i, act)| {
+                let whole = ((beats * act.share + 50) / 100) as usize;
+                let rhythm = act.rhythm.of(i, self.acts.len(), peak);
+                // Always the same drawing for the same style.
+                rhythm::lengths(rhythm, &act.beats, whole, (1, usize::MAX), &mut |n| {
+                    turn += 1;
+                    turn % n
+                })
+                .into_iter()
+                .map(|b| u32::try_from(b).unwrap_or(u32::MAX))
+                .collect()
+            })
+            .collect()
+    }
+
     /// The same kind of film, calmer or faster, plainer or richer.
     #[must_use]
     pub fn tuned(mut self, pace: Pace, effects: Effects) -> Self {
@@ -239,6 +270,8 @@ impl Template {
                 Effects::Many => {
                     act.hard_cuts = act.hard_cuts.min(FEW_HARD_CUTS);
                     for kind in [
+                        TransitionKind::BeatZoom,
+                        TransitionKind::Portal,
                         TransitionKind::ZoomThrough,
                         TransitionKind::WhipLeft,
                         TransitionKind::WhipRight,
@@ -259,6 +292,7 @@ impl Template {
                 self = self.with_accents(Accents::None);
                 self.still_motion = false;
                 self.ramp_into_peak = false;
+                self.flights = 0;
                 self.title.animation = TitleAnimation::Own;
             }
             Effects::AsTemplate => {}
@@ -268,6 +302,7 @@ impl Template {
                 }
                 self.still_motion = true;
                 self.ramp_into_peak = true;
+                self.flights = (self.flights * 2).max(4);
                 if self.title.animation == TitleAnimation::Own {
                     self.title.animation = match self.title.style {
                         TitleStyle::Cinematic => TitleAnimation::Focus,
@@ -339,6 +374,9 @@ impl Template {
         }
         if self.accents == Accents::None && self.acts.iter().any(|a| a.breath) {
             return bad("a breath needs accents soft or full");
+        }
+        if self.flights > 20 {
+            return bad("flights may be up to 20 a minute");
         }
         if self.fade_in_ms > 8000 || self.fade_out_ms > 8000 {
             return bad("fades may last up to 8000 ms");

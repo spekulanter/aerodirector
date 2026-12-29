@@ -5,12 +5,12 @@
   "tempo": [68, 84], "mood": "dark", "max_motion": 1700,
   "acts": [
     {"name": "opening", "share": 22, "beats": [8], "roles": ["opening"], "moves": ["still", "forward", "backward"], "hard_cuts": 0, "transitions": ["fadeblack"]},
-    {"name": "build", "share": 32, "beats": [8, 4], "roles": ["build", "detail"], "moves": ["forward", "push_in", "backward"], "hard_cuts": 40, "transitions": ["fade", "fadeblack"]},
+    {"name": "build", "share": 32, "beats": [8, 4], "roles": ["build", "detail"], "moves": ["forward", "push_in", "backward"], "hard_cuts": 40, "transitions": ["fade", "fadeblack", "zoomblend"]},
     {"name": "peak", "share": 30, "beats": [4, 8], "roles": ["hero"], "moves": ["pull_out", "forward", "spin"], "hard_cuts": 70, "transitions": ["dissolve"], "enter_hard": true, "peak": true},
     {"name": "closing", "share": 16, "beats": [8], "roles": ["closing"], "moves": ["pull_out", "still", "backward"], "hard_cuts": 0, "transitions": ["fadeblack"]}
   ],
   "look": "moody", "look_strength": 90, "grain": 24, "vignette": 38, "bars": "cinema",
-  "fade_in_ms": 2200, "fade_out_ms": 3000, "still_motion": true, "ramp_into_peak": false,
+  "fade_in_ms": 2200, "fade_out_ms": 3000, "still_motion": true, "ramp_into_peak": false, "flights": 1,
   "accents": "soft",
   "contrast": 55,
   "title": {"style": "cinematic", "position": "center", "animation": "focus"}

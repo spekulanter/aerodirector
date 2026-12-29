@@ -4,6 +4,7 @@
 import type { Tie, Who } from '../bindings.ts';
 import type { Look } from '../player/grade.ts';
 import type { Effect, Motion, Transition } from '../player/stage.ts';
+import type { TransitionGroup } from '../player/transitions.ts';
 import type { RecipeId } from '../film/effects.ts';
 import type { Bars, GraphicKind, Move, Ramp, ReadyRamp, Role, TitleAnimation, TitlePlace, TitleStyle } from '../film/model.ts';
 
@@ -142,17 +143,26 @@ export const transitions: Record<Transition, string> = {
   circle_open: 'Kruh von',
   circle_close: 'Kruh dnu',
   radial: 'Hodiny',
-  zoom_in: 'Prelet',
+  zoom_in: 'Zväčšenie',
   pixelize: 'Kocky',
   whip_left: 'Švih doľava',
   whip_right: 'Švih doprava',
   whip_up: 'Švih nahor',
   whip_down: 'Švih nadol',
   zoom_through: 'Zoom cez strih',
+  beat_zoom: 'Do rytmu',
+  portal: 'Prelet do obrazu',
+  zoom_blend: 'Prelínanie so zoomom',
   spin: 'Otočka',
   blur: 'Rozostrenie',
   light_leak: 'Únik svetla',
   glitch: 'Glitch',
+};
+
+export const transitionGroups: Record<TransitionGroup, string> = {
+  lively: 'Živé, na úder hudby',
+  soft: 'Mäkké',
+  classic: 'Klasické',
 };
 
 /** Ready-made effects: several settings of a clip at once. */
@@ -160,7 +170,9 @@ export const recipes: Record<RecipeId, { name: string; about: string }> = {
   ramp: { name: 'Speed ramp', about: 'Rýchlo, v strede spomalí a zas rýchlo.' },
   throw: { name: 'Švih', about: 'Kamera švihne do záberu a spomalí.' },
   through: { name: 'Prelet', about: 'Rozmazaný zoom cez strih, záber zrýchľuje.' },
-  beat: { name: 'Do rytmu', about: 'Zoom cez strih a pulz na každý úder.' },
+  beat: { name: 'Do rytmu', about: 'Obraz preletí do ďalšieho a pulzuje na každý úder.' },
+  fly: { name: 'Prelet do obrazu', about: 'Ďalší záber vyrastie zo stredu toho predošlého.' },
+  melt: { name: 'Plynulé priblíženie', about: 'Oba zábery sa približujú a rozplynú do seba.' },
   model: { name: 'Miniatúra', about: 'Krajina ako model, dvakrát rýchlejšia.' },
   sunny: { name: 'Slnečný deň', about: 'Únik svetla a slnko v rohu obrazu.' },
   memory: { name: 'Spomienka', about: 'Rozostrenie a jemný svit.' },
@@ -269,6 +281,26 @@ export const whoNames: Record<Who, string> = {
   nobody: 'Nikto',
 };
 
+/** `5 hodín`, `Týždeň`: how long one allowance of a plan has to last. */
+export function limitName(minutes: number): string {
+  if (minutes === 10_080) return 'Týždeň';
+  const hours = Math.round(minutes / 60);
+  if (hours >= 48) return `${Math.round(hours / 24)} dní`;
+  return `${hours} ${hours === 1 ? 'hodina' : hours < 5 ? 'hodiny' : 'hodín'}`;
+}
+
+const WEEKDAYS = ['v nedeľu', 'v pondelok', 'v utorok', 'v stredu', 'vo štvrtok', 'v piatok', 'v sobotu'];
+/** `o 23:20`, `zajtra o 3:00`, `vo štvrtok o 3:00`, `12. 1. o 3:00`. */
+export function againText(at: number, now = Date.now()): string {
+  const then = new Date(at);
+  const time = `o ${then.getHours()}:${String(then.getMinutes()).padStart(2, '0')}`;
+  const midnight = (day: number) => new Date(day).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(at) - midnight(now)) / 86_400_000);
+  if (days <= 0) return time;
+  if (days === 1) return `zajtra ${time}`;
+  return days < 7 ? `${WEEKDAYS[then.getDay()]} ${time}` : `${then.getDate()}. ${then.getMonth() + 1}. ${time}`;
+}
+
 /** The program that answers for a model. */
 export const programs: Partial<Record<Who, string>> = { gpt: 'Codex', claude: 'Claude Code' };
 
@@ -285,17 +317,18 @@ const EFFORTS: Record<string, string> = {
 export const effortText = (effort: string) => EFFORTS[effort] ?? effort;
 
 const TROUBLES: Record<string, string> = {
+  folder_refused: 'Do tohto priečinka sa nedá ukladať. Vyber iný.',
   stopped: 'Zastavené. Čo je hotové, ostalo vo filme.',
   busy: 'AI ešte pracuje. Počkaj, kým skončí, alebo ju zastav.',
-  helper_missing: 'Tento program v počítači nie je. Vyber iný v časti Kto čo robí.',
+  helper_missing: 'Tento program v počítači nie je. Vyber iný v Nastaveniach, časť AI.',
   helper_signed_out: 'Program nie je prihlásený. Prihlás sa a skús to znova.',
   helper_limit: 'Limit tvojho predplatného je vyčerpaný. Skús to neskôr alebo vyber iný model.',
   helper_failed: 'AI neodpovedala. Skús to znova.',
-  invalid_crew: 'Tento model túto prácu nevie robiť. Vyber iný v časti Kto čo robí.',
-  music_off: 'Hudbu teraz skladá zabudovaný skladateľ. Zmeníš to v časti Kto čo robí.',
+  invalid_crew: 'Tento model túto prácu nevie robiť. Vyber iný v Nastaveniach, časť AI.',
+  music_off: 'Hudbu teraz skladá zabudovaný skladateľ. Zmeníš to v Nastaveniach, časť AI.',
   invalid_music: 'Napíš, aká má hudba byť, a zvoľ aspoň 10 sekúnd. Najviac sú 3 minúty, s ElevenLabs 10 minút.',
-  eleven_no_key: 'ElevenLabs potrebuje tvoj kľúč. Vložíš ho v časti Kto čo robí.',
-  eleven_refused: 'ElevenLabs tento kľúč neprijal. Skontroluj ho v časti Kto čo robí.',
+  eleven_no_key: 'ElevenLabs potrebuje tvoj kľúč. Vložíš ho v Nastaveniach, časť AI.',
+  eleven_refused: 'ElevenLabs tento kľúč neprijal. Skontroluj ho v Nastaveniach, časť AI.',
   eleven_not_allowed: 'Tento kľúč nemá povolenú hudbu. Zapni mu ju na stránke ElevenLabs v časti API Keys.',
   eleven_limit: 'ElevenLabs hudbu nevyrobil. Potrebuje platené predplatné a dosť kreditov.',
   eleven_busy: 'ElevenLabs má teraz veľa práce. Skús to o minútu.',

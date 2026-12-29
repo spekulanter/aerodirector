@@ -3,15 +3,19 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Crew, CrewCard, HelperCard, Role, Who } from '../bindings.ts';
+import type { Crew, CrewCard, HelperCard, LimitCard, ModelCard, Role, Who } from '../bindings.ts';
 import type { Engine } from '../film/engine.ts';
 import { whoNames } from '../i18n/sk.ts';
 
 export interface CrewTools {
+  engine: Engine;
   /** Null until the programs answered. */
   card: CrewCard | null;
   asking: boolean;
   ask: () => Promise<void>;
+  /** What is left of each plan; missing until the program answered. */
+  limits: Partial<Record<Who, LimitCard[]>>;
+  askLimits: () => void;
   set: (crew: Crew) => Promise<void>;
   /** Keep a key of ElevenLabs, or forget it with an empty text. */
   setElevenKey: (key: string) => Promise<void>;
@@ -28,11 +32,16 @@ export function useCrew(): CrewTools {
 export const helperOf = (card: CrewCard | null, role: Role | undefined): HelperCard | undefined =>
   card?.helpers.find((h) => h.who === role?.who);
 
-/** `GPT 5.5`, or only who it is while the model is the program's choice. */
+/** The model that works: the chosen one, or the program's own choice. */
+export function modelOf(helper: HelperCard | undefined, role: Role): ModelCard | undefined {
+  return helper?.models.find((m) => (role.model ? m.id === role.model : m.is_default));
+}
+
+/** `Claude Opus 5.6`, or only who it is while the program does not say. */
 export function roleText(card: CrewCard | null, role: Role | undefined): string {
   if (!role) return '';
   if (role.who === 'own') return card?.own_model || whoNames.own;
-  const model = helperOf(card, role)?.models.find((m) => m.id === role.model);
+  const model = modelOf(helperOf(card, role), role);
   return model?.name ?? role.model ?? whoNames[role.who];
 }
 
@@ -64,6 +73,15 @@ export function CrewProvider({ engine, children }: { engine: Engine; children: R
   useEffect(() => {
     ask().catch(() => undefined);
   }, [ask]);
+  const [limits, setLimits] = useState<CrewTools['limits']>({});
+  const askLimits = useCallback(() => {
+    for (const who of ['gpt', 'claude'] as const) {
+      engine.limits(who).then(
+        (left) => setLimits((all) => ({ ...all, [who]: left })),
+        () => undefined,
+      );
+    }
+  }, [engine]);
   const set = useCallback(
     async (crew: Crew) => {
       setCard((now) => now && { ...now, crew });
@@ -78,6 +96,9 @@ export function CrewProvider({ engine, children }: { engine: Engine; children: R
     },
     [engine],
   );
-  const tools = useMemo(() => ({ card, asking, ask, set, setElevenKey }), [card, asking, ask, set, setElevenKey]);
+  const tools = useMemo(
+    () => ({ engine, card, asking, ask, limits, askLimits, set, setElevenKey }),
+    [engine, card, asking, ask, limits, askLimits, set, setElevenKey],
+  );
   return <Context.Provider value={tools}>{children}</Context.Provider>;
 }

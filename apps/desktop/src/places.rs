@@ -109,7 +109,7 @@ mod tests {
         for fine in [
             r"C:\Videos\a.mp4",
             r"\\?\D:\a.mp4",
-            "H:/DRON/a.mp4",
+            "D:/videa/a.mp4",
             r"\\NAS\dron\a.mp4",
             r"\\?\UNC\nas\dron\a.mp4",
             "//nas/dron/a.mp4",

@@ -275,6 +275,13 @@ impl Jobs {
             (entry.emit)(&entry.status);
         }
     }
+    fn is_running(&self, id: u32) -> bool {
+        self.entries
+            .lock()
+            .expect("jobs lock")
+            .get(&id)
+            .is_some_and(|e| matches!(e.status.state, JobState::Queued | JobState::Running))
+    }
     pub fn cancel_all(&self) {
         for e in self.entries.lock().expect("jobs lock").values_mut() {
             Self::cancel_entry(e);
@@ -414,7 +421,34 @@ pub fn import_media(
     paths: Vec<String>,
 ) -> Result<u32, ApiError> {
     places::trust(&app, paths.iter().map(Path::new));
-    start_import(&state, paths, cache_root(&app)?, emitter(app))
+    let root = cache_root(&app)?;
+    let film = current_mut(&state)?.as_ref().and_then(|p| p.path.clone());
+    let Some(film) = film else {
+        return start_import(&state, paths, root, emitter(app));
+    };
+    // The app may be closed before all of them are in the film.
+    waiting::begin(&app, &film, &paths);
+    let tell = emitter(app.clone());
+    let emit: Emit = {
+        let (app, film, paths) = (app.clone(), film.clone(), paths.clone());
+        Arc::new(move |status| {
+            match status.state {
+                JobState::Done | JobState::Failed => {
+                    waiting::finished(&app, status.id, &film, &paths);
+                }
+                JobState::Cancelled => waiting::interrupted(&app, status.id),
+                _ => {}
+            }
+            tell(status);
+        })
+    };
+    let job = start_import(&state, paths.clone(), root, emit)?;
+    waiting::started(&app, job, &film, paths);
+    // A very short one may be over already.
+    if !state.jobs.is_running(job) {
+        waiting::interrupted(&app, job);
+    }
+    Ok(job)
 }
 fn start_import(
     state: &AppState,
@@ -885,6 +919,17 @@ fn log_render_failure(e: aero_render::RenderError) -> ApiError {
 /// The FFmpeg program every job runs.
 pub(crate) fn ffmpeg_program() -> PathBuf {
     aero_media::tools::ffmpeg()
+}
+/// Work that does not go on by itself when the app is opened again.
+pub(crate) fn would_be_lost(state: &AppState) -> bool {
+    let entries = state.jobs.entries.lock().expect("jobs lock");
+    entries.values().any(|e| {
+        matches!(e.status.state, JobState::Queued | JobState::Running)
+            && matches!(
+                e.status.kind,
+                JobKind::Export | JobKind::Music | JobKind::Sounds
+            )
+    })
 }
 /// Something is being read, made or exported.
 pub(crate) fn at_work(state: &AppState) -> bool {
@@ -1402,11 +1447,13 @@ pub fn job_status(state: State<'_, AppState>, id: u32) -> Result<JobStatus, ApiE
 }
 #[tauri::command]
 #[specta::specta]
-pub fn cancel_job(state: State<'_, AppState>, id: u32) -> Result<(), ApiError> {
-    let _project = lock(&state)?;
-    let mut entries = state.jobs.entries.lock().expect("jobs lock");
-    Jobs::cancel_entry(entries.get_mut(&id).ok_or_else(|| error("unknown_job"))?);
-    Ok(())
+pub fn cancel_job(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: u32,
+) -> Result<(), ApiError> {
+    waiting::forget(&app, id);
+    mcp_cancel_job(&state, id)
 }
 
 /// Export the film with everything chosen by the person or the AI.

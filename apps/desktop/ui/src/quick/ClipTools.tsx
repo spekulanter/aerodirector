@@ -1,6 +1,6 @@
-import { Lock, LockOpen, Minus, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock, LockOpen, Minus, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
-import { change, remove, trim } from '../film/edit.ts';
+import { change, move, remove, trim } from '../film/edit.ts';
 import { secondsText } from '../player/clock.ts';
 import { IconButton } from '../ui/parts.tsx';
 
@@ -14,8 +14,19 @@ export function ClipTools({ onStudio }: { onStudio: () => void }) {
     const by = Math.round((tenths * film.rate.num) / (film.rate.den * 10));
     apply('Zmeniť dĺžku', (f) => trim(f, clip.id, 'end', by, source));
   };
+  const index = film.clips.indexOf(clip);
   return (
     <div className="clip-tools" role="toolbar" aria-label="Vybraný záber">
+      <IconButton name="Presunúť skôr" disabled={index === 0} onClick={() => apply('Presunúť záber', (f) => move(f, [clip.id], index - 1))}>
+        <ChevronLeft />
+      </IconButton>
+      <IconButton
+        name="Presunúť neskôr"
+        disabled={index === film.clips.length - 1}
+        onClick={() => apply('Presunúť záber', (f) => move(f, [clip.id], index + 2))}
+      >
+        <ChevronRight />
+      </IconButton>
       <IconButton name="Kratší o 0,5 s" onClick={() => longer(-5)}>
         <Minus />
       </IconButton>

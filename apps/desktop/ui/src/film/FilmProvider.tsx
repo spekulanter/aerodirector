@@ -14,7 +14,7 @@ import { linkShots } from './fromEngine.ts';
 import { clipAt, filmFrames, milliseconds, musicSpan } from './model.ts';
 import { cutMusicAt, followCuts, needsMix, pasteSounds, PLAIN, putPart, stretches } from './sounds.ts';
 import type { AccentItem, SoundItem } from './sounds.ts';
-import type { ClipPart, Film, Genre, Graphic, Ready, Shot, Span, Template, Track, Video } from './model.ts';
+import type { ClipPart, Film, Genre, Graphic, LibraryPart, Ready, Shot, Span, Template, Track, Video } from './model.ts';
 
 /** Something the person should know, shown for a moment. */
 export interface Notice {
@@ -55,6 +55,9 @@ export interface FilmTools {
   /** Which settings of the chosen clip are open. */
   part: ClipPart;
   openPart: (part: ClipPart) => void;
+  /** What the library shows; null until somebody chose. */
+  library: LibraryPart | null;
+  openLibrary: (part: LibraryPart) => void;
   copy: () => void;
   pasteCopied: () => void;
   duplicate: () => void;
@@ -168,17 +171,19 @@ function useMix(engine: Engine, wanted: boolean, revision: string, say: (notice:
 
 const NO_IDEAS: Ideas = { sounds: [], edits: [] };
 
-export function FilmProvider({ engine, first, children }: { engine: Engine; first: Screen; children: ReactNode }) {
+/** `at` is the frame the player begins at. */
+export function FilmProvider({ engine, first, at = 0, children }: { engine: Engine; first: Screen; at?: number; children: ReactNode }) {
   const [notice, say] = useState<Notice | null>(null);
   const [desk] = useState(() => new Desk(engine, first, (code) => say({ text: troubleText(code), tone: 'warn' })));
   useSyncExternalStore(desk.listen, () => desk.version);
   const [marked, mark] = useState<string[]>([]);
   const [copied, setCopied] = useState<Copied | null>(null);
-  const [clock] = useState(() => new Clock());
+  const [clock] = useState(() => new Clock(at));
   const [shelf, setShelf] = useState<Shelf | null>(null);
   const [jobs, setJobs] = useState<JobStatus[]>([]);
   const [notes, setNotes] = useState(0);
   const [part, openPart] = useState<ClipPart>('clip');
+  const [library, openLibrary] = useState<LibraryPart | null>(null);
   const wanted = useRef(new Map<number, Span | null>());
   const waiting = useRef(new Map<number, (file: string | null) => void>());
   const [sounds, setSounds] = useState<SoundItem[]>([]);
@@ -213,6 +218,17 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
       flush();
     };
   }, [desk]);
+
+  // The program ends when the last change is saved. Work that would be lost is
+  // asked about first, elsewhere.
+  useEffect(
+    () =>
+      engine.listen((news) => {
+        if (news.what !== 'closing') return;
+        void desk.flush().finally(() => (news.work ? undefined : engine.close(true)));
+      }),
+    [engine, desk],
+  );
 
   const refreshShelf = useCallback(() => engine.shelf().then(setShelf), [engine]);
   useEffect(() => {
@@ -482,6 +498,8 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
       desk,
       part,
       openPart,
+      library,
+      openLibrary,
       touchedByAi: desk.touched,
       rate: (id, rating) => {
         setFootage((f) => ({ ...f, shots: f.shots.map((s) => (s.id === id ? { ...s, rating } : s)) }));
@@ -528,7 +546,7 @@ export function FilmProvider({ engine, first, children }: { engine: Engine; firs
     };
     // `desk.version` stands for everything the desk holds.
   }, [
-    engine, film, videos, missing, shots, part, footage.pending, shelf, clock, length, video, marked, select, copied, apply,
+    engine, film, videos, missing, shots, part, library, footage.pending, shelf, clock, length, video, marked, select, copied, apply,
     canUndo, canRedo, revision, desk, desk.version, setFootage, jobs, refreshShelf, notice, sounds, accents, refreshSounds, ideas, refreshIdeas, mix,
     draftGraphic, keepGraphic, holds, aim,
   ]);

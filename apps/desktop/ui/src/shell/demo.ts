@@ -129,23 +129,24 @@ const HELPERS: CrewCard['helpers'] = [
     who: 'gpt',
     installed: true,
     signed_in: true,
-    used_percent: 34,
     models: [
-      { id: 'gpt-demo', name: 'GPT', efforts: ['low', 'medium', 'high'], default_effort: 'medium', is_default: true },
-      { id: 'gpt-demo-mini', name: 'GPT mini', efforts: ['low', 'medium'], default_effort: 'medium', is_default: false },
+      { id: 'gpt-demo', name: 'GPT Demo 2', efforts: ['low', 'medium', 'high'], default_effort: 'medium', is_default: true, older: false },
+      { id: 'gpt-demo-mini', name: 'GPT Demo 2 mini', efforts: ['low', 'medium'], default_effort: 'medium', is_default: false, older: false },
     ],
   },
   {
     who: 'claude',
     installed: true,
-    signed_in: false,
-    used_percent: null,
+    signed_in: true,
     models: [
-      { id: 'opus', name: 'Opus', efforts: ['low', 'medium', 'high'], default_effort: null, is_default: false },
-      { id: 'sonnet', name: 'Sonnet', efforts: ['low', 'medium', 'high'], default_effort: null, is_default: false },
+      { id: 'opus', name: 'Claude Opus 2', efforts: ['low', 'medium', 'high'], default_effort: 'medium', is_default: true, older: false },
+      { id: 'sonnet', name: 'Claude Sonnet 2', efforts: ['low', 'medium', 'high'], default_effort: null, is_default: false, older: false },
+      { id: 'claude-opus-1', name: 'Claude Opus 1', efforts: ['low', 'medium', 'high'], default_effort: null, is_default: false, older: true },
     ],
   },
 ];
+
+const inHours = (hours: number) => Math.round(Date.now() / 1000 + hours * 3600);
 
 /** Nothing newer, and all there is. */
 export const DEMO_APP: AboutApp = { version: '0.2.0', installed: true, automatic: true, has_ffmpeg: true, newer: null };
@@ -167,6 +168,8 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP): Engine {
     name,
   }));
   let ideas: Ideas = { sounds: [], edits: [] };
+  let folder: string | null = null;
+  const folderNow = () => Promise.resolve({ path: folder ?? 'C:\\Videá\\AeroDirector', usual: folder === null });
   let ideaIds = 0;
   const hidden = new Set<string>();
   let words: Word[] = [];
@@ -190,6 +193,7 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP): Engine {
 
   const screen = (): Promise<Screen> =>
     Promise.resolve({
+      id: 'demo',
       film: film(),
       videos: loaded.videos,
       missing: [],
@@ -334,6 +338,12 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP): Engine {
     create: screen,
     open: screen,
     screen,
+    waiting: () => Promise.resolve([]),
+    folder: folderNow,
+    setFolder: (path) => {
+      folder = path;
+      return folderNow();
+    },
     rename: (name) => {
       steps.forEach((f, i) => (steps[i] = { ...f, name }));
       return screen();
@@ -404,6 +414,11 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP): Engine {
     addMusic: () => Promise.resolve([]),
 
     crew: () => Promise.resolve({ crew, helpers: HELPERS, own_model: null, eleven }),
+    limits: (who) =>
+      Promise.resolve([
+        { minutes: 300, used_percent: who === 'claude' ? 88 : 34, again_at: inHours(2) },
+        { minutes: 10_080, used_percent: 41, again_at: inHours(80) },
+      ]),
     setCrew: (next) => {
       crew = next;
       return Promise.resolve();
@@ -546,6 +561,7 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP): Engine {
       return Promise.resolve();
     },
 
+    close: () => Promise.resolve(),
     cancel: (id) => {
       stoppers.get(id)?.abort();
       return Promise.resolve();

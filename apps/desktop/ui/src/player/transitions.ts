@@ -1,19 +1,22 @@
 /** Ways from one shot to the next, the same as in the export. */
 export const TRANSITIONS = [
   'none',
-  'fade',
-  'dissolve',
-  'fade_black',
-  'fade_white',
+  'beat_zoom',
+  'portal',
+  'zoom_through',
   'whip_left',
   'whip_right',
   'whip_up',
   'whip_down',
-  'zoom_through',
   'spin',
+  'glitch',
+  'zoom_blend',
+  'fade',
+  'dissolve',
   'blur',
   'light_leak',
-  'glitch',
+  'fade_black',
+  'fade_white',
   'wipe_left',
   'wipe_right',
   'wipe_up',
@@ -32,3 +35,14 @@ export const TRANSITIONS = [
 ] as const;
 
 export type Transition = (typeof TRANSITIONS)[number];
+
+export type TransitionGroup = 'lively' | 'soft' | 'classic';
+
+const from = TRANSITIONS.indexOf('zoom_blend');
+const to = TRANSITIONS.indexOf('wipe_left');
+/** The same ways, sorted by how they feel. */
+export const TRANSITION_GROUPS: { id: TransitionGroup; items: readonly Transition[] }[] = [
+  { id: 'lively', items: TRANSITIONS.slice(0, from) },
+  { id: 'soft', items: TRANSITIONS.slice(from, to) },
+  { id: 'classic', items: TRANSITIONS.slice(to) },
+];

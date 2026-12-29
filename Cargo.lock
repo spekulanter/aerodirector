@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "aerodirector"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aero-ai",
  "aero-analysis",

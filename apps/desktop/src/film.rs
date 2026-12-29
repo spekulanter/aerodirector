@@ -38,6 +38,8 @@ use super::{
 const FILE: &str = "film.aero.json";
 /// Films offered on the first screen.
 const MOST_FILMS: usize = 24;
+/// Folders films were kept in before.
+const MOST_FOLDERS: usize = 12;
 /// Films opened from elsewhere that are remembered.
 const MOST_KNOWN: usize = 40;
 /// How long one look at the footage waits for something new.
@@ -176,12 +178,129 @@ pub struct FilmEntry {
     pub picture: Option<String>,
 }
 
-fn films_folder(app: &AppHandle) -> Result<PathBuf, ApiError> {
+fn usual_folder(app: &AppHandle) -> Result<PathBuf, ApiError> {
     app.path()
         .video_dir()
         .or_else(|_| app.path().document_dir())
         .map(|dir| dir.join("AeroDirector"))
         .map_err(|_| fail("internal", "videos folder"))
+}
+
+/// Where new films go when the person chose a place, and where they went
+/// before: films there are still shown.
+#[derive(Default, Serialize, Deserialize)]
+struct Folders {
+    #[serde(default)]
+    now: Option<PathBuf>,
+    #[serde(default)]
+    before: Vec<PathBuf>,
+}
+
+impl Folders {
+    /// `None` is the usual folder.
+    fn choose(&mut self, next: Option<PathBuf>) {
+        if let Some(old) = std::mem::replace(&mut self.now, next) {
+            self.before.push(old);
+        }
+        let now = self.now.clone();
+        let mut seen = Vec::new();
+        self.before.retain(|dir| {
+            let new = Some(dir) != now.as_ref() && !seen.contains(dir);
+            seen.push(dir.clone());
+            new
+        });
+        let extra = self.before.len().saturating_sub(MOST_FOLDERS);
+        self.before.drain(..extra);
+    }
+}
+
+fn folders_file(app: &AppHandle) -> Result<PathBuf, ApiError> {
+    app.path()
+        .app_config_dir()
+        .map(|dir| dir.join("folders.json"))
+        .map_err(|_| fail("internal", "config dir"))
+}
+
+fn folders(app: &AppHandle) -> Folders {
+    folders_file(app)
+        .ok()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn films_folder(app: &AppHandle) -> Result<PathBuf, ApiError> {
+    folders(app).now.map_or_else(|| usual_folder(app), Ok)
+}
+
+/// Every folder with films, the one for new films first.
+fn all_folders(app: &AppHandle) -> Vec<PathBuf> {
+    let Folders { now, before } = folders(app);
+    let mut all: Vec<PathBuf> = now
+        .into_iter()
+        .chain(usual_folder(app))
+        .chain(before)
+        .collect();
+    let mut seen = Vec::new();
+    all.retain(|dir| {
+        let new = !seen.contains(dir);
+        seen.push(dir.clone());
+        new
+    });
+    all
+}
+
+#[derive(Serialize, Type)]
+pub struct FilmFolder {
+    pub path: String,
+    /// The app chose it itself.
+    pub usual: bool,
+}
+
+/// Where new films and their exports are kept.
+#[tauri::command]
+#[specta::specta]
+pub fn film_folder(app: AppHandle) -> Result<FilmFolder, ApiError> {
+    let path = films_folder(&app)?;
+    // It is shown in Windows, also before the first film.
+    let _ = std::fs::create_dir_all(&path);
+    Ok(FilmFolder {
+        path: path.to_string_lossy().into_owned(),
+        usual: folders(&app).now.is_none(),
+    })
+}
+
+/// Keep new films somewhere else; nothing is moved. Without a path it is the
+/// usual folder again.
+#[tauri::command]
+#[specta::specta]
+pub async fn film_folder_set(app: AppHandle, path: Option<String>) -> Result<FilmFolder, ApiError> {
+    let after = app.clone();
+    aside(move || {
+        let cannot = |_| fail("folder_refused", "nothing can be saved there");
+        let next = path.map(PathBuf::from);
+        if let Some(dir) = &next {
+            if !dir.is_absolute() {
+                return Err(fail("folder_refused", "not a folder"));
+            }
+            std::fs::create_dir_all(dir).map_err(cannot)?;
+            // The only sure way to know that films can be saved there.
+            let probe = dir.join(".aerodirector");
+            std::fs::write(&probe, b"").map_err(cannot)?;
+            let _ = std::fs::remove_file(probe);
+            places::trust(&app, [dir.as_path()]);
+        }
+        let mut folders = folders(&app);
+        folders.choose(next);
+        let text = serde_json::to_vec(&folders).map_err(|_| fail("internal", "folders"))?;
+        let file = folders_file(&app)?;
+        file.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(file, text))
+            .map_err(|_| fail("io", "the setting was not saved"))
+    })
+    .await?;
+    film_folder(after)
 }
 
 fn known_file(app: &AppHandle) -> Result<PathBuf, ApiError> {
@@ -201,8 +320,10 @@ fn known(app: &AppHandle) -> Vec<PathBuf> {
 
 /// Remember films that are not in the usual folder.
 fn remember(app: &AppHandle, path: &Path) {
-    let usual = films_folder(app).is_ok_and(|dir| path.starts_with(dir));
-    if usual {
+    // Only films right in their folders are found without help.
+    let place = path.parent().and_then(Path::parent);
+    let found = place.is_some_and(|dir| all_folders(app).iter().any(|d| d == dir));
+    if found && path.file_name().is_some_and(|name| name == FILE) {
         return;
     }
     let mut all = known(app);
@@ -260,15 +381,16 @@ fn entry(app: &AppHandle, path: &Path) -> Option<FilmEntry> {
 #[specta::specta]
 pub async fn films(app: AppHandle) -> Result<Vec<FilmEntry>, ApiError> {
     aside(move || {
-        let mut paths: Vec<PathBuf> = std::fs::read_dir(films_folder(&app)?)
-            .into_iter()
+        let mut paths: Vec<PathBuf> = all_folders(&app)
+            .iter()
+            .filter_map(|dir| std::fs::read_dir(dir).ok())
             .flatten()
             .filter_map(Result::ok)
             .map(|e| e.path().join(FILE))
             .chain(known(&app))
             .filter(|p| p.is_file())
             .collect();
-        paths.sort_by_key(|p| std::cmp::Reverse(changed(p)));
+        paths.sort_by_cached_key(|p| (std::cmp::Reverse(changed(p)), p.clone()));
         paths.dedup();
         paths.truncate(MOST_FILMS);
         Ok(paths.iter().filter_map(|p| entry(&app, p)).collect())
@@ -411,6 +533,13 @@ fn show(app: &AppHandle, session: ProjectSession, path: PathBuf) -> Result<FilmS
 #[specta::specta]
 pub async fn film_open(app: AppHandle, path: String) -> Result<FilmScreen, ApiError> {
     aside(move || {
+        // It is still open, perhaps with work going on: leave it as it is.
+        if let Some(project) = lock(&app.state::<AppState>())?
+            .as_ref()
+            .filter(|p| p.path.as_deref() == Some(Path::new(&path)))
+        {
+            return screen_of(project);
+        }
         let mut session = places::open(&app, Path::new(&path)).map_err(|e| open_error(&path, e))?;
         mcp::studio(&app)?.restore_intros(&mut session);
         let path = PathBuf::from(path);
@@ -972,6 +1101,22 @@ pub(crate) fn allow_folders(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn films_of_an_earlier_folder_are_not_forgotten() {
+        let dir = |name: &str| PathBuf::from(name);
+        let mut folders = Folders::default();
+        for next in [Some(dir("a")), Some(dir("b")), None, Some(dir("a"))] {
+            folders.choose(next);
+        }
+        assert_eq!(folders.now, Some(dir("a")));
+        assert_eq!(folders.before, [dir("b")]);
+        for n in 0..40 {
+            folders.choose(Some(dir(&n.to_string())));
+        }
+        assert_eq!(folders.before.len(), MOST_FOLDERS);
+        assert_eq!(folders.before.last(), Some(&dir("38")));
+    }
 
     #[test]
     fn a_new_film_is_named_after_its_folder_unless_a_camera_named_it() {

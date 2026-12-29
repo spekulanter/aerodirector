@@ -83,7 +83,7 @@ has the steps `accent`, `breath` and `music_muffle`.
 
 ## Who does what
 
-The window "Kto čo robí" gives each job to one model:
+The settings ("Nastavenia", part AI) give each job to one model:
 
 | Job | Who can do it | At first |
 |---|---|---|
@@ -112,8 +112,13 @@ used only when they look like ids, so they cannot become options of an AI progra
 
 GPT and Claude are started as the programs already installed on the computer, with the sign-in kept
 by those programs. The app never reads it. Each request gets its own short-lived tool server on this
-computer, all other tools of the program are switched off, and it works in an empty folder. Models
-and thinking levels are read from the program, nothing is listed in the app.
+computer, all other tools of the program are switched off, and it works in an empty folder.
+
+Models with their versions, thinking levels and what is left of the plan are read from the programs:
+from Codex over `codex app-server`, from Claude Code with control requests in its print mode
+(`initialize`, `get_settings`, `get_usage`). No model is asked, so it costs nothing. The requests of
+Claude Code are not a documented interface; when a version does not answer them, the app falls back
+to the names that always mean the newest model (`opus`, `sonnet`, …) and shows no rest of the plan.
 
 Every tool schema has to stay plain: Codex silently leaves out a tool whose schema has a list of
 fixed shape (`items` as a list). A test in `crates/aero-mcp/src/server.rs` guards that.
@@ -121,7 +126,7 @@ fixed shape (`items` as a list). A test in `crates/aero-mcp/src/server.rs` guard
 ## Music from ElevenLabs
 
 Optional, for a person who has an account and a key there; without one nothing changes. In
-"Kto čo robí" choose ElevenLabs for music and paste the key. Music over a key needs a paid plan of
+the settings, part AI, choose ElevenLabs for music and paste the key. Music over a key needs a paid plan of
 ElevenLabs, and every track costs credits of that account.
 
 - Only words and numbers are sent: the description, sections, length and the second of the high

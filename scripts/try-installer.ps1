@@ -33,6 +33,10 @@ function Start-AndLook {
 
 Install '/S'
 $app = Start-AndLook
+# Closed like a person closes it, the program ends and can be opened again.
+if (-not $app.CloseMainWindow()) { throw 'The window cannot be closed' }
+if (-not $app.WaitForExit(10000)) { throw 'The program stays behind after its window was closed' }
+$app = Start-AndLook
 $keep = Join-Path $settings 'kept-by-an-update.txt'
 $null = New-Item -ItemType Directory -Force $settings
 Set-Content $keep 'x'
@@ -51,4 +55,4 @@ for ($i = 0; $i -lt 20 -and (Test-Path $exe); $i++) { Start-Sleep -Seconds 1 }
 if ((Test-Path $exe) -or (Test-Path $link)) { throw 'The uninstaller left the program behind' }
 if (-not (Test-Path $keep)) { throw 'The uninstaller removed the settings without being asked' }
 Remove-Item $keep
-Write-Host 'Installed, started, updated and removed.'
+Write-Host 'Installed, started, closed, updated and removed.'

@@ -14,6 +14,7 @@
 
 use crate::effects::{FRAME, FROM_LIGHT, TO_LIGHT, light, spot};
 use aero_core::{model::TransitionKind, time::Rational32};
+use std::f64::consts::PI;
 
 /// Moments that are averaged into one frame of a fast move.
 const MOMENTS: u64 = 12;
@@ -51,6 +52,9 @@ impl Join<'_> {
             T::Spin => self.rush(Some(50.0)),
             T::LightLeak => self.light_leak(),
             T::Glitch => self.glitch(),
+            T::BeatZoom => self.beat_zoom(),
+            T::Portal => self.portal(),
+            T::ZoomBlend => self.zoom_blend(),
             _ => self.blur(),
         }
     }
@@ -187,22 +191,139 @@ impl Join<'_> {
         ]
     }
 
+    /// One of the pictures as a zooming camera sees it, an average of moments
+    /// like the shutter makes. `scale` is a formula of the part `P` that has
+    /// passed, 0 to 1. Outside of the picture is its mirror image, or `around`.
+    fn zoomed(&self, from: &str, to: &str, scale: &str, around: Option<&str>) -> String {
+        let n = self.frames;
+        // The picture moves all the time. Half of a 4K picture is enough.
+        let (width, height) = self.size;
+        let half = width.max(height) > 2560;
+        let (w, h) = if half {
+            (width / 4 * 2, height / 4 * 2)
+        } else {
+            (width, height)
+        };
+        let (side, above) = (w / 16 * 6, h / 16 * 6);
+        let scale = scale.replace('P', &format!("({FRAME}/{})", n * MOMENTS));
+        let places: Vec<String> = [("-", "-"), ("", "-"), ("-", ""), ("", "")]
+            .iter()
+            .enumerate()
+            .map(|(k, (x, y))| {
+                format!("x{k}='W/2+({x}W/2)/({scale})':y{k}='H/2+({y}H/2)/({scale})'")
+            })
+            .collect();
+        let (num, den) = (self.rate.num, self.rate.den);
+        let (wide, high) = (w + 2 * side, h + 2 * above);
+        let border = match around {
+            Some(colour) => format!("pad={wide}:{high}:{side}:{above}:color={colour}"),
+            None => format!(
+                "pad={wide}:{high}:{side}:{above},fillborders=left={side}:right={side}:top={above}:bottom={above}:mode=mirror"
+            ),
+        };
+        let (shrink, enlarge) = if half {
+            (
+                format!("scale={w}:{h}:flags=area,"),
+                format!(",scale={width}:{height}:flags=bicubic"),
+            )
+        } else {
+            (String::new(), String::new())
+        };
+        format!(
+            "[{from}]{},{shrink}{border},fps={}/{den},perspective={}:interpolation=linear:eval=frame,crop={w}:{h},tmix=frames={MOMENTS},select='eq(mod(n,{MOMENTS}),{})',setpts=N*{den}/({num}*TB){enlarge},{}[{to}]",
+            self.fps(),
+            num * MOMENTS as i32,
+            places.join(":"),
+            MOMENTS - 1,
+            self.fps(),
+        )
+    }
+
+    /// Rushes into the first picture; the second one lands, goes a little too
+    /// far and settles.
+    fn beat_zoom(&mut self) -> Vec<String> {
+        let i = self.index;
+        let mut steps = vec![
+            self.zoomed(&format!("ja{i}"), &format!("jp{i}"), RUSH_IN, None),
+            self.zoomed(&format!("jb{i}"), &format!("jq{i}"), BOUNCE, None),
+        ];
+        steps.extend(self.blend_of(["jp", "jq"], (0.34, 0.48), &format!("[jo{i}]")));
+        steps
+    }
+
+    /// Both cameras fly forward and the pictures melt into each other.
+    fn zoom_blend(&mut self) -> Vec<String> {
+        let i = self.index;
+        let mut steps = vec![
+            self.zoomed(&format!("ja{i}"), &format!("jp{i}"), AWAY, None),
+            self.zoomed(&format!("jb{i}"), &format!("jq{i}"), CLOSER, None),
+        ];
+        steps.extend(self.blend_of(["jp", "jq"], (0.2, 0.8), &format!("[jo{i}]")));
+        steps
+    }
+
+    /// The next picture is a small window in the middle of this one, and the
+    /// camera flies through it.
+    fn portal(&mut self) -> Vec<String> {
+        let (i, n, (width, height)) = (self.index, self.frames, self.size);
+        let (num, den) = (self.rate.num, self.rate.den);
+        let grown = format!("({WINDOW}*pow(1/{WINDOW},{EASED}))");
+        let near = format!("pow(1/{WINDOW},{EASED})");
+        let as_light = format!(
+            "{},format=gbrp",
+            TO_LIGHT.trim_end_matches(",format=gbrp10le")
+        );
+        // A white window with a soft edge a little outside of the picture.
+        let soft = f64::from(width) * PORTAL_EDGE;
+        vec![
+            self.zoomed(&format!("ja{i}"), &format!("jp{i}"), &near, None),
+            self.zoomed(&format!("jb{i}"), &format!("jq{i}"), &grown, None),
+            format!(
+                "color=c=white:s={width}x{height}:r={num}/{den},format=gbrp,trim=end_frame={n}[jw{i}]"
+            ),
+            self.zoomed(
+                &format!("jw{i}"),
+                &format!("jx{i}"),
+                &format!("({grown}*{:.4})", 1.0 + 4.0 * PORTAL_EDGE),
+                Some("black"),
+            ),
+            format!("[jx{i}]format=gbrp,gblur=sigma={soft:.2}:steps=2,fade=t=in:s=0:n=3[jm{i}]"),
+            format!("[jp{i}]{as_light}[jc{i}]"),
+            format!("[jq{i}]{as_light}[jd{i}]"),
+            format!(
+                "[jc{i}][jd{i}][jm{i}]maskedmerge,{FROM_LIGHT},format={},{}[jo{i}]",
+                self.pixels,
+                self.fps()
+            ),
+        ]
+    }
+
     /// A soft blend over the middle of the transition.
     fn blend(&self, from: f64, output: &str) -> Vec<String> {
+        self.blend_of(["ja", "jb"], (from, 1.0 - from), output)
+    }
+
+    /// A soft blend between two parts of the transition.
+    fn blend_of(
+        &self,
+        [first, second]: [&str; 2],
+        (from, to): (f64, f64),
+        output: &str,
+    ) -> Vec<String> {
         let (i, n) = (self.index, self.frames);
-        let start = (n as f64 * from).round() as u64;
-        let end = n - start;
-        let second = f64::from(self.rate.den) / f64::from(self.rate.num);
+        let start = ((n as f64 * from).round() as u64).min(n - 1);
+        let end = ((n as f64 * to).round() as u64).clamp(start + 1, n);
+        let long = f64::from(self.rate.den) / f64::from(self.rate.num);
         vec![
-            format!("[ja{i}]trim=end_frame={end},{}[jc{i}]", self.fps()),
+            format!("[{first}{i}]trim=end_frame={end},{}[jc{i}]", self.fps()),
             format!(
-                "[jb{i}]trim=start_frame={start},setpts=PTS-STARTPTS,{}[jd{i}]",
+                "[{second}{i}]trim=start_frame={start},setpts=PTS-STARTPTS,{}[jd{i}]",
                 self.fps()
             ),
             format!(
                 "[jc{i}][jd{i}]xfade=transition=fade:duration={}:offset={}{output}",
-                (end - start) as f64 * second,
-                start as f64 * second
+                (end - start) as f64 * long,
+                start as f64 * long
             ),
         ]
     }
@@ -310,6 +431,18 @@ impl Join<'_> {
     }
 }
 
+// Scales of the zooming cameras. `P` is the part of the transition that passed.
+const RUSH_IN: &str = "pow(2.1,pow(min(1,P/0.48),2))";
+const BOUNCE: &str =
+    "(1-0.4*exp(-2.3*max(0,P-0.3)/0.7)*cos(5.3*max(0,P-0.3)/0.7)*(1-max(0,P-0.3)/0.7))";
+const AWAY: &str = "(1+0.38*P*P)";
+const CLOSER: &str = "(1-0.24*pow(1-P,2))";
+const EASED: &str = "(P*P*(3-2*P))";
+/// Size of the window through which the next picture is first seen.
+const WINDOW: f64 = 0.07;
+/// Softness of its edge as a part of the width.
+const PORTAL_EDGE: f64 = 0.012;
+
 /// Part of the width that a stripe can jump, with the split colours.
 const GLITCH_REACH: f64 = 0.065;
 
@@ -327,8 +460,7 @@ fn chance(a: u32, b: u32) -> f64 {
 fn jump(stripe: u32, frame: u64, frames: u64) -> (f64, f64) {
     // It stutters: the same tear stays for two frames.
     let tick = u32::try_from(frame / 2).unwrap_or(0);
-    let strength =
-        ((std::f64::consts::PI * (frame as f64 + 0.5) / frames as f64).sin() * 1.8).min(1.0);
+    let strength = ((PI * (frame as f64 + 0.5) / frames as f64).sin() * 1.8).min(1.0);
     let torn = chance(stripe, tick) > 0.5;
     let aside = if torn {
         (chance(stripe + 64, tick) - 0.5) * 0.11 * strength
@@ -362,6 +494,24 @@ mod tests {
         assert_eq!((eased(0.0), eased(1.0)), (0.0, 1.0));
         assert!((eased(0.5) - 0.5).abs() < 1e-9);
         assert!(eased(0.1) < 0.02 && eased(0.9) > 0.98);
+    }
+
+    #[test]
+    fn a_blend_always_has_a_frame() {
+        let mut files = Vec::new();
+        let join = Join {
+            kind: TransitionKind::BeatZoom,
+            frames: LEAST_FRAMES,
+            size: (1920, 1080),
+            rate: Rational32::new(30, 1),
+            pixels: "yuv420p",
+            index: 1,
+            files: &mut files,
+        };
+        for part in [(0.34, 0.48), (0.2, 0.8), (0.9, 0.95)] {
+            let steps = join.blend_of(["jp", "jq"], part, "[jo1]");
+            assert!(!steps[2].contains("duration=0:"), "{}", steps[2]);
+        }
     }
 
     #[test]

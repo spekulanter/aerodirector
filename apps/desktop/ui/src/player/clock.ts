@@ -4,7 +4,7 @@ import { useSyncExternalStore } from 'react';
 import type { Rate } from '../film/model.ts';
 
 export class Clock {
-  frame = 0;
+  frame: number;
   playing = false;
   private rate: Rate = { num: 30, den: 1 };
   private length = 0;
@@ -12,6 +12,10 @@ export class Clock {
   private startFrame = 0;
   private waiting = 0;
   private readonly listeners = new Set<() => void>();
+
+  constructor(frame = 0) {
+    this.frame = frame;
+  }
 
   /** The film changed; stay where we are if that still exists. */
   setFilm(rate: Rate, length: number) {

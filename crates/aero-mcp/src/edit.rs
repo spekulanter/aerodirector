@@ -294,7 +294,7 @@ impl Desk<'_> {
                 shot.best_start(source, first, i128::from(shot.out_frame) - source)
             }
         };
-        if start < 0 || start + source > i128::from(media.frame_count) {
+        if start < 0 || start + source > i128::from(media.whole_frames()) {
             return Err(format!(
                 "{} has not that much footage; use a shorter clip or another start",
                 shot.id
@@ -448,7 +448,7 @@ impl Desk<'_> {
         let rate = media.frame_rate;
         let (num, den) = (i128::from(rate.num), i128::from(rate.den));
         let start = clip.source_in.num * num / (clip.source_in.den * den);
-        let left = i128::from(media.frame_count) - start;
+        let left = i128::from(media.whole_frames()) - start;
         let needed = used(frames, speed, rate, self.rate());
         if needed <= left {
             return Ok(());

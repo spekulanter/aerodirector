@@ -5,7 +5,6 @@ import { codeOf } from '../film/engine.ts';
 import type { Engine } from '../film/engine.ts';
 import { troubleText } from '../i18n/sk.ts';
 import { Button, IconButton } from '../ui/parts.tsx';
-import { Window } from '../ui/Window.tsx';
 import { noteLines } from './notes.ts';
 
 export interface About {
@@ -147,15 +146,38 @@ export function AboutCard({ about, onMore }: { about: About; onMore: () => void 
   );
 }
 
-export function AboutWindow({ about, onClose }: { about: About; onClose: () => void }) {
+/** The part of the settings about this program. */
+export function AboutPanel({ about }: { about: About }) {
   const { app, going, trouble } = about;
   const [asked, setAsked] = useState<'no' | 'asking' | 'yes'>('no');
-  if (!app) return null;
+  if (!app) return <p className="hint">Zisťujem verziu.</p>;
   const newer = app.newer;
   const busy = going || (newer != null && newer.done !== null);
   return (
-    <Window title="O appke" about={`AeroDirector ${app.version}`} className="about" onClose={onClose}>
-      {newer ? (
+    <>
+      <section className="about-version" aria-label="Verzia">
+        <h3>AeroDirector {app.version}</h3>
+        {!newer && (
+          <div className="about-look">
+            <Button
+              disabled={asked === 'asking'}
+              onClick={() => {
+                setAsked('asking');
+                void about.look().then(() => setAsked('yes'));
+              }}
+            >
+              Skontrolovať novú verziu
+            </Button>
+            {asked === 'yes' && !trouble && <span role="status">Máš najnovšiu verziu.</span>}
+          </div>
+        )}
+        {trouble && (
+          <p className="hint warn" role="alert">
+            {trouble}
+          </p>
+        )}
+      </section>
+      {newer && (
         <section className="about-new" aria-label={`Novinky verzie ${newer.version}`}>
           <h3>Vyšla verzia {newer.version}</h3>
           <div className="about-notes">
@@ -170,24 +192,6 @@ export function AboutWindow({ about, onClose }: { about: About; onClose: () => v
             </Button>
           )}
         </section>
-      ) : (
-        <div className="about-look">
-          <Button
-            disabled={asked === 'asking'}
-            onClick={() => {
-              setAsked('asking');
-              void about.look().then(() => setAsked('yes'));
-            }}
-          >
-            Skontrolovať novú verziu
-          </Button>
-          {asked === 'yes' && !trouble && <span role="status">Máš najnovšiu verziu.</span>}
-        </div>
-      )}
-      {trouble && (
-        <p className="hint warn" role="alert">
-          {trouble}
-        </p>
       )}
       <label className="switch">
         <input type="checkbox" checked={app.automatic} onChange={(e) => about.automatic(e.target.checked)} />
@@ -200,6 +204,10 @@ export function AboutWindow({ about, onClose }: { about: About; onClose: () => v
           </small>
         </span>
       </label>
-    </Window>
+      <p className="about-ffmpeg">
+        {app.has_ffmpeg ? 'FFmpeg, ktorým appka číta a ukladá videá, je v počítači.' : 'Chýba FFmpeg, bez neho appka videá neprečíta ani neuloží.'}
+        {!app.has_ffmpeg && <Button onClick={about.installFfmpeg}>Nainštalovať FFmpeg</Button>}
+      </p>
+    </>
   );
 }

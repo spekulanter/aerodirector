@@ -1,13 +1,14 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as Pointer } from 'react';
-import { Lock } from 'lucide-react';
+import { GripVertical, Lock } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { milliseconds, musicSpan, placed } from '../film/model.ts';
 import type { Film, Span, Track } from '../film/model.ts';
 import { beatsUnder, stretches } from '../film/sounds.ts';
 import { clipOf, insert, move } from '../film/edit.ts';
-import { secondsText, useFrame } from '../player/clock.ts';
-import { useShotZone } from '../ui/drag.tsx';
+import { clockText, secondsText, useFrame } from '../player/clock.ts';
+import { Joins } from '../editor/Joins.tsx';
+import { follow, useShotZone } from '../ui/drag.tsx';
 import { readyPictures } from '../film/ready.ts';
 
 /** Where the part with music lies on something as wide as the film. */
@@ -51,10 +52,14 @@ export function Wave({ track, start, span }: { track: Track | undefined; start: 
   );
 }
 
-function Head() {
-  const { clock, length } = useFilm();
+function Head({ time = false }: { time?: boolean }) {
+  const { clock, length, film } = useFilm();
   const frame = useFrame(clock);
-  return <i className="strip-head" style={{ left: `${(frame / Math.max(1, length - 1)) * 100}%` }} />;
+  return (
+    <i className={`strip-head ${time ? 'held' : ''}`} style={{ left: `${(frame / Math.max(1, length - 1)) * 100}%` }}>
+      {time && <output>{clockText(frame, film.rate, true)}</output>}
+    </i>
+  );
 }
 
 export function FilmStrip() {
@@ -62,6 +67,15 @@ export function FilmStrip() {
   const strip = useRef<HTMLDivElement>(null);
   const whole = useRef<HTMLElement>(null);
   const [drop, setDrop] = useState<number | null>(null);
+  /** The person goes through the film by dragging. */
+  const [scrubbing, setScrubbing] = useState(false);
+  const [wide, setWide] = useState(1000);
+  useEffect(() => {
+    if (!whole.current) return;
+    const watch = new ResizeObserver(([entry]) => entry && setWide(entry.contentRect.width));
+    watch.observe(whole.current);
+    return () => watch.disconnect();
+  }, []);
   const clips = placed(film);
   const span = musicSpan(film, video);
   const long = milliseconds(span.to - span.from, film.rate);
@@ -78,29 +92,40 @@ export function FilmStrip() {
     return clips.filter((p) => p.at + p.clip.frames / 2 < frame).length;
   };
 
-  const press = (e: Pointer, id: string) => {
+  /** Go through the film, like on the timeline of the Studio. A press without
+   * a move also chooses the clip under it. */
+  const scrub = (e: Pointer, id: string | null) => {
     if (e.button !== 0) return;
     const { clientX: from } = e;
     let moved = false;
-    const go = (m: PointerEvent) => {
-      moved ||= Math.abs(m.clientX - from) > 6;
-      if (moved) setDrop(gapAt(m.clientX));
-    };
-    const stop = (m: PointerEvent) => {
-      window.removeEventListener('pointermove', go);
-      window.removeEventListener('pointerup', stop);
-      setDrop(null);
-      if (!moved) {
-        select(id);
-        clock.pause();
+    clock.pause();
+    clock.seek(frameAt(from));
+    follow(
+      (m) => {
+        moved ||= Math.abs(m.clientX - from) > 3;
+        if (moved) setScrubbing(true);
         clock.seek(frameAt(m.clientX));
-        return;
-      }
-      const gap = gapAt(m.clientX);
-      apply('Presunúť záber', (f) => move(f, [id], gap));
-    };
-    window.addEventListener('pointermove', go);
-    window.addEventListener('pointerup', stop);
+      },
+      () => {
+        setScrubbing(false);
+        if (!moved && id) select(id);
+      },
+    );
+  };
+  /** The grip of a clip moves it to another place. */
+  const carry = (e: Pointer, id: string) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    select(id);
+    follow(
+      (m) => setDrop(gapAt(m.clientX)),
+      (m) => {
+        setDrop(null);
+        const gap = gapAt(m.clientX);
+        apply('Presunúť záber', (f) => move(f, [id], gap));
+      },
+    );
   };
 
   useShotZone(whole, {
@@ -125,7 +150,7 @@ export function FilmStrip() {
   }
   return (
     <section className="strip" aria-label="Film" ref={whole}>
-      <div className="strip-beats" aria-hidden="true">
+      <div className="strip-beats" aria-hidden="true" onPointerDown={(e) => scrub(e, null)}>
         <div className="under" style={under(span, length)}>
           {beats.map((b) => (
             <i key={b.part} className={b.bar ? 'bar' : ''} style={{ left: `${b.part * 100}%` }} />
@@ -146,7 +171,7 @@ export function FilmStrip() {
               type="button"
               className={`strip-clip ${marked.includes(clip.id) ? 'chosen' : ''} ${touchedByAi.has(clip.id) ? 'by-ai' : ''} ${drop === index ? 'drop-before' : ''} ${drop === clips.length && index === clips.length - 1 ? 'drop-after' : ''}`}
               style={{ flexGrow: clip.frames, backgroundImage: picture ? `url("${picture}")` : undefined }}
-              onPointerDown={(e) => press(e, clip.id)}
+              onPointerDown={(e) => scrub(e, clip.id)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   select(clip.id);
@@ -157,6 +182,13 @@ export function FilmStrip() {
             >
               {clip.transitionFrames > 0 && (
                 <span className="strip-blend" style={{ width: `${(clip.transitionFrames / clip.frames) * 100}%` }} />
+              )}
+              {/* Only the chosen clip can be carried away, so that going
+                  through the film never moves one by accident. */}
+              {marked.includes(clip.id) && (
+                <span className="strip-grip" title="Potiahni a presuň záber inam" onPointerDown={(e) => carry(e, clip.id)}>
+                  <GripVertical />
+                </span>
               )}
               {clip.protected && <Lock className="strip-lock" />}
               <span className="strip-length">{secondsText(clip.frames, film.rate)}</span>
@@ -172,9 +204,14 @@ export function FilmStrip() {
             {t.text}
           </span>
         ))}
-        <Head />
+        <Head time={scrubbing} />
+        <Joins
+          wide={(frames) => (frames / Math.max(1, length)) * wide}
+          left={(frame) => `${(frame / Math.max(1, length)) * 100}%`}
+          onDrag={(e) => scrub(e, null)}
+        />
       </div>
-      <div className="strip-wave">
+      <div className="strip-wave" onPointerDown={(e) => scrub(e, null)}>
         <div className="under" style={under(span, length)}>
           {film.music &&
             stretches(film.music, long).map((s) => (

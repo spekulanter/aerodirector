@@ -155,6 +155,11 @@ and an AI director that can do everything both can.
 - [x] Any speed from 25 to 400 percent exports, also when the clip ends inside a frame of its video.
 - [x] Fourteen kinds of music for drone films, each tied to the film styles that suit it; the quick
       cut orders the track, waits for it and cuts the film to it.
+- [x] Shot lengths come in phrases of long and short (`crates/aero-planner/src/rhythm.rs`), faster
+      towards the high point; some shots race and slow down on their subject; a transition changes
+      the picture on the beat, not after it. `check_film` finds films with nearly equal shots.
+- [x] Three transitions that travel into the next picture (beatzoom, portal, zoomblend), a button on
+      every cut in both modes, and sound tracks that are there before they hold a sound.
 - [ ] Stabilisation, frame interpolation for slow motion.
 - [x] An installer for one person without administrator rights, one running copy, and updates from the
       normal releases on GitHub (`apps/desktop/src/update.rs`, `.github/workflows/release.yml`).

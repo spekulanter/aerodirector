@@ -60,6 +60,9 @@ export const TRANSITION_KIND_LABELS: Record<TransitionKind, string> = {
   blur: 'Blur',
   lightleak: 'Light leak',
   glitch: 'Glitch',
+  beatzoom: 'Beat zoom',
+  portal: 'Portal',
+  zoomblend: 'Zoom blend',
 };
 
 export type TransitionPresetAction =

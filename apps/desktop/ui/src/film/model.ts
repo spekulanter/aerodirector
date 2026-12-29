@@ -95,6 +95,9 @@ export interface Clip {
 }
 
 /** The settings of a clip come in three parts. */
+/** What the left side of the Studio offers. */
+export type LibraryPart = 'shots' | 'music' | 'sounds' | 'accents' | 'titles' | 'graphics' | 'effects' | 'intros';
+
 export type ClipPart = 'clip' | 'colour' | 'cut';
 
 export type TitleStyle = 'cinematic' | 'elegant' | 'bold' | 'caption';

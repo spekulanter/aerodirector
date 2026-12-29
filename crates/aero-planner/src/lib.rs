@@ -27,12 +27,14 @@ mod creative;
 mod film;
 mod genre;
 mod regen;
+mod rhythm;
 mod template;
 pub use accents::{PlannedAccent, breath, sound_of};
 pub use creative::*;
 pub use film::*;
 pub use genre::Genre;
 pub use regen::*;
+pub use rhythm::Rhythm;
 pub use template::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

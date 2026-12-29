@@ -255,7 +255,7 @@ fn native_synthetic_import_preview_export_and_session_cancellation() {
             .code,
         "job_cancelled"
     );
-    cancel_job(state.clone(), newer).unwrap();
+    mcp_cancel_job(&state, newer).unwrap();
     release.send(()).unwrap();
     assert_eq!(wait(&state, newer).state, JobState::Cancelled);
     // A running preview is cancelled on close, including its completion event.
@@ -689,7 +689,7 @@ fn one_tap_cancel_and_close_never_apply() {
     // Cancelled while queued.
     let release = barrier(&state.jobs);
     let queued = start(Arc::new(|_| {}));
-    cancel_job(state.clone(), queued).unwrap();
+    mcp_cancel_job(&state, queued).unwrap();
     release.send(()).unwrap();
     assert_eq!(wait(&state, queued).state, JobState::Cancelled);
     assert_untouched(&state, Rev(0));
@@ -1179,7 +1179,7 @@ fn regenerate_tail_cancel_and_close_never_apply() {
     // Cancelled while queued.
     let release = barrier(&state.jobs);
     let queued = start(Arc::new(|_| {}));
-    cancel_job(state.clone(), queued).unwrap();
+    mcp_cancel_job(&state, queued).unwrap();
     release.send(()).unwrap();
     assert_eq!(wait(&state, queued).state, JobState::Cancelled);
     assert_unchanged(&state, &before);
@@ -1536,7 +1536,7 @@ fn regenerate_unprotected_stale_cancel_and_close_never_apply() {
     let release = barrier(&state.jobs);
     let queued =
         start_regen_unprotected(&state, r, 30, &root, NO_FFMPEG, Arc::new(|_| {})).unwrap();
-    cancel_job(state.clone(), queued).unwrap();
+    mcp_cancel_job(&state, queued).unwrap();
     release.send(()).unwrap();
     assert_eq!(wait(&state, queued).state, JobState::Cancelled);
     assert_unchanged(&state, &before);
