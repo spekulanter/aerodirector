@@ -2,9 +2,10 @@
 
 Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)“ za dátumom vydá verziu, ktorú appka sama neponúka.
 
-## [Nevydané]
+## [0.4.1] - 2026-12-30
 
 ### Zmenené
+- **Všetky intrá a závery majú nový zvuk.** Každé z 19 má vlastnú hudbu, napríklad Mini 5 Pro filmový orchester, červený Fimi svižnú elektroniku a Stavebnica ukulele. Cvaknutia dielov, servo aj vrtule sedia presne s obrazom. V hotových filmoch ostáva starý zvuk, nový dostaneš, keď intro vyberieš znova.
 - **Intrá sú bez nápisov.** Appka do nich už nevkladá názov filmu ani projektu, preto sa hodia ku každému filmu. Titulok, ktorý napíšeš, sa ukáže až na prvom zábere. Pri intre Cez objektív počká, kým kamera preletí objektívom.
 - Pri vlastnom intre je zobrazenie názvu filmu na začiatku vypnuté, zapneš ho v jeho úprave.
 
