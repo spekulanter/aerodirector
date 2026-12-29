@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Mix } from '../film/engine.ts';
-import { clipAt, milliseconds, musicSpan, seconds, sourceFrame, speedAt } from '../film/model.ts';
+import { clipAt, milliseconds, musicSpan, seconds, sourceFrame, speedAt, toFrames } from '../film/model.ts';
 import { beatFrames, levelAt, playingAt } from '../film/sounds.ts';
 import type { Clip, Film, Placed, Span, Track, Video } from '../film/model.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
@@ -10,6 +10,7 @@ import { NO_ADJUST } from './grade.ts';
 import { needsOf } from './shaders.ts';
 import { Stage } from './stage.ts';
 import type { Layer } from './stage.ts';
+import { LENS_FLIGHT } from './transitions.ts';
 import { GraphicHandles, GraphicLayer, lightAt } from './GraphicLayer.tsx';
 import { TitleLayer } from './TitleLayer.tsx';
 
@@ -189,6 +190,7 @@ class Projector {
       transition: here.clip.transition,
       blend: here.clip.transitionFrames > 0 ? local / here.clip.transitionFrames : 1,
       frames: here.clip.transitionFrames,
+      begun: Math.max(0, 1 - here.clip.transitionFrames / toFrames(LENS_FLIGHT, film.rate)),
       vignette: style.vignette,
       grain: style.grain,
       light: lightAt(film, frame, playing),

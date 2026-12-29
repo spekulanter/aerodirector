@@ -187,7 +187,9 @@ struct FilmParams {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct EdgeParams {
-    /// svetlo, nalet, objektiv, start, prelet, suciastky, or "none" to take it away.
+    /// svetlo, nalet, objektiv, start, prelet, suciastky, stavebnica, rontgen, vrstvy,
+    /// skladacka, roztiahnutie8mini, roztiahnutie8se, dovnutra3, dovnutra4, dovnutra5,
+    /// dovnutra8mini, dovnutra8se, or "none" to take it away.
     intro: Option<String>,
     /// odlet, zotmenie, or "none" to take it away.
     outro: Option<String>,

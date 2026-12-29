@@ -15,6 +15,7 @@ test('every transition has a program that draws it', () => {
   assert.equal(familyOf('beat_zoom'), 'landing');
   assert.equal(familyOf('zoom_blend'), 'closer');
   assert.equal(familyOf('zoom_punch'), 'punch');
+  assert.equal(familyOf('lens'), 'lens');
 });
 
 test('programs stay small, because a card needs long for a big one', () => {

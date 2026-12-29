@@ -339,6 +339,8 @@ fn an_opening_and_a_closing_stand_around_a_film_that_can_be_made_anew() {
     let rev = s.arrange(rev, &other.with_edges(edges)).unwrap();
     let view = s.arrangement().unwrap();
     assert_eq!(ids(&view.clips), [1, 12, 4]);
+    // The new first shot comes out of the opening the way the old one did.
+    assert_eq!(view.clips[1].transition_frames, 10);
     let mut starts = at(&view.titles);
     starts.sort_unstable();
     assert_eq!(starts, [20, 100, 140]);

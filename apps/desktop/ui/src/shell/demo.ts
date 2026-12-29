@@ -15,6 +15,7 @@ import { addSound, changeSound, musicTimes, placeAt, setLevel } from '../film/so
 import type { AccentItem, SoundItem } from '../film/sounds.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import { clockText } from '../player/clock.ts';
+import { LENS_FLIGHT } from '../player/transitions.ts';
 
 export async function loadDemo(): Promise<Loaded> {
   try {
@@ -53,11 +54,25 @@ const READY: Ready[] = [
   { id: 'start', name: 'Štart', about: 'Vrtule sa roztočia a dron vzlietne, pohľad zhora.', role: 'intro', own: null },
   { id: 'prelet', name: 'Prelet', about: 'Dron preletí okolo a nechá za sebou svetelnú stopu.', role: 'intro', own: null },
   { id: 'suciastky', name: 'Súčiastky', about: 'Dron sa rozletí na súčiastky, spomalí a zloží sa späť.', role: 'intro', own: null },
+  { id: 'stavebnica', name: 'Stavebnica', about: 'Mini 3 rozložený na stole, diely sa zdvihnú a zložia dron.', role: 'intro', own: null },
+  { id: 'rontgen', name: 'Röntgen', about: 'Lúč svetla prejde po Mini 3 a ukáže, čo má vnútri.', role: 'intro', own: null },
+  { id: 'vrstvy', name: 'Vrstvy', about: 'Mini 4 Pro sa rozostúpi na vrstvy a v rytme zapadne späť.', role: 'intro', own: null },
+  { id: 'skladacka', name: 'Skladačka', about: 'Mini 5 Pro sa zloží z dielov, ktoré krúžia okolo objektívu.', role: 'intro', own: null },
+  { id: 'roztiahnutie8mini', name: 'Roztiahnutie Fimi Mini', about: 'Červený Fimi X8 Mini sa roztiahne do šírky na diely a stlačí sa späť.', role: 'intro', own: null },
+  { id: 'roztiahnutie8se', name: 'Roztiahnutie Fimi X8 SE', about: 'Fimi X8 SE sa roztiahne do šírky na diely a stlačí sa späť.', role: 'intro', own: null },
+  { id: 'dovnutra3', name: 'Cez objektív Mini 3', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro', own: null },
+  { id: 'dovnutra4', name: 'Cez objektív Mini 4 Pro', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro', own: null },
+  { id: 'dovnutra5', name: 'Cez objektív Mini 5 Pro', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro', own: null },
+  { id: 'dovnutra8mini', name: 'Cez objektív Fimi Mini', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro', own: null },
+  { id: 'dovnutra8se', name: 'Cez objektív Fimi X8 SE', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro', own: null },
   { id: 'odlet', name: 'Odlet', about: 'Dron odlieta do diaľky, ostane po ňom svetielko.', role: 'outro', own: null },
   { id: 'zotmenie', name: 'Zotmenie', about: 'Vrtule sa zastavia a svetlá zhasnú.', role: 'outro', own: null },
 ];
 const READY_FROM = 9000;
-const readySeconds = (id: string) => (id === 'suciastky' ? 8 : 6.5);
+const LONGER = /^(suciastky|stavebnica|rontgen|vrstvy|skladacka|roztiahnutie)/;
+/** The end of these plays on under the first shot, which appears in the lens. */
+const intoLens = (id: string | null) => id?.startsWith('dovnutra') === true;
+const readySeconds = (id: string) => (intoLens(id) ? 11.8 : LONGER.test(id) ? 8 : 6.5);
 const readyVideos: Video[] = READY.map((r, i) => ({
   id: READY_FROM + i,
   name: r.id,
@@ -73,13 +88,14 @@ const readyVideos: Video[] = READY.map((r, i) => ({
 /** The film between another opening and closing, as the engine does it. */
 function surround(film: Film, videos: Video[], intro: string | null, outro: string | null): Film {
   const old = edgesOf(film, (id) => videos.find((v) => v.id === id));
+  const flight = Math.min(film.clips[old.intro.length]?.frames ?? 1, toFrames(LENS_FLIGHT, film.rate));
   const long = (clips: Clip[]) => clips.reduce((sum, c) => sum + c.frames, 0);
   const clip = (id: string, n: number): Clip => ({
     id: `c${Number(nextId(film).slice(1)) + n}`,
     video: readyVideos.find((v) => v.name === id)!.id,
     shot: null,
     from: 0,
-    frames: toFrames(readySeconds(id) - 0.1, film.rate),
+    frames: toFrames(readySeconds(id), film.rate) - (intoLens(id) ? flight : toFrames(0.1, film.rate)),
     percent: 100,
     ramp: 'none',
     motion: 'none',
@@ -92,7 +108,9 @@ function surround(film: Film, videos: Video[], intro: string | null, outro: stri
   });
   const edge = (wanted: string | null, now: Clip[], n: number) => (wanted === null ? now : wanted === 'none' ? [] : [clip(wanted, n)]);
   const before = edge(intro, old.intro, 0);
-  const body = film.clips.slice(old.intro.length, film.clips.length - old.outro.length);
+  const [first, ...rest] = film.clips.slice(old.intro.length, film.clips.length - old.outro.length);
+  const lens = intoLens(intro) && first ? { transition: 'lens' as const, transitionFrames: flight } : {};
+  const body = first ? [intro === null ? first : { ...first, transition: 'none' as const, transitionFrames: 0, ...lens }, ...rest] : [];
   const by = long(before) - long(old.intro);
   // The first title is the film's name; it goes into the opening.
   const titles = film.titles.map((t, i) =>

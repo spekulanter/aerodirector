@@ -275,6 +275,7 @@ pub(crate) fn build(
         join_with_transitions(graph, &style, film, &seconds, &mut steps, &mut files);
         if sound {
             steps.push(format!("{}concat=n={count}:v=0:a=1[outa]", labels('a')));
+            steps.extend(ringing_on(graph, &videos, &seconds));
         }
     } else if sound {
         let pairs: String = (0..count).map(|i| format!("[v{i}][a{i}]")).collect();
@@ -312,6 +313,47 @@ pub(crate) fn build(
         files,
         needs_fonts: !graph.titles.is_empty() || !graph.graphics.is_empty(),
     })
+}
+
+/// The sound of a ready-made opening goes on under the transition into the film,
+/// as its picture does. Footage ends at its cut.
+#[allow(
+    clippy::float_arithmetic,
+    clippy::cast_precision_loss,
+    reason = "FFmpeg takes these times in seconds"
+)]
+fn ringing_on(
+    graph: &RenderGraph,
+    videos: &[&MediaDescriptor],
+    seconds: &dyn Fn(u64) -> f64,
+) -> Vec<String> {
+    let mut steps = Vec::new();
+    let mut end = 0;
+    for (i, (s, video)) in graph.segments.iter().zip(videos).enumerate() {
+        end += s.frame_count;
+        let tail = tail_frames(&graph.segments, i);
+        if tail == 0
+            || video.role == MediaRole::Footage
+            || !video.has_audio
+            || s.muted
+            || s.speed_pct != 100
+            || s.audio_fade_out > aero_core::time::SeqTime::ZERO
+        {
+            continue;
+        }
+        let rate = video.frame_rate;
+        let from = s.source_end_frame as f64 * f64::from(rate.den) / f64::from(rate.num);
+        steps.push(format!(
+            "[{i}:a:0]atrim=start={from:.4}:duration={:.4},asetpts=PTS-STARTPTS,volume={:.1}dB,adelay={:.0}:all=1[at{i}]",
+            seconds(tail),
+            s.audio_gain_db,
+            seconds(end) * 1000.0
+        ));
+        steps.push(format!(
+            "[outa][at{i}]amix=inputs=2:duration=first:normalize=0[outa]"
+        ));
+    }
+    steps
 }
 
 /// How many seconds the music needs to end, when nobody said otherwise. The

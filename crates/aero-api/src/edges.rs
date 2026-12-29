@@ -2,7 +2,7 @@
 //! be made anew between them.
 
 use crate::{ArrangedClip, ArrangedTitle, Arrangement, MediaDescriptor, MediaRole};
-use aero_core::ids::MediaId;
+use aero_core::{ids::MediaId, model::TransitionKind};
 
 /// What stands before and after the film. Title times count from the start of
 /// the opening and of the closing.
@@ -12,6 +12,9 @@ pub struct Edges {
     pub intro_titles: Vec<ArrangedTitle>,
     pub outro: Vec<ArrangedClip>,
     pub outro_titles: Vec<ArrangedTitle>,
+    /// How the first shot of the film comes out of the opening: the frames and
+    /// the kind of its transition.
+    pub entrance: Option<(u32, TransitionKind)>,
 }
 
 fn length(clips: &[ArrangedClip]) -> u32 {
@@ -65,6 +68,8 @@ impl Arrangement {
         if !edges.intro.is_empty()
             && let Some(first) = self.clips.first_mut()
         {
+            edges.entrance = (first.transition_frames > 0)
+                .then_some((first.transition_frames, first.transition_kind));
             first.transition_frames = 0;
         }
         (self, edges)
@@ -80,6 +85,13 @@ impl Arrangement {
             if !edges.outro.is_empty() {
                 title.frames = title.frames.min(ends.saturating_sub(title.at));
             }
+        }
+        if !edges.intro.is_empty()
+            && let Some((frames, kind)) = edges.entrance
+            && let Some(first) = self.clips.first_mut()
+        {
+            first.transition_frames = frames.min(first.frames);
+            first.transition_kind = kind;
         }
         self.titles.extend(edges.intro_titles);
         self.titles

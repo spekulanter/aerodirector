@@ -4,6 +4,7 @@ export const TRANSITIONS = [
   'zoom_punch',
   'beat_zoom',
   'portal',
+  'lens',
   'zoom_through',
   'whip_left',
   'whip_right',
@@ -34,6 +35,9 @@ export const TRANSITIONS = [
   'zoom_in',
   'pixelize',
 ] as const;
+
+/** Seconds a flight through the lens of a ready-made opening lasts. */
+export const LENS_FLIGHT = 1.4;
 
 export type Transition = (typeof TRANSITIONS)[number];
 

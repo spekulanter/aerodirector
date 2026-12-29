@@ -413,3 +413,51 @@ fn an_upright_film_is_cut_out_around_the_subject() {
     assert!(bars.contains("pad=1080:1920") && bars.contains("format=yuv420p"));
     assert!(!bars.contains("10le") && !bars.contains("crop="));
 }
+
+#[test]
+fn an_opening_is_heard_under_the_first_shot_that_appears_in_it() {
+    let mut first = segment(1, 12);
+    first.transition_kind = TransitionKind::Lens;
+    let mut opening = segment(0, 0);
+    opening.media_id = MediaId(2);
+    let g = graph(vec![opening, first, segment(2, 6)]);
+    let mut all = media(true);
+    all.push(MediaDescriptor {
+        id: MediaId(2),
+        role: MediaRole::Intro,
+        ..all[0].clone()
+    });
+    let script = filter_script(
+        &g,
+        &all,
+        &Anywhere,
+        RenderSettings::Export1080p,
+        AudioMode::SourceAudio,
+    )
+    .unwrap();
+    // From its out point, frame 130 of 30 a second, at the cut after a second.
+    assert!(script.contains("[0:a:0]atrim=start=4.3333:duration=0.4000,"));
+    assert!(script.contains("adelay=1000:all=1[at0]"));
+    assert!(script.contains("[outa][at0]amix=inputs=2:duration=first:normalize=0[outa]"));
+    // Footage ends at its cut.
+    assert!(!script.contains("[at1]"));
+}
+
+#[test]
+fn the_hole_of_the_lens_opens_as_far_as_the_picture_reaches() {
+    let g = graph(vec![segment(0, 0), {
+        let mut s = segment(1, 20);
+        s.transition_kind = TransitionKind::Lens;
+        s
+    }]);
+    let text = silent(&g).graph;
+    assert!(text.contains("0.05*pow(15,"), "{text}");
+    // The flight of the openings lasts 42 frames; 20 are its last part.
+    assert!(text.contains("((N+22)/42)"), "{text}");
+    assert!(!text.contains("*P"), "{text}");
+    assert!(text.contains("maskedmerge"));
+    // Its corners are 0.574 of the width away from the middle.
+    let hole = |p: f64| 0.05 * 15_f64.powf(p + 0.8 * p * p - 0.8 * p * p * p);
+    assert!(hole(0.0) < 0.06 && hole(1.0) * 0.9 > 0.574);
+    assert!((1..=20).all(|k| hole(f64::from(k) / 20.0) > hole(f64::from(k - 1) / 20.0)));
+}

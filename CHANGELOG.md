@@ -2,10 +2,22 @@
 
 Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)“ za dátumom vydá verziu, ktorú appka sama neponúka.
 
-## [Nevydané]
+## [0.4.0] - 2026-12-29
 
 ### Pridané
-- **Intro Súčiastky.** Dron sa rozletí na súčiastky, v spomalení vidno dosky, motory, batériu aj šošovky kamery, a potom sa naraz zloží späť a roztočí vrtule. Má osem sekúnd a vlastnú zvučku, názov filmu sa ukáže na konci. Vyberie ho aj AI.
+- **Intro Cez objektív** pre Mini 3, Mini 4 Pro, Mini 5 Pro, Fimi X8 Mini aj Fimi X8 SE. Zložený dron vyklopí ramená, rozoberie sa na súčiastky, zloží sa a kamera vletí do jeho objektívu. V ňom sa otvorí prvý záber tvojho filmu.
+- **Šesť intier s podrobnými modelmi dronov**, každé má osem sekúnd a vlastnú zvučku:
+  - **Súčiastky** s Mini 3: dron sa rozletí na súčiastky, v spomalení vidno dosky, motory, batériu aj šošovky kamery, a potom sa naraz zloží späť.
+  - **Stavebnica** s Mini 3: diely ležia v rade na stole, zdvihnú sa a zložia dron.
+  - **Röntgen** s Mini 3: lúč svetla prejde po drone a ukáže, čo má vnútri.
+  - **Vrstvy** s Mini 4 Pro: dron sa rozostúpi na vrstvy nad sebou a tie v rytme zapadnú späť.
+  - **Skladačka** s Mini 5 Pro: diely krúžia okolo objektívu a poskladajú sa do dronu.
+  - **Roztiahnutie** s Fimi X8 Mini aj Fimi X8 SE: dron sa roztiahne do šírky, diely chvíľu visia v spomalení a potom sa stlačia späť.
+- **Prechod Cez objektív** sa dá použiť aj medzi ktorýmikoľvek dvoma zábermi.
+
+### Zmenené
+- **Intrá sú zoradené podľa drona** v Rýchlom strihu aj v Štúdiu. Pozná ich aj AI.
+- Inštalátor je väčší, lebo všetky intrá sú priamo v appke.
 
 ## [0.3.1] - 2026-12-29
 

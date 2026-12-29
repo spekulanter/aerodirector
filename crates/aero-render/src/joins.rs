@@ -12,7 +12,7 @@
     reason = "a picture, no time or frame arithmetic"
 )]
 
-use crate::effects::{FRAME, FROM_LIGHT, TO_LIGHT, light, spot};
+use crate::effects::{FRAME, FROM_LIGHT, TO_LIGHT, light, spot, steady};
 use aero_core::{model::TransitionKind, time::Rational32};
 use std::f64::consts::PI;
 
@@ -56,6 +56,7 @@ impl Join<'_> {
             T::Portal => self.portal(),
             T::ZoomBlend => self.zoom_blend(),
             T::ZoomPunch => self.zoom_punch(),
+            T::Lens => self.lens(),
             _ => self.blur(),
         }
     }
@@ -313,6 +314,54 @@ impl Join<'_> {
         ]
     }
 
+    /// The next picture is seen through a round hole that opens. Its size is that
+    /// of the hole in the lens at the end of the ready-made openings which fly
+    /// into the camera, frame by frame, so it must not change on its own.
+    fn lens(&mut self) -> Vec<String> {
+        let (i, n, (width, height)) = (self.index, self.frames, self.size);
+        let (num, den) = (self.rate.num, self.rate.den);
+        // Drawn small and enlarged: the edge is soft.
+        let (w, h) = (480, (480 * height).div_ceil(width).max(2));
+        // A shorter one is the last part of the whole flight, because the video
+        // of the opening flies at its own pace.
+        let most = i64::try_from(TransitionKind::Lens.longest_ms()).unwrap_or(0);
+        let whole = u64::try_from(most * i64::from(num) / (1000 * i64::from(den)))
+            .unwrap_or(n)
+            .max(n);
+        let gone = whole - n;
+        let p = format!("(N/{n})");
+        let hole = LENS_HOLE.replace('P', &format!("((N+{gone})/{whole})"));
+        let far = "(hypot(X+0.5-W/2,Y+0.5-H/2)/W)";
+        let edge = format!("clip(({hole}-{far})/({LENS_EDGE}*{hole}),0,1)");
+        let come = format!("clip({p}/{LENS_COMES},0,1)");
+        // `ld` keeps the numbers that are needed more than once.
+        let mask = steady(&format!(
+            "st(0,{edge})*0+st(1,{come})*0+255*ld(0)*ld(0)*(3-2*ld(0))*ld(1)*ld(1)*(3-2*ld(1))"
+        ));
+        let as_light = format!(
+            "{},format=gbrp",
+            TO_LIGHT.trim_end_matches(",format=gbrp10le")
+        );
+        vec![
+            self.zoomed(
+                &format!("jb{i}"),
+                &format!("jq{i}"),
+                &lens_scale(gone, whole),
+                None,
+            ),
+            format!(
+                "color=c=black:s={w}x{h}:r={num}/{den},format=gray,geq=lum='{mask}',trim=end_frame={n},scale={width}:{height}:flags=bicubic,mergeplanes=0x000000:gbrp[jm{i}]"
+            ),
+            format!("[ja{i}]{as_light}[jc{i}]"),
+            format!("[jq{i}]{as_light}[jd{i}]"),
+            format!(
+                "[jc{i}][jd{i}][jm{i}]maskedmerge,{FROM_LIGHT},format={},{}[jo{i}]",
+                self.pixels,
+                self.fps()
+            ),
+        ]
+    }
+
     /// A soft blend over the middle of the transition.
     fn blend(&self, from: f64, output: &str) -> Vec<String> {
         self.blend_of(["ja", "jb"], (from, 1.0 - from), output)
@@ -459,6 +508,19 @@ const WINDOW: f64 = 0.07;
 /// Softness of its edge as a part of the width.
 const PORTAL_EDGE: f64 = 0.012;
 
+/// Radius of the lens hole as a part of the width: from a twentieth until all of
+/// the picture is inside, nearly as fast at the end as at the start.
+const LENS_HOLE: &str = "(0.05*pow(15,P+0.8*P*P-0.8*P*P*P))";
+/// Softness of its edge as a part of the radius, and when the picture is there.
+const LENS_EDGE: &str = "0.1";
+const LENS_COMES: &str = "0.22";
+
+/// The picture in the hole is as high as the hole and never larger than itself.
+fn lens_scale(gone: u64, whole: u64) -> String {
+    format!("(1-(1-pow(1+pow(0.27/{LENS_HOLE},4),-0.25))*(1-pow(P,4)))")
+        .replace('P', &format!("(({gone}+{}*P)/{whole})", whole - gone))
+}
+
 /// Part of the width that a stripe can jump, with the split colours.
 const GLITCH_REACH: f64 = 0.065;
 
@@ -510,6 +572,31 @@ mod tests {
         assert_eq!((eased(0.0), eased(1.0)), (0.0, 1.0));
         assert!((eased(0.5) - 0.5).abs() < 1e-9);
         assert!(eased(0.1) < 0.02 && eased(0.9) > 0.98);
+    }
+
+    #[test]
+    fn a_formula_that_gives_no_number_is_tried_again() {
+        let mut files = Vec::new();
+        let mut join = Join {
+            kind: TransitionKind::Lens,
+            frames: 41,
+            size: (1920, 1080),
+            rate: Rational32::new(30_000, 1_001),
+            pixels: "yuv420p",
+            index: 1,
+            files: &mut files,
+        };
+        let mask = join.lens().swap_remove(1);
+        assert!(mask.contains("if(isnan(ld(9)),"), "{mask}");
+        // All three colours get the same mask.
+        assert!(mask.contains("mergeplanes=0x000000:gbrp"), "{mask}");
+        let sun = light(
+            ["u", "v", "u"].map(String::from),
+            (1920, 1080),
+            Rational32::new(30, 1),
+            30,
+        );
+        assert_eq!(sun.matches("if(isnan(ld(9)),").count(), 3, "{sun}");
     }
 
     #[test]

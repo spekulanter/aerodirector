@@ -278,6 +278,13 @@ pub(crate) const TO_LIGHT: &str =
     "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709,format=gbrp10le";
 pub(crate) const FROM_LIGHT: &str = "scale=out_color_matrix=bt709:out_range=tv";
 
+/// A `geq` formula that survives a fault of FFmpeg: next to other filters the
+/// first pixel that a thread works out can come out as no number, and was drawn
+/// as a dot of a wrong colour at the left edge. The second attempt is right.
+pub(crate) fn steady(formula: &str) -> String {
+    format!("st(9,{formula});if(isnan(ld(9)),{formula},ld(9))")
+}
+
 /// A soft moving light, drawn small and enlarged. The three formulas give red,
 /// green and blue from 0 to 1 for the place `u`, `v` in frame `N`.
 pub(crate) fn light(
@@ -291,7 +298,7 @@ pub(crate) fn light(
         let place = color
             .replace('u', "((X+0.5)/W)")
             .replace('v', "((Y+0.5)/H)");
-        format!("1023*min(1,{place})")
+        steady(&format!("1023*min(1,{place})"))
     };
     format!(
         "color=c=black:s=96x{small}:r={}/{},format=gbrp10le,geq=r='{}':g='{}':b='{}',trim=end_frame={frames},scale={width}:{height}:flags=bicubic",

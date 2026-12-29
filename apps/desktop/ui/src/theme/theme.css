@@ -396,7 +396,7 @@ html.next #storage-calc-root { display: none; }
 .ready li.used { outline: 2px solid var(--ink); }
 .ready-use { min-height: 72px; display: grid; grid-template-columns: 128px 1fr; grid-template-rows: auto 1fr; column-gap: 11px; align-items: start; width: 100%; text-align: left; }
 .ready-use video { grid-row: 1 / 3; width: 128px; height: 100%; min-height: 72px; object-fit: cover; background: #000; }
-.ready-use b { display: flex; align-items: center; gap: 6px; padding-top: 7px; font-weight: 600; }
+.ready-use b { display: flex; align-items: center; gap: 6px; padding: 7px 34px 0 0; line-height: 1.25; font-weight: 600; }
 .ready-use b svg { width: 15px; height: 15px; }
 .ready-use span { padding: 0 34px 7px 0; font-size: 12.5px; line-height: 1.3; color: var(--dim); }
 .ready li > .icon-button { position: absolute; right: 4px; top: 4px; }
@@ -406,6 +406,7 @@ html.next #storage-calc-root { display: none; }
 .window-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; }
 .ready > .button { justify-self: start; }
 .library-body h3 { font-size: 13px; font-weight: 500; color: var(--dim); }
+.ready h4 { margin: 4px 0 0; font-size: 12.5px; font-weight: 500; color: var(--ink); }
 .effect-group { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 8px; }
 .effect { display: block; min-width: 0; text-align: left; font-size: 13px; line-height: 1.25; color: var(--dim); }
 .effect:hover:not(:disabled) { color: var(--ink); }

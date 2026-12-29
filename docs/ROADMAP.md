@@ -131,7 +131,7 @@ and an AI director that can do everything both can.
       colour, and the day of filming in one click.
 - [x] The timeline shows what is done to a clip: transition, speed with its curve, zoom, effect and
       own colours; a click on a mark opens its settings.
-- [x] Eight ready-made openings and closings (`crates/aero-studio/intros`) with their own sound,
+- [x] Nineteen ready-made openings and closings (`crates/aero-studio/intros`) with their own sound,
       and own ones: from a video, or from a short film made in the Studio; renamed, moved, deleted.
 - [ ] The owner has tried it on real projects; then the old screens and calculators go.
 - [x] Effects kit: whip pan, zoom blur, spin, blur, light leak and glitch transitions, five clip
@@ -159,6 +159,8 @@ and an AI director that can do everything both can.
 - [x] Shot lengths come in phrases of long and short (`crates/aero-planner/src/rhythm.rs`), faster
       towards the high point; some shots race and slow down on their subject; a transition changes
       the picture on the beat, not after it. `check_film` finds films with nearly equal shots.
+- [x] Openings that fly into the lens of the drone: the first shot appears in it (transition `lens`),
+      and the sound of the opening goes on under it.
 - [x] Four transitions that travel into the next picture (beatzoom, portal, zoomblend and zoompunch,
       measured on a film the owner cut by hand, like the template Veľké výhľady), a button on
       every cut in both modes, and sound tracks that are there before they hold a sound.

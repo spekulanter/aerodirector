@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Check, Clapperboard, FilePlus2, Pause, Pencil, Play } from 'lucide-react';
+import { byDrone } from '../film/drones.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { NO_EDGE, readyPicture, readyPreview, useEdges } from '../film/ready.ts';
 import type { Edge } from '../film/ready.ts';
@@ -89,25 +90,28 @@ export function IntrosTab() {
       {PARTS.map(({ edge, title, none }) => (
         <section key={edge} className="ready">
           <h3>{title}</h3>
-          <ul>
-            {ready
-              .filter((r) => r.role === edge)
-              .map((one) => (
-                <Card
-                  key={one.id}
-                  one={one}
-                  used={edges[edge] === one.id}
-                  busy={empty || edges.busy === one.id}
-                  heard={heard === one.id}
-                  onHear={(on) => {
-                    clock.pause();
-                    setHeard(on ? one.id : null);
-                  }}
-                  onUse={() => void use(edge, one.id)}
-                  onEdit={() => setWork({ what: 'one', one })}
-                />
-              ))}
-          </ul>
+          {byDrone(ready.filter((r) => r.role === edge)).map(({ drone, items }) => (
+            <Fragment key={drone}>
+              <h4>{drone}</h4>
+              <ul>
+                {items.map((one) => (
+                  <Card
+                    key={one.id}
+                    one={one}
+                    used={edges[edge] === one.id}
+                    busy={empty || edges.busy === one.id}
+                    heard={heard === one.id}
+                    onHear={(on) => {
+                      clock.pause();
+                      setHeard(on ? one.id : null);
+                    }}
+                    onUse={() => void use(edge, one.id)}
+                    onEdit={() => setWork({ what: 'one', one })}
+                  />
+                ))}
+              </ul>
+            </Fragment>
+          ))}
           {edges[edge] !== NO_EDGE && (
             <Button tone="quiet" onClick={() => void use(edge, NO_EDGE)}>
               {none}

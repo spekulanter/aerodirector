@@ -43,6 +43,7 @@ export const KINDS: Record<Transition, number> = {
   portal: 28,
   zoom_blend: 29,
   zoom_punch: 30,
+  lens: 31,
 };
 
 export const EFFECT_KINDS: Record<Effect, number> = {
@@ -67,7 +68,7 @@ export function needsOf(clips: { transition: Transition; transitionFrames: numbe
 }
 
 /** `still` shows one clip, `simple` has all transitions of one step. */
-export const FAMILIES = ['still', 'simple', 'whip', 'rush', 'blur', 'leak', 'glitch', 'landing', 'portal', 'closer', 'punch'] as const;
+export const FAMILIES = ['still', 'simple', 'whip', 'rush', 'blur', 'leak', 'glitch', 'landing', 'portal', 'closer', 'punch', 'lens'] as const;
 export type Family = (typeof FAMILIES)[number];
 
 export function familyOf(transition: Transition): Exclude<Family, 'still'> {
@@ -75,7 +76,7 @@ export function familyOf(transition: Transition): Exclude<Family, 'still'> {
   if (kind < 18) return 'simple';
   if (kind < 22) return 'whip';
   if (kind < 24) return 'rush';
-  return (['blur', 'leak', 'glitch', 'landing', 'portal', 'closer', 'punch'] as const)[kind - 24]!;
+  return (['blur', 'leak', 'glitch', 'landing', 'portal', 'closer', 'punch', 'lens'] as const)[kind - 24]!;
 }
 
 export const VERTEX = `#version 300 es
@@ -137,7 +138,7 @@ in vec2 uv; out vec4 color;
 uniform sampler2D picA, picB; uniform sampler3D tableA, tableB;
 uniform vec4 windowA, windowB; uniform vec2 fitA, fitB, partA, partB;
 uniform float turnA, turnB; uniform int effectA, effectB;
-uniform int kind; uniform float blend, frames, vignette, grain, light, bar, aspect, seed;
+uniform int kind; uniform float blend, frames, begun, vignette, grain, light, bar, aspect, seed;
 const float PI = 3.14159265;
 float random(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 vec3 screen(vec3 x, vec3 y) { return 1.0 - (1.0 - x) * (1.0 - y); }
@@ -344,6 +345,25 @@ vec3 punched() {
   return sum / 12.0;
 }`,
     'punched',
+  ],
+  lens: [
+    `${ZOOMED}
+// The size of the hole in the lens of the ready-made openings, frame by frame.
+float hole(float p) { return 0.05 * pow(15.0, p + 0.8 * p * p - 0.8 * p * p * p); }
+vec3 lens() {
+  // A shorter one is the last part of the whole flight.
+  float p = mix(begun, 1.0, blend);
+  float r = hole(p), far = length((uv - 0.5) * vec2(1.0, 1.0 / aspect));
+  float m = smoothstep(0.0, 1.0, (r - far) / (0.1 * r)) * smoothstep(0.0, 0.22, blend);
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < 12; i++) {
+    float t = min(1.0, p + float(i) / 12.0 * (1.0 - begun) / frames);
+    float small = pow(1.0 + pow(0.27 / hole(t), 4.0), -0.25);
+    sum += b(zoomed(1.0 - (1.0 - small) * (1.0 - pow(t, 4.0))), 4);
+  }
+  return mix(a(uv), sum / 12.0, m);
+}`,
+    'lens',
   ],
 };
 

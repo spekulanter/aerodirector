@@ -143,7 +143,9 @@ fn main() {
     };
     for kind in TransitionKind::ALL {
         render(format!("cut-{kind:?}"), &|s| {
-            s.transition_in_frames = (kind.longest_ms() * 30 / 1000).min(15);
+            // The lens is made for the end of the ready-made openings, 1.4 s.
+            let most = if kind == TransitionKind::Lens { 42 } else { 15 };
+            s.transition_in_frames = (kind.longest_ms() * 30 / 1000).min(most);
             s.transition_kind = kind;
         });
     }

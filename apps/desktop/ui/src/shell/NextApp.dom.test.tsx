@@ -131,6 +131,19 @@ test('an export says what it will be and ends with a file', async () => {
   expect(await within(box).findByText('Film je hotový', undefined, { timeout: 6000 })).toBeInTheDocument();
 }, 10_000);
 
+test('the first shot appears in the lens of the long opening', async () => {
+  const user = await open();
+  const box = await screen.findByRole('combobox', { name: 'Intro' });
+  const fimi = within(box).getByRole('group', { name: 'Fimi X8 SE' });
+  expect(within(fimi).getAllByRole('option').map((o) => o.textContent)).toContain('Cez objektív Fimi X8 SE');
+  await user.selectOptions(box, 'Cez objektív Mini 3');
+  await waitFor(() => expect(clips()).toHaveLength(8));
+  expect(screen.getByRole('button', { name: 'Prechod medzi záberom 1 a 2: Cez objektív' })).toBeInTheDocument();
+  // Another opening ends before the film begins.
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Intro' }), 'Nálet');
+  await waitFor(() => expect(screen.queryByRole('button', { name: /: Cez objektív$/ })).not.toBeInTheDocument());
+}, 10_000);
+
 test('an opening carries the name of the film and is taken away again', async () => {
   const user = await open();
   const intro = () => screen.getByRole('combobox', { name: 'Intro' });

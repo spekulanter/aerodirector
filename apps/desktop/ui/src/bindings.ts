@@ -2191,7 +2191,12 @@ export type TransitionKind = "fade" | "wipeleft" | "wiperight" | "wipeup" | "wip
  * A violent rush into the picture, a hard cut, and the next one comes to
  * rest. Over in a third of a second.
  */
-"zoompunch"
+"zoompunch" |
+/**
+ * The next clip appears small and round in the middle, as in a lens, and
+ * opens until it fills the picture. The clip before stays as it is.
+ */
+"lens"
 /**
  * A point of the volume curve. Between two points the level goes straight.
  */

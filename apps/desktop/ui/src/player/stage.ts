@@ -33,6 +33,9 @@ export interface Moment {
   blend: number;
   /** Length of the transition in frames. */
   frames: number;
+  /** Part of a flight through the lens that is over before it starts, because it
+   * is shorter than the one in the opening. */
+  begun?: number;
   vignette: number;
   grain: number;
   /** Opening and closing fade, 0 black to 1 full. */
@@ -165,6 +168,7 @@ export class Stage {
     gl.uniform1i(at('kind'), KINDS[join]);
     gl.uniform1f(at('blend'), two ? moment.blend : 1);
     gl.uniform1f(at('frames'), Math.max(1, moment.frames));
+    gl.uniform1f(at('begun'), moment.begun ?? 0);
     gl.uniform1f(at('vignette'), moment.vignette / 100);
     gl.uniform1f(at('grain'), moment.grain / 100);
     gl.uniform1f(at('light'), moment.light);

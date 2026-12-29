@@ -64,6 +64,7 @@ export const TRANSITION_KIND_LABELS: Record<TransitionKind, string> = {
   portal: 'Portal',
   zoomblend: 'Zoom blend',
   zoompunch: 'Zoom punch',
+  lens: 'Lens',
 };
 
 export type TransitionPresetAction =

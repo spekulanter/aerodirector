@@ -143,11 +143,14 @@ pub enum TransitionKind {
     /// A violent rush into the picture, a hard cut, and the next one comes to
     /// rest. Over in a third of a second.
     ZoomPunch,
+    /// The next clip appears small and round in the middle, as in a lens, and
+    /// opens until it fills the picture. The clip before stays as it is.
+    Lens,
 }
 
 impl TransitionKind {
     /// Every transition, for tests and pickers.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::Fade,
         Self::WipeLeft,
         Self::WipeRight,
@@ -180,6 +183,7 @@ impl TransitionKind {
         Self::Portal,
         Self::ZoomBlend,
         Self::ZoomPunch,
+        Self::Lens,
     ];
 
     /// How far into a transition the eye sees the change, in percent. A
@@ -188,7 +192,7 @@ impl TransitionKind {
         match self {
             Self::BeatZoom | Self::ZoomPunch => 40,
             // The next clip only begins to show here.
-            Self::Portal => 60,
+            Self::Portal | Self::Lens => 60,
             _ => 50,
         }
     }
@@ -197,6 +201,7 @@ impl TransitionKind {
     pub const fn longest_ms(self) -> u64 {
         match self {
             Self::ZoomPunch => 340,
+            Self::Lens => 1400,
             _ => 2000,
         }
     }
@@ -237,7 +242,8 @@ impl TransitionKind {
             | Self::BeatZoom
             | Self::Portal
             | Self::ZoomBlend
-            | Self::ZoomPunch => return None,
+            | Self::ZoomPunch
+            | Self::Lens => return None,
         })
     }
 }

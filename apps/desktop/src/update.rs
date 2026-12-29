@@ -24,7 +24,7 @@ use super::{ApiError, AppState, crew, film::aside, film::fail, jobs};
 
 const LATEST: &str = "https://api.github.com/repos/spekulanter/aerodirector/releases/latest";
 const FILES: &str = "https://github.com/spekulanter/aerodirector/releases/download/";
-/// An installer is about 40 MB; anything near this is not one.
+/// An installer is about 100 MB; anything near this is not one.
 const MOST_BYTES: u64 = 600 << 20;
 const MOST_NOTES: usize = 6_000;
 

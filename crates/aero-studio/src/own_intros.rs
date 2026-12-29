@@ -48,6 +48,9 @@ pub struct IntroAbout {
 pub(crate) struct Own {
     pub id: String,
     pub milliseconds: u32,
+    /// See `Intro::into_film`. Kept by a ready-made opening that got other music.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub into_film: Option<u32>,
     #[serde(flatten)]
     pub about: IntroAbout,
 }
@@ -81,7 +84,8 @@ impl Own {
             about: String::new(),
             role: self.about.role,
             title: self.about.title.map(|t| {
-                let end = self.milliseconds.saturating_sub(NAME_GONE_MS);
+                let film = self.milliseconds - self.into_film.unwrap_or(0).min(self.milliseconds);
+                let end = film.saturating_sub(NAME_GONE_MS);
                 let from = t.from_ms.min(end.saturating_sub(NAME_MS));
                 Room {
                     from_ms: from,
@@ -89,9 +93,23 @@ impl Own {
                     place: t.place,
                 }
             }),
+            into_film: self.into_film,
             source: Source::File(folder.join(format!("{}.mp4", self.id))),
         }
     }
+}
+
+/// The mark in the comment of a video whose end flies through a lens.
+const INTO_FILM: &str = "aerodirector:into_film=";
+
+fn into_film(video: &Path) -> Option<u32> {
+    let mut command = quiet_command(aero_media::tools::ffprobe());
+    command.args(["-v", "error", "-show_entries", "format_tags=comment"]);
+    command.args(["-of", "default=nk=1:nw=1", "-protocol_whitelist", "file"]);
+    let said = command.arg("-i").arg(video).output().ok()?.stdout;
+    let said = String::from_utf8_lossy(&said);
+    let number = said.trim().strip_prefix(INTO_FILM)?;
+    number.parse().ok().filter(|ms| (200..=1400).contains(ms))
 }
 
 fn checked(mut about: IntroAbout) -> Result<IntroAbout, IntroTrouble> {
@@ -187,6 +205,10 @@ impl Studio {
         list.own.push(Own {
             id: id.clone(),
             milliseconds,
+            into_film: (about.role == MediaRole::Intro)
+                .then(|| into_film(video))
+                .flatten()
+                .filter(|tail| *tail < milliseconds / 2),
             about,
         });
         self.save_list(&list)?;

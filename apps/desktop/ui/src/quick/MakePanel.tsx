@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import type { WishedAccents } from '../bindings.ts';
+import { byDrone } from '../film/drones.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Genre } from '../film/model.ts';
 import { allDays } from '../film/titles.ts';
@@ -37,10 +38,14 @@ function EdgeChoice({ edge, wish, onWish }: { edge: Edge; wish: Wish; onWish: (w
       <select value={wish[edge] ?? edges[edge]} disabled={edges.busy !== null} onChange={(e) => choose(e.target.value)}>
         <option value={NO_EDGE}>Bez</option>
         {edges[edge] !== NO_EDGE && !own.some((r) => r.id === edges[edge]) && <option value={edges[edge]}>Ako teraz</option>}
-        {own.map((r) => (
-          <option key={r.id} value={r.id} title={r.about}>
-            {r.name}
-          </option>
+        {byDrone(own).map(({ drone, items }) => (
+          <optgroup key={drone} label={drone}>
+            {items.map((r) => (
+              <option key={r.id} value={r.id} title={r.about}>
+                {r.name}
+              </option>
+            ))}
+          </optgroup>
         ))}
       </select>
     </label>

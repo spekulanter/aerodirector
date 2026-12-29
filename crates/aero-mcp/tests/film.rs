@@ -389,6 +389,45 @@ async fn a_ready_made_opening_carries_the_name_and_stays_when_the_film_is_made_a
     assert!((number(&film["clips"][0]["seconds"]) - 8.0).abs() < 0.05);
     assert_eq!(film["titles"][0]["text"], "Druhý let");
     assert!((number(&film["titles"][0]["at"]) - 5.5).abs() < 0.05);
+    for id in [
+        "stavebnica",
+        "rontgen",
+        "vrstvy",
+        "skladacka",
+        "roztiahnutie8mini",
+        "roztiahnutie8se",
+    ] {
+        good(&c, "set_intro", json!({ "intro": id })).await;
+        let film = good(&c, "get_project", json!({})).await;
+        assert_eq!(film["clips"][0]["ready_made"], id);
+        assert!((number(&film["clips"][0]["seconds"]) - 8.0).abs() < 0.05);
+        assert_eq!(film["titles"][0]["text"], "Druhý let");
+    }
+
+    // The camera flies into the lens and the first shot appears there: the end
+    // of the opening plays on under it.
+    for id in [
+        "dovnutra3",
+        "dovnutra4",
+        "dovnutra5",
+        "dovnutra8mini",
+        "dovnutra8se",
+    ] {
+        good(&c, "set_intro", json!({ "intro": id })).await;
+        let film = good(&c, "get_project", json!({})).await;
+        assert_eq!(film["clips"][0]["ready_made"], id);
+        assert_eq!(film["clips"][1]["transition"], "lens");
+        // A first shot shorter than the flight appears later in it.
+        let flight = number(&film["clips"][1]["transition_seconds"]);
+        let first = number(&film["clips"][1]["seconds"]);
+        assert!((flight - first.min(1.4)).abs() < 0.05, "{flight} {first}");
+        let opening = number(&film["clips"][0]["seconds"]);
+        assert!((opening + flight - 11.8).abs() < 0.05, "{opening} {flight}");
+        assert_eq!(film["titles"][0]["text"], "Druhý let");
+    }
+    good(&c, "set_intro", json!({ "outro": "odlet" })).await;
+    let film = good(&c, "get_project", json!({})).await;
+    assert_eq!(film["clips"][1]["transition"], "lens");
 
     // Taken away, the name goes back into the film.
     let gone = json!({"intro": "none", "outro": "none"});
@@ -402,7 +441,9 @@ async fn a_ready_made_opening_carries_the_name_and_stays_when_the_film_is_made_a
             .all(|c| c["ready_made"].is_null())
     );
     assert_eq!(film["titles"][0]["text"], "Druhý let");
-    assert_eq!(film["undo_depth"], 5);
+    // Every change of an edge is one step: 4 before the long openings, then 6
+    // of 8 s, 5 into the lens, the closing and this one.
+    assert_eq!(film["undo_depth"], 4 + 6 + 5 + 1 + 1);
     ct.cancel();
 }
 
@@ -504,6 +545,26 @@ async fn a_persons_own_opening_is_used_changed_and_deleted() {
         assert_eq!(titles.len(), 2, "{project}");
         assert!(titles.iter().any(|t| t["text"] == "Leto"), "{project}");
     }
+    // A ready-made opening with other music says in its comment that the film
+    // appears in its lens at the end.
+    let marked = studio.places().cache.join("objektiv.mp4");
+    let made = std::process::Command::new(&studio.places().ffmpeg)
+        .args(["-v", "error", "-y", "-i"])
+        .arg(&source)
+        .args(["-c", "copy", "-metadata"])
+        .arg("comment=aerodirector:into_film=800")
+        .arg(&marked)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let lens = studio.add_intro(&marked, about("Cez objektív")).unwrap();
+    good(&c, "set_intro", json!({"intro": lens})).await;
+    let project = good(&c, "get_project", json!({})).await;
+    assert!((number(&project["clips"][0]["seconds"]) - 3.2).abs() < 0.1);
+    assert_eq!(project["clips"][1]["transition"], "lens");
+    assert!((number(&project["clips"][1]["transition_seconds"]) - 0.8).abs() < 0.05);
+    studio.delete_intro(&lens).unwrap();
+
     studio.delete_intro(&id).unwrap();
     assert!(card(&id).is_none());
     assert_eq!(studio.delete_intro(&id), Err(IntroTrouble::Unknown));

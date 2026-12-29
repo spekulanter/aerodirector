@@ -52,6 +52,9 @@ pub struct Intro {
     pub about: String,
     pub role: MediaRole,
     pub title: Option<Room>,
+    /// Milliseconds at its end during which the camera flies through a lens and
+    /// the film appears in it.
+    pub into_film: Option<u32>,
     pub(crate) source: Source,
 }
 
@@ -67,17 +70,22 @@ struct BuiltIn {
     about: &'static str,
     role: MediaRole,
     title: Option<(u32, u32, TitlePosition)>,
+    into_film: Option<u32>,
     video: &'static [u8],
 }
 
 macro_rules! ready {
     ($id:literal, $name:literal, $role:ident, $title:expr, $about:literal) => {
+        ready!($id, $name, $role, $title, $about, None)
+    };
+    ($id:literal, $name:literal, $role:ident, $title:expr, $about:literal, $into:expr) => {
         BuiltIn {
             id: $id,
             name: $name,
             about: $about,
             role: MediaRole::$role,
             title: $title,
+            into_film: $into,
             video: include_bytes!(concat!("../intros/", $id, ".mp4")),
         }
     };
@@ -86,7 +94,10 @@ macro_rules! ready {
 const BELOW: TitlePosition = TitlePosition::LowerCenter;
 const MIDDLE: TitlePosition = TitlePosition::Center;
 
-static INTROS: [BuiltIn; 8] = [
+/// How long the camera flies through the lens at the end of `dovnutra`.
+const INTO_LENS: Option<u32> = Some(1400);
+
+static INTROS: [BuiltIn; 19] = [
     ready!(
         "svetlo",
         "Svetlo",
@@ -130,6 +141,88 @@ static INTROS: [BuiltIn; 8] = [
         "Dron sa rozletí na súčiastky, spomalí a zloží sa späť."
     ),
     ready!(
+        "stavebnica",
+        "Stavebnica",
+        Intro,
+        Some((5500, 2000, BELOW)),
+        "Mini 3 rozložený na stole, diely sa zdvihnú a zložia dron."
+    ),
+    ready!(
+        "rontgen",
+        "Röntgen",
+        Intro,
+        Some((5500, 2000, BELOW)),
+        "Lúč svetla prejde po Mini 3 a ukáže, čo má vnútri."
+    ),
+    ready!(
+        "vrstvy",
+        "Vrstvy",
+        Intro,
+        Some((5500, 2000, BELOW)),
+        "Mini 4 Pro sa rozostúpi na vrstvy a v rytme zapadne späť."
+    ),
+    ready!(
+        "skladacka",
+        "Skladačka",
+        Intro,
+        Some((5500, 2000, BELOW)),
+        "Mini 5 Pro sa zloží z dielov, ktoré krúžia okolo objektívu."
+    ),
+    ready!(
+        "roztiahnutie8mini",
+        "Roztiahnutie Fimi Mini",
+        Intro,
+        Some((5500, 2000, BELOW)),
+        "Červený Fimi X8 Mini sa roztiahne do šírky na diely a stlačí sa späť."
+    ),
+    ready!(
+        "roztiahnutie8se",
+        "Roztiahnutie Fimi X8 SE",
+        Intro,
+        Some((5500, 2000, BELOW)),
+        "Fimi X8 SE sa roztiahne do šírky na diely a stlačí sa späť."
+    ),
+    ready!(
+        "dovnutra3",
+        "Cez objektív Mini 3",
+        Intro,
+        Some((6150, 2100, BELOW)),
+        "Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.",
+        INTO_LENS
+    ),
+    ready!(
+        "dovnutra4",
+        "Cez objektív Mini 4 Pro",
+        Intro,
+        Some((6150, 2100, BELOW)),
+        "Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.",
+        INTO_LENS
+    ),
+    ready!(
+        "dovnutra5",
+        "Cez objektív Mini 5 Pro",
+        Intro,
+        Some((6150, 2100, BELOW)),
+        "Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.",
+        INTO_LENS
+    ),
+    ready!(
+        "dovnutra8mini",
+        "Cez objektív Fimi Mini",
+        Intro,
+        Some((6150, 2100, BELOW)),
+        "Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.",
+        INTO_LENS
+    ),
+    ready!(
+        "dovnutra8se",
+        "Cez objektív Fimi X8 SE",
+        Intro,
+        Some((6150, 2100, BELOW)),
+        "Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.",
+        INTO_LENS
+    ),
+    ready!(
         "odlet",
         "Odlet",
         Outro,
@@ -151,6 +244,7 @@ pub(crate) fn built_in() -> impl Iterator<Item = Intro> {
         name: i.name.into(),
         about: i.about.into(),
         role: i.role,
+        into_film: i.into_film,
         title: i.title.map(|(from_ms, for_ms, place)| Room {
             from_ms,
             for_ms,
@@ -531,10 +625,16 @@ impl ReadyEdges {
                 }
                 edges.intro.clear();
                 edges.intro_titles.clear();
+                edges.entrance = None;
             }
             Wanted::Ready(video) => {
                 let media = register(session, video)?;
-                edges.intro = vec![clip(next(), media, frames(length_ms(video)))];
+                let whole = frames(length_ms(video));
+                // The end of some plays on under the film's first shot, which
+                // appears in the lens the camera flies through.
+                let tail = self.known(video).and_then(|i| i.into_film).map(frames);
+                edges.entrance = tail.map(|t| (t, TransitionKind::Lens));
+                edges.intro = vec![clip(next(), media, whole - tail.unwrap_or(0))];
                 // A film has one name: the one the old opening or the film's
                 // own beginning shows.
                 let shown = edges.intro_titles.drain(..).next().or_else(|| {
@@ -587,6 +687,7 @@ impl ReadyEdges {
             }
         }
         edges.intro_titles.retain(|t| !t.text.is_empty());
+        self.meet_first_shot(session, &film, &mut edges, frames);
         match &self.outro {
             Wanted::Keep => {}
             Wanted::Without => {
@@ -601,10 +702,43 @@ impl ReadyEdges {
         Ok(film.with_edges(edges))
     }
 
+    /// The camera is through the lens when the opening ends. A first shot that is
+    /// shorter than this flight appears later in it.
+    fn meet_first_shot(
+        &self,
+        session: &ProjectSession,
+        film: &Arrangement,
+        edges: &mut Edges,
+        frames: impl Fn(u32) -> u32,
+    ) {
+        let (Some((length, TransitionKind::Lens)), Some(first), [opening]) = (
+            edges.entrance.as_mut(),
+            film.clips.first(),
+            edges.intro.as_mut_slice(),
+        ) else {
+            return;
+        };
+        let videos = session.media_list();
+        let Some(video) = videos.iter().find(|m| m.id == opening.media_id) else {
+            return;
+        };
+        let Some(tail) = self.known(video).and_then(|i| i.into_film) else {
+            return;
+        };
+        *length = frames(tail).min(first.frames);
+        if opening.from == 0 && opening.speed_pct == 100 {
+            opening.frames = frames(length_ms(video)).saturating_sub(*length).max(1);
+        }
+    }
+
     fn room_for_title(&self, session: &ProjectSession, id: MediaId) -> Option<Room> {
         let video = session.media_list().iter().find(|m| m.id == id)?;
+        self.known(video)?.title
+    }
+
+    fn known(&self, video: &MediaDescriptor) -> Option<&Intro> {
         let id = ready_id(video)?;
-        self.all.iter().find(|i| i.id == id)?.title
+        self.all.iter().find(|i| i.id == id)
     }
 }
 
