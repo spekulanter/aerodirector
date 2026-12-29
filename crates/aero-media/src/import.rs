@@ -624,7 +624,7 @@ fn run_encoder(
     progress: Option<&(dyn Fn(u8) + Send + Sync)>,
 ) -> Result<(), ImportError> {
     let spec = ProcessSpec::new(program, Duration::from_secs(3600)).args(args);
-    let mut child = crate::runner::quiet_command(&spec.program)
+    let mut child = crate::runner::background_command(&spec.program)
         .args(&spec.args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

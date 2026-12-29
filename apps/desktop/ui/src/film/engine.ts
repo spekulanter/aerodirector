@@ -46,6 +46,8 @@ export interface Footage {
   /** Videos still being looked at. */
   pending: number;
   failed: number;
+  /** Pictures of shots still to come. */
+  unpictured: number;
 }
 
 export interface Shelf {

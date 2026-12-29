@@ -2,6 +2,16 @@
 
 Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)“ za dátumom vydá verziu, ktorú appka sama neponúka.
 
+## [0.3.1] - 2026-12-29
+
+### Opravené
+- **Okno po otvorení filmu nezamŕza.** Pri prvom otvorení filmu po aktualizácii stálo asi dvadsať sekúnd: prehrávač bol čierny a zväčšené okno ostalo z väčšej časti prázdne. Prehrávač si teraz prechody a efekty pripravuje na pozadí a prvý záber ukáže hneď.
+- **Úpravy nečakajú na disk.** Keď originály ležia na uspatom disku alebo na sieti, okno pri úprave filmu nezastane.
+
+### Zmenené
+- **Zábery pribúdajú priebežne** a prvé sú tie, ktoré film používa. Predtým sa čakalo na stovky obrázkov naraz.
+- Meranie aj príprava videí nechajú prednosť oknu a prehrávaniu.
+
 ## [0.3.0] - 2026-12-29
 
 ### Pridané

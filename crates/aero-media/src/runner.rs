@@ -133,14 +133,27 @@ pub enum RunError {
 /// A command that opens no console window of its own. The app has no console,
 /// so without this Windows would flash one for every FFmpeg call.
 pub fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    windowless(program, 0)
+}
+
+/// Like [`quiet_command`], for work nobody waits for: the window and the
+/// playing film come first when the processor has too much to do.
+pub fn background_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+    windowless(program, BELOW_NORMAL_PRIORITY_CLASS)
+}
+
+fn windowless(program: impl AsRef<std::ffi::OsStr>, priority: u32) -> Command {
     #[allow(unused_mut, reason = "changed on Windows only")]
     let mut command = Command::new(program);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
+        command.creation_flags(CREATE_NO_WINDOW | priority);
     }
+    #[cfg(not(windows))]
+    let _ = priority;
     command
 }
 

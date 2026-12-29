@@ -405,7 +405,7 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP): Engine {
       return screen();
     },
 
-    footage: () => Promise.resolve({ shots, pending: 0, failed: 0 }),
+    footage: () => Promise.resolve({ shots, pending: 0, failed: 0, unpictured: 0 }),
     rateShot: (id, rating) => {
       shots = shots.map((s) => (s.id === id ? { ...s, rating } : s));
       return Promise.resolve();

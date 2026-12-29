@@ -104,8 +104,10 @@ function Preview({ pictures, recipe, moving, rest }: { pictures: Pictures; recip
     const context = canvas.current?.getContext('2d');
     if (!context) return;
     if (!moving) {
-      paint(context, pictures, recipe, rest);
-      return;
+      const draw = () => paint(context, pictures, recipe, rest);
+      draw();
+      // The card may still be preparing this effect.
+      return stage()?.listen(draw);
     }
     let next = 0;
     const started = performance.now();

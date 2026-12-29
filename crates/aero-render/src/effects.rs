@@ -1,6 +1,6 @@
 //! Digital moves inside the frame and effects that last a whole clip.
 //!
-//! `player/stage.ts` in the interface draws the same formulas, so a change here
+//! `player/shaders.ts` in the interface draws the same formulas, so a change here
 //! belongs there too.
 #![allow(
     clippy::float_arithmetic,

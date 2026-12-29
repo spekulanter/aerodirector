@@ -438,7 +438,7 @@ async filmRename(name: string) : Promise<Result<FilmScreen, ApiError>> {
 },
 /**
  * The shots found so far. Waits a moment for news, so the interface can ask
- * again and again while `pending` has something.
+ * again and again while something is `pending` or `unpictured`.
  */
 async filmFootage() : Promise<Result<FootageCards, ApiError>> {
     try {
@@ -1452,7 +1452,11 @@ pending: string[];
 /**
  * Videos that could not be read.
  */
-failed: string[] }
+failed: string[];
+/**
+ * Pictures still to be taken; ask again.
+ */
+unpictured: number }
 /**
  * Supported sequence frame rates, all exact rationals (PROJECT_FORMAT).
  */

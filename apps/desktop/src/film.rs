@@ -6,6 +6,7 @@
 //! the interface hears about it through `project-changed`.
 
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     sync::atomic::Ordering,
     time::{Duration, UNIX_EPOCH},
@@ -28,7 +29,7 @@ use aero_studio::{
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager};
 
 use super::{
     ApiError, AppState, OpenProject, PROJECT_IDS, autosave, jobs, lock, mcp, open_error, places,
@@ -551,40 +552,57 @@ pub async fn film_open(app: AppHandle, path: String) -> Result<FilmScreen, ApiEr
 
 #[tauri::command]
 #[specta::specta]
-pub fn film_screen(app: AppHandle, state: State<'_, AppState>) -> Result<FilmScreen, ApiError> {
-    with_project(&state, |project| {
-        allow_videos(&app, &project.session);
-        screen_of(project)
+pub async fn film_screen(app: AppHandle) -> Result<FilmScreen, ApiError> {
+    aside(move || {
+        with_project(&app.state::<AppState>(), |project| {
+            allow_videos(&app, &project.session);
+            screen_of(project)
+        })
     })
+    .await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn film_rename(state: State<'_, AppState>, name: String) -> Result<FilmScreen, ApiError> {
+pub async fn film_rename(app: AppHandle, name: String) -> Result<FilmScreen, ApiError> {
     let name: String = name.trim().chars().take(80).collect();
     if name.is_empty() {
         return Err(fail("invalid_edit", "a film needs a name"));
     }
-    with_project(&state, |project| {
-        set_name(&mut project.session, &name);
-        autosave(project)?;
-        screen_of(project)
+    aside(move || {
+        with_project(&app.state::<AppState>(), |project| {
+            set_name(&mut project.session, &name);
+            autosave(project)?;
+            screen_of(project)
+        })
     })
+    .await
 }
 
 // ---- Footage, music and templates
 
 /// The shots found so far. Waits a moment for news, so the interface can ask
-/// again and again while `pending` has something.
+/// again and again while something is `pending` or `unpictured`.
 #[tauri::command]
 #[specta::specta]
 pub async fn film_footage(app: AppHandle) -> Result<FootageCards, ApiError> {
     aside(move || {
         let state = app.state::<AppState>();
-        let base = with_project(&state, |p| Ok(FilmBase::of(&p.session)?))?;
+        let (base, clips) = with_project(&state, |p| {
+            Ok((FilmBase::of(&p.session)?, p.session.timeline_view()?.clips))
+        })?;
+        let seen: BTreeSet<_> = clips.iter().map(|c| c.media_id).collect();
         let studio = mcp::studio(&app)?;
+        // What the film shows comes first, so its pictures do not wait for the
+        // rest.
+        let (used, _): (Vec<_>, Vec<_>) = base
+            .media
+            .iter()
+            .cloned()
+            .partition(|m| seen.contains(&m.id));
+        studio.look_through(&used);
         let footage = studio.footage(&base.media, PATIENCE);
-        Ok(studio.footage_cards(&base, &footage))
+        Ok(studio.footage_cards(&base, &footage, &clips, PATIENCE))
     })
     .await
 }
@@ -698,14 +716,21 @@ pub async fn music_add(app: AppHandle, paths: Vec<String>) -> Result<Vec<String>
 /// library, or the name of the music that already plays.
 #[tauri::command]
 #[specta::specta]
-pub fn film_arrange(
+pub async fn film_arrange(
     app: AppHandle,
-    state: State<'_, AppState>,
+    expected_revision: Rev,
+    film: Arrangement,
+) -> Result<FilmScreen, ApiError> {
+    aside(move || arrange(&app, expected_revision, film)).await
+}
+
+fn arrange(
+    app: &AppHandle,
     expected_revision: Rev,
     mut film: Arrangement,
 ) -> Result<FilmScreen, ApiError> {
-    let studio = mcp::studio(&app)?;
-    with_project(&state, |project| {
+    let studio = mcp::studio(app)?;
+    with_project(&app.state::<AppState>(), |project| {
         if let Some(music) = &mut film.music {
             let playing = project.session.background_music().map(|m| &m.file_path);
             music.file_path = match playing {
@@ -996,21 +1021,24 @@ pub fn intros_restore(app: AppHandle) -> Result<(), ApiError> {
 /// Take back or repeat steps, whoever made them.
 #[tauri::command]
 #[specta::specta]
-pub fn film_history(state: State<'_, AppState>, steps: i32) -> Result<FilmScreen, ApiError> {
-    with_project(&state, |project| {
-        for _ in 0..steps.unsigned_abs() {
-            let now = project.session.revision_state();
-            if steps < 0 && now.can_undo {
-                project.session.undo(now.revision)?;
-            } else if steps > 0 && now.can_redo {
-                project.session.redo(now.revision)?;
-            } else {
-                break;
+pub async fn film_history(app: AppHandle, steps: i32) -> Result<FilmScreen, ApiError> {
+    aside(move || {
+        with_project(&app.state::<AppState>(), |project| {
+            for _ in 0..steps.unsigned_abs() {
+                let now = project.session.revision_state();
+                if steps < 0 && now.can_undo {
+                    project.session.undo(now.revision)?;
+                } else if steps > 0 && now.can_redo {
+                    project.session.redo(now.revision)?;
+                } else {
+                    break;
+                }
             }
-        }
-        autosave(project)?;
-        screen_of(project)
+            autosave(project)?;
+            screen_of(project)
+        })
     })
+    .await
 }
 
 /// Find videos that were moved: every missing one that lies somewhere in

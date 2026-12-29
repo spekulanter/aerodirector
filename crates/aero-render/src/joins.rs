@@ -2,7 +2,7 @@
 //! and the first frames of the next, equally many, and makes one picture of
 //! every two.
 //!
-//! `player/stage.ts` in the interface draws the same formulas, so a change here
+//! `player/shaders.ts` in the interface draws the same formulas, so a change here
 //! belongs there too.
 #![allow(
     clippy::float_arithmetic,

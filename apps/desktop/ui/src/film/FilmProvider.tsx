@@ -129,7 +129,7 @@ function useFootage(engine: Engine, videos: number, news: string) {
         const footage = await engine.footage();
         if (gone) return;
         setFound({ shots: footage.shots, pending: footage.pending });
-        if (footage.pending === 0) return;
+        if (footage.pending === 0 && footage.unpictured === 0) return;
       }
     };
     look().catch(() => setFound((f) => ({ ...f, pending: 0 })));

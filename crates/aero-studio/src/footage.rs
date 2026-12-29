@@ -88,7 +88,7 @@ pub(crate) fn picture_rate(media: &MediaDescriptor) -> Option<FrameRate> {
 }
 
 impl Studio {
-    /// Start looking at whatever is new in `media`.
+    /// Start looking at whatever is new in `media`, in this order.
     pub fn look_through(&self, media: &[MediaDescriptor]) {
         let mut state = self.footage.0.lock();
         for video in media {

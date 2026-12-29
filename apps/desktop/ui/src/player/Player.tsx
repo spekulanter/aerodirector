@@ -7,6 +7,7 @@ import { useFilm } from '../film/FilmProvider.tsx';
 import type { Clock } from './clock.ts';
 import { hits } from './effects.ts';
 import { NO_ADJUST } from './grade.ts';
+import { needsOf } from './shaders.ts';
 import { Stage } from './stage.ts';
 import type { Layer } from './stage.ts';
 import { GraphicHandles, GraphicLayer, lightAt } from './GraphicLayer.tsx';
@@ -80,6 +81,7 @@ class Projector {
     private readonly shown: () => void,
   ) {
     this.stage = new Stage(canvas);
+    this.stage.listen(this.redraw);
   }
 
   private source(clip: Clip): HTMLVideoElement | null {
@@ -167,6 +169,7 @@ class Projector {
   }
 
   draw(film: Film) {
+    if (this.film !== film) this.stage.expect(needsOf(film.clips));
     this.film = film;
     const { frame, playing } = this.clock;
     const here = clipAt(film, frame);

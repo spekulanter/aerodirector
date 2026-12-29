@@ -103,7 +103,7 @@ export const appEngine: Engine = {
 
   footage: async () => {
     const footage = await told(commands.filmFootage());
-    return { shots: shotsOf(footage, url), pending: footage.pending.length, failed: footage.failed.length };
+    return { shots: shotsOf(footage, url), pending: footage.pending.length, failed: footage.failed.length, unpictured: footage.unpictured };
   },
   rateShot: (shot, rating) => nothing(commands.filmRateShot(shot, rating)),
   shelf: async () => shelfOf(await told(commands.filmLibrary()), url),
