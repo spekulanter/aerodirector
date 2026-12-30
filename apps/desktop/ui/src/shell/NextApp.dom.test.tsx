@@ -135,7 +135,7 @@ test('the first shot appears in the lens of the long opening', async () => {
   const user = await open();
   const box = await screen.findByRole('combobox', { name: 'Intro' });
   const fimi = within(box).getByRole('group', { name: 'Fimi X8 SE' });
-  expect(within(fimi).getAllByRole('option').map((o) => o.textContent)).toContain('Cez objektív Fimi X8 SE');
+  expect(within(fimi).getAllByRole('option').map((o) => o.textContent)).toContain('Cez objektív Fimi X8 SE (stiahne sa)');
   await user.selectOptions(box, 'Cez objektív Mini 3');
   await waitFor(() => expect(clips()).toHaveLength(8));
   expect(screen.getByRole('button', { name: 'Prechod medzi záberom 1 a 2: Cez objektív' })).toBeInTheDocument();
@@ -166,6 +166,30 @@ test('an opening leaves the name to the film and is taken away again', async () 
   await user.click(within(library).getByRole('button', { name: 'Bez intra' }));
   await waitFor(() => expect(shots()).toHaveLength(8));
 });
+
+test('openings are filtered by size, fetched when they are used and deleted from the computer', async () => {
+  const user = await studio();
+  await user.click(screen.getByRole('radio', { name: 'Intro' }));
+  const library = screen.getByRole('complementary', { name: 'Knižnica' });
+  const size = (name: RegExp) => within(library).getByRole('button', { name });
+  expect(size(/^Použiť Svetlo v 2K/)).toBeEnabled();
+  expect(size(/^Stiahnuť Svetlo v 4K, 20\sMB/)).toBeEnabled();
+
+  // One that is not here comes first and is put into the film then.
+  await user.click(within(library).getByRole('button', { name: /^Roztiahnutie Fimi X8 SE/ }));
+  expect(await within(library).findByText(/^Sťahuje sa Roztiahnutie Fimi X8 SE 4K/)).toBeInTheDocument();
+  const timeline = screen.getByRole('region', { name: 'Časová os' });
+  await waitFor(() => expect(within(timeline).getByRole('button', { name: /^Záber 1: Roztiahnutie/ })).toBeInTheDocument(), { timeout: 6000 });
+  expect(size(/^Použiť Roztiahnutie Fimi X8 SE v 4K/)).toBeInTheDocument();
+
+  await user.click(within(library).getByRole('radio', { name: '4K' }));
+  expect(size(/^Stiahnuť Svetlo v 4K/)).toBeInTheDocument();
+  await user.click(size(/^Upraviť Roztiahnutie Fimi X8 SE/));
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Zmazať 4K z počítača' }));
+  await waitFor(() => expect(size(/^Stiahnuť Roztiahnutie Fimi X8 SE v 4K/)).toBeInTheDocument());
+  // The film keeps it.
+  expect(within(timeline).getByRole('button', { name: /^Záber 1: Roztiahnutie/ })).toBeInTheDocument();
+}, 15_000);
 
 test('a caption is added with an animation, which can be changed later', async () => {
   const user = await open();

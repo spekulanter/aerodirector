@@ -5,16 +5,17 @@ import type { AboutApp, Accent, Crew, CrewCard, ElevenCard, ExportWish, JobKind,
 import { planDemo } from '../film/demoPlan.ts';
 import { keepTitlesInside, nextId, trim } from '../film/edit.ts';
 import { EngineError } from '../film/engine.ts';
-import type { Engine, Ideas, News, Screen } from '../film/engine.ts';
+import type { Engine, Ideas, News, ReadyFetch, Screen } from '../film/engine.ts';
 import { SAMPLE_GENRES } from '../film/sample.ts';
 import { filmOf, linkShots, placeOf, placeTo, shelfOf, shotsOf, videosOf } from '../film/fromEngine.ts';
 import type { DemoFile, Loaded } from '../film/fromEngine.ts';
 import { edgesOf, filmFrames, milliseconds, toFrames } from '../film/model.ts';
-import type { Clip, Film, Ready, Template, Track, Video } from '../film/model.ts';
+import type { Clip, Film, Quality, Ready, Template, Track, Video } from '../film/model.ts';
 import { addSound, changeSound, musicTimes, placeAt, setLevel } from '../film/sounds.ts';
 import type { AccentItem, SoundItem } from '../film/sounds.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import { clockText } from '../player/clock.ts';
+import { idOf, keyOf } from '../film/sizes.ts';
 import { LENS_FLIGHT } from '../player/transitions.ts';
 
 export async function loadDemo(): Promise<Loaded> {
@@ -47,32 +48,43 @@ function chooseTrack(music: string, tracks: Track[], template: Template): Track 
 }
 
 /** Like in the app, where the engine tells them. */
-const READY: Ready[] = [
-  { id: 'svetlo', name: 'Svetlo', about: 'Svetlo prejde po drone v tme a rozžiari ho.', role: 'intro', own: null },
-  { id: 'nalet', name: 'Nálet', about: 'Dron priletí z diaľky rovno do kamery.', role: 'intro', own: null },
-  { id: 'objektiv', name: 'Objektív', about: 'Priblíženie až do objektívu a cvaknutie spúšte.', role: 'intro', own: null },
-  { id: 'start', name: 'Štart', about: 'Vrtule sa roztočia a dron vzlietne, pohľad zhora.', role: 'intro', own: null },
-  { id: 'prelet', name: 'Prelet', about: 'Dron preletí okolo a nechá za sebou svetelnú stopu.', role: 'intro', own: null },
-  { id: 'suciastky', name: 'Súčiastky', about: 'Dron sa rozletí na súčiastky, spomalí a zloží sa späť.', role: 'intro', own: null },
-  { id: 'stavebnica', name: 'Stavebnica', about: 'Mini 3 rozložený na stole, diely sa zdvihnú a zložia dron.', role: 'intro', own: null },
-  { id: 'rontgen', name: 'Röntgen', about: 'Lúč svetla prejde po Mini 3 a ukáže, čo má vnútri.', role: 'intro', own: null },
-  { id: 'vrstvy', name: 'Vrstvy', about: 'Mini 4 Pro sa rozostúpi na vrstvy a v rytme zapadne späť.', role: 'intro', own: null },
-  { id: 'skladacka', name: 'Skladačka', about: 'Mini 5 Pro sa zloží z dielov, ktoré krúžia okolo objektívu.', role: 'intro', own: null },
-  { id: 'roztiahnutie8mini', name: 'Roztiahnutie Fimi Mini', about: 'Červený Fimi X8 Mini sa roztiahne do šírky na diely a stlačí sa späť.', role: 'intro', own: null },
-  { id: 'roztiahnutie8se', name: 'Roztiahnutie Fimi X8 SE', about: 'Fimi X8 SE sa roztiahne do šírky na diely a stlačí sa späť.', role: 'intro', own: null },
-  { id: 'dovnutra3', name: 'Cez objektív Mini 3', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro', own: null },
-  { id: 'dovnutra4', name: 'Cez objektív Mini 4 Pro', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro', own: null },
-  { id: 'dovnutra5', name: 'Cez objektív Mini 5 Pro', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro', own: null },
-  { id: 'dovnutra8mini', name: 'Cez objektív Fimi Mini', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro', own: null },
-  { id: 'dovnutra8se', name: 'Cez objektív Fimi X8 SE', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro', own: null },
-  { id: 'odlet', name: 'Odlet', about: 'Dron odlieta do diaľky, ostane po ňom svetielko.', role: 'outro', own: null },
-  { id: 'zotmenie', name: 'Zotmenie', about: 'Vrtule sa zastavia a svetlá zhasnú.', role: 'outro', own: null },
-];
+const READY: Ready[] = (
+  [
+    { id: 'svetlo', drone: 'any', name: 'Svetlo', about: 'Svetlo prejde po drone v tme a rozžiari ho.', role: 'intro' },
+    { id: 'nalet', drone: 'any', name: 'Nálet', about: 'Dron priletí z diaľky rovno do kamery.', role: 'intro' },
+    { id: 'objektiv', drone: 'any', name: 'Objektív', about: 'Priblíženie až do objektívu a cvaknutie spúšte.', role: 'intro' },
+    { id: 'start', drone: 'any', name: 'Štart', about: 'Vrtule sa roztočia a dron vzlietne, pohľad zhora.', role: 'intro' },
+    { id: 'prelet', drone: 'any', name: 'Prelet', about: 'Dron preletí okolo a nechá za sebou svetelnú stopu.', role: 'intro' },
+    { id: 'suciastky', drone: 'mini3', name: 'Súčiastky', about: 'Dron sa rozletí na súčiastky, spomalí a zloží sa späť.', role: 'intro' },
+    { id: 'stavebnica', drone: 'mini3', name: 'Stavebnica', about: 'Mini 3 rozložený na stole, diely sa zdvihnú a zložia dron.', role: 'intro' },
+    { id: 'rontgen', drone: 'mini3', name: 'Röntgen', about: 'Lúč svetla prejde po Mini 3 a ukáže, čo má vnútri.', role: 'intro' },
+    { id: 'vrstvy', drone: 'mini4', name: 'Vrstvy', about: 'Mini 4 Pro sa rozostúpi na vrstvy a v rytme zapadne späť.', role: 'intro' },
+    { id: 'skladacka', drone: 'mini5', name: 'Skladačka', about: 'Mini 5 Pro sa zloží z dielov, ktoré krúžia okolo objektívu.', role: 'intro' },
+    { id: 'roztiahnutie8mini', drone: 'fimimini', name: 'Roztiahnutie Fimi Mini', about: 'Červený Fimi X8 Mini sa roztiahne do šírky na diely a stlačí sa späť.', role: 'intro' },
+    { id: 'roztiahnutie8se', drone: 'fimix8', name: 'Roztiahnutie Fimi X8 SE', about: 'Fimi X8 SE sa roztiahne do šírky na diely a stlačí sa späť.', role: 'intro' },
+    { id: 'makro3', drone: 'mini3', name: 'Zblízka Mini 3', about: 'Rozletí sa na diely a kamera letí tesne po nich, kým sa skladajú. Potom vletí do objektívu, kde sa otvorí tvoj prvý záber.', role: 'intro' },
+    { id: 'dovnutra3', drone: 'mini3', name: 'Cez objektív Mini 3', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro' },
+    { id: 'dovnutra4', drone: 'mini4', name: 'Cez objektív Mini 4 Pro', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro' },
+    { id: 'dovnutra5', drone: 'mini5', name: 'Cez objektív Mini 5 Pro', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro' },
+    { id: 'dovnutra8mini', drone: 'fimimini', name: 'Cez objektív Fimi Mini', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro' },
+    { id: 'dovnutra8se', drone: 'fimix8', name: 'Cez objektív Fimi X8 SE', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro' },
+    { id: 'odlet', drone: 'any', name: 'Odlet', about: 'Dron odlieta do diaľky, ostane po ňom svetielko.', role: 'outro' },
+    { id: 'zotmenie', drone: 'any', name: 'Zotmenie', about: 'Vrtule sa zastavia a svetlá zhasnú.', role: 'outro' },
+  ] as const
+).map((r) => ({
+  ...r,
+  sizes: [
+    { quality: '2k', bytes: 5_000_000, here: r.drone !== 'fimix8' },
+    { quality: '4k', bytes: 20_000_000, here: r.id === 'makro3' },
+  ],
+  own: null,
+}));
 const READY_FROM = 9000;
+const MAKRO = 19.88;
 const LONGER = /^(suciastky|stavebnica|rontgen|vrstvy|skladacka|roztiahnutie)/;
 /** The end of these plays on under the first shot, which appears in the lens. */
-const intoLens = (id: string | null) => id?.startsWith('dovnutra') === true;
-const readySeconds = (id: string) => (intoLens(id) ? 11.8 : LONGER.test(id) ? 8 : 6.5);
+const intoLens = (id: string | null) => /^(dovnutra|makro)/.test(id ?? '');
+const readySeconds = (id: string) => (id === 'makro3' ? MAKRO : intoLens(id) ? 11.8 : LONGER.test(id) ? 8 : 6.5);
 const readyVideos: Video[] = READY.map((r, i) => ({
   id: READY_FROM + i,
   name: r.id,
@@ -190,6 +202,16 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP): Engine {
   const folderNow = () => Promise.resolve({ path: folder ?? 'C:\\Videá\\AeroDirector', usual: folder === null });
   let ideaIds = 0;
   const hidden = new Set<string>();
+  let fetching: ReadyFetch = { now: null, done: 0, bytes: 0, waiting: [], trouble: null };
+  const nextToFetch = ([first, ...waiting]: string[]) => {
+    const now = first ?? null;
+    const bytes = ready.flatMap((r) => r.sizes.filter((s) => keyOf(r.id, s.quality) === now))[0]?.bytes ?? 0;
+    return (fetching = { now, done: 0, bytes, waiting, trouble: null });
+  };
+  /** Null leaves a size as it is. */
+  const setHere = (say: (id: string, size: Quality) => boolean | null) => {
+    ready = ready.map((r) => ({ ...r, sizes: r.sizes.map((s) => ({ ...s, here: say(r.id, s.quality) ?? s.here })) }));
+  };
   let words: Word[] = [];
   let stop = new AbortController();
   let jobs = 0;
@@ -390,15 +412,15 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP): Engine {
       const name = (clips: Clip[]) => loaded.videos.find((v) => v.id === clips[0]?.video)?.name ?? 'none';
       const now = edgesOf(film(), (id) => loaded.videos.find((v) => v.id === id));
       const made = planDemo(empty, order, shots, loaded.videos);
-      put(surround(made, loaded.videos, wish.intro ?? name(now.intro), wish.outro ?? name(now.outro)));
+      put(surround(made, loaded.videos, idOf(wish.intro ?? name(now.intro)), idOf(wish.outro ?? name(now.outro))));
       return screen();
     },
     // Nothing is copied here; an own one looks like the first ready-made one.
     addReady: async (_, about) => {
       await wait(900, stop.signal);
       const pictures = [0, 1, 2, 3].map((n) => `intros/svetlo-${n}.jpg`);
-      const own = { pictures, preview: 'intros/svetlo.mp4', milliseconds: 6500, title: about.title };
-      ready = [...ready, { id: `own${ready.length}`, about: '', name: about.name, role: about.role, own }];
+      const own = { pictures, preview: 'intros/svetlo.mp4', milliseconds: 6500, quality: '2k' as const, title: about.title };
+      ready = [...ready, { id: `own${ready.length}`, about: '', name: about.name, role: about.role, drone: null, sizes: [], own }];
     },
     changeReady: (id, about) => {
       ready = ready.map((r) => (r.id === id && r.own ? { ...r, name: about.name, role: about.role, own: { ...r.own, title: about.title } } : r));
@@ -413,8 +435,25 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP): Engine {
       hidden.clear();
       return Promise.resolve();
     },
+    removeReady: (id, quality) => {
+      setHere((one, size) => (one === id && (quality ?? size) === size ? false : null));
+      return Promise.resolve();
+    },
+    readyFetching: () => {
+      const { now } = fetching;
+      if (now === null) return Promise.resolve(fetching);
+      const done = fetching.done + 4_000_000;
+      if (done < fetching.bytes) return Promise.resolve((fetching = { ...fetching, done }));
+      setHere((id, size) => (keyOf(id, size) === now ? true : null));
+      return Promise.resolve(nextToFetch(fetching.waiting));
+    },
+    fetchReady: (keys) => {
+      const waiting = [...new Set([...keys, ...fetching.waiting])].filter((key) => key !== fetching.now);
+      return Promise.resolve(fetching.now === null ? nextToFetch(waiting) : (fetching = { ...fetching, waiting }));
+    },
+    stopFetching: () => Promise.resolve(nextToFetch([])),
     edges: (_, intro, outro) => {
-      put(surround(film(), loaded.videos, intro, outro));
+      put(surround(film(), loaded.videos, intro && idOf(intro), outro && idOf(outro)));
       return screen();
     },
     history: (n) => {

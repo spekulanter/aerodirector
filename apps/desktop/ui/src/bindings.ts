@@ -875,6 +875,44 @@ async filmSound() : Promise<Result<FilmSound | null, ApiError>> {
 async appClose(now: boolean) : Promise<void> {
     await TAURI_INVOKE("app_close", { now });
 },
+async introsFetching() : Promise<IntroFetch> {
+    return await TAURI_INVOKE("intros_fetching");
+},
+/**
+ * Fetch these, such as `svetlo@4k`, after those that wait already. With none
+ * it goes on after a trouble or a stop.
+ */
+async introsFetch(keys: string[]) : Promise<Result<IntroFetch, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("intros_fetch", { keys }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stop and forget what is waiting.
+ */
+async introsStop() : Promise<Result<IntroFetch, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("intros_stop") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Delete the videos of a built-in opening from this computer, in one size or
+ * in both. Films keep theirs, and it can be fetched again.
+ */
+async introRemove(id: string, quality: Quality | null) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("intro_remove", { id, quality }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async aboutApp() : Promise<AboutApp> {
     return await TAURI_INVOKE("about_app");
 },
@@ -1187,6 +1225,14 @@ export type CrewCard = { crew: Crew; helpers: HelperCard[];
  * Model of the person's own endpoint, when it is set up.
  */
 own_model: string | null; eleven: ElevenCard }
+/**
+ * Which drone an opening shows. People choose by it what they want to have.
+ */
+export type Drone =
+/**
+ * A small drone that is no certain model.
+ */
+"any" | "mini3" | "mini4" | "mini5" | "fimimini" | "fimix8"
 export type Edge = "in" | "out"
 /**
  * A change of the film the person may take or leave.
@@ -1613,9 +1659,33 @@ title: NamePlace | null }
  */
 export type IntroCard = { id: string; name: string; about: string; role: MediaRole;
 /**
+ * The one it shows; nothing for those of the person.
+ */
+drone: Drone | null;
+/**
+ * The size a built-in one can be had in, and those that are here.
+ */
+sizes: SizeCard[];
+/**
  * Added by the person, with pictures and a small video of its own.
  */
 own: OwnCard | null }
+/**
+ * What the person sees of the fetching.
+ */
+export type IntroFetch = {
+/**
+ * The one on its way, such as `svetlo@4k`.
+ */
+now: string | null; done: number; bytes: number;
+/**
+ * Those that come after it.
+ */
+waiting: string[];
+/**
+ * Why it stopped. What was waiting still is.
+ */
+trouble: string | null }
 export type JobKind = "Import" | "Preview" | "Export" | "OneTap" | "Regenerate" | "Music" | "Sounds"
 export type JobState = "Queued" | "Running" | "Done" | "Failed" | "Cancelled"
 export type JobStatus = { id: number; kind: JobKind; state: JobState; percent: number | null; frames_done: number | null; total_frames: number | null; completion: Completion | null; error: ApiError | null }
@@ -1776,7 +1846,7 @@ analyzed_media: string[];
  * Media without a usable proxy in the app cache; not analyzed.
  */
 skipped_media: string[]; candidates: number; skipped_candidates: number }
-export type OwnCard = { pictures: string[]; preview: string; milliseconds: number; title: NamePlace | null }
+export type OwnCard = { pictures: string[]; preview: string; milliseconds: number; quality: Quality; title: NamePlace | null }
 /**
  * A sequence range on one track whose content and position automatic edits
  * must preserve exactly.
@@ -1803,6 +1873,18 @@ export type ProjectState = { revision: RevisionState; timeline: TimelineView; me
  * Media whose original file is no longer at its recorded path.
  */
 missing_media: string[] }
+/**
+ * How big the picture of an opening is.
+ */
+export type Quality =
+/**
+ * 2560 x 1440
+ */
+"2k" |
+/**
+ * 3840 x 2160
+ */
+"4k"
 export type QualityName = "small" | "balanced" | "best"
 /**
  * A positive rational number `num / den`, used for stream time bases.
@@ -1881,6 +1963,11 @@ export type ShotRole =
  * Leave it out.
  */
 "skip"
+export type SizeCard = { quality: Quality; bytes: number;
+/**
+ * It is on this computer.
+ */
+here: boolean }
 /**
  * One sound under the film.
  */

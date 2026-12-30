@@ -1,19 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { byDrone } from './drones.ts';
+import type { Drone } from './model.ts';
 
 test('openings are sorted by the drone they show', () => {
-  const ids = ['svetlo', 'suciastky', 'vrstvy', 'skladacka', 'dovnutra3', 'dovnutra4', 'dovnutra5', 'dovnutra8mini', 'roztiahnutie8se'];
-  const list = [...ids.map((id) => ({ id, own: null })), { id: 'own17988', own: {} }];
+  const list: { id: string; drone: Drone | null }[] = [
+    { id: 'svetlo', drone: 'any' },
+    { id: 'dovnutra8se', drone: 'fimix8' },
+    { id: 'makro3', drone: 'mini3' },
+    { id: 'vrstvy', drone: 'mini4' },
+    { id: 'dovnutra3', drone: 'mini3' },
+    { id: 'own17988', drone: null },
+  ];
   assert.deepEqual(
     byDrone(list).map((g) => [g.drone, ...g.items.map((i) => i.id)]),
     [
       ['Vlastné', 'own17988'],
-      ['DJI Mini 3', 'svetlo', 'suciastky', 'dovnutra3'],
-      ['DJI Mini 4 Pro', 'vrstvy', 'dovnutra4'],
-      ['DJI Mini 5 Pro', 'skladacka', 'dovnutra5'],
-      ['Fimi X8 Mini', 'dovnutra8mini'],
-      ['Fimi X8 SE', 'roztiahnutie8se'],
+      ['Univerzálne', 'svetlo'],
+      ['DJI Mini 3', 'makro3', 'dovnutra3'],
+      ['DJI Mini 4 Pro', 'vrstvy'],
+      ['Fimi X8 SE', 'dovnutra8se'],
     ],
   );
 });

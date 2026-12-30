@@ -8,7 +8,7 @@
 //! download; it does not protect from a release that was itself forged.
 
 use std::{
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex, MutexGuard},
@@ -20,10 +20,14 @@ use sha2::{Digest, Sha256};
 use specta::Type;
 use tauri::{AppHandle, Manager, State};
 
-use super::{ApiError, AppState, crew, film::aside, film::fail, jobs};
+use super::{
+    ApiError, AppState, crew,
+    download::{self, Expected, FILES, Trouble, hex},
+    film::{aside, fail},
+    jobs,
+};
 
 const LATEST: &str = "https://api.github.com/repos/spekulanter/aerodirector/releases/latest";
-const FILES: &str = "https://github.com/spekulanter/aerodirector/releases/download/";
 /// An installer is about 100 MB; anything near this is not one.
 const MOST_BYTES: u64 = 600 << 20;
 const MOST_NOTES: usize = 6_000;
@@ -130,27 +134,7 @@ impl Origin {
     }
 
     fn http(&self, most: Duration) -> Result<reqwest::blocking::Client, String> {
-        let github = self.github;
-        let onward = reqwest::redirect::Policy::custom(move |next| {
-            let known = next.url().scheme() == "https"
-                && next.url().host_str().is_some_and(|host| {
-                    host == "github.com"
-                        || host == "api.github.com"
-                        || host.ends_with(".githubusercontent.com")
-                });
-            if github && known && next.previous().len() < 6 {
-                next.follow()
-            } else {
-                next.stop()
-            }
-        });
-        reqwest::blocking::Client::builder()
-            .user_agent("AeroDirector")
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(most)
-            .redirect(onward)
-            .build()
-            .map_err(|_| UNREACHABLE.to_owned())
+        download::http(self.github, most).map_err(code)
     }
 
     /// The newest normal release, when it is newer than this program.
@@ -208,48 +192,30 @@ impl Origin {
         folder: &Path,
         mut done: impl FnMut(u64),
     ) -> Result<(PathBuf, String), String> {
-        let broken = |_| BROKEN.to_owned();
         let http = self.http(Duration::from_secs(60 * 30))?;
-        let get = |url: &str| {
-            http.get(url)
-                .send()
-                .and_then(reqwest::blocking::Response::error_for_status)
-                .map_err(|_| UNREACHABLE.to_owned())
-        };
         let mut told = String::new();
-        get(&release.sum_url)?
+        download::get(&http, &release.sum_url)
+            .map_err(code)?
             .take(4_096)
             .read_to_string(&mut told)
-            .map_err(broken)?;
+            .map_err(|_| BROKEN.to_owned())?;
         let sum = sum_in(&told).ok_or_else(|| DAMAGED.to_owned())?;
 
         let _ = std::fs::remove_dir_all(folder);
         std::fs::create_dir_all(folder).map_err(|_| NO_ROOM.to_owned())?;
-        let part = folder.join("part");
-        let mut file = std::fs::File::create(&part).map_err(|_| NO_ROOM.to_owned())?;
-        let mut from = get(&release.url)?.take(MOST_BYTES);
-        let mut hash = Sha256::new();
-        let mut piece = vec![0; 1 << 16];
-        let mut all = 0_u64;
-        loop {
-            let n = from.read(&mut piece).map_err(broken)?;
-            if n == 0 {
-                break;
-            }
-            file.write_all(&piece[..n])
-                .map_err(|_| NO_ROOM.to_owned())?;
-            hash.update(&piece[..n]);
-            all += n as u64;
-            done(all);
-        }
-        file.sync_all().map_err(|_| NO_ROOM.to_owned())?;
-        drop(file);
-        if hex(&hash.finalize()) != sum {
-            let _ = std::fs::remove_dir_all(folder);
-            return Err(DAMAGED.into());
-        }
+        let expected = Expected {
+            sum: &sum,
+            most: MOST_BYTES,
+        };
         let installer = folder.join(&release.file);
-        std::fs::rename(&part, &installer).map_err(|_| NO_ROOM.to_owned())?;
+        let saved = download::save(&http, &release.url, &installer, &expected, |all| {
+            done(all);
+            true
+        });
+        if let Err(trouble) = saved {
+            let _ = std::fs::remove_dir_all(folder);
+            return Err(code(trouble));
+        }
         Ok((installer, sum))
     }
 }
@@ -258,6 +224,16 @@ const UNREACHABLE: &str = "update_unreachable";
 const BROKEN: &str = "update_broken";
 const DAMAGED: &str = "update_damaged";
 const NO_ROOM: &str = "update_no_room";
+
+fn code(trouble: Trouble) -> String {
+    match trouble {
+        Trouble::Unreachable => UNREACHABLE,
+        Trouble::Broken | Trouble::Stopped => BROKEN,
+        Trouble::Damaged => DAMAGED,
+        Trouble::NoRoom => NO_ROOM,
+    }
+    .into()
+}
 
 #[derive(Deserialize)]
 struct Told {
@@ -299,10 +275,6 @@ fn sum_in(text: &str) -> Option<String> {
     text.split_whitespace()
         .find(|word| word.len() == 64 && word.bytes().all(|b| b.is_ascii_hexdigit()))
         .map(str::to_ascii_lowercase)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn sum_of(path: &Path) -> std::io::Result<String> {
@@ -496,31 +468,7 @@ pub fn ffmpeg_install() -> Result<(), ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::TcpListener;
-
-    /// Serves `(path, status, body)` on this computer.
-    fn serve(pages: Vec<(String, u16, Vec<u8>)>) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = format!("http://{}", listener.local_addr().unwrap());
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                let mut asked = [0; 2048];
-                let n = stream.read(&mut asked).unwrap_or(0);
-                let asked = String::from_utf8_lossy(&asked[..n]).into_owned();
-                let path = asked.split(' ').nth(1).unwrap_or("").to_owned();
-                let nothing = (path.clone(), 404, Vec::new());
-                let (_, status, body) = pages.iter().find(|p| p.0 == path).unwrap_or(&nothing);
-                let head = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
-                let _ = stream.write_all(head.as_bytes());
-                let _ = stream.write_all(body);
-            }
-        });
-        address
-    }
+    use crate::download::tests::serve;
 
     fn origin(address: &str) -> Origin {
         Origin {

@@ -42,7 +42,7 @@ function EdgeChoice({ edge, wish, onWish }: { edge: Edge; wish: Wish; onWish: (w
           <optgroup key={drone} label={drone}>
             {items.map((r) => (
               <option key={r.id} value={r.id} title={r.about}>
-                {r.name}
+                {r.own || r.sizes.some((s) => s.here) ? r.name : `${r.name} (stiahne sa)`}
               </option>
             ))}
           </optgroup>

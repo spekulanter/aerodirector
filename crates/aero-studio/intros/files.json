@@ -1,0 +1,126 @@
+{
+  "dovnutra3": {
+    "2k": {
+      "bytes": 6746325,
+      "sha256": "33276951d7bb613f258371c6a4bb8afba148dc0aa644db35f7afa70017baa473"
+    }
+  },
+  "dovnutra4": {
+    "2k": {
+      "bytes": 7051015,
+      "sha256": "9ee3c5ec00af21746cdda36b66ce112ce0f87abafe0ecb5fb481e2a9995b488f"
+    }
+  },
+  "dovnutra5": {
+    "2k": {
+      "bytes": 6244856,
+      "sha256": "40c505ad2fac7491438e0567793261d63ccb68313d156c692128070c1777a793"
+    }
+  },
+  "dovnutra8mini": {
+    "2k": {
+      "bytes": 6621384,
+      "sha256": "d92f6bf659501c4c7142165dd816697cfa1ee8f63a3be8608c55766dce561cff"
+    }
+  },
+  "dovnutra8se": {
+    "2k": {
+      "bytes": 6592552,
+      "sha256": "d7588a7ea8b3411089fc51de3239fe7159e772b15931c9d93b03518ce2bbf957"
+    }
+  },
+  "makro3": {
+    "2k": {
+      "bytes": 16072705,
+      "sha256": "fc72d39a74c1abf9dcd221624cf187dc5ae974c5864e719e666ced0876e4c2d3"
+    },
+    "4k": {
+      "bytes": 29563210,
+      "sha256": "a59b8ee72bedbea8ddc9e448b0ef3e1e72fdd45c39bd359353bb8cb35edd4b61"
+    }
+  },
+  "nalet": {
+    "2k": {
+      "bytes": 1347645,
+      "sha256": "832564f22cb70c994572dbaf5c1817cf051e36c8b4c0b102270b84b1430ad723"
+    }
+  },
+  "objektiv": {
+    "2k": {
+      "bytes": 4015530,
+      "sha256": "b5fb51d3e7292fc8bf8209c5e907c059328d5e11f13b807e285459b7c69608bf"
+    }
+  },
+  "odlet": {
+    "2k": {
+      "bytes": 1536679,
+      "sha256": "6673aab14166d10b70314bf08c6dbaa486ae4756faed96f0c2e64c038d0d2e2d"
+    }
+  },
+  "prelet": {
+    "2k": {
+      "bytes": 1493614,
+      "sha256": "5017d658afca5b0d97cf1ce2e9c63dc76ba66538e6b8b6fda1fcd493fe0b0e2f"
+    }
+  },
+  "rontgen": {
+    "2k": {
+      "bytes": 8244893,
+      "sha256": "53e6b20eac82b94ed0618e42ce95c1b3e71480e0515f01d456e90f9e697f9175"
+    }
+  },
+  "roztiahnutie8mini": {
+    "2k": {
+      "bytes": 5720272,
+      "sha256": "dfe848facd61ef1822dd102c49595f4a56418096c737fd3c9a6482f4d6fad9de"
+    }
+  },
+  "roztiahnutie8se": {
+    "2k": {
+      "bytes": 5182419,
+      "sha256": "3aa0284f80709c96489f8889f776f790039f7ae78f946d96b75c3c2a93e1b599"
+    }
+  },
+  "skladacka": {
+    "2k": {
+      "bytes": 4266224,
+      "sha256": "f9e2d8b04f912e80e5260abdc2f4bedb4b60800d6c678f8be197913b8c13f43b"
+    }
+  },
+  "start": {
+    "2k": {
+      "bytes": 4000478,
+      "sha256": "52b0a4636cd65a72734fff94aaf5ea7a640a3f2633b819b49367e37ec9052134"
+    }
+  },
+  "stavebnica": {
+    "2k": {
+      "bytes": 8747180,
+      "sha256": "3833b87e1bbf94ca0a600c50bcfee2ee91e8578c9df5bdf88bfb2aee2e2d351b"
+    }
+  },
+  "suciastky": {
+    "2k": {
+      "bytes": 5929141,
+      "sha256": "1d676deb6a1aad98f1dc28153e9497a5e515ef14374957c3d17026e16898ff15"
+    }
+  },
+  "svetlo": {
+    "2k": {
+      "bytes": 3295582,
+      "sha256": "5d73d6c5ab681588256b7808a05126e2a73d34f1f59174db757e141d16757cb3"
+    }
+  },
+  "vrstvy": {
+    "2k": {
+      "bytes": 5699958,
+      "sha256": "683cad0fad9adf2876827e5f26e83756104b269edf0273550fbc84c806cebef2"
+    }
+  },
+  "zotmenie": {
+    "2k": {
+      "bytes": 2003205,
+      "sha256": "5b5e1c4d6c7aba906ed1ba57207e1cb539a3aefacfaa2fa5d5dff35d1ff73146"
+    }
+  }
+}

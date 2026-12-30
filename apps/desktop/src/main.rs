@@ -22,10 +22,12 @@ use tauri::{Manager, State};
 mod ai;
 mod closing;
 mod crew;
+mod download;
 mod eleven;
 mod export;
 mod film;
 mod graphics;
+mod intros;
 mod jobs;
 mod mcp;
 mod musicgen;
@@ -665,6 +667,10 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         sounds::sound_add,
         sounds::film_sound,
         closing::app_close,
+        intros::intros_fetching,
+        intros::intros_fetch,
+        intros::intros_stop,
+        intros::intro_remove,
         update::about_app,
         update::update_look,
         update::update_fetch,
@@ -700,6 +706,7 @@ fn main() {
         .manage(sounds::IdeasState::default())
         .manage(musicgen::MusicState::default())
         .manage(update::UpdateState::default())
+        .manage(intros::IntroState::default())
         .manage(waiting::WaitingState::default())
         .manage(closing::ClosingState::default())
         .on_window_event(closing::heard)
@@ -710,6 +717,7 @@ fn main() {
             film::allow_folders(app.handle());
             mcp::start_if_enabled(app.handle());
             update::tidy(app.handle());
+            intros::begin(app.handle());
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())

@@ -23,7 +23,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    ApiError, AppState, IDENTIFIER, OpenProject, autosave, crew, export, jobs, sounds, waiting,
+    ApiError, AppState, IDENTIFIER, OpenProject, autosave, crew, export, intros, jobs, sounds,
+    waiting,
 };
 
 /// Fixed so a client configuration keeps working between runs.
@@ -160,6 +161,7 @@ pub(crate) fn studio(app: &AppHandle) -> Result<Arc<Studio>, ApiError> {
             .app_data_dir()
             .map_err(|_| internal("data dir"))?
             .join("intros"),
+        ready: intros::folder(app)?,
     };
     Ok(state
         .0
@@ -187,7 +189,7 @@ fn config_path(app: &AppHandle) -> Result<PathBuf, ApiError> {
     Ok(dir.join("mcp.json"))
 }
 
-fn internal(what: &str) -> ApiError {
+pub(crate) fn internal(what: &str) -> ApiError {
     ApiError {
         code: "mcp_failed".into(),
         message: what.into(),

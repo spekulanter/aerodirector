@@ -99,6 +99,10 @@ export const appEngine: Engine = {
   changeReady: (id, about) => nothing(commands.introChange(id, about)),
   deleteReady: (id) => nothing(commands.introDelete(id)),
   showHiddenReady: () => nothing(commands.introsRestore()),
+  removeReady: (id, quality) => nothing(commands.introRemove(id, quality)),
+  readyFetching: () => commands.introsFetching(),
+  fetchReady: (keys) => told(commands.introsFetch(keys)),
+  stopFetching: () => told(commands.introsStop()),
   history: async (steps) => screenOf(await told(commands.filmHistory(steps))),
 
   footage: async () => {

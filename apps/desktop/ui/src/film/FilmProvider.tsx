@@ -10,6 +10,8 @@ import type { Copied } from './edit.ts';
 import { copiedGraphic, isSamePlace, needsHold, putGraphic, withoutWaiting } from './graphics.ts';
 import { codeOf } from './engine.ts';
 import type { Engine, Ideas, Mix, Screen, Shelf } from './engine.ts';
+import { useFetching } from './fetching.ts';
+import type { Fetching } from './fetching.ts';
 import { linkShots } from './fromEngine.ts';
 import { clipAt, filmFrames, milliseconds, musicSpan } from './model.ts';
 import { cutMusicAt, followCuts, needsMix, pasteSounds, PLAIN, putPart, stretches } from './sounds.ts';
@@ -41,6 +43,8 @@ export interface FilmTools {
   /** Ready-made openings and closings. */
   ready: Ready[];
   hiddenReady: number;
+  /** Videos of them on their way to this computer. */
+  fetching: Fetching;
   shelfReady: boolean;
   clock: Clock;
   length: number;
@@ -234,6 +238,12 @@ export function FilmProvider({ engine, first, at = 0, children }: { engine: Engi
   useEffect(() => {
     refreshShelf().catch(() => say({ text: 'Hudbu a štýly sa nepodarilo načítať.', tone: 'warn' }));
   }, [refreshShelf]);
+
+  const fetching = useFetching(
+    engine,
+    () => refreshShelf().catch(() => undefined),
+    (code) => say({ text: troubleText(code), tone: 'warn' }),
+  );
 
   const refreshSounds = useCallback(() => engine.sounds().then(setSounds), [engine]);
   const refreshIdeas = useCallback(() => engine.ideas().then(setIdeas), [engine]);
@@ -449,6 +459,7 @@ export function FilmProvider({ engine, first, at = 0, children }: { engine: Engi
       genres: shelf?.genres ?? [],
       ready: shelf?.ready ?? [],
       hiddenReady: shelf?.hidden ?? 0,
+      fetching,
       shelfReady: shelf !== null,
       clock,
       length,
@@ -546,7 +557,7 @@ export function FilmProvider({ engine, first, at = 0, children }: { engine: Engi
     };
     // `desk.version` stands for everything the desk holds.
   }, [
-    engine, film, videos, missing, shots, part, library, footage.pending, shelf, clock, length, video, marked, select, copied, apply,
+    engine, film, videos, missing, shots, part, library, footage.pending, shelf, fetching, clock, length, video, marked, select, copied, apply,
     canUndo, canRedo, revision, desk, desk.version, setFootage, jobs, refreshShelf, notice, sounds, accents, refreshSounds, ideas, refreshIdeas, mix,
     draftGraphic, keepGraphic, holds, aim,
   ]);

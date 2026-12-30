@@ -286,8 +286,24 @@ export interface Ready {
   name: string;
   about: string;
   role: 'intro' | 'outro';
+  /** The one it shows; null for those the person added. */
+  drone: Drone | null;
+  /** The sizes a built-in one can be had in, the smaller one first. */
+  sizes: ReadySize[];
   /** One the person added: addresses of its pictures and small video. */
-  own: { pictures: string[]; preview: string; milliseconds: number; title: ReadyTitle | null } | null;
+  own: { pictures: string[]; preview: string; milliseconds: number; quality: Quality; title: ReadyTitle | null } | null;
+}
+
+export type Drone = 'any' | 'mini3' | 'mini4' | 'mini5' | 'fimimini' | 'fimix8';
+
+/** 2560 or 3840 points wide. */
+export type Quality = '2k' | '4k';
+
+export interface ReadySize {
+  quality: Quality;
+  bytes: number;
+  /** Its video is on this computer. */
+  here: boolean;
 }
 
 /** Where and when the film's name stands in an opening. */

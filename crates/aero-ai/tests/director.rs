@@ -105,6 +105,7 @@ fn serve(session: ProjectSession, folder: &Folder) -> AeroMcp {
             sounds: folder.0.join("sounds"),
             templates: folder.0.join("templates"),
             intros: folder.0.join("intros"),
+            ready: folder.0.join("ready"),
         })),
     }))
 }

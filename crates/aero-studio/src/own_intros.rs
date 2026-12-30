@@ -3,8 +3,10 @@
 //! read.
 
 use crate::{
-    Studio, fingerprint,
-    intros::{Intro, Room, Source, built_in},
+    Studio,
+    catalogue::{Quality, is_built_in},
+    fingerprint,
+    intros::{Intro, Room, Source},
 };
 use aero_api::MediaRole;
 use aero_core::style::TitlePosition;
@@ -51,8 +53,15 @@ pub(crate) struct Own {
     /// See `Intro::into_film`. Kept by a ready-made opening that got other music.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub into_film: Option<u32>,
+    #[serde(default = "smaller")]
+    pub quality: Quality,
     #[serde(flatten)]
     pub about: IntroAbout,
+}
+
+/// All of them were this big before there was a choice.
+const fn smaller() -> Quality {
+    Quality::K2
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -194,8 +203,14 @@ impl Studio {
         std::fs::create_dir_all(&folder).map_err(|_| IntroTrouble::Disk)?;
         let id = new_id();
         let done = folder.join(format!("{id}.mp4"));
+        let (width, height) = Quality::K2.size();
+        let quality = if facts.width > width || facts.height > height {
+            Quality::K4
+        } else {
+            Quality::K2
+        };
         let made = self
-            .copy_intro(video, &done, facts.has_audio, num > 60 * den)
+            .copy_intro(video, &done, quality, facts.has_audio, num > 60 * den)
             .and_then(|()| self.picture_intro(&id, &done, milliseconds));
         if made.is_err() {
             self.forget_files(&id);
@@ -205,6 +220,7 @@ impl Studio {
         list.own.push(Own {
             id: id.clone(),
             milliseconds,
+            quality,
             into_film: (about.role == MediaRole::Intro)
                 .then(|| into_film(video))
                 .flatten()
@@ -248,7 +264,7 @@ impl Studio {
             self.forget_files(id);
             return Ok(());
         }
-        if !built_in().any(|i| i.id == id) {
+        if !is_built_in(id) {
             return Err(IntroTrouble::Unknown);
         }
         if !list.hidden.iter().any(|h| h == id) {
@@ -276,12 +292,14 @@ impl Studio {
         &self,
         from: &Path,
         to: &Path,
+        quality: Quality,
         has_sound: bool,
         fast: bool,
     ) -> std::io::Result<()> {
-        let mut filter = String::from(
-            "scale=2560:1440:force_original_aspect_ratio=decrease:force_divisible_by=2,\
-             pad=2560:1440:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p",
+        let (w, h) = quality.size();
+        let mut filter = format!(
+            "scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,\
+             pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p"
         );
         if fast {
             filter.push_str(",fps=60");

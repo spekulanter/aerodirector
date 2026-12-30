@@ -2,6 +2,17 @@
 
 Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)“ za dátumom vydá verziu, ktorú appka sama neponúka.
 
+## [Nevydané]
+
+### Pridané
+- **Intro Zblízka** s Mini 3, najdlhšie zo všetkých. Dron sa rozletí na diely a kým sa skladá, kamera letí pár milimetrov nad nimi: po vrtuli, do motora s medeným vinutím, dookola ramena, pomedzi čipy a po chrbte až ku kamere. Potom naraz odskočí na celý dron a vletí mu do objektívu, kde sa otvorí prvý záber tvojho filmu. Trvá asi 18 sekúnd, preto sa hodí skôr k dlhším filmom.
+- **Intrá v 4K.** Pri každom intre v Štúdiu vidíš, či je v 2K alebo 4K, a keď sú v ponuke obe, dá sa podľa toho filtrovať. Do filmu v nižšom rozlíšení si appka 4K intro sama zmenší.
+- **Intrá sa dajú zmazať z počítača** aj znova stiahnuť, po jednom alebo naraz pre celý dron. Filmom, v ktorých už sú, sa nič nestane.
+- **Inštalátor sa opýta, pre ktoré drony chceš intrá**: univerzálne, DJI Mini 3, Mini 4 Pro, Mini 5 Pro, Fimi X8 Mini a Fimi X8 SE. Vybrané si appka po spustení stiahne na pozadí.
+
+### Zmenené
+- Intrá už nie sú súčasťou inštalátora, preto je menší a nová verzia appky sa stiahne rýchlejšie. Po aktualizácii zo staršej verzie si appka raz stiahne všetky intrá.
+
 ## [0.4.1] - 2026-12-30
 
 ### Zmenené

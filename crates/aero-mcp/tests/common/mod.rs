@@ -77,6 +77,7 @@ impl TestHost {
                 sounds: place("sounds"),
                 templates: place("templates"),
                 intros: place("intros"),
+                ready: Path::new(env!("CARGO_MANIFEST_DIR")).join("../aero-studio/intros"),
             })),
             saved: Mutex::new(0),
             exports: Mutex::new(Vec::new()),

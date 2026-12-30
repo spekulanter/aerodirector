@@ -67,6 +67,7 @@
         "languages": [
           "Slovak"
         ],
+        "installerHooks": "installer/hooks.nsh",
         "customLanguageFiles": {
           "Slovak": "installer/Slovak.nsh"
         }

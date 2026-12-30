@@ -394,6 +394,7 @@ mod tests {
             sounds: folder.clone(),
             templates: folder.clone(),
             intros: folder.clone(),
+            ready: folder.clone(),
         });
         let wanted = [Wanted {
             turn: (false, false, Reverse(0)),

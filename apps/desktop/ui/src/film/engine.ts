@@ -24,7 +24,7 @@ import type {
 } from '../bindings.ts';
 import type { Activity } from '../ai/activity.ts';
 import type { AccentItem, SoundItem } from './sounds.ts';
-import type { Film, Genre, Graphic, GraphicKey, Ready, ReadyTitle, Shot, Template, Track, Video } from './model.ts';
+import type { Film, Genre, Graphic, GraphicKey, Quality, Ready, ReadyTitle, Shot, Template, Track, Video } from './model.ts';
 
 /** The open film as the app has it. */
 export interface Screen {
@@ -57,6 +57,16 @@ export interface Shelf {
   ready: Ready[];
   /** Built-in openings the person does not want to see. */
   hidden: number;
+}
+
+/** Videos of openings on their way to this computer, named like `svetlo@4k`. */
+export interface ReadyFetch {
+  now: string | null;
+  done: number;
+  bytes: number;
+  waiting: string[];
+  /** Why it stopped. What waits still does. */
+  trouble: string | null;
 }
 
 /** What the AI suggests; nothing of it is done yet. */
@@ -147,6 +157,13 @@ export interface Engine {
   /** An own one is deleted, a built-in one hidden. Films keep theirs. */
   deleteReady: (id: string) => Promise<void>;
   showHiddenReady: () => Promise<void>;
+  /** Delete the video of a built-in one from this computer, in one size or in
+   * both. Films keep theirs and it can be fetched again. */
+  removeReady: (id: string, quality: Quality | null) => Promise<void>;
+  readyFetching: () => Promise<ReadyFetch>;
+  /** Fetch these after those that wait already; with none, go on. */
+  fetchReady: (keys: string[]) => Promise<ReadyFetch>;
+  stopFetching: () => Promise<ReadyFetch>;
   /** Take back (negative) or repeat steps. */
   history: (steps: number) => Promise<Screen>;
 

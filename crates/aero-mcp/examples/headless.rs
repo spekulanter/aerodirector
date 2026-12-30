@@ -191,6 +191,7 @@ async fn main() -> Result<(), String> {
             sounds: folder.join("sounds"),
             templates: folder.join("templates"),
             intros: folder.join("intros"),
+            ready: Path::new(env!("CARGO_MANIFEST_DIR")).join("../aero-studio/intros"),
         })),
         jobs: Arc::default(),
         start: Instant::now(),

@@ -973,7 +973,7 @@ pub async fn film_edges(
     .await
 }
 
-fn intro_error(trouble: IntroTrouble) -> ApiError {
+pub(crate) fn intro_error(trouble: IntroTrouble) -> ApiError {
     let (code, message) = match trouble {
         IntroTrouble::TooLong => ("intro_too_long", "an opening has at most 30 seconds"),
         IntroTrouble::TooShort => ("intro_too_short", "an opening has at least 1 second"),

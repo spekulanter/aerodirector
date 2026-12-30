@@ -5,6 +5,7 @@ import { codeOf } from '../film/engine.ts';
 import type { ReadyAbout } from '../film/engine.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Ready, TitlePlace } from '../film/model.ts';
+import { megabytes, SIZE_NAME } from '../film/sizes.ts';
 import { titlePlaces, troubleText } from '../i18n/sk.ts';
 import { Button, Pick, Segment, Slider } from '../ui/parts.tsx';
 import { Window } from '../ui/Window.tsx';
@@ -47,16 +48,33 @@ export function IntroWindow({ work, onClose }: { work: IntroWork; onClose: () =>
   };
 
   if (work.what === 'one' && !own) {
+    const here = work.one.sizes.filter((s) => s.here);
     return (
       <Window title={work.one.name} about="Patrí k appke, preto sa nedá prepísať." onClose={onClose}>
         <p className="hint">
           Chceš ho inak? Vlož ho do prázdneho filmu, skráť ho, zrýchli, pridaj nápis alebo efekt a potom v záložke Intro zvoľ
           Uložiť film ako intro.
         </p>
+        {here.length > 0 && (
+          <p className="hint">
+            V počítači je v {here.map((s) => `${SIZE_NAME[s.quality]} (${megabytes(s.bytes)})`).join(' a ')}. Keď ho zmažeš, filmy, v ktorých
+            už je, ostanú celé a hocikedy si ho stiahneš znova.
+          </p>
+        )}
         <footer className="window-foot">
           <Button icon={<EyeOff />} disabled={busy} onClick={() => void act('Skryté. Vrátiš ho v záložke Intro.', () => engine.deleteReady(work.one.id))}>
             Skryť z ponuky
           </Button>
+          {here.map((s) => (
+            <Button
+              key={s.quality}
+              icon={<Trash2 />}
+              disabled={busy}
+              onClick={() => void act(`${work.one.name} v ${SIZE_NAME[s.quality]} je zmazané z počítača`, () => engine.removeReady(work.one.id, s.quality))}
+            >
+              Zmazať {SIZE_NAME[s.quality]} z počítača
+            </Button>
+          ))}
         </footer>
       </Window>
     );

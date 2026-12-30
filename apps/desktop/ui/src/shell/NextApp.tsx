@@ -16,6 +16,7 @@ import type { Engine, FilmCard, Screen } from '../film/engine.ts';
 import { FilmProvider, useFilm } from '../film/FilmProvider.tsx';
 import type { Notice } from '../film/FilmProvider.tsx';
 import type { Genre } from '../film/model.ts';
+import { useReadyVideo } from '../film/ready.ts';
 import { allDays } from '../film/titles.ts';
 import { troubleText, videosText, whoNames } from '../i18n/sk.ts';
 import { Player } from '../player/Player.tsx';
@@ -144,6 +145,7 @@ function Workspace({
   onSettings: (section: Section) => void;
 }) {
   const { engine, clock, film, desk, videos, tracks, templates, genres, whenMade, say } = useFilm();
+  const videoOf = useReadyVideo();
   const { card } = useCrew();
   const day = allDays(videos);
   const [mode, setMode] = useState<Mode>(left?.mode ?? 'quick');
@@ -264,8 +266,10 @@ function Workspace({
     setAtStake(0);
     const { signOff, date, ...rest } = wish;
     try {
+      const intro = rest.intro && (await videoOf(rest.intro));
+      const outro = rest.outro && (await videoOf(rest.outro));
       await desk.take(() =>
-        engine.make({ ...rest, subtitle: (date && day) || '', sign_off: signOff, template, music, variant: variant.current, replace_own }),
+        engine.make({ ...rest, intro, outro, subtitle: (date && day) || '', sign_off: signOff, template, music, variant: variant.current, replace_own }),
       );
       variant.current += 1;
       if (wish.music === 'auto' && tracks.length === 0) {

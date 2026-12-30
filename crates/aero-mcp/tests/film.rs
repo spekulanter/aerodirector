@@ -409,12 +409,13 @@ async fn a_ready_made_opening_has_no_text_and_stays_when_the_film_is_made_again(
 
     // The camera flies into the lens and the first shot appears there: the end
     // of the opening plays on under it.
-    for id in [
-        "dovnutra3",
-        "dovnutra4",
-        "dovnutra5",
-        "dovnutra8mini",
-        "dovnutra8se",
+    for (id, long) in [
+        ("makro3", 19.88),
+        ("dovnutra3", 11.8),
+        ("dovnutra4", 11.8),
+        ("dovnutra5", 11.8),
+        ("dovnutra8mini", 11.8),
+        ("dovnutra8se", 11.8),
     ] {
         good(&c, "set_intro", json!({ "intro": id })).await;
         let film = good(&c, "get_project", json!({})).await;
@@ -425,7 +426,7 @@ async fn a_ready_made_opening_has_no_text_and_stays_when_the_film_is_made_again(
         let first = number(&film["clips"][1]["seconds"]);
         assert!((flight - first.min(1.4)).abs() < 0.05, "{flight} {first}");
         let opening = number(&film["clips"][0]["seconds"]);
-        assert!((opening + flight - 11.8).abs() < 0.05, "{opening} {flight}");
+        assert!((opening + flight - long).abs() < 0.05, "{opening} {flight}");
         // The name waits until the camera is through the lens.
         assert_eq!(film["titles"].as_array().unwrap().len(), 1, "{film}");
         assert_eq!(film["titles"][0]["text"], "Druhý let");
@@ -472,8 +473,8 @@ async fn a_ready_made_opening_has_no_text_and_stays_when_the_film_is_made_again(
     );
     assert_eq!(film["titles"][0]["text"], "Tretí let");
     // Every change of an edge is one step: 4 before the long openings, then 6
-    // of 8 s, 5 into the lens, the closing, the name and this one.
-    assert_eq!(film["undo_depth"], 4 + 6 + 5 + 1 + 1 + 1);
+    // of 8 s, 6 into the lens, the closing, the name and this one.
+    assert_eq!(film["undo_depth"], 4 + 6 + 6 + 1 + 1 + 1);
     ct.cancel();
 }
 

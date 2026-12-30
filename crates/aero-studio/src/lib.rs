@@ -7,6 +7,7 @@
 
 mod accents;
 mod cards;
+mod catalogue;
 mod checks;
 mod footage;
 mod graphics;
@@ -21,10 +22,11 @@ mod video;
 
 pub use accents::AccentCard;
 pub use cards::{ActCard, FootageCards, ShotCard, TemplateCard, TrackCard};
+pub use catalogue::{Drone, Quality, ReadyFile, offered_files, ready_files};
 pub use checks::{Check, check_film, shot_of};
 pub use footage::Footage;
 pub use graphics::Held;
-pub use intros::{EdgeOrder, Intro, IntroCard, OwnCard, ReadyEdges, Room, ready_id};
+pub use intros::{EdgeOrder, Intro, IntroCard, OwnCard, ReadyEdges, Room, SizeCard, ready_id};
 pub use making::{FilmBase, FilmOrder, MusicChoice, TemplateChoice};
 pub use music::{MusicError, Recipe, Track, store_in_library};
 pub use own_intros::{IntroAbout, IntroTrouble, NamePlace};
@@ -52,6 +54,8 @@ pub struct Places {
     /// Ready-made openings and closings that films use. Films keep pointing
     /// here, so this is no cache.
     pub intros: PathBuf,
+    /// Videos of the built-in openings and closings the person wants to have.
+    pub ready: PathBuf,
 }
 
 pub struct Studio {

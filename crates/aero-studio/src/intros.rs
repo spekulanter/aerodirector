@@ -1,7 +1,11 @@
 //! Ready-made openings and closings: a drone on black with its own sound. They
 //! belong to the program; a film uses a copy as an ordinary clip at its edge.
 
-use crate::{Studio, own_intros::NamePlace};
+use crate::{
+    Studio,
+    catalogue::{Drone, Quality, ReadyFile, drone_of, id_and_quality, offered_files, ready_files},
+    own_intros::NamePlace,
+};
 use aero_api::{
     ArrangedClip, ArrangedTitle, Arrangement, Edges, MediaDescriptor, MediaRole, ProjectSession,
     Resolution, SessionError,
@@ -20,7 +24,6 @@ use aero_planner::{FilmApplyError, FilmError, FilmPlan, settle_graphics, settle_
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
-    io::Write,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex, atomic::AtomicBool},
@@ -39,8 +42,11 @@ pub struct Room {
 
 #[derive(Clone, Debug)]
 pub(crate) enum Source {
-    /// Part of the program.
-    Inside(&'static [u8]),
+    /// One that belongs to the program.
+    Ready(&'static ReadyFile),
+    /// The same, but none of its videos is on this computer.
+    Away,
+    /// Added by the person.
     File(PathBuf),
 }
 
@@ -63,169 +69,11 @@ impl Intro {
     pub const fn is_own(&self) -> bool {
         matches!(self.source, Source::File(_))
     }
-}
 
-struct BuiltIn {
-    id: &'static str,
-    name: &'static str,
-    about: &'static str,
-    role: MediaRole,
-    into_film: Option<u32>,
-    video: &'static [u8],
-}
-
-macro_rules! ready {
-    ($id:literal, $name:literal, $role:ident, $about:literal) => {
-        ready!($id, $name, $role, $about, None)
-    };
-    ($id:literal, $name:literal, $role:ident, $about:literal, $into:expr) => {
-        BuiltIn {
-            id: $id,
-            name: $name,
-            about: $about,
-            role: MediaRole::$role,
-            into_film: $into,
-            video: include_bytes!(concat!("../intros/", $id, ".mp4")),
-        }
-    };
-}
-
-/// How long the camera flies through the lens at the end of `dovnutra`.
-const INTO_LENS: Option<u32> = Some(1400);
-
-static INTROS: [BuiltIn; 19] = [
-    ready!(
-        "svetlo",
-        "Svetlo",
-        Intro,
-        "Svetlo prejde po drone v tme a rozžiari ho."
-    ),
-    ready!(
-        "nalet",
-        "Nálet",
-        Intro,
-        "Dron priletí z diaľky rovno do kamery."
-    ),
-    ready!(
-        "objektiv",
-        "Objektív",
-        Intro,
-        "Priblíženie až do objektívu a cvaknutie spúšte."
-    ),
-    ready!(
-        "start",
-        "Štart",
-        Intro,
-        "Vrtule sa roztočia a dron vzlietne, pohľad zhora."
-    ),
-    ready!(
-        "prelet",
-        "Prelet",
-        Intro,
-        "Dron preletí okolo a nechá za sebou svetelnú stopu."
-    ),
-    ready!(
-        "suciastky",
-        "Súčiastky",
-        Intro,
-        "Dron sa rozletí na súčiastky, spomalí a zloží sa späť."
-    ),
-    ready!(
-        "stavebnica",
-        "Stavebnica",
-        Intro,
-        "Mini 3 rozložený na stole, diely sa zdvihnú a zložia dron."
-    ),
-    ready!(
-        "rontgen",
-        "Röntgen",
-        Intro,
-        "Lúč svetla prejde po Mini 3 a ukáže, čo má vnútri."
-    ),
-    ready!(
-        "vrstvy",
-        "Vrstvy",
-        Intro,
-        "Mini 4 Pro sa rozostúpi na vrstvy a v rytme zapadne späť."
-    ),
-    ready!(
-        "skladacka",
-        "Skladačka",
-        Intro,
-        "Mini 5 Pro sa zloží z dielov, ktoré krúžia okolo objektívu."
-    ),
-    ready!(
-        "roztiahnutie8mini",
-        "Roztiahnutie Fimi Mini",
-        Intro,
-        "Červený Fimi X8 Mini sa roztiahne do šírky na diely a stlačí sa späť."
-    ),
-    ready!(
-        "roztiahnutie8se",
-        "Roztiahnutie Fimi X8 SE",
-        Intro,
-        "Fimi X8 SE sa roztiahne do šírky na diely a stlačí sa späť."
-    ),
-    ready!(
-        "dovnutra3",
-        "Cez objektív Mini 3",
-        Intro,
-        "Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.",
-        INTO_LENS
-    ),
-    ready!(
-        "dovnutra4",
-        "Cez objektív Mini 4 Pro",
-        Intro,
-        "Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.",
-        INTO_LENS
-    ),
-    ready!(
-        "dovnutra5",
-        "Cez objektív Mini 5 Pro",
-        Intro,
-        "Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.",
-        INTO_LENS
-    ),
-    ready!(
-        "dovnutra8mini",
-        "Cez objektív Fimi Mini",
-        Intro,
-        "Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.",
-        INTO_LENS
-    ),
-    ready!(
-        "dovnutra8se",
-        "Cez objektív Fimi X8 SE",
-        Intro,
-        "Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.",
-        INTO_LENS
-    ),
-    ready!(
-        "odlet",
-        "Odlet",
-        Outro,
-        "Dron odlieta do diaľky, ostane po ňom svetielko."
-    ),
-    ready!(
-        "zotmenie",
-        "Zotmenie",
-        Outro,
-        "Vrtule sa zastavia a svetlá zhasnú."
-    ),
-];
-
-pub(crate) fn built_in() -> impl Iterator<Item = Intro> {
-    INTROS.iter().map(|i| Intro {
-        id: i.id.into(),
-        name: i.name.into(),
-        about: i.about.into(),
-        role: i.role,
-        into_film: i.into_film,
-        // They suit every film because nothing is written in them.
-        title: None,
-        source: Source::Inside(i.video),
-    })
+    /// Whether its video is on this computer.
+    pub const fn is_here(&self) -> bool {
+        !matches!(self.source, Source::Away)
+    }
 }
 
 /// An opening or closing the way the screen shows it.
@@ -236,8 +84,22 @@ pub struct IntroCard {
     pub name: String,
     pub about: String,
     pub role: MediaRole,
+    /// The one it shows; nothing for those of the person.
+    pub drone: Option<Drone>,
+    /// The size a built-in one can be had in, and those that are here.
+    pub sizes: Vec<SizeCard>,
     /// Added by the person, with pictures and a small video of its own.
     pub own: Option<OwnCard>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SizeCard {
+    pub quality: Quality,
+    #[cfg_attr(feature = "specta", specta(type = u32))]
+    pub bytes: u64,
+    /// It is on this computer.
+    pub here: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -246,6 +108,7 @@ pub struct OwnCard {
     pub pictures: Vec<String>,
     pub preview: String,
     pub milliseconds: u32,
+    pub quality: Quality,
     pub title: Option<NamePlace>,
 }
 
@@ -254,12 +117,12 @@ impl Studio {
     fn all_intros(&self) -> Vec<Intro> {
         let folder = self.own_folder();
         let own = self.own_list().own;
-        built_in()
+        self.built_in()
             .chain(own.iter().map(|o| o.intro(&folder)))
             .collect()
     }
 
-    /// Those the person can choose from.
+    /// Those the person can choose from, also when the video is still away.
     pub fn intros(&self) -> Vec<Intro> {
         let hidden = self.own_list().hidden;
         let mut all = self.all_intros();
@@ -281,9 +144,23 @@ impl Studio {
                         pictures: pictures.iter().map(|p| text(p)).collect(),
                         preview: text(&preview),
                         milliseconds: o.milliseconds,
+                        quality: o.quality,
                         title: o.about.title,
                     }
                 }),
+                drone: drone_of(&i.id),
+                sizes: ready_files()
+                    .iter()
+                    .filter(|f| f.id == i.id)
+                    .map(|f| SizeCard {
+                        quality: f.quality,
+                        bytes: f.bytes,
+                        here: self.ready_here(f),
+                    })
+                    .filter(|s| {
+                        s.here || offered_files().any(|o| o.id == i.id && o.quality == s.quality)
+                    })
+                    .collect(),
                 id: i.id,
                 name: i.name,
                 about: i.about,
@@ -348,13 +225,20 @@ impl Studio {
                 return Ok(Wanted::Without);
             }
             let fitting = || all.iter().filter(|i| i.role == role);
-            let intro = fitting()
-                .find(|i| i.id.eq_ignore_ascii_case(name))
+            let (id, size) = id_and_quality(name);
+            let mut intro = fitting()
+                .find(|i| i.id.eq_ignore_ascii_case(id))
+                .cloned()
                 .ok_or_else(|| {
                     let ids: Vec<&str> = fitting().map(|i| i.id.as_str()).collect();
                     format!("unknown {name:?}; use {} or none", ids.join(", "))
                 })?;
-            Ok(Wanted::Ready(Box::new(self.intro_video(intro, rate)?)))
+            if size.is_some() && !intro.is_own() {
+                intro.source = self
+                    .ready_file(&intro.id, size)
+                    .map_or(Source::Away, Source::Ready);
+            }
+            Ok(Wanted::Ready(Box::new(self.intro_video(&intro, rate)?)))
         };
         Ok(ReadyEdges {
             intro: wanted(&order.intro, MediaRole::Intro)?,
@@ -370,9 +254,18 @@ impl Studio {
         let (num, den) = rate.fps();
         // A copy of an opening that has changed since, for example its sound, is
         // not used for new films; those that have it keep it.
-        let name = match &intro.source {
-            Source::Inside(video) => format!("{}-{num}-{den}-{:08x}", intro.id, mark(video)),
-            Source::File(_) => format!("{}-{num}-{den}", intro.id),
+        let (name, from) = match &intro.source {
+            Source::Ready(file) => (
+                format!("{}-{num}-{den}-{}", intro.id, file.mark()),
+                self.ready_path(file),
+            ),
+            Source::File(path) => (format!("{}-{num}-{den}", intro.id), path.clone()),
+            Source::Away => {
+                return Err(format!(
+                    "{} is not on this computer; the person can fetch it in the studio, under Intro",
+                    intro.id
+                ));
+            }
         };
         let mut shelf = self
             .intros
@@ -390,7 +283,7 @@ impl Studio {
         if !path.is_file() {
             let part = folder.join(format!("{name}.part.mp4"));
             std::fs::create_dir_all(folder)
-                .and_then(|()| self.convert(intro, (num, den), &part))
+                .and_then(|()| self.convert(&from, (num, den), &part))
                 .and_then(|()| std::fs::rename(&part, &path))
                 .map_err(|e| format!("the opening: {e}"))?;
         }
@@ -425,7 +318,7 @@ impl Studio {
         Ok(ready)
     }
 
-    fn convert(&self, intro: &Intro, (num, den): (i64, i64), to: &Path) -> std::io::Result<()> {
+    fn convert(&self, from: &Path, (num, den): (i64, i64), to: &Path) -> std::io::Result<()> {
         // Every second or every frame of 60; other rates blend neighbours.
         let whole = [30, 60].iter().any(|n| (num - n * den).abs() * 100 < num);
         let filter = if whole {
@@ -435,31 +328,21 @@ impl Studio {
         };
         let try_with = |encoder: &[&str]| -> std::io::Result<bool> {
             let mut command = quiet_command(&self.places.ffmpeg);
-            command.args(["-v", "error", "-y"]);
-            match &intro.source {
-                Source::Inside(_) => command.args(["-f", "mp4", "-i", "pipe:0"]),
-                Source::File(path) => command
-                    .args(["-protocol_whitelist", "file", "-i"])
-                    .arg(path),
-            };
-            let mut child = command
+            let done = command
+                .args(["-v", "error", "-nostdin", "-y"])
+                .args(["-protocol_whitelist", "file", "-i"])
+                .arg(from)
                 .arg("-vf")
                 .arg(format!("{filter},format=yuv420p"))
                 .args(encoder)
                 .args(["-c:a", "copy", "-movflags", "+faststart"])
                 .args(["-video_track_timescale", &num.to_string()])
                 .arg(to)
-                .stdin(Stdio::piped())
+                .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .spawn()?;
-            if let Some(mut stdin) = child.stdin.take()
-                && let Source::Inside(video) = &intro.source
-            {
-                // It may stop reading early; its exit code tells.
-                let _ = stdin.write_all(video);
-            }
-            Ok(child.wait()?.success())
+                .status()?;
+            Ok(done.success())
         };
         let card = [
             "-c:v",
@@ -601,13 +484,6 @@ fn begin_in_lens(
         title.at = title.at + added - taken;
     }
     true
-}
-
-/// Tells one version of a built-in video from another (FNV-1a).
-fn mark(video: &[u8]) -> u32 {
-    video.iter().fold(0x811C_9DC5, |hash, byte| {
-        (hash ^ u32::from(*byte)).wrapping_mul(0x0100_0193)
-    })
 }
 
 /// Which ready-made opening or closing this video is.
@@ -1103,47 +979,5 @@ mod tests {
         };
         assert!(!fix(vec![shorter, shot(3, 60)]).0);
         assert!(!fix(vec![opening, in_lens(shot(2, 90), 42), shot(4, 30)]).0);
-    }
-
-    #[test]
-    fn a_changed_opening_is_told_from_its_old_copy() {
-        assert_eq!(mark(b"a"), 0xE40C_292C);
-        let marks: std::collections::BTreeSet<u32> = INTROS.iter().map(|i| mark(i.video)).collect();
-        assert_eq!(marks.len(), INTROS.len());
-    }
-
-    /// Mean brightness of the first and of the last frame, 0 to 255.
-    fn edges_of(path: &Path) -> (u64, u64) {
-        let mut command = quiet_command(aero_media::tools::ffmpeg());
-        command.args(["-v", "error", "-i"]).arg(path);
-        command.args(["-vf", "scale=32:18,format=gray", "-f", "rawvideo", "-"]);
-        let pixels = command.output().unwrap().stdout;
-        let mean = |frame: &[u8]| frame.iter().map(|p| u64::from(*p)).sum::<u64>() / 576;
-        (mean(&pixels[..576]), mean(&pixels[pixels.len() - 576..]))
-    }
-
-    #[test]
-    fn every_opening_is_dark_at_its_edges_and_has_sound_and_pictures() {
-        let folder = std::env::temp_dir().join(format!("aero-openings-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let shown =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/ui/public/intros");
-        for intro in &INTROS {
-            for n in 0..4 {
-                assert!(shown.join(format!("{}-{n}.jpg", intro.id)).is_file());
-            }
-            assert!(shown.join(format!("{}.mp4", intro.id)).is_file());
-            if !aero_media::tools::are_there() {
-                continue;
-            }
-            let path = folder.join(format!("{}.mp4", intro.id));
-            std::fs::write(&path, intro.video).unwrap();
-            let facts = aero_media::import::probe_facts(&path).unwrap();
-            assert_eq!((facts.width, facts.height), (2560, 1440), "{}", intro.id);
-            assert!(facts.has_audio, "{}", intro.id);
-            let (first, last) = edges_of(&path);
-            assert!(first < 6 && last < 6, "{} {first} {last}", intro.id);
-        }
-        std::fs::remove_dir_all(&folder).unwrap();
     }
 }
