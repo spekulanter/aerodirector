@@ -208,4 +208,8 @@ the request changed.
 - **Codex through the same panel** (2026-12-28): "put a circle around the building with the blue
   roof, call it Dielňa, and let the shot from above run fast, slow, fast" ended with the circle on
   the right roof, following it, and a curve of its own. It used `grid` to find the place.
-- **Not tried yet:** Claude Code in any way (it was not signed in), and Codex through `--mcp`.
+- **Claude through the panel, with a learnt style** (2026-12-31): "a film of 60 seconds the way I
+  like it" read the guide `taste`, took the template `moj-styl` by itself and ended with seven shots
+  of 6 to 11 seconds; GPT watched and listened to it, and Claude moved the party onto the high point
+  of the music.
+- **Not tried yet:** Codex through `--mcp`.

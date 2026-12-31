@@ -397,7 +397,7 @@ mod tests {
         assert!(ids("2026-12-30T10:00").is_empty());
         assert_eq!(
             ids("2026-12-30T10:00 fimix8"),
-            ["roztiahnutie8se", "dovnutra8se"]
+            ["roztiahnutie8se", "makro8se", "dovnutra8se"]
         );
         let all = ids("any mini3 mini4 mini5 fimimini fimix8");
         assert_eq!(all.len(), offered_files().count());

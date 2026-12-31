@@ -3,12 +3,20 @@
     "2k": {
       "bytes": 6746325,
       "sha256": "33276951d7bb613f258371c6a4bb8afba148dc0aa644db35f7afa70017baa473"
+    },
+    "4k": {
+      "bytes": 9694112,
+      "sha256": "69693ab8d5b296a921f8539876b64a745e93ce2a0a1ca052ab9366b3fc86f6aa"
     }
   },
   "dovnutra4": {
     "2k": {
       "bytes": 7051015,
       "sha256": "9ee3c5ec00af21746cdda36b66ce112ce0f87abafe0ecb5fb481e2a9995b488f"
+    },
+    "4k": {
+      "bytes": 10041240,
+      "sha256": "992951da83ce7b9cad49c748e47cb633ad34b0778bdfebd9d95202ba96019438"
     }
   },
   "dovnutra5": {
@@ -37,6 +45,36 @@
     "4k": {
       "bytes": 29563210,
       "sha256": "a59b8ee72bedbea8ddc9e448b0ef3e1e72fdd45c39bd359353bb8cb35edd4b61"
+    }
+  },
+  "makro3b": {
+    "2k": {
+      "bytes": 28033629,
+      "sha256": "19b738893b8658f28f63dd36b3ca22e5f1a82da7893ceae278b2c99c7e808259"
+    },
+    "4k": {
+      "bytes": 56195616,
+      "sha256": "2db7a498b8014710cdfc40c5b1bacba3187f7ebf903be8fa5ccd05fef61fc4c4"
+    }
+  },
+  "makro8mini": {
+    "2k": {
+      "bytes": 26562554,
+      "sha256": "d71ff89d6e85e7b9d62d83b9e00eb9317105928789fbde7f05e8bcc9733ec2a9"
+    },
+    "4k": {
+      "bytes": 48430418,
+      "sha256": "5ce4762bff58df1af5281eeba8dfacbb2825b080092bfe282e7633be2df2b1b2"
+    }
+  },
+  "makro8se": {
+    "2k": {
+      "bytes": 26253303,
+      "sha256": "c0d77ab09fe8c2c3bd353743067d2f98472283d93f39b431846ec79e77b22372"
+    },
+    "4k": {
+      "bytes": 49747399,
+      "sha256": "8615eed81681524061486075c1c423dbd2218673e1b8f58343fdd05002316bdb"
     }
   },
   "nalet": {
