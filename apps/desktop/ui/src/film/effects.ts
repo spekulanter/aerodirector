@@ -2,7 +2,7 @@
 // everything it did can be seen and changed in the panel afterwards.
 
 import { change, setSpeed } from './edit.ts';
-import { placed, toFrames } from './model.ts';
+import { edgesOf, placed, toFrames } from './model.ts';
 import type { Clip, Film, Ramp, Video } from './model.ts';
 import { EFFECTS } from '../player/effects.ts';
 import type { Effect, Motion } from '../player/effects.ts';
@@ -133,6 +133,20 @@ export function applyRecipe(
     }
     return change(next, id, values);
   }, film);
+}
+
+/** How long the transition into a clip may be, in frames: up to half of the
+ * shorter clip. Null for the flight through the lens of a ready-made opening
+ * or closing, whose picture goes with it. */
+export function joinRange(film: Film, id: string, video: (id: number) => Video | undefined): { min: number; max: number } | null {
+  const index = film.clips.findIndex((c) => c.id === id);
+  const clip = film.clips[index];
+  const before = film.clips[index - 1];
+  if (!clip || !before) return null;
+  const { intro, outro } = edgesOf(film, video);
+  if (clip.transition.startsWith('lens') && [...intro, ...outro].some((c) => c.id === before.id || c.id === id)) return null;
+  const min = 4;
+  return { min, max: Math.max(min + 1, Math.floor(Math.min(clip.frames, before.frames) / 2)) };
 }
 
 /** The clip whose start is the cut nearest to `frame`. */

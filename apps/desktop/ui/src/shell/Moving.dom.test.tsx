@@ -39,6 +39,24 @@ test('dragging that begins on a transition button moves through the film too', a
   layout.mockRestore();
 });
 
+test('the end of a transition is dragged on the timeline', async () => {
+  const user = await studio();
+  const text = () => lanes().querySelector<HTMLElement>('.blend-end')!.title;
+  const before = text();
+  const press = (from: number, to: number) => {
+    fireEvent.pointerDown(lanes().querySelector('.blend-end')!, { button: 0, clientX: from });
+    fireEvent.pointerMove(window, { clientX: to });
+  };
+  press(500, 100);
+  // The length is shown while the person drags; the shortest one can still be seen.
+  expect(lanes().querySelector('.blend-end output')).toHaveTextContent('0,1 s');
+  fireEvent.pointerUp(window, { clientX: 100 });
+  await waitFor(() => expect(lanes().querySelector('.blend-end output')).toBeNull());
+  expect(text()).toContain('0,1 s');
+  await user.click(screen.getByRole('button', { name: /^Späť/ }));
+  await waitFor(() => expect(text()).toBe(before));
+});
+
 test('the grip of a clip carries it to another place', async () => {
   const user = await open();
   await user.click(clips()[0]!);

@@ -14,7 +14,7 @@
     { "id": "tools", "name": "Nástroje osi", "in": ["studio"], "what": "Rozdeliť záber, kopírovať, vložiť, odstrániť. Magnet prichytáva strihy na rytmus hudby, vpravo je priblíženie osi." },
     { "id": "row-titles", "name": "Nápisy", "in": ["studio"], "row": true, "what": "Názov filmu a texty v obraze. Ťahaním ich posunieš, ťahaním za kraj predĺžiš." },
     { "id": "row-graphics", "name": "Grafika", "in": ["studio"], "row": true, "what": "Značky, šípky a popisy, ktoré sa držia miesta v obraze." },
-    { "id": "row-video", "name": "Video", "in": ["studio"], "row": true, "what": "Zábery idú za sebou zľava doprava. Ťahaním ich presunieš, ťahaním za kraj skrátiš. Krúžok medzi nimi je prechod." },
+    { "id": "row-video", "name": "Video", "in": ["studio"], "row": true, "what": "Zábery idú za sebou zľava doprava. Ťahaním ich presunieš, ťahaním za kraj skrátiš. Krúžok medzi nimi je prechod, zvislou čiarkou na jeho konci mu ťahaním zmeníš dĺžku." },
     { "id": "row-music", "name": "Hudba", "in": ["studio"], "row": true, "what": "Hudba filmu. Ťahaním bielej čiary meníš hlasitosť, čiarky pod ňou sú údery rytmu." },
     { "id": "row-sounds", "name": "Zvuky", "in": ["studio"], "row": true, "what": "Modré sú zvuky k videu: auto, vtáky, voda. Fialové sú švihy a údery na strihoch. Každý sa drží svojho záberu alebo strihu a chodí s ním." },
     { "id": "side", "name": "Vlastnosti", "in": ["studio"], "what": "Klikni na čokoľvek na osi a tu to upravíš: dĺžku, rýchlosť, farby, text. Keď nie je nič vybrané, platí to pre celý film. Vedľa je karta Režisér, kde píšeš AI." },
@@ -80,7 +80,7 @@
     },
     {
       "id": "join", "group": 1, "ask": "Vložiť prechod medzi zábery", "words": "prelinanie strih efekt medzi transition",
-      "steps": [{ "place": "joins", "do": "Klikni na krúžok medzi dvoma zábermi a vyber prechod. Jedným tlačidlom ho dáš aj na všetky strihy." }]
+      "steps": [{ "place": "joins", "do": "Klikni na krúžok medzi dvoma zábermi a vyber prechod. Jedným tlačidlom ho dáš aj na všetky strihy. V Štúdiu ho predĺžiš potiahnutím čiarky, pri ktorej na časovej osi končí." }]
     },
     {
       "id": "speed", "group": 1, "ask": "Spomaliť alebo zrýchliť záber", "words": "rychlost slow motion ramp krivka spomalenie zrychlenie",

@@ -570,6 +570,11 @@ html.next #storage-calc-root { display: none; }
 .title-block small { margin-left: 8px; color: var(--faint); font-size: 12px; }
 .clip-name svg { width: 11px; height: 11px; margin-right: 4px; vertical-align: -1px; }
 .blend { position: absolute; inset: 0 auto 0 0; z-index: 1; background: linear-gradient(to top right, rgb(255 255 255 / 30%) 49.5%, transparent 50.5%); }
+/* the end of a transition; a short one leaves room for the edge of its clip */
+.blend-end { position: absolute; z-index: 3; top: 0; bottom: 0; width: 13px; margin-left: -4px; cursor: ew-resize; touch-action: none; }
+.blend-end::before { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; border-radius: 1px; background: rgb(255 255 255 / 55%); }
+.blend-end:is(:hover, .held)::before { left: 2px; width: 4px; background: var(--accent); }
+.blend-end output { position: absolute; z-index: 5; top: 4px; left: 12px; padding: 1px 7px; border-radius: 6px; background: var(--accent); color: var(--accent-ink); font: 500 12.5px Barlow, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .edge { position: absolute; z-index: 3; top: 0; bottom: 0; width: 9px; cursor: ew-resize; touch-action: none; }
 .edge.start { left: 0; } .edge.end { right: 0; }
 .edge:hover, .chosen > .edge { background: var(--accent); opacity: 0.9; width: 5px; }

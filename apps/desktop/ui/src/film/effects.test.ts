@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { applyRecipe, nearestCut, RECIPES } from './effects.ts';
+import { applyRecipe, joinRange, nearestCut, RECIPES } from './effects.ts';
 import { filmFrames, placed } from './model.ts';
 import type { Clip, Film, Video } from './model.ts';
 import { NO_ADJUST } from '../player/grade.ts';
@@ -63,4 +63,14 @@ test('the nearest cut is found from both sides', () => {
   assert.equal(nearestCut(sampleFilm, third!.at - 1), third!.clip.id);
   assert.equal(nearestCut(sampleFilm, filmFrames(sampleFilm)), sampleFilm.clips.at(-1)!.id);
   assert.equal(nearestCut({ ...sampleFilm, clips: sampleFilm.clips.slice(0, 1) }, 0), null);
+});
+
+test('a transition takes at most half of the shorter clip, a flight through the lens keeps its length', () => {
+  const [first, second] = sampleFilm.clips as [Clip, Clip];
+  assert.equal(joinRange(sampleFilm, first.id, video), null, 'nothing comes before the first clip');
+  assert.deepEqual(joinRange(sampleFilm, second.id, video), { min: 4, max: Math.floor(first.frames / 2) });
+  const through: Film = { ...sampleFilm, clips: [first, { ...second, transition: 'lens', transitionFrames: 42 }] };
+  assert.ok(joinRange(through, second.id, video), 'between two shots it is like any other');
+  const opening = (id: number) => (id === first.video ? { ...video(id)!, role: 'intro' as const } : video(id));
+  assert.equal(joinRange(through, second.id, opening), null);
 });

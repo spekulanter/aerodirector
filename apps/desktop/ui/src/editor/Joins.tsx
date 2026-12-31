@@ -6,7 +6,7 @@ import type { PointerEvent as Pointer } from 'react';
 import { createPortal } from 'react-dom';
 import { Blend, Plus, X } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
-import { applyRecipe } from '../film/effects.ts';
+import { applyRecipe, joinRange } from '../film/effects.ts';
 import { change } from '../film/edit.ts';
 import { bodyOf, placed } from '../film/model.ts';
 import { secondsText } from '../player/clock.ts';
@@ -79,7 +79,7 @@ function JoinWindow({ spot, onClose }: { spot: Spot; onClose: () => void }) {
   const cuts = bodyOf(film, video).slice(1).map((c) => c.id);
   const pictures = usePictures(clip);
   const show = useShown();
-  const longest = Math.max(5, Math.floor(Math.min(clip.frames, film.clips[index - 1]?.frames ?? clip.frames) / 2));
+  const range = joinRange(film, clip.id, video);
 
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
@@ -144,12 +144,13 @@ function JoinWindow({ spot, onClose }: { spot: Spot; onClose: () => void }) {
           }}
         />
       </div>
-      {clip.transitionFrames > 0 && (
+      {clip.transitionFrames > 0 && !range && <p className="hint">Prelet objektívom trvá tak dlho ako v intre alebo závere, aby obraz sedel.</p>}
+      {clip.transitionFrames > 0 && range && (
         <Slider
           label="Dĺžka prechodu"
-          min={4}
-          max={longest}
-          neutral={Math.min(18, longest)}
+          min={range.min}
+          max={range.max}
+          neutral={Math.min(18, range.max)}
           value={clip.transitionFrames}
           text={(frames) => secondsText(frames, film.rate)}
           onChange={(transitionFrames) => apply('Dĺžka prechodu', (f) => change(f, clip.id, { transitionFrames }), { join: true })}

@@ -12,6 +12,7 @@ import { useThing } from '../ui/drag.tsx';
 import { clipAt } from '../film/model.ts';
 import type { Clip, FilmStyle, Title, TitleDecor, TitleRow, Video } from '../film/model.ts';
 import { arriving, change, changeAll, changeTitle, remove, setSpeed, slip, slowest, trim } from '../film/edit.ts';
+import { joinRange } from '../film/effects.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import type { ColorAdjust, Look } from '../player/grade.ts';
 import { secondsText } from '../player/clock.ts';
@@ -89,12 +90,13 @@ export function LookGrid({ value, picture, onChange, thing }: {
 }
 
 function ClipPanel({ clip, source }: { clip: Clip; source: Video }) {
-  const { film, apply, shot, rate, part: tab, openPart: setTab } = useFilm();
+  const { film, video, apply, shot, rate, part: tab, openPart: setTab } = useFilm();
   const seconds = (frames: number) => secondsText(frames, film.rate);
   const own = shot(clip.shot);
   const first = film.clips[0]?.id === clip.id;
   const set = (label: string, values: Partial<Clip>) => apply(label, (f) => change(f, clip.id, values), { join: true });
   const least = slowest(film, source);
+  const join = joinRange(film, clip.id, video);
   return (
     <>
       <header className="inspector-head">
@@ -187,12 +189,12 @@ function ClipPanel({ clip, source }: { clip: Clip; source: Video }) {
                   })
                 }
               />
-              {clip.transition !== 'none' && (
+              {clip.transition !== 'none' && join && (
                 <Slider
                   label="Dĺžka prechodu"
-                  min={4}
-                  max={Math.max(5, Math.floor(clip.frames / 2))}
-                  neutral={Math.min(18, Math.floor(clip.frames / 2))}
+                  min={join.min}
+                  max={join.max}
+                  neutral={Math.min(18, join.max)}
                   value={clip.transitionFrames}
                   text={seconds}
                   onChange={(transitionFrames) => set('Prechod', { transitionFrames })}

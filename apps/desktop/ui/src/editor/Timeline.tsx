@@ -5,7 +5,8 @@ import { useFilm } from '../film/FilmProvider.tsx';
 import type { Choose } from '../film/FilmProvider.tsx';
 import { musicSpan, placed, toFrames } from '../film/model.ts';
 import type { Clip, Film, Title } from '../film/model.ts';
-import { changeTitle, move, remove, trim } from '../film/edit.ts';
+import { change, changeTitle, move, remove, trim } from '../film/edit.ts';
+import { joinRange } from '../film/effects.ts';
 import { canLand, landingAt } from '../film/trial.ts';
 import type { Landing, Thing } from '../film/trial.ts';
 import { beatFrames } from '../film/sounds.ts';
@@ -28,6 +29,8 @@ const PULL = 8;
 type Drag =
   | { kind: 'trim'; id: string; edge: 'start' | 'end'; from: number; done: number }
   | { kind: 'move'; ids: string[]; by: number; gap: number }
+  /** The length of the transition into a clip. */
+  | { kind: 'join'; id: string; frames: number }
   | { kind: 'title'; id: string; from: number; at: number; frames: number; part: 'all' | 'start' | 'end' };
 
 /** Something from the library over the timeline. */
@@ -93,6 +96,25 @@ function Thumbs({ clip, wide, high }: { clip: Clip; wide: number; high: number }
         />
       ))}
     </span>
+  );
+}
+
+/** The transition into a clip as a slope over its beginning. Its end can be
+ * dragged; `frames` is its length meanwhile. */
+function Blending({ clip, frames, scale, onPress }: { clip: Clip; frames: number | null; scale: number; onPress: (e: Press) => void }) {
+  const { film, video } = useFilm();
+  const long = frames ?? clip.transitionFrames;
+  const text = `Prechod: ${transitions[clip.transition]}, ${secondsText(long, film.rate)}`;
+  const free = joinRange(film, clip.id, video) !== null;
+  return (
+    <>
+      <span className="blend" style={{ width: long * scale }} title={text} />
+      {free && (
+        <i className={`blend-end ${frames === null ? '' : 'held'}`} style={{ left: long * scale }} title={`${text}. ${t.drag}.`} onPointerDown={onPress}>
+          {frames !== null && <output>{secondsText(frames, film.rate)}</output>}
+        </i>
+      )}
+    </>
   );
 }
 
@@ -234,6 +256,33 @@ export function Timeline() {
       () => {
         setDrag(null);
         if (done !== 0) apply('Skrátiť záber', (f) => trim(f, clip.id, edge, wanted, source));
+      },
+    );
+  };
+
+  const pressJoin = (e: Press, clip: Clip, at: number) => {
+    e.stopPropagation();
+    const range = joinRange(film, clip.id, video);
+    if (e.button !== 0 || !range) return;
+    select(clip.id);
+    clock.pause();
+    const from = e.clientX;
+    let frames = clip.transitionFrames;
+    // Its middle shows the most of it.
+    const show = () => {
+      setDrag({ kind: 'join', id: clip.id, frames });
+      clock.seek(at + Math.floor(frames / 2));
+    };
+    show();
+    follow(
+      (m) => {
+        const wanted = pulled(at + clip.transitionFrames + (m.clientX - from) / scale) - at;
+        frames = Math.min(range.max, Math.max(range.min, wanted));
+        show();
+      },
+      () => {
+        setDrag(null);
+        if (frames !== clip.transitionFrames) apply('Dĺžka prechodu', (f) => change(f, clip.id, { transitionFrames: frames }));
       },
     );
   };
@@ -447,11 +496,7 @@ export function Timeline() {
                   <Thumbs clip={clip} wide={frames * scale} high={laneHigh} />
                   <SpeedCurve clip={clip} />
                   {clip.transitionFrames > 0 && (
-                    <span
-                      className="blend"
-                      style={{ width: clip.transitionFrames * scale }}
-                      title={`Prechod: ${transitions[clip.transition]}, ${secondsText(clip.transitionFrames, film.rate)}`}
-                    />
+                    <Blending clip={clip} frames={drag?.kind === 'join' && drag.id === clip.id ? drag.frames : null} scale={scale} onPress={(e) => pressJoin(e, clip, at)} />
                   )}
                   <span className="clip-name">
                     {clip.protected && <Lock />}
