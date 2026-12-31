@@ -119,6 +119,12 @@
       "sha256": "5017d658afca5b0d97cf1ce2e9c63dc76ba66538e6b8b6fda1fcd493fe0b0e2f"
     }
   },
+  "pristatie3": {
+    "4k": {
+      "bytes": 6824520,
+      "sha256": "f7e8ddec3f5424749fbc3d2d8e76623988f7cc9673ce8407638d6cd7a4c1355d"
+    }
+  },
   "rontgen": {
     "2k": {
       "bytes": 8244893,
