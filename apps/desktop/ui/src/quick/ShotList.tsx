@@ -79,7 +79,7 @@ export function ShotList({ onBring }: { onBring: (paths: string[]) => void }) {
   };
 
   return (
-    <section className="shots" aria-label={t.shots}>
+    <section className="shots" aria-label={t.shots} data-help="shots">
       <header>
         <h2>{t.shots}</h2>
         <span>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronLeft, LoaderCircle, Redo2, Settings, Undo2, Upload } from 'lucide-react';
+import { ChevronLeft, CircleHelp, LoaderCircle, Redo2, Settings, Undo2, Upload } from 'lucide-react';
 import type { JobStatus } from '../bindings.ts';
 import { codeOf } from '../film/engine.ts';
 import { runningJobs, useFilm } from '../film/FilmProvider.tsx';
@@ -105,12 +105,14 @@ export function TopBar({
   mode,
   onMode,
   onHome,
+  onHelp,
   onSettings,
   onExport,
 }: {
   mode: Mode;
   onMode: (mode: Mode) => void;
   onHome: () => void;
+  onHelp: () => void;
   onSettings: () => void;
   onExport: () => void;
 }) {
@@ -125,28 +127,35 @@ export function TopBar({
         <Name />
         <span className="saved">{saved ? t.saved : 'Ukladá'}</span>
       </div>
-      <Segment
-        big
-        label="Režim"
-        value={mode}
-        onChange={onMode}
-        options={[
-          { value: 'quick', text: t.quick },
-          { value: 'studio', text: t.studio },
-        ]}
-      />
+      <div data-help="mode">
+        <Segment
+          big
+          label="Režim"
+          value={mode}
+          onChange={onMode}
+          options={[
+            { value: 'quick', text: t.quick },
+            { value: 'studio', text: t.studio },
+          ]}
+        />
+      </div>
       <div className="topbar-side end">
         <Jobs onExport={onExport} />
-        <IconButton name={`${t.undo} (Ctrl+Z)`} onClick={undo} disabled={!canUndo}>
-          <Undo2 />
-        </IconButton>
-        <IconButton name={`${t.redo} (Ctrl+Y)`} onClick={redo} disabled={!canRedo}>
-          <Redo2 />
+        <span data-help="undo">
+          <IconButton name={`${t.undo} (Ctrl+Z)`} onClick={undo} disabled={!canUndo}>
+            <Undo2 />
+          </IconButton>
+          <IconButton name={`${t.redo} (Ctrl+Y)`} onClick={redo} disabled={!canRedo}>
+            <Redo2 />
+          </IconButton>
+        </span>
+        <IconButton name="Pomocník (F1)" onClick={onHelp}>
+          <CircleHelp />
         </IconButton>
         <IconButton name="Nastavenia" onClick={onSettings}>
           <Settings />
         </IconButton>
-        <Button tone="main" icon={<Upload />} onClick={onExport} disabled={film.clips.length === 0}>
+        <Button tone="main" icon={<Upload />} data-help="export" onClick={onExport} disabled={film.clips.length === 0}>
           {t.export}
         </Button>
       </div>

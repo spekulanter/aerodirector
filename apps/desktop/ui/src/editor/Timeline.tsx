@@ -14,6 +14,7 @@ import { graphicRows, GraphicsLane } from './GraphicsLane.tsx';
 import { MusicLane, SoundsLane, soundRows } from './SoundLanes.tsx';
 import { ClipMarks, marksText, SpeedCurve } from './ClipMarks.tsx';
 import { readyPictures } from '../film/ready.ts';
+import { placeOf } from '../help/places.ts';
 import { IconButton } from '../ui/parts.tsx';
 import { shotsText, t, titleAnimations, transitions } from '../i18n/sk.ts';
 
@@ -50,11 +51,11 @@ function Playhead({ wide }: { wide: number }) {
 }
 
 /** Pictures of a clip, repeated so that they never stretch. */
-function Thumbs({ clip, wide }: { clip: Clip; wide: number }) {
+function Thumbs({ clip, wide, high }: { clip: Clip; wide: number; high: number }) {
   const { shot, shots, video, ready } = useFilm();
   const own = shot(clip.shot) ?? shots.find((s) => s.video === clip.video);
   const pictures = own?.pictures ?? readyPictures(video(clip.video), ready);
-  const count = Math.max(1, Math.ceil(wide / 104));
+  const count = Math.max(1, Math.ceil(wide / Math.max(104, high * 1.4)));
   if (pictures.length === 0) return null;
   return (
     <span className="thumbs">
@@ -71,9 +72,9 @@ function Thumbs({ clip, wide }: { clip: Clip; wide: number }) {
 }
 
 /** The name of a lane and the way to put something into it. */
-function LaneHead({ icon, name, add, onAdd }: { icon: ReactNode; name: string; add: string; onAdd: () => void }) {
+function LaneHead({ help, icon, name, add, onAdd }: { help: string; icon: ReactNode; name: string; add: string; onAdd: () => void }) {
   return (
-    <span>
+    <span data-help={help} title={placeOf(help)?.what}>
       {icon}
       <b>{name}</b>
       <IconButton name={add} onClick={onAdd}>
@@ -101,6 +102,8 @@ export function Timeline() {
   const [zoom, setZoom] = useState(1);
   const [snap, setSnap] = useState(true);
   const [room, setRoom] = useState(1000);
+  /** Height of the lane with the pictures. */
+  const [laneHigh, setLaneHigh] = useState(74);
   const [drag, setDrag] = useState<Drag | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const track = tracks.find((m) => m.file === film.music?.file);
@@ -111,8 +114,15 @@ export function Timeline() {
 
   useEffect(() => {
     if (!scroller.current) return;
-    const watch = new ResizeObserver(([entry]) => entry && setRoom(entry.contentRect.width - 24));
+    const lane = scroller.current.querySelector('.video-lane');
+    const watch = new ResizeObserver((entries) => {
+      for (const { target, contentRect } of entries) {
+        if (target === lane) setLaneHigh(Math.round(contentRect.height));
+        else setRoom(contentRect.width - 24);
+      }
+    });
     watch.observe(scroller.current);
+    if (lane) watch.observe(lane);
     return () => watch.disconnect();
   }, []);
 
@@ -286,7 +296,7 @@ export function Timeline() {
       onWheel={onWheel}
       style={lanes}
     >
-      <div className="timeline-tools">
+      <div className="timeline-tools" data-help="tools">
         <IconButton name="Rozdeliť tu (S)" onClick={cut}>
           <Scissors />
         </IconButton>
@@ -329,12 +339,12 @@ export function Timeline() {
       </div>
       <div className="timeline-heads">
         <span />
-        <LaneHead icon={<Type />} name={t.titles} add="Pridať nápis" onAdd={() => openLibrary('titles')} />
-        {drawnRows.length > 0 && <LaneHead icon={<MapPin />} name="Grafika" add="Pridať grafiku" onAdd={() => openLibrary('graphics')} />}
-        <LaneHead icon={<FilmIcon />} name={t.video} add="Pridať záber" onAdd={() => openLibrary('shots')} />
-        <LaneHead icon={<Music />} name={t.music} add="Pridať hudbu" onAdd={() => openLibrary('music')} />
-        <LaneHead icon={<AudioLines />} name={t.sounds} add="Pridať zvuk k videu" onAdd={() => openLibrary('sounds')} />
-        <LaneHead icon={<Waves />} name="Zvuky strihu" add="Pridať zvuk strihu" onAdd={() => openLibrary('accents')} />
+        <LaneHead help="row-titles" icon={<Type />} name={t.titles} add="Pridať nápis" onAdd={() => openLibrary('titles')} />
+        {drawnRows.length > 0 && <LaneHead help="row-graphics" icon={<MapPin />} name="Grafika" add="Pridať grafiku" onAdd={() => openLibrary('graphics')} />}
+        <LaneHead help="row-video" icon={<FilmIcon />} name={t.video} add="Pridať záber" onAdd={() => openLibrary('shots')} />
+        <LaneHead help="row-music" icon={<Music />} name={t.music} add="Pridať hudbu" onAdd={() => openLibrary('music')} />
+        <LaneHead help="row-sounds" icon={<AudioLines />} name={t.sounds} add="Pridať zvuk k videu" onAdd={() => openLibrary('sounds')} />
+        <LaneHead help="row-accents" icon={<Waves />} name="Zvuky strihu" add="Pridať zvuk strihu" onAdd={() => openLibrary('accents')} />
       </div>
       <div className="timeline-scroll" ref={scroller}>
         <div
@@ -400,7 +410,7 @@ export function Timeline() {
                     }
                   }}
                 >
-                  <Thumbs clip={clip} wide={frames * scale} />
+                  <Thumbs clip={clip} wide={frames * scale} high={laneHigh} />
                   <SpeedCurve clip={clip} />
                   {clip.transitionFrames > 0 && (
                     <span

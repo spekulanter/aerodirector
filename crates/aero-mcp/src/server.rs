@@ -109,7 +109,7 @@ struct Nothing {}
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct GuideParams {
-    /// directing, taste, editing, graphics, templates, music, sounds or checking.
+    /// directing, taste, editing, graphics, templates, music, sounds, checking or app.
     topic: String,
 }
 
@@ -364,7 +364,7 @@ const TOOLS: &[Spec] = &[
     Spec {
         name: "guide",
         title: "Read a guide",
-        about: "Short guides for making a good film with these tools: directing (choosing and ordering shots; read it before the first film), taste (how this person likes their films, learnt from films they finished and from what they changed), editing (all steps of edit_film), graphics (moving marks, arrows, routes and numbers), templates (the list and how to write one), music, sounds, checking.",
+        about: "Short guides for making a good film with these tools: directing (choosing and ordering shots; read it before the first film), taste (how this person likes their films, learnt from films they finished and from what they changed), editing (all steps of edit_film), graphics (moving marks, arrows, routes and numbers), templates (the list and how to write one), music, sounds, checking, app (where things are on the person's screen and how the person does them; read it when they ask how or where).",
         read_only: true,
         schema: schema_of::<GuideParams>,
         run: |s, a| s.guide(&read::<GuideParams>(a)?),

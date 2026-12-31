@@ -393,7 +393,7 @@ export function Inspector({ onMusic }: { onMusic: (order: MusicOrder) => void })
   const graphic = film.graphics.find((x) => x.id === selected);
   const source = clip && video(clip.video);
   return (
-    <section className="inspector" aria-label="Vlastnosti">
+    <section className="inspector" aria-label="Vlastnosti" data-help="side">
       {clips.length > 1 ? (
         <ManyPanel clips={clips} ids={marked} />
       ) : clip && source ? (

@@ -87,7 +87,7 @@ export function Library({
   const [first] = useState<LibraryPart>(silent ? 'music' : 'shots');
   const tab = library ?? first;
   return (
-    <aside className="library" aria-label={t.library}>
+    <aside className="library" aria-label={t.library} data-help="library">
       <Segment
         label={t.library}
         value={tab === 'accents' ? 'sounds' : tab}

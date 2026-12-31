@@ -174,6 +174,10 @@ and an AI director that can do everything both can.
       `crates/aero-render/src/script.rs`); taking the nearest frame made the picture tremble.
 - [x] The person's own style, learnt from films they finished and from what they change (see
       [`AI_CONTROL.md`](AI_CONTROL.md)).
+- [x] A walk through each screen for the first time, a helper with a name on every part, how-to steps
+      that lead there, and parts of the screen that a person pulls larger. One file
+      (`apps/desktop/ui/src/help/help.json`) feeds the helper and the AI's guide `app`: change it
+      with the screen.
 - [ ] Films of ten minutes. Tried on 24 clips: up to about four minutes the film is as long as asked
       and passes the checks; longer ones stop at 80 shots and at five minutes of composed music, with
       one arc and one title. They need chapters, each with its own opening, high point and music.

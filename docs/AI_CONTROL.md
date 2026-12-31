@@ -62,7 +62,7 @@ AI through `guide {"topic":"taste"}`:
 
 | Tool | What it does |
 |---|---|
-| `guide` | Short guides: directing, taste (see below), editing, graphics, templates, music, sounds, checking |
+| `guide` | Short guides: directing, taste (see below), editing, graphics, templates, music, sounds, checking, app (where things are on the screen, made of the same file as the helper) |
 | `get_project` | Videos, film clip by clip, titles, colours, music, `revision` |
 | `look_at_footage` | A sheet with one picture per shot; with `shots`, several pictures of each |
 | `note_shots` | Rating, role and subject per shot, kept in the project |

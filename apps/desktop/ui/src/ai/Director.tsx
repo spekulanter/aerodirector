@@ -223,7 +223,7 @@ export function Director({ director, onCrew }: { director: DirectorState; onCrew
   const crew = card?.crew;
   const reviewer = crew && crew.review.who !== 'nobody' ? crew.review : undefined;
   return (
-    <section className="director" aria-label={t.director}>
+    <section className="director" aria-label={t.director} data-help="director">
       <header>
         <Clapperboard />
         <h2>{t.director}</h2>

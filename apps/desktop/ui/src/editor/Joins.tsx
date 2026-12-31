@@ -49,6 +49,7 @@ export function Joins({ wide, left, onDrag }: {
             style={{ left: left(at) }}
             aria-label={`Prechod medzi záberom ${index} a ${index + 1}: ${text}`}
             title={`Prechod: ${text}`}
+            data-help="joins"
             onPointerDown={(e) => {
               e.stopPropagation();
               onDrag?.(e);

@@ -94,8 +94,10 @@ export function Styles({
           onClick={() => onChange(template.id)}
           title={template.about}
         >
-          <Graded src={samples[i % Math.max(1, samples.length)]} look={template.look} strength={template.strength} />
-          <CutPattern template={template} />
+          <span className="style-picture">
+            <Graded src={samples[i % Math.max(1, samples.length)]} look={template.look} strength={template.strength} />
+            <CutPattern template={template} />
+          </span>
           <strong>{template.name}</strong>
           {suits.includes(template.id) && <em>K hudbe</em>}
         </button>

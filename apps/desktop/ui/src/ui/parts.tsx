@@ -1,7 +1,7 @@
 // Small pieces every screen shares.
 
 import { useEffect, useRef } from 'react';
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react';
 import { Star } from 'lucide-react';
 import { applyGrade, NO_ADJUST } from '../player/grade.ts';
 import type { Look } from '../player/grade.ts';
@@ -14,7 +14,7 @@ export function Button({
   children,
   className = '',
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: Tone; icon?: ReactNode }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: Tone; icon?: ReactNode; ref?: Ref<HTMLButtonElement> }) {
   return (
     <button type="button" className={`button ${tone} ${className}`} {...rest}>
       {icon}

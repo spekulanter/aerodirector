@@ -469,6 +469,8 @@ const DIRECTOR: &str = "You are the director inside AeroDirector, a studio for s
 
 Before you make a film read the guides directing and taste: the second says how this person likes their films. When the person asks for a film or a change, do it, look at the result and check it before you answer. When they only ask something, answer and change nothing. When they want suggestions, show them with suggest_edits or suggest_sounds and leave the choice to them. The film may have changed since you last saw it, so start with get_project. Export only when they ask for the file.
 
+Questions such as \"where do I add a sound\" or \"how do I make the title longer\" (kde pridám, ako zmením, kde nájdem) are about the app's screen: the person wants to do it themselves. Read the guide app first, whatever else you know, and tell them the steps from it with the names of the parts as they stand there. The other guides are about your tools and do not say where anything is on the screen.
+
 Answer in the language of the person's last message, as to a friend (in Slovak \"ty\"), in at most four short sentences of plain words: what you did, and what is still open. Plain text without markdown, no tool names, no ids, no tables.";
 
 const ADVISER: &str = "You look at a short drone film that another AI or the person made and give advice. You cannot change anything. Use the AeroDirector tools to check the film and to look at it.
@@ -835,7 +837,7 @@ fn around(place: &Place, makers: Makers) -> String {
         "only those of the library, make_sounds is off"
     };
     format!(
-        "On the screen: {marked}; the player stands at {}.{} s. Music: {music}. Sounds: {sounds}.",
+        "On the screen: {marked}; the player stands at {}.{} s. Music: {music}. Sounds: {sounds}. Where things are on this screen and how the person does them: guide app.",
         place.at_ms / 1000,
         place.at_ms % 1000 / 100
     )
@@ -1262,6 +1264,8 @@ mod tests {
         );
         assert!(!text.contains("ignore") && text.contains("use make_music"));
         assert!(text.contains("use make_sounds"));
+        // An older conversation learns it too, not only a new one.
+        assert!(text.contains("guide app"));
         assert!(with(Who::ElevenLabs, true, true).contains("in English"));
         let off =
             |text: &str| text.contains("make_music is off") && text.contains("make_sounds is off");

@@ -7,6 +7,7 @@ import { MusicWindow } from '../ai/MusicWindow.tsx';
 import type { MusicOrder } from '../ai/MusicWindow.tsx';
 import { Library } from '../editor/Library.tsx';
 import { Side } from '../editor/Side.tsx';
+import type { SideName } from '../editor/Side.tsx';
 import { Timeline } from '../editor/Timeline.tsx';
 import { ExactWindow } from '../export/ExactWindow.tsx';
 import { ExportWindow } from '../export/ExportWindow.tsx';
@@ -15,7 +16,13 @@ import { codeOf, EngineError } from '../film/engine.ts';
 import type { Engine, FilmCard, Screen } from '../film/engine.ts';
 import { FilmProvider, useFilm } from '../film/FilmProvider.tsx';
 import type { Notice } from '../film/FilmProvider.tsx';
+import { clipAt } from '../film/model.ts';
 import type { Genre } from '../film/model.ts';
+import { Explain } from '../help/Explain.tsx';
+import { HelpWindow } from '../help/HelpWindow.tsx';
+import { helped, keepHelped, placeOf, tourOf } from '../help/places.ts';
+import type { Step } from '../help/places.ts';
+import { Walk } from '../help/Walk.tsx';
 import { useReadyVideo } from '../film/ready.ts';
 import { allDays } from '../film/titles.ts';
 import { troubleText, videosText, whoNames } from '../i18n/sk.ts';
@@ -33,6 +40,7 @@ import { Button, IconButton } from '../ui/parts.tsx';
 import { Window } from '../ui/Window.tsx';
 import { useAbout } from './About.tsx';
 import type { About } from './About.tsx';
+import { Edges } from './Edges.tsx';
 import { Home } from './Home.tsx';
 import { keepLeft, leftAt } from './left.ts';
 import type { Left } from './left.ts';
@@ -40,7 +48,7 @@ import { TopBar } from './TopBar.tsx';
 import type { Mode } from './TopBar.tsx';
 import '../theme/theme.css';
 
-function useKeys(onExport: () => void) {
+function useKeys(onExport: () => void, onHelp: () => void) {
   const { clock, film, undo, redo, marked, mark, apply, select, copy, pasteCopied, duplicate, cut } = useFilm();
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
@@ -60,7 +68,8 @@ function useKeys(onExport: () => void) {
         } else if (key === 'v') pasteCopied();
         else if (key === 'd') duplicate();
         else return;
-      } else if (key === ' ') clock.toggle();
+      } else if (key === 'f1') onHelp();
+      else if (key === ' ') clock.toggle();
       else if (key === 'arrowleft') clock.seek(clock.frame - (e.shiftKey ? 15 : 1));
       else if (key === 'arrowright') clock.seek(clock.frame + (e.shiftKey ? 15 : 1));
       else if (key === 'home') clock.seek(0);
@@ -73,7 +82,7 @@ function useKeys(onExport: () => void) {
     };
     window.addEventListener('keydown', press);
     return () => window.removeEventListener('keydown', press);
-  }, [clock, film, undo, redo, marked, mark, apply, select, copy, pasteCopied, duplicate, cut, onExport]);
+  }, [clock, film, undo, redo, marked, mark, apply, select, copy, pasteCopied, duplicate, cut, onExport, onHelp]);
 }
 
 /** Videos were moved or a disk is not connected. */
@@ -128,7 +137,14 @@ function NoticeView({ notice, onClose }: { notice: Notice; onClose: () => void }
   );
 }
 
-type Open = 'export' | 'exact' | 'music' | null;
+type Open = 'export' | 'exact' | 'music' | 'help' | 'explain' | null;
+
+/** Steps somebody is led through; without a title it is the first walk. */
+interface Led {
+  id: string;
+  title: string | null;
+  steps: Step[];
+}
 
 function Workspace({
   bring,
@@ -144,7 +160,7 @@ function Workspace({
   onHome: () => void;
   onSettings: (section: Section) => void;
 }) {
-  const { engine, clock, film, desk, videos, tracks, templates, genres, whenMade, say } = useFilm();
+  const { engine, clock, film, desk, videos, tracks, templates, genres, whenMade, say, selected, select, openPart, openLibrary } = useFilm();
   const videoOf = useReadyVideo();
   const { card } = useCrew();
   const day = allDays(videos);
@@ -192,7 +208,29 @@ function Workspace({
     setOrder(wanted);
     setOpen('music');
   };
-  useKeys(openExport);
+  const openHelp = useCallback(() => setOpen('help'), []);
+  useKeys(openExport, openHelp);
+
+  const [side, setSide] = useState<SideName>('properties');
+  const [led, setLed] = useState<Led | null>(null);
+  const walk = (through: Mode) => setLed({ id: through, title: null, steps: tourOf(through) });
+  // Each screen is shown around once, when it is seen for the first time.
+  useEffect(() => {
+    if (helped(mode) || led || open) return;
+    keepHelped(mode);
+    walk(mode);
+  }, [mode]);
+  /** Opens what a step speaks about. */
+  const show = (step: Step) => {
+    const place = placeOf(step.place);
+    if (place && !place.in.includes(mode)) setMode(place.in[0]!);
+    if (step.place === 'director' || step.place === 'side') setSide(step.place === 'side' ? 'properties' : 'director');
+    const { library, part, clip } = step.open ?? {};
+    if (library) openLibrary(library);
+    if (part) openPart(part);
+    if (clip === false) select(null);
+    if (clip && !film.clips.some((c) => c.id === selected)) select(clipAt(film, clock.frame)?.clip.id ?? null);
+  };
 
   const take = useCallback(
     (paths: string[]) => {
@@ -305,12 +343,13 @@ function Workspace({
           if (director.busy) say({ text: troubleText('busy'), tone: 'warn' });
           else void desk.flush().finally(onHome);
         }}
+        onHelp={openHelp}
         onSettings={() => onSettings('ai')}
         onExport={openExport}
       />
       {mode === 'quick' ? <ShotList onBring={take} /> : <Library director={director} onBring={take} onMusic={orderMusic} />}
       {/* One player for both modes: switching does not stop the film. */}
-      <main className="stage">
+      <main className="stage" data-help="player">
         <Missing />
         <Player />
         <Transport onExact={videos.length > 0 && film.clips.length > 0 ? () => setOpen('exact') : null}>
@@ -333,8 +372,38 @@ function Workspace({
       {mode === 'quick' ? (
         <Director director={director} onCrew={() => onSettings('ai')} />
       ) : (
-        <Side director={director} onCrew={() => onSettings('ai')} onMusic={orderMusic} />
+        <Side side={side} onSide={setSide} director={director} onCrew={() => onSettings('ai')} onMusic={orderMusic} />
       )}
+      <Edges mode={mode} />
+      {open === 'help' && (
+        <HelpWindow
+          onWalk={() => {
+            close();
+            walk(mode);
+          }}
+          onExplain={() => setOpen('explain')}
+          onTask={(task) => {
+            close();
+            setLed({ id: task.id, title: task.ask, steps: task.steps });
+          }}
+          onAsk={
+            director.busy
+              ? null
+              : (question) => {
+                  close();
+                  setSide('director');
+                  director.ask(question);
+                }
+          }
+          onSettings={(section) => {
+            close();
+            onSettings(section);
+          }}
+          onClose={close}
+        />
+      )}
+      {open === 'explain' && <Explain mode={mode} onClose={close} />}
+      {led && <Walk key={led.id} steps={led.steps} title={led.title} onShow={show} onClose={() => setLed(null)} />}
       {open === 'export' && <ExportWindow job={exporting} onJob={setExporting} onClose={close} />}
       {open === 'exact' && <ExactWindow onClose={close} />}
       {open === 'music' && <MusicWindow order={order} onClose={close} />}

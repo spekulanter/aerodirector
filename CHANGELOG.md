@@ -5,6 +5,10 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 ## [Nevydané]
 
 ### Pridané
+- **Sprievodca prvými krokmi.** Keď prvý raz otvoríš Rýchly strih alebo Štúdio, appka ti po jednom ukáže, čo je na čo a odkiaľ začať. Dá sa preskočiť a kedykoľvek spustiť znova.
+- **Pomocník** pod otáznikom vpravo hore alebo pod klávesom F1. **Čo je čo** pomenuje každú časť obrazovky a po ukázaní myšou povie, na čo je. Pod otázkou **Čo chceš spraviť?** nájdeš návody, napríklad ako spomaliť záber alebo pridať zvuk auta, a tlačidlo **Ukáž mi to** ťa tam zavedie.
+- **Režisér poradí aj s appkou.** Spýtaj sa ho, kde čo nájdeš alebo ako sa niečo robí, a odpovie bez toho, aby film menil.
+- **Časti obrazovky si zväčšíš ťahaním za okraj:** ľavú so zábermi, pravú s AI aj spodnú s filmom. V širšej ľavej časti je vedľa seba viac záberov, vo vyššej spodnej sú väčšie obrázky. Rýchly strih a Štúdio si pamätajú každé svoje veľkosti, dvojklik na okraj vráti pôvodnú.
 - **Môj štýl.** Ukáž appke v nastaveniach hotové filmy, s ktorými máš radosť, a ona sa v nich pozrie, aké dlhé máš zábery, ako ich spájaš, ako letí kamera a či strihy sedia na hudbu. Podľa toho ti v Rýchlom strihu pribudne štýl **Môj štýl** a AI to vie pri každom filme. Učí sa aj z toho, čo vo filmoch od appky zmeníš a čo v nich pri exporte necháš: prechod, ktorý dávaš preč, ti prestane ponúkať. Všetko, čo sa naučila, vidíš napísané, dá sa to vypnúť po jednom aj celé zabudnúť. Môžeš k tomu dopísať vlastné slová.
 - **Intro Zblízka** s Mini 3. Dron sa rozletí na diely a kým sa skladá, kamera letí pár milimetrov nad nimi: po vrtuli, do motora s medeným vinutím, dookola ramena, pomedzi čipy a po chrbte až ku kamere. Potom naraz odskočí na celý dron a vletí mu do objektívu, kde sa otvorí prvý záber tvojho filmu. Trvá asi 18 sekúnd, preto sa hodí skôr k dlhším filmom.
 - **Intrá Dielik po dieliku** s Mini 3, Fimi X8 Mini a Fimi X8 SE. Kamera ide pomaly od súčiastky k súčiastke a pri každej zastávke niečo zapadne na miesto: medené cievky motora, svetielka, čipy, zlaté kolíky aj šošovky. Medzi zastávkami zrýchli a na konci vletí do objektívu. Trvajú asi 30 sekúnd.
@@ -20,6 +24,7 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 - **Inštalátor sa opýta, pre ktoré drony chceš intrá**: univerzálne, DJI Mini 3, Mini 4 Pro, Mini 5 Pro, Fimi X8 Mini a Fimi X8 SE. Vybrané si appka po spustení stiahne na pozadí.
 
 ### Zmenené
+- V Rýchlom strihu má každý riadok pod obrazom názov: **Film**, **Štýl** a **Možnosti**. Štýly už nevyzerajú ako časť filmu a rytmus strihu ukážu, až keď na ne prejdeš myšou.
 - Intrá už nie sú súčasťou inštalátora, preto je menší a nová verzia appky sa stiahne rýchlejšie. Po aktualizácii zo staršej verzie si appka raz stiahne všetky intrá.
 
 ### Opravené

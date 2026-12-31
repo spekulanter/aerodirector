@@ -4,7 +4,8 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterAll, afterEach, beforeAll, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, vi } from 'vitest';
+import { keepHelped } from '../help/places.ts';
 import { DEMO_APP, demoEngine, loadDemo } from './demo.ts';
 import { NextApp } from './NextApp.tsx';
 
@@ -26,6 +27,8 @@ beforeAll(() => {
     this.open = true;
   };
 });
+// Most tests are about people who know the app: nobody shows them around.
+beforeEach(() => (['quick', 'studio'] as const).forEach(keepHelped));
 afterEach(() => {
   cleanup();
   // How a film was left, and what new ones begin with.
@@ -36,7 +39,9 @@ afterAll(() => {
   vi.restoreAllMocks();
 });
 
-export async function open(only?: 'gpt' | 'claude') {
+/** `fresh` is somebody who sees the app for the first time. */
+export async function open(only?: 'gpt' | 'claude', fresh = false) {
+  if (fresh) localStorage.clear();
   const user = userEvent.setup();
   render(<NextApp engine={demoEngine(await loadDemo(), DEMO_APP, only)} />);
   await user.click(await screen.findByRole('button', { name: 'Pokračovať' }));

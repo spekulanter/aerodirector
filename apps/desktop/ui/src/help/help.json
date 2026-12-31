@@ -1,0 +1,178 @@
+{
+  "places": [
+    { "id": "mode", "name": "Rýchly strih a Štúdio", "in": ["quick", "studio"], "what": "Dva pohľady na ten istý film. V Rýchlom strihu ho appka zloží za teba, v Štúdiu si doladíš každý detail. Prepínať môžeš kedykoľvek, o nič neprídeš." },
+    { "id": "undo", "name": "Späť a Znova", "in": ["quick", "studio"], "what": "Vráti poslednú zmenu, tvoju aj od AI. Skúšať môžeš čokoľvek, vždy sa dá vrátiť." },
+    { "id": "export", "name": "Exportovať", "in": ["quick", "studio"], "what": "Uloží hotové video do počítača. Tu si vyberieš rozlíšenie, kvalitu a tvar obrazu." },
+    { "id": "player", "name": "Prehrávač", "in": ["quick", "studio"], "what": "Tu vidíš film tak, ako bude vyzerať. Medzerník ho pustí a zastaví, šípky posúvajú po obrázkoch." },
+    { "id": "shots", "name": "Zábery", "in": ["quick"], "what": "Appka prešla tvoje videá a vybrala z nich najlepšie miesta. Do filmu ich nemusíš dávať ručne. Ak chceš, klikni na záber na plus alebo ho potiahni do filmu." },
+    { "id": "strip", "name": "Film", "in": ["quick"], "what": "Toto je tvoj film od začiatku po koniec, každý obrázok je jeden záber. Ťahaním sa v ňom pohybuješ, kliknutím záber vyberieš. Krúžok medzi zábermi mení prechod." },
+    { "id": "styles", "name": "Štýl", "in": ["quick"], "what": "Šablóny strihu, nie sú to časti filmu. Každá strihá inak: pokojne, svižne, do rytmu. Vyber jednu, alebo to nechaj na AI." },
+    { "id": "wishes", "name": "Možnosti", "in": ["quick"], "what": "Dĺžka, tempo, hudba, intro a názov. Nič z toho nemusíš meniť, film vyjde aj bez toho." },
+    { "id": "make", "name": "Vytvoriť", "in": ["quick"], "what": "Jedným kliknutím zloží celý film zo záberov, podľa štýlu a možností vedľa. Keď sa ti nepáči, klikni znova a vyjde iný." },
+    { "id": "director", "name": "Režisér", "in": ["quick", "studio"], "what": "Sem píšeš AI vlastnými slovami, čo chceš: aký film, čo skrátiť, akú hudbu. Aj keď niečo nevieš nájsť, spýtaj sa tu." },
+    { "id": "library", "name": "Knižnica", "in": ["studio"], "what": "Odtiaľto berieš všetko, čo sa dá do filmu vložiť. Hore vyberieš druh a pod ním klikneš na to, čo chceš." },
+    { "id": "tools", "name": "Nástroje osi", "in": ["studio"], "what": "Rozdeliť záber, kopírovať, vložiť, odstrániť. Magnet prichytáva strihy na rytmus hudby, vpravo je priblíženie osi." },
+    { "id": "row-titles", "name": "Nápisy", "in": ["studio"], "row": true, "what": "Názov filmu a texty v obraze. Ťahaním ich posunieš, ťahaním za kraj predĺžiš." },
+    { "id": "row-graphics", "name": "Grafika", "in": ["studio"], "row": true, "what": "Značky, šípky a popisy, ktoré sa držia miesta v obraze." },
+    { "id": "row-video", "name": "Video", "in": ["studio"], "row": true, "what": "Zábery idú za sebou zľava doprava. Ťahaním ich presunieš, ťahaním za kraj skrátiš. Krúžok medzi nimi je prechod." },
+    { "id": "row-music", "name": "Hudba", "in": ["studio"], "row": true, "what": "Hudba filmu. Ťahaním bielej čiary meníš hlasitosť, čiarky pod ňou sú údery rytmu." },
+    { "id": "row-sounds", "name": "Zvuky", "in": ["studio"], "row": true, "what": "Čo by bolo v obraze počuť: auto, vtáky, voda, ľudia. Zvuk patrí k záberu a chodí s ním." },
+    { "id": "row-accents", "name": "Zvuky strihu", "in": ["studio"], "row": true, "what": "Švihy, nárasty a údery presne na strihoch. Film vďaka nim pôsobí živšie." },
+    { "id": "side", "name": "Vlastnosti", "in": ["studio"], "what": "Klikni na čokoľvek na osi a tu to upravíš: dĺžku, rýchlosť, farby, text. Keď nie je nič vybrané, platí to pre celý film. Vedľa je karta Režisér, kde píšeš AI." },
+    { "id": "joins", "name": "Prechod", "in": ["studio"], "map": false, "what": "Krúžok na každom strihu. Klikni naň a vyberieš, ako jeden záber prejde do druhého." },
+    { "id": "edges", "name": "Okraj časti", "in": ["quick", "studio"], "map": false, "what": "Každú časť obrazovky zväčšíš alebo zmenšíš ťahaním za jej okraj. Dvojklik na okraj vráti pôvodnú veľkosť." }
+  ],
+  "tours": {
+    "quick": ["shots", "strip", "styles", "wishes", "make", "director", "mode"],
+    "studio": ["library", "row-video", "joins", "row-music", "row-sounds", "side", "undo"]
+  },
+  "groups": ["Celý film", "Zábery a strih", "Hudba a zvuky", "Nápisy a grafika", "Vzhľad a efekty", "Nastavenia"],
+  "tasks": [
+    {
+      "id": "make", "group": 0, "ask": "Zložiť film jedným tlačidlom", "words": "vytvorit automaticky one tap zacat novy",
+      "steps": [
+        { "place": "styles", "do": "Vyber štýl. Keď nevieš ktorý, daj Nechaj na AI." },
+        { "place": "wishes", "do": "Nastav dĺžku. Ostatné môže ostať tak." },
+        { "place": "make", "do": "Klikni sem a film sa zloží sám." }
+      ]
+    },
+    {
+      "id": "ask-ai", "group": 0, "ask": "Povedať AI, čo chcem", "words": "claude gpt chat napisat reziser prosba",
+      "steps": [{ "place": "director", "do": "Napíš to bežnými slovami, napríklad „skráť začiatok“ alebo „viac hôr, menej domov“. Každá zmena sa dá vrátiť." }]
+    },
+    {
+      "id": "length", "group": 0, "ask": "Zmeniť dĺžku filmu", "words": "minuta sekundy kratsi dlhsi trvanie",
+      "steps": [
+        { "place": "wishes", "do": "Vyber dĺžku. Pod Iná napíšeš vlastný počet sekúnd." },
+        { "place": "make", "do": "Film sa zloží nanovo v novej dĺžke." }
+      ]
+    },
+    {
+      "id": "undo", "group": 0, "ask": "Vrátiť zmenu", "words": "spat pokazil zrusit undo ctrl z",
+      "steps": [{ "place": "undo", "do": "Šípka doľava vráti poslednú zmenu, šípka doprava ju dá znova. Funguje aj Ctrl+Z." }]
+    },
+    {
+      "id": "export", "group": 0, "ask": "Uložiť hotové video", "words": "export ulozit stiahnut youtube instagram rozlisenie 4k kvalita",
+      "steps": [{ "place": "export", "do": "Klikni sem, vyber rozlíšenie a kvalitu a daj exportovať. Vyberieš tu aj tvar na výšku alebo do štvorca." }]
+    },
+    {
+      "id": "add-shot", "group": 1, "ask": "Pridať záber do filmu", "words": "video vlozit klip dalsi",
+      "steps": [
+        { "place": "library", "open": { "library": "shots" }, "do": "Tu sú všetky zábery. Prejdi myšou ponad obrázok a uvidíš, čo na ňom je." },
+        { "place": "row-video", "do": "Potiahni záber sem, na miesto, kde má byť." }
+      ]
+    },
+    {
+      "id": "move-shot", "group": 1, "ask": "Zmeniť poradie záberov", "words": "presunut zoradit prehodit vymenit",
+      "steps": [{ "place": "row-video", "do": "Chyť záber a potiahni ho na iné miesto. Viac naraz označíš s klávesom Ctrl." }]
+    },
+    {
+      "id": "trim", "group": 1, "ask": "Skrátiť, predĺžiť alebo rozdeliť záber", "words": "orezat strihat rozstrihnut dlzka",
+      "steps": [
+        { "place": "row-video", "do": "Chyť kraj záberu a potiahni ho." },
+        { "place": "tools", "do": "Nožnice záber rozdelia tam, kde stojí prehrávač. Odstránenú časť zmaže kôš." }
+      ]
+    },
+    {
+      "id": "join", "group": 1, "ask": "Vložiť prechod medzi zábery", "words": "prelinanie strih efekt medzi transition",
+      "steps": [{ "place": "joins", "do": "Klikni na krúžok medzi dvoma zábermi a vyber prechod. Jedným tlačidlom ho dáš aj na všetky strihy." }]
+    },
+    {
+      "id": "speed", "group": 1, "ask": "Spomaliť alebo zrýchliť záber", "words": "rychlost slow motion ramp krivka spomalenie zrychlenie",
+      "steps": [
+        { "place": "row-video", "open": { "clip": true }, "do": "Klikni na záber, ktorý chceš zmeniť." },
+        { "place": "side", "open": { "clip": true, "part": "clip" }, "do": "Posuň Rýchlosť. Krivka pod ňou vie spomaliť len časť záberu." }
+      ]
+    },
+    {
+      "id": "lock", "group": 1, "ask": "Zamknúť záber, aby ho AI nemenila", "words": "ochrana zamok chranit",
+      "steps": [
+        { "place": "row-video", "open": { "clip": true }, "do": "Klikni na záber." },
+        { "place": "side", "open": { "clip": true, "part": "clip" }, "do": "Celkom dole je Zamknúť pred AI. Zábery, ktoré meníš ručne, sa zamknú samy." }
+      ]
+    },
+    {
+      "id": "own-music", "group": 2, "ask": "Pridať vlastnú hudbu", "words": "pesnicka skladba mp3 audio",
+      "steps": [
+        { "place": "library", "open": { "library": "music" }, "do": "Daj Pridať vlastnú a vyber súbor. Potom klikni na plus pri skladbe a pôjde do filmu." },
+        { "place": "row-music", "do": "Tu ju uvidíš. Hlasitosť zmeníš ťahaním čiary." }
+      ]
+    },
+    {
+      "id": "new-music", "group": 2, "ask": "Dať zložiť novú hudbu", "words": "gpt elevenlabs zaner generovat vyrobit",
+      "steps": [
+        { "place": "wishes", "do": "V poli Hudba vyber žáner alebo Zložiť novú. Novú od AI treba chvíľu počkať." },
+        { "place": "make", "do": "Film sa nastrihá do rytmu novej hudby." }
+      ]
+    },
+    {
+      "id": "sounds", "group": 2, "ask": "Pridať zvuk auta, vtákov alebo vody", "words": "zvuky ruch ohnostroj ludia vietor more dalsia stopa",
+      "steps": [
+        { "place": "library", "open": { "library": "sounds" }, "do": "Nájsť zvuky vo filme nechá AI vypísať, čo by bolo počuť. Vlastný súbor pridáš cez Pridať súbor." },
+        { "place": "row-sounds", "do": "Hotové zvuky sú v tomto riadku a držia sa svojho záberu." }
+      ]
+    },
+    {
+      "id": "accents", "group": 2, "ask": "Pridať švihy a údery na strihy", "words": "whoosh naraz zvuky strihu narast",
+      "steps": [
+        { "place": "library", "open": { "library": "accents" }, "do": "Trojuholník zvuk prehrá, kliknutie na názov ho dá na najbližší strih." },
+        { "place": "row-accents", "do": "Tu ich uvidíš a môžeš ich posunúť alebo zmazať." }
+      ]
+    },
+    {
+      "id": "title", "group": 3, "ask": "Pridať názov alebo nápis", "words": "titulok text pismo font datum nadpis animacia",
+      "steps": [
+        { "place": "library", "open": { "library": "titles" }, "do": "Klikni na písmo, ktoré sa ti páči. Nižšie je aj dátum natočenia a animácie." },
+        { "place": "row-titles", "do": "Nápis pribudne tu, na mieste prehrávača." },
+        { "place": "side", "open": { "side": "properties" }, "do": "Keď naň klikneš, prepíšeš text a zmeníš veľkosť, farbu aj miesto." }
+      ]
+    },
+    {
+      "id": "graphics", "group": 3, "ask": "Označiť miesto v obraze", "words": "sipka grafika popis kruh trasa znacka vzdialenost",
+      "steps": [
+        { "place": "library", "open": { "library": "graphics" }, "do": "Vyber značku, napríklad šípku alebo popis miesta." },
+        { "place": "player", "do": "Klikni v obraze na miesto. Značka sa ho bude držať, aj keď sa dron hýbe." }
+      ]
+    },
+    {
+      "id": "colors", "group": 4, "ask": "Zmeniť farby", "words": "filter jas kontrast ciernobiele sytost teple",
+      "steps": [{ "place": "side", "open": { "clip": false, "side": "properties" }, "do": "Vyber Farby filmu pre celý film. Pre jeden záber naň najprv klikni a otvor kartu Farby." }]
+    },
+    {
+      "id": "effects", "group": 4, "ask": "Pridať efekt, zoom alebo pohyb", "words": "priblizenie miniatura svetlo hotove efekty",
+      "steps": [
+        { "place": "row-video", "open": { "clip": true }, "do": "Klikni na záber, na ktorý má efekt ísť." },
+        { "place": "library", "open": { "library": "effects", "clip": true }, "do": "Podíď myšou na efekt a uvidíš ho na svojom zábere. Kliknutím ho použiješ." }
+      ]
+    },
+    {
+      "id": "intro", "group": 4, "ask": "Pridať intro alebo záver", "words": "zaciatok koniec dron uvod vlastne intro",
+      "steps": [{ "place": "library", "open": { "library": "intros" }, "do": "Trojuholník ukáže ukážku, kliknutie na intro ho dá do filmu. Dole pridáš aj vlastné z videa." }]
+    },
+    {
+      "id": "sizes", "group": 5, "ask": "Zväčšiť alebo zmenšiť časť obrazovky", "words": "okraj panel sirka vyska posunut roztiahnut miesto velkost rozlozenie",
+      "steps": [{ "place": "edges", "do": "Chyť okraj medzi časťami a potiahni ho. Takto zväčšíš aj ľavú a pravú stranu. Dvojklik vráti pôvodnú veľkosť." }]
+    },
+    {
+      "id": "taste", "group": 5, "ask": "Naučiť appku môj štýl", "words": "vkus vzor filmy ucenie trenovat",
+      "settings": "taste",
+      "steps": [{ "place": "styles", "do": "V nastaveniach otvor Môj štýl a ukáž appke svoje hotové filmy. Štýl potom nájdeš medzi ostatnými tu." }]
+    },
+    {
+      "id": "crew", "group": 5, "ask": "Vybrať, ktorá AI čo robí", "words": "model claude gpt codex prihlasit nastavenia zostatok elevenlabs",
+      "settings": "ai",
+      "steps": [{ "place": "director", "do": "Klikni hore v tomto paneli na názov modelu. Otvoria sa nastavenia, kde vyberieš, kto režíruje, kto skladá hudbu a kto film kontroluje." }]
+    }
+  ],
+  "keys": [
+    ["Medzerník", "Pustiť a zastaviť film"],
+    ["← →", "O obrázok späť a vpred, so Shiftom o pol sekundy"],
+    ["S", "Rozdeliť záber tam, kde stojí prehrávač"],
+    ["Delete", "Odstrániť vybrané"],
+    ["Ctrl+Z, Ctrl+Y", "Späť a znova"],
+    ["Ctrl+C, Ctrl+V", "Kopírovať a vložiť"],
+    ["Ctrl+D", "Zdvojiť vybrané"],
+    ["Ctrl+E", "Exportovať"],
+    ["F1", "Otvoriť tohto pomocníka"]
+  ]
+}
