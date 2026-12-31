@@ -30,6 +30,10 @@ const RELEASE: &str = "intra/";
 const STAND_IN: &str = "AERODIRECTOR_INTROS_STAND_IN";
 /// Written by the installer beside the program.
 const WISH: &str = "intros.txt";
+/// Where the installer puts videos that lay beside it in a folder `intra`,
+/// under the names they are published with. What is right there does not have
+/// to be fetched.
+const BESIDE: &str = "beside";
 
 pub(crate) fn folder(app: &AppHandle) -> Result<PathBuf, ApiError> {
     let data = app
@@ -211,6 +215,9 @@ fn work(state: &IntroState, studio: &Studio, (from, github): (&str, bool), mut c
             desk.kept.tidy(|f| studio.ready_here(f));
             let next = desk.kept.waiting.first().and_then(|key| file_of(key));
             let Some(file) = next.filter(|_| !desk.stop) else {
+                if desk.kept.waiting.is_empty() {
+                    let _ = std::fs::remove_dir_all(folder.join(BESIDE));
+                }
                 desk.now = None;
                 desk.working = false;
                 keep(folder, &desk.kept);
@@ -220,25 +227,30 @@ fn work(state: &IntroState, studio: &Studio, (from, github): (&str, bool), mut c
             desk.now = Some((file, 0));
             file
         };
+        let name = file.published_name();
+        let to = studio.ready_path(file);
+        let expected = Expected {
+            sum: &file.sum,
+            // One byte more tells a longer file from the right one.
+            most: file.bytes + 1,
+        };
+        let go_on = |done| {
+            let mut desk = state.desk();
+            desk.now = Some((file, done));
+            !desk.stop
+        };
+        let near = folder.join(BESIDE).join(&name);
         let ended = std::fs::create_dir_all(folder)
             .map_err(|_| Trouble::NoRoom)
-            .and_then(|()| download::http(github, Duration::from_secs(60 * 30)))
-            .and_then(|http| {
-                download::save(
-                    &http,
-                    &format!("{from}{}", file.published_name()),
-                    &studio.ready_path(file),
-                    &Expected {
-                        sum: &file.sum,
-                        // One byte more tells a longer file from the right one.
-                        most: file.bytes + 1,
-                    },
-                    |done| {
-                        let mut desk = state.desk();
-                        desk.now = Some((file, done));
-                        !desk.stop
-                    },
-                )
+            .and_then(|()| {
+                if let Ok(here) = std::fs::File::open(&near)
+                    && download::store(here, &to, &expected, go_on).is_ok()
+                {
+                    let _ = std::fs::remove_file(&near);
+                    return Ok(());
+                }
+                let http = download::http(github, Duration::from_secs(60 * 30))?;
+                download::save(&http, &format!("{from}{name}"), &to, &expected, go_on)
             });
         let mut desk = state.desk();
         desk.now = None;
@@ -303,6 +315,9 @@ pub(crate) fn begin(app: &AppHandle) {
     let mut kept = read(folder);
     let old = |f: &ReadyFile| studio.ready_path(f).is_file() && !studio.ready_here(f);
     kept.begin(&wish, |f| studio.ready_here(f), old);
+    if kept.waiting.is_empty() {
+        let _ = std::fs::remove_dir_all(folder.join(BESIDE));
+    }
     state.desk().kept = kept;
     let _ = start(app, &state);
 }
@@ -499,6 +514,24 @@ mod tests {
         studio.remove_ready("nalet", None).unwrap();
         assert!(!studio.ready_here(small("nalet")));
         assert!(studio.remove_ready("no-such", None).is_err());
+
+        // From the installer: the right one is taken, a wrong one is fetched, and
+        // what nobody asked for does not stay.
+        let near = place("ready").join(BESIDE);
+        let beside = |id: &str, body: &[u8]| {
+            std::fs::create_dir_all(&near).unwrap();
+            std::fs::write(near.join(small(id).published_name()), body).unwrap();
+        };
+        beside("prelet", &body("prelet"));
+        beside("nalet", b"something else");
+        beside("odlet", &body("odlet"));
+        state.desk().kept.waiting = ["prelet", "nalet"].map(|id| key(id, "2k")).into();
+        state.desk().stop = false;
+        state.desk().trouble = None;
+        work(&state, &studio, (&format!("{from}/"), false), || came += 1);
+        assert_eq!((came, state.told().trouble), (3, None));
+        assert!(studio.ready_here(small("prelet")) && studio.ready_here(small("nalet")));
+        assert!(!studio.ready_path(small("odlet")).exists() && !near.exists());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

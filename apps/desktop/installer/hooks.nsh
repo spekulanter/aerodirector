@@ -112,6 +112,12 @@
     ; Up to version 0.4.1 all of them were a part of the program.
     !insertmacro IntrosWrite "${INTROS_ALL}"
   ${EndIf}
+  ; Videos in a folder `intra` beside the installer do not have to be fetched. The
+  ; program looks at each of them first and takes only what it knows and wants.
+  ${If} ${FileExists} "$EXEDIR\intra\*.mp4"
+    CreateDirectory "$APPDATA\${BUNDLEID}\intros\ready\beside"
+    CopyFiles /SILENT "$EXEDIR\intra\*.mp4" "$APPDATA\${BUNDLEID}\intros\ready\beside"
+  ${EndIf}
 !macroend
 
 ; A newer installer that removes the old version first runs the uninstaller where
@@ -126,6 +132,7 @@
     Delete "$APPDATA\${BUNDLEID}\intros\ready\*-4k.mp4"
     Delete "$APPDATA\${BUNDLEID}\intros\ready\*.part"
     Delete "$APPDATA\${BUNDLEID}\intros\ready\list.json"
+    RMDir /r "$APPDATA\${BUNDLEID}\intros\ready\beside"
     RMDir "$APPDATA\${BUNDLEID}\intros\ready"
   ${EndIf}
 !macroend

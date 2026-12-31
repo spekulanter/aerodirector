@@ -66,18 +66,28 @@ pub(crate) struct Expected<'a> {
     pub most: u64,
 }
 
-/// Fetch `url` into `to`, through a file beside it that is gone when anything
-/// is wrong. `go_on` hears how much has come and may stop it.
+/// Fetch `url` into `to`. `go_on` hears how much has come and may stop it.
 pub(crate) fn save(
     http: &reqwest::blocking::Client,
     url: &str,
+    to: &Path,
+    expected: &Expected<'_>,
+    go_on: impl FnMut(u64) -> bool,
+) -> Result<(), Trouble> {
+    store(get(http, url)?, to, expected, go_on)
+}
+
+/// Write what is read into `to`, through a file beside it that is gone when
+/// anything is wrong.
+pub(crate) fn store(
+    from: impl Read,
     to: &Path,
     expected: &Expected<'_>,
     mut go_on: impl FnMut(u64) -> bool,
 ) -> Result<(), Trouble> {
     let part = to.with_extension("part");
     let ended = (|| {
-        let mut from = get(http, url)?.take(expected.most);
+        let mut from = from.take(expected.most);
         let mut file = std::fs::File::create(&part).map_err(|_| Trouble::NoRoom)?;
         let mut hash = Sha256::new();
         let mut piece = vec![0; 1 << 16];

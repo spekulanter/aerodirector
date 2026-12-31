@@ -11,6 +11,7 @@ program: people choose in the installer or in the Studio which ones they want, a
 - `files.json` is what the program knows: size and SHA-256 of every file. `python scripts/intros.py <folder with the
   4K files>` writes it, together with what the installer says beside each drone. `--publish <folder>` makes copies with
   the names they need in the release. A changed video gets a new name there; the old one stays for older programs.
+- An installer with those copies beside it in a folder `intra` hands them over, so nothing has to be fetched.
 - Only the biggest file of an opening is offered. It suits films of every size.
 
 `suciastky`, `stavebnica`, `rontgen`, `vrstvy`,
