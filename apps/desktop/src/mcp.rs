@@ -16,7 +16,7 @@ use aero_api::ProjectSession;
 use aero_mcp::{
     Activity, AppAddress, ExportOrder, Host, HostResult, Ideas, MusicOrder, ServeConfig, serve_http,
 };
-use aero_studio::{Places, SoundIdea, Studio};
+use aero_studio::{Left, Places, SoundIdea, Studio};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -80,8 +80,12 @@ impl Host for DesktopHost {
         let project = guard
             .as_mut()
             .ok_or("no project is open; the person has to open or create one in AeroDirector")?;
+        let before = Left::of(&project.session).map_err(|e| e.to_string())?;
         let outcome = op(&mut project.session)?;
         if outcome.changed {
+            if let Ok(studio) = studio(&self.app) {
+                studio.film_was_left(&before, &mut project.session);
+            }
             autosave(project).map_err(|e| format!("could not save the project: {}", e.code))?;
             let _ = self.app.emit("project-changed", ());
         }
@@ -162,6 +166,11 @@ pub(crate) fn studio(app: &AppHandle) -> Result<Arc<Studio>, ApiError> {
             .app_config_dir()
             .map_err(|_| internal("config dir"))?
             .join("templates"),
+        taste: app
+            .path()
+            .app_config_dir()
+            .map_err(|_| internal("config dir"))?
+            .join("taste"),
         intros: app
             .path()
             .app_data_dir()

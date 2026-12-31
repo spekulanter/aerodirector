@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager, State};
 use super::{
     ApiError, AppState, OpenProject,
     film::{fail, folder_name, name_of, with_project},
-    jobs,
+    jobs, taste,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -263,6 +263,7 @@ pub fn film_export(
     path: Option<String>,
 ) -> Result<u32, ApiError> {
     wish.checked()?;
+    taste::film_is_good(&app);
     let (path, replace) = match path {
         // The dialog of Windows has already asked about replacing.
         Some(path) => (PathBuf::from(path), true),

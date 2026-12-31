@@ -238,6 +238,11 @@ impl Studio {
         heard.into_iter().map(|(_, track)| track).collect()
     }
 
+    /// The rhythm of any file with sound, also of a video.
+    pub(crate) fn rhythm_of(&self, path: &Path) -> Option<Rhythm> {
+        self.listen(path)?.rhythm
+    }
+
     /// Listen to an audio file; `None` when it cannot be read.
     fn listen(&self, path: &Path) -> Option<Heard> {
         let store = self

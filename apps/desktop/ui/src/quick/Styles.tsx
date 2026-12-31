@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Fingerprint, Sparkles } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Template } from '../film/model.ts';
 import { Graded } from '../ui/parts.tsx';
@@ -32,9 +32,22 @@ export function CutPattern({ template }: { template: Template }) {
   );
 }
 
+/** The style learnt from the person's own films. */
+const OWN = 'moj-styl';
+
 /** `suits` are the styles that go with the chosen music. */
-export function Styles({ value, suits, onChange }: { value: string | null; suits: string[]; onChange: (id: string | null) => void }) {
-  const { templates, shots, film, shot } = useFilm();
+export function Styles({
+  value,
+  suits,
+  onChange,
+  onTeach,
+}: {
+  value: string | null;
+  suits: string[];
+  onChange: (id: string | null) => void;
+  onTeach: () => void;
+}) {
+  const { templates, shots, film, shot, shelfReady } = useFilm();
   /** Each style is shown on another good picture of this very footage. */
   const samples = useMemo(() => {
     const inFilm = film.clips.map((c) => shot(c.shot)).filter((s) => s !== undefined);
@@ -63,6 +76,14 @@ export function Styles({ value, suits, onChange }: { value: string | null; suits
         </span>
         <strong>{t.leaveToAi}</strong>
       </button>
+      {shelfReady && templates.every((template) => template.id !== OWN) && (
+        <button type="button" className="style own" onClick={onTeach} title="Ukáž appke filmy, s ktorými máš radosť, a bude strihať ako ty.">
+          <span className="style-ai">
+            <Fingerprint />
+          </span>
+          <strong>Môj štýl…</strong>
+        </button>
+      )}
       {templates.map((template, i) => (
         <button
           key={template.id}

@@ -19,6 +19,8 @@ import type {
   MusicWish,
   Place,
   SoundIdea,
+  TasteCard,
+  TasteWish,
   Who,
   Word,
 } from '../bindings.ts';
@@ -164,6 +166,13 @@ export interface Engine {
   /** Fetch these after those that wait already; with none, go on. */
   fetchReady: (keys: string[]) => Promise<ReadyFetch>;
   stopFetching: () => Promise<ReadyFetch>;
+  /** What the app knows about the person's taste. */
+  taste: () => Promise<TasteCard>;
+  /** Watch a finished film and learn from it; takes a while. */
+  learnFrom: (path: string) => Promise<TasteCard>;
+  setTaste: (wish: TasteWish) => Promise<TasteCard>;
+  /** One film, or null for everything. */
+  forgetTaste: (film: number | null) => Promise<TasteCard>;
   /** Take back (negative) or repeat steps. */
   history: (steps: number) => Promise<Screen>;
 

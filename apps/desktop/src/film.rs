@@ -24,8 +24,8 @@ use aero_core::{
 };
 use aero_planner::{Accents, Effects, FilmApplyError, Pace};
 use aero_studio::{
-    EdgeOrder, FilmBase, FilmOrder, FootageCards, IntroAbout, IntroCard, IntroTrouble, MusicChoice,
-    TemplateCard, TemplateChoice, TrackCard,
+    EdgeOrder, FilmBase, FilmOrder, FootageCards, IntroAbout, IntroCard, IntroTrouble, Left,
+    MusicChoice, TemplateCard, TemplateChoice, TrackCard,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -900,6 +900,7 @@ pub async fn film_make(app: AppHandle, wish: FilmWish) -> Result<FilmScreen, Api
             .find(|t| t.id == wish.template)
             .ok_or_else(|| fail("make_failed", "unknown template"))?
             .tuned(pace, effects);
+        let template = studio.to_taste(template);
         let order = FilmOrder {
             template: TemplateChoice::Own(Box::new(template)),
             seconds: Some(wish.seconds),
@@ -925,6 +926,7 @@ pub async fn film_make(app: AppHandle, wish: FilmWish) -> Result<FilmScreen, Api
             .plan(&order, &base, &shots, false)
             .map_err(|e| fail("make_failed", e))?;
         with_project(&state, |project| {
+            let before = Left::of(&project.session)?;
             let revision = ready
                 .put_film(&mut project.session, base.revision, &plan, true)
                 .map_err(|e| match e {
@@ -932,6 +934,7 @@ pub async fn film_make(app: AppHandle, wish: FilmWish) -> Result<FilmScreen, Api
                     FilmApplyError::Film(e) => fail("make_failed", e.to_string()),
                 })?;
             if revision != base.revision {
+                studio.film_was_left(&before, &mut project.session);
                 autosave(project)?;
             }
             allow_videos(&app, &project.session);

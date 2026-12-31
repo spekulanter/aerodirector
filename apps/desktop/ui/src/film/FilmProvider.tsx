@@ -176,7 +176,20 @@ function useMix(engine: Engine, wanted: boolean, revision: string, say: (notice:
 const NO_IDEAS: Ideas = { sounds: [], edits: [] };
 
 /** `at` is the frame the player begins at. */
-export function FilmProvider({ engine, first, at = 0, children }: { engine: Engine; first: Screen; at?: number; children: ReactNode }) {
+export function FilmProvider({
+  engine,
+  first,
+  at = 0,
+  taught = 0,
+  children,
+}: {
+  engine: Engine;
+  first: Screen;
+  at?: number;
+  /** Grows when the person's own style may have changed. */
+  taught?: number;
+  children: ReactNode;
+}) {
   const [notice, say] = useState<Notice | null>(null);
   const [desk] = useState(() => new Desk(engine, first, (code) => say({ text: troubleText(code), tone: 'warn' })));
   useSyncExternalStore(desk.listen, () => desk.version);
@@ -237,7 +250,7 @@ export function FilmProvider({ engine, first, at = 0, children }: { engine: Engi
   const refreshShelf = useCallback(() => engine.shelf().then(setShelf), [engine]);
   useEffect(() => {
     refreshShelf().catch(() => say({ text: 'Hudbu a štýly sa nepodarilo načítať.', tone: 'warn' }));
-  }, [refreshShelf]);
+  }, [refreshShelf, taught]);
 
   const fetching = useFetching(
     engine,

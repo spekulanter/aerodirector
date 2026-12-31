@@ -244,6 +244,63 @@ pub(crate) fn lengths(
     all
 }
 
+/// The shortest and the longest shot of runs taken from a model, in beats.
+pub(crate) fn own_bounds(phrases: &[Vec<u32>]) -> (usize, usize) {
+    let all = || phrases.iter().flatten().map(|b| *b as usize);
+    (all().min().unwrap_or(1), all().max().unwrap_or(usize::MAX))
+}
+
+/// Lengths of an act of `whole` beats from runs that a model film has, so that
+/// long and short follow each other as they do there.
+pub(crate) fn own_lengths(
+    phrases: &[Vec<u32>],
+    whole: usize,
+    (least, most): (usize, usize),
+    below: &mut impl FnMut(usize) -> usize,
+) -> Vec<usize> {
+    let mut all: Vec<usize> = Vec::new();
+    let mut left = whole;
+    let mut last = None;
+    while left > 0 && !phrases.is_empty() {
+        let index = another(phrases.len(), last, below);
+        last = Some(index);
+        let mut fitted = false;
+        for beats in &phrases[index] {
+            let beats = *beats as usize;
+            if beats > left {
+                break;
+            }
+            all.push(beats);
+            left -= beats;
+            fitted = true;
+        }
+        if !fitted {
+            break;
+        }
+    }
+    spread(&mut all, left);
+    at_least(&mut all, least);
+    at_most(&mut all, (least, most), false);
+    all
+}
+
+/// The same for exactly `count` shots.
+pub(crate) fn own_for_shots(
+    phrases: &[Vec<u32>],
+    count: usize,
+    below: &mut impl FnMut(usize) -> usize,
+) -> Vec<usize> {
+    let mut all = Vec::with_capacity(count);
+    let mut last = None;
+    while all.len() < count {
+        let index = another(phrases.len(), last, below);
+        last = Some(index);
+        all.extend(phrases[index].iter().map(|b| *b as usize));
+    }
+    all.truncate(count);
+    all
+}
+
 /// Beats that are left over make a shot of their own when there is none, and
 /// the longest one longer otherwise.
 fn spread(all: &mut Vec<usize>, left: usize) {
@@ -413,6 +470,22 @@ mod tests {
                 assert!(all.iter().all(|b| *b <= 12), "{rhythm:?} {whole}: {all:?}");
             }
         }
+    }
+
+    #[test]
+    fn runs_of_a_model_film_fill_an_act() {
+        let mut below = dice();
+        let phrases = vec![vec![20, 8, 14], vec![36], vec![6, 10, 10, 26]];
+        assert_eq!(own_bounds(&phrases), (6, 36));
+        for whole in 1..200 {
+            let all = own_lengths(&phrases, whole, (6, 36), &mut below);
+            assert_eq!(all.iter().sum::<usize>(), whole, "{all:?}");
+            assert!(
+                all.len() == 1 || all.iter().all(|b| (6..=41).contains(b)),
+                "{all:?}"
+            );
+        }
+        assert_eq!(own_for_shots(&phrases, 9, &mut below).len(), 9);
     }
 
     #[test]

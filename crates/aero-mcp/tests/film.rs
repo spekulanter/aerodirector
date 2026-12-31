@@ -4,9 +4,9 @@
 mod common;
 
 use aero_api::MediaRole;
-use aero_core::style::TitlePosition;
+use aero_core::{model::TransitionKind, style::TitlePosition};
 use aero_mcp::Host;
-use aero_studio::{IntroAbout, IntroTrouble, NamePlace};
+use aero_studio::{Finding, IntroAbout, IntroTrouble, NamePlace, TasteWish};
 use base64::Engine;
 use common::{ask, client, good, has_ffmpeg, real_host, refused, start};
 use serde_json::{Value, json};
@@ -749,5 +749,83 @@ async fn an_ai_marks_places_and_draws_its_own_speed() {
         let why = refused(&c, "edit_film", json!({"steps": [step]})).await;
         assert!(why.contains(part), "{why}");
     }
+    ct.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_person_changes_is_learnt_and_told_to_the_ai() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let host = real_host();
+    let (uri, ct) = start(host.clone()).await;
+    let c = client(&uri).await;
+    let nothing = ask(&c, "guide", json!({"topic": "taste"})).await;
+    assert!(
+        nothing.value.to_string().contains("Nothing is known"),
+        "{}",
+        nothing.value
+    );
+
+    let avoided = |f: &Finding| matches!(f, Finding::Avoids { kind, name, .. } if kind == "join" && name == "dissolve");
+    let learnt = || {
+        let known = host.studio.taste_card();
+        known.findings.into_iter().find(|f| avoided(&f.finding))
+    };
+    // The person takes the same transition out of one film after another.
+    for variant in 1..=4 {
+        if learnt().is_some() {
+            break;
+        }
+        let order = json!({"template": "pokojna-krajina", "seconds": 24, "music": "none", "variant": variant});
+        good(&c, "make_film", order).await;
+        let mut guard = host.session.lock().unwrap();
+        let session = guard.as_mut().unwrap();
+        let mut film = session.arrangement().unwrap();
+        let mut gone = 0;
+        for clip in &mut film.clips {
+            if clip.transition_kind == TransitionKind::Dissolve && clip.transition_frames > 0 {
+                clip.transition_frames = 0;
+                gone += 1;
+            }
+        }
+        assert!(gone > 0, "{film:?}");
+        let revision = session.revision_state().revision;
+        session.arrange(revision, &film).unwrap();
+        assert!(host.studio.film_is_good(session));
+        assert!(!host.studio.film_is_good(session), "nothing counts twice");
+        // Begin anew; an AI may not replace what the person changed.
+        let mut empty = session.arrangement().unwrap();
+        empty.clips.clear();
+        empty.titles.clear();
+        let revision = session.revision_state().revision;
+        session.arrange(revision, &empty).unwrap();
+    }
+    let found = learnt().unwrap_or_else(|| panic!("{:#?}", host.studio.taste_card()));
+
+    // From now on films do without it, and an AI knows.
+    let guide = ask(&c, "guide", json!({"topic": "taste"})).await;
+    assert!(
+        guide.value.to_string().contains("`dissolve`"),
+        "{}",
+        guide.value
+    );
+    let order =
+        json!({"template": "pokojna-krajina", "seconds": 24, "music": "none", "variant": 4});
+    let film = good(&c, "make_film", order.clone()).await;
+    let with = |film: &Value, kind: &str| {
+        let clips = film["clips"].as_array().unwrap();
+        clips.iter().any(|c| c["transition"] == kind)
+    };
+    assert!(!with(&film, "dissolve"), "{film}");
+
+    // Unless the person switches it off.
+    host.studio
+        .set_taste(TasteWish {
+            finding: Some((found.id, false)),
+            ..TasteWish::default()
+        })
+        .unwrap();
+    assert!(with(&good(&c, "make_film", order).await, "dissolve"));
     ct.cancel();
 }

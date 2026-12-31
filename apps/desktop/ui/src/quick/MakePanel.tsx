@@ -63,6 +63,7 @@ export function MakePanel({
   onWish,
   onMake,
   onMusic,
+  onTeach,
   busy,
   waiting,
 }: {
@@ -70,6 +71,8 @@ export function MakePanel({
   onWish: (wish: Wish) => void;
   onMake: () => void;
   onMusic: () => void;
+  /** Show the app films to learn the person's style from. */
+  onTeach: () => void;
   busy: boolean;
   /** Whether the film waits for its music. */
   waiting: boolean;
@@ -92,7 +95,7 @@ export function MakePanel({
   return (
     <section className="make" aria-label="Rýchly strih">
       <FilmStrip />
-      <Styles value={wish.template} suits={genre?.templates ?? []} onChange={(template) => onWish({ ...wish, template })} />
+      <Styles value={wish.template} suits={genre?.templates ?? []} onChange={(template) => onWish({ ...wish, template })} onTeach={onTeach} />
       <div className="make-bar">
         <div className="field row">
           <span>{t.length}</span>

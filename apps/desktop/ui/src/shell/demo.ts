@@ -1,7 +1,7 @@
 // The interface without the app: data from the demo folder or painted
 // landscapes, a director that follows a script and an export that only counts.
 
-import type { AboutApp, Accent, Crew, CrewCard, ElevenCard, ExportWish, JobKind, JobStatus, SoundIdea, Word } from '../bindings.ts';
+import type { AboutApp, Accent, Crew, CrewCard, ElevenCard, ExportWish, JobKind, JobStatus, SoundIdea, TasteCard, TasteFinding, Word } from '../bindings.ts';
 import { planDemo } from '../film/demoPlan.ts';
 import { keepTitlesInside, nextId, trim } from '../film/edit.ts';
 import { EngineError } from '../film/engine.ts';
@@ -206,6 +206,25 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP, only?: 'gpt'
   let folder: string | null = null;
   const folderNow = () => Promise.resolve({ path: folder ?? 'C:\\Videá\\AeroDirector', usual: folder === null });
   let ideaIds = 0;
+  let taste: TasteCard = { on: true, pictures: true, words: '', films: [], findings: [] };
+  const learnt = (films: TasteCard['films']) => {
+    const known = films.length > 0;
+    const findings: TasteFinding[] = known
+      ? [
+          { id: 'lengths', on: true, what: 'lengths', from_ms: 8000, to_ms: 20_000 },
+          { id: 'joins', on: true, what: 'joins', hard: 20, blend: 60, black: 8, dash: 12, blend_ms: 1000 },
+          { id: 'ends', on: true, what: 'ends', fade_ms: 2400 },
+          { id: 'moves', on: true, what: 'moves', kinds: ['push_in', 'still'] },
+          { id: 'avoids:join:glitch', on: true, what: 'avoids', kind: 'join', name: 'glitch', times: 4 },
+        ]
+      : [];
+    taste = { ...taste, films, findings };
+    return Promise.resolve(taste);
+  };
+  const ownStyle = (): Template[] =>
+    taste.on && taste.films.length > 0 && loaded.templates[0]
+      ? [{ ...loaded.templates[0], id: 'moj-styl', name: 'Môj štýl', about: 'Strihá ako filmy, ktoré máš za vzor.' }]
+      : [];
   const hidden = new Set<string>();
   let fetching: ReadyFetch = { now: null, done: 0, bytes: 0, waiting: [], trouble: null };
   const nextToFetch = ([first, ...waiting]: string[]) => {
@@ -461,6 +480,21 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP, only?: 'gpt'
       put(surround(film(), loaded.videos, intro && idOf(intro), outro && idOf(outro)));
       return screen();
     },
+    taste: () => Promise.resolve(taste),
+    learnFrom: (path) => {
+      if (taste.films.some((f) => f.name === path)) return Promise.reject(new EngineError('taste_known', ''));
+      const picture = shots[taste.films.length % shots.length]?.pictures[1] ?? '';
+      return learnt([...taste.films, { id: taste.films.length + 1, name: path, ms: 130_000, shots: 9, picture }]);
+    },
+    setTaste: ({ on, pictures, words, finding }) => {
+      const findings = taste.findings.map((f) => (f.id === finding?.[0] ? { ...f, on: finding[1] } : f));
+      taste = { ...taste, on: on ?? taste.on, pictures: pictures ?? taste.pictures, words: words ?? taste.words, findings };
+      return Promise.resolve(taste);
+    },
+    forgetTaste: (film) => {
+      if (film === null) taste = { ...taste, words: '' };
+      return learnt(taste.films.filter((f) => film !== null && f.id !== film));
+    },
     history: (n) => {
       at = Math.max(0, Math.min(steps.length - 1, at + n));
       version += 1;
@@ -472,7 +506,7 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP, only?: 'gpt'
       shots = shots.map((s) => (s.id === id ? { ...s, rating } : s));
       return Promise.resolve();
     },
-    shelf: () => Promise.resolve({ tracks: loaded.tracks, templates: loaded.templates, genres: SAMPLE_GENRES, ready: ready.filter((r) => !hidden.has(r.id)), hidden: hidden.size }),
+    shelf: () => Promise.resolve({ tracks: loaded.tracks, templates: [...ownStyle(), ...loaded.templates], genres: SAMPLE_GENRES, ready: ready.filter((r) => !hidden.has(r.id)), hidden: hidden.size }),
     addMusic: () => Promise.resolve([]),
 
     crew: () => Promise.resolve({ crew, helpers, own_model: null, eleven }),

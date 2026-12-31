@@ -173,6 +173,29 @@ impl Tracker {
         pairs
     }
 
+    /// How the camera moved between every two pictures that are `apart` steps
+    /// from each other; `None` where the later one is missing.
+    pub(crate) fn between(&self, frames: &[Vec<u8>], aparts: &[usize]) -> Vec<Vec<Option<Pair>>> {
+        // The spectra of a whole film would fill the memory.
+        const AT_ONCE: usize = 48;
+        let reach = aparts.iter().copied().max().unwrap_or(0);
+        let mut pairs = vec![Vec::with_capacity(frames.len()); aparts.len()];
+        let mut spectra: Vec<Spectra> = Vec::new();
+        for start in (0..frames.len()).step_by(AT_ONCE) {
+            let here = AT_ONCE.min(frames.len() - start);
+            let known = start + spectra.len();
+            let until = (start + here + reach).min(frames.len());
+            spectra.extend(in_parallel(&frames[known..until], |_, f| self.spectra(f)));
+            for (apart, pairs) in aparts.iter().zip(&mut pairs) {
+                pairs.extend(in_parallel(&spectra[..here], |i, now| {
+                    spectra.get(i + apart).map(|then| self.compare(now, then))
+                }));
+            }
+            spectra.drain(..here);
+        }
+        pairs
+    }
+
     fn spectra(&self, frame: &[u8]) -> Spectra {
         let mut texture = [0f32; BLOCKS];
         let blocks = (0..BLOCKS)

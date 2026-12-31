@@ -258,7 +258,7 @@ html.next #storage-calc-root { display: none; }
 .cut-pattern { display: block; width: calc(100% - 16px); height: 9px; margin: 7px 8px 0; }
 .cut-pattern rect { fill: #59626a; }
 .cut-pattern rect.peak { fill: var(--ink); }
-.style.ai { display: flex; flex-direction: column; }
+.style:is(.ai, .own) { display: flex; flex-direction: column; }
 .style-ai { flex: 1; display: grid; place-items: center; min-height: 52px; background: var(--ai-soft); color: var(--ai); }
 .style-ai svg { width: 22px; height: 22px; }
 
@@ -581,6 +581,16 @@ html.next #storage-calc-root { display: none; }
 .settings-panel h4 { margin: 0; font-size: 15px; font-weight: 600; }
 .settings-panel :is(.hint:not(.warn), .switch small) { color: var(--dim); }
 .settings-told { padding: 10px 24px 12px; background: var(--raised); } .settings-told:empty { display: none; } .settings-told.warn { color: var(--warn); }
+.settings-panel > .switch.taste-near { margin-top: 14px; padding-top: 0; border-top: 0; }
+.taste-films { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.taste-films li { position: relative; display: flex; flex-direction: column; padding-bottom: 8px; border-radius: var(--round); overflow: hidden; background: var(--raised); }
+.taste-films img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; object-position: top; background: var(--line); }
+.taste-films span { padding: 6px 10px 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.taste-films small { padding: 0 10px; color: var(--dim); font-size: 13px; }
+.taste-films .icon-button { position: absolute; top: 5px; right: 5px; background: rgb(16 20 26 / 72%); }
+.taste-films + .panel-buttons, .taste-films ~ .panel-buttons { margin-top: 12px; } section > .hint + .panel-buttons { margin-top: 12px; }
+.taste-found { display: grid; gap: 9px; margin-top: 12px; } .taste-found input:not(:checked) + span { color: var(--faint); text-decoration: line-through; }
+.taste-empty { margin-top: 10px; color: var(--faint); } #taste-words { width: 100%; margin-top: 10px; }
 .panel-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 .accounts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

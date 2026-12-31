@@ -25,11 +25,17 @@ pub struct Act {
     pub beats: Vec<u32>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub rhythm: Rhythm,
+    /// Runs of shot lengths in beats, as they follow each other in films that
+    /// are a model for this one. With them `rhythm` has nothing to say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phrases: Vec<Vec<u32>>,
     pub roles: Vec<ShotRole>,
     /// Camera moves that suit this part, best first.
     pub moves: Vec<ShotKind>,
     /// Percent of the cuts inside this part without a transition.
     pub hard_cuts: u32,
+    /// The first one leads into this part. Where one is written more than once,
+    /// the numbers are shares of the whole film instead.
     pub transitions: Vec<TransitionKind>,
     /// Playback speeds to try, best first, in percent.
     #[serde(default = "normal_speed")]
@@ -163,6 +169,14 @@ pub struct Template {
     pub ring: bool,
     #[serde(default, skip_serializing_if = "is_default")]
     pub accents: Accents,
+    /// How long one picture melts into the other, in milliseconds. Without it a
+    /// blend lasts one beat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend_ms: Option<u32>,
+    /// Films this style was learnt from last this long. The shots of a shorter
+    /// film are shorter, too, or it would have only two of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_seconds: Option<u32>,
     pub title: TitlePlan,
 }
 
@@ -248,10 +262,16 @@ impl Template {
                 let whole = ((beats * act.share + 50) / 100) as usize;
                 let rhythm = act.rhythm.of(i, self.acts.len(), peak);
                 // Always the same drawing for the same style.
-                rhythm::lengths(rhythm, &act.beats, whole, (1, usize::MAX), &mut |n| {
+                let mut turns = |n| {
                     turn += 1;
                     turn % n
-                })
+                };
+                let limits = (1, usize::MAX);
+                if act.phrases.is_empty() {
+                    rhythm::lengths(rhythm, &act.beats, whole, limits, &mut turns)
+                } else {
+                    rhythm::own_lengths(&act.phrases, whole, limits, &mut turns)
+                }
                 .into_iter()
                 .map(|b| u32::try_from(b).unwrap_or(u32::MAX))
                 .collect()
@@ -259,11 +279,31 @@ impl Template {
             .collect()
     }
 
+    /// The style for a film of this length. Learnt from longer ones, its shots
+    /// get shorter, but not as much as the film does.
+    #[must_use]
+    pub fn for_seconds(mut self, seconds: u32) -> Self {
+        let Some(model) = self.model_seconds.filter(|m| *m > seconds) else {
+            return self;
+        };
+        let percent = (u64::from(seconds) * 10_000 / u64::from(model))
+            .isqrt()
+            .max(30);
+        let percent = u32::try_from(percent).unwrap_or(100);
+        for act in &mut self.acts {
+            for beats in act.beats.iter_mut().chain(act.phrases.iter_mut().flatten()) {
+                // Pairs of beats, so that cuts stay on the strong ones.
+                *beats = ((*beats * percent + 100) / 200 * 2).max((*beats).min(2));
+            }
+        }
+        self
+    }
+
     /// The same kind of film, calmer or faster, plainer or richer.
     #[must_use]
     pub fn tuned(mut self, pace: Pace, effects: Effects) -> Self {
         for act in &mut self.acts {
-            for beats in &mut act.beats {
+            for beats in act.beats.iter_mut().chain(act.phrases.iter_mut().flatten()) {
                 *beats = match pace {
                     Pace::Calm => (*beats * 2).min(32),
                     Pace::AsTemplate => *beats,
@@ -391,6 +431,15 @@ impl Template {
         if self.fade_in_ms > 8000 || self.fade_out_ms > 8000 {
             return bad("fades may last up to 8000 ms");
         }
+        if self.blend_ms.is_some_and(|ms| !(200..=3000).contains(&ms)) {
+            return bad("blend_ms goes from 200 to 3000");
+        }
+        if self
+            .model_seconds
+            .is_some_and(|s| !(10..=3600).contains(&s))
+        {
+            return bad("model_seconds goes from 10 to 3600");
+        }
         if !(1..=8).contains(&self.acts.len()) {
             return bad("needs 1 to 8 acts");
         }
@@ -409,6 +458,13 @@ impl Template {
                 || act.beats.iter().any(|b| !(1..=32).contains(b))
             {
                 return bad("act beats must be 1 to 12 lengths of 1 to 32 beats");
+            }
+            if act.phrases.len() > 16
+                || act.phrases.iter().any(|p| {
+                    p.is_empty() || p.len() > 12 || p.iter().any(|b| !(1..=64).contains(b))
+                })
+            {
+                return bad("act phrases may be up to 16 runs of 1 to 12 lengths of 1 to 64 beats");
             }
             if act.speeds.is_empty()
                 || act.speeds.len() > 6

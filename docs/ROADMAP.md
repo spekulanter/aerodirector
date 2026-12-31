@@ -172,6 +172,11 @@ and an AI director that can do everything both can.
       `check_film` finds films that only rush. Neighbours never share light and colours.
 - [x] Speeds that fall between frames are mixed like a camera shutter does (`falls_between` in
       `crates/aero-render/src/script.rs`); taking the nearest frame made the picture tremble.
+- [x] The person's own style, learnt from films they finished and from what they change (see
+      [`AI_CONTROL.md`](AI_CONTROL.md)).
+- [ ] Films of ten minutes. Tried on 24 clips: up to about four minutes the film is as long as asked
+      and passes the checks; longer ones stop at 80 shots and at five minutes of composed music, with
+      one arc and one title. They need chapters, each with its own opening, high point and music.
 - [ ] Stabilisation, frame interpolation for slow motion.
 - [x] An installer for one person without administrator rights, one running copy, and updates from the
       normal releases on GitHub (`apps/desktop/src/update.rs`, `.github/workflows/release.yml`).

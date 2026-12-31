@@ -5,6 +5,7 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 ## [Nevydané]
 
 ### Pridané
+- **Môj štýl.** Ukáž appke v nastaveniach hotové filmy, s ktorými máš radosť, a ona sa v nich pozrie, aké dlhé máš zábery, ako ich spájaš, ako letí kamera a či strihy sedia na hudbu. Podľa toho ti v Rýchlom strihu pribudne štýl **Môj štýl** a AI to vie pri každom filme. Učí sa aj z toho, čo vo filmoch od appky zmeníš a čo v nich pri exporte necháš: prechod, ktorý dávaš preč, ti prestane ponúkať. Všetko, čo sa naučila, vidíš napísané, dá sa to vypnúť po jednom aj celé zabudnúť. Môžeš k tomu dopísať vlastné slová.
 - **Intro Zblízka** s Mini 3. Dron sa rozletí na diely a kým sa skladá, kamera letí pár milimetrov nad nimi: po vrtuli, do motora s medeným vinutím, dookola ramena, pomedzi čipy a po chrbte až ku kamere. Potom naraz odskočí na celý dron a vletí mu do objektívu, kde sa otvorí prvý záber tvojho filmu. Trvá asi 18 sekúnd, preto sa hodí skôr k dlhším filmom.
 - **Intrá Dielik po dieliku** s Mini 3, Fimi X8 Mini a Fimi X8 SE. Kamera ide pomaly od súčiastky k súčiastke a pri každej zastávke niečo zapadne na miesto: medené cievky motora, svetielka, čipy, zlaté kolíky aj šošovky. Medzi zastávkami zrýchli a na konci vletí do objektívu. Trvajú asi 30 sekúnd.
 - **Intrá v 4K.** Pri každom intre v Štúdiu vidíš, či je v 2K alebo 4K, a keď sú v ponuke obe, dá sa podľa toho filtrovať. Do filmu v nižšom rozlíšení si appka 4K intro sama zmenší.

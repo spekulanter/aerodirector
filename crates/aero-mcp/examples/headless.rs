@@ -190,6 +190,7 @@ async fn main() -> Result<(), String> {
             },
             sounds: folder.join("sounds"),
             templates: folder.join("templates"),
+            taste: folder.join("taste"),
             intros: folder.join("intros"),
             ready: Path::new(env!("CARGO_MANIFEST_DIR")).join("../aero-studio/intros"),
         })),

@@ -120,13 +120,19 @@ impl Studio {
         own.sort_by(|a, b| a.name.cmp(&b.name));
         all.retain(|t| own.iter().all(|o| o.id != t.id));
         all.extend(own);
+        if let Some(style) = self.own_style() {
+            all.retain(|t| t.id != style.id);
+            all.insert(0, style);
+        }
         all
     }
 
     /// Keep a template for later films. A bundled one cannot be replaced.
     pub fn save_template(&self, template: &Template) -> Result<(), String> {
         template.check().map_err(|e| e.to_string())?;
-        if Template::bundled().iter().any(|t| t.id == template.id) {
+        if template.id == crate::OWN_STYLE
+            || Template::bundled().iter().any(|t| t.id == template.id)
+        {
             return Err(format!(
                 "{:?} is a bundled template; use another id",
                 template.id
@@ -160,7 +166,7 @@ impl Studio {
                 let ids: Vec<&str> = all.iter().map(|t| t.id.as_str()).collect();
                 all.iter()
                     .find(|t| t.id == *id)
-                    .cloned()
+                    .map(|t| self.to_taste(t.clone()))
                     .ok_or_else(|| format!("unknown template {id:?}; use {}", ids.join(", ")))?
             }
         };

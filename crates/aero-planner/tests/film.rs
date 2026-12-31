@@ -6,6 +6,7 @@ use aero_analysis::{
 use aero_api::{EditRequest, MediaDescriptor, ProjectSession, Resolution, ShotNote, ShotRole};
 use aero_core::{
     ids::{ClipId, MediaId, ProjectId},
+    model::TransitionKind,
     sound::Accent,
     style::{ClipEffect, SpeedRamp, TitlePosition, TitleStyle},
     time::{FrameRate, Rational32, SrcTime},
@@ -785,4 +786,44 @@ fn a_film_never_reaches_behind_the_written_length_of_a_video() {
     let mut s = session(&clips);
     let before = s.revision_state().revision;
     apply_film(&mut s, before, &plan).unwrap();
+}
+
+/// A style learnt from films somebody cut by hand.
+#[test]
+fn a_learnt_style_keeps_the_run_of_lengths_and_the_shares_of_transitions() {
+    use TransitionKind::{Dissolve, ZoomPunch};
+    let (media, reports) = footage(30);
+    let shots = film_shots(&media, &reports, &[]);
+    for seed in 0..6 {
+        let mut wanted = request("pokojna-krajina", 120);
+        wanted.seed = seed;
+        wanted.template.blend_ms = Some(1000);
+        for act in &mut wanted.template.acts {
+            act.phrases = vec![vec![16, 4, 8], vec![6, 12, 4]];
+            act.hard_cuts = 0;
+            act.transitions = vec![Dissolve, Dissolve, Dissolve, ZoomPunch];
+        }
+        let plan = plan_film(&wanted, &shots).unwrap();
+        let joins: Vec<TransitionKind> = plan
+            .clips
+            .iter()
+            .filter(|c| c.transition_frames > 0)
+            .map(|c| c.transition)
+            .collect();
+        let quick = joins.iter().filter(|k| **k == ZoomPunch).count();
+        assert!(joins.len() > 12, "{joins:?}");
+        assert!(quick.abs_diff(joins.len() / 4) <= 1, "{joins:?}");
+        let blends = plan.clips.iter().filter(|c| c.transition == Dissolve);
+        let longest = blends.map(|c| c.transition_frames).max().unwrap();
+        assert!((28..=31).contains(&longest), "{longest}");
+        let mut lengths: Vec<u64> = plan.clips.iter().map(|c| c.frames).collect();
+        lengths.sort_unstable();
+        assert!(lengths[0] * 2 < lengths[lengths.len() - 1], "{lengths:?}");
+        // Learnt from films of eight minutes, its shots are shorter here.
+        wanted.template.model_seconds = Some(480);
+        let shorter = plan_film(&wanted, &shots).unwrap();
+        let (more, less) = (shorter.clips.len(), plan.clips.len());
+        // Not twice as many: what would be too short to see is joined.
+        assert!(more * 10 > less * 12, "{more} {less}");
+    }
 }

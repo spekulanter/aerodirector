@@ -33,6 +33,7 @@ mod mcp;
 mod musicgen;
 mod places;
 mod sounds;
+mod taste;
 mod update;
 mod waiting;
 mod waveform;
@@ -671,6 +672,10 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         intros::intros_fetch,
         intros::intros_stop,
         intros::intro_remove,
+        taste::taste_now,
+        taste::taste_learn,
+        taste::taste_set,
+        taste::taste_forget,
         update::about_app,
         update::update_look,
         update::update_fetch,

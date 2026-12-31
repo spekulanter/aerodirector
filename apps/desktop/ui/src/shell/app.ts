@@ -103,6 +103,10 @@ export const appEngine: Engine = {
   readyFetching: () => commands.introsFetching(),
   fetchReady: (keys) => told(commands.introsFetch(keys)),
   stopFetching: () => told(commands.introsStop()),
+  taste: () => told(commands.tasteNow()),
+  learnFrom: (path) => told(commands.tasteLearn(path)),
+  setTaste: (wish) => told(commands.tasteSet(wish)),
+  forgetTaste: (film) => told(commands.tasteForget(film)),
   history: async (steps) => screenOf(await told(commands.filmHistory(steps))),
 
   footage: async () => {

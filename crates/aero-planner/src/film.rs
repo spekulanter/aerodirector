@@ -551,6 +551,13 @@ fn needed(frames: u64, speed: u16, source: Rational32, film: FrameRate) -> Optio
 }
 
 pub fn plan_film(request: &FilmRequest, shots: &[FilmShot]) -> Result<FilmPlan, FilmError> {
+    let request = &FilmRequest {
+        template: request
+            .template
+            .clone()
+            .for_seconds(request.seconds.unwrap_or(60)),
+        ..request.clone()
+    };
     let template = &request.template;
     if let Some(seconds) = request.seconds
         && !(5..=600).contains(&seconds)
@@ -706,6 +713,9 @@ fn follow(
     let times = grid.times(request.template.tempo);
     let mut natural = (0..acts.len()).flat_map(|act| {
         let inside = places.iter().filter(|p| **p == act).count();
+        if !acts[act].phrases.is_empty() {
+            return rhythm::own_for_shots(&acts[act].phrases, inside, &mut |n| rng.below(n));
+        }
         let rhythm = acts[act].rhythm.of(act, acts.len(), peak);
         rhythm::for_shots(rhythm, &acts[act].beats, inside, &mut |n| rng.below(n))
     });
@@ -832,6 +842,16 @@ fn choose(
         for (i, act) in acts.iter().enumerate() {
             let mut left = (wanted * act.share as usize + 50) / 100;
             let rhythm = act.rhythm.of(i, acts.len(), peak);
+            if !act.phrases.is_empty() {
+                let (least, most) = rhythm::own_bounds(&act.phrases);
+                let most = most.min(grid.beats_in(held)).max(least);
+                let inside =
+                    rhythm::own_lengths(&act.phrases, left, (least, most * stretch), &mut |n| {
+                        rng.below(n)
+                    });
+                lengths.extend(inside.into_iter().map(|beats| (i, beats)));
+                continue;
+            }
             if rhythm != Rhythm::Steady {
                 // Twice as long shots are the same phrases over half the time.
                 let (least_ms, most) = rhythm::bounds_ms(&act.beats);
@@ -1348,6 +1368,27 @@ impl Join {
     };
 }
 
+/// The transition that is furthest behind its share of `wanted`, where one is
+/// written as often as it should come. `used` are those there are already.
+fn behind(
+    wanted: &[TransitionKind],
+    used: &[TransitionKind],
+    rng: &mut Rng,
+) -> Option<TransitionKind> {
+    let times = |all: &[TransitionKind], kind| all.iter().filter(|k| **k == kind).count();
+    let missing = |kind| {
+        (times(wanted, kind) * (used.len() + 1)).cast_signed()
+            - (times(used, kind) * wanted.len()).cast_signed()
+    };
+    let most = wanted.iter().map(|k| missing(*k)).max()?;
+    let last: Vec<_> = wanted
+        .iter()
+        .copied()
+        .filter(|k| missing(*k) == most)
+        .collect();
+    Some(last[rng.below(last.len())])
+}
+
 /// How the shots follow each other.
 fn joins(
     request: &FilmRequest,
@@ -1361,6 +1402,7 @@ fn joins(
     let mut beat = 0;
     let mut before = 0;
     let mut last = None;
+    let mut used = Vec::new();
     slots
         .iter()
         .enumerate()
@@ -1387,7 +1429,11 @@ fn joins(
             if hard || length < 6 || act.transitions.is_empty() {
                 return Join::HARD;
             }
-            let kind = if new_act {
+            let shares = (1..act.transitions.len())
+                .any(|i| act.transitions[..i].contains(&act.transitions[i]));
+            let kind = if shares {
+                behind(&act.transitions, &used, rng).unwrap_or_default()
+            } else if new_act {
                 act.transitions[0]
             } else {
                 // The same trick twice in a row is no trick.
@@ -1414,9 +1460,15 @@ fn joins(
                     }
                     length
                 }
-                None => length,
+                None => match request.template.blend_ms {
+                    Some(ms) if kind.is_blend() => {
+                        grid.frames_at_ms(u64::from(ms)).min(shorter / 3)
+                    }
+                    _ => length,
+                },
             };
             last = Some(kind);
+            used.push(kind);
             let length = length.min(grid.frames_at_ms(kind.longest_ms()));
             let lead = length * kind.change_pct() / 100;
             let fits = needed(frames + lead, slot.speed, shot.rate, request.rate)

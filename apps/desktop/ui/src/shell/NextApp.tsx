@@ -323,6 +323,7 @@ function Workspace({
           onWish={setWish}
           onMake={() => void make(false)}
           onMusic={() => orderMusic()}
+          onTeach={() => onSettings('taste')}
           busy={director.busy || making || waiting}
           waiting={waiting}
         />
@@ -395,6 +396,7 @@ function Rooms({ engine }: { engine: Engine }) {
   const count = useRef(0);
   const about: About = useAbout(engine);
   const [settings, setSettings] = useState<Section | null>(null);
+  const [taught, setTaught] = useState(0);
 
   /** `bring` are the videos of a new film; one that is opened again knows
    * itself what it still waits for. */
@@ -447,7 +449,7 @@ function Rooms({ engine }: { engine: Engine }) {
     void engine.close(false);
   };
   const settingsWindow = settings && (
-    <SettingsWindow engine={engine} about={about} start={settings} onClose={() => setSettings(null)} />
+    <SettingsWindow engine={engine} about={about} start={settings} onTaught={() => setTaught((n) => n + 1)} onClose={() => setSettings(null)} />
   );
   const question = closing && (
     <Window
@@ -467,7 +469,7 @@ function Rooms({ engine }: { engine: Engine }) {
     return (
       <>
         <Safe key={now.id}>
-          <FilmProvider engine={engine} first={now.screen} at={now.left?.at}>
+          <FilmProvider engine={engine} first={now.screen} at={now.left?.at} taught={taught}>
             <Workspace bring={now.bring} again={now.again} left={now.left} onHome={() => setNow(null)} onSettings={setSettings} />
           </FilmProvider>
         </Safe>

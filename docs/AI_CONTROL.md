@@ -36,11 +36,33 @@ it, change what is wrong. The server's own instructions and the `guide` tool say
   GPT and without ElevenLabs the built-in composer does the music, `make_music` and `make_sounds`
   refuse with what to use instead, and the interface does not offer them.
 
+## The person's taste
+
+The app learns how the person likes their films (`crates/aero-studio/src/taste.rs`) and tells every
+AI through `guide {"topic":"taste"}`:
+
+- **From films they finished elsewhere**, chosen in the settings under "Môj štýl". The file is only
+  read (`crates/aero-analysis/src/finished.rs`): where the shots begin, whether they are cut,
+  blended, go through black or are joined by a quick zoom, how the camera moves, black bars and
+  fades, and with the beats of the music how many cuts fall on one.
+- **From what they change.** The film as the program or an AI left it is kept in the project
+  (`taste` in the interface state). Before the next change by the program and at every export it is
+  compared with the film as it is: what went away, what came, what was kept. It counts only after
+  three times, and when they took it out more often than they kept it.
+- Of this come sentences the person can read and switch off one by one, the template `moj-styl`
+  that repeats the runs of shot lengths of their films, and rules for all other templates: what they
+  take out is left out. A template an AI writes for one film is not touched.
+- An AI gets the sentences, the person's own words, lengths and moves of up to four films called
+  "film 1" and so on, and one sheet of small pictures of the first, unless that is switched off.
+  The
+  sheet says nothing about where or when. Names of files stay in `taste/taste.json` on the computer.
+- What the person asks for now always comes first.
+
 ## Tools
 
 | Tool | What it does |
 |---|---|
-| `guide` | Short guides: directing, editing, graphics, templates, music, sounds, checking |
+| `guide` | Short guides: directing, taste (see below), editing, graphics, templates, music, sounds, checking |
 | `get_project` | Videos, film clip by clip, titles, colours, music, `revision` |
 | `look_at_footage` | A sheet with one picture per shot; with `shots`, several pictures of each |
 | `note_shots` | Rating, role and subject per shot, kept in the project |

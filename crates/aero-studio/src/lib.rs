@@ -18,6 +18,7 @@ mod own_intros;
 mod sheets;
 mod sounds;
 mod subject;
+mod taste;
 mod video;
 
 pub use accents::AccentCard;
@@ -35,6 +36,9 @@ pub use sounds::{
     SoundCard, SoundIdea, Tie, film_graph, next_sound_id, place_at, sound_from, sound_name,
 };
 pub use subject::Cut;
+pub use taste::{
+    Finding, Left, OWN_STYLE, TasteCard, TasteFilm, TasteFinding, TasteTrouble, TasteWish,
+};
 pub use video::{FilmVideo, VideoError};
 
 use std::path::{Path, PathBuf};
@@ -51,6 +55,8 @@ pub struct Places {
     pub sounds: PathBuf,
     /// Templates made by the person or an AI.
     pub templates: PathBuf,
+    /// What is known of the person's taste.
+    pub taste: PathBuf,
     /// Ready-made openings and closings that films use. Films keep pointing
     /// here, so this is no cache.
     pub intros: PathBuf,
@@ -63,6 +69,8 @@ pub struct Studio {
     footage: footage::Desk,
     video: video::Room,
     intros: intros::Shelf,
+    /// Held while the taste is changed.
+    taste: std::sync::Mutex<()>,
 }
 
 impl Studio {
@@ -72,6 +80,7 @@ impl Studio {
             footage: footage::Desk::default(),
             video: video::Room::default(),
             intros: intros::Shelf::default(),
+            taste: std::sync::Mutex::default(),
         }
     }
 

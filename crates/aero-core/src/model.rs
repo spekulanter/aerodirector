@@ -214,6 +214,11 @@ impl TransitionKind {
         }
     }
 
+    /// One picture softly becomes the other and nothing else happens.
+    pub const fn is_blend(self) -> bool {
+        matches!(self, Self::Fade | Self::Dissolve | Self::FadeBlack)
+    }
+
     /// The longest that still looks right, in milliseconds.
     pub const fn longest_ms(self) -> u64 {
         match self {

@@ -913,6 +913,44 @@ async introRemove(id: string, quality: Quality | null) : Promise<Result<null, Ap
     else return { status: "error", error: e  as any };
 }
 },
+async tasteNow() : Promise<Result<TasteCard, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("taste_now") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Watch a finished film. It takes as long as reading the whole file.
+ */
+async tasteLearn(path: string) : Promise<Result<TasteCard, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("taste_learn", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async tasteSet(wish: TasteWish) : Promise<Result<TasteCard, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("taste_set", { wish }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Forget one film, or without a number everything.
+ */
+async tasteForget(film: number | null) : Promise<Result<TasteCard, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("taste_forget", { film }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async aboutApp() : Promise<AboutApp> {
     return await TAURI_INVOKE("about_app");
 },
@@ -2156,6 +2194,36 @@ export type Spot = { x: number; y: number }
  * Ticks may exceed 2^53, so they serialize as a decimal string.
  */
 export type SrcTime = { ticks: string; time_base: Rational32 }
+/**
+ * What the app knows about the taste, for the screen.
+ */
+export type TasteCard = { on: boolean; pictures: boolean; words: string; films: TasteFilm[]; findings: TasteFinding[] }
+export type TasteFilm = { id: number; name: string; ms: number; shots: number; picture: string }
+export type TasteFinding = (
+/**
+ * Most shots last this long.
+ */
+{ what: "lengths"; from_ms: number; to_ms: number } |
+/**
+ * How shots are joined, in percent of all cuts.
+ */
+{ what: "joins"; hard: number; blend: number; black: number; dash: number; blend_ms: number } | { what: "begins"; fade_ms: number } | { what: "ends"; fade_ms: number } | { what: "bars"; cinema: boolean } |
+/**
+ * Camera moves the films use most.
+ */
+{ what: "moves"; kinds: string[] } | { what: "on_beat"; percent: number } | { what: "tempo"; from: number; to: number } |
+/**
+ * The person takes this out: a kind such as `join` and its name.
+ */
+{ what: "avoids"; kind: string; name: string; times: number } | { what: "likes"; kind: string; name: string; times: number } | { what: "longer"; times: number } | { what: "shorter"; times: number }) & { id: string; on: boolean }
+/**
+ * What the person sets on the screen; nothing said stays as it is.
+ */
+export type TasteWish = { on: boolean | null; pictures: boolean | null; words: string | null;
+/**
+ * A finding to use or not to use.
+ */
+finding: [string, boolean] | null }
 export type TemplateCard = { id: string; name: string; about: string; look: CreativeLook; look_strength: number; bars: Bars; tempo: [number, number]; acts: ActCard[] }
 export type Thumbnail = { media_id: string; path: string }
 /**

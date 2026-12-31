@@ -18,7 +18,10 @@ pub fn text(topic: &str, templates: &[Template]) -> Result<String, String> {
         .find(|(name, _)| *name == topic)
         .ok_or_else(|| {
             let names: Vec<&str> = TOPICS.iter().map(|(name, _)| *name).collect();
-            format!("there is no guide {topic:?}; read {}", names.join(", "))
+            format!(
+                "there is no guide {topic:?}; read taste, {}",
+                names.join(", ")
+            )
         })?;
     let list: String = templates
         .iter()
@@ -42,8 +45,10 @@ pub fn text(topic: &str, templates: &[Template]) -> Result<String, String> {
             )
         })
         .collect();
+    // The person's own style is made of long lists and explains little.
     let example = templates
-        .first()
+        .iter()
+        .find(|t| t.id != aero_studio::OWN_STYLE)
         .and_then(|t| serde_json::to_string(t).ok())
         .unwrap_or_default();
     Ok(text

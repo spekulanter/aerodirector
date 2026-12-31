@@ -153,3 +153,39 @@ test('closing the window saves first and asks only when work would be lost', asy
   expect(close).toHaveBeenLastCalledWith(false);
   expect(question).not.toBeInTheDocument();
 });
+
+test('the app learns a style from finished films and says what it knows', async () => {
+  const user = userEvent.setup();
+  render(<NextApp engine={demoEngine(await loadDemo())} />);
+  await user.click(await screen.findByRole('button', { name: 'Pokračovať' }));
+  await user.click(await screen.findByRole('button', { name: 'Môj štýl…' }));
+  const box = screen.getByRole('dialog', { name: 'Nastavenia' });
+  expect(await within(box).findByText('Zatiaľ nič.')).toBeInTheDocument();
+  await user.click(within(box).getByRole('button', { name: 'Pridať filmy' }));
+  expect(await within(box).findByText('Väčšina záberov trvá 8 s až 20 s.')).toBeInTheDocument();
+  expect(within(box).getByText('2:10, 9 záberov')).toBeInTheDocument();
+  const glitch = within(box).getByRole('checkbox', { name: 'Prechod „Glitch“ zvykneš dať preč (4-krát).' });
+  await user.click(glitch);
+  await waitFor(() => expect(glitch).not.toBeChecked());
+  // The same film teaches nothing new.
+  await user.click(within(box).getByRole('button', { name: 'Pridať filmy' }));
+  expect(await within(box).findByText('Tento film už appka pozná.')).toBeInTheDocument();
+  await user.type(within(box).getByRole('textbox', { name: 'Vlastnými slovami' }), 'viac hôr');
+  await user.click(within(box).getByRole('button', { name: 'Zavrieť' }));
+  const style = await screen.findByRole('radio', { name: 'Môj štýl' });
+  await user.click(style);
+  expect(style).toBeChecked();
+  expect(screen.queryByRole('button', { name: 'Môj štýl…' })).not.toBeInTheDocument();
+  // Everything can be forgotten.
+  await user.click(screen.getByRole('button', { name: 'Nastavenia' }));
+  await user.click(screen.getByRole('button', { name: 'Môj štýl' }));
+  expect(await screen.findByRole('textbox', { name: 'Vlastnými slovami' })).toHaveValue('viac hôr');
+  // Words count also when the window closes in the middle of writing.
+  await user.type(screen.getByRole('textbox', { name: 'Vlastnými slovami' }), ' a jazier{Escape}');
+  await user.click(await screen.findByRole('button', { name: 'Nastavenia' }));
+  await user.click(within(screen.getByRole('dialog', { name: 'Nastavenia' })).getByRole('button', { name: 'Môj štýl' }));
+  expect(await screen.findByRole('textbox', { name: 'Vlastnými slovami' })).toHaveValue('viac hôr a jazier');
+  await user.click(screen.getByRole('button', { name: 'Zabudnúť všetko' }));
+  await user.click(screen.getByRole('button', { name: 'Zabudnúť' }));
+  expect(await screen.findByText('Zatiaľ nič.')).toBeInTheDocument();
+});

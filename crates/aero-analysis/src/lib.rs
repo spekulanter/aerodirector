@@ -1,5 +1,6 @@
 //! Deterministic, low-cost proxy analysis. Image scores use integer units;
 //! frame/time mapping remains exact rational arithmetic throughout.
+pub mod finished;
 pub mod follow;
 pub mod motion;
 pub mod sheet;

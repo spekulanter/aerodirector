@@ -9,7 +9,7 @@ use aero_core::{
 use aero_mcp::{
     Activity, ExportOrder, Host, HostResult, Ideas, MusicOrder, ServeConfig, serve_http,
 };
-use aero_studio::{Places, Studio};
+use aero_studio::{Left, Places, Studio};
 use rmcp::{
     RoleClient, ServiceExt,
     model::{CallToolRequestParams, ClientConfig},
@@ -76,6 +76,7 @@ impl TestHost {
                 music: place("music"),
                 sounds: place("sounds"),
                 templates: place("templates"),
+                taste: place("taste"),
                 intros: place("intros"),
                 ready: Path::new(env!("CARGO_MANIFEST_DIR")).join("../aero-studio/intros"),
             })),
@@ -92,8 +93,10 @@ impl Host for TestHost {
     fn run(&self, op: &mut dyn FnMut(&mut ProjectSession) -> HostResult) -> HostResult {
         let mut guard = self.session.lock().unwrap();
         let session = guard.as_mut().ok_or("no project is open")?;
+        let before = Left::of(session).map_err(|e| e.to_string())?;
         let outcome = op(session)?;
         if outcome.changed {
+            self.studio.film_was_left(&before, session);
             *self.saved.lock().unwrap() += 1;
         }
         Ok(outcome)
