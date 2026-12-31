@@ -1513,6 +1513,10 @@ export type FilmWish = { template: string; seconds: number; title: string;
  */
 subtitle: string;
 /**
+ * What is drawn around the name; nothing leaves it to the style.
+ */
+title_decor: TitleDecor | null;
+/**
  * "auto", "none", "compose" or a file of the library.
  */
 music: string; pace: WishedPace; effects: WishedEffects;
@@ -2290,6 +2294,47 @@ export type TitleAnimation =
  */
 export type TitleColor = "white" | "gold" | "coral" | "sky" | "mint" | "red"
 /**
+ * What is drawn around a title. Every one of them comes and goes in a way of
+ * its own.
+ */
+export type TitleDecor =
+/**
+ * Only letters.
+ */
+"none" |
+/**
+ * Two thin lines that open from the middle; the note stands above.
+ */
+"lines" |
+/**
+ * A frame along the edges with the second line above and the note below.
+ */
+"frame" |
+/**
+ * The outline of mountains, then the name.
+ */
+"ridge" |
+/**
+ * A round stamp: the name and the second line run along it.
+ */
+"stamp" |
+/**
+ * A big day, a line and the name beside it.
+ */
+"calendar" |
+/**
+ * Written by hand and underlined.
+ */
+"diary" |
+/**
+ * A strip with the name of a place.
+ */
+"tag" |
+/**
+ * Rows such as the music and the drone, and a last word.
+ */
+"credits"
+/**
  * Everything about a title except its main text.
  */
 export type TitleDesign = {
@@ -2300,8 +2345,26 @@ subtitle: string; style: TitleStyle; position: TitlePosition; animation: TitleAn
 /**
  * Family name of a font on this computer. Empty is the font of the style.
  */
-font: string; size: TitleSize; color: TitleColor }
+font: string; size: TitleSize; color: TitleColor; decor: TitleDecor;
+/**
+ * A third short text, usually the day of filming. Only some decorations
+ * have a place for it.
+ */
+note: string;
+/**
+ * Rows of the credits.
+ */
+rows: TitleRow[];
+/**
+ * Where somebody moved it. A plain title is held there by the same point
+ * as at its `position`.
+ */
+spot?: Spot | null }
 export type TitlePosition = "center" | "lower_left" | "lower_center" | "upper_left"
+/**
+ * One row of closing credits, such as "Hudba" and the name of a track.
+ */
+export type TitleRow = { name: string; value: string }
 /**
  * Percent of the size a style usually has.
  */

@@ -9,13 +9,13 @@ import { FONTS } from '../film/titles.ts';
 import table from './widths.json' with { type: 'json' };
 
 export type Point = readonly [number, number];
-type Ring = Point[];
+export type Ring = Point[];
 export type Rgb = readonly [number, number, number];
 export type Align = 'left' | 'middle' | 'right';
 
-const WHITE: Rgb = [252, 250, 246];
-const DARK: Rgb = [18, 20, 24];
-const BLACK: Rgb = [0, 0, 0];
+export const WHITE: Rgb = [252, 250, 246];
+export const DARK: Rgb = [18, 20, 24];
+export const BLACK: Rgb = [0, 0, 0];
 const RED: Rgb = [255, 59, 48];
 
 /** The soft shadow under shapes. */
@@ -47,10 +47,13 @@ export interface Words {
   align: Align;
   color: Rgb;
   opacity: number;
-  /** Whether a dark glow keeps it readable. */
-  glow: boolean;
+  /** How strong the dark glow is that keeps it readable. Letters may be clear
+   * and only their glow be seen. */
+  glow: number;
   /** Only what is inside is seen: left, top, right, bottom. */
   window: readonly [number, number, number, number] | null;
+  /** Leaning to the right around `at`, in degrees. */
+  turn: number;
 }
 
 export type Mark = Shape | Words;
@@ -83,7 +86,7 @@ export function faceOf(style: TitleStyle, font: string): Face {
   return PLAIN;
 }
 
-const written = (face: Face, text: string) => (face.capitals ? text.toUpperCase() : text);
+export const written = (face: Face, text: string) => (face.capitals ? text.toUpperCase() : text);
 
 /** Width of a written text at this size of the em square. */
 export function widthOf(face: Face, text: string, size: number): number {
@@ -119,12 +122,12 @@ export interface Scene {
 }
 
 const TAU = Math.PI * 2;
-const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
-const part = (value: number) => clamp(value, 0, 1);
+export const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+export const part = (value: number) => clamp(value, 0, 1);
 /** Fast first, then slower. */
-const settle = (p: number) => 1 - (1 - part(p)) ** 3;
+export const settle = (p: number) => 1 - (1 - part(p)) ** 3;
 /** Slow at both ends. */
-const glide = (value: number) => {
+export const glide = (value: number) => {
   const p = part(value);
   return p * p * (3 - 2 * p);
 };
@@ -142,7 +145,7 @@ function bounce(value: number): number {
   if (p < 2.5 / d) return n * (p - 2.25 / d) ** 2 + 0.9375;
   return n * (p - 2.625 / d) ** 2 + 0.984375;
 }
-const mix = (a: number, b: number, p: number) => a + (b - a) * p;
+export const mix = (a: number, b: number, p: number) => a + (b - a) * p;
 const between = (a: Point, b: Point, p: number): Point => [mix(a[0], b[0], p), mix(a[1], b[1], p)];
 const far = (a: Point, b: Point) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 
@@ -174,13 +177,13 @@ function oval(centre: Point, rx: number, ry: number): Ring {
     return [centre[0] + rx * Math.cos(turn), centre[1] + ry * Math.sin(turn)];
   });
 }
-const disc = (centre: Point, r: number) => solid(oval(centre, r, r));
-function band(centre: Point, r: number, wide: number): Ring[] {
+export const disc = (centre: Point, r: number) => solid(oval(centre, r, r));
+export function band(centre: Point, r: number, wide: number): Ring[] {
   const rings = [disc(centre, r + wide / 2)];
   if (r > wide / 2) rings.push(hole(disc(centre, r - wide / 2)));
   return rings;
 }
-const block = (left: number, top: number, right: number, bottom: number): Ring =>
+export const block = (left: number, top: number, right: number, bottom: number): Ring =>
   solid([
     [left, top],
     [right, top],
@@ -206,7 +209,7 @@ function rounded(left: number, top: number, right: number, bottom: number, wante
 }
 
 /** A line through `points` as wide as said at each, with round ends. */
-function line(points: Point[], wide: (t: number) => number): Ring[] {
+export function line(points: Point[], wide: (t: number) => number): Ring[] {
   const path: Point[] = [];
   for (const p of points) if (path.length === 0 || far(path.at(-1)!, p) > 0.05) path.push(p);
   const last = path.length - 1;
@@ -232,12 +235,12 @@ function line(points: Point[], wide: (t: number) => number): Ring[] {
   });
   return [solid([...one, ...other.reverse()]), disc(path[0]!, wide(0) / 2), disc(path[last]!, wide(1) / 2)];
 }
-const straight = (a: Point, b: Point, wide: number) => line([a, b], () => wide);
+export const straight = (a: Point, b: Point, wide: number) => line([a, b], () => wide);
 
 const lengthOf = (path: Point[]) => path.slice(1).reduce((sum, p, i) => sum + far(path[i]!, p), 0);
 
 /** The first part of a path, `p` of its length. */
-function begun(path: Point[], p: number): Point[] {
+export function begun(path: Point[], p: number): Point[] {
   let left = lengthOf(path) * part(p);
   const out = [path[0]!];
   for (let i = 1; i < path.length; i += 1) {
@@ -306,23 +309,23 @@ export function counted(text: string, p: number): string {
   return letters.slice(0, start).join('') + number + letters.slice(end).join('');
 }
 
-type Window = Words['window'];
+export type Window = Words['window'];
 
-class Pen {
+export class Pen {
   readonly marks: Mark[] = [];
   /** Short graphics hurry. */
   readonly pace: number;
   /** How much of everything is left while it goes away. */
-  private readonly left: number;
+  left: number;
   /** Pixels of one unit of the design. */
   readonly unit: number;
 
   readonly scene: Scene;
 
-  constructor(scene: Scene) {
+  constructor(scene: Scene, pace = clamp(scene.length / 2.4, 0.25, 1), leaving = 0.4) {
     this.scene = scene;
-    this.pace = clamp(scene.length / 2.4, 0.25, 1);
-    this.left = part((scene.length - scene.at) / (0.4 * this.pace));
+    this.pace = pace;
+    this.left = part((scene.length - scene.at) / (leaving * pace));
     this.unit = (scene.size * Math.min(scene.canvas[0], scene.canvas[1])) / 1080;
   }
 
@@ -351,9 +354,26 @@ class Pen {
   }
 
   letters(text: string, face: Face, size: number, at: Point, align: Align, color: Rgb, glow: boolean, wanted: number, window: Window = null) {
-    const opacity = wanted * this.left;
-    if (opacity > 0.004 && text !== '' && size > 0.5) {
-      this.marks.push({ text: written(face, text), font: face.font, size, spacing: face.spacing * size, at, align, color, opacity, glow, window });
+    this.words(text, face, size, at, align, color, [wanted, glow ? wanted : 0], 0, window);
+  }
+
+  /** Letters as they are needed: how much of them and of their glow is seen,
+   * and how much they lean to the right around `at`, in degrees. */
+  words(
+    text: string,
+    face: Face,
+    size: number,
+    at: Point,
+    align: Align,
+    color: Rgb,
+    shown: readonly [number, number],
+    turn: number,
+    window: Window,
+  ) {
+    const [opacity, glow] = [shown[0] * this.left, shown[1] * this.left];
+    if (Math.max(opacity, glow) > 0.004 && text !== '' && size > 0.5) {
+      const spacing = face.spacing * size;
+      this.marks.push({ text: written(face, text), font: face.font, size, spacing, at, align, color, opacity, glow, window, turn });
     }
   }
 

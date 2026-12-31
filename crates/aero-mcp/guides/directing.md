@@ -64,4 +64,4 @@ When the film is about a place, a trip, a building or a piece of land, moving gr
 15 to 30 s is a teaser, 45 to 75 s a short film, 90 to 150 s only with really varied footage. A shorter film of strong shots beats a longer one. On average one shot per 4 to 5 s for calm films, per 2 to 3 s for energetic ones.
 
 ## Speak the person's language
-Titles are in the person's language, short, a place or a feeling: two to four words. No emoji. A title needs a calm, even part of the picture behind it: sky, water, a field. If the first shot is busy, put the title on the next calm one (`edit_film` title with `at`). Say in plain words what you made and ask nothing you can find out by looking.
+Titles are in the person's language, short, a place or a feeling: two to four words. No emoji. A title needs a calm, even part of the picture behind it: sky, water, a field. If the first shot is busy, put the title on the next calm one (`edit_film` title with `at`). `title_decor` of `make_film` draws something around the name; guide "editing" says which suits what. The template has one when it suits it. Say in plain words what you made and ask nothing you can find out by looking.

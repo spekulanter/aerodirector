@@ -42,6 +42,8 @@ export interface Video {
   url: string | null;
   /** The day it was filmed, `YYYY-MM-DD`, when the drone knew. */
   filmed: string | null;
+  /** The model of the drone, when the video says it. */
+  drone?: string | null;
 }
 
 /** One usable part of a video. */
@@ -106,12 +108,28 @@ export type TitleAnimation = 'own' | 'typing' | 'letters' | 'words' | 'rise' | '
 export type TitleColor = 'white' | 'gold' | 'coral' | 'sky' | 'mint' | 'red';
 export type TitlePlace = 'center' | 'lower_center' | 'lower_left' | 'upper_left';
 
+/** What is drawn around a title. */
+export type TitleDecor = 'none' | 'lines' | 'frame' | 'ridge' | 'stamp' | 'calendar' | 'diary' | 'tag' | 'credits';
+/** One row of closing credits. */
+export interface TitleRow {
+  name: string;
+  value: string;
+}
+
 export interface Title {
   id: string;
   text: string;
   subtitle: string;
   style: TitleStyle;
   place: TitlePlace;
+  /** Where somebody moved it, in ten-thousandths of the picture. */
+  spot: Spot | null;
+  decor: TitleDecor;
+  /** A third short text, usually the day of filming. Only decorations have a
+   * place for it. */
+  note: string;
+  /** Rows of the credits. */
+  rows: TitleRow[];
   animation: TitleAnimation;
   /** Family name of a font on this computer; empty is the font of the style. */
   font: string;

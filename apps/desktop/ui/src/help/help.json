@@ -119,11 +119,11 @@
       ]
     },
     {
-      "id": "title", "group": 3, "ask": "Pridať názov alebo nápis", "words": "titulok text pismo font datum nadpis animacia",
+      "id": "title", "group": 3, "ask": "Pridať názov alebo nápis", "words": "titulok text pismo font datum nadpis animacia ozdoba ornament peciatka ram zaverecne titulky posunut",
       "steps": [
-        { "place": "library", "open": { "library": "titles" }, "do": "Klikni na písmo, ktoré sa ti páči. Nižšie je aj dátum natočenia a animácie." },
+        { "place": "library", "open": { "library": "titles" }, "do": "Klikni na titulok s ozdobou alebo na jednoduchý nápis. Pod myšou sa ti prehrá." },
         { "place": "row-titles", "do": "Nápis pribudne tu, na mieste prehrávača." },
-        { "place": "side", "open": { "side": "properties" }, "do": "Keď naň klikneš, prepíšeš text a zmeníš veľkosť, farbu aj miesto." }
+        { "place": "side", "open": { "side": "properties" }, "do": "Tu prepíšeš text, dátum, veľkosť, farbu aj trvanie. V obraze ho chytíš myšou a posunieš, kam chceš." }
       ]
     },
     {

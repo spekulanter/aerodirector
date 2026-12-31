@@ -1,7 +1,7 @@
 // Fonts, sizes and days for captions.
 
 import { placed } from './model.ts';
-import type { Film, TitleColor, TitleStyle, Video } from './model.ts';
+import type { Film, Spot, Title, TitleColor, TitleDecor, TitlePlace, TitleRow, TitleStyle, Video } from './model.ts';
 
 /** How the captions of a theme look: a style and a font of this computer. */
 export interface Theme {
@@ -57,6 +57,89 @@ export const COLORS: { value: TitleColor; name: string; css: string }[] = [
   { value: 'mint', name: 'Mätová', css: '#a8e6c1' },
   { value: 'red', name: 'Červená', css: '#ff4b3e' },
 ];
+
+export function rgbOf(color: TitleColor): [number, number, number] {
+  const css = COLORS.find((c) => c.value === color)?.css ?? '#fcfaf6';
+  const part = (at: number) => Number.parseInt(css.slice(at, at + 2), 16);
+  return [part(1), part(3), part(5)];
+}
+
+/** What a decoration has beside the name: a second line, a note, rows. */
+export interface Decor {
+  id: Exclude<TitleDecor, 'none'>;
+  name: string;
+  about: string;
+  /** What it says until the person writes something else. */
+  text: string;
+  /** The day of filming goes here. */
+  day: 'note' | 'subtitle' | 'rows';
+  note: boolean;
+  style: TitleStyle;
+  font: string;
+  color: TitleColor;
+  spot: Spot;
+}
+
+const MIDDLE: Spot = { x: 5000, y: 5000 };
+const CORNER: Spot = { x: 620, y: 8400 };
+
+/** Letters, colours and places are the same as in `TitleDecor` of
+ * `crates/aero-core/src/style.rs`. */
+export const DECORS: Decor[] = [
+  { id: 'lines', name: 'Dve linky', about: 'Linky sa roztiahnu zo stredu a odkryjú názov, dátum je nad ním.', text: 'Názov filmu', day: 'note', note: true, style: 'cinematic', font: '', color: 'white', spot: MIDDLE },
+  { id: 'frame', name: 'Rám s rohmi', about: 'Rám okolo obrazu s miestom hore a dátumom dole.', text: 'Názov filmu', day: 'note', note: true, style: 'elegant', font: '', color: 'white', spot: MIDDLE },
+  { id: 'ridge', name: 'Hrebeň', about: 'Najprv sa nakreslia hory, potom dopadne názov.', text: 'Názov filmu', day: 'subtitle', note: true, style: 'bold', font: '', color: 'white', spot: { x: 5000, y: 5300 } },
+  { id: 'stamp', name: 'Pečiatka', about: 'Okrúhla pečiatka, názov beží po obvode a v strede je rok.', text: 'Názov filmu', day: 'note', note: true, style: 'bold', font: '', color: 'white', spot: MIDDLE },
+  { id: 'calendar', name: 'Kalendár', about: 'Veľký deň, čiara a názov vedľa neho.', text: 'Názov filmu', day: 'note', note: true, style: 'elegant', font: '', color: 'white', spot: CORNER },
+  { id: 'diary', name: 'Denník', about: 'Názov sa píše rukou a podčiarkne sa.', text: 'Názov filmu', day: 'subtitle', note: false, style: 'elegant', font: 'Segoe Script', color: 'white', spot: { x: 5000, y: 4800 } },
+  { id: 'tag', name: 'Menovka miesta', about: 'Pásik v rohu s názvom miesta.', text: 'Názov miesta', day: 'subtitle', note: false, style: 'caption', font: '', color: 'gold', spot: CORNER },
+  { id: 'credits', name: 'Záverečné titulky', about: 'Dátum, miesto, dron a hudba pod sebou, na konci poďakovanie.', text: 'Ďakujem za pozretie', day: 'rows', note: false, style: 'elegant', font: '', color: 'white', spot: MIDDLE },
+];
+
+/** Where plain titles are held, in ten-thousandths of the picture. The same as
+ * in `crates/aero-render/src/titles.rs`. */
+export const PLACE_SPOTS: Record<TitlePlace, Spot> = {
+  center: { x: 5000, y: 4907 },
+  lower_center: { x: 5000, y: 8241 },
+  lower_left: { x: 677, y: 8241 },
+  upper_left: { x: 677, y: 1667 },
+};
+
+/** Every font a title needs. */
+export const fontsOf = ({ decor, face }: { decor: TitleDecor; face: { font: string } }) =>
+  // The day of a calendar is always in tall letters.
+  decor === 'calendar' ? [face.font, 'Bebas Neue'] : [face.font];
+
+/** Where a title is when nobody moved it. */
+export const usualSpot = ({ decor, place }: Pick<Title, 'decor' | 'place'>): Spot =>
+  DECORS.find((d) => d.id === decor)?.spot ?? PLACE_SPOTS[place];
+
+/** What the film itself knows for closing credits. What it does not know is
+ * left empty for the person; empty rows are not shown. */
+export function creditRows(film: Film, videos: Video[]): TitleRow[] {
+  const used = new Set(film.clips.map((c) => c.video));
+  const drones = videos.filter((v) => used.has(v.id) && v.drone).map((v) => v.drone!);
+  return [
+    { name: 'Natočené', value: filmedTexts(film, videos)[0] ?? '' },
+    { name: 'Miesto', value: '' },
+    { name: 'Dron', value: [...new Set(drones)].join(', ') },
+    { name: 'Hudba', value: film.music?.file.replace(/\.\w+$/, '').slice(0, 60) ?? '' },
+  ];
+}
+
+/** Everything a title gets with a decoration. */
+export function decorated(decor: Decor, film: Film, videos: Video[]): Partial<Title> {
+  const day = filmedTexts(film, videos)[0] ?? '';
+  return {
+    text: decor.text,
+    subtitle: decor.day === 'subtitle' ? day : '',
+    note: decor.day === 'note' ? day : '',
+    rows: decor.day === 'rows' ? creditRows(film, videos) : [],
+    decor: decor.id,
+    font: decor.font,
+    color: decor.color,
+  };
+}
 
 /** Whether the engine takes this as the name of a font. */
 export const isFontName = (name: string) =>

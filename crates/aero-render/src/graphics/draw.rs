@@ -10,9 +10,9 @@ use std::f64::consts::{PI, TAU};
 
 pub(crate) type Point = (f64, f64);
 
-const WHITE: [u8; 3] = [252, 250, 246];
-const DARK: [u8; 3] = [18, 20, 24];
-const BLACK: [u8; 3] = [0, 0, 0];
+pub(super) const WHITE: [u8; 3] = [252, 250, 246];
+pub(super) const DARK: [u8; 3] = [18, 20, 24];
+pub(super) const BLACK: [u8; 3] = [0, 0, 0];
 const RED: [u8; 3] = [255, 59, 48];
 
 /// One thing to paint, in the order of painting.
@@ -40,10 +40,13 @@ pub(crate) enum Mark {
         align: Align,
         color: [u8; 3],
         opacity: f64,
-        /// Whether a dark glow keeps it readable.
-        glow: bool,
+        /// How strong the dark glow is that keeps it readable. Letters may be
+        /// clear and only their glow be seen.
+        glow: f64,
         /// Only what is inside is seen: left, top, right, bottom.
         window: Option<[f64; 4]>,
+        /// Leaning to the right around `at`, in degrees.
+        turn: f64,
     },
 }
 
@@ -73,15 +76,15 @@ pub(crate) struct Scene<'a> {
     pub length: f64,
 }
 
-fn part(value: f64) -> f64 {
+pub(super) fn part(value: f64) -> f64 {
     value.clamp(0.0, 1.0)
 }
 /// Fast first, then slower.
-fn settle(p: f64) -> f64 {
+pub(super) fn settle(p: f64) -> f64 {
     1.0 - (1.0 - part(p)).powi(3)
 }
 /// Slow at both ends.
-fn glide(p: f64) -> f64 {
+pub(super) fn glide(p: f64) -> f64 {
     let p = part(p);
     p * p * (3.0 - 2.0 * p)
 }
@@ -104,7 +107,7 @@ fn bounce(p: f64) -> f64 {
         n * (p - 2.625 / d).powi(2) + 0.984_375
     }
 }
-fn mix(a: f64, b: f64, p: f64) -> f64 {
+pub(super) fn mix(a: f64, b: f64, p: f64) -> f64 {
     a + (b - a) * p
 }
 fn between(a: Point, b: Point, p: f64) -> Point {
@@ -152,17 +155,17 @@ fn oval(centre: Point, (rx, ry): Point) -> Vec<Point> {
         })
         .collect()
 }
-fn disc(centre: Point, r: f64) -> Vec<Point> {
+pub(super) fn disc(centre: Point, r: f64) -> Vec<Point> {
     solid(oval(centre, (r, r)))
 }
-fn band(centre: Point, r: f64, wide: f64) -> Vec<Vec<Point>> {
+pub(super) fn band(centre: Point, r: f64, wide: f64) -> Vec<Vec<Point>> {
     let mut rings = vec![disc(centre, r + wide / 2.0)];
     if r > wide / 2.0 {
         rings.push(hole(disc(centre, r - wide / 2.0)));
     }
     rings
 }
-fn block(left: f64, top: f64, right: f64, bottom: f64) -> Vec<Point> {
+pub(super) fn block(left: f64, top: f64, right: f64, bottom: f64) -> Vec<Point> {
     solid(vec![
         (left, top),
         (right, top),
@@ -193,7 +196,7 @@ fn rounded(left: f64, top: f64, right: f64, bottom: f64, r: f64) -> Vec<Point> {
 }
 
 /// A line through `points` as wide as said at each, with round ends.
-fn line(points: &[Point], wide: impl Fn(f64) -> f64) -> Vec<Vec<Point>> {
+pub(super) fn line(points: &[Point], wide: impl Fn(f64) -> f64) -> Vec<Vec<Point>> {
     let mut path: Vec<Point> = Vec::with_capacity(points.len());
     for p in points {
         if path.last().is_none_or(|l| far(*l, *p) > 0.05) {
@@ -241,12 +244,12 @@ fn line(points: &[Point], wide: impl Fn(f64) -> f64) -> Vec<Vec<Point>> {
         disc(end, wide(1.0) / 2.0),
     ]
 }
-fn straight(a: Point, b: Point, wide: f64) -> Vec<Vec<Point>> {
+pub(super) fn straight(a: Point, b: Point, wide: f64) -> Vec<Vec<Point>> {
     line(&[a, b], |_| wide)
 }
 
 /// The first part of a path, `p` of its length.
-fn begun(path: &[Point], p: f64) -> Vec<Point> {
+pub(super) fn begun(path: &[Point], p: f64) -> Vec<Point> {
     let total: f64 = path.windows(2).map(|w| far(w[0], w[1])).sum();
     let mut left = total * part(p);
     let mut out = vec![path[0]];
@@ -342,30 +345,35 @@ pub(crate) fn counted(text: &str, p: f64) -> String {
     format!("{before}{number}{after}")
 }
 
-struct Pen<'a> {
-    scene: &'a Scene<'a>,
-    marks: Vec<Mark>,
+pub(super) struct Pen<'a> {
+    pub scene: &'a Scene<'a>,
+    pub marks: Vec<Mark>,
     /// How much of everything is left while it goes away.
-    left: f64,
+    pub left: f64,
     /// Pixels of one unit of the design.
-    unit: f64,
+    pub unit: f64,
     /// Short graphics hurry.
-    pace: f64,
+    pub pace: f64,
 }
 
 impl Pen<'_> {
     /// How far something is that starts at `from` and takes `long`.
-    fn since(&self, from: f64, long: f64) -> f64 {
+    pub(super) fn since(&self, from: f64, long: f64) -> f64 {
         part((self.scene.at / self.pace - from) / long)
     }
 
-    fn fill(&mut self, rings: Vec<Vec<Point>>, color: [u8; 3], opacity: f64) {
+    pub(super) fn fill(&mut self, rings: Vec<Vec<Point>>, color: [u8; 3], opacity: f64) {
         self.paint(rings, color, opacity, 0.0, true);
     }
 
     /// The same in one colour for things far apart: one drawing over the whole
     /// picture takes the export much longer than several small ones.
-    fn fill_pieces(&mut self, pieces: Vec<Vec<Vec<Point>>>, color: [u8; 3], opacity: f64) {
+    pub(super) fn fill_pieces(
+        &mut self,
+        pieces: Vec<Vec<Vec<Point>>>,
+        color: [u8; 3],
+        opacity: f64,
+    ) {
         for piece in &pieces {
             self.paint(
                 piece.clone(),
@@ -380,7 +388,7 @@ impl Pen<'_> {
         }
     }
 
-    fn paint(
+    pub(super) fn paint(
         &mut self,
         rings: Vec<Vec<Point>>,
         color: [u8; 3],
@@ -415,7 +423,7 @@ impl Pen<'_> {
     }
 
     #[allow(clippy::too_many_arguments, reason = "what a text needs")]
-    fn letters(
+    pub(super) fn letters(
         &mut self,
         text: &str,
         face: &Face<'_>,
@@ -426,8 +434,37 @@ impl Pen<'_> {
         opacity: f64,
         window: Option<[f64; 4]>,
     ) {
-        let opacity = opacity * self.left;
-        if opacity > 0.004 && !text.is_empty() && size > 0.5 {
+        let glow = if glow { opacity } else { 0.0 };
+        self.words(
+            text,
+            face,
+            size,
+            at,
+            align,
+            color,
+            (opacity, glow),
+            0.0,
+            window,
+        );
+    }
+
+    /// Letters as they are needed: how much of them and of their glow is seen,
+    /// and how much they lean to the right around `at`, in degrees.
+    #[allow(clippy::too_many_arguments, reason = "what a text needs")]
+    pub(super) fn words(
+        &mut self,
+        text: &str,
+        face: &Face<'_>,
+        size: f64,
+        at: Point,
+        align: Align,
+        color: [u8; 3],
+        (opacity, glow): (f64, f64),
+        turn: f64,
+        window: Option<[f64; 4]>,
+    ) {
+        let (opacity, glow) = (opacity * self.left, glow * self.left);
+        if opacity.max(glow) > 0.004 && !text.is_empty() && size > 0.5 {
             self.marks.push(Mark::Words {
                 text: face.written(text).into_owned(),
                 font: face.font.into(),
@@ -439,12 +476,13 @@ impl Pen<'_> {
                 opacity,
                 glow,
                 window,
+                turn,
             });
         }
     }
 
     /// Size of the main text and its width, small enough for the picture.
-    fn main(&self, size: f64) -> (f64, f64) {
+    pub(super) fn main(&self, size: f64) -> (f64, f64) {
         let face = &self.scene.face;
         let size = size * self.unit * face.scale;
         let wide = face.width(&face.written(self.scene.text), size);

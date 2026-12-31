@@ -3,6 +3,7 @@
 
 use aero_core::{
     command::{Command, CommandError},
+    graphic::Spot,
     history::Branch,
     ids::{ClipId, DraftId, MediaId, ProjectId},
     model::{
@@ -12,8 +13,8 @@ use aero_core::{
     snapshot::{canonical_bytes, from_canonical_bytes},
     source::SourceMap,
     style::{
-        Bars, ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleAnimation, TitleDesign,
-        TitlePosition, TitleStyle,
+        Bars, ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleAnimation, TitleDecor,
+        TitleDesign, TitlePosition, TitleRow, TitleStyle,
     },
     time::{FrameRate, Rational32, SeqTime, SrcTime},
 };
@@ -275,4 +276,61 @@ fn a_split_keeps_the_look_and_drops_the_ramp() {
         (left.transition_in_frames, right.transition_in_frames),
         (12, 0)
     );
+}
+
+#[test]
+fn a_decorated_title_brings_what_suits_it() {
+    let calendar = TitleDecor::Calendar.design("5. jún 2020");
+    assert_eq!(
+        (calendar.note.as_str(), calendar.subtitle.as_str()),
+        ("5. jún 2020", "")
+    );
+    // A place is no day, and a diary has no other place for one.
+    assert_eq!(TitleDecor::Lines.design("Tatry").subtitle, "Tatry");
+    assert_eq!(TitleDecor::Diary.design("leto 2020").subtitle, "leto 2020");
+    for decor in TitleDecor::ALL {
+        assert!(decor.design("2020").is_valid(), "{decor:?}");
+        assert_eq!(TitleDecor::from_name(decor.name()), Some(decor));
+        assert_eq!(
+            serde_json::to_value(decor).unwrap().as_str(),
+            Some(decor.name())
+        );
+    }
+}
+
+#[test]
+fn a_title_stays_in_the_picture_and_its_rows_are_short() {
+    let row = |value: &str| TitleRow {
+        name: "Dron".into(),
+        value: value.into(),
+    };
+    let credits = TitleDesign {
+        rows: vec![row("Mini 3"), row("")],
+        spot: Some(Spot { x: 0, y: 10_000 }),
+        ..TitleDecor::Credits.design("")
+    };
+    assert!(credits.is_valid());
+    let outside = TitleDesign {
+        spot: Some(Spot { x: -1, y: 5000 }),
+        ..credits.clone()
+    };
+    let long = TitleDesign {
+        rows: vec![row(&"a".repeat(61))],
+        ..credits.clone()
+    };
+    let many = TitleDesign {
+        rows: vec![row("Mini 3"); 9],
+        ..credits.clone()
+    };
+    let lines = TitleDesign {
+        note: "dva\nriadky".into(),
+        ..credits
+    };
+    for wrong in [outside, long, many, lines] {
+        assert!(!wrong.is_valid(), "{wrong:?}");
+    }
+    // Films from before know nothing of it, and a plain title says nothing.
+    let old: TitleDesign = serde_json::from_str(r#"{"style":"bold"}"#).unwrap();
+    assert_eq!((old.decor, old.spot), (TitleDecor::None, None));
+    assert!(!serde_json::to_string(&old).unwrap().contains("decor"));
 }

@@ -11,5 +11,5 @@
   ],
   "look": "natural_pop", "look_strength": 100, "grain": 0, "vignette": 8, "bars": "none",
   "fade_in_ms": 700, "fade_out_ms": 1600, "still_motion": true, "ramp_into_peak": false, "flights": 3,
-  "title": {"style": "caption", "position": "lower_left", "animation": "typing"}
+  "title": {"style": "caption", "position": "lower_left", "animation": "typing", "decor": "calendar"}
 }

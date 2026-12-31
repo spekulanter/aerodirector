@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use aero_api::{ProjectSession, ShotNote, ShotRole};
-use aero_core::history::Rev;
+use aero_core::{history::Rev, style::TitleDecor};
 use aero_planner::{Accents, FilmShot, Genre, Pick, Template};
 use aero_studio::{
     EdgeOrder, FilmBase, FilmOrder, FilmVideo, Footage, MusicChoice, Picture, SoundIdea, Studio,
@@ -166,6 +166,9 @@ struct FilmParams {
     /// Name of the film, shown at the start. Two to four words.
     title: Option<String>,
     subtitle: Option<String>,
+    /// What is drawn around the name: none, lines, frame, ridge, stamp, calendar, diary or tag, see guide "editing".
+    /// Default: what suits the template.
+    title_decor: Option<String>,
     /// A name over the last picture, for example who made the film.
     sign_off: Option<String>,
     /// Sounds of the edit itself (whooshes, risers, hits): none, soft or full. Default: what suits the template.
@@ -905,6 +908,17 @@ impl AeroMcp {
                 .collect::<Result<_, String>>()?,
             title: if named { String::new() } else { title },
             subtitle: p.subtitle.unwrap_or_default(),
+            decor: p
+                .title_decor
+                .map(|name| {
+                    crate::edit::named(&name, "title_decor").and_then(|decor| match decor {
+                        TitleDecor::Credits => Err(
+                            "credits belong to the end: add them with edit_film, step title".into(),
+                        ),
+                        decor => Ok(decor),
+                    })
+                })
+                .transpose()?,
             sign_off: p.sign_off.unwrap_or_default(),
             accents: p.accents,
             music: match p.music.as_deref().map(str::trim) {

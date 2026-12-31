@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import type { Clip, Film, Graphic, GraphicKey, GraphicKind, Spot, TitleStyle, Video } from '../film/model.ts';
+import type { Clip, Film, Graphic, GraphicKey, GraphicKind, Spot, TitleDecor, TitleRow, TitleStyle, Video } from '../film/model.ts';
 import { GRAPHICS } from '../film/model.ts';
+import { drawCard, firstWord, lastWord } from './cards.ts';
 import { SPOTS, counted, draw, faceOf, isWords } from './draw.ts';
 import type { Mark, Point } from './draw.ts';
 import { Lens, placingAt, spansOf } from './graphics.ts';
@@ -21,6 +22,20 @@ const kept = JSON.parse(readFileSync(new URL('./draw.vectors.json', import.meta.
     at: number;
     marks: unknown[][];
   }[];
+  cards: {
+    decor: TitleDecor;
+    text: string;
+    subtitle: string;
+    note: string;
+    rows: TitleRow[];
+    style: TitleStyle;
+    font: string;
+    size: number;
+    spot: Point;
+    bar: number;
+    at: number;
+    marks: unknown[][];
+  }[];
   clips: Pick<Clip, 'video' | 'from' | 'frames' | 'ramp' | 'motion' | 'effect' | 'transitionFrames'>[];
   placings: { graphic: Kept; runs: { first: number; count: number; seen: [Point[], number][] }[] }[];
 };
@@ -33,8 +48,8 @@ interface Kept {
 
 function digest(mark: Mark): unknown[] {
   if (isWords(mark)) {
-    const { text, font, size, spacing, at, align, color, opacity, glow, window } = mark;
-    return [text, font, size, spacing, at[0], at[1], align, color, opacity, glow, window];
+    const { text, font, size, spacing, at, align, color, opacity, glow, window, turn } = mark;
+    return [text, font, size, spacing, at[0], at[1], align, color, opacity, glow, window, turn];
   }
   const corners = mark.rings.flat();
   const sum = (f: (p: Point, i: number) => number) => corners.reduce((s, p, i) => s + f(p, i), 0) / corners.length;
@@ -67,6 +82,20 @@ test('graphics look the same in the preview and in the export', () => {
   }
   assert.deepEqual([...new Set(kept.drawings.map((d) => d.kind))].sort(), [...GRAPHICS].sort());
   assert.deepEqual(Object.keys(SPOTS).sort(), [...GRAPHICS].sort());
+});
+
+test('decorated titles look the same in the preview and in the export', () => {
+  assert.ok(kept.cards.length > 100);
+  for (const { marks, style, font, ...card } of kept.cards) {
+    const drawn = drawCard({ ...card, face: faceOf(style, font), color: [242, 201, 107], canvas: [1920, 1080], length: 4 });
+    near(drawn.map(digest), marks, `${card.decor} ${card.text} ${card.at}`);
+  }
+});
+
+test('a day comes apart into its number and the rest', () => {
+  assert.deepEqual(firstWord(' 5. jún 2020'), ['5.', 'jún 2020']);
+  assert.deepEqual(lastWord('5. jún 2020 '), ['5. jún', '2020']);
+  assert.deepEqual([firstWord('leto'), lastWord('leto')], [['leto', ''], ['', 'leto']]);
 });
 
 function film(): { film: Film; video: (id: number) => Video } {

@@ -8,7 +8,7 @@ use aero_core::{
     ids::{ClipId, MediaId, ProjectId},
     model::TransitionKind,
     sound::Accent,
-    style::{ClipEffect, SpeedRamp, TitlePosition, TitleStyle},
+    style::{ClipEffect, SpeedRamp, TitleDecor, TitlePosition, TitleStyle},
     time::{FrameRate, Rational32, SrcTime},
 };
 use aero_planner::{
@@ -547,6 +547,15 @@ fn a_day_without_a_name_is_a_small_caption() {
         (under.text.as_str(), under.design.subtitle.as_str()),
         ("Jar", "12. apríla 2026")
     );
+    // Drawn around it, the day goes where there is a place for it.
+    wish.template = wish.template.with_decor(TitleDecor::Calendar);
+    let drawn = plan_film(&wish, &shots).unwrap().title.unwrap();
+    assert_eq!(drawn.design, TitleDecor::Calendar.design("12. apríla 2026"));
+    assert_eq!(drawn.design.note, "12. apríla 2026");
+    assert!(drawn.frames >= under.frames);
+    // Without effects the style draws nothing, either.
+    let quiet = template("letny-den").tuned(Pace::AsTemplate, Effects::None);
+    assert_eq!(quiet.title.decor, TitleDecor::None);
 }
 
 #[test]

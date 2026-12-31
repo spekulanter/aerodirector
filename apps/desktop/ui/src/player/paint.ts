@@ -71,7 +71,7 @@ function letters(pen: CanvasRenderingContext2D, scale: number, color: string, op
 }
 
 function words(pen: CanvasRenderingContext2D, mark: Words, scale: number) {
-  const { text, font, size, spacing, at, align, color, opacity, glow, window } = mark;
+  const { text, font, size, spacing, at, align, color, opacity, glow, window, turn } = mark;
   pen.save();
   if (window) {
     const [left, top, right, bottom] = window;
@@ -79,22 +79,27 @@ function words(pen: CanvasRenderingContext2D, mark: Words, scale: number) {
     pen.rect(left, top, Math.max(0, right - left), bottom - top);
     pen.clip();
   }
+  if (turn !== 0) {
+    pen.translate(at[0], at[1]);
+    pen.rotate((turn * Math.PI) / 180);
+    pen.translate(-at[0], -at[1]);
+  }
   // The app knows this one as a weight of its family.
   pen.font = font === 'Barlow Medium' ? `500 ${size}px Barlow` : `${size}px "${font}"`;
   pen.letterSpacing = `${spacing}px`;
   pen.fontKerning = 'none';
   pen.textBaseline = 'alphabetic';
   pen.textAlign = align === 'middle' ? 'center' : align;
-  if (glow) {
+  if (glow > 0.004) {
     const tall = tallOf(font, size);
-    soft(pen, scale, 0.85 * Math.min(60, tall * 0.3), css([0, 0, 0], GLOW * opacity), () => {
+    soft(pen, scale, 0.85 * Math.min(60, tall * 0.3), css([0, 0, 0], GLOW * glow), () => {
       pen.lineJoin = 'round';
       pen.lineWidth = tall * 0.6;
       // So wide that it covers the letters, too: a second shadow would double it.
       pen.strokeText(text, at[0], at[1]);
     });
   }
-  letters(pen, scale, css(color), opacity, text, at);
+  if (opacity > 0.004) letters(pen, scale, css(color), opacity, text, at);
   pen.restore();
 }
 

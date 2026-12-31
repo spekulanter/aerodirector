@@ -25,8 +25,8 @@ use aero_core::{
     model::{CreativeLook, TransitionKind},
     sound::{Muffled, MusicShape, Sound},
     style::{
-        ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleAnimation, TitleDesign,
-        TitlePosition, TitleStyle,
+        ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleAnimation, TitleDecor,
+        TitleDesign, TitlePosition, TitleStyle,
     },
     time::{FrameRate, Rational32},
 };
@@ -1627,10 +1627,17 @@ fn title(request: &FilmRequest, grid: &Grid, clips: &[FilmClip], frames: u64) ->
     }
     let at = grid.frames_at_ms(700).min(frames / 8);
     let first = clips.first().map_or(0, |c| c.frames);
-    // Long enough to read, gone before the film gets going.
+    let decor = request.template.title.decor;
+    // Long enough to read, gone before the film gets going. What is drawn needs
+    // a moment more.
+    let (least, longest) = if alone || decor == TitleDecor::None {
+        (2600, 4800)
+    } else {
+        (3800, 5600)
+    };
     let length = first
         .saturating_sub(at)
-        .clamp(grid.frames_at_ms(2600), grid.frames_at_ms(4800))
+        .clamp(grid.frames_at_ms(least), grid.frames_at_ms(longest))
         .min(frames.saturating_sub(at));
     (length > 0).then(|| FilmTitle {
         clip_id: ClipId(request.first_clip_id.0 + clips.len() as u64),
@@ -1642,6 +1649,8 @@ fn title(request: &FilmRequest, grid: &Grid, clips: &[FilmClip], frames: u64) ->
                 animation: TitleAnimation::Typing,
                 ..TitleDesign::default()
             }
+        } else if decor != TitleDecor::None {
+            decor.design(below)
         } else {
             TitleDesign {
                 subtitle: below.to_owned(),

@@ -1,7 +1,13 @@
 //! Whether graphics are where the picture is, and the numbers the interface
 //! compares its own drawing with.
 
-use super::{Layout, draw, letters::Face, written};
+use super::{
+    Layout,
+    cards::{self, Card},
+    draw,
+    letters::Face,
+    written,
+};
 use crate::{
     RenderGraph, RenderSegment,
     script::tests::{graph, media, segment},
@@ -10,7 +16,7 @@ use aero_api::MediaDescriptor;
 use aero_core::{
     graphic::{Graphic, GraphicKind, GraphicPlace, Key, Spot},
     ids::MediaId,
-    style::{ClipEffect, ClipMotion, SpeedCurve, SpeedRamp, TitleStyle},
+    style::{ClipEffect, ClipMotion, SpeedCurve, SpeedRamp, TitleDecor, TitleRow, TitleStyle},
 };
 use draw::{Mark, Point, Scene};
 use serde_json::{Value, json};
@@ -145,6 +151,7 @@ fn digest(mark: &Mark) -> Value {
             opacity,
             glow,
             window,
+            turn,
         } => json!([
             text,
             font,
@@ -155,8 +162,9 @@ fn digest(mark: &Mark) -> Value {
             format!("{align:?}").to_lowercase(),
             color,
             short(*opacity),
-            glow,
-            window.map(|w| w.map(short))
+            short(*glow),
+            window.map(|w| w.map(short)),
+            short(*turn)
         ]),
     }
 }
@@ -190,6 +198,57 @@ fn drawings() -> Vec<Value> {
                 "size": size, "places": places, "at": at,
                 "marks": draw::draw(&scene).iter().map(digest).collect::<Vec<_>>(),
             }));
+        }
+    }
+    out
+}
+
+/// Every decorated title with all its texts and with few, early, whole and
+/// going away.
+fn cards() -> Vec<Value> {
+    let rows =
+        [("Dron", "Mini 3"), ("Miesto", ""), ("Hudba", "Teplý večer")].map(|(n, v)| TitleRow {
+            name: n.into(),
+            value: v.into(),
+        });
+    let mut out = Vec::new();
+    for decor in TitleDecor::ALL {
+        for (i, (text, subtitle, note)) in [
+            ("Pod kopcami", "Slovensko", "5. jún 2020"),
+            ("Víkend v horách a pri veľkom jazere na severe", "", ""),
+            ("Leto", "", "2026"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (style, font) = decor.face();
+            let font = if i == 2 { "Georgia" } else { font };
+            let size = [1.0, 0.8, 1.5][i];
+            let spot = [(960.0, 540.0), (700.0, 800.0), (1200.0, 400.0)][i];
+            for at in [0.1, 0.45, 1.02, 2.4, 3.87] {
+                let marks = cards::draw(&Card {
+                    decor,
+                    text,
+                    subtitle,
+                    note,
+                    rows: &rows[..3 - i],
+                    face: Face::of(style, font),
+                    size,
+                    color: [242, 201, 107],
+                    spot,
+                    canvas: CANVAS,
+                    bar: [0.0, 138.0, 60.0][i],
+                    at,
+                    length: 4.0,
+                });
+                out.push(json!({
+                    "bar": ([0.0, 138.0, 60.0][i]),
+                    "decor": decor, "text": text, "subtitle": subtitle, "note": note,
+                    "rows": &rows[..3 - i], "style": style, "font": font, "size": size,
+                    "spot": spot, "at": at,
+                    "marks": marks.iter().map(digest).collect::<Vec<_>>(),
+                }));
+            }
         }
     }
     out
@@ -368,7 +427,8 @@ fn the_interface_has_the_same_drawings() {
             })
         })
         .collect();
-    let wanted = json!({ "drawings": drawings(), "clips": clips, "placings": placings() });
+    let wanted =
+        json!({ "drawings": drawings(), "cards": cards(), "clips": clips, "placings": placings() });
     let player = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/ui/src/player");
     let path = player.join("draw.vectors.json");
     if std::env::var_os("AERODIRECTOR_GENERATE_VECTORS").is_some() {
@@ -448,8 +508,9 @@ fn texts_cannot_give_orders_to_the_subtitle_renderer() {
         align: draw::Align::Left,
         color: [255, 255, 255],
         opacity: 1.0,
-        glow: false,
+        glow: 0.0,
         window: None,
+        turn: 0.0,
     });
     let text = lines[0].split_once('}').unwrap().1;
     // Braces are letters, and no letter after a backslash means anything.

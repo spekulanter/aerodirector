@@ -4,13 +4,15 @@ use crate::clock::{Seconds, frame, time};
 use aero_api::{EditRequest, MediaDescriptor, ProjectSession, TimelineClip};
 use aero_core::{
     command::Edge,
+    graphic::Spot,
     ids::ClipId,
     model::{CreativeLook, TransitionKind},
     sound::{Accent, MusicShape, Sound, SoundPlace, Tune},
     source::ExactTime,
     style::{
-        Bars, ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedCurve, SpeedRamp, THEME_FONTS,
-        TitleAnimation, TitleColor, TitleDesign, TitlePosition, TitleSize, TitleStyle,
+        Bars, ClipEffect, ClipMotion, ColorAdjust, Finish, MAX_ROW_CHARS, MAX_TITLE_ROWS,
+        SpeedCurve, SpeedRamp, THEME_FONTS, TitleAnimation, TitleColor, TitleDecor, TitleDesign,
+        TitlePosition, TitleRow, TitleSize, TitleStyle,
     },
     time::{FrameRate, Rational32, SeqTime},
 };
@@ -91,6 +93,13 @@ pub struct Step {
     pub font: Option<String>,
     /// Size of the title in percent of the usual one, 50 to 250.
     pub size: Option<u16>,
+    /// What is drawn around the title: none, lines, frame, ridge, stamp, calendar, diary, tag or
+    /// credits. It brings letters, a colour and a way to arrive of its own.
+    pub decor: Option<String>,
+    /// Third text of a decorated title, usually the day of filming.
+    pub note: Option<String>,
+    /// Rows [name, value] of closing credits, such as ["Hudba", "Teplý večer"].
+    pub rows: Option<Vec<Vec<String>>>,
     /// Colour of the title or graphic: white, gold, coral, sky, mint or red.
     pub color: Option<String>,
     /// Music file from list_music, or "none".
@@ -120,7 +129,7 @@ pub struct Step {
     pub graphic: Option<u32>,
     /// Kind of graphic, see guide "graphics".
     pub kind: Option<String>,
-    /// Where a graphic is in the picture at `at`, in percent from the left.
+    /// Where a graphic is in the picture at `at`, or where a title is held, in percent from the left.
     pub x: Option<Seconds>,
     /// The same in percent from the top.
     pub y: Option<Seconds>,
@@ -703,7 +712,46 @@ impl Desk<'_> {
                 )
             }
         };
-        let before = old.as_ref().map(|t| t.design.clone()).unwrap_or_default();
+        let mut before = old.as_ref().map(|t| t.design.clone()).unwrap_or_default();
+        if let Some(name) = &step.decor {
+            let decor = named::<TitleDecor>(name, "decor")?;
+            if decor != before.decor {
+                // Letters and colours that suit it, unless the step says others.
+                before = TitleDesign {
+                    subtitle: before.subtitle,
+                    note: before.note,
+                    rows: before.rows,
+                    size: before.size,
+                    ..decor.design("")
+                };
+            }
+        }
+        let rows = match &step.rows {
+            None => before.rows,
+            Some(rows) => rows
+                .iter()
+                .map(|r| match r.as_slice() {
+                    [name, value] => Ok(TitleRow {
+                        name: name.trim().to_owned(),
+                        value: value.trim().to_owned(),
+                    }),
+                    _ => Err("each of rows is [name, value]".to_owned()),
+                })
+                .collect::<Result<_, _>>()?,
+        };
+        // Told where it sits again, it goes back there.
+        let held = before.spot.filter(|_| step.place.is_none());
+        let spot = match (step.x, step.y) {
+            (None, None) => held,
+            (Some(x), Some(y)) => {
+                let share = |v: Seconds| i32::try_from(v.0 / 10).unwrap_or(-1);
+                Some(Spot {
+                    x: share(x),
+                    y: share(y),
+                })
+            }
+            _ => return Err("a title needs both x and y".into()),
+        };
         let design = TitleDesign {
             subtitle: step.subtitle.clone().unwrap_or(before.subtitle),
             style: match &step.style {
@@ -728,10 +776,14 @@ impl Desk<'_> {
                 Some(name) => named::<TitleColor>(name, "color")?,
                 None => before.color,
             },
+            decor: before.decor,
+            note: step.note.clone().unwrap_or(before.note),
+            rows,
+            spot,
         };
         if !design.is_valid() {
             return Err(format!(
-                "size is {} to {} percent and the subtitle one short line",
+                "size is {} to {} percent, x and y are 0 to 100, subtitle and note are one short line each, and rows are at most {MAX_TITLE_ROWS} of two texts up to {MAX_ROW_CHARS} letters",
                 TitleSize::LEAST,
                 TitleSize::MOST
             ));

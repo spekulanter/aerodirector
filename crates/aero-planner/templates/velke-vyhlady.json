@@ -12,5 +12,5 @@
   "look": "natural_pop", "look_strength": 80, "grain": 0, "vignette": 0, "bars": "none",
   "fade_in_ms": 0, "fade_out_ms": 2400, "still_motion": true, "flights": 1, "contrast": 45,
   "accents": "soft",
-  "title": {"style": "cinematic", "position": "center"}
+  "title": {"style": "cinematic", "position": "center", "decor": "ridge"}
 }

@@ -10,7 +10,7 @@ use aero_api::{MediaDescriptor, ProjectSession, ShotNote};
 use aero_core::{
     model::CreativeLook,
     sound::SoundPlace,
-    style::{ClipEffect, ClipMotion, ColorAdjust, SpeedRamp, TitleColor, TitleSize},
+    style::{ClipEffect, ClipMotion, ColorAdjust, SpeedRamp, TitleColor, TitleDecor, TitleSize},
     time::FrameRate,
 };
 use aero_planner::FilmShot;
@@ -228,6 +228,20 @@ pub fn film_json(session: &ProjectSession, shots: &[FilmShot]) -> Result<Value, 
             }
             if design.color != TitleColor::White {
                 row["color"] = name_of(design.color);
+            }
+            if design.decor != TitleDecor::None {
+                row["decor"] = name_of(design.decor);
+            }
+            if !design.note.is_empty() {
+                row["note"] = json!(design.note);
+            }
+            if !design.rows.is_empty() {
+                let rows = design.rows.iter().map(|r| [&r.name, &r.value]);
+                row["rows"] = json!(rows.collect::<Vec<_>>());
+            }
+            if let Some(spot) = design.spot {
+                row["x"] = decimal(i64::from(spot.x), 100);
+                row["y"] = decimal(i64::from(spot.y), 100);
             }
             row
         })

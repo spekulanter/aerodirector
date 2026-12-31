@@ -12,5 +12,5 @@
   "look": "golden_hour", "look_strength": 85, "grain": 12, "vignette": 26, "bars": "none",
   "fade_in_ms": 1600, "fade_out_ms": 2600, "still_motion": true, "ramp_into_peak": false, "flights": 1,
   "contrast": 10,
-  "title": {"style": "elegant", "position": "center"}
+  "title": {"style": "elegant", "position": "center", "decor": "lines"}
 }

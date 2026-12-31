@@ -715,7 +715,7 @@ fn finishing(
     if !graph.titles.is_empty() {
         files.push((
             "titles.ass".into(),
-            titles::subtitles(&graph.titles, style.size).into_bytes(),
+            titles::subtitles(&graph.titles, style.size, bar, graph.frame_rate).into_bytes(),
         ));
         filters.push(format!("ass=filename=titles.ass:fontsdir={FONTS}"));
     }

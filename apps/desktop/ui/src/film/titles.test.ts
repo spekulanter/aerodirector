@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { addTitle } from './edit.ts';
 import type { Clip, Film, Video } from './model.ts';
-import { allDays, COLORS, daysText, filmedTexts, FONTS, isFontName, THEMES } from './titles.ts';
+import { allDays, COLORS, creditRows, daysText, decorated, DECORS, filmedTexts, FONTS, isFontName, PLACE_SPOTS, THEMES, usualSpot } from './titles.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 
 const rate = { num: 30, den: 1 };
@@ -58,4 +58,26 @@ test('a caption can start with a day and a font', () => {
   assert.equal(title?.font, 'Courier New');
   assert.equal(title?.size, 100);
   assert.equal(title?.place, 'lower_left');
+});
+
+test('a drawn title comes with the day where it belongs and stays in the film', () => {
+  for (const decor of DECORS) {
+    const made = addTitle(film, 30, decor.style, 'own', decorated(decor, film, videos));
+    const title = made.film.titles.find((t) => t.id === made.id)!;
+    assert.equal(title.decor, decor.id);
+    assert.ok(title.text.length > 0);
+    assert.equal([title.subtitle, title.note, title.rows[0]?.value].filter((v) => v === 'august 2026').length, decor.day ? 1 : 0, decor.id);
+    assert.ok(title.at >= 0 && title.at + title.frames <= 120);
+  }
+});
+
+test('closing titles say what is known and leave the rest open', () => {
+  const flown = videos.map((v, i) => ({ ...v, drone: i === 0 ? 'DJI Mini 3' : 'Fimi X8 SE' }));
+  assert.deepEqual(creditRows(film, flown).map((r) => r.value), ['august 2026', '', 'DJI Mini 3, Fimi X8 SE', '']);
+  assert.deepEqual(creditRows({ ...film, clips: [film.clips[0]!] }, flown)[2], { name: 'Dron', value: 'DJI Mini 3' });
+});
+
+test('a title knows where it stands when nobody moved it', () => {
+  assert.deepEqual(usualSpot({ decor: 'none', place: 'upper_left' }), PLACE_SPOTS.upper_left);
+  assert.deepEqual(usualSpot({ decor: 'lines', place: 'upper_left' }), { x: 5000, y: 5000 });
 });

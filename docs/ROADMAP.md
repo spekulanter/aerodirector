@@ -127,6 +127,8 @@ and an AI director that can do everything both can.
 - [x] Eight ways for the letters of a title to arrive (typing, letter by letter, word by word,
       rising, focusing, landing, uncovering, the quiet way of the style), the same in the preview
       and the export.
+- [x] Eight titles with something drawn around them (lines, frame, ridge, stamp, calendar, diary, tag,
+      credits), one drawing for the preview and the export; any title can be dragged in the picture.
 - [x] Titles: nine more fonts for a theme (from Windows), any other font of the computer, size,
       colour, and the day of filming in one click.
 - [x] The timeline shows what is done to a clip: transition, speed with its curve, zoom, effect and

@@ -3,10 +3,14 @@
 //! The title text is data in that file, never part of a filter graph. Fonts
 //! are bundled (SIL Open Font License) and written beside the script.
 
+use crate::graphics;
 use aero_api::TimelineTitle;
 use aero_core::{
-    style::{THEME_FONTS, TitleAnimation, TitleColor, TitleDesign, TitlePosition, TitleStyle},
-    time::{FLICKS_PER_SECOND, SeqTime},
+    graphic::WHOLE,
+    style::{
+        THEME_FONTS, TitleAnimation, TitleColor, TitleDecor, TitleDesign, TitlePosition, TitleStyle,
+    },
+    time::{FLICKS_PER_SECOND, Rational32, SeqTime},
 };
 use std::fmt::Write;
 
@@ -444,13 +448,24 @@ fn span(title: &TimelineTitle, from: i64, to: i64) -> String {
 }
 
 /// The subtitle file for these titles.
-pub(crate) fn subtitles(titles: &[TimelineTitle], size: (u32, u32)) -> String {
+pub(crate) fn subtitles(
+    titles: &[TimelineTitle],
+    size: (u32, u32),
+    bar: u32,
+    rate: Rational32,
+) -> String {
     let canvas = Canvas::of(size);
     let mut out = format!(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: {}\nPlayResY: {}\nWrapStyle: 2\nScaledBorderAndShadow: yes\nYCbCr Matrix: TV.709\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: T,Marcellus,96,&H00F6FAFC,&H00F6FAFC,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n",
-        canvas.width, canvas.height
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: {}\nPlayResY: {}\nWrapStyle: 2\nScaledBorderAndShadow: yes\nYCbCr Matrix: TV.709\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: T,Marcellus,96,&H00F6FAFC,&H00F6FAFC,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n{}\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n",
+        canvas.width,
+        canvas.height,
+        graphics::STYLE
     );
-    for title in titles {
+    for (index, title) in titles.iter().enumerate() {
+        if title.design.decor != TitleDecor::None {
+            graphics::title(&mut out, index, title, size, bar, rate);
+            continue;
+        }
         let Some(end) = title.sequence_start.checked_add(title.duration) else {
             continue;
         };
@@ -509,6 +524,14 @@ fn block(out: &mut String, title: &TimelineTitle, canvas: Canvas, times: &str, l
         TitlePosition::LowerLeft => (1, side, height - low),
         TitlePosition::UpperLeft => (7, side, height / 6),
     };
+    // Somebody took it elsewhere, by the same point.
+    let (x, y) = title.design.spot.map_or((x, y), |s| {
+        let whole = i64::from(WHOLE);
+        (
+            i64::from(s.x) * width / whole,
+            i64::from(s.y) * height / whole,
+        )
+    });
     let sub_y = match title.design.position {
         TitlePosition::Center => y + size * 62 / 100 + sub_size,
         TitlePosition::LowerCenter | TitlePosition::LowerLeft => y + sub_size + 14,
@@ -601,6 +624,8 @@ fn own(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const RATE: Rational32 = Rational32::new(30, 1);
     use aero_core::{ids::ClipId, style::TitleSize};
 
     fn title(text: &str, style: TitleStyle) -> TimelineTitle {
@@ -623,6 +648,8 @@ mod tests {
         let file = subtitles(
             &[title("Západ nad jazerom", TitleStyle::Cinematic)],
             (3840, 2160),
+            0,
+            RATE,
         );
         assert!(file.contains("0:01:01.50,0:01:04.50"), "{file}");
         assert!(file.contains("ZÁPAD NAD JAZEROM"));
@@ -636,6 +663,8 @@ mod tests {
         let file = subtitles(
             &[title(r"{\fs900}Ahoj\Nsvet", TitleStyle::Caption)],
             (3840, 2160),
+            0,
+            RATE,
         );
         assert!(
             file.contains("\\{\\\u{2060}fs900\\}Ahoj\\\u{2060}Nsvet"),
@@ -646,7 +675,7 @@ mod tests {
     #[test]
     fn long_titles_shrink() {
         let size = |text: &str| -> i64 {
-            let file = subtitles(&[title(text, TitleStyle::Bold)], (3840, 2160));
+            let file = subtitles(&[title(text, TitleStyle::Bold)], (3840, 2160), 0, RATE);
             let after = file.split("\\fnBebas Neue\\fs").nth(1).unwrap();
             after.split('\\').next().unwrap().parse().unwrap()
         };
@@ -658,7 +687,7 @@ mod tests {
     fn font_size_and_colour_are_the_persons_choice() {
         let mut big = title("Leto", TitleStyle::Bold);
         big.design.size = TitleSize(50);
-        let file = subtitles(&[big.clone()], (1920, 1080));
+        let file = subtitles(&[big.clone()], (1920, 1080), 0, RATE);
         assert!(file.contains("\\fnBebas Neue\\fs105\\fsp3"), "{file}");
         assert!(!file.contains("\\c&H6B"), "{file}");
         big.design.font = "Segoe Script".into();
@@ -666,7 +695,7 @@ mod tests {
         big.design.color = TitleColor::Gold;
         for animation in TitleAnimation::ALL {
             big.design.animation = animation;
-            let file = subtitles(&[big.clone()], (1920, 1080));
+            let file = subtitles(&[big.clone()], (1920, 1080), 0, RATE);
             assert!(file.contains("\\fnSegoe Script\\fs262\\fsp2"), "{file}");
             // As typed, not in capitals; the letters are gold, the shadow is not.
             assert!(!file.contains("LETO"), "{file}");
@@ -679,7 +708,7 @@ mod tests {
         big.design.size = TitleSize(250);
         big.text = "Prázdniny pri mori s celou rodinou".into();
         big.design.subtitle = "a ešte dlhší druhý riadok pod ním".into();
-        let file = subtitles(&[big], (1920, 1080));
+        let file = subtitles(&[big], (1920, 1080), 0, RATE);
         let size: i64 = file
             .split("\\fs")
             .nth(1)
@@ -690,7 +719,12 @@ mod tests {
 
     #[test]
     fn an_upright_picture_gets_an_upright_canvas() {
-        let file = subtitles(&[title("Nad strechami", TitleStyle::Bold)], (1080, 1920));
+        let file = subtitles(
+            &[title("Nad strechami", TitleStyle::Bold)],
+            (1080, 1920),
+            0,
+            RATE,
+        );
         assert!(file.contains("PlayResX: 1080\nPlayResY: 1920"));
         assert!(file.contains("\\pos(540,"));
     }
@@ -699,12 +733,12 @@ mod tests {
     fn letters_and_words_come_one_after_the_other() {
         let mut typed = title("Dom č. 5", TitleStyle::Caption);
         typed.design.animation = TitleAnimation::Typing;
-        let file = subtitles(&[typed.clone()], (1920, 1080));
+        let file = subtitles(&[typed.clone()], (1920, 1080), 0, RATE);
         // Shadow and letters, eight characters each.
         assert_eq!(file.matches("\\1a&HFF&\\t(").count(), 16, "{file}");
         assert!(file.contains("{\\1a&HFF&\\t(75,76,\\1a&H00&)}o"), "{file}");
         typed.design.animation = TitleAnimation::Words;
-        let file = subtitles(&[typed], (1920, 1080));
+        let file = subtitles(&[typed], (1920, 1080), 0, RATE);
         assert!(file.contains("\\1a&H00&)}Dom {"), "{file}");
         assert_eq!(units("e\u{301}a", false), ["e\u{301}", "a"]);
     }
@@ -727,7 +761,7 @@ mod tests {
         let mut rising = title("Tatry", TitleStyle::Bold);
         rising.design.animation = TitleAnimation::Rise;
         rising.design.subtitle.clear();
-        let file = subtitles(&[rising], (1920, 1080));
+        let file = subtitles(&[rising], (1920, 1080), 0, RATE);
         let times: Vec<(&str, &str)> = file
             .lines()
             .filter_map(|l| l.strip_prefix("Dialogue: 2,"))

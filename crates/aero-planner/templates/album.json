@@ -12,5 +12,5 @@
   "look": "golden_hour", "look_strength": 45, "grain": 8, "vignette": 6, "bars": "none",
   "fade_in_ms": 0, "fade_out_ms": 1600, "still_motion": true, "flights": 2, "rests": 3,
   "accents": "soft", "contrast": 45,
-  "title": {"style": "caption", "position": "lower_left", "animation": "typing"}
+  "title": {"style": "caption", "position": "lower_left", "animation": "typing", "decor": "frame"}
 }

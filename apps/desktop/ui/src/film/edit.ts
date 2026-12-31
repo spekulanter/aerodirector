@@ -238,10 +238,11 @@ export function addTitle(
   at: number,
   style: TitleStyle,
   animation: TitleAnimation = 'own',
-  more: Partial<Pick<Title, 'text' | 'font'>> = {},
+  more: Partial<Title> = {},
 ): { film: Film; id: string } | null {
   const end = filmFrames(film);
-  const frames = Math.min(end, Math.round((3.5 * film.rate.num) / film.rate.den));
+  const seconds = more.decor === 'credits' ? 7 : more.decor && more.decor !== 'none' ? 5 : 3.5;
+  const frames = Math.min(end, Math.round((seconds * film.rate.num) / film.rate.den));
   if (frames < SHORTEST_TITLE) return null;
   const title = placeFor(film.titles, {
     id: nextId(film),
@@ -249,6 +250,10 @@ export function addTitle(
     subtitle: '',
     style,
     place: style === 'caption' ? 'lower_left' : 'center',
+    spot: null,
+    decor: 'none',
+    note: '',
+    rows: [],
     animation,
     font: '',
     size: 100,

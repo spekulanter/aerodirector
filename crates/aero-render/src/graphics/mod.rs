@@ -5,6 +5,7 @@
     reason = "places in the picture; film frames stay whole numbers"
 )]
 
+mod cards;
 mod draw;
 mod letters;
 #[cfg(test)]
@@ -17,12 +18,13 @@ use crate::{
     soundtrack::shown_part,
     titles::literal,
 };
-use aero_api::{MediaDescriptor, MediaRole};
+use aero_api::{MediaDescriptor, MediaRole, TimelineTitle};
 use aero_core::{
     graphic::{Graphic, GraphicPlace, Key, Spot, USUAL_ZOOM, WHOLE},
     ids::MediaId,
-    time::Rational32,
+    time::{FLICKS_PER_SECOND, Rational32},
 };
+use cards::Card;
 use draw::{Align, Mark, Point, Scene};
 use letters::Face;
 use std::{collections::BTreeMap, fmt::Write as _};
@@ -281,7 +283,7 @@ impl Layout<'_> {
     pub(crate) fn subtitles(&self) -> Option<String> {
         let canvas = self.canvas();
         let mut out = format!(
-            "[Script Info]\nScriptType: v4.00+\nPlayResX: {:.0}\nPlayResY: {:.0}\nWrapStyle: 2\nScaledBorderAndShadow: yes\nYCbCr Matrix: TV.709\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: G,Barlow Medium,40,&H00F6FAFC,&H00F6FAFC,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n",
+            "[Script Info]\nScriptType: v4.00+\nPlayResX: {:.0}\nPlayResY: {:.0}\nWrapStyle: 2\nScaledBorderAndShadow: yes\nYCbCr Matrix: TV.709\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\n{STYLE}\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n",
             canvas.0, canvas.1
         );
         let mut events = 0;
@@ -289,71 +291,144 @@ impl Layout<'_> {
             let face = Face::of(graphic.style, &graphic.font);
             for run in self.runs(graphic) {
                 let count = run.moments.len() as u64;
-                let mut open: BTreeMap<usize, (String, u64)> = BTreeMap::new();
-                let mut close = |layer: usize, (body, from): (String, u64), to: u64| {
-                    let _ = writeln!(
-                        out,
-                        "Dialogue: {},{},{},G,,0,0,0,,{body}",
-                        index * LAYERS + layer,
-                        self.clock(from),
-                        self.clock(to),
-                    );
-                    events += 1;
-                };
-                for (i, moment) in (0u64..).zip(&run.moments) {
-                    let now = run.first + i;
-                    let marks = draw::draw(&Scene {
-                        kind: graphic.kind,
-                        text: &graphic.text,
-                        subtitle: &graphic.subtitle,
-                        face: face.clone(),
-                        size: f64::from(graphic.size.0) / 100.0,
-                        color: graphic.color.rgb(),
-                        reach: moment.reach,
-                        places: moment.places.clone(),
-                        canvas,
-                        at: self.seconds(i),
-                        length: self.seconds(count),
-                    });
-                    let bodies: Vec<String> = marks.iter().flat_map(written).collect();
-                    // What looks the same as before stays; the rest ends here.
-                    let gone: Vec<usize> = open
-                        .iter()
-                        .filter(|(layer, (body, _))| bodies.get(**layer) != Some(body))
-                        .map(|(layer, _)| *layer)
-                        .collect();
-                    for layer in gone {
-                        if let Some(event) = open.remove(&layer) {
-                            close(layer, event, now);
-                        }
-                    }
-                    for (layer, body) in bodies.into_iter().enumerate().take(LAYERS) {
-                        open.entry(layer).or_insert((body, now));
-                    }
-                }
-                for (layer, event) in open {
-                    close(layer, event, run.first + count);
-                }
+                events += filmed(
+                    &mut out,
+                    index * LAYERS,
+                    (run.first, count),
+                    self.rate(),
+                    |i| {
+                        let moment = &run.moments[usize::try_from(i).unwrap_or(0)];
+                        draw::draw(&Scene {
+                            kind: graphic.kind,
+                            text: &graphic.text,
+                            subtitle: &graphic.subtitle,
+                            face: face.clone(),
+                            size: f64::from(graphic.size.0) / 100.0,
+                            color: graphic.color.rgb(),
+                            reach: moment.reach,
+                            places: moment.places.clone(),
+                            canvas,
+                            at: self.seconds(i),
+                            length: self.seconds(count),
+                        })
+                    },
+                );
             }
         }
         (events > 0).then_some(out)
     }
-
-    /// The time from which a frame is the one to be shown, `h:mm:ss.cc`. A
-    /// little before the frame itself, so that rounding never hides it.
-    fn clock(&self, frame: u64) -> String {
-        let ms = u128::from(frame) * 1000 * u128::from(self.rate().den.unsigned_abs())
-            / u128::from(self.rate().num.unsigned_abs().max(1));
-        let centis = ms.saturating_sub(2) / 10;
-        format!(
-            "{}:{:02}:{:02}.{:02}",
-            centis / 360_000,
-            centis / 6000 % 60,
-            centis / 100 % 60,
-            centis % 100
-        )
-    }
 }
+
+/// The time from which a frame is the one to be shown, `h:mm:ss.cc`. A little
+/// before the frame itself, so that rounding never hides it.
+fn clock(frame: u64, rate: Rational32) -> String {
+    let ms = u128::from(frame) * 1000 * u128::from(rate.den.unsigned_abs())
+        / u128::from(rate.num.unsigned_abs().max(1));
+    let centis = ms.saturating_sub(2) / 10;
+    format!(
+        "{}:{:02}:{:02}.{:02}",
+        centis / 360_000,
+        centis / 6000 % 60,
+        centis / 100 % 60,
+        centis % 100
+    )
+}
+
+/// The style of a subtitle file that these lines belong to.
+pub(crate) const STYLE: &str = "Style: G,Barlow Medium,40,&H00F6FAFC,&H00F6FAFC,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n";
+
+/// Writes `count` frames from `first` on, each as `look` paints it. What stays
+/// the same over several frames is one line. Returns how many lines it took.
+fn filmed(
+    out: &mut String,
+    lowest: usize,
+    (first, count): (u64, u64),
+    rate: Rational32,
+    look: impl Fn(u64) -> Vec<Mark>,
+) -> usize {
+    let mut events = 0;
+    let mut open: BTreeMap<usize, (String, u64)> = BTreeMap::new();
+    let mut close = |layer: usize, (body, from): (String, u64), to: u64| {
+        let _ = writeln!(
+            out,
+            "Dialogue: {},{},{},G,,0,0,0,,{body}",
+            lowest + layer,
+            clock(from, rate),
+            clock(to, rate),
+        );
+        events += 1;
+    };
+    for i in 0..count {
+        let bodies: Vec<String> = look(i).iter().flat_map(written).collect();
+        // What looks the same as before stays; the rest ends here.
+        let gone: Vec<usize> = open
+            .iter()
+            .filter(|(layer, (body, _))| bodies.get(**layer) != Some(body))
+            .map(|(layer, _)| *layer)
+            .collect();
+        for layer in gone {
+            if let Some(event) = open.remove(&layer) {
+                close(layer, event, first + i);
+            }
+        }
+        for (layer, body) in bodies.into_iter().enumerate().take(LAYERS) {
+            open.entry(layer).or_insert((body, first + i));
+        }
+    }
+    for (layer, event) in open {
+        close(layer, event, first + count);
+    }
+    events
+}
+
+/// The lines of a decorated title. `index` keeps several of them apart, `bar`
+/// is the height of the black bars in pixels.
+pub(crate) fn title(
+    out: &mut String,
+    index: usize,
+    title: &TimelineTitle,
+    size: (u32, u32),
+    bar: u32,
+    rate: Rational32,
+) {
+    let design = &title.design;
+    let canvas = canvas_of(size);
+    let frames = |ticks: i64| {
+        let ticks = i128::from(ticks.max(0)) * i128::from(rate.num);
+        let one = i128::from(FLICKS_PER_SECOND) * i128::from(rate.den.max(1));
+        u64::try_from((ticks + one / 2) / one).unwrap_or(0)
+    };
+    let first = frames(title.sequence_start.0);
+    let count = frames(title.sequence_start.0.saturating_add(title.duration.0)) - first;
+    let seconds = |frames: u64| frames as f64 * f64::from(rate.den) / f64::from(rate.num);
+    let (x, y) = share(design.spot.unwrap_or_else(|| design.decor.usual_spot()));
+    filmed(
+        out,
+        TITLES + index * LAYERS,
+        (first, count.max(1)),
+        rate,
+        |i| {
+            cards::draw(&Card {
+                decor: design.decor,
+                text: title.text.trim(),
+                subtitle: design.subtitle.trim(),
+                note: design.note.trim(),
+                rows: &design.rows,
+                face: Face::of(design.style, &design.font),
+                size: f64::from(design.size.0) / 100.0,
+                color: design.color.rgb(),
+                spot: (x * canvas.0, y * canvas.1),
+                canvas,
+                bar: f64::from(bar) * canvas.1 / f64::from(size.1.max(1)),
+                at: seconds(i),
+                length: seconds(count.max(1)),
+            })
+        },
+    );
+}
+
+/// Plain titles are under this layer.
+const TITLES: usize = 10;
 
 /// A part of a video under places of the screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -532,6 +607,7 @@ fn written(mark: &Mark) -> Vec<String> {
             opacity,
             glow,
             window,
+            turn,
         } => {
             let face = Face {
                 font,
@@ -548,24 +624,29 @@ fn written(mark: &Mark) -> Vec<String> {
                 at.0,
                 at.1 - rise
             );
+            if *turn != 0.0 {
+                let _ = write!(tags, "\\org({:.1},{:.1})\\frz{:.2}", at.0, at.1, -turn);
+            }
             if let Some([left, top, right, bottom]) = window {
                 let _ = write!(tags, "\\clip({left:.0},{top:.0},{right:.0},{bottom:.0})");
             }
             let text = literal(text);
             let mut all = Vec::new();
-            if *glow {
+            if *glow > 0.004 {
                 let wide = tall * 0.3;
                 all.push(format!(
                     "{{{tags}\\1a&HFF&\\3c&H000000&\\3a{}\\bord{wide:.1}\\blur{:.1}}}{text}",
-                    clear(opacity * GLOW),
+                    clear(glow * GLOW),
                     wide.min(60.0)
                 ));
             }
-            all.push(format!(
-                "{{{tags}\\c{}\\1a{}}}{text}",
-                colour(*color),
-                clear(*opacity)
-            ));
+            if *opacity > 0.004 {
+                all.push(format!(
+                    "{{{tags}\\c{}\\1a{}}}{text}",
+                    colour(*color),
+                    clear(*opacity)
+                ));
+            }
             all
         }
     }

@@ -3,7 +3,7 @@
 use crate::Studio;
 use aero_analysis::AnalysisReport;
 use aero_api::{MediaDescriptor, MediaRole, ProjectSession, SessionError, ShotNote};
-use aero_core::{history::Rev, ids::ClipId, ids::MediaId, time::FrameRate};
+use aero_core::{history::Rev, ids::ClipId, ids::MediaId, style::TitleDecor, time::FrameRate};
 use aero_music::Mood;
 use aero_planner::{
     Accents, Beats, FilmMusicChoice, FilmPlan, FilmRequest, FilmShot, Pick, Template, film_shots,
@@ -40,6 +40,8 @@ pub struct FilmOrder {
     pub picks: Vec<Pick>,
     pub title: String,
     pub subtitle: String,
+    /// What is drawn around the name; `None` leaves it to the template.
+    pub decor: Option<TitleDecor>,
     /// A name over the last picture; empty for none.
     pub sign_off: String,
     /// How much the edit is heard; `None` leaves it to the template.
@@ -172,6 +174,10 @@ impl Studio {
         };
         let template = match order.accents {
             Some(accents) => template.with_accents(accents),
+            None => template,
+        };
+        let template = match order.decor {
+            Some(decor) => template.with_decor(decor),
             None => template,
         };
         let mut remarks = Vec::new();

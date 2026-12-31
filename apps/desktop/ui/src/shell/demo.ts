@@ -432,7 +432,7 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP, only?: 'gpt'
         return Promise.reject(new EngineError('own_changes', String(own(film()))));
       }
       const empty = { ...film(), clips: [], titles: [] };
-      const order = { template, seconds: wish.seconds, title: wish.title, subtitle: wish.subtitle, variant: wish.variant, music: chooseTrack(wish.music, loaded.tracks, template) };
+      const order = { template, seconds: wish.seconds, title: wish.title, subtitle: wish.subtitle, decor: wish.title_decor, variant: wish.variant, music: chooseTrack(wish.music, loaded.tracks, template) };
       const name = (clips: Clip[]) => loaded.videos.find((v) => v.id === clips[0]?.video)?.name ?? 'none';
       const now = edgesOf(film(), (id) => loaded.videos.find((v) => v.id === id));
       const made = planDemo(empty, order, shots, loaded.videos);

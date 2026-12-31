@@ -179,6 +179,10 @@ html.next #storage-calc-root { display: none; }
 .handles button.reach { border-radius: 5px; width: 16px; height: 16px; margin: -8px; cursor: ew-resize; } .handles button.reach::after { inset: 6px; border-radius: 1px; }
 .handles button:hover { background: rgb(8 10 12 / 65%); } .handles.aiming button { pointer-events: none; opacity: 0.5; }
 .handles p { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); padding: 6px 13px; border-radius: 99px; font-size: 14px; color: #fff; background: rgb(8 10 12 / 82%); white-space: nowrap; }
+.title-hold { position: absolute; inset: 0; pointer-events: none; }
+.title-hold button { position: absolute; box-sizing: content-box; margin: -9px; padding: 9px; border-radius: 6px; pointer-events: auto; cursor: grab; touch-action: none; box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 1px rgb(0 0 0 / 45%); opacity: 0.75; }
+.title-hold button:is(:hover, :focus-visible) { opacity: 1; background: rgb(255 255 255 / 6%); } .title-hold button:active { cursor: grabbing; }
+.title-hold i { position: absolute; left: 0; right: 0; height: 1px; background: var(--accent); opacity: 0.8; } .title-hold i.upright { right: auto; top: 0; bottom: 0; width: 1px; height: auto; }
 .titles { position: absolute; inset: 0; pointer-events: none; }
 .title-place { position: absolute; inset: 0; color: #fcfaf6; white-space: nowrap; }
 .title-place > div { position: absolute; }
@@ -479,6 +483,10 @@ html.next #storage-calc-root { display: none; }
 .days button[aria-pressed='true'] { box-shadow: 0 0 0 2px var(--accent); }
 .colors { display: flex; gap: 10px; padding: 3px; } .colors button { width: 28px; height: 28px; border-radius: 50%; }
 .colors button[aria-checked='true'] { box-shadow: 0 0 0 2px var(--panel, var(--ground)), 0 0 0 4px var(--accent); }
+.credit-rows { display: grid; gap: 6px; } .credit-rows > div { display: grid; grid-template-columns: 2fr 3fr 30px; gap: 6px; } .credit-rows input { min-width: 0; }
+.credit-rows .icon { display: grid; place-items: center; color: var(--faint); border-radius: var(--round); } .credit-rows .icon:hover { color: var(--ink); background: var(--hover); } .credit-rows .icon svg { width: 14px; height: 14px; }
+.moved { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; } .moved .hint { flex: 1; min-width: 150px; }
+.inspector details .effect-group { margin-top: 10px; }
 .other-font input { width: 100%; margin: 8px 0; }
 .faces button[aria-checked='true'] { box-shadow: 0 0 0 2px var(--accent); }
 

@@ -4,13 +4,15 @@
 import { PLAIN } from './sounds.ts';
 import { clipOf } from './edit.ts';
 import { toFrames } from './model.ts';
-import type { Clip, Film, Role, Shot, Template, Track, Video } from './model.ts';
+import type { Clip, Film, Role, Shot, Template, TitleDecor, Track, Video } from './model.ts';
+import { DECORS } from './titles.ts';
 
 export interface Order {
   template: Template;
   seconds: number;
   title: string;
   subtitle: string;
+  decor?: TitleDecor | null;
   music: Track | null;
   variant: number;
 }
@@ -77,6 +79,8 @@ export function planDemo(film: Film, order: Order, shots: Shot[], videos: Video[
   const id = `c${made.clips.length + 1}`;
   // Only a day: a small line in the corner.
   const name = order.title.trim() || order.subtitle.trim();
+  const decor = order.title.trim() ? DECORS.find((d) => d.id === order.decor) : undefined;
+  const inNote = decor?.day === 'note';
   return {
     ...made,
     titles: name
@@ -84,13 +88,17 @@ export function planDemo(film: Film, order: Order, shots: Shot[], videos: Video[
           {
             id,
             text: name,
-            subtitle: order.title.trim() ? order.subtitle.trim() : '',
-            style: !order.title.trim() ? 'caption' : template.id === 'energia' || template.id === 'mesto-a-stavby' ? 'bold' : 'cinematic',
+            subtitle: order.title.trim() && !inNote ? order.subtitle.trim() : '',
+            style: decor ? decor.style : !order.title.trim() ? 'caption' : template.id === 'energia' || template.id === 'mesto-a-stavby' ? 'bold' : 'cinematic',
             place: order.title.trim() ? 'center' : 'lower_left',
+            spot: null,
+            decor: decor?.id ?? 'none',
+            note: inNote ? order.subtitle.trim() : '',
+            rows: [],
             animation: 'own',
-            font: '',
+            font: decor?.font ?? '',
             size: 100,
-            color: 'white',
+            color: decor?.color ?? 'white',
             at: 20,
             frames: toFrames(4, film.rate),
             protected: false,

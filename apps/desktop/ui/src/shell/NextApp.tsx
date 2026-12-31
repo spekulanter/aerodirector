@@ -269,6 +269,7 @@ function Workspace({
     if (wish.accents === 'none') parts.push('Bez zvukov strihu.');
     if (wish.accents === 'full') parts.push('Použi výrazné zvuky strihu.');
     if (day && wish.date) parts.push(`${wish.title ? 'Pod názov' : 'Na začiatok malým písmom'} daj dátum natočenia „${day}“.`);
+    if (wish.title.trim() && wish.decor) parts.push(`Vzhľad titulku (title_decor) nech je ${wish.decor}.`);
     if (wish.signOff.trim()) parts.push(`Na konci nech je podpis „${wish.signOff.trim()}“.`);
     director.ask(parts.join(' '));
   };
@@ -303,12 +304,12 @@ function Workspace({
     const music = newTrack ?? (tracks.some((t) => t.file === wish.music) || !wish.music.includes('.') ? wish.music : 'auto');
     setMaking(true);
     setAtStake(0);
-    const { signOff, date, ...rest } = wish;
+    const { signOff, date, decor, ...rest } = wish;
     try {
       const intro = rest.intro && (await videoOf(rest.intro));
       const outro = rest.outro && (await videoOf(rest.outro));
       await desk.take(() =>
-        engine.make({ ...rest, intro, outro, subtitle: (date && day) || '', sign_off: signOff, template, music, variant: variant.current, replace_own }),
+        engine.make({ ...rest, intro, outro, subtitle: (date && day) || '', title_decor: decor, sign_off: signOff, template, music, variant: variant.current, replace_own }),
       );
       variant.current += 1;
       if (wish.music === 'auto' && tracks.length === 0) {

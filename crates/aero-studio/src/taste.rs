@@ -19,7 +19,10 @@ use aero_api::{
 use aero_core::{
     ids::{ClipId, MediaId},
     model::{CreativeLook, TransitionKind},
-    style::{Bars, ClipEffect, ClipMotion, SpeedRamp, TitleAnimation, TitlePosition, TitleStyle},
+    style::{
+        Bars, ClipEffect, ClipMotion, SpeedRamp, TitleAnimation, TitleDecor, TitlePosition,
+        TitleStyle,
+    },
 };
 use aero_media::import::probe_facts;
 use aero_planner::{Accents, Act, Light, Rhythm, Template, TitlePlan};
@@ -733,6 +736,7 @@ impl Store {
                 style: TitleStyle::Elegant,
                 position: TitlePosition::LowerLeft,
                 animation: TitleAnimation::Own,
+                decor: TitleDecor::None,
             },
         })
     }

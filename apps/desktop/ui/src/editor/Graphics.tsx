@@ -10,7 +10,7 @@ import { graphicNames } from '../i18n/sk.ts';
 import { draw, faceOf, isWords } from '../player/draw.ts';
 import type { Point } from '../player/draw.ts';
 import { spansOf } from '../player/graphics.ts';
-import { rgbOf } from '../player/GraphicLayer.tsx';
+import { rgbOf } from '../film/titles.ts';
 import { paint } from '../player/paint.ts';
 
 const WIDTH = 176;
@@ -83,7 +83,7 @@ function Sample({ kind, moving }: { kind: GraphicKind; moving: boolean }) {
         length: ROUND,
       });
       // The picture behind is dark already.
-      paint(pen, marks.map((m) => (isWords(m) ? { ...m, glow: false } : m)), (WIDTH * 2) / 1920);
+      paint(pen, marks.map((m) => (isWords(m) ? { ...m, glow: 0 } : m)), (WIDTH * 2) / 1920);
     };
     if (!moving) {
       show(1.9);

@@ -3,14 +3,17 @@ import { Animations } from './Animations.tsx';
 import { GraphicPanel } from './GraphicPanel.tsx';
 import { MusicPanel, SoundPanel } from './SoundPanels.tsx';
 import { SpeedEditor } from './SpeedEditor.tsx';
-import { Lock, LockOpen, Trash2 } from 'lucide-react';
+import { Lock, LockOpen, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
-import type { Clip, FilmStyle, Title, Video } from '../film/model.ts';
+import { clipAt } from '../film/model.ts';
+import type { Clip, FilmStyle, Title, TitleDecor, TitleRow, Video } from '../film/model.ts';
 import { change, changeAll, changeTitle, remove, setSpeed, slip, slowest, trim } from '../film/edit.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import type { ColorAdjust, Look } from '../player/grade.ts';
 import { secondsText } from '../player/clock.ts';
-import { filmedTexts, LEAST_SIZE, MOST_SIZE } from '../film/titles.ts';
+import { creditRows, DECORS, filmedTexts, LEAST_SIZE, MOST_SIZE } from '../film/titles.ts';
+import type { Decor } from '../film/titles.ts';
+import { Decors } from './Decors.tsx';
 import { Colors, Faces, OtherFont } from './Faces.tsx';
 import { Button, Field, Graded, Pick, Segment, Slider, Stars } from '../ui/parts.tsx';
 import {
@@ -271,39 +274,102 @@ function ManyPanel({ clips, ids }: { clips: Clip[]; ids: string[] }) {
   );
 }
 
+/** What the third text of a decoration is. */
+const NOTES: Partial<Record<TitleDecor, string>> = {
+  lines: 'Dátum nad názvom',
+  frame: 'Dole v ráme',
+  ridge: 'Tretí riadok',
+  stamp: 'V strede pečiatky',
+  calendar: 'Deň a mesiac',
+};
+/** A second line that is not simply under the name. */
+const BELOW: Partial<Record<TitleDecor, string>> = { frame: 'Hore v ráme', stamp: 'Dole po obvode', credits: 'Pod poďakovaním' };
+
+function CreditRows({ rows, onChange }: { rows: TitleRow[]; onChange: (rows: TitleRow[]) => void }) {
+  const set = (at: number, values: Partial<TitleRow>) => onChange(rows.map((r, i) => (i === at ? { ...r, ...values } : r)));
+  return (
+    <div className="credit-rows" role="group" aria-label="Riadky záverečných titulkov">
+      {rows.map((row, i) => (
+        <div key={i}>
+          <input type="text" maxLength={60} aria-label={`Riadok ${i + 1}, názov`} placeholder="Napr. Dron" value={row.name} onChange={(e) => set(i, { name: e.target.value })} />
+          <input type="text" maxLength={60} aria-label={`Riadok ${i + 1}, text`} placeholder="Doplň" value={row.value} onChange={(e) => set(i, { value: e.target.value })} />
+          <button type="button" className="icon" aria-label={`Odstrániť riadok ${row.name}`} onClick={() => onChange(rows.filter((_, at) => at !== i))}>
+            <X />
+          </button>
+        </div>
+      ))}
+      <p className="hint">Riadok bez textu vpravo sa vo filme neukáže.</p>
+      {rows.length < 8 && (
+        <Button tone="quiet" icon={<Plus />} onClick={() => onChange([...rows, { name: '', value: '' }])}>
+          Pridať riadok
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function TitlePanel({ title }: { title: Title }) {
-  const { film, videos, apply, length, clock } = useFilm();
+  const { film, videos, apply, length, clock, shot } = useFilm();
   const days = filmedTexts(film, videos, title.at);
   const seconds = (frames: number) => secondsText(frames, film.rate);
   const set = (values: Partial<Title>) => apply('Nápis', (f) => changeTitle(f, title.id, values), { join: true });
+  const decor = DECORS.find((d) => d.id === title.decor);
+  const note = NOTES[title.decor];
+  // The day goes where the decoration has a place for it.
+  const dayIn = decor && decor.note && decor.day === 'note' ? 'note' : 'subtitle';
+  const look = (next: Decor | null) => {
+    const { style, font, color } = next ?? { style: 'cinematic', font: '', color: 'white' };
+    set({
+      decor: next?.id ?? 'none',
+      style,
+      font,
+      color,
+      spot: null,
+      rows: next?.day === 'rows' && title.rows.length === 0 ? creditRows(film, videos) : title.rows,
+    });
+    clock.seek(title.at);
+    clock.play();
+  };
   return (
     <>
       <header className="inspector-head">
-        <h2>Nápis</h2>
+        <h2>{decor?.name ?? 'Nápis'}</h2>
       </header>
       <div className="inspector-body">
+        {title.decor === 'credits' && <CreditRows rows={title.rows} onChange={(rows) => set({ rows })} />}
         <label className="field">
-          <span>Text</span>
+          <span>{title.decor === 'credits' ? 'Posledné slovo' : 'Text'}</span>
           <input type="text" maxLength={80} value={title.text} onChange={(e) => set({ text: e.target.value })} />
         </label>
         <label className="field">
-          <span>Druhý riadok</span>
+          <span>{BELOW[title.decor] ?? 'Druhý riadok'}</span>
           <input type="text" maxLength={80} value={title.subtitle} onChange={(e) => set({ subtitle: e.target.value })} />
         </label>
-        {days.length > 0 && (
-          <div className="days" role="group" aria-label="Dátum natočenia do druhého riadka">
+        {note && (
+          <label className="field">
+            <span>{note}</span>
+            <input type="text" maxLength={80} value={title.note} onChange={(e) => set({ note: e.target.value })} />
+          </label>
+        )}
+        {days.length > 0 && title.decor !== 'credits' && (
+          <div className="days" role="group" aria-label={dayIn === 'note' ? 'Dátum natočenia do titulku' : 'Dátum natočenia do druhého riadka'}>
             <span>Dátum natočenia</span>
             {days.map((day) => (
-              <button key={day} type="button" aria-pressed={title.subtitle === day} onClick={() => set({ subtitle: day })}>
+              <button key={day} type="button" aria-pressed={title[dayIn] === day} onClick={() => set({ [dayIn]: day })}>
                 {day}
               </button>
             ))}
           </div>
         )}
-        <Field label="Štýl písma">
-          <Faces value={title} onChoose={({ style, font }) => set({ style, font })} />
-        </Field>
-        <OtherFont key={title.id} font={title.font} onChoose={(font) => set({ font })} />
+        <Slider
+          label="Trvanie"
+          min={30}
+          max={Math.max(31, Math.min(length, 360))}
+          neutral={105}
+          value={title.frames}
+          text={seconds}
+          onChange={(frames) => set({ frames })}
+        />
         <Slider
           label="Veľkosť"
           min={LEAST_SIZE}
@@ -317,29 +383,50 @@ function TitlePanel({ title }: { title: Title }) {
         <Field label="Farba">
           <Colors value={title.color} onChange={(color) => set({ color })} />
         </Field>
-        <Field label="Animácia">
-          <Animations
-            style={title.style}
-            font={title.font}
-            value={title.animation}
-            onChoose={(animation) => {
-              set({ animation });
-              // Show it in the picture.
-              clock.seek(title.at);
-              clock.play();
-            }}
+        {!decor && (
+          <Pick
+            label="Miesto"
+            value={title.spot ? 'own' : title.place}
+            options={[...(title.spot ? [{ value: 'own' as const, text: 'Vlastné' }] : []), ...choices(titlePlaces)]}
+            onChange={(place) => place !== 'own' && set({ place, spot: null })}
           />
+        )}
+        <div className="moved">
+          <p className="hint">{title.spot ? 'Titulok je posunutý inam, ako zvyčajne býva.' : 'V obraze ho chytíš myšou a posunieš, kam chceš.'}</p>
+          {title.spot && (
+            <Button tone="quiet" icon={<RotateCcw />} onClick={() => set({ spot: null })}>
+              Vrátiť na miesto
+            </Button>
+          )}
+        </div>
+        <details open={decor !== undefined}>
+          <summary>Ozdoba</summary>
+          <Decors value={title.decor} picture={shot(clipAt(film, title.at)?.clip.shot ?? null)?.pictures[1]} onChoose={look} />
+          {decor && (
+            <Button tone="quiet" icon={<X />} onClick={() => look(null)}>
+              Bez ozdoby
+            </Button>
+          )}
+        </details>
+        <Field label="Štýl písma">
+          <Faces value={title} onChoose={({ style, font }) => set({ style, font })} />
         </Field>
-        <Pick label="Miesto" value={title.place} options={choices(titlePlaces)} onChange={(place) => set({ place })} />
-        <Slider
-          label="Trvanie"
-          min={30}
-          max={Math.max(31, Math.min(length, 360))}
-          neutral={105}
-          value={title.frames}
-          text={seconds}
-          onChange={(frames) => set({ frames })}
-        />
+        <OtherFont key={title.id} font={title.font} onChoose={(font) => set({ font })} />
+        {!decor && (
+          <Field label="Animácia">
+            <Animations
+              style={title.style}
+              font={title.font}
+              value={title.animation}
+              onChoose={(animation) => {
+                set({ animation });
+                // Show it in the picture.
+                clock.seek(title.at);
+                clock.play();
+              }}
+            />
+          </Field>
+        )}
       </div>
       <footer className="inspector-foot">
         <Button tone="quiet" icon={<Trash2 />} onClick={() => apply('Odstrániť nápis', (f) => remove(f, [title.id]))}>

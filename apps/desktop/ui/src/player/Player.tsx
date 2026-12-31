@@ -11,18 +11,12 @@ import { needsOf } from './shaders.ts';
 import { Stage } from './stage.ts';
 import type { Layer } from './stage.ts';
 import { LENS_FLIGHT } from './transitions.ts';
-import { GraphicHandles, GraphicLayer, lightAt } from './GraphicLayer.tsx';
+import { barHeight, GraphicHandles, GraphicLayer, lightAt } from './GraphicLayer.tsx';
+import { CardLayer, TitleHandle } from './TitleCards.tsx';
 import { TitleLayer } from './TitleLayer.tsx';
 
 /** Videos kept open: the clips around the playhead. */
 const OPEN = 5;
-
-const BAR_RATIO = { none: 0, wide: 2, cinema: 2.39 } as const;
-
-export function barHeight(bars: Film['style']['bars']): number {
-  const ratio = BAR_RATIO[bars];
-  return ratio === 0 ? 0 : (1 - 16 / 9 / ratio) / 2;
-}
 
 interface Source {
   element: HTMLVideoElement;
@@ -388,7 +382,9 @@ export function Player() {
         {broken && <p className="player-note">Grafická karta nevie ukázať živý náhľad.</p>}
         {film.graphics.length > 0 && <GraphicLayer bar={barHeight(film.style.bars)} />}
         <TitleLayer />
+        {film.titles.some((title) => title.decor !== 'none') && <CardLayer />}
         <GraphicHandles />
+        <TitleHandle />
       </div>
     </div>
   );

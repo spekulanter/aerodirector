@@ -1,28 +1,22 @@
 // The moving graphics over the picture, and the handles with which a person
 // puts them where they belong.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef } from 'react';
 import type { CSSProperties, KeyboardEvent, PointerEvent as Press } from 'react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { hasReach, moveSpot, pullSecond } from '../film/graphics.ts';
 import { filmFrames, musicSpan } from '../film/model.ts';
 import type { Film, Graphic } from '../film/model.ts';
 import { beatFrames } from '../film/sounds.ts';
-import { COLORS } from '../film/titles.ts';
+import { rgbOf } from '../film/titles.ts';
 import { graphicNames } from '../i18n/sk.ts';
 import { follow } from '../ui/drag.tsx';
-import { useFrame } from './clock.ts';
+import { useFrame, usePlaying } from './clock.ts';
 import { draw, faceOf, SPOTS, usualSecond } from './draw.ts';
-import type { Mark, Point, Rgb, Scene } from './draw.ts';
+import type { Point, Scene } from './draw.ts';
 import { CANVAS, placingAt, spansOf } from './graphics.ts';
 import type { Placing } from './graphics.ts';
-import { paint } from './paint.ts';
-
-export function rgbOf(color: Graphic['color']): Rgb {
-  const css = COLORS.find((c) => c.value === color)?.css ?? '#fcfaf6';
-  const part = (at: number) => Number.parseInt(css.slice(at, at + 2), 16);
-  return [part(1), part(3), part(5)];
-}
+import { Painted } from './Painted.tsx';
 
 const sceneOf = ({ graphic, places, reach, at, length }: Placing): Scene => ({
   kind: graphic.kind,
@@ -37,6 +31,13 @@ const sceneOf = ({ graphic, places, reach, at, length }: Placing): Scene => ({
   at,
   length,
 });
+
+const BAR_RATIO = { none: 0, wide: 2, cinema: 2.39 } as const;
+
+export function barHeight(bars: Film['style']['bars']): number {
+  const ratio = BAR_RATIO[bars];
+  return ratio === 0 ? 0 : (1 - 16 / 9 / ratio) / 2;
+}
 
 /** How bright the picture is while the film opens and closes. */
 export function lightAt({ style, clips }: Film, frame: number, playing: boolean): number {
@@ -57,73 +58,29 @@ function usePlacings() {
     spans.filter((s) => frame >= s.first && frame < s.first + s.count).map((s) => placingAt(s, film, video, beats, frame));
 }
 
-/** The letters the graphics use have to be there before they are painted. */
-function useLetters(film: Film): number {
-  const [ready, setReady] = useState(0);
-  const fonts = [...new Set(film.graphics.map((g) => faceOf(g.style, g.font).font))].sort().join('|');
-  useEffect(() => {
-    if (!fonts || !document.fonts?.load) return;
-    let gone = false;
-    const wanted = ['500 20px Barlow', ...fonts.split('|').filter((f) => f !== 'Barlow Medium').map((f) => `20px "${f}"`)];
-    void Promise.allSettled(wanted.map((f) => document.fonts.load(f, 'Ahoj 123 čšž'))).then(() => {
-      if (!gone) setReady((n) => n + 1);
-    });
-    return () => {
-      gone = true;
-    };
-  }, [fonts]);
-  return ready;
-}
-
 export function GraphicLayer({ bar }: { bar: number }) {
   const { film, clock } = useFilm();
   const frame = useFrame(clock);
-  const placings = usePlacings()(frame);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [wide, setWide] = useState(0);
-  const letters = useLetters(film);
-  const drawn = useRef(false);
-
-  useEffect(() => {
-    const surface = canvas.current;
-    if (!surface) return;
-    const watch = new ResizeObserver(([entry]) => entry && setWide(Math.min(1920, Math.round(entry.contentRect.width * window.devicePixelRatio))));
-    watch.observe(surface);
-    return () => watch.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const surface = canvas.current;
-    const pen = surface?.getContext('2d');
-    if (!surface || !pen || wide === 0) return;
-    const high = Math.round((wide * 9) / 16);
-    if (surface.width !== wide || surface.height !== high) {
-      surface.width = wide;
-      surface.height = high;
-    } else if (drawn.current) pen.clearRect(0, 0, wide, high);
-    const marks: Mark[] = placings.flatMap((p) => draw(sceneOf(p)));
-    drawn.current = marks.length > 0;
-    if (marks.length > 0) paint(pen, marks, wide / CANVAS[0]);
-  }, [placings, wide, letters]);
-
+  const marks = usePlacings()(frame).flatMap((p) => draw(sceneOf(p)));
   const style: CSSProperties = { filter: `brightness(${lightAt(film, frame, clock.playing)})` };
   if (bar > 0) style.clipPath = `inset(${bar * 100}% 0)`;
-  return <canvas className="graphics" ref={canvas} style={style} aria-hidden="true" />;
+  return <Painted marks={marks} fonts={film.graphics.map((g) => faceOf(g.style, g.font).font)} style={style} />;
 }
 
 /** Percent of the picture that an arrow key moves a place. */
-const STEP = 0.004;
-const ARROWS: Record<string, Point> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+export const STEP = 0.004;
+export const ARROWS: Record<string, Point> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 /** The places of the chosen graphic, to be dragged in the picture. */
 export function GraphicHandles() {
   const { film, video, clock, selected, draftGraphic, keepGraphic, following, aim, setAim } = useFilm();
   const frame = useFrame(clock);
+  const playing = usePlaying(clock);
   const box = useRef<HTMLDivElement>(null);
   const placings = usePlacings()(frame);
   const chosen = placings.find((p) => p.graphic.id === selected);
   const aimed = chosen !== undefined && aim === chosen.graphic.id;
-  if (!chosen || clock.playing || filmFrames(film) === 0 || SPOTS[chosen.graphic.kind][0] === 0) return null;
+  if (!chosen || playing || filmFrames(film) === 0 || SPOTS[chosen.graphic.kind][0] === 0) return null;
   const { graphic, places, reach } = chosen;
   const label = graphicNames[graphic.kind].name;
 

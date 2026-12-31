@@ -9,7 +9,10 @@ use aero_analysis::shots::ShotKind;
 use aero_api::ShotRole;
 use aero_core::{
     model::{CreativeLook, TransitionKind},
-    style::{Bars, ClipEffect, SpeedRamp, TitleAnimation, TitlePosition, TitleStyle, is_default},
+    style::{
+        Bars, ClipEffect, SpeedRamp, TitleAnimation, TitleDecor, TitlePosition, TitleStyle,
+        is_default,
+    },
 };
 use serde::{Deserialize, Serialize};
 
@@ -107,6 +110,13 @@ pub struct TitlePlan {
     pub position: TitlePosition,
     #[serde(default)]
     pub animation: TitleAnimation,
+    /// What is drawn around it; it brings letters and a place of its own.
+    #[serde(default, skip_serializing_if = "is_plain")]
+    pub decor: TitleDecor,
+}
+
+fn is_plain(decor: &TitleDecor) -> bool {
+    *decor == TitleDecor::None
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -344,6 +354,7 @@ impl Template {
                 self.ramp_into_peak = false;
                 self.flights = 0;
                 self.title.animation = TitleAnimation::Own;
+                self.title.decor = TitleDecor::None;
             }
             Effects::AsTemplate => {}
             Effects::Many => {
@@ -363,6 +374,13 @@ impl Template {
                 }
             }
         }
+        self
+    }
+
+    /// The same film with this drawn around its name.
+    #[must_use]
+    pub fn with_decor(mut self, decor: TitleDecor) -> Self {
+        self.title.decor = decor;
         self
     }
 

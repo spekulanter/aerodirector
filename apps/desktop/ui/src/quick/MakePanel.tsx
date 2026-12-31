@@ -4,7 +4,7 @@ import { ChevronDown, Film as FilmIcon, Palette, SlidersHorizontal, Sparkles } f
 import type { CrewCard, WishedAccents } from '../bindings.ts';
 import { byDrone } from '../film/drones.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
-import type { Genre } from '../film/model.ts';
+import type { Genre, TitleDecor } from '../film/model.ts';
 import { allDays } from '../film/titles.ts';
 import { composer, roleText, useCrew } from '../ai/crew.tsx';
 import { Button, Segment } from '../ui/parts.tsx';
@@ -14,7 +14,7 @@ import { shotsText, t, whoNames } from '../i18n/sk.ts';
 import { clockText } from '../player/clock.ts';
 import { FilmStrip } from './FilmStrip.tsx';
 import { Styles } from './Styles.tsx';
-import { ACCENTS, EFFECTS, keepMoreShown, LENGTHS, lengthText, moreShown, PACES, setText } from './wish.ts';
+import { ACCENTS, DECORATED, EFFECTS, keepMoreShown, LENGTHS, lengthText, moreShown, PACES, setText } from './wish.ts';
 import type { Wish } from './wish.ts';
 
 /** Opens the window for a new track instead of choosing one. */
@@ -237,6 +237,19 @@ export function MakePanel({
                   onChange={(e) => onWish({ ...wish, title: e.target.value })}
                 />
               </label>
+              {wish.title.trim() !== '' && (
+                <label className="field row" title="Čo sa okolo názvu nakreslí. Ukážky sú v Štúdiu pod Nápisy.">
+                  <span>Vzhľad titulku</span>
+                  <select value={wish.decor ?? ''} onChange={(e) => onWish({ ...wish, decor: (e.target.value || null) as TitleDecor | null })}>
+                    <option value="">Podľa štýlu</option>
+                    {DECORATED.map((d) => (
+                      <option key={d.value} value={d.value}>
+                        {d.text}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {day && (
                 <label className="switch" title={`${day}, pod názvom alebo sám v rohu`}>
                   <input type="checkbox" checked={wish.date} onChange={(e) => onWish({ ...wish, date: e.target.checked })} />

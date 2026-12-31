@@ -250,6 +250,10 @@ async fn edits_come_in_batches_that_happen_whole_or_not_at_all() {
         json!({"font": "Segoe Script"}),
         json!({"size": 300}),
         json!({"color": "#ff0000"}),
+        json!({"decor": "cloud"}),
+        json!({"x": 50}),
+        json!({"x": 50, "y": 130}),
+        json!({"rows": [["Hudba"]]}),
     ] {
         let mut step = json!({"do": "title", "clip": project["titles"][0]["clip"]});
         step.as_object_mut()
@@ -257,6 +261,24 @@ async fn edits_come_in_batches_that_happen_whole_or_not_at_all() {
             .extend(wrong.as_object().unwrap().clone());
         refused(&c, "edit_film", json!({"steps": [step]})).await;
     }
+
+    // Drawn around, it brings its own letters; what is said stays.
+    let steps = json!([
+        {"do": "title", "clip": project["titles"][0]["clip"], "decor": "credits", "x": 40, "y": 62.5,
+         "rows": [["Hudba", "Teplý večer"]], "note": "máj"},
+    ]);
+    good(&c, "edit_film", json!({"steps": steps, "dry_run": true})).await;
+    good(&c, "edit_film", json!({"steps": steps})).await;
+    let credits = good(&c, "get_project", json!({})).await["titles"][0].clone();
+    assert_eq!(credits["decor"], "credits");
+    assert_eq!(credits["style"], "elegant");
+    assert_eq!(
+        (&credits["subtitle"], &credits["note"]),
+        (&json!("2026"), &json!("máj"))
+    );
+    assert_eq!((&credits["x"], &credits["y"]), (&json!(40), &json!(62.5)));
+    assert_eq!(credits["rows"], json!([["Hudba", "Teplý večer"]]));
+    good(&c, "undo", json!({})).await;
 
     // Protection holds against every tool.
     good(&c, "protect_clips", json!({"clips": ["c1"]})).await;

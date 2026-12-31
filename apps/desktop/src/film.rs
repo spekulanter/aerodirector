@@ -20,6 +20,7 @@ use aero_core::{
     history::Rev,
     ids::{MediaId, ProjectId},
     sound::MusicShape,
+    style::TitleDecor,
     time::{FrameRate, SeqTime},
 };
 use aero_planner::{Accents, Effects, FilmApplyError, Pace};
@@ -832,6 +833,8 @@ pub struct FilmWish {
     pub title: String,
     /// Under the name; without one a small caption, for example the day.
     pub subtitle: String,
+    /// What is drawn around the name; nothing leaves it to the style.
+    pub title_decor: Option<TitleDecor>,
     /// "auto", "none", "compose" or a file of the library.
     pub music: String,
     pub pace: WishedPace,
@@ -908,6 +911,7 @@ pub async fn film_make(app: AppHandle, wish: FilmWish) -> Result<FilmScreen, Api
             // An opening the person added may show it.
             title: if named { String::new() } else { title },
             subtitle: if named { String::new() } else { subtitle },
+            decor: wish.title_decor,
             sign_off: wish.sign_off.trim().to_owned(),
             accents: match wish.accents {
                 WishedAccents::None => Some(Accents::None),

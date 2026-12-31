@@ -12,5 +12,5 @@
   "look": "faded", "look_strength": 70, "grain": 18, "vignette": 24, "bars": "none",
   "fade_in_ms": 1600, "fade_out_ms": 2600, "still_motion": true, "ramp_into_peak": false, "flights": 2,
   "contrast": 15,
-  "title": {"style": "elegant", "position": "center", "animation": "letters"}
+  "title": {"style": "elegant", "position": "center", "animation": "letters", "decor": "diary"}
 }

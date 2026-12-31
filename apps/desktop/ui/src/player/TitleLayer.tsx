@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { milliseconds } from '../film/model.ts';
 import type { Title, TitleAnimation, TitlePlace, TitleStyle } from '../film/model.ts';
-import { COLORS, FONTS } from '../film/titles.ts';
+import { COLORS, FONTS, PLACE_SPOTS } from '../film/titles.ts';
 import { arrivalAt, partsOf } from './arrive.ts';
 import { useFrame } from './clock.ts';
 
@@ -99,17 +99,17 @@ function Letters({ text, animation, size, at, length }: { text: string; animatio
   );
 }
 
-/** Where the main line is held, on a canvas 1080 tall, and by which point. */
-const PLACES: Record<TitlePlace, { left: string; y: number; hold: string; origin: string }> = {
-  center: { left: '50%', y: 530, hold: 'translate(-50%, -50%)', origin: 'center' },
-  lower_center: { left: '50%', y: 890, hold: 'translate(-50%, -100%)', origin: 'bottom' },
-  lower_left: { left: wide(130), y: 890, hold: 'translateY(-100%)', origin: 'left bottom' },
-  upper_left: { left: wide(130), y: 180, hold: 'none', origin: 'left top' },
+/** By which point the main line is held. */
+const PLACES: Record<TitlePlace, { hold: string; origin: string }> = {
+  center: { hold: 'translate(-50%, -50%)', origin: 'center' },
+  lower_center: { hold: 'translate(-50%, -100%)', origin: 'bottom' },
+  lower_left: { hold: 'translateY(-100%)', origin: 'left bottom' },
+  upper_left: { hold: 'none', origin: 'left top' },
 };
 
-type Shown = Letter & Pick<Title, 'text' | 'subtitle' | 'place' | 'animation' | 'color'>;
+type Shown = Letter & Pick<Title, 'text' | 'subtitle' | 'place' | 'spot' | 'animation' | 'color'>;
 
-function TitleView({ title, at, length }: { title: Shown; at: number; length: number }) {
+function TitleView({ title, at, length, id }: { title: Shown; at: number; length: number; id?: string }) {
   const face = faceOf(title);
   const text = face.capitals ? title.text.toLocaleUpperCase('sk') : title.text;
   const width = Math.max(1, text.length) * (face.size * face.letter + face.spacing);
@@ -133,11 +133,12 @@ function TitleView({ title, at, length }: { title: Shown; at: number; length: nu
   };
   const own = title.animation === 'own';
   const place = PLACES[title.place];
+  const { x, y } = title.spot ?? PLACE_SPOTS[title.place];
   /** Below the point that holds the main line. */
   const below = { center: size * 0.62 + subSize, lower_center: subSize + 14, lower_left: subSize + 14, upper_left: size + 10 }[title.place];
   const held = (lower: number): CSSProperties => ({
-    left: place.left,
-    top: `calc(${(place.y / 1080) * 100}% + ${wide(lower)})`,
+    left: `${x / 100}%`,
+    top: `calc(${y / 100}% + ${wide(lower)})`,
     transform: place.hold,
   });
   letters.transformOrigin = place.origin;
@@ -155,7 +156,7 @@ function TitleView({ title, at, length }: { title: Shown; at: number; length: nu
     late = arrivalAt(title.animation, parts, at, length).ready * 0.75;
   }
   return (
-    <div className="title-place" style={{ opacity: between(own ? Math.min(at / fadeIn, leaving) : leaving) }}>
+    <div className="title-place" data-title={id} style={{ opacity: between(own ? Math.min(at / fadeIn, leaving) : leaving) }}>
       <div style={held(size * face.em * face.drop)}>
         <strong style={letters}>
           {own ? (
@@ -197,10 +198,11 @@ export function TitleLayer() {
   return (
     <div className="titles" aria-hidden="true">
       {film.titles
-        .filter((t) => frame >= t.at && frame < t.at + t.frames)
+        .filter((t) => t.decor === 'none' && frame >= t.at && frame < t.at + t.frames)
         .map((t) => (
           <TitleView
             key={t.id}
+            id={t.id}
             title={t}
             at={milliseconds(frame - t.at, film.rate)}
             length={milliseconds(t.frames, film.rate)}
@@ -254,7 +256,7 @@ export function TitleSample({
   return (
     <div className="title-sample" aria-hidden="true">
       <div style={{ width: sampleWidth(text, style, font) }}>
-        <TitleView title={{ text, style, font, animation, place: 'center', subtitle: '', size: 100, color: 'white' }} at={at} length={SAMPLE} />
+        <TitleView title={{ text, style, font, animation, place: 'center', spot: null, subtitle: '', size: 100, color: 'white' }} at={at} length={SAMPLE} />
       </div>
     </div>
   );

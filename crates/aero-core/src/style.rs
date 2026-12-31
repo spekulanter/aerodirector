@@ -4,6 +4,7 @@
 //! Everything here is a closed set or a bounded integer. The renderer turns
 //! these values into its own fixed filters, so no caller supplies filter text.
 
+use crate::graphic::{Spot, WHOLE};
 use serde::{Deserialize, Serialize};
 
 pub fn is_default<T: Default + PartialEq>(value: &T) -> bool {
@@ -416,6 +417,133 @@ impl TitleColor {
     }
 }
 
+/// What is drawn around a title. Every one of them comes and goes in a way of
+/// its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum TitleDecor {
+    /// Only letters.
+    #[default]
+    None,
+    /// Two thin lines that open from the middle; the note stands above.
+    Lines,
+    /// A frame along the edges with the second line above and the note below.
+    Frame,
+    /// The outline of mountains, then the name.
+    Ridge,
+    /// A round stamp: the name and the second line run along it.
+    Stamp,
+    /// A big day, a line and the name beside it.
+    Calendar,
+    /// Written by hand and underlined.
+    Diary,
+    /// A strip with the name of a place.
+    Tag,
+    /// Rows such as the music and the drone, and a last word.
+    Credits,
+}
+
+impl TitleDecor {
+    pub const ALL: [Self; 9] = [
+        Self::None,
+        Self::Lines,
+        Self::Frame,
+        Self::Ridge,
+        Self::Stamp,
+        Self::Calendar,
+        Self::Diary,
+        Self::Tag,
+        Self::Credits,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Lines => "lines",
+            Self::Frame => "frame",
+            Self::Ridge => "ridge",
+            Self::Stamp => "stamp",
+            Self::Calendar => "calendar",
+            Self::Diary => "diary",
+            Self::Tag => "tag",
+            Self::Credits => "credits",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|d| d.name() == name)
+    }
+
+    /// Where its anchor is when nobody moved it, in ten-thousandths of the
+    /// picture: the middle, or the lower left corner of what stands there.
+    pub const fn usual_spot(self) -> Spot {
+        let (x, y) = match self {
+            Self::Ridge => (5000, 5300),
+            Self::Diary => (5000, 4800),
+            Self::Calendar | Self::Tag => (620, 8400),
+            _ => (5000, 5000),
+        };
+        Spot { x, y }
+    }
+
+    /// The letters that suit it: a style, and a font of the computer or none.
+    pub const fn face(self) -> (TitleStyle, &'static str) {
+        match self {
+            Self::None | Self::Lines => (TitleStyle::Cinematic, ""),
+            Self::Frame | Self::Calendar | Self::Credits => (TitleStyle::Elegant, ""),
+            Self::Ridge | Self::Stamp => (TitleStyle::Bold, ""),
+            Self::Diary => (TitleStyle::Elegant, "Segoe Script"),
+            Self::Tag => (TitleStyle::Caption, ""),
+        }
+    }
+
+    pub const fn color(self) -> TitleColor {
+        match self {
+            Self::Tag => TitleColor::Gold,
+            _ => TitleColor::White,
+        }
+    }
+
+    /// Whether a day has a place of its own there, the note.
+    pub const fn day_in_note(self) -> bool {
+        matches!(
+            self,
+            Self::Lines | Self::Frame | Self::Stamp | Self::Calendar
+        )
+    }
+
+    /// A title with this decoration and `below` as its second line, or as its
+    /// note when that is a day.
+    pub fn design(self, below: &str) -> TitleDesign {
+        let (style, font) = self.face();
+        let is_day = self.day_in_note() && below.chars().any(|c| c.is_ascii_digit());
+        let (note, subtitle) = if is_day { (below, "") } else { ("", below) };
+        TitleDesign {
+            subtitle: subtitle.to_owned(),
+            style,
+            font: font.to_owned(),
+            color: self.color(),
+            decor: self,
+            note: note.to_owned(),
+            ..TitleDesign::default()
+        }
+    }
+}
+
+/// One row of closing credits, such as "Hudba" and the name of a track.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(deny_unknown_fields, default)]
+pub struct TitleRow {
+    pub name: String,
+    pub value: String,
+}
+
+/// Most rows of credits, and the longest name or value in characters.
+pub const MAX_TITLE_ROWS: usize = 8;
+pub const MAX_ROW_CHARS: usize = 60;
+
 /// Percent of the size a style usually has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -505,11 +633,30 @@ pub struct TitleDesign {
     pub size: TitleSize,
     #[serde(skip_serializing_if = "is_default")]
     pub color: TitleColor,
+    #[serde(skip_serializing_if = "is_default")]
+    pub decor: TitleDecor,
+    /// A third short text, usually the day of filming. Only some decorations
+    /// have a place for it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// Rows of the credits.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<TitleRow>,
+    /// Where somebody moved it. A plain title is held there by the same point
+    /// as at its `position`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spot: Option<Spot>,
 }
 
 impl TitleDesign {
     pub fn is_valid(&self) -> bool {
+        let short = |t: &str| is_title_text(t) && t.chars().count() <= MAX_ROW_CHARS;
+        let inside = |v: i32| (0..=WHOLE).contains(&v);
         is_title_text(&self.subtitle)
+            && is_title_text(&self.note)
+            && self.rows.len() <= MAX_TITLE_ROWS
+            && self.rows.iter().all(|r| short(&r.name) && short(&r.value))
+            && self.spot.is_none_or(|s| inside(s.x) && inside(s.y))
             && is_font_name(&self.font)
             && (TitleSize::LEAST..=TitleSize::MOST).contains(&self.size.0)
     }
