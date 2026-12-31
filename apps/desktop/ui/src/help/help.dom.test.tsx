@@ -58,8 +58,8 @@ test('F1 opens the helper, and every part says what it is for', async () => {
   await user.keyboard('{F1}');
   await user.click(screen.getByRole('button', { name: /^Čo je čo/ }));
   const map = screen.getByRole('dialog', { name: 'Čo je čo' });
-  await user.hover(within(map).getByRole('button', { name: 'Zvuky strihu' }));
-  expect(within(map).getByRole('status')).toHaveTextContent('presne na strihoch');
+  await user.hover(within(map).getByRole('button', { name: 'Zvuky' }));
+  expect(within(map).getByRole('status')).toHaveTextContent('na strihoch');
   await user.keyboard('{Escape}');
   expect(screen.queryByRole('dialog')).toBeNull();
 });

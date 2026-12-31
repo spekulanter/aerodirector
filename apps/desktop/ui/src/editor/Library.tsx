@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
+import { AudioLines, Clapperboard, Film as FilmIcon, MapPin, Music, Sparkles, Type } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { DirectorState } from '../ai/Director.tsx';
 import type { MusicOrder } from '../ai/MusicWindow.tsx';
@@ -13,7 +15,6 @@ import { IntrosTab } from './Intros.tsx';
 import { MusicTab } from './Music.tsx';
 import { SoundsTab } from './Sounds.tsx';
 import { ShotList } from '../quick/ShotList.tsx';
-import { Segment } from '../ui/parts.tsx';
 import { t, titleStyles } from '../i18n/sk.ts';
 
 function TitleTab() {
@@ -72,6 +73,16 @@ function TitleTab() {
   );
 }
 
+const PARTS: { value: LibraryPart; text: string; icon: ReactNode }[] = [
+  { value: 'shots', text: t.shots, icon: <FilmIcon /> },
+  { value: 'music', text: t.music, icon: <Music /> },
+  { value: 'sounds', text: t.sounds, icon: <AudioLines /> },
+  { value: 'titles', text: t.titles, icon: <Type /> },
+  { value: 'graphics', text: 'Grafika', icon: <MapPin /> },
+  { value: 'effects', text: 'Efekty', icon: <Sparkles /> },
+  { value: 'intros', text: 'Intro', icon: <Clapperboard /> },
+];
+
 export function Library({
   director,
   onBring,
@@ -88,20 +99,20 @@ export function Library({
   const tab = library ?? first;
   return (
     <aside className="library" aria-label={t.library} data-help="library">
-      <Segment
-        label={t.library}
-        value={tab === 'accents' ? 'sounds' : tab}
-        onChange={openLibrary}
-        options={[
-          { value: 'shots', text: t.shots },
-          { value: 'music', text: t.music },
-          { value: 'sounds', text: t.sounds },
-          { value: 'titles', text: t.titles },
-          { value: 'graphics', text: 'Grafika' },
-          { value: 'effects', text: 'Efekty' },
-          { value: 'intros', text: 'Intro' },
-        ]}
-      />
+      <div className="rail" role="radiogroup" aria-label={t.library}>
+        {PARTS.map((part) => (
+          <button
+            key={part.value}
+            type="button"
+            role="radio"
+            aria-checked={part.value === (tab === 'accents' ? 'sounds' : tab)}
+            onClick={() => openLibrary(part.value)}
+          >
+            {part.icon}
+            {part.text}
+          </button>
+        ))}
+      </div>
       {tab === 'shots' && <ShotList onBring={onBring} />}
       {tab === 'music' && <MusicTab director={director} onMusic={onMusic} />}
       {(tab === 'sounds' || tab === 'accents') && <SoundsTab director={director} part={tab} />}

@@ -17,7 +17,7 @@ import {
 import { codeOf } from '../film/engine.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { milliseconds } from '../film/model.ts';
-import { programs, t, troubleText, whoNames } from '../i18n/sk.ts';
+import { many, programs, t, troubleText, whoNames } from '../i18n/sk.ts';
 import { Button, IconButton } from '../ui/parts.tsx';
 import { describe, sentText } from './activity.ts';
 import type { Entry } from './activity.ts';
@@ -146,14 +146,22 @@ function Exchange({ talk, director, onCrew }: { talk: Talk; director: DirectorSt
   const { card } = useCrew();
   const who = talk.advice ? card?.crew.review.who : card?.crew.director.who;
   const { trouble } = talk;
+  /** What was done is only interesting while it is being done. */
+  const folds = !talk.running && talk.log.length > 1;
+  const [unfolded, setUnfolded] = useState(false);
   return (
     <article className={talk.advice ? 'advice' : ''}>
       {talk.request !== null && <p className="request">{talk.request}</p>}
       {talk.request === null && !talk.advice && <p className="from-outside">AI pripojená zvonka</p>}
+      {folds && (
+        <button type="button" className="steps" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}>
+          <Check />
+          {`Hotovo, ${many(talk.log.length, 'krok', 'kroky', 'krokov')}`}
+          <ChevronDown />
+        </button>
+      )}
       <ol>
-        {talk.log.map((e) => (
-          <Line key={e.id} entry={e} />
-        ))}
+        {(!folds || unfolded) && talk.log.map((e) => <Line key={e.id} entry={e} />)}
         {talk.running && !talk.reply && !talk.log.some((e) => !e.done) && (
           <li className="now">
             <LoaderCircle className="turning" />

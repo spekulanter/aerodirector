@@ -221,10 +221,9 @@ export interface InRow extends Heard {
 }
 
 /** Sounds heard at the same time lie in rows under each other. */
-export function soundRows(film: Film, video: (id: number) => Video | undefined, accents: boolean): InRow[] {
+export function soundRows(film: Film, video: (id: number) => Video | undefined): InRow[] {
   const ends: number[] = [];
   return heard(film, video)
-    .filter((h) => (h.sound.place.kind === 'cut') === accents)
     .sort((a, b) => a.at - b.at)
     .map((h) => {
       // A rise and the hit it ends in share a row.
@@ -235,7 +234,9 @@ export function soundRows(film: Film, video: (id: number) => Video | undefined, 
     });
 }
 
-export function SoundsLane({ ruler, rows, accents: ofEdit = false }: { ruler: Ruler; rows: InRow[]; accents?: boolean }) {
+/** Sounds of the picture and accents of the edit share one lane; a colour tells
+ * them apart. */
+export function SoundsLane({ ruler, rows }: { ruler: Ruler; rows: InRow[] }) {
   const { film, video, sounds, accents, apply, select, marked, clock, touchedByAi } = useFilm();
   const [drag, setDrag] = useState<{ key: string; by: number; end: boolean } | null>(null);
   /** Pixels per millisecond. */
@@ -263,9 +264,11 @@ export function SoundsLane({ ruler, rows, accents: ofEdit = false }: { ruler: Ru
     );
   };
   return (
-    <div className={`lane sounds-lane ${ofEdit ? 'accents-lane' : ''}`}>
+    <div className="lane sounds-lane">
       {rows.map((h) => {
         const { sound } = h;
+        /** It belongs to a cut, not to the picture. */
+        const ofEdit = sound.place.kind === 'cut';
         const now = drag?.key === h.key ? drag : { by: 0, end: false };
         const item = (ofEdit ? accents : sounds).find((s) => s.file === sound.file);
         return (
@@ -275,7 +278,7 @@ export function SoundsLane({ ruler, rows, accents: ofEdit = false }: { ruler: Ru
             tabIndex={0}
             aria-label={`Zvuk: ${sound.name}, od ${clockText(Math.round((h.at * film.rate.num) / (1000 * film.rate.den)), film.rate, true)}`}
             title={sound.name}
-            className={`sound-block ${marked.includes(sound.id) ? 'chosen' : ''} ${touchedByAi.has(sound.id) ? 'by-ai' : ''}`}
+            className={`sound-block ${ofEdit ? 'accent' : ''} ${marked.includes(sound.id) ? 'chosen' : ''} ${touchedByAi.has(sound.id) ? 'by-ai' : ''}`}
             style={
               {
                 left: h.at * px,

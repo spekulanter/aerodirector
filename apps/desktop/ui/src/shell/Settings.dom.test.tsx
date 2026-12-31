@@ -90,6 +90,7 @@ test('a new film begins with what the person set, and the folder can be changed'
   await user.click(within(box).getByRole('button', { name: 'Zavrieť' }));
   await user.click(screen.getByRole('button', { name: 'Pokračovať' }));
   expect(await screen.findByRole('radio', { name: '60 s' })).toBeChecked();
+  await user.click(screen.getByRole('button', { name: 'Viac možností' }));
   expect(screen.getByRole('textbox', { name: 'Podpis' })).toHaveValue('Letec');
 });
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as Press, ReactNode, WheelEvent } from 'react';
-import { ClipboardPaste, Copy, Film as FilmIcon, Lock, AudioLines, Magnet, MapPin, Music, Plus, Scissors, Trash2, Type, Waves, ZoomIn, ZoomOut } from 'lucide-react';
+import { ClipboardPaste, Copy, Film as FilmIcon, Lock, AudioLines, Magnet, MapPin, Music, Plus, Scissors, Trash2, Type, ZoomIn, ZoomOut } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Choose } from '../film/FilmProvider.tsx';
 import { musicSpan, placed, toFrames } from '../film/model.ts';
@@ -131,8 +131,7 @@ export function Timeline() {
     () => beatFrames(film, tracks, { from: musicFrom, to: musicTo }),
     [film, tracks, musicFrom, musicTo],
   );
-  const heardRows = useMemo(() => soundRows(film, video, false), [film, video]);
-  const accentRows = useMemo(() => soundRows(film, video, true), [film, video]);
+  const heardRows = useMemo(() => soundRows(film, video), [film, video]);
   const drawnRows = useMemo(() => graphicRows(film, video), [film, video]);
 
   const frameAt = (x: number) => {
@@ -274,11 +273,11 @@ export function Timeline() {
   const high = (inRows: { row: number }[], each: number) => `${Math.max(1, ...inRows.map((h) => h.row + 1)) * each + 3}px`;
   const lanes = {
     '--title-rows': Math.max(1, ...[...rows.values()].map((r) => r + 1)),
-    '--extra': `${high(heardRows, 25)} ${high(accentRows, 20)}`,
+    '--extra': high(heardRows, 25),
     ...(drawnRows.length > 0 ? { '--graphics': high(drawnRows, 25) } : {}),
   } as CSSProperties;
   /** Sounds over each other need more room than the usual timeline has. */
-  const tall = Math.max(0, ...heardRows.map((h) => h.row)) + Math.max(0, ...accentRows.map((h) => h.row));
+  const tall = Math.max(0, ...heardRows.map((h) => h.row));
   const ruler = { scale, pulled, frameAt };
   const stepSeconds = [1, 2, 5, 10, 30, 60].find((s) => toFrames(s, film.rate) * scale > 64) ?? 120;
   const ticks = Array.from(
@@ -343,8 +342,7 @@ export function Timeline() {
         {drawnRows.length > 0 && <LaneHead help="row-graphics" icon={<MapPin />} name="Grafika" add="Pridať grafiku" onAdd={() => openLibrary('graphics')} />}
         <LaneHead help="row-video" icon={<FilmIcon />} name={t.video} add="Pridať záber" onAdd={() => openLibrary('shots')} />
         <LaneHead help="row-music" icon={<Music />} name={t.music} add="Pridať hudbu" onAdd={() => openLibrary('music')} />
-        <LaneHead help="row-sounds" icon={<AudioLines />} name={t.sounds} add="Pridať zvuk k videu" onAdd={() => openLibrary('sounds')} />
-        <LaneHead help="row-accents" icon={<Waves />} name="Zvuky strihu" add="Pridať zvuk strihu" onAdd={() => openLibrary('accents')} />
+        <LaneHead help="row-sounds" icon={<AudioLines />} name={t.sounds} add="Pridať zvuk" onAdd={() => openLibrary('sounds')} />
       </div>
       <div className="timeline-scroll" ref={scroller}>
         <div
@@ -435,12 +433,16 @@ export function Timeline() {
           {heardRows.length > 0 ? (
             <SoundsLane ruler={ruler} rows={heardRows} />
           ) : (
-            <EmptyLane onAdd={() => openLibrary('sounds')}>Pridať zvuky k videu: auto, vtáky, voda, ľudia</EmptyLane>
-          )}
-          {accentRows.length > 0 ? (
-            <SoundsLane ruler={ruler} rows={accentRows} accents />
-          ) : (
-            <EmptyLane onAdd={() => openLibrary('accents')}>Pridať zvuky strihu: švihy, nárasty, údery</EmptyLane>
+            <div className="lane empty-lane">
+              <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => openLibrary('sounds')}>
+                <Plus />
+                Pridať zvuky k videu: auto, vtáky, voda
+              </button>
+              <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => openLibrary('accents')}>
+                <Plus />
+                Zvuky na strihoch: švihy, údery
+              </button>
+            </div>
           )}
           <Playhead wide={wide} />
         </div>

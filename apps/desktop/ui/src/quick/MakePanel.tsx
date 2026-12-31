@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { Film as FilmIcon, Palette, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { ChevronDown, Film as FilmIcon, Palette, SlidersHorizontal, Sparkles } from 'lucide-react';
 import type { CrewCard, WishedAccents } from '../bindings.ts';
 import { byDrone } from '../film/drones.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
@@ -14,7 +14,7 @@ import { shotsText, t, whoNames } from '../i18n/sk.ts';
 import { clockText } from '../player/clock.ts';
 import { FilmStrip } from './FilmStrip.tsx';
 import { Styles } from './Styles.tsx';
-import { ACCENTS, EFFECTS, LENGTHS, lengthText, PACES } from './wish.ts';
+import { ACCENTS, EFFECTS, keepMoreShown, LENGTHS, lengthText, moreShown, PACES, setText } from './wish.ts';
 import type { Wish } from './wish.ts';
 
 /** Opens the window for a new track instead of choosing one. */
@@ -101,6 +101,13 @@ export function MakePanel({
   const { card } = useCrew();
   const maker = composer(card);
   const [own, setOwn] = useState(false);
+  const edges = useEdges();
+  const edgeSet = (edge: Edge) => (wish[edge] ?? edges[edge]) !== NO_EDGE;
+  const [more, setMore] = useState(moreShown);
+  const showMore = (shown: boolean) => {
+    setMore(shown);
+    keepMoreShown(shown);
+  };
   const length = String(wish.seconds) as (typeof LENGTHS)[number];
   const byAi = wish.template === null;
   const genre = genreOf(wish, genres);
@@ -124,7 +131,7 @@ export function MakePanel({
       <Row help="styles" icon={<Palette />} name="Štýl" about="Ako sa film postrihá">
         <Styles value={wish.template} suits={genre?.templates ?? []} onChange={(template) => onWish({ ...wish, template })} onTeach={onTeach} />
       </Row>
-      <Row help="wishes" icon={<SlidersHorizontal />} name="Možnosti" about="Meniť ich nemusíš">
+      <Row help="wishes" icon={<SlidersHorizontal />} name="Možnosti" about={more ? 'Meniť ich nemusíš' : setText(wish, edgeSet('intro'), edgeSet('outro'))}>
         <div className="make-bars">
           <div className="make-bar">
             <div className="field row">
@@ -152,26 +159,6 @@ export function MakePanel({
                 />
               )}
             </div>
-            <div className="field row">
-              <span>Tempo</span>
-              <Segment label="Tempo" value={wish.pace} options={PACES} onChange={(pace) => onWish({ ...wish, pace })} />
-            </div>
-            <div className="field row">
-              <span>Efekty</span>
-              <Segment label="Efekty" value={wish.effects} options={EFFECTS} onChange={(effects) => onWish({ ...wish, effects })} />
-            </div>
-            <label className="field row" title="Švihy, nábehy a nárazy presne na strihoch">
-              <span>Zvuky</span>
-              <select value={wish.accents} onChange={(e) => onWish({ ...wish, accents: e.target.value as WishedAccents })}>
-                {ACCENTS.map((a) => (
-                  <option key={a.value} value={a.value}>
-                    {a.text}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div className="make-bar">
             <label className="field row">
               <span>{t.music}</span>
               <select
@@ -203,34 +190,10 @@ export function MakePanel({
                 )}
               </select>
             </label>
-            <EdgeChoice edge="intro" wish={wish} onWish={onWish} />
-            <EdgeChoice edge="outro" wish={wish} onWish={onWish} />
-            <label className="field row grow">
-              <span>{t.title}</span>
-              <input
-                type="text"
-                maxLength={60}
-                placeholder={t.titleHint}
-                value={wish.title}
-                onChange={(e) => onWish({ ...wish, title: e.target.value })}
-              />
-            </label>
-            {day && (
-              <label className="switch" title={`${day}, pod názvom alebo sám v rohu`}>
-                <input type="checkbox" checked={wish.date} onChange={(e) => onWish({ ...wish, date: e.target.checked })} />
-                <span>Dátum</span>
-              </label>
-            )}
-            <label className="field row grow">
-              <span>Podpis</span>
-              <input
-                type="text"
-                maxLength={60}
-                placeholder="Na konci filmu"
-                value={wish.signOff}
-                onChange={(e) => onWish({ ...wish, signOff: e.target.value })}
-              />
-            </label>
+            <button type="button" className="more" aria-expanded={more} aria-controls="more-wishes" onClick={() => showMore(!more)}>
+              Viac možností
+              <ChevronDown />
+            </button>
             <Button
               tone={byAi ? 'ai' : 'main'}
               data-help="make"
@@ -242,6 +205,56 @@ export function MakePanel({
               {waiting ? 'Čaká na hudbu…' : busy ? 'Skladá film…' : film.clips.length > 0 ? t.remakeFilm : t.makeFilm}
             </Button>
           </div>
+          {more && (
+            <div className="make-bar" id="more-wishes" role="group" aria-label="Viac možností">
+              <div className="field row">
+                <span>Tempo</span>
+                <Segment label="Tempo" value={wish.pace} options={PACES} onChange={(pace) => onWish({ ...wish, pace })} />
+              </div>
+              <div className="field row">
+                <span>Efekty</span>
+                <Segment label="Efekty" value={wish.effects} options={EFFECTS} onChange={(effects) => onWish({ ...wish, effects })} />
+              </div>
+              <label className="field row" title="Švihy, nábehy a nárazy presne na strihoch">
+                <span>Zvuky</span>
+                <select value={wish.accents} onChange={(e) => onWish({ ...wish, accents: e.target.value as WishedAccents })}>
+                  {ACCENTS.map((a) => (
+                    <option key={a.value} value={a.value}>
+                      {a.text}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <EdgeChoice edge="intro" wish={wish} onWish={onWish} />
+              <EdgeChoice edge="outro" wish={wish} onWish={onWish} />
+              <label className="field row grow">
+                <span>{t.title}</span>
+                <input
+                  type="text"
+                  maxLength={60}
+                  placeholder={t.titleHint}
+                  value={wish.title}
+                  onChange={(e) => onWish({ ...wish, title: e.target.value })}
+                />
+              </label>
+              {day && (
+                <label className="switch" title={`${day}, pod názvom alebo sám v rohu`}>
+                  <input type="checkbox" checked={wish.date} onChange={(e) => onWish({ ...wish, date: e.target.checked })} />
+                  <span>Dátum</span>
+                </label>
+              )}
+              <label className="field row grow">
+                <span>Podpis</span>
+                <input
+                  type="text"
+                  maxLength={60}
+                  placeholder="Na konci filmu"
+                  value={wish.signOff}
+                  onChange={(e) => onWish({ ...wish, signOff: e.target.value })}
+                />
+              </label>
+            </div>
+          )}
         </div>
       </Row>
     </section>

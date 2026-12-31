@@ -33,6 +33,11 @@ test('the director works in the open and all its changes go back at once', async
   await user.type(screen.getByRole('textbox', { name: 'Správa pre režiséra' }), 'skráť začiatok{Enter}');
   await waitFor(() => expect(screen.getByText('Kontrola prešla')).toBeInTheDocument(), { timeout: 5000 });
   expect(clips()[0]).toHaveAccessibleName(/3,5 s$/);
+  // What it did is one line afterwards, and opens again.
+  const steps = await screen.findByRole('button', { name: /^Hotovo, \d+ krok/ });
+  expect(screen.queryByText('Kontrola prešla')).toBeNull();
+  await user.click(steps);
+  expect(screen.getByText('Kontrola prešla')).toBeInTheDocument();
   await user.click(await screen.findByRole('button', { name: 'Vrátiť tieto zmeny' }));
   await waitFor(() => expect(clips()[0]).toHaveAccessibleName(/5,2 s$/));
   expect(screen.queryByRole('button', { name: 'Vrátiť tieto zmeny' })).not.toBeInTheDocument();
@@ -131,8 +136,20 @@ test('an export says what it will be and ends with a file', async () => {
   expect(await within(box).findByText('Film je hotový', undefined, { timeout: 6000 })).toBeInTheDocument();
 }, 10_000);
 
+test('only length and music are asked for, and what else is set is said', async () => {
+  const user = await open();
+  const row = screen.getByRole('region', { name: 'Rýchly strih' });
+  expect(within(row).getByRole('combobox', { name: 'Hudba' })).toBeInTheDocument();
+  expect(within(row).queryByRole('radiogroup', { name: 'Tempo' })).toBeNull();
+  await user.click(within(row).getByRole('button', { name: 'Viac možností' }));
+  await user.click(within(within(row).getByRole('radiogroup', { name: 'Tempo' })).getByRole('radio', { name: 'Svižné' }));
+  await user.click(within(row).getByRole('button', { name: 'Viac možností' }));
+  expect(within(row).getByText(/^Nastavené:.*tempo svižné/)).toBeInTheDocument();
+});
+
 test('the first shot appears in the lens of the long opening', async () => {
   const user = await open();
+  await user.click(screen.getByRole('button', { name: 'Viac možností' }));
   const box = await screen.findByRole('combobox', { name: 'Intro' });
   const fimi = within(box).getByRole('group', { name: 'Fimi X8 SE' });
   expect(within(fimi).getAllByRole('option').map((o) => o.textContent)).toContain('Cez objektív Fimi X8 SE (stiahne sa)');
@@ -146,6 +163,7 @@ test('the first shot appears in the lens of the long opening', async () => {
 
 test('an opening leaves the name to the film and is taken away again', async () => {
   const user = await open();
+  await user.click(screen.getByRole('button', { name: 'Viac možností' }));
   const intro = () => screen.getByRole('combobox', { name: 'Intro' });
   await user.selectOptions(await screen.findByRole('combobox', { name: 'Intro' }), 'Nálet');
   await waitFor(() => expect(clips()).toHaveLength(8));

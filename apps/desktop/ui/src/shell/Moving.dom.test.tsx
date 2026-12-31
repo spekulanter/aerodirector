@@ -86,7 +86,7 @@ test('empty sound tracks are there from the start and lead to their sounds', asy
   await user.click(within(own).getByRole('button', { name: 'Auto' }));
   expect(within(own).getByRole('textbox')).toHaveValue('Auto prejde po asfaltovej ceste zľava doprava');
   expect(within(own).getByRole('button', { name: 'Vyrobiť zvuk' })).toBeEnabled();
-  await user.click(within(lanes()).getByRole('button', { name: 'Pridať zvuk strihu' }));
+  await user.click(within(lanes()).getByRole('button', { name: /^Zvuky na strihoch/ }));
   expect(screen.getByRole('region', { name: 'Zvuky strihu' })).toBeInTheDocument();
   await user.click(within(lanes()).getByRole('button', { name: 'Pridať hudbu' }));
   expect(screen.getByRole('button', { name: 'Navrhnúť úpravy hudby' })).toBeInTheDocument();

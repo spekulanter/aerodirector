@@ -74,3 +74,39 @@ export function keepUsual(next: Usual) {
     // Not kept, nothing lost.
   }
 }
+
+/** What is set behind "Viac možností", so that nothing works unseen. */
+export function setText(wish: Wish, intro: boolean, outro: boolean): string {
+  const said = (name: string, all: readonly { value: string; text: string }[], value: string) =>
+    value === 'style' ? null : `${name} ${all.find((a) => a.value === value)?.text.toLowerCase() ?? ''}`.trim();
+  const set = [
+    said('tempo', PACES, wish.pace),
+    said('efekty', EFFECTS, wish.effects),
+    said('zvuky', ACCENTS, wish.accents),
+    intro && 'intro',
+    outro && 'záver',
+    wish.title.trim() && 'titulok',
+    wish.date && 'dátum',
+    wish.signOff.trim() && 'podpis',
+  ].filter(Boolean);
+  return set.length > 0 ? `Nastavené: ${set.join(', ')}` : 'Stačí dĺžka a hudba';
+}
+
+const MORE = 'aerodirector.more';
+
+/** Whether the person likes to see all the choices. */
+export function moreShown(): boolean {
+  try {
+    return localStorage.getItem(MORE) === 'yes';
+  } catch {
+    return false;
+  }
+}
+
+export function keepMoreShown(shown: boolean) {
+  try {
+    localStorage.setItem(MORE, shown ? 'yes' : 'no');
+  } catch {
+    // Not kept, nothing lost.
+  }
+}

@@ -7,17 +7,16 @@
     { "id": "shots", "name": "Zábery", "in": ["quick"], "what": "Appka prešla tvoje videá a vybrala z nich najlepšie miesta. Do filmu ich nemusíš dávať ručne. Ak chceš, klikni na záber na plus alebo ho potiahni do filmu." },
     { "id": "strip", "name": "Film", "in": ["quick"], "what": "Toto je tvoj film od začiatku po koniec, každý obrázok je jeden záber. Ťahaním sa v ňom pohybuješ, kliknutím záber vyberieš. Krúžok medzi zábermi mení prechod." },
     { "id": "styles", "name": "Štýl", "in": ["quick"], "what": "Šablóny strihu, nie sú to časti filmu. Každá strihá inak: pokojne, svižne, do rytmu. Vyber jednu, alebo to nechaj na AI." },
-    { "id": "wishes", "name": "Možnosti", "in": ["quick"], "what": "Dĺžka, tempo, hudba, intro a názov. Nič z toho nemusíš meniť, film vyjde aj bez toho." },
+    { "id": "wishes", "name": "Možnosti", "in": ["quick"], "what": "Stačí dĺžka a hudba. Pod Viac možností je tempo, efekty, zvuky na strihoch, intro, záver, titulok, dátum a podpis. Nič z toho nemusíš meniť." },
     { "id": "make", "name": "Vytvoriť", "in": ["quick"], "what": "Jedným kliknutím zloží celý film zo záberov, podľa štýlu a možností vedľa. Keď sa ti nepáči, klikni znova a vyjde iný." },
     { "id": "director", "name": "Režisér", "in": ["quick", "studio"], "what": "Sem píšeš AI vlastnými slovami, čo chceš: aký film, čo skrátiť, akú hudbu. Aj keď niečo nevieš nájsť, spýtaj sa tu." },
-    { "id": "library", "name": "Knižnica", "in": ["studio"], "what": "Odtiaľto berieš všetko, čo sa dá do filmu vložiť. Hore vyberieš druh a pod ním klikneš na to, čo chceš." },
+    { "id": "library", "name": "Knižnica", "in": ["studio"], "what": "Odtiaľto berieš všetko, čo sa dá do filmu vložiť. Vľavo vyberieš druh a vedľa neho klikneš na to, čo chceš." },
     { "id": "tools", "name": "Nástroje osi", "in": ["studio"], "what": "Rozdeliť záber, kopírovať, vložiť, odstrániť. Magnet prichytáva strihy na rytmus hudby, vpravo je priblíženie osi." },
     { "id": "row-titles", "name": "Nápisy", "in": ["studio"], "row": true, "what": "Názov filmu a texty v obraze. Ťahaním ich posunieš, ťahaním za kraj predĺžiš." },
     { "id": "row-graphics", "name": "Grafika", "in": ["studio"], "row": true, "what": "Značky, šípky a popisy, ktoré sa držia miesta v obraze." },
     { "id": "row-video", "name": "Video", "in": ["studio"], "row": true, "what": "Zábery idú za sebou zľava doprava. Ťahaním ich presunieš, ťahaním za kraj skrátiš. Krúžok medzi nimi je prechod." },
     { "id": "row-music", "name": "Hudba", "in": ["studio"], "row": true, "what": "Hudba filmu. Ťahaním bielej čiary meníš hlasitosť, čiarky pod ňou sú údery rytmu." },
-    { "id": "row-sounds", "name": "Zvuky", "in": ["studio"], "row": true, "what": "Čo by bolo v obraze počuť: auto, vtáky, voda, ľudia. Zvuk patrí k záberu a chodí s ním." },
-    { "id": "row-accents", "name": "Zvuky strihu", "in": ["studio"], "row": true, "what": "Švihy, nárasty a údery presne na strihoch. Film vďaka nim pôsobí živšie." },
+    { "id": "row-sounds", "name": "Zvuky", "in": ["studio"], "row": true, "what": "Modré sú zvuky k videu: auto, vtáky, voda. Fialové sú švihy a údery na strihoch. Každý sa drží svojho záberu alebo strihu a chodí s ním." },
     { "id": "side", "name": "Vlastnosti", "in": ["studio"], "what": "Klikni na čokoľvek na osi a tu to upravíš: dĺžku, rýchlosť, farby, text. Keď nie je nič vybrané, platí to pre celý film. Vedľa je karta Režisér, kde píšeš AI." },
     { "id": "joins", "name": "Prechod", "in": ["studio"], "map": false, "what": "Krúžok na každom strihu. Klikni naň a vyberieš, ako jeden záber prejde do druhého." },
     { "id": "edges", "name": "Okraj časti", "in": ["quick", "studio"], "map": false, "what": "Každú časť obrazovky zväčšíš alebo zmenšíš ťahaním za jej okraj. Dvojklik na okraj vráti pôvodnú veľkosť." }
@@ -116,7 +115,7 @@
       "id": "accents", "group": 2, "ask": "Pridať švihy a údery na strihy", "words": "whoosh naraz zvuky strihu narast",
       "steps": [
         { "place": "library", "open": { "library": "accents" }, "do": "Trojuholník zvuk prehrá, kliknutie na názov ho dá na najbližší strih." },
-        { "place": "row-accents", "do": "Tu ich uvidíš a môžeš ich posunúť alebo zmazať." }
+        { "place": "row-sounds", "do": "Tu ich uvidíš fialovou a môžeš ich posunúť alebo zmazať." }
       ]
     },
     {
