@@ -46,6 +46,9 @@ export interface FilmTools {
   hiddenReady: number;
   /** Videos of them on their way to this computer. */
   fetching: Fetching;
+  /** The opening or closing on its way into the film; a busy computer needs a while for it. */
+  preparing: string | null;
+  prepare: (id: string | null) => void;
   shelfReady: boolean;
   clock: Clock;
   length: number;
@@ -259,6 +262,7 @@ export function FilmProvider({
   children: ReactNode;
 }) {
   const [notice, say] = useState<Notice | null>(null);
+  const [preparing, prepare] = useState<string | null>(null);
   const [desk] = useState(() => new Desk(engine, first, (code) => say({ text: troubleText(code), tone: 'warn' })));
   useSyncExternalStore(desk.listen, () => desk.version);
   const [marked, mark] = useState<string[]>([]);
@@ -549,6 +553,8 @@ export function FilmProvider({
       ready: shelf?.ready ?? [],
       hiddenReady: shelf?.hidden ?? 0,
       fetching,
+      preparing,
+      prepare,
       shelfReady: shelf !== null,
       clock,
       length,
@@ -658,7 +664,7 @@ export function FilmProvider({
     };
     // `desk.version` stands for everything the desk holds.
   }, [
-    engine, film, videos, missing, shots, part, library, footage.pending, shelf, fetching, clock, length, trial, tryOut, video, marked, select, copied, apply,
+    engine, film, videos, missing, shots, part, library, footage.pending, shelf, fetching, preparing, clock, length, trial, tryOut, video, marked, select, copied, apply,
     canUndo, canRedo, revision, desk, desk.version, setFootage, jobs, refreshShelf, notice, sounds, accents, refreshSounds, ownTitles, ideas, refreshIdeas, mix,
     draftGraphic, keepGraphic, holds, aim,
   ]);

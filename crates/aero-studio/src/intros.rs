@@ -26,7 +26,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::Mutex,
 };
 
 /// The word that takes an opening or a closing away.
@@ -297,14 +297,8 @@ impl Studio {
                 .map_err(|e| format!("the opening: {e}"))?;
         }
         let encoders = ["h264_nvenc", "h264_mf", "h264_qsv", "libx264"].map(String::from);
-        let video = aero_media::import::import_one_cancellable(
-            &path,
-            &folder.join("small"),
-            &encoders,
-            &Arc::new(AtomicBool::new(false)),
-            &|_| {},
-        )
-        .map_err(|e| format!("the opening: {e}"))?;
+        let video = aero_media::import::import_one_awaited(&path, &folder.join("small"), &encoders)
+            .map_err(|e| format!("the opening: {e}"))?;
         let ready = MediaDescriptor {
             id: MediaId(0),
             original_path: video.original_path,

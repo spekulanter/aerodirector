@@ -1,7 +1,7 @@
 // Ready-made openings and closings: their pictures for the interface and the
 // one way to put them around the film.
 
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
 import { troubleText } from '../i18n/sk.ts';
 import { codeOf } from './engine.ts';
 import { useFilm } from './FilmProvider.tsx';
@@ -98,9 +98,8 @@ export function useReadyVideo() {
 }
 
 export function useEdges() {
-  const { film, video, desk, engine, clock, say, tryOut } = useFilm();
+  const { film, video, desk, engine, clock, say, tryOut, preparing: busy, prepare: setBusy } = useFilm();
   const videoOf = useReadyVideo();
-  const [busy, setBusy] = useState<string | null>(null);
   const edges = edgesOf(film, video);
   const now = (edge: Edge) => {
     const [clip] = edges[edge];
@@ -129,7 +128,7 @@ export function useEdges() {
         setBusy(null);
       }
     },
-    [desk, engine, clock, say, videoOf, tryOut],
+    [desk, engine, clock, say, videoOf, tryOut, setBusy],
   );
   return { intro: now('intro'), outro: now('outro'), size, busy, put };
 }

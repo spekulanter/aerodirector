@@ -208,3 +208,14 @@ test('what is shown can be put into the film without a mouse, and the film goes 
   await user.click(onLane(/^Záber 3:/)[0]!);
   expect(trial()).not.toBeInTheDocument();
 });
+
+test('an opening that has to be fetched says so until it is in the film', async () => {
+  const user = await studio();
+  await user.click(screen.getByRole('radio', { name: 'Intro' }));
+  drag(await within(library()).findByRole('button', { name: /^Roztiahnutie Fimi X8 SE/ }), 0);
+  const pill = () => screen.queryByText('Pripravuje Roztiahnutie Fimi X8 SE');
+  await waitFor(() => expect(pill()).toBeInTheDocument());
+  expect(onLane(/^Záber 1:/)[0]).not.toHaveAccessibleName(/Roztiahnutie/);
+  await waitFor(() => expect(onLane(/^Záber 1:/)[0]).toHaveAccessibleName(/Roztiahnutie/), { timeout: 6000 });
+  await waitFor(() => expect(pill()).not.toBeInTheDocument());
+}, 15_000);

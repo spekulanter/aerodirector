@@ -455,7 +455,24 @@ pub fn import_one(
     cache: &Path,
     encoder_order: &[String],
 ) -> Result<ImportedMedia, ImportError> {
-    import_one_with_progress(path, cache, encoder_order, None, None)
+    import_one_with_progress(path, cache, encoder_order, Pace::Behind, None, None)
+}
+
+/// Like [`import_one`], for a video the person waits for: the encoder is not put
+/// behind other programs, so a busy computer does not turn seconds into a minute.
+pub fn import_one_awaited(
+    path: &Path,
+    cache: &Path,
+    encoder_order: &[String],
+) -> Result<ImportedMedia, ImportError> {
+    import_one_with_progress(path, cache, encoder_order, Pace::Awaited, None, None)
+}
+
+/// Whether the encoder gives way to other programs.
+#[derive(Clone, Copy)]
+enum Pace {
+    Behind,
+    Awaited,
 }
 
 /// Import one item while allowing a background job to report progress and kill the active encoder.
@@ -466,13 +483,21 @@ pub fn import_one_cancellable(
     cancel: &Arc<AtomicBool>,
     progress: &(dyn Fn(u8) + Send + Sync),
 ) -> Result<ImportedMedia, ImportError> {
-    import_one_with_progress(path, cache, encoder_order, Some(cancel), Some(progress))
+    import_one_with_progress(
+        path,
+        cache,
+        encoder_order,
+        Pace::Behind,
+        Some(cancel),
+        Some(progress),
+    )
 }
 
 fn import_one_with_progress(
     path: &Path,
     cache: &Path,
     encoder_order: &[String],
+    pace: Pace,
     cancel: Option<&Arc<AtomicBool>>,
     progress: Option<&(dyn Fn(u8) + Send + Sync)>,
 ) -> Result<ImportedMedia, ImportError> {
@@ -515,7 +540,7 @@ fn import_one_with_progress(
             return Err(ImportError::Cancelled);
         }
         let args = proxy_args(path, &proxy, &facts, encoder);
-        match run_encoder(&ffmpeg, args, facts.frame_count, cancel, progress) {
+        match run_encoder(&ffmpeg, args, facts.frame_count, pace, cancel, progress) {
             Ok(()) => {
                 success = Some(encoder.clone());
                 break;
@@ -620,11 +645,16 @@ fn run_encoder(
     program: &Path,
     args: Vec<OsString>,
     total_frames: u64,
+    pace: Pace,
     cancel: Option<&Arc<AtomicBool>>,
     progress: Option<&(dyn Fn(u8) + Send + Sync)>,
 ) -> Result<(), ImportError> {
     let spec = ProcessSpec::new(program, Duration::from_secs(3600)).args(args);
-    let mut child = crate::runner::background_command(&spec.program)
+    let mut command = match pace {
+        Pace::Behind => crate::runner::background_command(&spec.program),
+        Pace::Awaited => crate::runner::quiet_command(&spec.program),
+    };
+    let mut child = command
         .args(&spec.args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

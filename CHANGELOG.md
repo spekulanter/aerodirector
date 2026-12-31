@@ -4,6 +4,9 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 
 ## [Nevydané]
 
+### Zmenené
+- **Intro a záver sa vloží rýchlejšie, keď má počítač veľa práce.** Appka naň už nečaká za ostatnými programami a hore ukáže, že ho práve pripravuje.
+
 ## [0.5.1] - 2026-12-31
 
 ### Pridané

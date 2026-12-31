@@ -77,9 +77,16 @@ function jobText(job: JobStatus): string {
 
 /** What runs beside the work, and a way to stop it. */
 function Jobs({ onExport }: { onExport: () => void }) {
-  const { jobs, engine } = useFilm();
+  const { jobs, engine, preparing, ready } = useFilm();
+  const opening = ready.find((r) => r.id === preparing);
   return (
     <>
+      {opening && (
+        <span className="job-pill" role="status">
+          <LoaderCircle className="turning" />
+          Pripravuje {opening.name}
+        </span>
+      )}
       {runningJobs(jobs).map((job) => (
         <span key={job.id} className="job-pill" role="status">
           <LoaderCircle className="turning" />
