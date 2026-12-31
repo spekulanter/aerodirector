@@ -404,9 +404,10 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP, only?: 'gpt'
           milliseconds: milliseconds(filmFrames(film()), film().rate),
           changed: Date.now(),
           picture: picture(4),
+          moments: [],
         },
-        { id: 'a', name: 'Dvor a stavba', shots: 14, milliseconds: 72_000, changed: Date.now() - 7 * day, picture: others[2]?.pictures[1] },
-        { id: 'b', name: 'Dvor zhora', shots: 9, milliseconds: 45_000, changed: Date.now() - 40 * day, picture: others[9]?.pictures[2] },
+        { id: 'a', name: 'Dvor a stavba', shots: 14, milliseconds: 72_000, changed: Date.now() - 7 * day, picture: others[2]?.pictures[1], moments: [] },
+        { id: 'b', name: 'Dvor zhora', shots: 9, milliseconds: 45_000, changed: Date.now() - 40 * day, picture: others[9]?.pictures[2], moments: [] },
       ]);
     },
     create: screen,

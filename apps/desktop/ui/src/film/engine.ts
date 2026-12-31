@@ -100,6 +100,17 @@ export interface FilmCard {
   /** When it was changed, in milliseconds since 1970. */
   changed: number;
   picture: string | undefined;
+  /** Its footage in the order of the film, to look at before it is opened. */
+  moments: Moment[];
+}
+
+/** A clip of a film that is not open. Times are in milliseconds. */
+export interface Moment {
+  url: string;
+  from: number;
+  length: number;
+  /** Percent of the usual speed. */
+  speed: number;
 }
 
 export type News =

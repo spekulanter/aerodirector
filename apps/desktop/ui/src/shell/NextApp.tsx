@@ -43,6 +43,7 @@ import { useAbout } from './About.tsx';
 import type { About } from './About.tsx';
 import { Edges } from './Edges.tsx';
 import { Home } from './Home.tsx';
+import { FLIGHT, lively } from './Lens.tsx';
 import { keepLeft, leftAt } from './left.ts';
 import type { Left } from './left.ts';
 import { TopBar } from './TopBar.tsx';
@@ -472,6 +473,13 @@ function Rooms({ engine }: { engine: Engine }) {
   const [now, setNow] = useState<OpenFilm | null>(null);
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** The first screen flies into the film while that one gets ready under it. */
+  const [into, setInto] = useState(false);
+  useEffect(() => {
+    if (!into) return;
+    const timer = setTimeout(() => setInto(false), FLIGHT);
+    return () => clearTimeout(timer);
+  }, [into]);
   const [notice, setNotice] = useState<Notice | null>(null);
   const count = useRef(0);
   const about: About = useAbout(engine);
@@ -480,13 +488,14 @@ function Rooms({ engine }: { engine: Engine }) {
 
   /** `bring` are the videos of a new film; one that is opened again knows
    * itself what it still waits for. */
-  const show = useCallback(async (find: () => Promise<Screen>, bring: string[] | null = null) => {
+  const show = useCallback(async (find: () => Promise<Screen>, bring: string[] | null = null, flight = false) => {
     setBusy(true);
     setNotice(null);
     try {
       const screen = await find();
       const waiting = bring ?? (await engine.waiting().catch(() => []));
       count.current += 1;
+      setInto(flight && lively());
       setNow({ id: count.current, screen, bring: waiting, again: bring === null, left: leftAt(screen.id) });
     } catch (error) {
       setNotice({ text: troubleText(codeOf(error)), tone: 'warn' });
@@ -545,40 +554,36 @@ function Rooms({ engine }: { engine: Engine }) {
       </footer>
     </Window>
   );
-  if (now) {
-    return (
-      <>
+  return (
+    <>
+      {now && (
         <Safe key={now.id}>
           <FilmProvider engine={engine} first={now.screen} at={now.left?.at} taught={taught}>
             <Workspace bring={now.bring} again={now.again} left={now.left} onHome={() => setNow(null)} onSettings={setSettings} />
           </FilmProvider>
         </Safe>
-        {settingsWindow}
-        {question}
-      </>
-    );
-  }
-  if (!films) return null;
-  return (
-    <>
-      <Home
-        films={films}
-        over={over}
-        busy={busy}
-        onOpen={(id) => void show(() => engine.open(id))}
-        onVideos={() => void start(engine.pickVideos)}
-        onFolder={() => void start(async () => [await engine.pickFolder()].filter((p) => p !== null))}
-        onFile={() =>
-          void engine.pickFilm().then(async (path) => {
-            if (path !== null) await show(() => engine.open(path));
-          })
-        }
-        onSettings={setSettings}
-        about={about}
-      />
+      )}
+      {films && (home || into) && (
+        <Home
+          films={films}
+          over={over}
+          busy={busy}
+          into={into}
+          onOpen={(id) => void show(() => engine.open(id), null, true)}
+          onVideos={() => void start(engine.pickVideos)}
+          onFolder={() => void start(async () => [await engine.pickFolder()].filter((p) => p !== null))}
+          onFile={() =>
+            void engine.pickFilm().then(async (path) => {
+              if (path !== null) await show(() => engine.open(path));
+            })
+          }
+          onSettings={setSettings}
+          about={about}
+        />
+      )}
       {settingsWindow}
       {question}
-      {notice && <NoticeView notice={notice} onClose={() => setNotice(null)} />}
+      {home && notice && <NoticeView notice={notice} onClose={() => setNotice(null)} />}
     </>
   );
 }

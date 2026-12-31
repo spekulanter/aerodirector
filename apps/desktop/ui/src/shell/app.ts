@@ -75,6 +75,7 @@ export const appEngine: Engine = {
       milliseconds: f.milliseconds,
       changed: f.changed * 1000,
       picture: f.picture === null ? undefined : url(f.picture),
+      moments: f.moments.map(({ file, ...rest }) => ({ ...rest, url: url(file) })),
     })),
   create: async (paths) => screenOf(await told(commands.filmNew(paths))),
   open: async (path) => screenOf(await told(commands.filmOpen(path))),

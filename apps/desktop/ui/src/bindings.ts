@@ -1553,7 +1553,11 @@ export type FilmEntry = { path: string; name: string; shots: number; millisecond
 /**
  * Seconds since 1970.
  */
-changed: number; picture: string | null }
+changed: number; picture: string | null;
+/**
+ * Its footage in the order of the film, without openings and closings.
+ */
+moments: Moment[] }
 export type FilmFolder = { path: string;
 /**
  * The app chose it itself.
@@ -1927,6 +1931,18 @@ older: boolean;
  * It can listen to the sound of a film.
  */
 hears: boolean }
+/**
+ * A clip of a film for a silent look at it: which part of which file.
+ */
+export type Moment = { file: string;
+/**
+ * Milliseconds.
+ */
+from: number; length: number;
+/**
+ * Percent of the usual speed.
+ */
+speed: number }
 /**
  * A stretch where the music sounds as if from behind a wall. It comes back at
  * once at the end, which is what makes a drop feel like one.

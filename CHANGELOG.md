@@ -8,6 +8,7 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 - **Štyri nové závery** pre Mini 3, Mini 4 Pro, Mini 5 Pro, Fimi X8 Mini aj Fimi X8 SE, všetky v 4K. **Z objektívu:** tvoj posledný záber sa zmenší do objektívu, kamera z neho vyletí, dron sa zloží a svetlá zhasnú. **Kufrík:** dron sa zloží, klesne do kufríka a veko sa zatvorí. **Pristátie:** dron dosadne do svetelného kruhu a vrtule sa zastavia. **Do západu:** dron odletí ponad more do zapadajúceho slnka.
 
 ### Zmenené
+- **Nová úvodná obrazovka.** V strede je veľký objektív a v ňom potichu bežia zábery z tvojho filmu, záber po zábere. Krúžok okolo neho je celý film a svieti v ňom záber, ktorý práve vidíš. Pod ním je názov, **Pokračovať** a **Nový film**, nižšie tvoje ostatné filmy: klik ich ukáže v objektíve, ďalší klik ich otvorí. Videá z dronu môžeš pustiť kamkoľvek do okna.
 - **Knižnica najprv len ukazuje.** Kliknutie na záber, intro, hudbu, zvuk, nápis, grafiku alebo efekt ho prehrá vo veľkom prehrávači a film nechá tak. Do filmu ide až vtedy, keď ho myšou potiahneš na časovú os: na miesto, strih alebo záber, kde ho chceš mať. Pri ťahaní vidíš, kam pôjde.
 
 ## [0.5.0] - 2026-12-31

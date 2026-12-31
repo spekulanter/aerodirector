@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { clips, drag, open, studio } from './stage.testing.tsx';
 
 test('one button makes a film in the chosen style and undo brings the old one back', async () => {
@@ -307,4 +307,14 @@ test('colours of all shots are matched in one step and a picture is saved', asyn
   expect(undo()).toBeDisabled();
   await user.click(screen.getByRole('button', { name: 'Uložiť tento obrázok z filmu' }));
   expect(await screen.findByRole('button', { name: 'Ukázať v priečinku' }, { timeout: 3000 })).toBeInTheDocument();
+});
+
+test('the first screen flies into the film and then lets go of it', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }));
+  await open();
+  // The film is there at once, the way into it only lies over it.
+  expect(await screen.findByRole('region', { name: 'Film' })).toBeInTheDocument();
+  expect(document.querySelector('.home.into')).toHaveAttribute('inert');
+  await waitFor(() => expect(document.querySelector('.home')).not.toBeInTheDocument(), { timeout: 2000 });
+  vi.stubGlobal('matchMedia', undefined);
 });

@@ -13,8 +13,8 @@ use std::{
 };
 
 use aero_api::{
-    Arrangement, MediaDescriptor, ProjectSession, Resolution, RevisionState, ShotNote, ShotRole,
-    TimelineView,
+    Arrangement, MediaDescriptor, MediaRole, ProjectSession, Resolution, RevisionState, ShotNote,
+    ShotRole, TimelineClip, TimelineView,
 };
 use aero_core::{
     history::Rev,
@@ -178,6 +178,44 @@ pub struct FilmEntry {
     /// Seconds since 1970.
     pub changed: u32,
     pub picture: Option<String>,
+    /// Its footage in the order of the film, without openings and closings.
+    pub moments: Vec<Moment>,
+}
+
+/// A clip of a film for a silent look at it: which part of which file.
+#[derive(Serialize, Type)]
+pub struct Moment {
+    pub file: String,
+    /// Milliseconds.
+    pub from: u32,
+    pub length: u32,
+    /// Percent of the usual speed.
+    pub speed: u16,
+}
+
+/// More are not seen before the film is opened.
+const MOST_MOMENTS: usize = 40;
+
+fn moments(app: &AppHandle, session: &ProjectSession, clips: &[TimelineClip]) -> Vec<Moment> {
+    clips
+        .iter()
+        .filter_map(|c| {
+            let media = session.media_list().iter().find(|m| m.id == c.media_id)?;
+            // Only the small copies: the originals can lie on a slow disk.
+            let small = media.proxy_path.as_ref()?;
+            if media.role != MediaRole::Footage || !small.is_file() {
+                return None;
+            }
+            let _ = app.asset_protocol_scope().allow_file(small);
+            Some(Moment {
+                file: small.to_string_lossy().into_owned(),
+                from: u32::try_from(c.source_in.num * 1000 / c.source_in.den.max(1)).unwrap_or(0),
+                length: u32::try_from(c.duration.0 / 705_600).unwrap_or(0),
+                speed: c.speed_pct,
+            })
+        })
+        .take(MOST_MOMENTS)
+        .collect()
 }
 
 fn usual_folder(app: &AppHandle) -> Result<PathBuf, ApiError> {
@@ -375,6 +413,7 @@ fn entry(app: &AppHandle, path: &Path) -> Option<FilmEntry> {
         milliseconds: u32::try_from(length / 705_600).unwrap_or(0),
         changed: changed(path),
         picture: picture.map(|p| p.to_string_lossy().into_owned()),
+        moments: moments(app, &session, &view.clips),
     })
 }
 
