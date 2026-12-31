@@ -43,7 +43,9 @@ function engine() {
     now: () => steps[at]!,
     screen: () => Promise.resolve(screen()),
     first: screen(),
-    arrange: async (revision: string, next: Film) => {
+    asked: [] as boolean[],
+    async arrange(revision: string, next: Film, whole: boolean) {
+      this.asked.push(whole);
       await new Promise((done) => setTimeout(done, 5));
       if (revision !== screen().revision) throw new EngineError('stale_revision', '');
       if (next.name === 'bad') throw new EngineError('invalid_edit', '');
@@ -68,6 +70,15 @@ test('a change shows at once and becomes one step of the engine', async () => {
   assert.equal(e.now().name, 'one');
   await desk.history(-1);
   assert.equal(desk.film.name, 'start');
+});
+
+test('a change of the whole film says so to the engine', async () => {
+  const e = engine();
+  const desk = new Desk(e, e.first, () => assert.fail());
+  desk.apply('name', renamed('one'));
+  desk.apply('colours', renamed('two'), false, true);
+  await desk.flush();
+  assert.deepEqual(e.asked, [false, true]);
 });
 
 test('a held slider is one step, however often it reports', async () => {

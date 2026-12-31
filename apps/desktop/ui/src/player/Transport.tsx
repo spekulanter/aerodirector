@@ -1,10 +1,38 @@
+import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { Pause, Play, ScanEye, SkipBack, SkipForward } from 'lucide-react';
+import { Camera, Pause, Play, ScanEye, SkipBack, SkipForward } from 'lucide-react';
+import { codeOf } from '../film/engine.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { placed } from '../film/model.ts';
 import { IconButton } from '../ui/parts.tsx';
-import { t } from '../i18n/sk.ts';
+import { t, troubleText } from '../i18n/sk.ts';
 import { clockText, useFrame, usePlaying } from './clock.ts';
+
+/** Saves the picture under the playhead in full quality, beside the exports. */
+function SavePicture() {
+  const { engine, desk, clock, length, say } = useFilm();
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    clock.pause();
+    const frame = Math.min(Math.floor(clock.frame), length - 1);
+    setBusy(true);
+    say({ text: 'Ukladám obrázok v plnej kvalite. Potrvá to pár sekúnd.' });
+    try {
+      await desk.flush();
+      const path = await engine.savePicture(frame);
+      const show = () => void engine.reveal(path).catch(() => say({ text: troubleText('reveal_failed'), tone: 'warn' }));
+      say({ text: 'Obrázok je uložený v plnej kvalite.', action: { text: 'Ukázať v priečinku', run: show } });
+    } catch (error) {
+      say({ text: troubleText(codeOf(error)), tone: 'warn' });
+    }
+    setBusy(false);
+  };
+  return (
+    <IconButton name={busy ? 'Ukladám obrázok…' : 'Uložiť tento obrázok z filmu'} disabled={busy} onClick={() => void save()}>
+      <Camera />
+    </IconButton>
+  );
+}
 
 export function Transport({ onExact, children }: { onExact: (() => void) | null; children?: ReactNode }) {
   const { clock, film, length } = useFilm();
@@ -43,6 +71,7 @@ export function Transport({ onExact, children }: { onExact: (() => void) | null;
       </div>
       <div className="transport-end">
         {children}
+        {onExact && <SavePicture />}
         {onExact && (
           <IconButton name="Presný náhľad, ako po exporte" onClick={onExact}>
             <ScanEye />

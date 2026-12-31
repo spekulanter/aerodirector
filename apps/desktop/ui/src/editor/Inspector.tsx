@@ -1,9 +1,11 @@
 import type { MusicOrder } from '../ai/MusicWindow.tsx';
 import { Animations } from './Animations.tsx';
 import { GraphicPanel } from './GraphicPanel.tsx';
+import { Matching } from './Matching.tsx';
+import { MotionPick } from './MotionPick.tsx';
 import { MusicPanel, SoundPanel } from './SoundPanels.tsx';
 import { SpeedEditor } from './SpeedEditor.tsx';
-import { Lock, LockOpen, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { Lock, LockOpen, Plus, RotateCcw, Star, Trash2, X } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { clipAt } from '../film/model.ts';
 import type { Clip, FilmStyle, Title, TitleDecor, TitleRow, Video } from '../film/model.ts';
@@ -11,7 +13,7 @@ import { change, changeAll, changeTitle, remove, setSpeed, slip, slowest, trim }
 import { NO_ADJUST } from '../player/grade.ts';
 import type { ColorAdjust, Look } from '../player/grade.ts';
 import { secondsText } from '../player/clock.ts';
-import { creditRows, DECORS, filmedTexts, LEAST_SIZE, MOST_SIZE } from '../film/titles.ts';
+import { creditRows, DECORS, filmedTexts, LEAST_SIZE, MOST_SIZE, ownTitle } from '../film/titles.ts';
 import type { Decor } from '../film/titles.ts';
 import { Decors } from './Decors.tsx';
 import { Colors, Faces, OtherFont } from './Faces.tsx';
@@ -20,7 +22,6 @@ import {
   bars,
   looks,
   effects,
-  motions,
   moves,
   shotsText,
   titlePlaces,
@@ -134,7 +135,7 @@ function ClipPanel({ clip, source }: { clip: Clip; source: Video }) {
             <p className="hint warn">Pod {least} % sa bude obraz trhať, záber na to nemá dosť snímok.</p>
           )}
           <SpeedEditor clip={clip} least={least} onChange={(ramp) => set('Priebeh rýchlosti', { ramp })} />
-          <Pick label="Pohyb obrazu" value={clip.motion} options={choices(motions)} onChange={(motion) => set('Pohyb obrazu', { motion })} />
+          <MotionPick value={clip.motion} clip={clip.id} onChange={(motion) => set('Pohyb obrazu', { motion })} />
           <Pick label="Efekt" value={clip.effect} options={choices(effects)} onChange={(effect) => set('Efekt', { effect })} />
           <Slider
             label="Odkiaľ z videa"
@@ -149,6 +150,7 @@ function ClipPanel({ clip, source }: { clip: Clip; source: Video }) {
       )}
       {tab === 'colour' && (
         <div className="inspector-body">
+          <Matching clip={clip.id} />
           <Adjust value={clip.adjust} onChange={(adjust) => set('Farby záberu', { adjust })} />
           <Button tone="quiet" onClick={() => set('Farby záberu', { adjust: NO_ADJUST, look: 'none' })}>
             Vrátiť farby záberu
@@ -246,7 +248,7 @@ function ManyPanel({ clips, ids }: { clips: Clip[]; ids: string[] }) {
           }
         />
         {of('percent') < least && <p className="hint warn">Pod {least} % sa bude obraz niektorých záberov trhať.</p>}
-        <Pick label="Pohyb obrazu" value={of('motion')} options={choices(motions)} onChange={(motion) => set('Pohyb obrazu', { motion })} />
+        <MotionPick value={of('motion')} onChange={(motion) => set('Pohyb obrazu', { motion })} />
         <Pick label="Efekt" value={of('effect')} options={choices(effects)} onChange={(effect) => set('Efekt', { effect })} />
         <Pick
           label="Prechod na začiatku"
@@ -309,7 +311,12 @@ function CreditRows({ rows, onChange }: { rows: TitleRow[]; onChange: (rows: Tit
 }
 
 function TitlePanel({ title }: { title: Title }) {
-  const { film, videos, apply, length, clock, shot } = useFilm();
+  const { film, videos, apply, length, clock, shot, ownTitles, keepTitle, say } = useFilm();
+  const own = ownTitle(title, film.rate);
+  const kept = ownTitles.some((t) => JSON.stringify(t) === JSON.stringify(own));
+  const keep = async () => {
+    if (await keepTitle(own)) say({ text: `Titulok ${title.text} nájdeš v každom filme vľavo pod Nápisy, v časti Moje titulky.` });
+  };
   const days = filmedTexts(film, videos, title.at);
   const seconds = (frames: number) => secondsText(frames, film.rate);
   const set = (values: Partial<Title>) => apply('Nápis', (f) => changeTitle(f, title.id, values), { join: true });
@@ -429,6 +436,9 @@ function TitlePanel({ title }: { title: Title }) {
         )}
       </div>
       <footer className="inspector-foot">
+        <Button tone="quiet" icon={<Star />} disabled={kept || title.text.trim() === ''} onClick={() => void keep()}>
+          {kept ? 'V mojich titulkoch' : 'Uložiť k mojim titulkom'}
+        </Button>
         <Button tone="quiet" icon={<Trash2 />} onClick={() => apply('Odstrániť nápis', (f) => remove(f, [title.id]))}>
           Odstrániť
         </Button>
@@ -457,6 +467,7 @@ function FilmPanel() {
         {style.look !== 'none' && (
           <Slider label="Sila farieb" min={0} max={100} neutral={100} unit=" %" value={style.strength} onChange={(strength) => set('Sila farieb', { strength })} />
         )}
+        <Matching />
         <Pick label="Pásy" value={style.bars} options={choices(bars)} onChange={(b) => set('Pásy', { bars: b })} />
         <Slider label="Tmavšie rohy" min={0} max={100} value={style.vignette} onChange={(vignette) => set('Rohy', { vignette })} />
         <Slider label="Filmové zrno" min={0} max={100} value={style.grain} onChange={(grain) => set('Zrno', { grain })} />

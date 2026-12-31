@@ -1,6 +1,7 @@
 // Changes of the film, each from one whole film to the next. The film has no
 // gaps: what comes after a clip follows it.
 
+import { halves } from '../player/effects.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import { filmFrames, placed } from './model.ts';
 import { joinPart } from './sounds.ts';
@@ -107,9 +108,11 @@ export function split(film: Film, frame: number, video: (id: number) => Video | 
   const local = frame - at;
   const source = video(clip.video);
   if (!source || local < SHORTEST || clip.frames - local < SHORTEST) return null;
-  const first = tidy({ ...clip, frames: local });
+  const [before, after] = halves(clip.motion);
+  const first = tidy({ ...clip, frames: local, motion: before });
   const second: Clip = {
     ...clip,
+    motion: after,
     id: nextId(film),
     from: clip.from + usedFrames(film, source, local, clip.percent),
     frames: clip.frames - local,
@@ -189,6 +192,12 @@ export function change(film: Film, id: string, values: Partial<Clip>): Film {
   return withClip(film, id, (clip) => ({ ...clip, ...values }));
 }
 
+/** Clips with new colours of their own. */
+export function recolour(film: Film, colours: { clip: string; adjust: Clip['adjust'] }[]): Film {
+  const by = new Map(colours.map((c) => [c.clip, c.adjust]));
+  return { ...film, clips: film.clips.map((c) => (by.has(c.id) ? { ...c, adjust: by.get(c.id)! } : c)) };
+}
+
 /** The same change of several clips. */
 export function changeAll(film: Film, ids: string[], values: Partial<Clip>): Film {
   return firstPlain({ ...film, clips: film.clips.map((c) => (ids.includes(c.id) ? tidy({ ...c, ...values }) : c)) });
@@ -242,7 +251,7 @@ export function addTitle(
 ): { film: Film; id: string } | null {
   const end = filmFrames(film);
   const seconds = more.decor === 'credits' ? 7 : more.decor && more.decor !== 'none' ? 5 : 3.5;
-  const frames = Math.min(end, Math.round((seconds * film.rate.num) / film.rate.den));
+  const frames = Math.min(end, more.frames ?? Math.round((seconds * film.rate.num) / film.rate.den));
   if (frames < SHORTEST_TITLE) return null;
   const title = placeFor(film.titles, {
     id: nextId(film),

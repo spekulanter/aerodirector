@@ -66,6 +66,7 @@ async fn a_client_gets_instructions_and_a_small_set_of_tools() {
             "suggest_edits",
             "save_template",
             "export_film",
+            "save_picture",
             "wait",
         ]
     );

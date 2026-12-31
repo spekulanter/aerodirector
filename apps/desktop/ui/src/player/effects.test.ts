@@ -1,9 +1,10 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { hits, view } from './effects.ts';
+import { halves, hits, view, WAYS } from './effects.ts';
+import type { Closer } from './effects.ts';
 
 const rate = { num: 30, den: 1 };
-const still = { motion: 'none', effect: 'none', part: 0.5, seconds: 1, beat: 0 } as const;
+const still = { motion: 'none', effect: 'none', part: 0.5, seconds: 1, length: 2, beat: 0 } as const;
 
 // The same numbers as the test of the export.
 test('beats fall into the clip they belong to', () => {
@@ -29,7 +30,7 @@ test('a shake or a tilt never leaves the picture', () => {
   for (const effect of ['none', 'shake'] as const)
     for (const motion of ['none', 'roll_left', 'roll_right', 'drift_up', 'snap_in'] as const)
       for (let t = 0; t <= 1; t += 0.02) {
-        const { window, turn } = view({ motion, effect, part: t, seconds: t, beat: t / 2 });
+        const { window, turn } = view({ motion, effect, part: t, seconds: t, length: 1, beat: t / 2 });
         const [left, top, w, h] = window;
         // Corners in heights of the picture, around its middle.
         for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
@@ -40,4 +41,39 @@ test('a shake or a tilt never leaves the picture', () => {
           assert.ok(sx > -1e-9 && sx < 16 / 9 + 1e-9 && sy > -1e-9 && sy < 1 + 1e-9, `${motion} ${effect} ${t}`);
         }
       }
+});
+
+const place: Closer = { spot: { x: 7000, y: 3000 }, zoom: 200, way: 'in', quick: false };
+/** Where the marked place is on the screen. */
+const seen = (to: Closer, part: number, length = 29 / 30) => {
+  const [left, top, w, h] = view({ motion: { to }, effect: 'none', part, seconds: part * length, length, beat: null }).window;
+  return [(0.7 - left) / w, (0.3 - top) / h].map((v) => Number(v.toFixed(4)));
+};
+
+// The export is held to the same numbers in `the_camera_goes_to_the_marked_place`.
+test('the camera goes to the marked place', () => {
+  assert.deepEqual([seen(place, 0), seen(place, 1)], [[0.7, 0.3], [0.5, 0.5]]);
+  assert.deepEqual(seen(place, 10 / 29), [0.658, 0.342]);
+  const way = (way: Closer['way'], quick = false) => ({ ...place, way, quick });
+  assert.deepEqual([seen(way('out'), 0), seen(way('out'), 1)], [[0.5, 0.5], [0.7, 0.3]]);
+  assert.deepEqual([seen(way('return'), 0), seen(way('return'), 0.5), seen(way('return'), 1)], [[0.7, 0.3], [0.5, 0.5], [0.7, 0.3]]);
+  assert.deepEqual([seen(way('stay'), 0), seen(way('stay'), 1)], [[0.5, 0.5], [0.5, 0.5]]);
+  // A quick way takes as long in a long clip as in a short one.
+  assert.deepEqual(seen(way('in', true), 0.7 / 8, 8), [0.5, 0.5]);
+  assert.ok(seen(way('in', true), 0.35 / 8, 8)[0]! > 0.55);
+});
+
+test('a place at the edge keeps the picture filled', () => {
+  for (const way of WAYS)
+    for (let part = 0; part <= 1; part += 0.05) {
+      const corner: Closer = { spot: { x: 10_000, y: 0 }, zoom: 250, way, quick: part > 0.5 };
+      const [left, top, w, h] = view({ ...still, motion: { to: corner }, part }).window;
+      assert.ok(left >= -1e-9 && top >= -1e-9 && left + w <= 1 + 1e-9 && top + h <= 1 + 1e-9);
+    }
+});
+
+test('a divided clip goes to its place once', () => {
+  const ways = (way: Closer['way']) => halves({ to: { ...place, way } }).map((m) => (typeof m === 'string' ? m : m.to.way));
+  assert.deepEqual([ways('in'), ways('out'), ways('return')], [['in', 'stay'], ['stay', 'out'], ['in', 'out']]);
+  assert.deepEqual(halves('push_in'), ['push_in', 'push_in']);
 });

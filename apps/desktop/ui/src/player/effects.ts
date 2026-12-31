@@ -15,8 +15,43 @@ export const MOTIONS = [
   'roll_left',
   'roll_right',
 ] as const;
-/** A digital move inside the frame. */
-export type Motion = (typeof MOTIONS)[number];
+/** The ready-made moves inside the frame. */
+export type ReadyMotion = (typeof MOTIONS)[number];
+
+export const WAYS = ['in', 'out', 'return', 'stay'] as const;
+/** The camera goes to a place of the picture that somebody marked. */
+export interface Closer {
+  /** The middle of the marked part, 10000 is the whole picture. */
+  spot: { x: number; y: number };
+  /** How large the picture gets, in percent. */
+  zoom: number;
+  way: (typeof WAYS)[number];
+  /** In a blink, not over the whole clip. */
+  quick: boolean;
+}
+export const LEAST_ZOOM = 105;
+export const MOST_ZOOM = 300;
+export type Motion = ReadyMotion | { to: Closer };
+export const closerOf = (motion: Motion): Closer | null => (typeof motion === 'string' ? null : motion.to);
+
+const share = (v: number) => Math.min(1, Math.max(0, v));
+
+/** The marked part: left, top and size, in shares of the picture. */
+export function markedPart({ spot, zoom }: Closer): [number, number, number] {
+  const wide = 100 / zoom;
+  const start = (v: number) => share((v / 10_000 - wide / 2) / (1 - wide)) * (1 - wide);
+  return [start(spot.x), start(spot.y), wide];
+}
+
+/** What both parts of a divided clip do, so that a marked place is reached once
+ * and not twice. */
+export function halves(motion: Motion): [Motion, Motion] {
+  const to = closerOf(motion);
+  if (!to || to.way === 'stay') return [motion, motion];
+  const way = (name: Closer['way']): Motion => ({ to: { ...to, way: name } });
+  if (to.way === 'in') return [motion, way('stay')];
+  return to.way === 'out' ? [way('stay'), motion] : [way('in'), way('out')];
+}
 
 export const EFFECTS = [
   'none',
@@ -45,8 +80,9 @@ export interface Camera {
   effect: Effect;
   /** How much of the clip has been shown, 0 to 1. */
   part: number;
-  /** Seconds since the clip started. */
+  /** Seconds since the clip started, and how many it has. */
   seconds: number;
+  length: number;
   /** Seconds since the last beat in the clip, null before the first. */
   beat: number | null;
 }
@@ -58,15 +94,36 @@ export interface View {
   turn: number;
 }
 
+/** Seconds of a quick way to a marked place. */
+const QUICK = 0.7;
+
+/** How near a marked place the camera is: 0 shows everything, 1 the place. */
+function nearness({ way, quick }: Closer, p: number, length: number): number {
+  const q = Math.min(0.3, QUICK / Math.max(0.01, length));
+  const go = (from: number, to: number) => {
+    const u = share((p - from) / (to - from));
+    return u * u * (3 - 2 * u);
+  };
+  if (way === 'stay') return 1;
+  if (way === 'in') return quick ? go(0, q) : go(0, 1);
+  if (way === 'out') return 1 - (quick ? go(0.35, 0.35 + q) : go(0, 1));
+  return quick ? go(0.15, 0.15 + q) * (1 - go(0.85 - q, 0.85)) : go(0, 0.4) * (1 - go(0.6, 1));
+}
+
 /** What the digital camera sees. A preview the size of a stamp needs a
  * stronger move than the film: `times` says how much. */
-export function view({ motion, effect, part, seconds, beat }: Camera, times = 1): View {
+export function view({ motion, effect, part, seconds, length, beat }: Camera, times = 1): View {
   const p = Math.min(1, Math.max(0, part));
   let cut = MOTION_CUT * times;
   let x = 0.5;
   let y = 0.5;
   let turn = 0;
-  if (motion === 'none') cut = 0;
+  if (typeof motion !== 'string') {
+    const [left, top, wide] = markedPart(motion.to);
+    cut = 1 - wide ** nearness(motion.to, p, length);
+    x = left / (1 - wide);
+    y = top / (1 - wide);
+  } else if (motion === 'none') cut = 0;
   else if (motion === 'push_in') cut *= p;
   else if (motion === 'pull_out') cut *= 1 - p;
   else if (motion === 'drift_left') x = 1 - p;

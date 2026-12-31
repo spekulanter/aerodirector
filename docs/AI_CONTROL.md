@@ -76,6 +76,7 @@ AI through `guide {"topic":"taste"}`:
 | `make_music` | New music written by GPT or ElevenLabs for this film (length, high point, `genre`, mood); in the background |
 | `save_template` | Keeps a template the AI wrote, after the app checked it |
 | `export_film`, `wait` | Exports in the background |
+| `save_picture` | One moment of the film as a picture beside the exports |
 
 A tool that needs longer than about 40 seconds answers that it is still working and is called again.
 

@@ -262,3 +262,36 @@ test('a caption gets a font, a size, a colour and the day of filming', async () 
   await user.click(within(library).getAllByRole('button', { name: /2026$/ })[0]!);
   await waitFor(() => expect(titles()).toHaveLength(1));
 });
+
+test('a title is saved for other films and used again', async () => {
+  const user = await studio();
+  await user.click(screen.getByRole('radio', { name: 'Nápisy' }));
+  const library = screen.getByRole('complementary', { name: 'Knižnica' });
+  await user.click(within(library).getByRole('button', { name: 'Pečiatka' }));
+  const panel = screen.getByRole('region', { name: 'Vlastnosti' });
+  fireEvent.change(within(panel).getByRole('textbox', { name: 'Text' }), { target: { value: 'Moje lety' } });
+  await user.click(within(panel).getByRole('button', { name: 'Uložiť k mojim titulkom' }));
+  const mine = await within(library).findByRole('button', { name: /^Moje lety/ });
+  expect(within(panel).getByRole('button', { name: 'V mojich titulkoch' })).toBeDisabled();
+  const row = () => within(screen.getByRole('region', { name: 'Časová os' })).getAllByRole('button', { name: /Moje lety/ });
+  expect(row()).toHaveLength(1);
+  await user.click(mine);
+  await waitFor(() => expect(row()).toHaveLength(2));
+  await user.click(within(library).getByRole('button', { name: 'Odstrániť Moje lety z mojich titulkov' }));
+  await waitFor(() => expect(within(library).queryByText('Moje titulky')).toBeNull());
+  expect(row()).toHaveLength(2);
+});
+
+test('colours of all shots are matched in one step and a picture is saved', async () => {
+  const user = await studio();
+  const undo = () => screen.getByRole('button', { name: /^Späť/ });
+  expect(undo()).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Zladiť farby záberov' }));
+  await screen.findByText(/farby podľa záberu/, undefined, { timeout: 3000 });
+  // The AI may go on with them.
+  expect(document.querySelectorAll('.clip.locked, .clip-name svg')).toHaveLength(0);
+  await user.click(undo());
+  expect(undo()).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Uložiť tento obrázok z filmu' }));
+  expect(await screen.findByRole('button', { name: 'Ukázať v priečinku' }, { timeout: 3000 })).toBeInTheDocument();
+});

@@ -55,6 +55,7 @@ const WORDS: Record<string, Words> = {
   },
   save_template: { now: 'Ukladá štýl', done: () => 'Uložil štýl' },
   export_film: { now: 'Spúšťa export', done: () => 'Spustil export' },
+  save_picture: { now: 'Ukladá obrázok z filmu', done: () => 'Uložil obrázok z filmu' },
   listen_to_film: { now: 'Počúva film', done: () => 'Vypočul si film' },
   second_look: { now: 'Pozerá film očami diváka', done: () => 'Prešiel film ešte raz očami diváka' },
   wait: { now: 'Čaká na hotový súbor', done: () => 'Dočkal sa hotového súboru' },

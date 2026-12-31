@@ -25,8 +25,9 @@ import type {
   Word,
 } from '../bindings.ts';
 import type { Activity } from '../ai/activity.ts';
+import type { ColorAdjust } from '../player/grade.ts';
 import type { AccentItem, SoundItem } from './sounds.ts';
-import type { Film, Genre, Graphic, GraphicKey, Quality, Ready, ReadyTitle, Shot, Template, Track, Video } from './model.ts';
+import type { Film, Genre, Graphic, GraphicKey, OwnTitle, Quality, Ready, ReadyTitle, Shot, Template, Track, Video } from './model.ts';
 
 /** The open film as the app has it. */
 export interface Screen {
@@ -127,6 +128,12 @@ export class EngineError extends Error {
 
 export const codeOf = (error: unknown) => (error instanceof EngineError ? error.code : 'internal');
 
+export interface MatchedColours {
+  /** The clip the others were brought to. */
+  like: string;
+  changes: { clip: string; adjust: ColorAdjust }[];
+}
+
 export interface Engine {
   /** False in a browser, where everything is only shown. */
   real: boolean;
@@ -148,11 +155,19 @@ export interface Engine {
   findVideos: (folder: string) => Promise<number>;
 
   /** Make the film exactly this: one step to take back. */
-  arrange: (revision: string, film: Film) => Promise<Screen>;
+  /** `whole`: many shots changed at once, none becomes the person's own work. */
+  arrange: (revision: string, film: Film, whole: boolean) => Promise<Screen>;
   make: (wish: FilmWish) => Promise<Screen>;
   /** Put a ready-made opening or closing around the film: null keeps what is
    * there, `none` takes it away. */
   edges: (revision: string, intro: string | null, outro: string | null) => Promise<Screen>;
+  /** Titles the person saved; each call answers with all of them. */
+  ownTitles: () => Promise<OwnTitle[]>;
+  keepTitle: (title: OwnTitle) => Promise<OwnTitle[]>;
+  forgetTitle: (text: string) => Promise<OwnTitle[]>;
+  /** Colours that make clips fit together: all of them or these, brought to one
+   * of them or to the most usual one. Changes nothing. */
+  matchColours: (clips: string[] | null, like: string | null) => Promise<MatchedColours>;
   /** Copy a video into the openings and closings; null takes the open film. */
   addReady: (path: string | null, about: ReadyAbout) => Promise<void>;
   changeReady: (id: string, about: ReadyAbout) => Promise<void>;
@@ -235,6 +250,8 @@ export interface Engine {
 
   cancel: (job: number) => Promise<void>;
   reveal: (path: string) => Promise<void>;
+  /** Save this frame of the film as a picture; where it is. */
+  savePicture: (frame: number) => Promise<string>;
 
   pickVideos: () => Promise<string[]>;
   pickVideo: () => Promise<string | null>;

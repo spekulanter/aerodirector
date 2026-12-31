@@ -9,7 +9,8 @@ import type { ApiError, ExportWish, FilmScreen, JobStatus, Result } from '../bin
 import type { Activity } from '../ai/activity.ts';
 import { EngineError } from '../film/engine.ts';
 import type { Engine, Screen } from '../film/engine.ts';
-import { accentItem, arrangementOf, filmOf, graphicTo, keysOf, shelfOf, shotsOf, soundItem, videoNumber, videosOf } from '../film/fromEngine.ts';
+import { NO_ADJUST } from '../player/grade.ts';
+import { accentItem, arrangementOf, engineId, filmOf, graphicTo, keysOf, ownTitleOf, ownTitleTo, shelfOf, shotsOf, soundItem, videoNumber, videosOf } from '../film/fromEngine.ts';
 
 const url = (path: string) => convertFileSrc(path);
 
@@ -85,9 +86,21 @@ export const appEngine: Engine = {
   bring: (paths) => told(commands.importMedia(paths)),
   findVideos: (folder) => told(commands.filmFindVideos(folder)),
 
-  arrange: async (revision, film) => screenOf(await told(commands.filmArrange(revision, arrangementOf(film)))),
+  arrange: async (revision, film, whole) => screenOf(await told(commands.filmArrange(revision, arrangementOf(film), whole))),
   make: async (wish) => screenOf(await told(commands.filmMake(wish))),
   edges: async (revision, intro, outro) => screenOf(await told(commands.filmEdges(revision, intro, outro))),
+  ownTitles: async () => (await told(commands.ownTitles())).map(ownTitleOf),
+  keepTitle: async (title) => (await told(commands.ownTitleKeep(ownTitleTo(title)))).map(ownTitleOf),
+  forgetTitle: async (text) => (await told(commands.ownTitleForget(text))).map(ownTitleOf),
+  matchColours: async (clips, like) => {
+    const to = (id: string) => engineId('clp', Number(id.slice(1)));
+    const found = await told(commands.filmMatchColours(clips?.map(to) ?? null, like === null ? null : to(like)));
+    const from = (id: string) => `c${videoNumber(id)}`;
+    return {
+      like: from(found.like),
+      changes: found.changes.map((c) => ({ clip: from(c.clip_id), adjust: { ...NO_ADJUST, ...c.adjust } })),
+    };
+  },
   addReady: async (path, about) => {
     let from = path;
     if (from === null) {
@@ -165,6 +178,7 @@ export const appEngine: Engine = {
   },
   cancel: (job) => nothing(commands.cancelJob(job)),
   reveal: (path) => nothing(commands.revealInExplorer(path)),
+  savePicture: (frame) => told(commands.filmSavePicture(frame)),
 
   pickVideos: async () => many(await open({ multiple: true, filters: [{ name: 'Videá', extensions: VIDEOS }] })),
   pickVideo: async () => one(await open({ filters: [{ name: 'Video', extensions: VIDEOS }] })),

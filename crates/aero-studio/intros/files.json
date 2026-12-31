@@ -33,6 +33,10 @@
     "2k": {
       "bytes": 6621384,
       "sha256": "d92f6bf659501c4c7142165dd816697cfa1ee8f63a3be8608c55766dce561cff"
+    },
+    "4k": {
+      "bytes": 9345440,
+      "sha256": "8afab664fea4205b41abf31279556b4abac13f7d5a54bfa29f996f7a3dfba6d9"
     }
   },
   "dovnutra8se": {

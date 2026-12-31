@@ -820,6 +820,10 @@ pub enum ValidationError {
     GraphicWithoutVideo(u32),
     #[error("{clip} title text is empty, too long or has control characters")]
     InvalidTitle { clip: ClipId },
+    #[error(
+        "the marked place of {clip} is outside the picture, or the zoom is not from 105 to 300 percent"
+    )]
+    InvalidMotion { clip: ClipId },
     #[error("the speed curve of {clip} is outside its limits")]
     InvalidSpeedCurve { clip: ClipId },
     #[error("{clip} colour adjustment is outside -100 to 100")]
@@ -1000,6 +1004,9 @@ fn validate_clip(
     }
     if !clip.ramp.is_valid() {
         return Err(ValidationError::InvalidSpeedCurve { clip: id });
+    }
+    if !clip.motion.is_valid() {
+        return Err(ValidationError::InvalidMotion { clip: id });
     }
     if !clip.adjust.is_valid() {
         return Err(ValidationError::InvalidClipAdjust { clip: id });

@@ -123,7 +123,7 @@ function JoinWindow({ spot, onClose }: { spot: Spot; onClose: () => void }) {
               clips: f.clips.map((c, i) =>
                 i === 0 ? c : { ...c, transition: clip.transition, transitionFrames: Math.min(clip.transitionFrames, Math.floor(c.frames / 2)) },
               ),
-            }))
+            }), { whole: true })
           }
         >
           Použiť na všetky strihy

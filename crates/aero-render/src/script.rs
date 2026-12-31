@@ -38,10 +38,18 @@ pub(crate) struct Script {
     pub needs_fonts: bool,
 }
 
+/// Programs that show pictures expect the older colour numbers in full range.
+const FOR_JPEG: &str = "scale=in_color_matrix=bt709:in_range=limited:out_color_matrix=bt601:out_range=full:flags=lanczos+accurate_rnd+full_chroma_int,format=yuvj444p";
+
+/// Widest copy the import makes of a video.
+const PROXY_WIDTH: u32 = 1280;
+
 /// What every picture of the film has in common.
 struct Style {
     size: (u32, u32),
     rate: Rational32,
+    /// The small copies of the videos are used.
+    proxy: bool,
     /// Cut off what does not fit instead of adding bars.
     fill: bool,
     pixels: &'static str,
@@ -133,10 +141,41 @@ fn needs_software_frames(graph: &RenderGraph, videos: &[&MediaDescriptor]) -> bo
             })
 }
 
-#[allow(
-    clippy::float_arithmetic,
-    reason = "FFmpeg takes these times in seconds; frame counts stay exact"
-)]
+/// The clips that make one frame of the film: the one it lies in, the one that
+/// still plays under its transition, and the next one, which says how long this
+/// one plays on.
+pub(crate) struct Window {
+    pub graph: RenderGraph,
+    /// Where the frame is in these clips.
+    inside: u64,
+    /// Where it is in the film.
+    frame: u64,
+}
+
+impl Window {
+    pub fn around(film: &RenderGraph, frame: u64) -> Self {
+        let frame = frame.min(film.total_frames.saturating_sub(1));
+        let start = |s: &RenderSegment| u64::try_from(s.sequence_first_frame).unwrap_or(0);
+        let segments = &film.segments;
+        let at = segments
+            .iter()
+            .rposition(|s| start(s) <= frame)
+            .unwrap_or(0);
+        let blending = frame - start(&segments[at]) < segments[at].transition_in_frames;
+        let from = if blending { at.saturating_sub(1) } else { at };
+        let shown = segments[from..segments.len().min(at + 2)].to_vec();
+        Self {
+            inside: frame - start(&shown[0]),
+            frame,
+            graph: RenderGraph {
+                total_frames: shown.iter().map(|s| s.frame_count).sum(),
+                segments: shown,
+                ..film.clone()
+            },
+        }
+    }
+}
+
 pub(crate) fn build(
     graph: &RenderGraph,
     media: &[MediaDescriptor],
@@ -146,6 +185,36 @@ pub(crate) fn build(
     audio: AudioMode,
     bgm: Option<&BackgroundMusicSpec>,
 ) -> Result<Script, RenderError> {
+    build_part(
+        graph,
+        None,
+        media,
+        resolver,
+        settings,
+        decode_mode,
+        audio,
+        bgm,
+    )
+}
+
+/// The whole film, or only the frame of a window. Music and the finishing pass
+/// always follow the whole film.
+#[allow(
+    clippy::float_arithmetic,
+    clippy::too_many_arguments,
+    reason = "FFmpeg takes these times in seconds; frame counts stay exact"
+)]
+pub(crate) fn build_part(
+    film: &RenderGraph,
+    window: Option<&Window>,
+    media: &[MediaDescriptor],
+    resolver: &dyn MediaResolver,
+    settings: RenderSettings,
+    decode_mode: DecodeMode,
+    audio: AudioMode,
+    bgm: Option<&BackgroundMusicSpec>,
+) -> Result<Script, RenderError> {
+    let graph = window.map_or(film, |w| &w.graph);
     let quality = if settings == RenderSettings::Preview {
         MediaQuality::Proxy
     } else {
@@ -181,6 +250,7 @@ pub(crate) fn build(
     let output = settings.output();
     let style = Style {
         size,
+        proxy: quality == MediaQuality::Proxy,
         rate: graph.frame_rate,
         fill: output.is_some_and(|o| o.fit == Fit::Fill),
         pixels: if output.is_some_and(|o| o.codec.ten_bits()) {
@@ -196,7 +266,7 @@ pub(crate) fn build(
     let mut steps: Vec<String> = Vec::new();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut tables: BTreeMap<Grade, String> = BTreeMap::new();
-    let beats = beat_frames(graph, media, bgm);
+    let beats = beat_frames(film, media, bgm);
 
     for (i, (segment, video)) in graph.segments.iter().zip(&videos).enumerate() {
         let grade = grade(graph, segment, video.role);
@@ -245,21 +315,36 @@ pub(crate) fn build(
     }
 
     let graphics = Layout {
-        graph,
+        graph: film,
         media,
         size,
         fill: style.fill,
         beats: &beats,
     }
     .subtitles();
-    let mut finishing = finishing(graph, &style, graphics, &mut files);
+    let mut finishing = finishing(film, &style, graphics, window.is_some(), &mut files);
+    if let Some(w) = window {
+        // Everything after this sees the one picture at its time in the film.
+        let rate = graph.frame_rate;
+        finishing.insert(
+            0,
+            format!(
+                "trim=start_frame={}:end_frame={},setpts={}/({}*TB)",
+                w.inside,
+                w.inside + 1,
+                i128::from(w.frame) * i128::from(rate.den),
+                rate.num
+            ),
+        );
+        finishing.push(FOR_JPEG.into());
+    }
     if let Some(rate) = output
         .and_then(|o| o.frame_rate)
         .filter(|r| *r != graph.frame_rate)
     {
         finishing.push(format!("fps={}/{}", rate.num, rate.den));
     }
-    let film = if finishing.is_empty() {
+    let joined = if finishing.is_empty() {
         "[outv]"
     } else {
         "[film]"
@@ -272,16 +357,16 @@ pub(crate) fn build(
         .skip(1)
         .any(|s| s.transition_in_frames > 0);
     if blended {
-        join_with_transitions(graph, &style, film, &seconds, &mut steps, &mut files);
+        join_with_transitions(graph, &style, joined, &seconds, &mut steps, &mut files);
         if sound {
             steps.push(format!("{}concat=n={count}:v=0:a=1[outa]", labels('a')));
             steps.extend(ringing_on(graph, &videos, &seconds));
         }
     } else if sound {
         let pairs: String = (0..count).map(|i| format!("[v{i}][a{i}]")).collect();
-        steps.push(format!("{pairs}concat=n={count}:v=1:a=1{film}[outa]"));
+        steps.push(format!("{pairs}concat=n={count}:v=1:a=1{joined}[outa]"));
     } else {
-        steps.push(format!("{}concat=n={count}:v=1:a=0{film}", labels('v')));
+        steps.push(format!("{}concat=n={count}:v=1:a=0{joined}", labels('v')));
     }
 
     if let Some(music) = bgm.filter(|_| sound) {
@@ -430,8 +515,19 @@ fn picture_chain(
     // the source has them.
     let camera = effects::camera(s.motion, s.effect, shown);
     let moving = camera.is_some();
-    let (w, h) = if moving && m.resolution.width * 5 >= width * 6 {
-        (width / 8 * 10, height / 8 * 10)
+    let has = if style.proxy {
+        m.resolution.width.min(PROXY_WIDTH)
+    } else {
+        m.resolution.width
+    };
+    let (w, h) = if moving && has * 5 >= width * 6 {
+        // As many as the place needs that the camera goes to, in eighths.
+        let needs = match s.motion {
+            ClipMotion::To(to) => u32::from(to.zoom) * 8 / 100,
+            _ => 10,
+        };
+        let parts = needs.min(has * 8 / width).max(10) / 2 * 2;
+        (width * parts / 16 * 2, height * parts / 16 * 2)
     } else {
         (width, height)
     };
@@ -664,6 +760,7 @@ fn finishing(
     graph: &RenderGraph,
     style: &Style,
     graphics: Option<String>,
+    one_picture: bool,
     files: &mut Vec<(String, Vec<u8>)>,
 ) -> Vec<String> {
     let (width, height) = style.size;
@@ -696,14 +793,27 @@ fn finishing(
         files.push(("graphics.ass".into(), graphics.into_bytes()));
         filters.push(format!("ass=filename=graphics.ass:fontsdir={FONTS}"));
     }
-    if finish.fade_in_frames > 0 {
-        filters.push(format!("fade=t=in:s=0:n={}", finish.fade_in_frames));
+    // A film is faded by its frames, a single picture by its time.
+    let fade = |way: &str, first: u64, frames: u64| {
+        if one_picture {
+            let time = |n: u64| {
+                let ticks = i128::from(n) * i128::from(graph.frame_rate.den) * 1_000_000;
+                ticks / i128::from(graph.frame_rate.num.max(1))
+            };
+            format!("fade=t={way}:st={}us:d={}us", time(first), time(frames))
+        } else {
+            format!("fade=t={way}:s={first}:n={frames}")
+        }
+    };
+    let (rise, fall) = (
+        u64::from(finish.fade_in_frames),
+        u64::from(finish.fade_out_frames),
+    );
+    if rise > 0 {
+        filters.push(fade("in", 0, rise));
     }
-    if finish.fade_out_frames > 0 {
-        let start = graph
-            .total_frames
-            .saturating_sub(u64::from(finish.fade_out_frames));
-        filters.push(format!("fade=t=out:s={start}:n={}", finish.fade_out_frames));
+    if fall > 0 {
+        filters.push(fade("out", graph.total_frames.saturating_sub(fall), fall));
     }
     let bar = bar_height(finish.bars, width, height);
     if bar > 0 {

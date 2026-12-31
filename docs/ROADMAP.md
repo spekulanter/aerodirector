@@ -129,6 +129,9 @@ and an AI director that can do everything both can.
       and the export.
 - [x] Eight titles with something drawn around them (lines, frame, ridge, stamp, calendar, diary, tag,
       credits), one drawing for the preview and the export; any title can be dragged in the picture.
+- [x] Own titles saved for every film, a digital zoom to a place marked in the picture, matching of
+      light and white balance between shots (`aero-render/src/matching.rs`), and one frame of the film
+      saved as a picture through the export's own filters.
 - [x] Titles: nine more fonts for a theme (from Windows), any other font of the computer, size,
       colour, and the day of filming in one click.
 - [x] The timeline shows what is done to a clip: transition, speed with its curve, zoom, effect and

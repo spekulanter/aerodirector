@@ -16,7 +16,7 @@ import { linkShots } from './fromEngine.ts';
 import { clipAt, filmFrames, milliseconds, musicSpan } from './model.ts';
 import { cutMusicAt, followCuts, needsMix, pasteSounds, PLAIN, putPart, stretches } from './sounds.ts';
 import type { AccentItem, SoundItem } from './sounds.ts';
-import type { ClipPart, Film, Genre, Graphic, LibraryPart, Ready, Shot, Span, Template, Track, Video } from './model.ts';
+import type { ClipPart, Film, Genre, Graphic, LibraryPart, OwnTitle, Ready, Shot, Span, Template, Track, Video } from './model.ts';
 
 /** Something the person should know, shown for a moment. */
 export interface Notice {
@@ -68,16 +68,17 @@ export interface FilmTools {
   /** Cut the chosen music, or else the clip, where the player stands. */
   cut: () => void;
   canPaste: boolean;
-  apply: (label: string, change: Change, options?: { join?: boolean }) => void;
+  apply: (label: string, change: Change, options?: { join?: boolean; whole?: boolean }) => void;
   /** Show a graphic that is still being dragged. */
   draftGraphic: (graphic: Graphic) => void;
   /** Put a graphic into the film. Its place is followed in the video first. */
   keepGraphic: (label: string, graphic: Graphic) => Promise<void>;
   /** Whether a place is being followed right now. */
   following: boolean;
-  /** The graphic whose place the next click in the picture chooses. */
+  /** The graphic whose place the next click in the picture chooses, or the
+   * clip whose place to zoom to is being marked. */
   aim: string | null;
-  setAim: (graphic: string | null) => void;
+  setAim: (id: string | null) => void;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;
@@ -101,6 +102,10 @@ export interface FilmTools {
   /** The sounds of the edit itself. */
   accents: AccentItem[];
   refreshSounds: () => Promise<void>;
+  /** Titles saved for every film, the last one first. */
+  ownTitles: OwnTitle[];
+  /** Save this title for other films, or with only a text forget that one. */
+  keepTitle: (title: OwnTitle | string) => Promise<boolean>;
   /** What the AI suggested and nobody decided about. */
   ideas: Ideas;
   dropIdeas: (edit: number | null) => void;
@@ -258,13 +263,15 @@ export function FilmProvider({
     (code) => say({ text: troubleText(code), tone: 'warn' }),
   );
 
+  const [ownTitles, setOwnTitles] = useState<OwnTitle[]>([]);
   const refreshSounds = useCallback(() => engine.sounds().then(setSounds), [engine]);
   const refreshIdeas = useCallback(() => engine.ideas().then(setIdeas), [engine]);
   useEffect(() => {
     void refreshSounds().catch(() => undefined);
+    void engine.ownTitles().then(setOwnTitles, () => undefined);
     void engine.accents().then(setAccents).catch(() => undefined);
     void refreshIdeas().catch(() => undefined);
-  }, [refreshSounds, refreshIdeas]);
+  }, [engine, refreshSounds, refreshIdeas]);
 
   // The player keeps its open videos for as long as this function lives.
   const latestVideos = useRef(videos);
@@ -315,6 +322,7 @@ export function FilmProvider({
           return settled && followCuts(f, keepTitlesInside(settled), video);
         },
         options.join ?? false,
+        options.whole ?? false,
       );
     },
     [desk, video, draftGraphic, forgetDraft],
@@ -540,6 +548,16 @@ export function FilmProvider({
       sounds,
       accents,
       refreshSounds,
+      ownTitles,
+      keepTitle: async (title) => {
+        try {
+          setOwnTitles(await (typeof title === 'string' ? engine.forgetTitle(title) : engine.keepTitle(title)));
+          return true;
+        } catch (error) {
+          say({ text: troubleText(codeOf(error)), tone: 'warn' });
+          return false;
+        }
+      },
       ideas,
       dropIdeas: (edit) => {
         setIdeas((now) => (edit === null ? { ...now, sounds: [] } : { ...now, edits: now.edits.filter((e) => e.id !== edit) }));
@@ -571,7 +589,7 @@ export function FilmProvider({
     // `desk.version` stands for everything the desk holds.
   }, [
     engine, film, videos, missing, shots, part, library, footage.pending, shelf, fetching, clock, length, video, marked, select, copied, apply,
-    canUndo, canRedo, revision, desk, desk.version, setFootage, jobs, refreshShelf, notice, sounds, accents, refreshSounds, ideas, refreshIdeas, mix,
+    canUndo, canRedo, revision, desk, desk.version, setFootage, jobs, refreshShelf, notice, sounds, accents, refreshSounds, ownTitles, ideas, refreshIdeas, mix,
     draftGraphic, keepGraphic, holds, aim,
   ]);
   return <Context.Provider value={tools}>{children}</Context.Provider>;

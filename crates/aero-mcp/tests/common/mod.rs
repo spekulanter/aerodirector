@@ -76,6 +76,7 @@ impl TestHost {
                 music: place("music"),
                 sounds: place("sounds"),
                 templates: place("templates"),
+                titles: folder.0.join("titles.json"),
                 taste: place("taste"),
                 intros: place("intros"),
                 ready: Path::new(env!("CARGO_MANIFEST_DIR")).join("../aero-studio/intros"),
@@ -108,6 +109,9 @@ impl Host for TestHost {
         let mut exports = self.exports.lock().unwrap();
         exports.push(order);
         Ok(json!({ "job": exports.len() }))
+    }
+    fn picture(&self, frame: u64) -> Result<String, String> {
+        Ok(format!("film {frame}.jpg"))
     }
     fn make_music(&self, order: MusicOrder) -> Result<Value, String> {
         Ok(json!({ "job": 7, "seconds": order.seconds, "peak": order.peak }))

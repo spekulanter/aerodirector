@@ -10,7 +10,7 @@ import { SAMPLE_GENRES } from '../film/sample.ts';
 import { filmOf, linkShots, placeOf, placeTo, shelfOf, shotsOf, videosOf } from '../film/fromEngine.ts';
 import type { DemoFile, Loaded } from '../film/fromEngine.ts';
 import { edgesOf, filmFrames, milliseconds, toFrames } from '../film/model.ts';
-import type { Clip, Film, Quality, Ready, Template, Track, Video } from '../film/model.ts';
+import type { Clip, Film, OwnTitle, Quality, Ready, Template, Track, Video } from '../film/model.ts';
 import { addSound, changeSound, musicTimes, placeAt, setLevel } from '../film/sounds.ts';
 import type { AccentItem, SoundItem } from '../film/sounds.ts';
 import { NO_ADJUST } from '../player/grade.ts';
@@ -243,6 +243,7 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP, only?: 'gpt'
   const listeners = new Set<(news: News) => void>();
   const tell = (news: News) => listeners.forEach((l) => l(news));
   const film = () => steps[at]!;
+  let ownTitles: OwnTitle[] = [];
 
   const wait = (ms: number, signal: AbortSignal) =>
     new Promise<void>((done, fail) => {
@@ -415,12 +416,12 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP, only?: 'gpt'
     bring: () => job('Import', 1500, ''),
     findVideos: () => Promise.resolve(0),
 
-    arrange: (revision, next) => {
+    arrange: (revision, next, whole) => {
       if (revision !== String(version)) return Promise.reject(new EngineError('stale_revision', ''));
       // The person's own work, like in the engine.
       const old = new Map(film().clips.map((c) => [c.id, JSON.stringify({ ...c, protected: false })]));
       const clips = next.clips.map((c) =>
-        old.get(c.id) === JSON.stringify({ ...c, protected: false }) ? c : { ...c, protected: true },
+        whole || old.get(c.id) === JSON.stringify({ ...c, protected: false }) ? c : { ...c, protected: true },
       );
       put({ ...next, clips });
       return screen();
@@ -479,6 +480,20 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP, only?: 'gpt'
     edges: (_, intro, outro) => {
       put(surround(film(), loaded.videos, intro && idOf(intro), outro && idOf(outro)));
       return screen();
+    },
+    ownTitles: () => Promise.resolve(ownTitles),
+    keepTitle: (title) => Promise.resolve((ownTitles = [title, ...ownTitles.filter((t) => t.text !== title.text)])),
+    forgetTitle: (text) => Promise.resolve((ownTitles = ownTitles.filter((t) => t.text !== text))),
+    matchColours: async (clips, like) => {
+      await new Promise((done) => setTimeout(done, 900));
+      const all = film().clips;
+      const to = like ?? all[Math.floor(all.length / 2)]!.id;
+      return {
+        like: to,
+        changes: all
+          .filter((c) => c.id !== to && (clips === null || clips.includes(c.id)))
+          .map((c, i) => ({ clip: c.id, adjust: { ...c.adjust, exposure: 6 - (i % 5) * 4, temperature: 10 - (i % 4) * 6 } })),
+      };
     },
     taste: () => Promise.resolve(taste),
     learnFrom: (path) => {
@@ -663,6 +678,10 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP, only?: 'gpt'
       return Promise.resolve();
     },
     reveal: () => Promise.resolve(),
+    savePicture: async () => {
+      await new Promise((done) => setTimeout(done, 700));
+      return 'demo.jpg';
+    },
 
     pickVideo: () => Promise.resolve('Moja titulka.mp4'),
     pickVideos: () => Promise.resolve(['demo']),

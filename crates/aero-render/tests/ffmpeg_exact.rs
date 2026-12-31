@@ -1387,3 +1387,333 @@ fn ffmpeg_renders_every_transition_and_look() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Where the bright dot is in one frame, in shares of the picture.
+#[allow(clippy::float_arithmetic, reason = "where something is in a picture")]
+fn dot(pixels: &[u8], (width, height): (usize, usize)) -> (f64, f64) {
+    let (mut x, mut y, mut n) = (0.0, 0.0, 0.0);
+    for (i, _) in pixels.iter().enumerate().filter(|(_, v)| **v > 128) {
+        x += (i % width) as f64 + 0.5;
+        y += (i / width) as f64 + 0.5;
+        n += 1.0;
+    }
+    assert!(n > 0.0, "the dot left the picture");
+    (x / n / width as f64, y / n / height as f64)
+}
+
+/// A dot at 70 and 30 percent of the picture is where the camera goes to, so it
+/// ends in the middle, and the way there is the one the preview shows.
+#[test]
+fn the_camera_goes_to_the_marked_place() {
+    use aero_core::{
+        graphic::Spot,
+        style::{ClipMotion, Closer, CloserWay},
+    };
+    let Some(ff) = ffmpeg() else { return };
+    if Command::new(&ff).arg("-version").output().is_err() {
+        return;
+    }
+    let dir = tmp();
+    let source = dir.join("source.mkv");
+    run(
+        &ff,
+        &[
+            "-y".into(),
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            "color=black:s=640x360:r=30,format=gray,drawbox=x=440:y=100:w=16:h=16:c=white:t=fill"
+                .into(),
+            "-frames:v".into(),
+            "150".into(),
+            "-c:v".into(),
+            "ffv1".into(),
+            source.to_string_lossy().into_owned(),
+        ],
+    );
+    let rate = Rational32::new(30, 1);
+    let ways = CloserWay::ALL.map(|way| (way, false));
+    let segments: Vec<RenderSegment> = ways
+        .into_iter()
+        .chain([(CloserWay::Return, true)])
+        .zip((0..).step_by(30))
+        .map(|((way, quick), first)| RenderSegment {
+            clip_id: ClipId(1),
+            media_id: MediaId(1),
+            source_in: ExactTime::new(i128::from(first), 30).unwrap(),
+            source_out: ExactTime::new(i128::from(first + 30), 30).unwrap(),
+            seq_start: SeqTime(first * FrameRate::Fps30.frame_flicks()),
+            duration: SeqTime(30 * FrameRate::Fps30.frame_flicks()),
+            source_first_frame: first,
+            source_end_frame: first + 30,
+            source_spare: ExactTime::ZERO,
+            sequence_first_frame: first,
+            frame_count: 30,
+            speed_pct: 100,
+            muted: false,
+            audio_gain_db: 0.0,
+            audio_fade_in: SeqTime::ZERO,
+            audio_fade_out: SeqTime::ZERO,
+            transition_in_frames: 0,
+            transition_kind: Default::default(),
+            look: Default::default(),
+            ramp: Default::default(),
+            motion: ClipMotion::To(Closer {
+                spot: Spot { x: 7000, y: 3000 },
+                zoom: 200,
+                way,
+                quick,
+            }),
+            effect: Default::default(),
+            adjust: Default::default(),
+            focus: 500,
+        })
+        .collect();
+    let graph = RenderGraph {
+        frame_rate: rate,
+        resolution: OutputResolution {
+            width: 320,
+            height: 180,
+        },
+        segments,
+        total_frames: 150,
+        look: Default::default(),
+        adjust: Default::default(),
+        finish: Default::default(),
+        titles: Vec::new(),
+        sounds: Vec::new(),
+        graphics: Vec::new(),
+    };
+    let mut video = descriptor(&source, rate, Rational32::new(1, 30));
+    video.resolution = Resolution {
+        width: 640,
+        height: 360,
+    };
+    let output = dir.join("closer.mp4");
+    let mut spec = build_spec(
+        &graph,
+        &[video],
+        &Resolver,
+        RenderSettings::Export1080p,
+        ff.clone(),
+        &dir.join("closer.filter"),
+        &output,
+        Encoder::Libx264,
+        AudioMode::Silent,
+    )
+    .unwrap();
+    force_software_decode(&mut spec);
+    let child = ffmpeg_command(&spec.program, spec.args.clone())
+        .current_dir(spec.cwd.as_ref().unwrap())
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    let raw = std::process::Command::new(&ff)
+        .args(["-v", "error", "-i"])
+        .arg(&output)
+        .args(["-f", "rawvideo", "-pix_fmt", "gray", "-"])
+        .output()
+        .unwrap()
+        .stdout;
+    let frames: Vec<&[u8]> = raw.chunks(320 * 180).collect();
+    assert_eq!(frames.len(), 150);
+    let (whole, near) = ((0.7, 0.3), (0.5, 0.5));
+    for (frame, what, (x, y)) in [
+        (0, "in, start", whole),
+        (29, "in, end", near),
+        (30, "out, start", near),
+        (59, "out, end", whole),
+        (60, "return, start", whole),
+        (75, "return, middle", near),
+        (89, "return, end", whole),
+        (90, "stay, start", near),
+        (119, "stay, end", near),
+        (122, "quick, before", whole),
+        (135, "quick, middle", near),
+        (148, "quick, after", whole),
+    ] {
+        let seen = dot(frames[frame], (320, 180));
+        assert!(
+            (seen.0 - x).abs() < 0.006 && (seen.1 - y).abs() < 0.01,
+            "{what}: {seen:?}"
+        );
+    }
+    // On its way it goes straight and never back.
+    let way: Vec<f64> = (0..30).map(|i| dot(frames[i], (320, 180)).0).collect();
+    assert!(way.windows(2).all(|w| w[1] < w[0] + 0.002), "{way:?}");
+    // The same moment as in the test of the preview.
+    let part = dot(frames[10], (320, 180));
+    assert!((part.0 - 0.6580).abs() < 0.006, "{part:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A picture saved from the film is the same frame an export has, also inside
+/// a transition, a fade or a title.
+#[test]
+fn one_picture_is_the_frame_of_the_export() {
+    use aero_core::{
+        model::TransitionKind,
+        style::{Bars, ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign},
+    };
+    let Some(ff) = ffmpeg() else { return };
+    if Command::new(&ff).arg("-version").output().is_err() {
+        return;
+    }
+    let dir = tmp();
+    let source = dir.join("source.mkv");
+    let make = "testsrc2=size=320x180:rate=30 -frames:v 400 -pix_fmt yuv420p -c:v ffv1";
+    let mut args: Vec<String> = ["-y", "-f", "lavfi", "-i"].map(String::from).to_vec();
+    args.extend(make.split(' ').map(String::from));
+    args.push(source.to_string_lossy().into_owned());
+    run(&ff, &args);
+    let rate = Rational32::new(30, 1);
+    let kinds = [
+        (TransitionKind::Dissolve, 0),
+        (TransitionKind::Dissolve, 12),
+        (TransitionKind::WhipLeft, 12),
+        (TransitionKind::Dissolve, 0),
+    ];
+    let segments: Vec<RenderSegment> = kinds
+        .into_iter()
+        .zip((0..).step_by(45))
+        .map(|((kind, blend), first)| RenderSegment {
+            clip_id: ClipId(1 + first as u64),
+            media_id: MediaId(1),
+            source_in: ExactTime::new(i128::from(first * 2), 30).unwrap(),
+            source_out: ExactTime::new(i128::from(first * 2 + 45), 30).unwrap(),
+            seq_start: SeqTime(first * FrameRate::Fps30.frame_flicks()),
+            duration: SeqTime(45 * FrameRate::Fps30.frame_flicks()),
+            source_first_frame: first * 2,
+            source_end_frame: first * 2 + 45,
+            source_spare: ExactTime::ZERO,
+            sequence_first_frame: first,
+            frame_count: 45,
+            speed_pct: 100,
+            muted: false,
+            audio_gain_db: 0.0,
+            audio_fade_in: SeqTime::ZERO,
+            audio_fade_out: SeqTime::ZERO,
+            transition_in_frames: blend,
+            transition_kind: kind,
+            look: Default::default(),
+            ramp: if first == 45 {
+                SpeedRamp::Dip
+            } else {
+                SpeedRamp::None
+            },
+            motion: ClipMotion::PushIn,
+            effect: if first == 90 {
+                ClipEffect::Dream
+            } else {
+                ClipEffect::None
+            },
+            adjust: ColorAdjust {
+                temperature: 20,
+                ..Default::default()
+            },
+            focus: 500,
+        })
+        .collect();
+    let graph = RenderGraph {
+        frame_rate: rate,
+        resolution: OutputResolution {
+            width: 320,
+            height: 180,
+        },
+        segments,
+        total_frames: 180,
+        look: Default::default(),
+        adjust: Default::default(),
+        finish: Finish {
+            vignette: 40,
+            bars: Bars::Cinema,
+            fade_in_frames: 20,
+            fade_out_frames: 30,
+            ..Default::default()
+        },
+        titles: vec![aero_api::TimelineTitle {
+            clip_id: ClipId(900),
+            text: "Leto".into(),
+            design: TitleDesign::default(),
+            sequence_start: SeqTime(60 * FrameRate::Fps30.frame_flicks()),
+            duration: SeqTime(60 * FrameRate::Fps30.frame_flicks()),
+            protected: false,
+        }],
+        sounds: Vec::new(),
+        graphics: Vec::new(),
+    };
+    let media = [descriptor(&source, rate, Rational32::new(1, 30))];
+    let output = dir.join("film.mkv");
+    let mut spec = build_spec(
+        &graph,
+        &media,
+        &Resolver,
+        RenderSettings::Export1080p,
+        ff.clone(),
+        &dir.join("film.filter"),
+        &output,
+        Encoder::Libx264,
+        AudioMode::Silent,
+    )
+    .unwrap();
+    force_software_decode(&mut spec);
+    for arg in &mut spec.args {
+        match arg.to_str() {
+            Some("libx264") => *arg = "ffv1".into(),
+            Some("mp4") => *arg = "matroska".into(),
+            _ => {}
+        }
+    }
+    let film = ffmpeg_command(&spec.program, spec.args.clone())
+        .current_dir(spec.cwd.as_ref().unwrap())
+        .output()
+        .unwrap();
+    assert!(film.status.success());
+    let raw = |input: &Path, chain: &str| {
+        Command::new(&ff)
+            .args(["-v", "error", "-i"])
+            .arg(input)
+            .args(["-vf", chain, "-frames:v", "1", "-f", "rawvideo", "-"])
+            .output()
+            .unwrap()
+            .stdout
+    };
+    // In the fade, plain, in both transitions, under the title, in the end.
+    for frame in [6, 30, 50, 70, 94, 110, 140, 165, 179] {
+        let picture = dir.join(format!("{frame}.jpg"));
+        aero_render::render_picture(
+            &aero_media::runner::SystemRunner,
+            &graph,
+            &media,
+            &Resolver,
+            ff.clone(),
+            frame,
+            &picture,
+            None,
+        )
+        .unwrap();
+        let seen = raw(&picture, "format=yuvj444p");
+        let film = raw(
+            &output,
+            &format!(
+                "select=eq(n\\,{frame}),scale=in_color_matrix=bt709:in_range=limited:out_color_matrix=bt601:out_range=full:flags=lanczos+accurate_rnd+full_chroma_int,format=yuvj444p"
+            ),
+        );
+        assert_eq!((seen.len(), film.len()), (320 * 180 * 3, 320 * 180 * 3));
+        let apart = |film: &[u8]| {
+            let sum: u64 = seen
+                .iter()
+                .zip(film)
+                .map(|(a, b)| u64::from(a.abs_diff(*b)))
+                .sum();
+            sum as f64 / seen.len() as f64
+        };
+        assert!(apart(&film) < 2.5, "frame {frame}: {}", apart(&film));
+    }
+    assert!(!dir.join("6.jpg.work").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}

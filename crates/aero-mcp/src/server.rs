@@ -346,6 +346,13 @@ struct TemplateParams {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct PictureParams {
+    /// Seconds from the start of the film.
+    at: Seconds,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct WaitParams {
     /// From export_film, make_music or make_sounds.
     job: u32,
@@ -434,7 +441,7 @@ const TOOLS: &[Spec] = &[
     Spec {
         name: "edit_film",
         title: "Edit the film",
-        about: "Change the film with one or more steps, all or nothing, as one undo step. Steps: add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent, breath, graphic. Example: {\"steps\":[{\"do\":\"trim\",\"clip\":\"c5\",\"seconds\":3},{\"do\":\"title\",\"text\":\"Nad jazerom\"}]}. Guide \"editing\" has every field.",
+        about: "Change the film with one or more steps, all or nothing, as one undo step. Steps: add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, match, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent, breath, graphic. Example: {\"steps\":[{\"do\":\"trim\",\"clip\":\"c5\",\"seconds\":3},{\"do\":\"title\",\"text\":\"Nad jazerom\"}]}. Guide \"editing\" has every field.",
         read_only: false,
         schema: schema_of::<EditParams>,
         run: |s, a| s.edit_film(&read::<EditParams>(a)?),
@@ -544,6 +551,14 @@ const TOOLS: &[Spec] = &[
                 .export(read::<ExportOrder>(a)?)
                 .map(|v| Reply::json(&v))
         },
+    },
+    Spec {
+        name: "save_picture",
+        title: "Save a picture",
+        about: "Save one moment of the film as a picture file in the project's exports folder, in full quality, for a cover or for sharing. Only when the person asks for one. To see the film yourself use look_at_film.",
+        read_only: false,
+        schema: schema_of::<PictureParams>,
+        run: |s, a| s.save_picture(&read::<PictureParams>(a)?),
     },
     Spec {
         name: "wait",
@@ -722,6 +737,16 @@ impl AeroMcp {
             .collect();
         if !own.is_empty() {
             film["own_intros"] = json!(own);
+        }
+        let titles: Vec<Value> = self
+            .host
+            .studio()?
+            .own_titles()
+            .iter()
+            .map(|t| json!({"text": t.text, "decor": t.design.decor}))
+            .collect();
+        if !titles.is_empty() {
+            film["own_titles"] = json!(titles);
         }
         Ok(Reply::json(&film))
     }
@@ -1480,6 +1505,22 @@ impl AeroMcp {
         let template = Template::from_json(&p.template.to_string()).map_err(|e| e.to_string())?;
         self.host.studio()?.save_template(&template)?;
         Ok(Reply::json(&json!({ "saved": template.id })))
+    }
+
+    fn save_picture(&self, p: &PictureParams) -> Answer {
+        let at = self.reading(|session| {
+            let rate = session.sequence_settings().0;
+            let view = session.timeline_view().map_err(|e| e.to_string())?;
+            let ends = view
+                .clips
+                .iter()
+                .filter_map(|c| rate.seq_to_frame_exact(c.sequence_start.checked_add(c.duration)?));
+            let wanted = frame(rate, p.at);
+            Ok((wanted < ends.max().unwrap_or(0)).then_some(wanted))
+        })?;
+        let at = at.and_then(|at| u64::try_from(at).ok());
+        let at = at.ok_or("that moment is not in the film")?;
+        Ok(Reply::json(&json!({ "saved": self.host.picture(at)? })))
     }
 
     fn wait(&self, p: &WaitParams) -> Answer {

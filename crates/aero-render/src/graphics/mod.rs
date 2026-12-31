@@ -158,7 +158,10 @@ impl Layout<'_> {
             segment.motion,
             segment.effect,
             part,
-            self.seconds(local),
+            (
+                self.seconds(local),
+                self.seconds(frames.saturating_sub(1).max(1)),
+            ),
             beat,
         )
     }

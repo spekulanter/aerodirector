@@ -12,6 +12,10 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 - **Prehľadnejšie Štúdio.** Knižnica má karty s ikonami po ľavej strane a všetky zvuky sú v jednom riadku: modré k videu, fialové na strihoch.
 - **Osem titulkov s ozdobami:** Dve linky, Rám s rohmi, Hrebeň, Pečiatka, Kalendár, Denník, Menovka miesta a Záverečné titulky. Každý sa sám rozohrá aj zmizne a dátum natočenia si doplní z videí. Do záverečných titulkov si appka doplní aj dron a skladbu, ak ich pozná. Nájdeš ich v Štúdiu pod **Nápisy** a v Rýchlom strihu pod **Viac možností**.
 - **Titulok posunieš myšou** kamkoľvek v obraze. Pri pôvodnom mieste sa sám prichytí a jedným klikom sa naň vráti.
+- **Moje titulky.** Titulok, ktorý sa ti podaril, uložíš jedným klikom a máš ho v každom ďalšom filme, aj s písmom, farbou, miestom a dĺžkou. Vie ho použiť aj AI.
+- **Priblíženie na vybrané miesto.** Rámikom v obraze ukážeš, kam má kamera ísť, a vyberieš, či sa priblíži, vzdiali, alebo pôjde tam aj späť.
+- **Zladenie farieb medzi zábermi.** Jedno tlačidlo vyrovná svetlo a farby, keď sú zábery z rôznych dronov alebo z inej hodiny. Vzor si vieš vybrať aj sám a večer ostane večerom.
+- **Obrázok z filmu.** Fotoaparát pod prehrávačom uloží práve zobrazený obraz v plnej kvalite, napríklad na obal videa.
 - **Režisér píše menej.** Keď dokončí prácu, jeho kroky sa zbalia do jedného riadka. Kliknutím si ich pozrieš.
 - **Časti obrazovky si zväčšíš ťahaním za okraj:** ľavú so zábermi, pravú s AI aj spodnú s filmom. V širšej ľavej časti je vedľa seba viac záberov, vo vyššej spodnej sú väčšie obrázky. Rýchly strih a Štúdio si pamätajú každé svoje veľkosti, dvojklik na okraj vráti pôvodnú.
 - **Môj štýl.** Ukáž appke v nastaveniach hotové filmy, s ktorými máš radosť, a ona sa v nich pozrie, aké dlhé máš zábery, ako ich spájaš, ako letí kamera a či strihy sedia na hudbu. Podľa toho ti v Rýchlom strihu pribudne štýl **Môj štýl** a AI to vie pri každom filme. Učí sa aj z toho, čo vo filmoch od appky zmeníš a čo v nich pri exporte necháš: prechod, ktorý dávaš preč, ti prestane ponúkať. Všetko, čo sa naučila, vidíš napísané, dá sa to vypnúť po jednom aj celé zabudnúť. Môžeš k tomu dopísať vlastné slová.
@@ -34,6 +38,7 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 
 ### Opravené
 - Na užšom okne sa v Rýchlom strihu už neprekrývajú políčka Titulok a Podpis.
+- Stopa rýchleho prechodu Švih a prechodu Pásy vyzerá pri exporte vždy rovnako. Predtým bola po prelínačke iná ako po obyčajnom strihu.
 - Keď AI robila dve veci naraz, niektoré hotové kroky vyzerali, akoby stále bežali.
 
 ## [0.4.1] - 2026-12-30

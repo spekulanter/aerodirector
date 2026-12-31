@@ -464,6 +464,7 @@ mod tests {
             music: place("music"),
             sounds: place("sounds"),
             templates: place("templates"),
+            titles: place("titles.json"),
             taste: place("taste"),
             intros: place("intros"),
             ready: place("ready"),

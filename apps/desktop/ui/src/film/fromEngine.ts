@@ -12,18 +12,20 @@ import type {
   Graphic as EngineGraphic,
   Key,
   MusicShape as EngineShape,
+  OwnTitle as EngineTitle,
   Sound,
   SoundCard,
   SoundPlace as EnginePlace,
   SpeedCurve,
   TimelineView,
+  TitleDesign,
   TransitionKind,
 } from '../bindings.ts';
 import { isOwnRamp } from './model.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import type { Transition } from '../player/stage.ts';
 import { TRANSITIONS } from '../player/transitions.ts';
-import type { Clip, Film, FilmSound, Genre, Graphic, GraphicKey, Move, MusicShape, Rate, Ready, Shot, SoundPlace, Template, Track, Video } from './model.ts';
+import type { Clip, Film, FilmSound, Genre, Graphic, GraphicKey, Move, MusicShape, OwnTitle, Rate, Ready, Shot, SoundPlace, Template, Track, Video } from './model.ts';
 import type { AccentItem, SoundItem } from './sounds.ts';
 
 /** The parts of what the engine sends that a film is made of. It leaves out
@@ -60,7 +62,7 @@ function sourceFrameOf(at: ExactTime, rate: Rate): number {
 
 /** `med_000000000000000b` is video 11, `clp_…01` is clip 1. */
 const number = (id: string) => Number.parseInt(id.slice(id.indexOf('_') + 1), 16);
-const engineId = (kind: 'clp' | 'med', n: number) => `${kind}_${n.toString(16).padStart(16, '0')}`;
+export const engineId = (kind: 'clp' | 'med', n: number) => `${kind}_${n.toString(16).padStart(16, '0')}`;
 /** `…/nalet-30-1.mp4` is the opening `nalet`. */
 const readyId = (path: string) => fileName(path).replace(/\.\w+$/, '').split('-')[0]!;
 export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
@@ -266,6 +268,40 @@ export const soundItem = (s: SoundCard, url: Url): SoundItem => ({
   wave: s.wave,
 });
 
+type Design = Omit<OwnTitle, 'text' | 'ms'>;
+
+/** What has its usual value is left out by the engine. */
+const designOf = (d: TitleDesign): Design => ({
+  subtitle: d.subtitle ?? '',
+  style: d.style ?? 'cinematic',
+  place: d.position ?? 'center',
+  spot: d.spot ?? null,
+  decor: d.decor ?? 'none',
+  note: d.note ?? '',
+  rows: (d.rows ?? []).map((r) => ({ name: r.name ?? '', value: r.value ?? '' })),
+  animation: d.animation ?? 'own',
+  font: d.font ?? '',
+  size: d.size ?? 100,
+  color: d.color ?? 'white',
+});
+
+const designTo = (t: Design): TitleDesign => ({
+  subtitle: t.subtitle,
+  style: t.style,
+  position: t.place,
+  animation: t.animation,
+  font: t.font,
+  size: t.size,
+  color: t.color,
+  decor: t.decor,
+  note: t.note,
+  rows: t.rows,
+  spot: t.spot,
+});
+
+export const ownTitleOf = (t: EngineTitle): OwnTitle => ({ text: t.text, ms: t.ms, ...designOf(t.design) });
+export const ownTitleTo = (t: OwnTitle): EngineTitle => ({ text: t.text, ms: t.ms, design: designTo(t) });
+
 export function filmOf(screen: EngineScreen, name: string, videos: Video[]): Film {
   const [num, den] = screen.sequence[0].split('/').map(Number);
   const rate: Rate = { num: num ?? 30, den: den ?? 1 };
@@ -297,18 +333,7 @@ export function filmOf(screen: EngineScreen, name: string, videos: Video[]): Fil
     titles: (screen.timeline.titles ?? []).map((t) => ({
       id: `c${number(t.clip_id)}`,
       text: t.text,
-      // Left out when they have their usual value.
-      subtitle: t.design.subtitle ?? '',
-      style: t.design.style ?? 'cinematic',
-      place: t.design.position ?? 'center',
-      spot: t.design.spot ?? null,
-      decor: t.design.decor ?? 'none',
-      note: t.design.note ?? '',
-      rows: (t.design.rows ?? []).map((r) => ({ name: r.name ?? '', value: r.value ?? '' })),
-      animation: t.design.animation ?? 'own',
-      font: t.design.font ?? '',
-      size: t.design.size ?? 100,
-      color: t.design.color ?? 'white',
+      ...designOf(t.design),
       at: framesOf(t.sequence_start, rate),
       frames: framesOf(t.duration, rate),
       protected: t.protected ?? false,
@@ -356,19 +381,7 @@ export function arrangementOf(film: Film): Arrangement {
     titles: film.titles.map((t) => ({
       clip_id: engineId('clp', Number(t.id.slice(1))),
       text: t.text,
-      design: {
-        subtitle: t.subtitle,
-        style: t.style,
-        position: t.place,
-        animation: t.animation,
-        font: t.font,
-        size: t.size,
-        color: t.color,
-        decor: t.decor,
-        note: t.note,
-        rows: t.rows,
-        spot: t.spot,
-      },
+      design: designTo(t),
       at: t.at,
       frames: t.frames,
       protected: t.protected,

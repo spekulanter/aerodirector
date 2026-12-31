@@ -12,8 +12,8 @@ use tauri::{AppHandle, Manager, State};
 
 use super::{
     ApiError, AppState, OpenProject,
-    film::{fail, folder_name, name_of, with_project},
-    jobs, taste,
+    film::{aside, fail, folder_name, name_of, with_project},
+    jobs, mcp, taste,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -195,6 +195,10 @@ impl From<ExportOrder> for ExportWish {
 
 /// A free name beside the film. Old exports are never replaced.
 fn free_path(project: &OpenProject, wish: ExportWish) -> Result<PathBuf, ApiError> {
+    free_name(project, &wish.label(), wish.output().codec.extension())
+}
+
+fn free_name(project: &OpenProject, label: &str, extension: &str) -> Result<PathBuf, ApiError> {
     let folder = project
         .path
         .as_ref()
@@ -202,8 +206,6 @@ fn free_path(project: &OpenProject, wish: ExportWish) -> Result<PathBuf, ApiErro
         .ok_or_else(|| fail("project_not_saved", "the film is not saved yet"))?
         .join("export");
     let name = folder_name(&name_of(&project.session, project.path.as_deref()));
-    let extension = wish.output().codec.extension();
-    let label = wish.label();
     (1..1000)
         .map(|n| {
             let count = if n == 1 {
@@ -273,6 +275,34 @@ pub fn film_export(
         ),
     };
     jobs::start_export(&app, wish, path, replace)
+}
+
+/// Save one frame of the film as a picture beside the exports.
+#[tauri::command]
+#[specta::specta]
+pub async fn film_save_picture(app: AppHandle, frame: u32) -> Result<String, ApiError> {
+    aside(move || save_picture(&app, u64::from(frame))).await
+}
+
+fn save_picture(app: &AppHandle, frame: u64) -> Result<String, ApiError> {
+    let state = app.state::<AppState>();
+    let (session, path) = with_project(&state, |p| {
+        let (num, den) = p.session.sequence_settings().0.fps();
+        let seconds = i128::from(frame) * i128::from(den) / i128::from(num).max(1);
+        let label = format!("{}.{:02}", seconds / 60, seconds % 60);
+        Ok((p.session.clone(), free_name(p, &label, "jpg")?))
+    })?;
+    mcp::studio(app)?
+        .film_picture(&session, frame, &path)
+        .map_err(|e| fail("picture_failed", e.to_string()))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// The same for the AI, which is told only the name.
+pub(crate) fn picture(app: &AppHandle, frame: u64) -> Result<String, ApiError> {
+    let path = PathBuf::from(save_picture(app, frame)?);
+    let name = path.file_name().unwrap_or_default();
+    Ok(name.to_string_lossy().into_owned())
 }
 
 /// The same for the AI.

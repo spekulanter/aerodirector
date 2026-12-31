@@ -6,7 +6,8 @@ import type { Recipe, RecipeId } from '../film/effects.ts';
 import { slowest } from '../film/edit.ts';
 import { clipAt, RAMPS } from '../film/model.ts';
 import type { Clip, ReadyRamp } from '../film/model.ts';
-import { MOTIONS } from '../player/effects.ts';
+import { arrivalOf } from '../player/CloserHandle.tsx';
+import { closerOf, MOTIONS } from '../player/effects.ts';
 import type { Look } from '../player/grade.ts';
 import { TRANSITION_GROUPS } from '../player/transitions.ts';
 import type { Transition } from '../player/transitions.ts';
@@ -14,13 +15,15 @@ import { Segment } from '../ui/parts.tsx';
 import { Tile, usePictures, useShown } from './EffectTile.tsx';
 import type { Pictures } from './EffectTile.tsx';
 import { LookGrid } from './Inspector.tsx';
-import { effects, motions, ramps, recipes, transitionGroups, transitions } from '../i18n/sk.ts';
+import { USUAL_PLACE } from './MotionPick.tsx';
+import { effects, motionName, motions, ramps, recipes, transitionGroups, transitions } from '../i18n/sk.ts';
 
 const TRANSITION_TILES = TRANSITION_GROUPS.map(({ id, items }) => ({
   id,
   tiles: items.map((transition) => ({ transition, recipe: { transition } })),
 }));
 const MOTION_TILES = MOTIONS.map((motion) => ({ motion, recipe: { motion } }));
+const TO_PLACE = { motion: { to: USUAL_PLACE } };
 const SPEED_TILES = [50, 100, 150, 200, 400].map((percent) => ({ percent, recipe: { percent } }));
 const EFFECT_TILES = OFFERED_EFFECTS.map((effect) => ({ effect, recipe: { effect } }));
 const RAMP_TILES = RAMPS.map((ramp) => ({ ramp, recipe: { ramp } }));
@@ -75,7 +78,7 @@ export function Transitions({ pictures, disabled, chosen, onUse }: {
 
 /** Everything the film can do, shown on the person's own shots. */
 export function EffectsTab() {
-  const { film, clock, marked, apply, shot, video } = useFilm();
+  const { film, clock, marked, select, apply, shot, video, setAim } = useFilm();
   const [kind, setKind] = useState<Kind>('ready');
   const [reach, setReach] = useState<'one' | 'all'>('one');
   const playhead = useSyncExternalStore(clock.listen, () => clipAt(film, clock.frame)?.clip.id ?? null);
@@ -168,6 +171,23 @@ export function EffectsTab() {
         )}
         {kind === 'move' && (
           <Group title="Zoom a pohyb obrazu">
+            <Tile
+              name={motionName(TO_PLACE.motion)}
+              note="Miesto označíš v obraze."
+              recipe={TO_PLACE}
+              pictures={pictures}
+              chosen={targets.length > 0 && film.clips.filter((c) => targets.includes(c.id)).every((c) => closerOf(c.motion))}
+              disabled={none}
+              onUse={() => {
+                const [only] = targets;
+                if (targets.length !== 1 || !only) return use('Pohyb obrazu', TO_PLACE);
+                apply('Pohyb obrazu', (f) => applyRecipe(f, targets, TO_PLACE, video));
+                select(only);
+                clock.pause();
+                clock.seek(arrivalOf(film, only, USUAL_PLACE) ?? clock.frame);
+                setAim(only);
+              }}
+            />
             {MOTION_TILES.map(({ motion, recipe }) => (
               <Tile
                 key={motion}

@@ -7,4 +7,4 @@ After every change of the film:
 
 Numbers are not taste. Ask yourself: would somebody who was not there watch to the end? Name the idea in one sentence and the three moments people will remember. If you cannot, change the film before you show it.
 
-Then tell the person in two or three sentences what the film shows, how long it is and which music it has. `export_film` only when they ask for a file.
+Then tell the person in two or three sentences what the film shows, how long it is and which music it has. `export_film` only when they ask for a file, `save_picture` when they want one moment as a picture.

@@ -80,6 +80,7 @@ function paint(context: CanvasRenderingContext2D, { before, now, style }: Pictur
     effect,
     part: at,
     seconds: (t * ROUND) / 1000,
+    length: ROUND / 1000,
     beat: ((t * ROUND) / 1000) % 0.5,
     strong: STRONG,
   });

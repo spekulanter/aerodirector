@@ -129,6 +129,7 @@ function cameraAt(film: Film, { index, start }: Shown, frame: number, beats: rea
     effect: clip.effect,
     part: local / Math.max(1, frames - 1),
     seconds: seconds(local, film.rate),
+    length: seconds(Math.max(1, frames - 1), film.rate),
     beat: beat === undefined ? null : seconds(local - beat, film.rate),
   });
 }

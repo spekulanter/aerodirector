@@ -25,8 +25,8 @@ pub enum Op {
     },
     UpdateClip {
         track: TrackId,
-        before: Clip,
-        after: Clip,
+        before: Box<Clip>,
+        after: Box<Clip>,
     },
     UpdatePinnedRanges {
         before: Vec<PinnedRange>,
@@ -150,7 +150,7 @@ impl Op {
                 if before.id != after.id || track_mut.clips.get(&before.id) != Some(before) {
                     return Err(OpError::Precondition(before.id));
                 }
-                track_mut.clips.insert(after.id, after.clone());
+                track_mut.clips.insert(after.id, Clip::clone(after));
             }
             Op::UpdatePinnedRanges { before, after } => {
                 if project.pinned_ranges != *before {

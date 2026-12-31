@@ -484,11 +484,13 @@ async musicAdd(paths: string[]) : Promise<Result<string[], ApiError>> {
 },
 /**
  * Make the film exactly this. `film.music.file_path` is a name from the
- * library, or the name of the music that already plays.
+ * library, or the name of the music that already plays. `whole` says that the
+ * program changed many shots at once for the person, such as their colours: no
+ * shot becomes the person's own work by it, so an AI may go on with them.
  */
-async filmArrange(expectedRevision: string, film: Arrangement) : Promise<Result<FilmScreen, ApiError>> {
+async filmArrange(expectedRevision: string, film: Arrangement, whole: boolean) : Promise<Result<FilmScreen, ApiError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("film_arrange", { expectedRevision, film }) };
+    return { status: "ok", data: await TAURI_INVOKE("film_arrange", { expectedRevision, film, whole }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -513,6 +515,45 @@ async filmMake(wish: FilmWish) : Promise<Result<FilmScreen, ApiError>> {
 async filmEdges(expectedRevision: string, intro: string | null, outro: string | null) : Promise<Result<FilmScreen, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("film_edges", { expectedRevision, intro, outro }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Look at the clips and say which adjustments bring their colours together.
+ * Without `clips` all of them, without `like` to the most usual one.
+ */
+async filmMatchColours(clips: string[] | null, like: string | null) : Promise<Result<MatchedColours, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_match_colours", { clips, like }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Titles the person saved for other films.
+ */
+async ownTitles() : Promise<Result<OwnTitle[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("own_titles") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async ownTitleKeep(title: OwnTitle) : Promise<Result<OwnTitle[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("own_title_keep", { title }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async ownTitleForget(text: string) : Promise<Result<OwnTitle[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("own_title_forget", { text }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -619,6 +660,17 @@ async exportPlan(wish: ExportWish) : Promise<Result<ExportPlan, ApiError>> {
 async filmExport(wish: ExportWish, path: string | null) : Promise<Result<number, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("film_export", { wish, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Save one frame of the film as a picture beside the exports.
+ */
+async filmSavePicture(frame: number) : Promise<Result<string, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("film_save_picture", { frame }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1133,6 +1185,7 @@ export type Bars = "none" |
  * 2.39:1.
  */
 "cinema"
+export type ClipColours = { clip_id: string; adjust: ColorAdjust }
 /**
  * Something that happens to the picture for the whole clip.
  */
@@ -1192,7 +1245,47 @@ export type ClipMotion = "none" | "push_in" | "pull_out" | "drift_left" | "drift
 /**
  * The horizon slowly tilts to one side.
  */
-"roll_left" | "roll_right"
+"roll_left" | "roll_right" |
+/**
+ * To a place of the picture that somebody marked.
+ */
+{ to: Closer }
+/**
+ * A part of the picture the digital camera goes to.
+ */
+export type Closer = {
+/**
+ * The middle of the marked part.
+ */
+spot: Spot;
+/**
+ * How large the picture gets, in percent.
+ */
+zoom: number; way: CloserWay;
+/**
+ * In a blink, not over the whole clip.
+ */
+quick: boolean }
+/**
+ * How the picture gets to a marked place.
+ */
+export type CloserWay =
+/**
+ * From the whole picture to the place.
+ */
+"in" |
+/**
+ * From the place to the whole picture.
+ */
+"out" |
+/**
+ * There and back again.
+ */
+"return" |
+/**
+ * The place fills the picture for the whole clip.
+ */
+"stay"
 export type CodecName = "h264" | "h265" | "av1" | "pro_res"
 /**
  * Manual colour adjustments, each from -100 to 100 with 0 meaning untouched.
@@ -1783,6 +1876,14 @@ minutes: number; used_percent: number;
  * When it is full again, in seconds since 1970.
  */
 again_at: number | null }
+/**
+ * Colours that make clips fit together; the film is not changed by it.
+ */
+export type MatchedColours = {
+/**
+ * The clip the others were brought to.
+ */
+like: string; changes: ClipColours[] }
 export type McpStatus = { enabled: boolean; running: boolean;
 /**
  * Address to give the AI client, e.g. `http://127.0.0.1:37411/mcp`.
@@ -1922,6 +2023,10 @@ analyzed_media: string[];
  */
 skipped_media: string[]; candidates: number; skipped_candidates: number }
 export type OwnCard = { pictures: string[]; preview: string; milliseconds: number; quality: Quality; title: NamePlace | null }
+/**
+ * It is known by its text; saving another one with the same text replaces it.
+ */
+export type OwnTitle = { text: string; design: TitleDesign; ms: number }
 /**
  * A sequence range on one track whose content and position automatic edits
  * must preserve exactly.

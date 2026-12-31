@@ -10,9 +10,9 @@ use aero_core::{
     sound::{Accent, MusicShape, Sound, SoundPlace, Tune},
     source::ExactTime,
     style::{
-        Bars, ClipEffect, ClipMotion, ColorAdjust, Finish, MAX_ROW_CHARS, MAX_TITLE_ROWS,
-        SpeedCurve, SpeedRamp, THEME_FONTS, TitleAnimation, TitleColor, TitleDecor, TitleDesign,
-        TitlePosition, TitleRow, TitleSize, TitleStyle,
+        Bars, ClipEffect, ClipMotion, Closer, CloserWay, ColorAdjust, Finish, MAX_ROW_CHARS,
+        MAX_TITLE_ROWS, SpeedCurve, SpeedRamp, THEME_FONTS, TitleAnimation, TitleColor, TitleDecor,
+        TitleDesign, TitlePosition, TitleRow, TitleSize, TitleStyle,
     },
     time::{FrameRate, Rational32, SeqTime},
 };
@@ -28,7 +28,7 @@ use std::ops::Range;
 #[derive(Clone, Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Step {
-    /// add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent, breath or graphic.
+    /// add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, match, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent, breath or graphic.
     #[serde(rename = "do")]
     #[schemars(required)]
     pub action: String,
@@ -53,8 +53,15 @@ pub struct Step {
     /// Instead of `ramp` a course of the speed of its own: 3 to 9 numbers from the start of the
     /// clip to its end, 100 where it is fastest, at least 5. The clip keeps its average speed.
     pub curve: Option<Vec<u8>>,
-    /// Digital camera move.
+    /// Digital camera move. "to" goes to a place: `x` and `y` are its middle, `zoom` how large the
+    /// picture gets there.
     pub motion: Option<String>,
+    /// motion "to": 105 to 300 percent.
+    pub zoom: Option<u16>,
+    /// motion "to": in (default), out, return or stay.
+    pub way: Option<String>,
+    /// motion "to": true gets there in a blink instead of over the whole clip.
+    pub quick: Option<bool>,
     /// What happens to the picture: none, color_returns, window, photo, only_warm, only_green, only_blue, miniature, dream or sunlight.
     pub effect: Option<String>,
     /// Kind of transition into the clip.
@@ -63,6 +70,10 @@ pub struct Step {
     pub transition_seconds: Option<Seconds>,
     pub look: Option<String>,
     pub look_strength: Option<u8>,
+    /// match: the clip whose colours the others get; without it the most usual one.
+    pub like: Option<String>,
+    /// match: how much of the difference goes away, 0 to 100, usually 85.
+    pub strength: Option<u8>,
     pub exposure: Option<i8>,
     pub contrast: Option<i8>,
     pub highlights: Option<i8>,
@@ -94,6 +105,9 @@ pub struct Step {
     /// Size of the title in percent of the usual one, 50 to 250.
     pub size: Option<u16>,
     /// What is drawn around the title: none, lines, frame, ridge, stamp, calendar, diary, tag or
+    /// title: one the person saved for other films, by its text (own_titles of
+    /// get_project). What the step says besides changes it.
+    pub saved: Option<String>,
     /// credits. It brings letters, a colour and a way to arrive of its own.
     pub decor: Option<String>,
     /// Third text of a decorated title, usually the day of filming.
@@ -129,7 +143,7 @@ pub struct Step {
     pub graphic: Option<u32>,
     /// Kind of graphic, see guide "graphics".
     pub kind: Option<String>,
-    /// Where a graphic is in the picture at `at`, or where a title is held, in percent from the left.
+    /// Where a graphic is in the picture at `at`, where a title is held or what motion "to" goes to, in percent from the left.
     pub x: Option<Seconds>,
     /// The same in percent from the top.
     pub y: Option<Seconds>,
@@ -165,6 +179,42 @@ pub fn clip_id(text: &str) -> Result<ClipId, String> {
 pub(crate) fn named<T: serde::de::DeserializeOwned>(text: &str, what: &str) -> Result<T, String> {
     serde_json::from_value(Value::String(text.trim().to_lowercase()))
         .map_err(|_| format!("unknown {what} {text:?}; guide \"editing\" lists the names"))
+}
+
+/// A place given in percent of the picture.
+fn spot(x: Seconds, y: Seconds) -> Spot {
+    let share = |v: Seconds| i32::try_from(v.0 / 10).unwrap_or(-1);
+    Spot {
+        x: share(x),
+        y: share(y),
+    }
+}
+
+fn clip_motion(step: &Step, text: &str) -> Result<ClipMotion, String> {
+    if text.trim() != "to" {
+        if step.zoom.is_some() || step.way.is_some() || step.quick.is_some() {
+            return Err("zoom, way and quick belong to motion \"to\"".into());
+        }
+        return named(text, "motion");
+    }
+    let what = "x and y: the middle of the place in percent of the picture";
+    let closer = Closer {
+        spot: spot(*needed(&step.x, what)?, *needed(&step.y, what)?),
+        zoom: step.zoom.unwrap_or(Closer::USUAL),
+        way: step
+            .way
+            .as_deref()
+            .map_or(Ok(CloserWay::In), |way| named(way, "way"))?,
+        quick: step.quick.unwrap_or(false),
+    };
+    if !closer.is_valid() {
+        return Err(format!(
+            "x and y are 0 to 100, zoom is {} to {}",
+            Closer::LEAST,
+            Closer::MOST
+        ));
+    }
+    Ok(ClipMotion::To(closer))
 }
 
 fn clip_effect(text: &str) -> Result<ClipEffect, String> {
@@ -409,7 +459,7 @@ impl Desk<'_> {
                 let clip = self.clip(step)?;
                 vec![EditRequest::SetMotion {
                     clip_id: clip.clip_id,
-                    motion: named(needed(&step.motion, "motion")?, "motion")?,
+                    motion: clip_motion(step, needed(&step.motion, "motion")?)?,
                 }]
             }
             "effect" => {
@@ -425,6 +475,7 @@ impl Desk<'_> {
             }
             "look" => self.look(step)?,
             "adjust" => self.adjust(step)?,
+            "match" => self.match_colours(step, &mut notes)?,
             "finish" => self.finish(step)?,
             "title" => self.title(step, &mut created)?,
             "music" => vec![self.music(step)?],
@@ -441,7 +492,7 @@ impl Desk<'_> {
             "graphic" => vec![self.graphic(step, &mut notes)?],
             other => {
                 return Err(format!(
-                    "unknown step {other:?}; use add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent, breath or graphic"
+                    "unknown step {other:?}; use add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, match, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent, breath or graphic"
                 ));
             }
         };
@@ -551,7 +602,7 @@ impl Desk<'_> {
             out.push(EditRequest::SetSpeedRamp { clip_id, ramp });
         }
         if let Some(motion) = &step.motion {
-            let motion: ClipMotion = named(motion, "motion")?;
+            let motion = clip_motion(step, motion)?;
             if motion != ClipMotion::None {
                 out.push(EditRequest::SetMotion { clip_id, motion });
             }
@@ -668,6 +719,38 @@ impl Desk<'_> {
         }])
     }
 
+    /// Clips the person protected keep their colours, but they may be the ones
+    /// the others are brought to.
+    fn match_colours(
+        &self,
+        step: &Step,
+        notes: &mut Vec<String>,
+    ) -> Result<Vec<EditRequest>, String> {
+        let clips = self.clips()?;
+        let named = |name: &Option<String>| name.as_deref().map(clip_id).transpose();
+        let only = named(&step.clip)?;
+        let may: Vec<ClipId> = clips
+            .iter()
+            .filter(|c| only.map_or(!c.protected, |id| c.clip_id == id))
+            .map(|c| c.clip_id)
+            .collect();
+        let found = self.studio.match_colours(
+            self.session,
+            Some(&may),
+            named(&step.like)?,
+            step.strength.unwrap_or(85),
+        )?;
+        notes.push(match found.changes.len() {
+            0 => "the colours of the clips fit together already".into(),
+            n => format!("{n} clips now have the colours of c{}", found.like.0),
+        });
+        Ok(found
+            .changes
+            .into_iter()
+            .map(|(clip_id, adjust)| EditRequest::SetClipAdjust { clip_id, adjust })
+            .collect())
+    }
+
     fn finish(&self, step: &Step) -> Result<Vec<EditRequest>, String> {
         let now = self.session.style().finish;
         let fade = |wanted: Option<Seconds>, now: u16| -> Result<u16, String> {
@@ -712,7 +795,23 @@ impl Desk<'_> {
                 )
             }
         };
-        let mut before = old.as_ref().map(|t| t.design.clone()).unwrap_or_default();
+        let own = match &step.saved {
+            None => None,
+            Some(name) => Some(
+                self.studio
+                    .own_titles()
+                    .into_iter()
+                    .find(|t| t.text.eq_ignore_ascii_case(name.trim()))
+                    .ok_or_else(|| {
+                        format!("the person has no saved title {name:?}; see own_titles")
+                    })?,
+            ),
+        };
+        let mut before = own
+            .as_ref()
+            .map(|t| t.design.clone())
+            .or_else(|| old.as_ref().map(|t| t.design.clone()))
+            .unwrap_or_default();
         if let Some(name) = &step.decor {
             let decor = named::<TitleDecor>(name, "decor")?;
             if decor != before.decor {
@@ -743,13 +842,7 @@ impl Desk<'_> {
         let held = before.spot.filter(|_| step.place.is_none());
         let spot = match (step.x, step.y) {
             (None, None) => held,
-            (Some(x), Some(y)) => {
-                let share = |v: Seconds| i32::try_from(v.0 / 10).unwrap_or(-1);
-                Some(Spot {
-                    x: share(x),
-                    y: share(y),
-                })
-            }
+            (Some(x), Some(y)) => Some(spot(x, y)),
             _ => return Err("a title needs both x and y".into()),
         };
         let design = TitleDesign {
@@ -791,7 +884,10 @@ impl Desk<'_> {
         let text = match (&step.text, &old) {
             (Some(text), _) => text.trim().to_owned(),
             (None, Some(old)) => old.text.clone(),
-            (None, None) => return Err("needs text".into()),
+            (None, None) => match &own {
+                Some(own) => own.text.clone(),
+                None => return Err("needs text".into()),
+            },
         };
         if let Some(old) = &old
             && step.at.is_none()
@@ -811,7 +907,7 @@ impl Desk<'_> {
         let duration = match (step.seconds, &old) {
             (Some(length), _) => time(rate, length)?,
             (None, Some(old)) => old.duration,
-            (None, None) => time(rate, Seconds(4000))?,
+            (None, None) => time(rate, Seconds(own.map_or(4000, |t| i64::from(t.ms))))?,
         };
         let clip_id = next_clip_id(self.session).map_err(|e| e.to_string())?;
         created.push(clip_id);

@@ -9,12 +9,14 @@ mod accents;
 mod cards;
 mod catalogue;
 mod checks;
+mod colours;
 mod footage;
 mod graphics;
 mod intros;
 mod making;
 mod music;
 mod own_intros;
+mod own_titles;
 mod sheets;
 mod sounds;
 mod subject;
@@ -25,12 +27,14 @@ pub use accents::AccentCard;
 pub use cards::{ActCard, FootageCards, ShotCard, TemplateCard, TrackCard};
 pub use catalogue::{Drone, Quality, ReadyFile, offered_files, ready_files};
 pub use checks::{Check, check_film, shot_of};
+pub use colours::Matching;
 pub use footage::Footage;
 pub use graphics::Held;
 pub use intros::{EdgeOrder, Intro, IntroCard, OwnCard, ReadyEdges, Room, SizeCard, ready_id};
 pub use making::{FilmBase, FilmOrder, MusicChoice, TemplateChoice};
 pub use music::{MusicError, Recipe, Track, store_in_library};
 pub use own_intros::{IntroAbout, IntroTrouble, NamePlace};
+pub use own_titles::OwnTitle;
 pub use sheets::Picture;
 pub use sounds::{
     SoundCard, SoundIdea, Tie, film_graph, next_sound_id, place_at, sound_from, sound_name,
@@ -55,6 +59,8 @@ pub struct Places {
     pub sounds: PathBuf,
     /// Templates made by the person or an AI.
     pub templates: PathBuf,
+    /// File with the titles the person saved.
+    pub titles: PathBuf,
     /// What is known of the person's taste.
     pub taste: PathBuf,
     /// Ready-made openings and closings that films use. Films keep pointing

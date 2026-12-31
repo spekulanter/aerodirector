@@ -144,6 +144,11 @@ pub trait Host: Send + Sync + 'static {
         Err("exporting is not available".into())
     }
 
+    /// Save one frame of the film as a picture; its file name.
+    fn picture(&self, _frame: u64) -> Result<String, String> {
+        Err("saving pictures is not available".into())
+    }
+
     /// Start making a new track for the library; the value holds its `job`.
     fn make_music(&self, _order: MusicOrder) -> Result<Value, String> {
         Err("making new music is not available; use compose_music or the library".into())

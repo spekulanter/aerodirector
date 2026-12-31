@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { addTitle } from './edit.ts';
 import type { Clip, Film, Video } from './model.ts';
-import { allDays, COLORS, creditRows, daysText, decorated, DECORS, filmedTexts, FONTS, isFontName, PLACE_SPOTS, THEMES, usualSpot } from './titles.ts';
+import { allDays, COLORS, creditRows, daysText, decorated, DECORS, filmedTexts, FONTS, inThisFilm, isFontName, ownTitle, PLACE_SPOTS, THEMES, usualSpot } from './titles.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 
 const rate = { num: 30, den: 1 };
@@ -80,4 +80,15 @@ test('closing titles say what is known and leave the rest open', () => {
 test('a title knows where it stands when nobody moved it', () => {
   assert.deepEqual(usualSpot({ decor: 'none', place: 'upper_left' }), PLACE_SPOTS.upper_left);
   assert.deepEqual(usualSpot({ decor: 'lines', place: 'upper_left' }), { x: 5000, y: 5000 });
+});
+
+test('a saved title gets the day, the drone and the music of the film it is used in', () => {
+  const made = addTitle(film, 0, 'bold', 'own', { decor: 'stamp', note: '5. júna 2020', subtitle: 'Leto 2020', size: 130 })!;
+  const own = ownTitle(made.film.titles.find((t) => t.id === made.id)!, film.rate);
+  const used = inThisFilm(own, film, videos);
+  assert.deepEqual([used.note, used.subtitle, used.size], ['august 2026', 'Leto 2020', 130]);
+  const rows = [{ name: 'Natočené', value: 'máj 2020' }, { name: 'Ďakujem', value: 'Eva' }];
+  const names = creditRows(film, videos).map((r) => r.name);
+  assert.ok(names.includes('Natočené'), names.join());
+  assert.deepEqual(inThisFilm({ ...own, rows }, film, videos).rows.map((r) => r.value), ['august 2026', 'Eva']);
 });

@@ -3,6 +3,7 @@
 
 import type { Tie, Who } from '../bindings.ts';
 import type { Look } from '../player/grade.ts';
+import type { Closer, ReadyMotion } from '../player/effects.ts';
 import type { Effect, Motion, Transition } from '../player/stage.ts';
 import type { TransitionGroup } from '../player/transitions.ts';
 import type { RecipeId } from '../film/effects.ts';
@@ -92,7 +93,7 @@ export const looks: Record<Look, string> = {
   black_white: 'Čiernobiele',
 };
 
-export const motions: Record<Motion, string> = {
+export const motions: Record<ReadyMotion, string> = {
   none: 'Bez pohybu',
   push_in: 'Priblížiť',
   pull_out: 'Oddialiť',
@@ -103,6 +104,16 @@ export const motions: Record<Motion, string> = {
   snap_in: 'Prudký zoom',
   roll_left: 'Nakloniť doľava',
   roll_right: 'Nakloniť doprava',
+};
+
+export const motionName = (motion: Motion) => (typeof motion === 'string' ? motions[motion] : 'Na vybrané miesto');
+
+/** How the picture gets to a marked place. */
+export const ways: Record<Closer['way'], string> = {
+  in: 'Priblížiť',
+  out: 'Oddialiť',
+  return: 'Tam a späť',
+  stay: 'Ostať',
 };
 
 export const effects: Record<Effect, string> = {
@@ -365,6 +376,7 @@ const TROUBLES: Record<string, string> = {
   gone: 'Tento návrh už neplatí, film sa medzitým zmenil.',
   idea_failed: 'Tento návrh sa vo filme už spraviť nedá.',
   job_cancelled: 'Zvuky sú hotové v knižnici, do filmu ich pridaj sám. Medzitým si otvoril iný film.',
+  match_failed: 'Farby sa nepodarilo porovnať. Skús to znova, keď budú všetky zábery pripravené.',
   make_failed: 'Film sa nepodarilo zložiť. Skús iný štýl, dĺžku alebo viac záberov.',
   import_failed: 'Videá sa nepodarilo načítať. Appka číta súbory MP4 a MOV.',
   render_failed: 'Video sa nepodarilo vytvoriť. Skontroluj miesto na disku a či sú videá na svojom mieste.',
@@ -394,6 +406,8 @@ const TROUBLES: Record<string, string> = {
   unknown_format_version: 'Film je z novšej verzie AeroDirectora.',
   invalid_edit: 'Túto zmenu film nedovolí, vrátil som ju.',
   source_window_too_short: 'Video na to nemá dosť materiálu, zmenu som vrátil.',
+  title_not_saved: 'Titulok sa nepodarilo uložiť. Skontroluj miesto na disku.',
+  picture_failed: 'Obrázok sa nepodarilo uložiť. Skontroluj miesto na disku a či sú videá na svojom mieste.',
   reveal_failed: 'Priečinok sa nepodarilo otvoriť.',
   update_unreachable: 'GitHub sa neozýva. Skontroluj internet a skús to znova.',
   update_broken: 'Sťahovanie sa prerušilo. Skús to znova.',

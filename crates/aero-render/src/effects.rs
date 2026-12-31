@@ -8,7 +8,8 @@
 )]
 
 use aero_core::{
-    style::{ClipEffect, ClipMotion},
+    graphic::WHOLE,
+    style::{ClipEffect, ClipMotion, Closer, CloserWay},
     time::Rational32,
 };
 
@@ -58,6 +59,10 @@ pub(crate) fn hits(beats: &[u64], first: u64, frames: u64, rate: Rational32) -> 
     found
 }
 
+fn seconds(frames: u64, rate: Rational32) -> f64 {
+    frames as f64 * f64::from(rate.den) / f64::from(rate.num.max(1))
+}
+
 /// Strength of what follows each beat: `shape` of the seconds since it.
 fn after_beats(shown: &Shown<'_>, shape: &str) -> String {
     let (num, den) = (shown.rate.num, shown.rate.den);
@@ -80,6 +85,77 @@ fn after_beats(shown: &Shown<'_>, shape: &str) -> String {
         })
         .collect();
     format!("({})", parts.join("+"))
+}
+
+/// Seconds of a quick way to a marked place.
+const QUICK: f64 = 0.7;
+
+/// The way to a marked place, for the export and for what follows the picture.
+struct Aim {
+    /// Part of the width and height that is seen at the place.
+    wide: f64,
+    /// Where the marked part sits inside what is cut off.
+    x: f64,
+    y: f64,
+    /// Parts of the clip in which the camera goes there and back again.
+    there: Option<(f64, f64)>,
+    back: Option<(f64, f64)>,
+}
+
+impl Aim {
+    fn new(to: Closer, length: f64) -> Self {
+        let wide = 100.0 / f64::from(to.zoom.max(Closer::LEAST));
+        let place = |v: i32| {
+            ((f64::from(v) / f64::from(WHOLE) - wide / 2.0) / (1.0 - wide)).clamp(0.0, 1.0)
+        };
+        let q = (QUICK / length.max(0.01)).min(0.3);
+        let (there, back) = match (to.way, to.quick) {
+            (CloserWay::Stay, _) => (None, None),
+            (CloserWay::In, false) => (Some((0.0, 1.0)), None),
+            (CloserWay::In, true) => (Some((0.0, q)), None),
+            (CloserWay::Out, false) => (None, Some((0.0, 1.0))),
+            (CloserWay::Out, true) => (None, Some((0.35, 0.35 + q))),
+            (CloserWay::Return, false) => (Some((0.0, 0.4)), Some((0.6, 1.0))),
+            (CloserWay::Return, true) => (Some((0.15, 0.15 + q)), Some((0.85 - q, 0.85))),
+        };
+        Self {
+            wide,
+            x: place(to.spot.x),
+            y: place(to.spot.y),
+            there,
+            back,
+        }
+    }
+
+    /// How near the camera is: 0 shows everything, 1 the marked part.
+    fn near(&self, p: f64) -> f64 {
+        let way = |(from, to): (f64, f64)| {
+            let u = ((p - from) / (to - from)).clamp(0.0, 1.0);
+            u * u * (3.0 - 2.0 * u)
+        };
+        self.there.map_or(1.0, way) * (1.0 - self.back.map_or(0.0, way))
+    }
+
+    /// What is cut off. The size changes by the same share in every frame, so
+    /// the way looks even from its start to its end.
+    fn cut(&self, p: f64) -> f64 {
+        1.0 - self.wide.powf(self.near(p))
+    }
+
+    /// The same as a formula, `p` being how much of the clip has been shown.
+    fn formula(&self, p: &str) -> String {
+        let way = |(from, to): (f64, f64)| {
+            let u = format!("clip(({p}-{from:.6})/{:.6},0,1)", to - from);
+            format!("({u}*{u}*(3-2*{u}))")
+        };
+        let near = match (self.there.map(way), self.back.map(way)) {
+            (None, None) => "1".into(),
+            (Some(there), None) => there,
+            (None, Some(back)) => format!("(1-{back})"),
+            (Some(there), Some(back)) => format!("({there}*(1-{back}))"),
+        };
+        format!("(1-pow({:.8},{near}))", self.wide)
+    }
 }
 
 /// The digital camera: a move and what the beats do to it. The corners of the
@@ -113,6 +189,14 @@ pub(crate) fn camera(motion: ClipMotion, effect: ClipEffect, shown: &Shown<'_>) 
             half(),
         ),
         ClipMotion::RollLeft | ClipMotion::RollRight => ("0.1".into(), half(), half()),
+        ClipMotion::To(to) => {
+            let aim = Aim::new(to, seconds(last, shown.rate));
+            (
+                aim.formula(&p),
+                format!("{:.8}", aim.x),
+                format!("{:.8}", aim.y),
+            )
+        }
     };
     let turn = match motion {
         ClipMotion::RollLeft => Some(format!("((1-2*{p})*0.0611)")),
@@ -217,13 +301,13 @@ impl View {
     }
 }
 
-/// `part` is how much of the clip has been shown, `beat` the seconds since the
-/// last beat in it.
+/// `part` is how much of the clip has been shown, which is `length` seconds
+/// long, `beat` the seconds since the last beat in it.
 pub(crate) fn view(
     motion: ClipMotion,
     effect: ClipEffect,
     part: f64,
-    seconds: f64,
+    (seconds, length): (f64, f64),
     beat: Option<f64>,
 ) -> View {
     let p = part.clamp(0.0, 1.0);
@@ -244,6 +328,10 @@ pub(crate) fn view(
         ),
         ClipMotion::RollLeft => (0.1, 0.5, 0.5, (1.0 - 2.0 * p) * ROLL),
         ClipMotion::RollRight => (0.1, 0.5, 0.5, (2.0 * p - 1.0) * ROLL),
+        ClipMotion::To(to) => {
+            let aim = Aim::new(to, length);
+            (aim.cut(p), aim.x, aim.y, 0.0)
+        }
     };
     let (mut aside, mut down) = (0.0, 0.0);
     match effect {

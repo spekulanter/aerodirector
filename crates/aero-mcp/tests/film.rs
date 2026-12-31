@@ -262,6 +262,95 @@ async fn edits_come_in_batches_that_happen_whole_or_not_at_all() {
         refused(&c, "edit_film", json!({"steps": [step]})).await;
     }
 
+    // The camera goes to a place in the picture; what is not said stays usual.
+    let near =
+        json!({"do": "motion", "clip": "c2", "motion": "to", "x": 70, "y": 32.5, "way": "return"});
+    let clips = good(&c, "edit_film", json!({"steps": [near]})).await["clips"].clone();
+    assert_eq!(clips[0]["motion"], "to");
+    assert_eq!((&clips[0]["x"], &clips[0]["y"]), (&json!(70), &json!(32.5)));
+    assert_eq!(clips[0]["way"], "return");
+    good(&c, "undo", json!({})).await;
+    for wrong in [
+        json!({"motion": "to"}),
+        json!({"motion": "to", "x": 70, "y": 130}),
+        json!({"motion": "to", "x": 70, "y": 30, "zoom": 900}),
+        json!({"motion": "to", "x": 70, "y": 30, "way": "around"}),
+        json!({"motion": "push_in", "zoom": 150}),
+    ] {
+        let mut step = json!({"do": "motion", "clip": "c2"});
+        step.as_object_mut()
+            .unwrap()
+            .extend(wrong.as_object().unwrap().clone());
+        refused(&c, "edit_film", json!({"steps": [step]})).await;
+    }
+
+    // Colours of every shot brought to those of one of them.
+    let colours = json!({"steps": [{"do": "match", "like": "c2", "strength": 100}]});
+    let matched = good(&c, "edit_film", colours).await;
+    assert!(
+        matched["notes"][0].as_str().unwrap().contains("c2"),
+        "{matched}"
+    );
+    let changed = |clips: &Value| -> Vec<bool> {
+        let clips = clips.as_array().unwrap().iter();
+        clips.map(|c| c.get("adjust").is_some()).collect()
+    };
+    assert!(!changed(&matched["clips"])[0], "the model stays as it is");
+    assert!(changed(&matched["clips"]).contains(&true), "{matched}");
+    good(&c, "undo", json!({})).await;
+    let why = refused(
+        &c,
+        "edit_film",
+        json!({"steps": [{"do": "match", "like": "c77"}]}),
+    )
+    .await;
+    assert!(why.contains("not in the film"), "{why}");
+
+    // One moment of it as a picture.
+    let saved = good(&c, "save_picture", json!({"at": 2})).await;
+    assert_eq!(saved["saved"], "film 60.jpg");
+    for wrong in [
+        json!({"at": -1}),
+        json!({"at": 8.1}),
+        json!({"at": 1, "path": "C:/x.jpg"}),
+    ] {
+        refused(&c, "save_picture", wrong).await;
+    }
+
+    // One the person saved, with other words.
+    let studio = host.studio().unwrap();
+    let own = aero_studio::OwnTitle {
+        text: "Moje lety".into(),
+        design: aero_core::style::TitleDecor::Stamp.design("máj 2026"),
+        ms: 2500,
+    };
+    studio.keep_title(own).unwrap();
+    let project = good(&c, "get_project", json!({})).await;
+    assert_eq!(
+        project["own_titles"][0],
+        json!({"text": "Moje lety", "decor": "stamp"})
+    );
+    let step = json!({"do": "title", "saved": "moje lety", "text": "Tatry", "at": 4.5});
+    good(&c, "edit_film", json!({"steps": [step]})).await;
+    let titles = good(&c, "get_project", json!({})).await["titles"].clone();
+    let used = titles
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["text"] == "Tatry")
+        .unwrap();
+    assert_eq!(
+        (&used["decor"], &used["note"]),
+        (&json!("stamp"), &json!("máj 2026"))
+    );
+    good(&c, "undo", json!({})).await;
+    refused(
+        &c,
+        "edit_film",
+        json!({"steps": [{"do": "title", "saved": "Iný"}]}),
+    )
+    .await;
+
     // Drawn around, it brings its own letters; what is said stays.
     let steps = json!([
         {"do": "title", "clip": project["titles"][0]["clip"], "decor": "credits", "x": 40, "y": 62.5,

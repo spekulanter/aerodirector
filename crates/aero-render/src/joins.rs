@@ -69,6 +69,16 @@ impl Join<'_> {
         }
     }
 
+    /// The film's pixels with colour for every one of them. A trail drawn on
+    /// smaller colour planes would be twice as long in them.
+    fn full_colour(&self) -> &'static str {
+        if self.pixels == "yuv420p" {
+            "yuv444p"
+        } else {
+            "yuv444p10le"
+        }
+    }
+
     fn fps(&self) -> String {
         format!("fps={}/{}", self.rate.num, self.rate.den)
     }
@@ -123,7 +133,9 @@ impl Join<'_> {
             ("vstack", "0".to_owned(), format!("{height}*{way}"))
         };
         vec![format!(
-            "[{first}{i}][{second}{i}]{stack},crop={width}:{height}:x='{x}':y='{y}',sendcmd=f={commands},avgblur@w{i}=sizeX=1:sizeY=1:enable='between(n,{from},{to})'[jo{i}]"
+            "[{first}{i}][{second}{i}]{stack},format={},crop={width}:{height}:x='{x}':y='{y}',sendcmd=f={commands},avgblur@w{i}=sizeX=1:sizeY=1:enable='between(n,{from},{to})',format={}[jo{i}]",
+            self.full_colour(),
+            self.pixels,
         )]
     }
 
@@ -533,13 +545,13 @@ impl Join<'_> {
     /// long as the way of a strip.
     fn slices(&mut self) -> Vec<String> {
         let (i, n, (width, height)) = (self.index, self.frames, self.size);
-        let count = SLICES.len();
+        let (count, full) = (SLICES.len(), self.full_colour());
         let edge = |k: usize| (f64::from(width) * k as f64 / count as f64 / 2.0).round() as u32 * 2;
         let parts =
             |kind: &str| -> String { (0..count).map(|k| format!("[{kind}{i}s{k}]")).collect() };
         let mut steps = vec![
-            format!("[ja{i}]split={count}{}", parts("jk")),
-            format!("[jb{i}]split={count}{}", parts("jl")),
+            format!("[ja{i}]format={full},split={count}{}", parts("jk")),
+            format!("[jb{i}]format={full},split={count}{}", parts("jl")),
         ];
         for (k, late) in SLICES.into_iter().enumerate() {
             let way = |at: f64| eased((at - late) / SLICE_LASTS);
@@ -569,7 +581,11 @@ impl Join<'_> {
                 "[{first}{i}c{k}][{second}{i}c{k}]vstack,crop={wide}:{height}:x=0:y='{height}*{way}',sendcmd=f={commands},avgblur@w{i}s{k}=sizeX=1:sizeY=1:enable='between(n,{from},{to})'[jm{i}s{k}]"
             ));
         }
-        steps.push(format!("{}hstack={count}[jo{i}]", parts("jm")));
+        steps.push(format!(
+            "{}hstack={count},format={}[jo{i}]",
+            parts("jm"),
+            self.pixels
+        ));
         steps
     }
 

@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { AudioLines, Clapperboard, Film as FilmIcon, MapPin, Music, Sparkles, Type } from 'lucide-react';
+import { AudioLines, Clapperboard, Film as FilmIcon, MapPin, Music, Sparkles, Type, X } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { DirectorState } from '../ai/Director.tsx';
 import type { MusicOrder } from '../ai/MusicWindow.tsx';
 import { addTitle, changeTitle } from '../film/edit.ts';
-import type { LibraryPart, Title, TitleAnimation, TitleStyle } from '../film/model.ts';
+import type { LibraryPart, OwnTitle, Title, TitleAnimation, TitleStyle } from '../film/model.ts';
 import { clipAt, filmFrames } from '../film/model.ts';
-import { decorated, filmedTexts, THEMES } from '../film/titles.ts';
+import { decorated, DECORS, filmedTexts, inThisFilm, THEMES } from '../film/titles.ts';
 import type { Decor } from '../film/titles.ts';
 import { Animations } from './Animations.tsx';
 import { Decors } from './Decors.tsx';
@@ -19,9 +19,10 @@ import { MusicTab } from './Music.tsx';
 import { SoundsTab } from './Sounds.tsx';
 import { ShotList } from '../quick/ShotList.tsx';
 import { t, titleStyles } from '../i18n/sk.ts';
+import { IconButton } from '../ui/parts.tsx';
 
 function TitleTab() {
-  const { apply, clock, select, selected, film, videos, shot } = useFilm();
+  const { apply, clock, select, selected, film, videos, shot, ownTitles, keepTitle } = useFilm();
   // Titles with decorations come in a way of their own.
   const plain = film.titles.find((title) => title.id === selected && title.decor === 'none');
   const days = filmedTexts(film, videos);
@@ -41,6 +42,11 @@ function TitleTab() {
     clock.seek(at);
     clock.play();
   };
+  const addOwn = (own: OwnTitle) => {
+    const { ms, ...title } = inThisFilm(own, film, videos);
+    add(title.style, title.animation, { ...title, frames: Math.round((ms * film.rate.num) / film.rate.den / 1000) });
+    clock.play();
+  };
   const animate = (animation: TitleAnimation) => {
     if (plain) apply('Animácia nápisu', (f) => changeTitle(f, plain.id, { animation }));
     else add('cinematic', animation);
@@ -50,6 +56,24 @@ function TitleTab() {
   return (
     <div className="library-body">
       <p className="hint">Titulok sa vloží tam, kde stojí prehrávač. Text zmeníš vpravo a myšou ho v obraze posunieš, kam chceš.</p>
+      {ownTitles.length > 0 && (
+        <>
+          <h3>Moje titulky</h3>
+          <div className="title-cards own">
+            {ownTitles.map((title) => (
+              <div key={title.text}>
+                <button type="button" className={`face ${title.style}`} disabled={film.clips.length === 0} onClick={() => addOwn(title)}>
+                  <b style={title.font ? { fontFamily: `"${title.font}"` } : undefined}>{title.text}</b>
+                  <span>{DECORS.find((d) => d.id === title.decor)?.name ?? titleStyles[title.style]}</span>
+                </button>
+                <IconButton name={`Odstrániť ${title.text} z mojich titulkov`} onClick={() => void keepTitle(title.text)}>
+                  <X />
+                </IconButton>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
       <h3>Titulky s ozdobami</h3>
       <Decors picture={picture} disabled={film.clips.length === 0} onChoose={decorate} />
       <h3>Jednoduché nápisy</h3>
@@ -130,13 +154,15 @@ export function Library({
           </button>
         ))}
       </div>
-      {tab === 'shots' && <ShotList onBring={onBring} />}
-      {tab === 'music' && <MusicTab director={director} onMusic={onMusic} />}
-      {(tab === 'sounds' || tab === 'accents') && <SoundsTab director={director} part={tab} />}
-      {tab === 'titles' && <TitleTab />}
-      {tab === 'graphics' && <GraphicsTab />}
-      {tab === 'effects' && <EffectsTab />}
-      {tab === 'intros' && <IntrosTab />}
+      <div className="library-part">
+        {tab === 'shots' && <ShotList onBring={onBring} />}
+        {tab === 'music' && <MusicTab director={director} onMusic={onMusic} />}
+        {(tab === 'sounds' || tab === 'accents') && <SoundsTab director={director} part={tab} />}
+        {tab === 'titles' && <TitleTab />}
+        {tab === 'graphics' && <GraphicsTab />}
+        {tab === 'effects' && <EffectsTab />}
+        {tab === 'intros' && <IntrosTab />}
+      </div>
     </aside>
   );
 }

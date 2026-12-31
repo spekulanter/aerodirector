@@ -13,8 +13,8 @@ use aero_core::{
     snapshot::{canonical_bytes, from_canonical_bytes},
     source::SourceMap,
     style::{
-        Bars, ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleAnimation, TitleDecor,
-        TitleDesign, TitlePosition, TitleRow, TitleStyle,
+        Bars, ClipEffect, ClipMotion, Closer, CloserWay, ColorAdjust, Finish, SpeedRamp,
+        TitleAnimation, TitleDecor, TitleDesign, TitlePosition, TitleRow, TitleStyle,
     },
     time::{FrameRate, Rational32, SeqTime, SrcTime},
 };
@@ -276,6 +276,47 @@ fn a_split_keeps_the_look_and_drops_the_ramp() {
         (left.transition_in_frames, right.transition_in_frames),
         (12, 0)
     );
+}
+
+#[test]
+fn a_marked_place_is_checked_saved_and_reached_once() {
+    let closer = Closer {
+        spot: Spot { x: 7000, y: 3000 },
+        zoom: 180,
+        way: CloserWay::Return,
+        quick: false,
+    };
+    let go = |closer| Command::SetMotion {
+        clip: ClipId(1),
+        motion: ClipMotion::To(closer),
+    };
+    let mut branch = branch();
+    for wrong in [
+        Closer { zoom: 90, ..closer },
+        Closer {
+            zoom: 900,
+            ..closer
+        },
+        Closer {
+            spot: Spot { x: 10_001, y: 0 },
+            ..closer
+        },
+    ] {
+        assert!(run(&mut branch, vec![go(wrong)]).is_err());
+    }
+    let split = Command::SplitClip {
+        clip: ClipId(1),
+        at: SeqTime(48 * FRAME),
+        new_clip_id: ClipId(2),
+    };
+    run(&mut branch, vec![go(closer), split]).unwrap();
+    let bytes = canonical_bytes(branch.project());
+    let project = from_canonical_bytes(&bytes).unwrap();
+    // There in the first part, back in the second.
+    for (id, way) in [(1, CloserWay::In), (2, CloserWay::Out)] {
+        let clip = project.find_clip(ClipId(id)).unwrap().1;
+        assert_eq!(clip.motion, ClipMotion::To(Closer { way, ..closer }));
+    }
 }
 
 #[test]

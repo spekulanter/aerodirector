@@ -303,8 +303,8 @@ impl Compiler {
         if *before != after {
             self.emit(Op::UpdateClip {
                 track,
-                before: before.clone(),
-                after,
+                before: Box::new(before.clone()),
+                after: Box::new(after),
             });
         }
     }
@@ -451,6 +451,7 @@ impl Compiler {
                 } else {
                     c.audio_fade_out
                 };
+                let (first, second) = c.motion.halves();
                 let right = Clip {
                     id: *new_clip_id,
                     seq: SeqRange::new(*at, c.seq.end),
@@ -462,11 +463,13 @@ impl Compiler {
                     // Half of a ramp is not the same ramp around the same
                     // average, so both halves play at the constant speed.
                     ramp: SpeedRamp::None,
-                    // Looks, colours, motion, gain and protection carry over.
+                    motion: second,
+                    // Looks, colours, gain and protection carry over.
                     ..c.clone()
                 };
                 let mut left = c.clone();
                 left.ramp = SpeedRamp::None;
+                left.motion = first;
                 left.seq.end = *at;
                 left.audio_fade_in = left_fade_in;
                 left.audio_fade_out = SeqTime::ZERO;

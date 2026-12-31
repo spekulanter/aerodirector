@@ -142,6 +142,11 @@ export interface Title {
   protected: boolean;
 }
 
+/** A title the person saved for every film, known by its text. */
+export interface OwnTitle extends Omit<Title, 'id' | 'at' | 'frames' | 'protected'> {
+  ms: number;
+}
+
 export interface Track {
   file: string;
   url: string | null;

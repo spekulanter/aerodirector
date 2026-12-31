@@ -393,6 +393,7 @@ mod tests {
             music: folder.clone(),
             sounds: folder.clone(),
             templates: folder.clone(),
+            titles: folder.join("titles.json"),
             taste: folder.join("taste"),
             intros: folder.clone(),
             ready: folder.clone(),

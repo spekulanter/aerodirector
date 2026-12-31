@@ -6,7 +6,7 @@ use aero_api::{MediaDescriptor, ProjectSession};
 use aero_media::runner::{SystemRunner, quiet_command};
 use aero_render::{
     BackgroundMusicSpec, CancellationToken, MediaQuality, MediaResolver, OutputResolution,
-    RenderGraph, render_film_preview, soundtrack,
+    RenderGraph, render_film_preview, render_picture, soundtrack,
 };
 use std::{
     path::{Path, PathBuf},
@@ -89,7 +89,45 @@ struct Film {
     music: Option<BackgroundMusicSpec>,
 }
 
+/// The videos themselves; a small copy when a disk is not connected.
+struct Originals;
+impl MediaResolver for Originals {
+    fn resolve(&self, media: &MediaDescriptor, _: MediaQuality) -> Option<PathBuf> {
+        if media.original_path.is_file() {
+            Some(media.original_path.clone())
+        } else {
+            Some(crate::footage::working_video(media))
+        }
+    }
+}
+
 impl Studio {
+    /// Save one frame of the film as a JPEG, in the size of the film and as an
+    /// export makes it.
+    pub fn film_picture(
+        &self,
+        session: &ProjectSession,
+        frame: u64,
+        path: &Path,
+    ) -> Result<(), VideoError> {
+        let (_, mut film) = prepare(session)?;
+        if let Some(music) = film.music.as_mut() {
+            music.beats_ms = self.beats_for(music, &film.graph);
+        }
+        render_picture(
+            &SystemRunner,
+            &film.graph,
+            &film.media,
+            &Originals,
+            &self.places().ffmpeg,
+            frame,
+            path,
+            film.music.as_ref(),
+        )
+        // FFmpeg's words may contain paths.
+        .map_err(|_| VideoError::Failed("FFmpeg could not make the picture".into()))
+    }
+
     /// The rendered film of `session`, starting it when needed and waiting up
     /// to `wait`. Rendering an older state stops when a newer one is wanted.
     pub fn film_video(

@@ -101,6 +101,10 @@ impl Host for DesktopHost {
         Ok(serde_json::json!({ "job": job }))
     }
 
+    fn picture(&self, frame: u64) -> Result<String, String> {
+        export::picture(&self.app, frame).map_err(|e| e.message)
+    }
+
     fn make_music(&self, order: MusicOrder) -> Result<serde_json::Value, String> {
         if crew::makers(&self.app).music == crew::Who::BuiltIn {
             return Err("no AI makes music here now; use music \"compose\"".into());
@@ -166,6 +170,11 @@ pub(crate) fn studio(app: &AppHandle) -> Result<Arc<Studio>, ApiError> {
             .app_config_dir()
             .map_err(|_| internal("config dir"))?
             .join("templates"),
+        titles: app
+            .path()
+            .app_config_dir()
+            .map_err(|_| internal("config dir"))?
+            .join("titles.json"),
         taste: app
             .path()
             .app_config_dir()

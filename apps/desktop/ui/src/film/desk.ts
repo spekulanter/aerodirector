@@ -13,6 +13,8 @@ interface Step {
   changes: Change[];
   /** More of the same may come: a slider that is still held. */
   open: boolean;
+  /** Many shots at once: none of them becomes the person's own work. */
+  whole: boolean;
 }
 
 /** How long a held slider rests before it counts as one step. */
@@ -98,7 +100,7 @@ export class Desk {
     this.tell();
   }
 
-  apply(label: string, change: Change, join = false) {
+  apply(label: string, change: Change, join = false, whole = false) {
     const next = change(this.film);
     if (!next || next === this.film) return;
     this.film = next;
@@ -108,7 +110,7 @@ export class Desk {
     if (join && last?.open && last.label === label) last.changes.push(change);
     else {
       if (last) last.open = false;
-      this.waiting.push({ label, changes: [change], open: join });
+      this.waiting.push({ label, changes: [change], open: join, whole });
     }
     this.tell();
     clearTimeout(this.timer);
@@ -132,7 +134,7 @@ export class Desk {
       let goal = this.truth.film;
       for (const change of step.changes) goal = change(goal) ?? goal;
       try {
-        if (goal !== this.truth.film) this.truth = await this.engine.arrange(this.truth.revision, goal);
+        if (goal !== this.truth.film) this.truth = await this.engine.arrange(this.truth.revision, goal, step.whole);
         this.waiting.shift();
         tries = 0;
       } catch (error) {

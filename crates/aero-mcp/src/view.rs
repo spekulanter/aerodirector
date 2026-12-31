@@ -115,8 +115,21 @@ pub fn clips_json(session: &ProjectSession, shots: &[FilmShot]) -> Result<Vec<Va
             if c.effect != ClipEffect::None {
                 row.insert("effect".into(), name_of(c.effect));
             }
-            if c.motion != ClipMotion::None {
-                row.insert("motion".into(), name_of(c.motion));
+            match c.motion {
+                ClipMotion::None => {}
+                ClipMotion::To(to) => {
+                    row.insert("motion".into(), "to".into());
+                    row.insert("x".into(), decimal(i64::from(to.spot.x), 100));
+                    row.insert("y".into(), decimal(i64::from(to.spot.y), 100));
+                    row.insert("zoom".into(), json!(to.zoom));
+                    row.insert("way".into(), name_of(to.way));
+                    if to.quick {
+                        row.insert("quick".into(), json!(true));
+                    }
+                }
+                motion => {
+                    row.insert("motion".into(), name_of(motion));
+                }
             }
             if c.transition_in_frames > 0 {
                 row.insert("transition".into(), name_of(c.transition_kind));

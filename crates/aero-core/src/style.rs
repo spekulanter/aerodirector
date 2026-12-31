@@ -135,9 +135,82 @@ pub enum ClipMotion {
     /// The horizon slowly tilts to one side.
     RollLeft,
     RollRight,
+    /// To a place of the picture that somebody marked.
+    To(Closer),
+}
+
+/// How the picture gets to a marked place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum CloserWay {
+    /// From the whole picture to the place.
+    #[default]
+    In,
+    /// From the place to the whole picture.
+    Out,
+    /// There and back again.
+    Return,
+    /// The place fills the picture for the whole clip.
+    Stay,
+}
+
+impl CloserWay {
+    pub const ALL: [Self; 4] = [Self::In, Self::Out, Self::Return, Self::Stay];
+}
+
+/// A part of the picture the digital camera goes to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(deny_unknown_fields)]
+pub struct Closer {
+    /// The middle of the marked part.
+    pub spot: Spot,
+    /// How large the picture gets, in percent.
+    pub zoom: u16,
+    pub way: CloserWay,
+    /// In a blink, not over the whole clip.
+    pub quick: bool,
+}
+
+impl Closer {
+    pub const LEAST: u16 = 105;
+    pub const MOST: u16 = 300;
+    /// When nothing is said.
+    pub const USUAL: u16 = 160;
+
+    pub fn is_valid(&self) -> bool {
+        let inside = 0..=WHOLE;
+        (Self::LEAST..=Self::MOST).contains(&self.zoom)
+            && inside.contains(&self.spot.x)
+            && inside.contains(&self.spot.y)
+    }
 }
 
 impl ClipMotion {
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::To(closer) => closer.is_valid(),
+            _ => true,
+        }
+    }
+
+    /// What both parts of a divided clip do, so that a marked place is reached
+    /// once and not twice.
+    pub fn halves(self) -> (Self, Self) {
+        let Self::To(closer) = self else {
+            return (self, self);
+        };
+        let way = |way| Self::To(Closer { way, ..closer });
+        match closer.way {
+            CloserWay::In => (self, way(CloserWay::Stay)),
+            CloserWay::Out => (way(CloserWay::Stay), self),
+            CloserWay::Return => (way(CloserWay::In), way(CloserWay::Out)),
+            CloserWay::Stay => (self, self),
+        }
+    }
+
+    /// The ready-made moves.
     pub const ALL: [Self; 10] = [
         Self::None,
         Self::PushIn,

@@ -4,8 +4,10 @@ import { clipAt, milliseconds, musicSpan, seconds, sourceFrame, speedAt, toFrame
 import { beatFrames, levelAt, playingAt } from '../film/sounds.ts';
 import type { Clip, Film, Placed, Span, Track, Video } from '../film/model.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
+import { usePlaying } from './clock.ts';
 import type { Clock } from './clock.ts';
-import { hits } from './effects.ts';
+import { CloserHandle } from './CloserHandle.tsx';
+import { closerOf, hits } from './effects.ts';
 import { NO_ADJUST } from './grade.ts';
 import { needsOf } from './shaders.ts';
 import { Stage } from './stage.ts';
@@ -56,6 +58,7 @@ function shownAs(film: Film, clip: Clip, local: number, video: Video, beats: num
     effect: clip.effect,
     part: frames > 1 ? local / (frames - 1) : 0,
     seconds: seconds(local, film.rate),
+    length: seconds(Math.max(1, frames - 1), film.rate),
     beat: last === undefined ? null : seconds(local - last, film.rate),
   };
 }
@@ -324,8 +327,21 @@ function useSound(film: Film, tracks: Track[], mix: Mix | null, clock: Clock, { 
   }, [film, tracks, mix, clock, from, to]);
 }
 
+/** The film with one clip shown whole, while a place in it is being chosen. */
+function useAimed(film: Film, aim: string | null, clock: Clock): Film {
+  const playing = usePlaying(clock);
+  return useMemo(() => {
+    if (playing || !film.clips.some((c) => c.id === aim && closerOf(c.motion))) return film;
+    return {
+      ...film,
+      style: { ...film.style, fadeIn: 0, fadeOut: 0 },
+      clips: film.clips.map((c) => (c.id === aim ? { ...c, motion: 'none' as const, transition: 'none' as const, transitionFrames: 0 } : c)),
+    };
+  }, [film, aim, playing]);
+}
+
 export function Player() {
-  const { film, clock, video, tracks, shot, mix } = useFilm();
+  const { film, clock, video, tracks, shot, mix, aim } = useFilm();
   const canvas = useRef<HTMLCanvasElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const projector = useRef<Projector | null>(null);
@@ -333,7 +349,6 @@ export function Player() {
   const [broken, setBroken] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const latest = useRef(film);
-  latest.current = film;
   const still = useRef<(clip: Clip) => string | undefined>(() => undefined);
   still.current = (clip) => shot(clip.shot)?.pictures[1];
   const span = musicSpan(film, video);
@@ -368,9 +383,11 @@ export function Player() {
     };
   }, [clock, video, attempt]);
 
+  const whole = useAimed(film, aim, clock);
+  latest.current = whole;
   useEffect(() => {
-    projector.current?.draw(film);
-  }, [film]);
+    projector.current?.draw(whole);
+  }, [whole]);
   useSound(film, tracks, mix, clock, span);
 
   const first = shot(film.clips[0]?.shot ?? null)?.pictures[0];
@@ -385,6 +402,7 @@ export function Player() {
         {film.titles.some((title) => title.decor !== 'none') && <CardLayer />}
         <GraphicHandles />
         <TitleHandle />
+        <CloserHandle />
       </div>
     </div>
   );

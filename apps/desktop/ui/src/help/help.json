@@ -55,6 +55,12 @@
       "steps": [{ "place": "export", "do": "Klikni sem, vyber rozlíšenie a kvalitu a daj exportovať. Vyberieš tu aj tvar na výšku alebo do štvorca." }]
     },
     {
+      "id": "picture", "group": 0, "ask": "Uložiť obrázok z filmu", "words": "fotka foto snimka jpg nahlad obal thumbnail screenshot",
+      "steps": [
+        { "place": "player", "do": "Zastav film na mieste, ktoré chceš, a klikni dole vpravo na fotoaparát. Obrázok sa uloží v plnej kvalite vedľa exportov." }
+      ]
+    },
+    {
       "id": "add-shot", "group": 1, "ask": "Pridať záber do filmu", "words": "video vlozit klip dalsi",
       "steps": [
         { "place": "library", "open": { "library": "shots" }, "do": "Tu sú všetky zábery. Prejdi myšou ponad obrázok a uvidíš, čo na ňom je." },
@@ -119,11 +125,19 @@
       ]
     },
     {
-      "id": "title", "group": 3, "ask": "Pridať názov alebo nápis", "words": "titulok text pismo font datum nadpis animacia ozdoba ornament peciatka ram zaverecne titulky posunut",
+      "id": "title", "group": 3, "ask": "Pridať názov, titulok alebo nápis", "words": "titulok text pismo font datum nadpis animacia ozdoba ornament peciatka ram zaverecne titulky posunut",
       "steps": [
         { "place": "library", "open": { "library": "titles" }, "do": "Klikni na titulok s ozdobou alebo na jednoduchý nápis. Pod myšou sa ti prehrá." },
         { "place": "row-titles", "do": "Nápis pribudne tu, na mieste prehrávača." },
         { "place": "side", "open": { "side": "properties" }, "do": "Tu prepíšeš text, dátum, veľkosť, farbu aj trvanie. V obraze ho chytíš myšou a posunieš, kam chceš." }
+      ]
+    },
+    {
+      "id": "own-title", "group": 3, "ask": "Mať svoj titulok pre každý film", "words": "ulozit vlastny napis sablona oblubeny znovu pouzit podpis",
+      "steps": [
+        { "place": "row-titles", "do": "Klikni na nápis, ktorý sa ti podaril." },
+        { "place": "side", "do": "Celkom dole daj Uložiť k mojim titulkom." },
+        { "place": "library", "open": { "library": "titles" }, "do": "V každom ďalšom filme ho nájdeš tu, v časti Moje titulky." }
       ]
     },
     {
@@ -138,10 +152,24 @@
       "steps": [{ "place": "side", "open": { "clip": false, "side": "properties" }, "do": "Vyber Farby filmu pre celý film. Pre jeden záber naň najprv klikni a otvor kartu Farby." }]
     },
     {
+      "id": "match", "group": 4, "ask": "Zladiť farby medzi zábermi", "words": "zjednotit rozne drony fimi dji rovnake svetlo vyvazenie bielej",
+      "steps": [
+        { "place": "side", "open": { "clip": false, "side": "properties" }, "do": "Daj Zladiť farby záberov a appka ich prispôsobí tomu, ktorý je najviac ako ostatné. Ak chceš vzor vybrať sám, klikni naň a v karte Farby daj Ostatné zladiť s týmto." }
+      ]
+    },
+    {
       "id": "effects", "group": 4, "ask": "Pridať efekt, zoom alebo pohyb", "words": "priblizenie miniatura svetlo hotove efekty",
       "steps": [
         { "place": "row-video", "open": { "clip": true }, "do": "Klikni na záber, na ktorý má efekt ísť." },
         { "place": "library", "open": { "library": "effects", "clip": true }, "do": "Podíď myšou na efekt a uvidíš ho na svojom zábere. Kliknutím ho použiješ." }
+      ]
+    },
+    {
+      "id": "closer", "group": 4, "ask": "Priblížiť na jedno miesto v obraze", "words": "zoom na dom auto cloveka vybrane miesto kamera detail",
+      "steps": [
+        { "place": "row-video", "open": { "clip": true }, "do": "Klikni na záber." },
+        { "place": "library", "open": { "library": "effects", "clip": true }, "do": "Pod Zoom vyber Na vybrané miesto." },
+        { "place": "player", "do": "Rámik v obraze potiahni na miesto, ťahaním za roh nastavíš, ako veľmi sa priblíži." }
       ]
     },
     {

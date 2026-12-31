@@ -197,18 +197,15 @@ impl Canvas {
     }
 }
 
-/// Decode every tile and put them on one sheet, row by row. A picture that
-/// cannot be read stays empty with its label.
-pub fn contact_sheet(tiles: &[Tile], layout: Layout, ffmpeg: Ffmpeg) -> Result<Sheet, String> {
-    if tiles.is_empty() {
-        return Err("there is nothing to show".into());
-    }
-    let columns = layout.columns.clamp(1, tiles.len());
-    let tile_width = layout.tile_width.clamp(64, 1920) & !1;
-    let tile_height = (tile_width * 9 / 16) & !1;
-    let rows = tiles.len().div_ceil(columns);
+/// Every tile as RGB, scaled into a `width` x `height` box, in their order.
+pub fn pictures(
+    tiles: &[Tile],
+    width: usize,
+    height: usize,
+    ffmpeg: Ffmpeg,
+) -> Vec<Result<Vec<u8>, String>> {
     let next = AtomicUsize::new(0);
-    let mut pictures: Vec<(usize, Result<Vec<u8>, String>)> = thread::scope(|scope| {
+    let mut done: Vec<(usize, Result<Vec<u8>, String>)> = thread::scope(|scope| {
         let workers: Vec<_> = (0..WORKERS.min(tiles.len()))
             .map(|_| {
                 scope.spawn(|| {
@@ -217,7 +214,7 @@ pub fn contact_sheet(tiles: &[Tile], layout: Layout, ffmpeg: Ffmpeg) -> Result<S
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         tiles.get(i).map(|tile| (i, tile))
                     } {
-                        done.push((i, picture(tile, tile_width, tile_height, ffmpeg)));
+                        done.push((i, picture(tile, width, height, ffmpeg)));
                     }
                     done
                 })
@@ -228,24 +225,38 @@ pub fn contact_sheet(tiles: &[Tile], layout: Layout, ffmpeg: Ffmpeg) -> Result<S
             .flat_map(|w| w.join().unwrap_or_default())
             .collect()
     });
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, picture)| picture).collect()
+}
+
+/// Decode every tile and put them on one sheet, row by row. A picture that
+/// cannot be read stays empty with its label.
+pub fn contact_sheet(tiles: &[Tile], layout: Layout, ffmpeg: Ffmpeg) -> Result<Sheet, String> {
+    if tiles.is_empty() {
+        return Err("there is nothing to show".into());
+    }
+    let columns = layout.columns.clamp(1, tiles.len());
+    let tile_width = layout.tile_width.clamp(64, 1920) & !1;
+    let tile_height = (tile_width * 9 / 16) & !1;
+    let rows = tiles.len().div_ceil(columns);
+    let pictures = pictures(tiles, tile_width, tile_height, ffmpeg);
     if pictures
         .iter()
-        .any(|(_, p)| p.as_ref().is_err_and(|e| e == CANCELLED))
+        .any(|p| p.as_ref().is_err_and(|e| e == CANCELLED))
     {
         return Err(CANCELLED.into());
     }
-    if pictures.iter().all(|(_, p)| p.is_err()) {
+    if pictures.iter().all(Result::is_err) {
         return Err(pictures
             .into_iter()
-            .find_map(|(_, p)| p.err())
+            .find_map(Result::err)
             .unwrap_or_else(|| "no picture could be read".into()));
     }
-    pictures.sort_by_key(|(i, _)| *i);
     let mut canvas = Canvas::new(
         (columns * (tile_width + GAP) + GAP) & !1,
         (rows * (tile_height + CAPTION) + GAP + 1) & !1,
     );
-    for (i, picture) in pictures {
+    for (i, picture) in pictures.into_iter().enumerate() {
         let x = GAP + i % columns * (tile_width + GAP);
         let y = GAP + i / columns * (tile_height + CAPTION);
         if let Ok(pixels) = picture {

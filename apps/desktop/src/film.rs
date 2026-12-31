@@ -18,15 +18,15 @@ use aero_api::{
 };
 use aero_core::{
     history::Rev,
-    ids::{MediaId, ProjectId},
+    ids::{ClipId, MediaId, ProjectId},
     sound::MusicShape,
-    style::TitleDecor,
+    style::{ColorAdjust, TitleDecor},
     time::{FrameRate, SeqTime},
 };
 use aero_planner::{Accents, Effects, FilmApplyError, Pace};
 use aero_studio::{
     EdgeOrder, FilmBase, FilmOrder, FootageCards, IntroAbout, IntroCard, IntroTrouble, Left,
-    MusicChoice, TemplateCard, TemplateChoice, TrackCard,
+    MusicChoice, OwnTitle, TemplateCard, TemplateChoice, TrackCard,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -714,21 +714,25 @@ pub async fn music_add(app: AppHandle, paths: Vec<String>) -> Result<Vec<String>
 // ---- Changes
 
 /// Make the film exactly this. `film.music.file_path` is a name from the
-/// library, or the name of the music that already plays.
+/// library, or the name of the music that already plays. `whole` says that the
+/// program changed many shots at once for the person, such as their colours: no
+/// shot becomes the person's own work by it, so an AI may go on with them.
 #[tauri::command]
 #[specta::specta]
 pub async fn film_arrange(
     app: AppHandle,
     expected_revision: Rev,
     film: Arrangement,
+    whole: bool,
 ) -> Result<FilmScreen, ApiError> {
-    aside(move || arrange(&app, expected_revision, film)).await
+    aside(move || arrange(&app, expected_revision, film, whole)).await
 }
 
 fn arrange(
     app: &AppHandle,
     expected_revision: Rev,
     mut film: Arrangement,
+    whole: bool,
 ) -> Result<FilmScreen, ApiError> {
     let studio = mcp::studio(app)?;
     with_project(&app.state::<AppState>(), |project| {
@@ -770,15 +774,22 @@ fn arrange(
         // The person's change first, on a copy: what the program adds to it is
         // not their own work.
         let mut changed = project.session.clone();
-        changed.arrange(expected_revision, &film)?;
-        let mut whole = changed.arrangement()?;
+        let person = |session: &mut ProjectSession| {
+            if whole {
+                session.arrange_by_program(expected_revision, &film)
+            } else {
+                session.arrange(expected_revision, &film)
+            }
+        };
+        person(&mut changed)?;
+        let mut result = changed.arrangement()?;
         let before = project.session.arrangement()?;
-        let revision = if studio.begin_in_lens(&changed, &before, &mut whole) {
+        let revision = if studio.begin_in_lens(&changed, &before, &mut result) {
             project
                 .session
-                .arrange_by_program(expected_revision, &whole)?
+                .arrange_by_program(expected_revision, &result)?
         } else {
-            project.session.arrange(expected_revision, &film)?
+            person(&mut project.session)?
         };
         if revision != expected_revision {
             autosave(project)?;
@@ -975,6 +986,73 @@ pub async fn film_edges(
             }
             allow_videos(&app, &project.session);
             screen_of(project)
+        })
+    })
+    .await
+}
+
+/// Titles the person saved for other films.
+#[tauri::command]
+#[specta::specta]
+pub fn own_titles(app: AppHandle) -> Result<Vec<OwnTitle>, ApiError> {
+    Ok(mcp::studio(&app)?.own_titles())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn own_title_keep(app: AppHandle, title: OwnTitle) -> Result<Vec<OwnTitle>, ApiError> {
+    mcp::studio(&app)?
+        .keep_title(title)
+        .map_err(|e| fail("title_not_saved", e))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn own_title_forget(app: AppHandle, text: String) -> Result<Vec<OwnTitle>, ApiError> {
+    mcp::studio(&app)?
+        .forget_title(&text)
+        .map_err(|e| fail("title_not_saved", e))
+}
+
+/// Colours that make clips fit together; the film is not changed by it.
+#[derive(Serialize, Type)]
+pub struct MatchedColours {
+    /// The clip the others were brought to.
+    pub like: ClipId,
+    pub changes: Vec<ClipColours>,
+}
+
+#[derive(Serialize, Type)]
+pub struct ClipColours {
+    pub clip_id: ClipId,
+    pub adjust: ColorAdjust,
+}
+
+/// How much of the difference between two shots is evened out, in percent.
+const MATCH_STRENGTH: u8 = 85;
+
+/// Look at the clips and say which adjustments bring their colours together.
+/// Without `clips` all of them, without `like` to the most usual one.
+#[tauri::command]
+#[specta::specta]
+pub async fn film_match_colours(
+    app: AppHandle,
+    clips: Option<Vec<ClipId>>,
+    like: Option<ClipId>,
+) -> Result<MatchedColours, ApiError> {
+    aside(move || {
+        let state = app.state::<AppState>();
+        let session = with_project(&state, |p| Ok(p.session.clone()))?;
+        let found = mcp::studio(&app)?
+            .match_colours(&session, clips.as_deref(), like, MATCH_STRENGTH)
+            .map_err(|e| fail("match_failed", e))?;
+        Ok(MatchedColours {
+            like: found.like,
+            changes: found
+                .changes
+                .into_iter()
+                .map(|(clip_id, adjust)| ClipColours { clip_id, adjust })
+                .collect(),
         })
     })
     .await

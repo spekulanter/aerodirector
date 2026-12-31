@@ -3,6 +3,7 @@ pub mod color;
 mod effects;
 pub mod graphics;
 mod joins;
+pub mod matching;
 mod output;
 mod script;
 pub mod soundtrack;
@@ -548,39 +549,13 @@ fn build_spec_with_decode(
     } else {
         MediaQuality::Original
     };
-    let by_id: BTreeMap<_, _> = media.iter().map(|m| (m.id, m)).collect();
     let mut args: Vec<OsString> = vec![
         "-hide_banner".into(),
         "-y".into(),
         "-progress".into(),
         "pipe:1".into(),
     ];
-    for s in &graph.segments {
-        let m = by_id
-            .get(&s.media_id)
-            .ok_or(RenderError::MissingMedia(s.media_id))?;
-        let p = resolver
-            .resolve(m, quality)
-            .ok_or(RenderError::MissingPath)?;
-        match decode_mode {
-            DecodeMode::Cuda => args.extend([
-                "-hwaccel".into(),
-                "cuda".into(),
-                "-hwaccel_output_format".into(),
-                "cuda".into(),
-            ]),
-            DecodeMode::D3d11va => args.extend(["-hwaccel".into(), "d3d11va".into()]),
-            DecodeMode::Software => {}
-        }
-        args.extend([
-            "-ss".into(),
-            midpoint_seek(s.source_first_frame, m.frame_rate.num, m.frame_rate.den)?.into(),
-            "-protocol_whitelist".into(),
-            "file".into(),
-            "-i".into(),
-            absolute(&p).into_os_string(),
-        ]);
-    }
+    args.extend(video_inputs(graph, media, resolver, quality, decode_mode)?);
     // Add BGM file as additional input when present and audio is included.
     let sound = script::has_sound(settings, audio, bgm);
     if let Some(bgm_spec) = bgm.filter(|_| sound) {
@@ -588,19 +563,7 @@ fn build_spec_with_decode(
         args.push(absolute(&bgm_spec.file_path).into_os_string());
     }
     let script = script::build(graph, media, resolver, settings, decode_mode, audio, bgm)?;
-    let script_path = absolute(script_path);
-    let folder = script_path.parent().ok_or(RenderError::MissingPath)?;
-    fs::write(&script_path, &script.graph)?;
-    for (name, text) in &script.files {
-        fs::write(folder.join(name), text)?;
-    }
-    if script.needs_fonts {
-        let fonts = folder.join(script::FONTS);
-        fs::create_dir_all(&fonts)?;
-        for (name, bytes) in titles::FONT_FILES {
-            fs::write(fonts.join(name), bytes)?;
-        }
-    }
+    let (script_path, folder) = write_script(&script, script_path)?;
 
     // Map outputs based on whether audio is included in the filter graph.
     args.extend([
@@ -682,12 +645,161 @@ fn build_spec_with_decode(
         } else {
             program
         },
-        cwd: Some(folder.to_path_buf()),
+        cwd: Some(folder),
         args,
         env: vec![],
         timeout: Duration::from_secs(7200),
         capture_limit: 1024 * 1024,
     })
+}
+
+/// The videos of the clips, each from its first frame.
+fn video_inputs(
+    graph: &RenderGraph,
+    media: &[MediaDescriptor],
+    resolver: &dyn MediaResolver,
+    quality: MediaQuality,
+    decode_mode: DecodeMode,
+) -> Result<Vec<OsString>, RenderError> {
+    let by_id: BTreeMap<_, _> = media.iter().map(|m| (m.id, m)).collect();
+    let mut args: Vec<OsString> = Vec::new();
+    for s in &graph.segments {
+        let m = by_id
+            .get(&s.media_id)
+            .ok_or(RenderError::MissingMedia(s.media_id))?;
+        let p = resolver
+            .resolve(m, quality)
+            .ok_or(RenderError::MissingPath)?;
+        match decode_mode {
+            DecodeMode::Cuda => args.extend([
+                "-hwaccel".into(),
+                "cuda".into(),
+                "-hwaccel_output_format".into(),
+                "cuda".into(),
+            ]),
+            DecodeMode::D3d11va => args.extend(["-hwaccel".into(), "d3d11va".into()]),
+            DecodeMode::Software => {}
+        }
+        args.extend([
+            "-ss".into(),
+            midpoint_seek(s.source_first_frame, m.frame_rate.num, m.frame_rate.den)?.into(),
+            "-protocol_whitelist".into(),
+            "file".into(),
+            "-i".into(),
+            absolute(&p).into_os_string(),
+        ]);
+    }
+    Ok(args)
+}
+
+/// Write the filter graph and what it reads; its place and its folder.
+fn write_script(
+    script: &script::Script,
+    script_path: &Path,
+) -> Result<(PathBuf, PathBuf), RenderError> {
+    let script_path = absolute(script_path);
+    let folder = script_path.parent().ok_or(RenderError::MissingPath)?;
+    fs::write(&script_path, &script.graph)?;
+    for (name, text) in &script.files {
+        fs::write(folder.join(name), text)?;
+    }
+    if script.needs_fonts {
+        let fonts = folder.join(script::FONTS);
+        fs::create_dir_all(&fonts)?;
+        for (name, bytes) in titles::FONT_FILES {
+            fs::write(fonts.join(name), bytes)?;
+        }
+    }
+    let folder = folder.to_path_buf();
+    Ok((script_path, folder))
+}
+
+/// One frame of the film as a JPEG in full quality, made the same way as an
+/// export. Only the clips it is made of are read.
+#[allow(clippy::too_many_arguments)]
+pub fn render_picture<R: ProcessRunner>(
+    runner: &R,
+    graph: &RenderGraph,
+    media: &[MediaDescriptor],
+    resolver: &dyn MediaResolver,
+    ffmpeg: impl Into<PathBuf>,
+    frame: u64,
+    path: &Path,
+    music: Option<&BackgroundMusicSpec>,
+) -> Result<(), RenderError> {
+    fs::create_dir_all(path.parent().ok_or(RenderError::MissingPath)?)?;
+    let work = WorkFolder::new(path.with_extension(format!("{}.work", std::process::id())))?;
+    // Ten bits until the last step, so that skies stay smooth.
+    let settings = RenderSettings::Custom(Output {
+        codec: Codec::H265,
+        quality: Quality::Best,
+        frame_rate: None,
+        audio_kbps: 320,
+        fit: Fit::Bars,
+    });
+    let window = script::Window::around(graph, frame);
+    let mode = DecodeMode::Software;
+    let script = script::build_part(
+        graph,
+        Some(&window),
+        media,
+        resolver,
+        settings,
+        mode,
+        AudioMode::Silent,
+        music,
+    )?;
+    let (script_path, folder) = write_script(&script, &work.script())?;
+    let mut args: Vec<OsString> = vec!["-hide_banner".into(), "-y".into()];
+    args.extend(video_inputs(
+        &window.graph,
+        media,
+        resolver,
+        MediaQuality::Original,
+        mode,
+    )?);
+    args.extend(["-/filter_complex".into(), script_path.into_os_string()]);
+    args.extend(
+        [
+            "-map",
+            "[outv]",
+            "-an",
+            "-frames:v",
+            "1",
+            "-c:v",
+            "mjpeg",
+            "-q:v",
+            "2",
+            "-map_metadata",
+            "-1",
+            "-update",
+            "1",
+            "-f",
+            "image2",
+        ]
+        .map(OsString::from),
+    );
+    args.push(absolute(path).into_os_string());
+    let program = ffmpeg.into();
+    let spec = ProcessSpec {
+        program: if program.components().count() > 1 {
+            absolute(&program)
+        } else {
+            program
+        },
+        cwd: Some(folder),
+        args,
+        env: vec![],
+        timeout: Duration::from_secs(300),
+        capture_limit: 1024 * 1024,
+    };
+    match runner.run_controlled(&spec, &|| false, &mut |_| {}) {
+        Ok(done) if done.success() && path.is_file() => Ok(()),
+        Ok(done) => Err(RenderError::Process(
+            String::from_utf8_lossy(&done.stderr.bytes).into_owned(),
+        )),
+        Err(error) => Err(RenderError::Process(error.to_string())),
+    }
 }
 
 /// Folder with one render's script, colour tables, titles and fonts. It is

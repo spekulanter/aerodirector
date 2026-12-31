@@ -1,7 +1,7 @@
 // Fonts, sizes and days for captions.
 
 import { placed } from './model.ts';
-import type { Film, Spot, Title, TitleColor, TitleDecor, TitlePlace, TitleRow, TitleStyle, Video } from './model.ts';
+import type { Film, OwnTitle, Rate, Spot, Title, TitleColor, TitleDecor, TitlePlace, TitleRow, TitleStyle, Video } from './model.ts';
 
 /** How the captions of a theme look: a style and a font of this computer. */
 export interface Theme {
@@ -177,3 +177,37 @@ export function filmedTexts(film: Film, videos: Video[], frame?: number): string
   const texts = [used.length > 0 ? daysText(used) : allDays(videos), here ? daysText(known([dayOf(videos, here.clip.video)])) : null];
   return [...new Set(texts.filter((t): t is string => t !== null))];
 }
+
+const isDay = (text: string) => /\d{4}$/.test(text) && [...MONTHS, ...OF_MONTH].some((month) => text.includes(`${month} `));
+
+/** A saved title in this film. The day of filming, the drone and the music are
+ * those of this film, everything else is as the person saved it. */
+export function inThisFilm(own: OwnTitle, film: Film, videos: Video[]): OwnTitle {
+  const day = filmedTexts(film, videos)[0];
+  const fresh = (text: string) => (day && isDay(text) ? day : text);
+  const now = creditRows(film, videos);
+  return {
+    ...own,
+    subtitle: fresh(own.subtitle),
+    note: fresh(own.note),
+    rows: own.rows.map((row) => now.find((r) => r.name === row.name) ?? row),
+  };
+}
+
+/** Everything of a title that another film can use. The order of the parts is
+ * always the same, so two of them can be compared. */
+export const ownTitle = (t: Title, rate: Rate): OwnTitle => ({
+  text: t.text,
+  ms: Math.round((t.frames * 1000 * rate.den) / rate.num),
+  subtitle: t.subtitle,
+  style: t.style,
+  place: t.place,
+  spot: t.spot,
+  decor: t.decor,
+  note: t.note,
+  rows: t.rows,
+  animation: t.animation,
+  font: t.font,
+  size: t.size,
+  color: t.color,
+});

@@ -1,8 +1,9 @@
+import { closerOf } from '../player/effects.ts';
 import { Blend, Gauge, Move, Palette, Sparkles, ZoomIn, ZoomOut } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { speedAt } from '../film/model.ts';
 import type { Clip, ClipPart, Rate } from '../film/model.ts';
-import { effects, motions, rampName, transitions } from '../i18n/sk.ts';
+import { effects, motionName, rampName, transitions } from '../i18n/sk.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import { secondsText } from '../player/clock.ts';
 
@@ -18,6 +19,8 @@ const sameColours = (clip: Clip) =>
   clip.look === 'none' && (Object.keys(NO_ADJUST) as (keyof typeof NO_ADJUST)[]).every((key) => clip.adjust[key] === NO_ADJUST[key]);
 
 function motionIcon(clip: Clip) {
+  const to = closerOf(clip.motion);
+  if (to) return to.way === 'out' ? <ZoomOut /> : <ZoomIn />;
   if (clip.motion === 'push_in' || clip.motion === 'snap_in') return <ZoomIn />;
   return clip.motion === 'pull_out' ? <ZoomOut /> : <Move />;
 }
@@ -32,7 +35,7 @@ function marksOf(clip: Clip): Mark[] {
     const parts = [clip.percent !== 100 && `${clip.percent} %`, clip.ramp !== 'none' && rampName(clip.ramp)];
     marks.push({ part: 'clip', what: 'Rýchlosť', text: parts.filter(Boolean).join(', '), icon: <Gauge /> });
   }
-  if (clip.motion !== 'none') marks.push({ part: 'clip', what: 'Pohyb obrazu', text: motions[clip.motion], icon: motionIcon(clip) });
+  if (clip.motion !== 'none') marks.push({ part: 'clip', what: 'Pohyb obrazu', text: motionName(clip.motion), icon: motionIcon(clip) });
   if (clip.effect !== 'none') marks.push({ part: 'clip', what: 'Efekt', text: effects[clip.effect], icon: <Sparkles /> });
   if (!sameColours(clip)) marks.push({ part: 'colour', what: 'Farby', text: 'Vlastné farby', icon: <Palette /> });
   return marks;
