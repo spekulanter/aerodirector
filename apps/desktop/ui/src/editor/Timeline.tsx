@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as Press, ReactNode, WheelEvent } from 'react';
-import { ClipboardPaste, Copy, Film as FilmIcon, Lock, AudioLines, Magnet, MapPin, Music, Plus, Scissors, Trash2, Type, ZoomIn, ZoomOut } from 'lucide-react';
+import { ClipboardPaste, Copy, Film as FilmIcon, Lock, AudioLines, Magnet, MapPin, Music, Plus, Scissors, Sparkles, Trash2, Type, ZoomIn, ZoomOut } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Choose } from '../film/FilmProvider.tsx';
 import { musicSpan, placed, toFrames } from '../film/model.ts';
 import type { Clip, Film, Title } from '../film/model.ts';
 import { change, changeTitle, move, remove, trim } from '../film/edit.ts';
 import { joinRange } from '../film/effects.ts';
+import { hasPart } from '../player/effects.ts';
+import { EffectsLane } from './EffectsLane.tsx';
 import { canLand, landingAt } from '../film/trial.ts';
 import type { Landing, Thing } from '../film/trial.ts';
 import { beatFrames } from '../film/sounds.ts';
@@ -27,7 +29,7 @@ const ZOOM_MAX = 12;
 const PULL = 8;
 
 type Drag =
-  | { kind: 'trim'; id: string; edge: 'start' | 'end'; from: number; done: number }
+  | { kind: 'trim'; id: string; edge: 'start' | 'end'; from: number; done: number; now: Clip }
   | { kind: 'move'; ids: string[]; by: number; gap: number }
   /** The length of the transition into a clip. */
   | { kind: 'join'; id: string; frames: number }
@@ -250,7 +252,7 @@ export function Timeline() {
         const next = trim(film, clip.id, edge, wanted, source);
         const now = next.clips.find((c) => c.id === clip.id)!;
         done = now.frames - clip.frames;
-        setDrag({ kind: 'trim', id: clip.id, edge, from, done });
+        setDrag({ kind: 'trim', id: clip.id, edge, from, done, now });
         clock.seek(edge === 'end' ? at + now.frames - 1 : at);
       },
       () => {
@@ -355,11 +357,13 @@ export function Timeline() {
     setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z * (e.deltaY < 0 ? 1.2 : 1 / 1.2))));
   };
 
+  const withEffects = film.clips.some((c) => hasPart(c.effect));
   const high = (inRows: { row: number }[], each: number) => `${Math.max(1, ...inRows.map((h) => h.row + 1)) * each + 3}px`;
   const lanes = {
     '--title-rows': Math.max(1, ...[...rows.values()].map((r) => r + 1)),
     '--extra': high(heardRows, 25),
     ...(drawnRows.length > 0 ? { '--graphics': high(drawnRows, 25) } : {}),
+    ...(withEffects ? { '--effects': '28px' } : {}),
   } as CSSProperties;
   /** Sounds over each other need more room than the usual timeline has. */
   const tall = Math.max(0, ...heardRows.map((h) => h.row));
@@ -372,10 +376,17 @@ export function Timeline() {
   const shown = (clip: Clip) =>
     drag?.kind === 'trim' && drag.id === clip.id ? clip.frames + drag.done : clip.frames;
 
+  const placedNow: { clip: Clip; at: number }[] = [];
+  clips.reduce((start, { clip }) => {
+    const now = drag?.kind === 'trim' && drag.id === clip.id ? drag.now : clip;
+    placedNow.push({ clip: now, at: start });
+    return start + now.frames;
+  }, 0);
+
   let x = 0;
   return (
     <section
-      className={`timeline ${tall > 0 ? 'with-more' : ''} ${tall > 1 ? 'with-most' : ''} ${drawnRows.length > 0 ? 'with-graphics' : ''} ${drop?.thing.lands === 'music' ? 'drop-music' : ''}`}
+      className={`timeline ${tall > 0 ? 'with-more' : ''} ${tall > 1 ? 'with-most' : ''} ${drawnRows.length > 0 ? 'with-graphics' : ''} ${withEffects ? 'with-effects' : ''} ${drop?.thing.lands === 'music' ? 'drop-music' : ''}`}
       aria-label="Časová os"
       onWheel={onWheel}
       style={lanes}
@@ -425,6 +436,7 @@ export function Timeline() {
         <span />
         <LaneHead help="row-titles" icon={<Type />} name={t.titles} add="Pridať nápis" onAdd={() => openLibrary('titles')} />
         {drawnRows.length > 0 && <LaneHead help="row-graphics" icon={<MapPin />} name="Grafika" add="Pridať grafiku" onAdd={() => openLibrary('graphics')} />}
+        {withEffects && <LaneHead help="row-effects" icon={<Sparkles />} name="Efekty" add="Pridať efekt" onAdd={() => openLibrary('effects')} />}
         <LaneHead help="row-video" icon={<FilmIcon />} name={t.video} add="Pridať záber" onAdd={() => openLibrary('shots')} />
         <LaneHead help="row-music" icon={<Music />} name={t.music} add="Pridať hudbu" onAdd={() => openLibrary('music')} />
         <LaneHead help="row-sounds" icon={<AudioLines />} name={t.sounds} add="Pridať zvuk" onAdd={() => openLibrary('sounds')} />
@@ -464,6 +476,7 @@ export function Timeline() {
             })}
           </div>
           {drawnRows.length > 0 && <GraphicsLane ruler={ruler} rows={drawnRows} how={how} />}
+          {withEffects && <EffectsLane ruler={ruler} clips={placedNow} />}
           <div className="lane video-lane">
             {clips.map(({ clip, at, index }) => {
               const frames = shown(clip);

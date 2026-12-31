@@ -9,7 +9,7 @@ import { addSpot, changeGraphic, copiedGraphic, dropSpot, FIRST_LOOK, holdPlace,
 const rate = { num: 30, den: 1 };
 const video = (id: number): Video => ({ id, name: `${id}`, role: 'footage', rate: { num: 60, den: 1 }, frames: 2000, width: 3840, height: 2160, url: null, filmed: null });
 const clip = (id: number, of: number, values: Partial<Clip> = {}): Clip => ({
-  id: `c${id}`, video: of, shot: null, from: 200, frames: 150, percent: 100, ramp: 'none', motion: 'none', effect: 'none',
+  id: `c${id}`, video: of, shot: null, from: 200, frames: 150, percent: 100, ramp: 'none', motion: 'none', effect: 'none', effectPart: null,
   transition: 'none', transitionFrames: 0, look: 'none', adjust: NO_ADJUST, protected: false, ...values,
 });
 const film = (graphics: Graphic[] = []): Film => ({

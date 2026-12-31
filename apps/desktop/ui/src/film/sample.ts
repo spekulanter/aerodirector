@@ -136,6 +136,7 @@ export function sample(): Loaded {
       ramp: 'none' as const,
       motion: 'push_in' as const,
       effect: 'none' as const,
+      effectPart: null,
       transition: i === 0 || i === 3 ? ('none' as const) : ('dissolve' as const),
       transitionFrames: i === 0 || i === 3 ? 0 : 18,
       look: 'none' as const,

@@ -139,6 +139,10 @@ ${
 ${
   effects
     ? `vec3 ${name}(vec2 at, int taps) {
+  // The effect can last for a part of the clip only, and comes and goes there.
+  float strong = part${S}.z;
+  vec3 plain = raw${S}(at);
+  if (strong <= 0.0) return plain;
   vec2 seen = at;${
         effects & LIGHT
           ? `
@@ -151,7 +155,7 @@ ${
     // A photograph over its own blurred picture.
     vec2 d = abs(at - 0.5) * vec2(1.0, 1.0 / aspect) - 0.38 * vec2(1.0, 1.0 / aspect);
     if (max(d.x, d.y) < 0.0) seen = (at - 0.5) / 0.76 + 0.5;
-    else if (max(d.x, d.y) < 0.008) return vec3(1.0);
+    else if (max(d.x, d.y) < 0.008) return mix(plain, vec3(1.0), strong);
     else {
       seen = (at - 0.5) * 0.8 + 0.5;
       size = 0.016;
@@ -161,12 +165,12 @@ ${
           : ''
       }
   vec3 c = raw${S}(seen);
-  ${effects & COLOUR ? `if (effect${S} > 3 && effect${S} != 8) return coloured(c, at, effect${S}, part${S}.x);` : ''}${
+  ${effects & COLOUR ? `if (effect${S} > 3 && effect${S} != 8) return mix(plain, coloured(c, at, effect${S}, part${S}.x), strong);` : ''}${
     effects & LIGHT
       ? `
   // One blur for all of them: the loop is what a card needs long to prepare.
   vec3 blurred = much > 0.0 ? soft${S}(seen, size, taps) : c;
-  if (effect${S} == 1) c = mix(c, blurred, much);
+  if (effect${S} == 1) c = painted(mix(c, blurred, much));
   else if (effect${S} == 2) c = mix(c, screen(c, blurred), 0.38);
   else if (effect${S} == 8) c = much > 0.0 ? blurred * much : c;
   else if (effect${S} == 3) {
@@ -177,11 +181,20 @@ ${
   }`
       : ''
   }
-  return c;
+  return mix(plain, c, strong);
 }`
     : `vec3 ${name}(vec2 at, int taps) { return raw${S}(at); }`
 }
 vec3 ${name}(vec2 at) { return ${name}(at, 32); }`;
+
+/** Models are painted in strong colours: contrast 12 and saturation 28. */
+const PAINTED = `vec3 painted(vec3 c) {
+  c = clamp(c, 0.0, 1.0);
+  vec3 low = 0.45 * pow(c / 0.45, vec3(1.0688)), high = 1.0 - 0.55 * pow((1.0 - c) / 0.55, vec3(1.0688));
+  c = mix(high, low, step(c, vec3(0.45)));
+  float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  return clamp(y + (c - y) * 1.28, 0.0, 1.0);
+}`;
 
 /** Effects that only take colour away. */
 const COLOURED = `float lightness(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
@@ -231,7 +244,7 @@ const HEAD = `#version 300 es
 precision highp float; precision highp int; precision highp sampler3D;
 in vec2 uv; out vec4 color;
 uniform sampler2D picA, picB; uniform sampler3D tableA, tableB;
-uniform vec4 windowA, windowB; uniform vec2 fitA, fitB, partA, partB;
+uniform vec4 windowA, windowB; uniform vec2 fitA, fitB; uniform vec3 partA, partB;
 uniform float turnA, turnB; uniform int effectA, effectB;
 uniform int kind; uniform float blend, frames, begun, vignette, grain, light, bar, aspect, seed;
 const float PI = 3.14159265;
@@ -569,7 +582,7 @@ const MAIN = `void main() {
 
 /** The text of one program. */
 export function fragment(family: Family, effects: number): string {
-  const colours = effects & COLOUR ? [COLOURED] : [];
+  const colours = [...(effects & COLOUR ? [COLOURED] : []), ...(effects & LIGHT ? [PAINTED] : [])];
   if (family === 'still') return [HEAD, ...colours, side('B', 'b', effects, false), 'vec3 joined() { return b(uv); }', MAIN].join('\n');
   const [text, name] = JOINS[family];
   const blurs = family === 'blur';

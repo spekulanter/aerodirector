@@ -304,6 +304,12 @@ const designTo = (t: Design): TitleDesign => ({
 export const ownTitleOf = (t: EngineTitle): OwnTitle => ({ text: t.text, ms: t.ms, ...designOf(t.design) });
 export const ownTitleTo = (t: OwnTitle): EngineTitle => ({ text: t.text, ms: t.ms, design: designTo(t) });
 
+function partOf(range: { start: number; end: number } | null | undefined, rate: Rate) {
+  if (!range) return null;
+  const from = framesOf(range.start, rate);
+  return { from, frames: framesOf(range.end, rate) - from };
+}
+
 export function filmOf(screen: EngineScreen, name: string, videos: Video[]): Film {
   const [num, den] = screen.sequence[0].split('/').map(Number);
   const rate: Rate = { num: num ?? 30, den: den ?? 1 };
@@ -325,6 +331,7 @@ export function filmOf(screen: EngineScreen, name: string, videos: Video[]): Fil
         ramp: c.ramp ?? 'none',
         motion: c.motion ?? 'none',
         effect: c.effect ?? 'none',
+        effectPart: partOf(c.effect_range, rate),
         transition: c.transition_in_frames > 0 ? (FROM_KIND.get(c.transition_kind) ?? 'dissolve') : ('none' as const),
         transitionFrames: c.transition_in_frames,
         look: c.look ?? plain,
@@ -374,6 +381,7 @@ export function arrangementOf(film: Film): Arrangement {
       ramp: isOwnRamp(c.ramp) ? { own: c.ramp.own as SpeedCurve } : c.ramp,
       motion: c.motion,
       effect: c.effect,
+      effect_part: c.effectPart,
       look: c.look,
       adjust: c.adjust,
       transition_frames: c.transition === 'none' ? 0 : c.transitionFrames,

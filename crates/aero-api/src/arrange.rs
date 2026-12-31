@@ -17,6 +17,15 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// One shot of the film. Shots follow each other without gaps.
+/// A part of a clip, in frames of the film from the start of the clip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(deny_unknown_fields)]
+pub struct ArrangedPart {
+    pub from: u32,
+    pub frames: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(deny_unknown_fields)]
@@ -31,6 +40,9 @@ pub struct ArrangedClip {
     pub ramp: SpeedRamp,
     pub motion: ClipMotion,
     pub effect: ClipEffect,
+    /// The part of the clip with the effect, `None` for all of it.
+    #[serde(default)]
+    pub effect_part: Option<ArrangedPart>,
     pub look: CreativeLook,
     pub adjust: ColorAdjust,
     pub transition_frames: u32,
@@ -122,6 +134,10 @@ impl ProjectSession {
                     ramp: c.ramp,
                     motion: c.motion,
                     effect: c.effect,
+                    effect_part: c.effect_range.map(|range| ArrangedPart {
+                        from: frames(range.start),
+                        frames: frames(range.saturating_duration()),
+                    }),
                     look: c.look,
                     adjust: c.adjust,
                     transition_frames: u32::try_from(c.transition_in_frames).unwrap_or(u32::MAX),
@@ -317,7 +333,14 @@ impl ProjectSession {
             clip.content = content;
             clip.ramp = wanted.ramp;
             clip.motion = wanted.motion;
-            clip.effect = wanted.effect;
+            let part = wanted.effect_part.map(|part| {
+                let from = i64::from(part.from) * frame;
+                SeqRange::new(
+                    SeqTime(from),
+                    SeqTime(from + i64::from(part.frames) * frame),
+                )
+            });
+            clip.set_effect(wanted.effect, part, frame);
             clip.look = wanted.look;
             clip.adjust = wanted.adjust;
             clip.transition_in_frames = u64::from(wanted.transition_frames);
@@ -370,6 +393,7 @@ fn new_clip(id: ClipId, seq: SeqRange, content: ClipContent) -> Clip {
         ramp: SpeedRamp::None,
         motion: ClipMotion::None,
         effect: ClipEffect::None,
+        effect_range: None,
         adjust: ColorAdjust::default(),
     }
 }

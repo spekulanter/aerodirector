@@ -114,7 +114,12 @@ pub enum Command {
     /// Set the slow digital camera move of one clip.
     SetMotion { clip: ClipId, motion: ClipMotion },
     /// Set what happens to the picture of one clip.
-    SetEffect { clip: ClipId, effect: ClipEffect },
+    /// Give a clip an effect, for `range` of it (from its start) or all of it.
+    SetEffect {
+        clip: ClipId,
+        effect: ClipEffect,
+        range: Option<SeqRange>,
+    },
     /// Set the colour adjustments of one clip.
     SetClipAdjust { clip: ClipId, adjust: ColorAdjust },
     /// Set or clear the project-level background music track.
@@ -452,7 +457,8 @@ impl Compiler {
                     c.audio_fade_out
                 };
                 let (first, second) = c.motion.halves();
-                let right = Clip {
+                let frame = self.work.frame_rate.frame_flicks();
+                let mut right = Clip {
                     id: *new_clip_id,
                     seq: SeqRange::new(*at, c.seq.end),
                     content: shift_source(&c.content, c.id, offset)?,
@@ -467,10 +473,12 @@ impl Compiler {
                     // Looks, colours, gain and protection carry over.
                     ..c.clone()
                 };
+                right.keep_effect(offset, c.duration(), frame);
                 let mut left = c.clone();
                 left.ramp = SpeedRamp::None;
                 left.motion = first;
                 left.seq.end = *at;
+                left.keep_effect(SeqTime::ZERO, c.duration(), frame);
                 left.audio_fade_in = left_fade_in;
                 left.audio_fade_out = SeqTime::ZERO;
                 self.update(track, &c, left);
@@ -621,13 +629,21 @@ impl Compiler {
                 self.update(track, &c, after);
                 Ok(())
             }
-            Command::SetEffect { clip, effect } => {
+            Command::SetEffect {
+                clip,
+                effect,
+                range,
+            } => {
                 let (track, _, c) = self.locate(*clip)?;
                 if !matches!(c.content, ClipContent::Media { .. }) {
                     return Err(CommandError::NotAShot(*clip));
                 }
                 let mut after = c.clone();
-                after.effect = *effect;
+                let frame = self.work.frame_rate.frame_flicks();
+                after.set_effect(*effect, *range, frame);
+                if *effect != after.effect || (range.is_some() && !effect.has_range()) {
+                    return Err(ValidationError::InvalidEffectRange { clip: *clip }.into());
+                }
                 self.update(track, &c, after);
                 Ok(())
             }
@@ -835,6 +851,11 @@ impl Compiler {
         }
         // Safety cap: fades must not exceed half the new duration.
         clamp_fades(&mut after);
+        let moved = match edge {
+            Edge::In => delta,
+            Edge::Out => SeqTime::ZERO,
+        };
+        after.keep_effect(moved, c.duration(), self.work.frame_rate.frame_flicks());
         if magnetic {
             // Shift later items first so the trimmed item never overlaps them.
             self.shift_from(track, c.seq.end, growth, Some(id))?;
@@ -895,6 +916,7 @@ impl Compiler {
                     after.audio_fade_out = SeqTime((reduced / audio_grid) * audio_grid);
                 }
                 clamp_fades(&mut after);
+                after.keep_effect(SeqTime::ZERO, c.duration(), grid);
                 self.update(track, &c, after);
             } else {
                 // crosses the range end: keep the tail, moved to range.start (trimmed from In edge)
@@ -913,6 +935,7 @@ impl Compiler {
                     after.audio_fade_in = SeqTime((reduced / audio_grid) * audio_grid);
                 }
                 clamp_fades(&mut after);
+                after.keep_effect(cut, c.duration(), grid);
                 self.update(track, &c, after);
             }
         }

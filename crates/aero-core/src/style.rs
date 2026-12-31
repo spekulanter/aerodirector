@@ -225,7 +225,7 @@ impl ClipMotion {
     ];
 }
 
-/// Something that happens to the picture for the whole clip.
+/// Something that happens to the picture, for the whole clip or a part of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
@@ -261,6 +261,11 @@ impl ClipEffect {
     /// have it still play, but nothing puts it into a film any more.
     pub fn jolts(self) -> bool {
         matches!(self, Self::Pulse | Self::Shake)
+    }
+
+    /// Whether it can be seen in a part of a clip only.
+    pub fn has_range(self) -> bool {
+        self != Self::None && !self.jolts()
     }
 
     pub const ALL: [Self; 12] = [

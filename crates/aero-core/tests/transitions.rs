@@ -181,6 +181,7 @@ fn backward_compatible_serialization_omits_zero_transition() {
         ramp: Default::default(),
         motion: Default::default(),
         effect: Default::default(),
+        effect_range: None,
         adjust: Default::default(),
     };
 
@@ -207,6 +208,7 @@ fn backward_compatible_deserialization_defaults_to_zero() {
         ramp: Default::default(),
         motion: Default::default(),
         effect: Default::default(),
+        effect_range: None,
         adjust: Default::default(),
     };
 
@@ -237,6 +239,7 @@ fn serialization_includes_nonzero_transition() {
         ramp: Default::default(),
         motion: Default::default(),
         effect: Default::default(),
+        effect_range: None,
         adjust: Default::default(),
     };
 

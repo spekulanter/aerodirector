@@ -7,7 +7,7 @@ import { useFilm } from '../film/FilmProvider.tsx';
 import { usePlaying } from './clock.ts';
 import type { Clock } from './clock.ts';
 import { CloserHandle } from './CloserHandle.tsx';
-import { closerOf, hits } from './effects.ts';
+import { closerOf, effectNow, hits } from './effects.ts';
 import { NO_ADJUST } from './grade.ts';
 import { needsOf } from './shaders.ts';
 import { Stage } from './stage.ts';
@@ -28,11 +28,6 @@ interface Source {
 
 type Shown = Omit<Layer, 'picture' | 'width' | 'height'>;
 
-/** Models are painted in strong colours. */
-function painted(adjust: Clip['adjust']): Clip['adjust'] {
-  return { ...adjust, saturation: Math.min(100, adjust.saturation + 28), contrast: Math.min(100, adjust.contrast + 12) };
-}
-
 /** What the film does to the picture of a clip at that moment. */
 function shownAs(film: Film, clip: Clip, local: number, video: Video, beats: number[]): Shown {
   // Ready-made parts have their colours already.
@@ -49,7 +44,7 @@ function shownAs(film: Film, clip: Clip, local: number, video: Video, beats: num
   }
   return {
     grade: {
-      clip: clip.effect === 'miniature' && video.role === 'footage' ? painted(clip.adjust) : clip.adjust,
+      clip: clip.adjust,
       clipLook: clip.look,
       film: adjust,
       filmLook: look,
@@ -57,6 +52,7 @@ function shownAs(film: Film, clip: Clip, local: number, video: Video, beats: num
     },
     motion: clip.motion,
     effect: clip.effect,
+    effectNow: effectNow(clip.effectPart, local, clip.frames, frames, film.rate),
     part: frames > 1 ? local / (frames - 1) : 0,
     seconds: seconds(local, film.rate),
     length: seconds(Math.max(1, frames - 1), film.rate),

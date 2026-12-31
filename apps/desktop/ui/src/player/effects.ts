@@ -67,8 +67,41 @@ export const EFFECTS = [
   'dream',
   'sunlight',
 ] as const;
-/** Something that happens to the picture for the whole clip. */
+/** Something that happens to the picture, for the whole clip or a part of it. */
 export type Effect = (typeof EFFECTS)[number];
+
+/** Effects that make the picture jump on every beat look like a fault. Films
+ * that have one still play, but nobody is offered them. */
+export const JOLTS: Effect[] = ['pulse', 'shake'];
+/** Whether it can be seen in a part of a clip only. */
+export const hasPart = (effect: Effect) => effect !== 'none' && !JOLTS.includes(effect);
+
+export interface EffectNow {
+  /** How much of the effect is over, 0 to 1, and for how many seconds it runs. */
+  part: number;
+  seconds: number;
+  /** 0 is the plain picture. */
+  strength: number;
+}
+
+/** Frames in which an effect comes, or goes, inside a clip. The export has the
+ * same in `Part`. */
+export const softFrames = (frames: number, rate: Rate) =>
+  Math.max(1, Math.min(Math.floor((rate.num * 2) / (rate.den * 5)), Math.floor(frames / 3)));
+
+/** The effect in frame `local` of a clip that has `frames` and is seen for
+ * `all`, with those under the next transition. */
+export function effectNow(stretch: { from: number; frames: number } | null, local: number, frames: number, all: number, rate: Rate): EffectNow {
+  const from = stretch?.from ?? 0;
+  const end = from + (stretch?.frames ?? frames);
+  const to = end < frames ? end : all;
+  const soft = softFrames(to - from, rate);
+  const since = local - from;
+  const comes = from > 0 ? share(since / soft) : 1;
+  const goes = to < all ? share((to - local) / soft) : 1;
+  const shown = Math.min(to - from - 1, Math.max(0, since));
+  return { part: shown / Math.max(1, to - from - 1), seconds: (shown * rate.den) / rate.num, strength: Math.min(comes, goes) };
+}
 
 /** Part of the picture a slow move cuts off. */
 const MOTION_CUT = 8 / 108;

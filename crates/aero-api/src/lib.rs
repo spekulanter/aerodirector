@@ -18,7 +18,7 @@ use aero_core::{
 mod arrange;
 mod edges;
 mod notes;
-pub use arrange::{ArrangedClip, ArrangedMusic, ArrangedTitle, Arrangement};
+pub use arrange::{ArrangedClip, ArrangedMusic, ArrangedPart, ArrangedTitle, Arrangement};
 pub use edges::{Edges, edge_counts};
 use notes::ShotNotes;
 pub use notes::{NoteError, ShotNote, ShotRole};
@@ -219,9 +219,12 @@ pub enum EditRequest {
         clip_id: ClipId,
         motion: ClipMotion,
     },
+    /// Give a clip an effect, for `range` of it (from its start) or all of it.
     SetEffect {
         clip_id: ClipId,
         effect: ClipEffect,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<SeqRange>,
     },
     /// Set the colour adjustments of one clip.
     SetClipAdjust {
@@ -312,6 +315,10 @@ pub struct TimelineClip {
     #[serde(default)]
     pub motion: ClipMotion,
     pub effect: ClipEffect,
+    /// The part of the clip with the effect, from the start of the clip;
+    /// `None` for all of it.
+    #[serde(default)]
+    pub effect_range: Option<SeqRange>,
     #[serde(default)]
     pub adjust: ColorAdjust,
 }
@@ -738,9 +745,14 @@ impl ProjectSession {
                 clip: clip_id,
                 ramp,
             },
-            EditRequest::SetEffect { clip_id, effect } => Command::SetEffect {
+            EditRequest::SetEffect {
+                clip_id,
+                effect,
+                range,
+            } => Command::SetEffect {
                 clip: clip_id,
                 effect,
+                range,
             },
             EditRequest::SetMotion { clip_id, motion } => Command::SetMotion {
                 clip: clip_id,
@@ -1031,6 +1043,7 @@ impl ProjectSession {
                         ramp: clip.ramp,
                         motion: clip.motion,
                         effect: clip.effect,
+                        effect_range: clip.effect_range,
                         adjust: clip.adjust,
                     });
                 }

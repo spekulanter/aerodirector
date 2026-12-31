@@ -69,6 +69,8 @@ pub struct RenderSegment {
     pub ramp: SpeedRamp,
     pub motion: ClipMotion,
     pub effect: ClipEffect,
+    /// First and last (not included) frame with the effect, `None` for all.
+    pub effect_range: Option<(u64, u64)>,
     pub adjust: ColorAdjust,
     /// Where the subject is, from the left or upper edge in thousandths. Used
     /// when a picture of another shape has to be cut out.
@@ -162,6 +164,17 @@ impl RenderGraph {
             let cut = SourceCut::of(&clip, descriptor)?;
             let count =
                 u64::try_from(seq_end - seq_first).map_err(|_| RenderError::NonContiguous)?;
+            // A part that reaches the end goes on under the next transition.
+            let part = |at: SeqTime| {
+                let frame = frame_rate.seq_to_frame_exact(at);
+                frame
+                    .and_then(|f| u64::try_from(f).ok())
+                    .ok_or(RenderError::InexactBoundary)
+            };
+            let effect_range = match clip.effect_range {
+                Some(range) => Some((part(range.start)?, part(range.end)?)),
+                None => None,
+            };
             total_frames = total_frames
                 .checked_add(count)
                 .ok_or(RenderError::NonContiguous)?;
@@ -188,6 +201,7 @@ impl RenderGraph {
                 ramp: clip.ramp,
                 motion: clip.motion,
                 effect: clip.effect,
+                effect_range,
                 adjust: clip.adjust,
                 focus: MIDDLE,
             });
@@ -1676,6 +1690,7 @@ mod tests {
                 ramp: Default::default(),
                 motion: Default::default(),
                 effect: Default::default(),
+                effect_range: None,
                 adjust: Default::default(),
                 focus: 500,
             }],
@@ -1886,6 +1901,7 @@ mod tests {
                 ramp: Default::default(),
                 motion: Default::default(),
                 effect: Default::default(),
+                effect_range: None,
                 adjust: Default::default(),
                 focus: 500,
             }],

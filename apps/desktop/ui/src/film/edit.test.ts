@@ -90,6 +90,32 @@ test('a cut shows the same pictures as before', () => {
   assert.equal(edit.split(f, 92, () => video), null, 'too near the edge');
 });
 
+test('an effect lasts for a part of a clip and stays on its pictures', () => {
+  const dreamy = edit.change(film(), 'c1', { effect: 'dream' });
+  const at = (f: Film, id = 'c1') => f.clips.find((c) => c.id === id)!;
+  const part = edit.stretchEffect(dreamy, 'c1', 30, 60);
+  assert.deepEqual(at(part).effectPart, { from: 30, frames: 30 });
+  assert.equal(at(edit.stretchEffect(part, 'c1', 0, 90)).effectPart, null, 'all of the clip');
+  assert.deepEqual(at(edit.stretchEffect(part, 'c1', 85, 86)).effectPart, { from: 82, frames: 8 }, 'long enough to be seen');
+  // Another start of the clip: the same pictures have it.
+  assert.deepEqual(at(edit.trim(part, 'c1', 'start', 10, video)).effectPart, { from: 20, frames: 30 });
+  assert.deepEqual(at(edit.trim(part, 'c1', 'end', -45, video)).effectPart, { from: 30, frames: 15 });
+  const gone = at(edit.trim(part, 'c1', 'end', -62, video));
+  assert.deepEqual([gone.effect, gone.effectPart], ['none', null]);
+  // One that reaches the end goes on reaching it.
+  const last = edit.stretchEffect(dreamy, 'c1', 50, 90);
+  assert.deepEqual(at(edit.trim(last, 'c1', 'end', 20, video)).effectPart, { from: 50, frames: 60 });
+  // Twice as fast, half as long.
+  assert.deepEqual(at(edit.setSpeed(part, 'c1', 200, video)).effectPart, { from: 15, frames: 15 });
+  // Both halves of a divided clip have their share.
+  const halves = edit.split(part, 45, () => video)!;
+  assert.deepEqual(at(halves).effectPart, { from: 30, frames: 15 });
+  assert.deepEqual(halves.clips[1]!.effectPart, { from: 0, frames: 15 });
+  const apart = edit.split(part, 70, () => video)!;
+  assert.deepEqual([at(apart).effect, apart.clips[1]!.effect], ['dream', 'none']);
+  assert.equal(at(edit.change(part, 'c1', { effect: 'none' })).effectPart, null);
+});
+
 test('the first clip never starts with a transition', () => {
   const f = film();
   assert.equal(edit.move(f, ['c2'], 0).clips[0]!.transitionFrames, 0);

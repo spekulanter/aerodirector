@@ -57,6 +57,7 @@ fn segment(start: i64) -> RenderSegment {
         ramp: SpeedRamp::None,
         motion: ClipMotion::None,
         effect: ClipEffect::None,
+        effect_range: None,
         adjust: Default::default(),
         focus: MIDDLE,
     }

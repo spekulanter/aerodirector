@@ -402,6 +402,11 @@ pub struct Clip {
     #[serde(default, skip_serializing_if = "is_default")]
     pub effect: ClipEffect,
 
+    /// The part of the clip in which the effect is seen, counted from the start
+    /// of the clip. `None` is the whole clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect_range: Option<SeqRange>,
+
     /// Colour adjustments of this clip, applied before the looks.
     #[serde(default, skip_serializing_if = "is_default")]
     pub adjust: ColorAdjust,
@@ -449,12 +454,51 @@ impl Clip {
             ramp: SpeedRamp::None,
             motion: ClipMotion::None,
             effect: ClipEffect::None,
+            effect_range: None,
             adjust: ColorAdjust::default(),
         }
     }
 
     pub fn duration(&self) -> SeqTime {
         self.seq.saturating_duration()
+    }
+
+    /// Keep the effect on the same pictures after the clip has got another
+    /// start or end: what was at `moved` is its first picture now, and it was
+    /// `before` long. A part that reaches the start or the end of the clip
+    /// goes on reaching it; one that is not there any more takes its effect
+    /// along.
+    pub(crate) fn keep_effect(&mut self, moved: SeqTime, before: SeqTime, frame: i64) {
+        let Some(range) = self.effect_range else {
+            return;
+        };
+        let long = self.duration().0;
+        let place = |at: SeqTime| at.0.saturating_sub(moved.0).clamp(0, long);
+        let start = if range.start == SeqTime::ZERO {
+            0
+        } else {
+            place(range.start)
+        };
+        let end = if range.end == before {
+            long
+        } else {
+            place(range.end)
+        };
+        self.set_effect(
+            self.effect,
+            Some(SeqRange::new(SeqTime(start), SeqTime(end))),
+            frame,
+        );
+    }
+
+    /// Give the clip an effect, `range` of it or all of it. A part too short to
+    /// be seen is no effect.
+    pub fn set_effect(&mut self, effect: ClipEffect, range: Option<SeqRange>, frame: i64) {
+        let whole = SeqRange::new(SeqTime::ZERO, self.duration());
+        let range = range.filter(|r| *r != whole && effect.has_range());
+        let seen = range.is_none_or(|r| r.saturating_duration().0 >= frame * EFFECT_LEAST_FRAMES);
+        self.effect = if seen { effect } else { ClipEffect::None };
+        self.effect_range = range.filter(|_| seen);
     }
 }
 
@@ -831,6 +875,8 @@ pub enum ValidationError {
         "the marked place of {clip} is outside the picture, or the zoom is not from 105 to 300 percent"
     )]
     InvalidMotion { clip: ClipId },
+    #[error("the effect of {clip} has to lie inside the clip and last at least 4 frames")]
+    InvalidEffectRange { clip: ClipId },
     #[error("the speed curve of {clip} is outside its limits")]
     InvalidSpeedCurve { clip: ClipId },
     #[error("{clip} colour adjustment is outside -100 to 100")]
@@ -840,6 +886,9 @@ pub enum ValidationError {
     #[error("finish values are outside their limits")]
     InvalidFinish,
 }
+
+/// An effect has to be seen for at least this many frames.
+const EFFECT_LEAST_FRAMES: i64 = 4;
 
 /// Check every timeline invariant.
 pub fn validate(project: &Project, media: &MediaRegistry) -> Result<(), ValidationError> {
@@ -1014,6 +1063,15 @@ fn validate_clip(
     }
     if !clip.motion.is_valid() {
         return Err(ValidationError::InvalidMotion { clip: id });
+    }
+    if let Some(range) = clip.effect_range {
+        let whole = SeqRange::new(SeqTime::ZERO, clip.duration());
+        let inside = range.start >= whole.start && range.end <= whole.end && range != whole;
+        let even = range.start.is_multiple_of(grid) && range.end.is_multiple_of(grid);
+        let seen = range.saturating_duration().0 >= grid * EFFECT_LEAST_FRAMES;
+        if !clip.effect.has_range() || !inside || !even || !seen {
+            return Err(ValidationError::InvalidEffectRange { clip: id });
+        }
     }
     if !clip.adjust.is_valid() {
         return Err(ValidationError::InvalidClipAdjust { clip: id });

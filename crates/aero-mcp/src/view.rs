@@ -114,6 +114,14 @@ pub fn clips_json(session: &ProjectSession, shots: &[FilmShot]) -> Result<Vec<Va
             }
             if c.effect != ClipEffect::None {
                 row.insert("effect".into(), name_of(c.effect));
+                let frames = |time| rate.seq_to_frame_exact(time);
+                if let Some(range) = c.effect_range
+                    && let (Some(from), Some(to)) = (frames(range.start), frames(range.end))
+                {
+                    let at = s.sequence_first_frame + from;
+                    row.insert("effect_at".into(), seconds(rate, at));
+                    row.insert("effect_seconds".into(), seconds(rate, to - from));
+                }
             }
             match c.motion {
                 ClipMotion::None => {}

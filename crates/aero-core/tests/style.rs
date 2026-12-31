@@ -2,7 +2,7 @@
 //! titles: every one is a validated, undoable edit that survives a save.
 
 use aero_core::{
-    command::{Command, CommandError},
+    command::{Command, CommandError, Edge},
     graphic::Spot,
     history::Branch,
     ids::{ClipId, DraftId, MediaId, ProjectId},
@@ -16,7 +16,7 @@ use aero_core::{
         Bars, ClipEffect, ClipMotion, Closer, CloserWay, ColorAdjust, Finish, SpeedRamp,
         TitleAnimation, TitleDecor, TitleDesign, TitlePosition, TitleRow, TitleStyle,
     },
-    time::{FrameRate, Rational32, SeqTime, SrcTime},
+    time::{FrameRate, Rational32, SeqRange, SeqTime, SrcTime},
 };
 
 /// One frame at 24 fps, in flicks.
@@ -117,6 +117,7 @@ fn every_effect_is_one_undoable_edit_and_survives_a_save() {
         Command::SetEffect {
             clip: ClipId(1),
             effect: ClipEffect::Miniature,
+            range: None,
         },
         Command::SetClipAdjust {
             clip: ClipId(1),
@@ -374,4 +375,66 @@ fn a_title_stays_in_the_picture_and_its_rows_are_short() {
     let old: TitleDesign = serde_json::from_str(r#"{"style":"bold"}"#).unwrap();
     assert_eq!((old.decor, old.spot), (TitleDecor::None, None));
     assert!(!serde_json::to_string(&old).unwrap().contains("decor"));
+}
+
+#[test]
+fn an_effect_lasts_for_a_part_of_a_clip_and_stays_on_its_pictures() {
+    let frames = |from: i64, to: i64| SeqRange::new(SeqTime(from * FRAME), SeqTime(to * FRAME));
+    let set = |effect, range| Command::SetEffect {
+        clip: ClipId(1),
+        effect,
+        range,
+    };
+    let trim = |edge, by: i64| Command::TrimClip {
+        clip: ClipId(1),
+        edge,
+        delta: SeqTime(by * FRAME),
+    };
+    let of = |branch: &Branch, id| {
+        let (_, clip) = branch.project().find_clip(ClipId(id)).unwrap();
+        (clip.effect, clip.effect_range)
+    };
+    let dream = ClipEffect::Dream;
+    let mut film = branch();
+    run(&mut film, vec![set(dream, Some(frames(24, 72)))]).unwrap();
+    assert_eq!(of(&film, 1), (dream, Some(frames(24, 72))));
+    let saved = canonical_bytes(film.project());
+    assert_eq!(&from_canonical_bytes(&saved).unwrap(), film.project());
+
+    // Another start of the clip: the same pictures have it.
+    run(&mut film, vec![trim(Edge::In, 12)]).unwrap();
+    assert_eq!(of(&film, 1), (dream, Some(frames(12, 60))));
+    run(&mut film, vec![trim(Edge::Out, -34)]).unwrap();
+    assert_eq!(of(&film, 1), (dream, Some(frames(12, 50))));
+    // It reaches the end now and goes on reaching it.
+    run(&mut film, vec![trim(Edge::Out, 10)]).unwrap();
+    assert_eq!(of(&film, 1), (dream, Some(frames(12, 60))));
+    // Both halves have their share; one without it has no effect.
+    let split = |at: i64, new: u64| Command::SplitClip {
+        clip: ClipId(if new == 2 { 1 } else { 2 }),
+        at: SeqTime(at * FRAME),
+        new_clip_id: ClipId(new),
+    };
+    run(&mut film, vec![split(30, 2)]).unwrap();
+    assert_eq!(of(&film, 1), (dream, Some(frames(12, 30))));
+    assert_eq!(of(&film, 2), (dream, None), "all of the second half");
+    run(&mut film, vec![trim(Edge::Out, -18)]).unwrap();
+    assert_eq!(of(&film, 1), (ClipEffect::None, None));
+
+    // All of the clip needs no part, and impossible parts are refused.
+    let mut film = branch();
+    run(&mut film, vec![set(dream, Some(frames(0, 96)))]).unwrap();
+    assert_eq!(of(&film, 1), (dream, None));
+    for (effect, range) in [
+        (dream, frames(24, 97)),
+        (dream, frames(-1, 50)),
+        (dream, frames(24, 27)),
+        (dream, SeqRange::new(SeqTime(1), SeqTime(40 * FRAME))),
+        (ClipEffect::None, frames(24, 72)),
+        (ClipEffect::Pulse, frames(24, 72)),
+    ] {
+        let refused = run(&mut film, vec![set(effect, Some(range))]);
+        assert!(refused.is_err(), "{effect:?} {range:?}");
+    }
+    assert_eq!(of(&film, 1), (dream, None));
 }

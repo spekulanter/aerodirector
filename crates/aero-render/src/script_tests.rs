@@ -38,6 +38,7 @@ pub(crate) fn segment(index: i64, transition: u64) -> RenderSegment {
         ramp: SpeedRamp::None,
         motion: ClipMotion::None,
         effect: ClipEffect::None,
+        effect_range: None,
         adjust: ColorAdjust::default(),
         focus: 500,
     }
@@ -286,6 +287,34 @@ fn effects_need_frames_outside_the_graphics_card() {
             Err(RenderError::IncompatibleDecodeMode(DecodeMode::Cuda))
         ));
     }
+}
+
+#[test]
+fn an_effect_in_a_part_of_a_clip_is_blended_with_the_plain_picture() {
+    let filters = |range, next: u64| {
+        let mut first = segment(0, 0);
+        first.effect = ClipEffect::Dream;
+        first.effect_range = range;
+        let graph = graph(vec![first, segment(1, next)]);
+        filter_script(
+            &graph,
+            &media(false),
+            &Anywhere,
+            RenderSettings::Export1080p,
+            AudioMode::Silent,
+        )
+        .unwrap()
+    };
+    let long = segment(0, 0).frame_count;
+    let whole = filters(None, 0);
+    let inside = filters(Some((6, long - 6)), 0);
+    assert_eq!(whole.matches("transition=fade").count(), 0);
+    assert_eq!(inside.matches("transition=fade").count(), 2);
+    assert!(inside.contains(&format!("trim=start_frame=6:end_frame={}", long - 6)));
+    // A part that reaches the end goes on under the next transition.
+    let last = filters(Some((6, long)), 5);
+    assert!(last.contains(&format!("trim=start_frame=6:end_frame={}", long + 5)));
+    assert!(!last.contains("[ec0]"));
 }
 
 #[test]

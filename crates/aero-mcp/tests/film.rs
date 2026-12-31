@@ -415,6 +415,29 @@ async fn edits_come_in_batches_that_happen_whole_or_not_at_all() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_effect_can_last_for_a_part_of_a_clip() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let (uri, ct) = start(real_host()).await;
+    let c = client(&uri).await;
+    let made = json!({"steps": [
+        {"do": "add", "shot": "S1-01", "seconds": 1, "from": 0},
+        {"do": "add", "shot": "S1-01", "seconds": 2, "from": 1},
+        {"do": "effect", "clip": "c2", "effect": "dream", "at": 1.4, "seconds": 1},
+    ]});
+    good(&c, "edit_film", made).await;
+    let film = good(&c, "get_project", json!({})).await;
+    let clip = &film["clips"][1];
+    assert_eq!(clip["effect"], "dream", "{film}");
+    assert_eq!(
+        (&clip["effect_at"], &clip["effect_seconds"]),
+        (&json!(1.4), &json!(1))
+    );
+    ct.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_check_finds_what_is_wrong_with_a_film() {
     if !has_ffmpeg() {
         return;

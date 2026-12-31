@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { halves, hits, view, WAYS } from './effects.ts';
+import { halves, hits, view, WAYS, effectNow } from './effects.ts';
 import type { Closer } from './effects.ts';
 
 const rate = { num: 30, den: 1 };
@@ -76,4 +76,17 @@ test('a divided clip goes to its place once', () => {
   const ways = (way: Closer['way']) => halves({ to: { ...place, way } }).map((m) => (typeof m === 'string' ? m : m.to.way));
   assert.deepEqual([ways('in'), ways('out'), ways('return')], [['in', 'stay'], ['stay', 'out'], ['in', 'out']]);
   assert.deepEqual(halves('push_in'), ['push_in', 'push_in']);
+});
+
+test('an effect comes and goes softly inside a clip and at once at its edges', () => {
+  const thirty = { num: 30, den: 1 };
+  const at = (local: number, part: { from: number; frames: number } | null) => effectNow(part, local, 90, 100, thirty);
+  assert.deepEqual(at(0, null), { part: 0, seconds: 0, strength: 1 });
+  assert.equal(at(99, null).part, 1, 'under the next transition too');
+  const inside = { from: 30, frames: 45 };
+  assert.deepEqual([29, 30, 36, 42, 63, 69, 75].map((f) => at(f, inside).strength), [0, 0, 0.5, 1, 1, 0.5, 0]);
+  assert.equal(at(30, inside).part, 0);
+  assert.equal(at(74, inside).part, 1);
+  // A part that reaches the end of the clip goes on under the next transition.
+  assert.equal(at(99, { from: 30, frames: 60 }).strength, 1);
 });

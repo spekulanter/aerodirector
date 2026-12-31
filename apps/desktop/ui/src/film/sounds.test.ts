@@ -18,7 +18,7 @@ const videos: Video[] = [1, 2].map((id) => ({
 }));
 const video = (id: number) => videos.find((v) => v.id === id);
 const clip = (id: string, values: Partial<Clip> = {}): Clip => ({
-  id, video: 1, shot: null, from: 100, frames: 30, percent: 100, ramp: 'none', motion: 'none', effect: 'none',
+  id, video: 1, shot: null, from: 100, frames: 30, percent: 100, ramp: 'none', motion: 'none', effect: 'none', effectPart: null,
   transition: 'none', transitionFrames: 0, look: 'none', adjust: NO_ADJUST, protected: false, ...values,
 });
 /** Three seconds; every clip shows frames 100 to 130 of the video. */

@@ -14,6 +14,7 @@
     { "id": "tools", "name": "Nástroje osi", "in": ["studio"], "what": "Rozdeliť záber, kopírovať, vložiť, odstrániť. Magnet prichytáva strihy na rytmus hudby, vpravo je priblíženie osi." },
     { "id": "row-titles", "name": "Nápisy", "in": ["studio"], "row": true, "what": "Názov filmu a texty v obraze. Ťahaním ich posunieš, ťahaním za kraj predĺžiš." },
     { "id": "row-graphics", "name": "Grafika", "in": ["studio"], "row": true, "what": "Značky, šípky a popisy, ktoré sa držia miesta v obraze." },
+    { "id": "row-effects", "name": "Efekty", "in": ["studio"], "row": true, "what": "Efekt každého záberu. Ťahaním za kraj ho skrátiš alebo predĺžiš, ťahaním za stred ho v zábere posunieš. Delete odstráni len efekt, záber ostane." },
     { "id": "row-video", "name": "Video", "in": ["studio"], "row": true, "what": "Zábery idú za sebou zľava doprava. Ťahaním ich presunieš, ťahaním za kraj skrátiš. Krúžok medzi nimi je prechod, zvislou čiarkou na jeho konci mu ťahaním zmeníš dĺžku." },
     { "id": "row-music", "name": "Hudba", "in": ["studio"], "row": true, "what": "Hudba filmu. Ťahaním bielej čiary meníš hlasitosť, čiarky pod ňou sú údery rytmu." },
     { "id": "row-sounds", "name": "Zvuky", "in": ["studio"], "row": true, "what": "Modré sú zvuky k videu: auto, vtáky, voda. Fialové sú švihy a údery na strihoch. Každý sa drží svojho záberu alebo strihu a chodí s ním." },
@@ -168,7 +169,8 @@
       "id": "effects", "group": 4, "ask": "Pridať efekt, zoom alebo pohyb", "words": "priblizenie miniatura svetlo hotove efekty",
       "steps": [
         { "place": "library", "open": { "library": "effects", "clip": true }, "do": "Klikni na efekt a uvidíš ho na svojom zábere." },
-        { "place": "row-video", "do": "Potiahni ho na záber, na ktorý má ísť. Prechod potiahni na strih medzi zábermi." }
+        { "place": "row-video", "do": "Potiahni ho na záber, na ktorý má ísť. Prechod potiahni na strih medzi zábermi." },
+        { "place": "row-effects", "do": "Efekt platí pre celý záber. Keď ho chceš len na kúsok, potiahni v riadku Efekty jeho kraj." }
       ]
     },
     {

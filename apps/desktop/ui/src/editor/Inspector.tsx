@@ -11,8 +11,9 @@ import type { Thing } from '../film/trial.ts';
 import { useThing } from '../ui/drag.tsx';
 import { clipAt } from '../film/model.ts';
 import type { Clip, FilmStyle, Title, TitleDecor, TitleRow, Video } from '../film/model.ts';
-import { arriving, change, changeAll, changeTitle, remove, setSpeed, slip, slowest, trim } from '../film/edit.ts';
+import { arriving, change, changeAll, changeTitle, effectSpan, remove, setSpeed, SHORTEST_EFFECT, slip, slowest, stretchEffect, trim } from '../film/edit.ts';
 import { joinRange } from '../film/effects.ts';
+import { hasPart } from '../player/effects.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import type { ColorAdjust, Look } from '../player/grade.ts';
 import { secondsText } from '../player/clock.ts';
@@ -89,6 +90,29 @@ export function LookGrid({ value, picture, onChange, thing }: {
   );
 }
 
+/** In which part of the clip its effect is seen. */
+function EffectTime({ clip }: { clip: Clip }) {
+  const { film, apply } = useFilm();
+  if (!hasPart(clip.effect) || clip.frames < 2 * SHORTEST_EFFECT) return null;
+  const [from, to] = effectSpan(clip);
+  const text = (frames: number) => secondsText(frames, film.rate);
+  const put = (start: number, end: number) => apply('Trvanie efektu', (f) => stretchEffect(f, clip.id, start, end), { join: true });
+  return (
+    <>
+      <Slider label="Začiatok efektu" min={0} max={clip.frames - SHORTEST_EFFECT} value={from} text={text} onChange={(v) => put(v, Math.min(clip.frames, v + to - from))} />
+      <Slider
+        label="Dĺžka efektu"
+        min={SHORTEST_EFFECT}
+        max={clip.frames}
+        neutral={clip.frames}
+        value={to - from}
+        text={text}
+        onChange={(v) => put(Math.min(from, clip.frames - v), Math.min(from, clip.frames - v) + v)}
+      />
+    </>
+  );
+}
+
 function ClipPanel({ clip, source }: { clip: Clip; source: Video }) {
   const { film, video, apply, shot, rate, part: tab, openPart: setTab } = useFilm();
   const seconds = (frames: number) => secondsText(frames, film.rate);
@@ -149,6 +173,7 @@ function ClipPanel({ clip, source }: { clip: Clip; source: Video }) {
           <SpeedEditor clip={clip} least={least} onChange={(ramp) => set('Priebeh rýchlosti', { ramp })} />
           <MotionPick value={clip.motion} clip={clip.id} onChange={(motion) => set('Pohyb obrazu', { motion })} />
           <Pick label="Efekt" value={clip.effect} options={choices(effects)} onChange={(effect) => set('Efekt', { effect })} />
+          <EffectTime clip={clip} />
           <Slider
             label="Odkiaľ z videa"
             min={0}

@@ -9,6 +9,7 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 ### Pridané
 - **Štyri nové závery s Mini 3**, všetky v 4K. Pre ostatné drony pribudnú v ďalších verziách. **Z objektívu:** tvoj posledný záber sa zmenší do objektívu, kamera z neho vyletí, dron sa zloží a svetlá zhasnú. **Kufrík:** dron sa zloží, klesne do kufríka a veko sa zatvorí. **Pristátie:** dron dosadne do svetelného kruhu a vrtule sa zastavia. **Do západu:** dron odletí ponad more do zapadajúceho slnka.
 - **Dĺžku prechodu zmeníš ťahaním.** V Štúdiu má prechod na časovej osi na konci zvislú čiarku. Potiahni ju a prechod predĺžiš alebo skrátiš, čas pritom vidíš. Najdlhší môže byť do polovice kratšieho z oboch záberov.
+- **Efekt len na časť záberu.** Štúdio má nový riadok Efekty. Ťahaním za kraj efekt skrátiš alebo predĺžiš, ťahaním za stred ho v zábere posunieš. Vnútri záberu mäkko nabehne a doznie. Vie to aj AI.
 
 ### Zmenené
 - **Nová úvodná obrazovka.** V strede je veľký objektív a v ňom potichu bežia zábery z tvojho filmu, záber po zábere. Krúžok okolo neho je celý film a svieti v ňom záber, ktorý práve vidíš. Pod ním je názov, **Pokračovať** a **Nový film**, nižšie tvoje ostatné filmy: klik ich ukáže v objektíve, ďalší klik ich otvorí. Videá z dronu môžeš pustiť kamkoľvek do okna.

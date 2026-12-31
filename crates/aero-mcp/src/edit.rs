@@ -14,7 +14,7 @@ use aero_core::{
         MAX_TITLE_ROWS, SpeedCurve, SpeedRamp, THEME_FONTS, TitleAnimation, TitleColor, TitleDecor,
         TitleDesign, TitlePosition, TitleRow, TitleSize, TitleStyle,
     },
-    time::{FrameRate, Rational32, SeqTime},
+    time::{FrameRate, Rational32, SeqRange, SeqTime},
 };
 use aero_planner::{FilmShot, PlannedAccent, eaten, next_clip_id};
 use aero_render::soundtrack::{cut_ms, music_span};
@@ -467,9 +467,11 @@ impl Desk<'_> {
             }
             "effect" => {
                 let clip = self.clip(step)?;
+                let effect = clip_effect(needed(&step.effect, "effect")?)?;
                 vec![EditRequest::SetEffect {
                     clip_id: clip.clip_id,
-                    effect: clip_effect(needed(&step.effect, "effect")?)?,
+                    effect,
+                    range: self.effect_range(step, &clip)?,
                 }]
             }
             "transition" => {
@@ -613,13 +615,37 @@ impl Desk<'_> {
         if let Some(effect) = &step.effect {
             let effect = clip_effect(effect)?;
             if effect != ClipEffect::None {
-                out.push(EditRequest::SetEffect { clip_id, effect });
+                out.push(EditRequest::SetEffect {
+                    clip_id,
+                    effect,
+                    range: None,
+                });
             }
         }
         if step.transition.is_some() {
             out.push(self.transition(step, clip_id)?);
         }
         Ok(out)
+    }
+
+    /// The part of a clip that `at` and `seconds` mean, `None` for all of it.
+    fn effect_range(&self, step: &Step, clip: &TimelineClip) -> Result<Option<SeqRange>, String> {
+        if step.at.is_none() && step.seconds.is_none() {
+            return Ok(None);
+        }
+        let rate = self.rate();
+        let start = match step.at {
+            Some(at) => SeqTime(time(rate, at)?.0 - clip.sequence_start.0),
+            None => SeqTime::ZERO,
+        };
+        let end = match step.seconds {
+            Some(length) => SeqTime((start.0 + time(rate, length)?.0).min(clip.duration.0)),
+            None => clip.duration,
+        };
+        if start.0 < 0 || start.0 >= clip.duration.0 {
+            return Err("at is film time and has to fall into the clip".into());
+        }
+        Ok(Some(SeqRange::new(start, end)))
     }
 
     fn trim(&self, step: &Step) -> Result<Vec<EditRequest>, String> {

@@ -57,6 +57,33 @@ test('the end of a transition is dragged on the timeline', async () => {
   await waitFor(() => expect(text()).toBe(before));
 });
 
+test('an effect gets a lane where it is made shorter, moved and taken away', async () => {
+  const user = await studio();
+  const block = () => within(lanes()).queryByRole('button', { name: /^Efekt: / });
+  const count = lanes().querySelectorAll('.clip').length;
+  const second = within(lanes()).getByRole('button', { name: /^Záber 2/ });
+  fireEvent.pointerDown(second, { button: 0, clientX: 300 });
+  fireEvent.pointerUp(window, { clientX: 300 });
+  await user.selectOptions(await screen.findByRole('combobox', { name: 'Efekt' }), 'Snový svit');
+  const whole = parseFloat(block()!.style.width);
+  const start = parseFloat(block()!.style.left);
+  const pull = (what: Element, by: number) => {
+    fireEvent.pointerDown(what, { button: 0, clientX: 500 });
+    fireEvent.pointerMove(window, { clientX: 500 + by });
+    fireEvent.pointerUp(window, { clientX: 500 + by });
+  };
+  pull(block()!.querySelector('.edge.end')!, -whole / 2);
+  await waitFor(() => expect(parseFloat(block()!.style.width)).toBeLessThan(whole * 0.7));
+  const short = parseFloat(block()!.style.width);
+  pull(block()!, whole / 4);
+  await waitFor(() => expect(parseFloat(block()!.style.left)).toBeGreaterThan(start));
+  expect(parseFloat(block()!.style.width)).toBeCloseTo(short, 0);
+  // The effect goes, its clip stays.
+  fireEvent.keyDown(block()!, { key: 'Delete' });
+  await waitFor(() => expect(block()).toBeNull());
+  expect(lanes().querySelectorAll('.clip')).toHaveLength(count);
+});
+
 test('the grip of a clip carries it to another place', async () => {
   const user = await open();
   await user.click(clips()[0]!);

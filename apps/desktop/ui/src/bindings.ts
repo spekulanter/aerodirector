@@ -1145,9 +1145,6 @@ export type AiSettings = { base_url: string; model: string;
  */
 has_key: boolean }
 export type ApiError = { code: string; message: string }
-/**
- * One shot of the film. Shots follow each other without gaps.
- */
 export type ArrangedClip = { clip_id: string; media_id: string;
 /**
  * First frame, counted in the video.
@@ -1156,7 +1153,11 @@ from: number;
 /**
  * Length, counted in frames of the film.
  */
-frames: number; speed_pct: number; ramp: SpeedRamp; motion: ClipMotion; effect: ClipEffect; look: CreativeLook; adjust: ColorAdjust; transition_frames: number; transition_kind: TransitionKind; protected: boolean }
+frames: number; speed_pct: number; ramp: SpeedRamp; motion: ClipMotion; effect: ClipEffect;
+/**
+ * The part of the clip with the effect, `None` for all of it.
+ */
+effect_part?: ArrangedPart | null; look: CreativeLook; adjust: ColorAdjust; transition_frames: number; transition_kind: TransitionKind; protected: boolean }
 export type ArrangedMusic = { file_path: string; volume_db: number;
 /**
  * Milliseconds into the track where the film starts.
@@ -1166,6 +1167,11 @@ start_ms: number;
  * Cuts, volume curve and fades.
  */
 shape?: MusicShape }
+/**
+ * One shot of the film. Shots follow each other without gaps.
+ * A part of a clip, in frames of the film from the start of the clip.
+ */
+export type ArrangedPart = { from: number; frames: number }
 export type ArrangedTitle = { clip_id: string; text: string; design: TitleDesign;
 /**
  * Frames of the film.
@@ -1187,7 +1193,7 @@ export type Bars = "none" |
 "cinema"
 export type ClipColours = { clip_id: string; adjust: ColorAdjust }
 /**
- * Something that happens to the picture for the whole clip.
+ * Something that happens to the picture, for the whole clip or a part of it.
  */
 export type ClipEffect = "none" |
 /**
@@ -1454,7 +1460,11 @@ export type EditRequest = { type: "append"; clip_id: string; media_id: string; s
 /**
  * Set the slow digital camera move of one clip.
  */
-{ type: "set_motion"; clip_id: string; motion: ClipMotion } | { type: "set_effect"; clip_id: string; effect: ClipEffect } |
+{ type: "set_motion"; clip_id: string; motion: ClipMotion } |
+/**
+ * Give a clip an effect, for `range` of it (from its start) or all of it.
+ */
+{ type: "set_effect"; clip_id: string; effect: ClipEffect; range?: SeqRange | null } |
 /**
  * Set the colour adjustments of one clip.
  */
@@ -2375,7 +2385,12 @@ export type TimelineClip = { clip_id: string; media_id: string; sequence_start: 
 /**
  * Constant playback speed in percent (100 = normal).
  */
-speed_pct: number; protected: boolean; muted: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number; transition_kind: TransitionKind; look?: CreativeLook; ramp?: SpeedRamp; motion?: ClipMotion; effect: ClipEffect; adjust?: ColorAdjust }
+speed_pct: number; protected: boolean; muted: boolean; audio_gain_db: number; audio_fade_in: number; audio_fade_out: number; transition_in_frames: number; transition_kind: TransitionKind; look?: CreativeLook; ramp?: SpeedRamp; motion?: ClipMotion; effect: ClipEffect;
+/**
+ * The part of the clip with the effect, from the start of the clip;
+ * `None` for all of it.
+ */
+effect_range?: SeqRange | null; adjust?: ColorAdjust }
 export type TimelineTitle = { clip_id: string; text: string; design: TitleDesign; sequence_start: number; duration: number; protected: boolean }
 export type TimelineView = { clips: TimelineClip[]; titles?: TimelineTitle[]; style?: FilmStyle; sounds?: Sound[]; graphics?: Graphic[]; pinned_ranges: PinnedRange[]; source_rules: SourceRule[] }
 /**

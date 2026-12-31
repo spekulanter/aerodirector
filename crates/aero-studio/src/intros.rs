@@ -828,6 +828,7 @@ fn clip(clip_id: ClipId, media_id: MediaId, frames: u32) -> ArrangedClip {
         ramp: SpeedRamp::None,
         motion: ClipMotion::None,
         effect: ClipEffect::None,
+        effect_part: None,
         look: CreativeLook::None,
         adjust: ColorAdjust::default(),
         transition_frames: 0,

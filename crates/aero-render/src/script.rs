@@ -108,14 +108,8 @@ fn grade(graph: &RenderGraph, segment: &RenderSegment, role: MediaRole) -> Grade
             100,
         );
     }
-    let mut adjust = segment.adjust;
-    if segment.effect == ClipEffect::Miniature {
-        // Models are painted in strong colours.
-        adjust.saturation = adjust.saturation.saturating_add(28).min(100);
-        adjust.contrast = adjust.contrast.saturating_add(12).min(100);
-    }
     Grade::new(
-        adjust,
+        segment.adjust,
         segment.look,
         graph.adjust,
         graph.look,
@@ -293,13 +287,20 @@ pub(crate) fn build_part(
                 hits: &effects::hits(&beats, first, segment.frame_count + tail, graph.frame_rate),
             };
             let mut chain = picture_chain(segment, video, &style, tail, table.as_deref(), &shown);
-            if let Some(more) = effects::finish(segment.effect, i, &shown, &mut files) {
+            let part = effects::Part::of(segment, tail, graph.frame_rate);
+            let seen = Shown {
+                frames: part.frames(),
+                ..shown
+            };
+            if let Some(more) = effects::finish(segment.effect, i, &seen, &mut files) {
                 // A second picture inside an effect leaves another time base, and a
                 // blend refuses clips that count time in different ways.
+                let base = format!("settb={}/{}", graph.frame_rate.den, graph.frame_rate.num);
                 chain.push_str(&format!(
-                    ",{more},settb={}/{}",
-                    graph.frame_rate.den, graph.frame_rate.num
+                    ",{}",
+                    part.apply(i, &format!("{more},{base}"), &shown)
                 ));
+                chain.push_str(&format!(",{base}"));
             }
             chain
         };

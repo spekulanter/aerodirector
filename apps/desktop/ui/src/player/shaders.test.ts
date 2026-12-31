@@ -29,7 +29,7 @@ test('programs stay small, because a card needs long for a big one', () => {
       const text = fragment(family, effects);
       assert.ok(text.startsWith('#version 300 es'));
       // Both kinds meet only where two different effects blend into each other.
-      assert.ok(text.length < (effects === (LIGHT | COLOUR) ? 9000 : 7600), `${family} has ${text.length} letters`);
+      assert.ok(text.length < (effects === (LIGHT | COLOUR) ? 9700 : 8300), `${family} has ${text.length} letters`);
       // A blur in every picture is what costs the most.
       assert.equal(text.includes('vec3 softB('), (effects & LIGHT) > 0 || family === 'blur', family);
       // Each picture is looked at in one place, or once in a loop.

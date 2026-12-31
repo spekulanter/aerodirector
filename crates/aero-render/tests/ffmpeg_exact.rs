@@ -176,6 +176,7 @@ fn ffmpeg_dissolve_preserves_model_frame_count() {
         ramp: Default::default(),
         motion: Default::default(),
         effect: Default::default(),
+        effect_range: None,
         adjust: Default::default(),
         focus: 500,
     };
@@ -285,6 +286,7 @@ fn ffmpeg_dissolve_after_a_plain_cut_keeps_matching_timebases() {
         ramp: Default::default(),
         motion: Default::default(),
         effect: Default::default(),
+        effect_range: None,
         adjust: Default::default(),
         focus: 500,
     };
@@ -423,6 +425,7 @@ fn ffmpeg_background_music_filter_graph_exports_video_and_mixed_audio() {
                 ramp: Default::default(),
                 motion: Default::default(),
                 effect: Default::default(),
+                effect_range: None,
                 adjust: Default::default(),
                 focus: 500,
             })
@@ -591,6 +594,7 @@ fn ffmpeg_cut_reorder_is_frame_exact() {
             ramp: Default::default(),
             motion: Default::default(),
             effect: Default::default(),
+            effect_range: None,
             adjust: Default::default(),
             focus: 500,
         });
@@ -733,6 +737,7 @@ fn ffmpeg_5994_source_conforms_to_2997_sequence_duration() {
         ramp: Default::default(),
         motion: Default::default(),
         effect: Default::default(),
+        effect_range: None,
         adjust: Default::default(),
         focus: 500,
     };
@@ -866,6 +871,7 @@ fn ffmpeg_deep_seek_is_frame_exact() {
         ramp: Default::default(),
         motion: Default::default(),
         effect: Default::default(),
+        effect_range: None,
         adjust: Default::default(),
         focus: 500,
     };
@@ -1006,6 +1012,7 @@ fn export_ramp(
         ramp,
         motion: Default::default(),
         effect: Default::default(),
+        effect_range: None,
         adjust: Default::default(),
         focus: 500,
     };
@@ -1299,6 +1306,7 @@ fn ffmpeg_renders_every_transition_and_look() {
             ramp: Default::default(),
             motion: Default::default(),
             effect: Default::default(),
+            effect_range: None,
             adjust: Default::default(),
             focus: 500,
         };
@@ -1465,6 +1473,7 @@ fn the_camera_goes_to_the_marked_place() {
                 quick,
             }),
             effect: Default::default(),
+            effect_range: None,
             adjust: Default::default(),
             focus: 500,
         })
@@ -1581,6 +1590,7 @@ fn one_picture_is_the_frame_of_the_export() {
         .into_iter()
         .zip((0..).step_by(45))
         .map(|((kind, blend), first)| RenderSegment {
+            effect_range: None,
             clip_id: ClipId(1 + first as u64),
             media_id: MediaId(1),
             source_in: ExactTime::new(i128::from(first * 2), 30).unwrap(),

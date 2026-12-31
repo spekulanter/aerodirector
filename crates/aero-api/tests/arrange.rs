@@ -1,7 +1,7 @@
 //! The whole film in one piece, the way the editor hands it over.
 use aero_api::{
-    ArrangedClip, ArrangedMusic, ArrangedTitle, Arrangement, EditRequest, MediaDescriptor,
-    MediaRole, ProjectSession, Resolution, SessionError,
+    ArrangedClip, ArrangedMusic, ArrangedPart, ArrangedTitle, Arrangement, EditRequest,
+    MediaDescriptor, MediaRole, ProjectSession, Resolution, SessionError,
 };
 use aero_core::{
     graphic::{Graphic, GraphicKind, GraphicPlace},
@@ -10,8 +10,11 @@ use aero_core::{
     model::{CreativeLook, TransitionKind},
     sound::{MusicPart, MusicShape, Sound, SoundPlace, VolumePoint},
     source::ExactTime,
-    style::{ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign, TitlePosition, TitleStyle},
-    time::{FrameRate, Rational32, SeqTime, SrcTime},
+    style::{
+        ClipEffect, ClipMotion, ColorAdjust, Finish, SpeedRamp, TitleDesign, TitlePosition,
+        TitleStyle,
+    },
+    time::{FrameRate, Rational32, SeqRange, SeqTime, SrcTime},
 };
 
 fn session() -> ProjectSession {
@@ -61,6 +64,7 @@ fn shot(id: u64, media: u64, from: u32, frames: u32) -> ArrangedClip {
         ramp: SpeedRamp::None,
         motion: ClipMotion::None,
         effect: Default::default(),
+        effect_part: None,
         look: CreativeLook::None,
         adjust: ColorAdjust::default(),
         transition_frames: 0,
@@ -417,4 +421,26 @@ fn sounds_and_the_shape_of_the_music_are_part_of_the_film() {
         frame: 0,
     };
     assert!(s.arrange(rev, &wanted).is_err());
+}
+
+#[test]
+fn an_effect_on_a_part_of_a_shot_comes_back_as_it_was_given() {
+    let mut s = session();
+    let mut dreamy = shot(1, 1, 100, 60);
+    dreamy.effect = ClipEffect::Dream;
+    dreamy.effect_part = Some(ArrangedPart {
+        from: 15,
+        frames: 30,
+    });
+    let wanted = film(vec![dreamy, shot(2, 1, 300, 45)]);
+    let rev = s.arrange(Rev(0), &wanted).unwrap();
+    let frame = FrameRate::Fps29_97.frame_flicks();
+    let clips = s.timeline_view().unwrap().clips;
+    assert_eq!(
+        clips[0].effect_range,
+        Some(SeqRange::new(SeqTime(15 * frame), SeqTime(45 * frame)))
+    );
+    assert_eq!(clips[1].effect_range, None);
+    // The same film again is no step at all.
+    assert_eq!(s.arrange(rev, &wanted).unwrap(), rev);
 }

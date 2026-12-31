@@ -75,6 +75,12 @@ export interface OwnRamp {
 export type Ramp = ReadyRamp | OwnRamp;
 export const isOwnRamp = (ramp: Ramp): ramp is OwnRamp => typeof ramp !== 'string';
 
+/** A part of a clip, in frames of the film. */
+export interface ClipStretch {
+  from: number;
+  frames: number;
+}
+
 export interface Clip {
   id: string;
   video: number;
@@ -88,6 +94,8 @@ export interface Clip {
   ramp: Ramp;
   motion: Motion;
   effect: Effect;
+  /** The part of the clip with the effect, from its start; null for all of it. */
+  effectPart: ClipStretch | null;
   transition: Transition;
   transitionFrames: number;
   look: Look;

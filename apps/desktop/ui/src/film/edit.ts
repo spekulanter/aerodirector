@@ -1,7 +1,7 @@
 // Changes of the film, each from one whole film to the next. The film has no
 // gaps: what comes after a clip follows it.
 
-import { halves } from '../player/effects.ts';
+import { halves, hasPart } from '../player/effects.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import { filmFrames, placed } from './model.ts';
 import { joinPart } from './sounds.ts';
@@ -10,15 +10,49 @@ import type { Clip, Film, FilmSound, Graphic, Shot, Title, TitleAnimation, Title
 /** Shortest clip that can still be grabbed and seen. */
 export const SHORTEST = 6;
 export const SHORTEST_TITLE = 15;
+/** Shortest part of a clip in which an effect can be seen. */
+export const SHORTEST_EFFECT = 8;
 
 function withClip(film: Film, id: string, change: (clip: Clip) => Clip): Film {
   return { ...film, clips: film.clips.map((c) => (c.id === id ? tidy(change(c)) : c)) };
 }
 
-/** A transition cannot be longer than its clip. */
+/** A transition cannot be longer than its clip, and an effect lies inside it. */
 function tidy(clip: Clip): Clip {
   const most = Math.floor(clip.frames / 2);
-  return clip.transitionFrames > most ? { ...clip, transitionFrames: most } : clip;
+  const kept = clip.transitionFrames > most ? { ...clip, transitionFrames: most } : clip;
+  const part = kept.effectPart;
+  if (!part) return kept;
+  if (!hasPart(kept.effect)) return { ...kept, effectPart: null };
+  const from = Math.max(0, part.from);
+  const to = Math.min(kept.frames, part.from + part.frames);
+  if (from === 0 && to === kept.frames) return { ...kept, effectPart: null };
+  if (to - from < SHORTEST_EFFECT) return { ...kept, effect: 'none', effectPart: null };
+  return from === part.from && to - from === part.frames ? kept : { ...kept, effectPart: { from, frames: to - from } };
+}
+
+/** The effect stays on its pictures when a clip gets another start or end: what
+ * was in frame `moved` is the first picture now. A part that reaches the start
+ * or the end goes on reaching it. */
+function keepEffect(old: Clip, now: Clip, moved: number): Clip {
+  const part = old.effectPart;
+  if (!part) return now;
+  const end = part.from + part.frames;
+  const from = part.from === 0 ? 0 : part.from - moved;
+  const to = end === old.frames ? now.frames : end - moved;
+  return tidy({ ...now, effectPart: { from, frames: to - from } });
+}
+
+/** The frames of a clip in which its effect is seen. */
+export const effectSpan = ({ effectPart: part, frames }: Clip): [number, number] => (part ? [part.from, part.from + part.frames] : [0, frames]);
+
+/** Show the effect of a clip only from one of its frames to another. */
+export function stretchEffect(film: Film, id: string, from: number, to: number): Film {
+  return withClip(film, id, (clip) => {
+    const start = Math.min(clip.frames - SHORTEST_EFFECT, Math.max(0, Math.round(from)));
+    const end = Math.max(start + SHORTEST_EFFECT, Math.min(clip.frames, Math.round(to)));
+    return clip.frames < 2 * SHORTEST_EFFECT ? clip : { ...clip, effectPart: { from: start, frames: end - start } };
+  });
 }
 
 /** Frames of the video that `frames` of the film use at this speed. */
@@ -46,7 +80,7 @@ export function trim(film: Film, id: string, edge: 'start' | 'end', by: number, 
   return withClip(film, id, (clip) => {
     if (edge === 'end') {
       const frames = Math.min(longest(film, clip, video), Math.max(SHORTEST, clip.frames + by));
-      return { ...clip, frames };
+      return keepEffect(clip, { ...clip, frames }, 0);
     }
     // The start moves in the video and the clip gets shorter or longer.
     const step = (film: Film, n: number) => usedFrames(film, video, Math.abs(n), clip.percent) * Math.sign(n);
@@ -54,7 +88,7 @@ export function trim(film: Film, id: string, edge: 'start' | 'end', by: number, 
       (clip.from * 100 * film.rate.num * video.rate.den) / (clip.percent * video.rate.num * film.rate.den),
     );
     const moved = Math.min(clip.frames - SHORTEST, Math.max(least, by));
-    return { ...clip, from: Math.max(0, clip.from + step(film, moved)), frames: clip.frames - moved };
+    return keepEffect(clip, { ...clip, from: Math.max(0, clip.from + step(film, moved)), frames: clip.frames - moved }, moved);
   });
 }
 
@@ -109,8 +143,8 @@ export function split(film: Film, frame: number, video: (id: number) => Video | 
   const source = video(clip.video);
   if (!source || local < SHORTEST || clip.frames - local < SHORTEST) return null;
   const [before, after] = halves(clip.motion);
-  const first = tidy({ ...clip, frames: local, motion: before });
-  const second: Clip = {
+  const first = keepEffect(clip, tidy({ ...clip, effectPart: null, frames: local, motion: before }), 0);
+  const second: Clip = keepEffect(clip, {
     ...clip,
     motion: after,
     id: nextId(film),
@@ -118,7 +152,7 @@ export function split(film: Film, frame: number, video: (id: number) => Video | 
     frames: clip.frames - local,
     transition: 'none',
     transitionFrames: 0,
-  };
+  }, local);
   const clips = [...film.clips];
   clips.splice(index, 1, first, second);
   return { ...film, clips };
@@ -139,6 +173,7 @@ export function clipOf(film: Film, shot: Pick<Shot, 'id' | 'video' | 'from' | 'f
     ramp: 'none',
     motion: 'none',
     effect: 'none',
+    effectPart: null,
     transition: 'none',
     transitionFrames: 0,
     look: 'none',
@@ -176,7 +211,13 @@ export function setSpeed(film: Film, id: string, percent: number, video: Video):
     const frames = Math.floor(
       (used * 100 * film.rate.num * video.rate.den) / (percent * video.rate.num * film.rate.den),
     );
-    return { ...clip, percent, frames: Math.max(SHORTEST, frames) };
+    const now = { ...clip, percent, frames: Math.max(SHORTEST, frames) };
+    const part = clip.effectPart;
+    if (!part) return now;
+    // The same pictures come sooner or later.
+    const at = (frame: number) => Math.round((frame * now.frames) / clip.frames);
+    const from = at(part.from);
+    return { ...now, effectPart: { from, frames: at(part.from + part.frames) - from } };
   });
 }
 

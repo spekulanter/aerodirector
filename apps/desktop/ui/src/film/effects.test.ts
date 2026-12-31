@@ -11,7 +11,7 @@ const sampleFilm: Film = {
   name: 'Skúška',
   rate,
   clips: sampleVideos.map(({ id }): Clip => ({
-    id: `c${id}`, video: id, shot: null, from: 60, frames: 90 + id * 15, percent: 100, ramp: 'none', motion: 'none', effect: 'none',
+    id: `c${id}`, video: id, shot: null, from: 60, frames: 90 + id * 15, percent: 100, ramp: 'none', motion: 'none', effect: 'none', effectPart: null,
     transition: 'none', transitionFrames: 0, look: 'none', adjust: NO_ADJUST, protected: false,
   })),
   titles: [],

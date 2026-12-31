@@ -120,6 +120,7 @@ function surround(film: Film, videos: Video[], intro: string | null, outro: stri
     ramp: 'none',
     motion: 'none',
     effect: 'none',
+    effectPart: null,
     transition: 'none',
     transitionFrames: 0,
     look: 'none',

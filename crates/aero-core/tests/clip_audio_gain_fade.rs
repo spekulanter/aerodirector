@@ -47,6 +47,7 @@ fn make_clip_with_audio(media_id: MediaId, duration_frames: i64) -> Clip {
         ramp: Default::default(),
         motion: Default::default(),
         effect: Default::default(),
+        effect_range: None,
         adjust: Default::default(),
     }
 }
@@ -294,6 +295,7 @@ fn audio_validation_is_unconditional_for_non_audio_clips() {
         ramp: Default::default(),
         motion: Default::default(),
         effect: Default::default(),
+        effect_range: None,
         adjust: Default::default(),
     };
     let project = make_project(clip);
@@ -334,6 +336,7 @@ fn make_branch_with_gain_and_fades(
         ramp: Default::default(),
         motion: Default::default(),
         effect: Default::default(),
+        effect_range: None,
         adjust: Default::default(),
     };
     let project = make_project(clip);
@@ -580,6 +583,7 @@ fn split_inside_fade_clamps_to_segment() {
         ramp: Default::default(),
         motion: Default::default(),
         effect: Default::default(),
+        effect_range: None,
         adjust: Default::default(),
     };
     let project = make_project(clip);
@@ -722,6 +726,7 @@ fn make_branch_non_magnetic(
         ramp: Default::default(),
         motion: Default::default(),
         effect: Default::default(),
+        effect_range: None,
         adjust: Default::default(),
     };
     let project = make_project_with_magnetic(clip, false);

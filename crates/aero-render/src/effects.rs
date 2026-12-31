@@ -1,4 +1,4 @@
-//! Digital moves inside the frame and effects that last a whole clip.
+//! Digital moves inside the frame and effects of a clip or a part of it.
 //!
 //! `player/shaders.ts` in the interface draws the same formulas, so a change here
 //! belongs there too.
@@ -7,9 +7,11 @@
     reason = "a picture, no time or frame arithmetic"
 )]
 
+use crate::{RenderSegment, color::Grade};
 use aero_core::{
     graphic::WHOLE,
-    style::{ClipEffect, ClipMotion, Closer, CloserWay},
+    model::CreativeLook,
+    style::{ClipEffect, ClipMotion, Closer, CloserWay, ColorAdjust},
     time::Rational32,
 };
 
@@ -30,6 +32,99 @@ pub(crate) struct Shown<'a> {
     pub frames: u64,
     /// Frames of the clip on which a beat falls.
     pub hits: &'a [u64],
+}
+
+/// The part of a clip in which its effect is seen, in frames of the clip with
+/// those under the next transition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Part {
+    from: u64,
+    to: u64,
+    /// Frames in which it comes, and goes: none where the clip starts or ends.
+    comes: u64,
+    goes: u64,
+}
+
+impl Part {
+    pub fn of(segment: &RenderSegment, tail: u64, rate: Rational32) -> Self {
+        let all = segment.frame_count + tail;
+        let (from, to) = match segment.effect_range {
+            Some((from, to)) if to < segment.frame_count => (from, to),
+            Some((from, _)) => (from, all),
+            None => (0, all),
+        };
+        // The interface has the same in `player/effects.ts`.
+        let soft =
+            u64::from(rate.num.unsigned_abs()) * 2 / (u64::from(rate.den.unsigned_abs()) * 5);
+        let soft = soft.min((to - from) / 3).max(1);
+        Self {
+            from,
+            to,
+            comes: if from > 0 { soft } else { 0 },
+            goes: if to < all { soft } else { 0 },
+        }
+    }
+
+    pub fn frames(self) -> u64 {
+        self.to - self.from
+    }
+
+    /// The filters `more` for this part only, blended with the plain picture
+    /// where the part starts and ends inside the clip.
+    pub fn apply(self, i: usize, more: &str, clip: &Shown<'_>) -> String {
+        let Self {
+            from,
+            to,
+            comes,
+            goes,
+        } = self;
+        if comes == 0 && goes == 0 {
+            return more.to_owned();
+        }
+        let long = seconds(1, clip.rate);
+        let even = format!("fps={}/{}", clip.rate.num, clip.rate.den);
+        let blend = |frames: u64, at: u64| {
+            format!(
+                "xfade=transition=fade:duration={}:offset={}",
+                frames as f64 * long,
+                at as f64 * long
+            )
+        };
+        let before =
+            (comes > 0).then(|| format!("[ea{i}]trim=end_frame={},{even}[ep{i}];", from + comes));
+        let after = (goes > 0).then(|| {
+            format!(
+                "[ec{i}]trim=start_frame={},setpts=PTS-STARTPTS,{even}[en{i}];",
+                to - goes
+            )
+        });
+        let outputs = [
+            before.as_ref().map(|_| format!("[ea{i}]")),
+            Some(format!("[eb{i}]")),
+            after.as_ref().map(|_| format!("[ec{i}]")),
+        ];
+        let outputs: Vec<String> = outputs.into_iter().flatten().collect();
+        let mut out = format!("split={}{};", outputs.len(), outputs.concat());
+        out.push_str(before.as_deref().unwrap_or_default());
+        out.push_str(after.as_deref().unwrap_or_default());
+        // The rate is set before the effect: after a blend with a still picture
+        // it would drop the last frame.
+        out.push_str(&format!(
+            "[eb{i}]trim=start_frame={from}:end_frame={to},setpts=PTS-STARTPTS,{even},{more}[ee{i}];"
+        ));
+        match (before, after) {
+            (Some(_), Some(_)) => out.push_str(&format!(
+                "[ep{i}][ee{i}]{},{even}[ej{i}];[ej{i}][en{i}]{}",
+                blend(comes, from),
+                blend(goes, to - goes)
+            )),
+            (Some(_), None) => {
+                out.push_str(&format!("[ep{i}][ee{i}]{}", blend(comes, from)));
+            }
+            _ => out.push_str(&format!("[ee{i}][en{i}]{}", blend(goes, to - goes))),
+        }
+        out
+    }
 }
 
 /// Frames in which something should happen in a clip that starts at `first`:
@@ -429,9 +524,10 @@ pub(crate) fn finish(
             let name = "miniature.pgm";
             if !files.iter().any(|(n, _)| n == name) {
                 files.push((name.into(), sharp_band()));
+                files.push(("painted.cube".into(), painted()));
             }
             Some(format!(
-                "{TO_LIGHT},split[xs{i}][xb{i}];[xb{i}]{}[xd{i}];movie=filename={name},format=gray,scale={width}:{height}:flags=bicubic,format=gbrp10le,loop=loop=-1:size=1,setpts=N*{}/({}*TB),trim=end_frame={}[xm{i}];[xs{i}][xd{i}][xm{i}]maskedmerge,{back}",
+                "{TO_LIGHT},split[xs{i}][xb{i}];[xb{i}]{}[xd{i}];movie=filename={name},format=gray,scale={width}:{height}:flags=bicubic,format=gbrp10le,loop=loop=-1:size=1,setpts=N*{}/({}*TB),trim=end_frame={}[xm{i}];[xs{i}][xd{i}][xm{i}]maskedmerge,lut3d=file=painted.cube:interp=tetrahedral,{back}",
                 blurred(0.006),
                 shown.rate.den,
                 shown.rate.num,
@@ -547,6 +643,19 @@ pub(crate) fn finish(
             ))
         }
     }
+}
+
+/// Models are painted in strong colours.
+fn painted() -> Vec<u8> {
+    let strong = ColorAdjust {
+        saturation: 28,
+        contrast: 12,
+        ..ColorAdjust::default()
+    };
+    let plain = (ColorAdjust::default(), CreativeLook::None);
+    Grade::new(strong, CreativeLook::None, plain.0, plain.1, 100)
+        .cube()
+        .into_bytes()
 }
 
 /// Every colour becomes its lightness.

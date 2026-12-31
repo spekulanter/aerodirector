@@ -12,7 +12,7 @@ Send all steps of one idea in one call. Either every step happens (one undo) or 
 | split | clip, at (film time) | |
 | speed | clip, percent (25 to 800) | ramp: none, speed_up, slow_down, dip, surge, freeze; or curve: 3 to 9 numbers |
 | motion | clip, motion: none, push_in, pull_out, drift_left, drift_right, drift_up, drift_down, snap_in, roll_left, roll_right; or to with x and y (a place in the picture, percent from the left and from the top) | for to: zoom (105 to 300 percent, usually 160), way: in, out, return, stay; quick: true |
-| effect | clip, effect: none, color_returns, window, photo, only_warm, only_green, only_blue, miniature, dream, sunlight | |
+| effect | clip, effect: none, color_returns, window, photo, only_warm, only_green, only_blue, miniature, dream, sunlight | at (film time), seconds: only that part of the clip has it and it comes and goes softly; default the whole clip |
 | transition | clip (the one that comes in), transition | transition_seconds, 0 = hard cut |
 | look | look | clip (without it the whole film), look_strength 0 to 100 for the film |
 | adjust | any of exposure, contrast, highlights, shadows, temperature, tint, saturation, vibrance (-100 to 100) | clip (without it the whole film) |

@@ -1722,6 +1722,7 @@ impl FilmPlan {
                     ramp: c.ramp,
                     motion: c.motion,
                     effect: c.effect,
+                    effect_part: None,
                     look: CreativeLook::None,
                     adjust: ColorAdjust::default(),
                     transition_frames: short(c.transition_frames),

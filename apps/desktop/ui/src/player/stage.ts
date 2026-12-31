@@ -7,7 +7,7 @@ import { gradeTable, isNeutral, TABLE_SIZE } from './grade.ts';
 import type { Grade } from './grade.ts';
 
 import { view } from './effects.ts';
-import type { Camera, Effect, Motion } from './effects.ts';
+import type { Camera, Effect, EffectNow, Motion } from './effects.ts';
 import { Programs } from './programs.ts';
 import type { Program } from './programs.ts';
 import { EFFECT_KINDS, extraOf, familyOf, KINDS, PLAIN } from './shaders.ts';
@@ -20,6 +20,8 @@ export interface Layer extends Camera {
   width: number;
   height: number;
   grade: Grade;
+  /** Where in its effect the clip is, when that lasts for a part of it. */
+  effectNow?: EffectNow;
   /** How many times stronger than in the film the moves are. */
   strong?: number;
 }
@@ -148,7 +150,8 @@ export class Stage {
     gl.uniform4fv(at(`window${name}`), window);
     gl.uniform1f(at(`turn${name}`), turn);
     gl.uniform1i(at(`effect${name}`), EFFECT_KINDS[layer.effect]);
-    gl.uniform2f(at(`part${name}`), layer.part, layer.seconds);
+    const { part, seconds, strength } = layer.effectNow ?? { ...layer, strength: 1 };
+    gl.uniform3f(at(`part${name}`), part, seconds, strength);
     // The whole picture is shown; missing edges are black.
     const own = layer.width / layer.height;
     gl.uniform2f(at(`fit${name}`), Math.max(1, aspect / own), Math.max(1, own / aspect));

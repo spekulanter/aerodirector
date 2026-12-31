@@ -58,6 +58,7 @@ fn segment(media: u64, at: i64, frames: i64) -> RenderSegment {
         ramp: SpeedRamp::None,
         motion: ClipMotion::None,
         effect: ClipEffect::None,
+        effect_range: None,
         adjust: Default::default(),
         focus: MIDDLE,
     }
@@ -155,6 +156,15 @@ fn main() {
     }
     for effect in ClipEffect::ALL {
         render(format!("effect-{effect:?}"), &|s| s.effect = effect);
+    }
+    // The same in the middle of the clip only.
+    for effect in ClipEffect::ALL.into_iter().filter(|e| e.has_range()) {
+        for (name, range) in [("inside", (12, 36)), ("start", (0, 24)), ("end", (20, 45))] {
+            render(format!("part-{effect:?}-{name}"), &|s| {
+                s.effect = effect;
+                s.effect_range = Some(range);
+            });
+        }
     }
     for ramp in SpeedRamp::ALL {
         render(format!("ramp-{ramp:?}"), &|s| s.ramp = ramp);

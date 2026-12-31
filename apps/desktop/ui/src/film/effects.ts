@@ -4,7 +4,7 @@
 import { change, setSpeed } from './edit.ts';
 import { edgesOf, placed, toFrames } from './model.ts';
 import type { Clip, Film, Ramp, Video } from './model.ts';
-import { EFFECTS } from '../player/effects.ts';
+import { EFFECTS, JOLTS } from '../player/effects.ts';
 import type { Effect, Motion } from '../player/effects.ts';
 import type { Transition } from '../player/transitions.ts';
 
@@ -46,9 +46,6 @@ export interface Recipe {
   ramp?: Ramp;
 }
 
-/** Effects that make the picture jump on every beat look like a fault. Films
- * that have one still play, but nobody is offered them. */
-const JOLTS: Effect[] = ['pulse', 'shake'];
 export const OFFERED_EFFECTS = EFFECTS.filter((effect) => !JOLTS.includes(effect));
 
 export const RECIPES: Record<RecipeId, Recipe> = {

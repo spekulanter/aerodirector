@@ -13,7 +13,7 @@ const videos: Video[] = (['footage', 'intro', 'outro'] as const).map((role, i) =
 }));
 const video = (id: number) => videos.find((v) => v.id === id);
 const clip = (id: string, of: number, frames: number): Clip => ({
-  id, video: of, shot: null, from: 0, frames, percent: 100, ramp: 'none', motion: 'none', effect: 'none', transition: 'none', transitionFrames: 0,
+  id, video: of, shot: null, from: 0, frames, percent: 100, ramp: 'none', motion: 'none', effect: 'none', effectPart: null, transition: 'none', transitionFrames: 0,
   look: 'none', adjust: NO_ADJUST, protected: false,
 });
 const film: Film = {

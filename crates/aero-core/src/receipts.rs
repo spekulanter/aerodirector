@@ -507,6 +507,8 @@ enum ReceiptCommand {
     SetEffect {
         clip: ClipId,
         effect: crate::style::ClipEffect,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<crate::time::SeqRange>,
     },
     SetClipAdjust {
         clip: ClipId,
@@ -612,7 +614,15 @@ impl From<Command> for ReceiptCommand {
             Command::SetClipLook { clip, look } => Self::SetClipLook { clip, look },
             Command::SetSpeedRamp { clip, ramp } => Self::SetSpeedRamp { clip, ramp },
             Command::SetMotion { clip, motion } => Self::SetMotion { clip, motion },
-            Command::SetEffect { clip, effect } => Self::SetEffect { clip, effect },
+            Command::SetEffect {
+                clip,
+                effect,
+                range,
+            } => Self::SetEffect {
+                clip,
+                effect,
+                range,
+            },
             Command::SetClipAdjust { clip, adjust } => Self::SetClipAdjust { clip, adjust },
             Command::SetBackgroundMusic {
                 file_path,
@@ -702,7 +712,15 @@ impl From<ReceiptCommand> for Command {
             ReceiptCommand::SetClipLook { clip, look } => Self::SetClipLook { clip, look },
             ReceiptCommand::SetSpeedRamp { clip, ramp } => Self::SetSpeedRamp { clip, ramp },
             ReceiptCommand::SetMotion { clip, motion } => Self::SetMotion { clip, motion },
-            ReceiptCommand::SetEffect { clip, effect } => Self::SetEffect { clip, effect },
+            ReceiptCommand::SetEffect {
+                clip,
+                effect,
+                range,
+            } => Self::SetEffect {
+                clip,
+                effect,
+                range,
+            },
             ReceiptCommand::SetClipAdjust { clip, adjust } => Self::SetClipAdjust { clip, adjust },
             ReceiptCommand::SetBackgroundMusic {
                 file_path,
