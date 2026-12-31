@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import type { WishedAccents } from '../bindings.ts';
+import type { CrewCard, WishedAccents } from '../bindings.ts';
 import { byDrone } from '../film/drones.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Genre } from '../film/model.ts';
@@ -21,6 +21,10 @@ const GENRE = 'genre:';
 
 /** The kind of new music somebody wished for. */
 export const genreOf = (wish: Wish, genres: Genre[]) => genres.find((g) => GENRE + g.id === wish.music);
+
+/** The wish as it can be met: without an AI for music the app composes. */
+export const possible = (wish: Wish, card: CrewCard | null): Wish =>
+  card && wish.music.startsWith(GENRE) && !composer(card) ? { ...wish, music: 'compose' } : wish;
 
 function EdgeChoice({ edge, wish, onWish }: { edge: Edge; wish: Wish; onWish: (wish: Wish) => void }) {
   const { film, ready } = useFilm();

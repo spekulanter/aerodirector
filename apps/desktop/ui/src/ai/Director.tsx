@@ -23,7 +23,7 @@ import { describe, sentText } from './activity.ts';
 import type { Entry } from './activity.ts';
 import { ready, roleText, useCrew } from './crew.tsx';
 import { EditIdeas } from './Ideas.tsx';
-import { begin, changeLast, fromWords, noted, picturesIn } from './talk.ts';
+import { begin, changeLast, fromWords, noted, picturesIn, soundIn } from './talk.ts';
 import type { Talk } from './talk.ts';
 
 export interface DirectorState {
@@ -178,7 +178,7 @@ function Exchange({ talk, director, onCrew }: { talk: Talk; director: DirectorSt
           Prihlásiť sa
         </Button>
       )}
-      {trouble && ['helper_missing', 'helper_limit', 'invalid_crew'].includes(trouble) && (
+      {trouble && ['helper_missing', 'helper_signed_out', 'helper_limit', 'invalid_crew'].includes(trouble) && (
         <Button tone="quiet" onClick={onCrew}>
           Vybrať iný model
         </Button>
@@ -279,7 +279,7 @@ export function Director({ director, onCrew }: { director: DirectorState; onCrew
           )}
         </div>
         <div className="director-foot">
-          <p className="sent">{sentText(picturesIn(talks))}</p>
+          <p className="sent">{sentText(picturesIn(talks), soundIn(talks))}</p>
           {reviewer && film.clips.length > 0 && (
             <Button tone="quiet" icon={<ScanEye />} onClick={director.review} disabled={busy}>
               Skontrolovať film

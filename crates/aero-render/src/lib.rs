@@ -6,6 +6,7 @@ mod joins;
 mod output;
 mod script;
 pub mod soundtrack;
+mod textures;
 mod titles;
 pub use output::{Codec, Fit, Output, Quality};
 pub use script::music_frames;

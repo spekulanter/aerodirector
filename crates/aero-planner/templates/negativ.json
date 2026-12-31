@@ -1,0 +1,16 @@
+{
+  "id": "negativ", "name": "Negatív",
+  "about": "Tmavý a tvrdý: obraz sa na údere prevráti do negatívu alebo rozreže na pásy.",
+  "guide": "For heavy bass and bold footage: cities at dusk, roads, rocks, water, bridges. Strong shapes matter more than colours, because a negative keeps only the shapes. The two cuts that turn the picture belong to the strongest beats; everything else is a hard cut.",
+  "tempo": [118, 136], "mood": "dark", "max_motion": 5600,
+  "acts": [
+    {"name": "hook", "share": 12, "beats": [4, 2, 2], "roles": ["hero", "opening"], "moves": ["forward", "push_in", "spin"], "hard_cuts": 100, "transitions": ["fade"], "light": "dark"},
+    {"name": "build", "share": 34, "beats": [4, 4, 2, 2, 8], "roles": ["build", "detail"], "moves": ["forward", "pan_left", "pan_right", "push_in"], "hard_cuts": 75, "transitions": ["slices"], "speeds": [200, 100]},
+    {"name": "peak", "share": 38, "beats": [4, 2, 2, 4], "roles": ["hero", "detail"], "moves": ["forward", "spin", "push_in", "pull_out"], "hard_cuts": 70, "transitions": ["negative", "slices"], "speeds": [200, 100], "enter_hard": true, "peak": true, "breath": true},
+    {"name": "closing", "share": 16, "beats": [8], "roles": ["closing"], "moves": ["pull_out", "backward", "still"], "hard_cuts": 0, "transitions": ["negative"]}
+  ],
+  "look": "moody", "look_strength": 85, "grain": 12, "vignette": 24, "bars": "none",
+  "fade_in_ms": 0, "fade_out_ms": 1000, "still_motion": true, "ramp_into_peak": true, "flights": 4, "rests": 6,
+  "accents": "full", "contrast": 80,
+  "title": {"style": "bold", "position": "center", "animation": "slam"}
+}

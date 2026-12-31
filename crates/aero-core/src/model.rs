@@ -146,11 +146,21 @@ pub enum TransitionKind {
     /// The next clip appears small and round in the middle, as in a lens, and
     /// opens until it fills the picture. The clip before stays as it is.
     Lens,
+    /// The picture turns into its negative and the next one comes out of it.
+    Negative,
+    /// Five upright strips slide away one after the other.
+    Slices,
+    /// The next clip is a sheet of paper with a torn edge that covers this one.
+    TornPaper,
+    /// Flies through a cloud into the next clip.
+    Mist,
+    /// A flash, and this clip is a photograph that falls out of the next one.
+    Snapshot,
 }
 
 impl TransitionKind {
     /// Every transition, for tests and pickers.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 38] = [
         Self::Fade,
         Self::WipeLeft,
         Self::WipeRight,
@@ -184,6 +194,11 @@ impl TransitionKind {
         Self::ZoomBlend,
         Self::ZoomPunch,
         Self::Lens,
+        Self::Negative,
+        Self::Slices,
+        Self::TornPaper,
+        Self::Mist,
+        Self::Snapshot,
     ];
 
     /// How far into a transition the eye sees the change, in percent. A
@@ -193,6 +208,8 @@ impl TransitionKind {
             Self::BeatZoom | Self::ZoomPunch => 40,
             // The next clip only begins to show here.
             Self::Portal | Self::Lens => 60,
+            // The flash is what the eye sees.
+            Self::Snapshot => 0,
             _ => 50,
         }
     }
@@ -201,8 +218,22 @@ impl TransitionKind {
     pub const fn longest_ms(self) -> u64 {
         match self {
             Self::ZoomPunch => 340,
+            Self::Negative => 700,
             Self::Lens => 1400,
             _ => 2000,
+        }
+    }
+
+    /// How long it needs to be seen for what it is, in milliseconds. The others
+    /// are as long as a beat.
+    pub const fn natural_ms(self) -> Option<u64> {
+        match self {
+            Self::Mist => Some(1400),
+            Self::Snapshot => Some(900),
+            Self::TornPaper => Some(800),
+            Self::Slices => Some(700),
+            Self::Negative => Some(500),
+            _ => None,
         }
     }
 
@@ -243,7 +274,12 @@ impl TransitionKind {
             | Self::Portal
             | Self::ZoomBlend
             | Self::ZoomPunch
-            | Self::Lens => return None,
+            | Self::Lens
+            | Self::Negative
+            | Self::Slices
+            | Self::TornPaper
+            | Self::Mist
+            | Self::Snapshot => return None,
         })
     }
 }

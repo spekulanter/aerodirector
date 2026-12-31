@@ -411,6 +411,9 @@ async fn a_ready_made_opening_has_no_text_and_stays_when_the_film_is_made_again(
     // of the opening plays on under it.
     for (id, long) in [
         ("makro3", 19.88),
+        ("makro3b", 30.97),
+        ("makro8mini", 31.27),
+        ("makro8se", 31.27),
         ("dovnutra3", 11.8),
         ("dovnutra4", 11.8),
         ("dovnutra5", 11.8),
@@ -473,8 +476,8 @@ async fn a_ready_made_opening_has_no_text_and_stays_when_the_film_is_made_again(
     );
     assert_eq!(film["titles"][0]["text"], "Tretí let");
     // Every change of an edge is one step: 4 before the long openings, then 6
-    // of 8 s, 6 into the lens, the closing, the name and this one.
-    assert_eq!(film["undo_depth"], 4 + 6 + 6 + 1 + 1 + 1);
+    // of 8 s, 9 into the lens, the closing, the name and this one.
+    assert_eq!(film["undo_depth"], 4 + 6 + 9 + 1 + 1 + 1);
     ct.cancel();
 }
 

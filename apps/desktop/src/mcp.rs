@@ -98,13 +98,16 @@ impl Host for DesktopHost {
     }
 
     fn make_music(&self, order: MusicOrder) -> Result<serde_json::Value, String> {
+        if crew::makers(&self.app).music == crew::Who::BuiltIn {
+            return Err("no AI makes music here now; use music \"compose\"".into());
+        }
         let job = crew::start_music(&self.app, order).map_err(|e| e.message)?;
         Ok(serde_json::json!({ "job": job }))
     }
 
     fn make_sounds(&self, wanted: Vec<SoundIdea>) -> Result<serde_json::Value, String> {
-        if crew::stored(&self.app).unwrap_or_default().music.who == crew::Who::BuiltIn {
-            return Err("the person did not allow an AI to make sound; use the library".into());
+        if !crew::makers(&self.app).sounds {
+            return Err("no AI makes sounds here now; use the library".into());
         }
         let job = sounds::make(&self.app, wanted).map_err(|e| e.message)?;
         Ok(serde_json::json!({ "job": job }))
@@ -125,6 +128,9 @@ impl Host for DesktopHost {
     }
 
     fn activity(&self, activity: Activity) {
+        if activity.tool == "make_film" && activity.done && activity.ok {
+            self.app.state::<crew::CrewState>().film_was_made();
+        }
         let _ = self.app.emit("ai-activity", activity);
     }
 }

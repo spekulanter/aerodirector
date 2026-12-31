@@ -46,6 +46,9 @@ pub struct Act {
     /// What happens to the picture of every clip in this part.
     #[serde(default, skip_serializing_if = "is_default")]
     pub effect: ClipEffect,
+    /// Only the first clip of this part has the effect.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub effect_once: bool,
     /// The bar before this part holds its breath: the music goes behind a wall,
     /// then it drops on the first cut. Needs `accents`.
     #[serde(default, skip_serializing_if = "is_default")]
@@ -195,16 +198,20 @@ pub enum TemplateError {
 
 const MOODS: [&str; 5] = ["epic", "calm", "warm", "dark", "bright"];
 
-const BUNDLED: [&str; 15] = [
+const BUNDLED: [&str; 19] = [
     include_str!("../templates/odhalenie.json"),
     include_str!("../templates/velke-vyhlady.json"),
     include_str!("../templates/zlata-hodina.json"),
+    include_str!("../templates/farba-sa-vracia.json"),
+    include_str!("../templates/nad-oblakmi.json"),
     include_str!("../templates/pokojna-krajina.json"),
     include_str!("../templates/cestovatelsky-dennik.json"),
+    include_str!("../templates/album.json"),
     include_str!("../templates/showreel.json"),
     include_str!("../templates/energia.json"),
     include_str!("../templates/speed-ramp.json"),
     include_str!("../templates/do-rytmu.json"),
+    include_str!("../templates/negativ.json"),
     include_str!("../templates/letny-den.json"),
     include_str!("../templates/spomienky.json"),
     include_str!("../templates/miniaturny-svet.json"),

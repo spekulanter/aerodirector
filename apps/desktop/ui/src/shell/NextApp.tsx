@@ -22,7 +22,7 @@ import { troubleText, videosText, whoNames } from '../i18n/sk.ts';
 import { Player } from '../player/Player.tsx';
 import { Transport } from '../player/Transport.tsx';
 import { ClipTools } from '../quick/ClipTools.tsx';
-import { genreOf, MakePanel } from '../quick/MakePanel.tsx';
+import { genreOf, MakePanel, possible } from '../quick/MakePanel.tsx';
 import { ShotList } from '../quick/ShotList.tsx';
 import { usual } from '../quick/wish.ts';
 import type { Wish } from '../quick/wish.ts';
@@ -158,7 +158,7 @@ function Workspace({
   /** Own work in the film that a new film would throw away. */
   const [atStake, setAtStake] = useState(0);
   const variant = useRef(0);
-  const [wish, setWish] = useState<Wish>({
+  const [wished, setWish] = useState<Wish>({
     template: film.clips.length > 0 ? 'odhalenie' : null,
     title: film.titles[0]?.text ?? '',
     music: 'auto',
@@ -172,7 +172,7 @@ function Workspace({
   useEffect(() => {
     let last = '';
     const keep = () => {
-      const now = { mode, at: clock.frame, wish };
+      const now = { mode, at: clock.frame, wish: wished };
       const text = JSON.stringify(now);
       if (text !== last) keepLeft(id, now);
       last = text;
@@ -183,7 +183,8 @@ function Workspace({
       clearInterval(every);
       keep();
     };
-  }, [id, mode, wish, clock]);
+  }, [id, mode, wished, clock]);
+  const wish = possible(wished, card);
   const director = useDirector();
   const openExport = useCallback(() => setOpen('export'), []);
   const close = () => setOpen(null);

@@ -18,7 +18,20 @@ export const MOTIONS = [
 /** A digital move inside the frame. */
 export type Motion = (typeof MOTIONS)[number];
 
-export const EFFECTS = ['none', 'pulse', 'shake', 'miniature', 'dream', 'sunlight'] as const;
+export const EFFECTS = [
+  'none',
+  'pulse',
+  'shake',
+  'color_returns',
+  'window',
+  'photo',
+  'only_warm',
+  'only_green',
+  'only_blue',
+  'miniature',
+  'dream',
+  'sunlight',
+] as const;
 /** Something that happens to the picture for the whole clip. */
 export type Effect = (typeof EFFECTS)[number];
 

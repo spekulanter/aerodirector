@@ -3,7 +3,7 @@
 
 use crate::{Studio, fingerprint};
 use aero_api::{MediaDescriptor, ProjectSession};
-use aero_media::runner::SystemRunner;
+use aero_media::runner::{SystemRunner, quiet_command};
 use aero_render::{
     BackgroundMusicSpec, CancellationToken, MediaQuality, MediaResolver, OutputResolution,
     RenderGraph, render_film_preview, soundtrack,
@@ -145,6 +145,34 @@ impl Studio {
         {
             return Ok(None);
         }
+        self.film_mix(session)
+    }
+
+    /// The sound of the film for a model that can hear, small and in one
+    /// channel, written to `to`. False when there is nothing to hear.
+    pub fn sound_to_hear(&self, session: &ProjectSession, to: &Path) -> Result<bool, VideoError> {
+        if session.sounds().is_empty() && session.background_music().is_none() {
+            return Ok(false);
+        }
+        let Some((mix, _)) = self.film_mix(session)? else {
+            return Ok(false);
+        };
+        let done = quiet_command(&self.places().ffmpeg)
+            .args(["-v", "error", "-nostdin", "-y", "-i"])
+            .arg(&mix)
+            .args(["-map_metadata", "-1", "-ac", "1", "-ar", "24000"])
+            .args(["-c:a", "pcm_s16le", "-f", "wav"])
+            .arg(to)
+            .status();
+        if done.is_ok_and(|s| s.success()) {
+            Ok(true)
+        } else {
+            Err(VideoError::Failed("FFmpeg could not mix the sound".into()))
+        }
+    }
+
+    /// Music, sounds and accents of the film mixed into one file.
+    fn film_mix(&self, session: &ProjectSession) -> Result<Option<(PathBuf, u32)>, VideoError> {
         let impossible = |e: String| VideoError::Impossible(e);
         let view = session
             .timeline_view()

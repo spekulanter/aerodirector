@@ -55,6 +55,8 @@ const WORDS: Record<string, Words> = {
   },
   save_template: { now: 'Ukladá štýl', done: () => 'Uložil štýl' },
   export_film: { now: 'Spúšťa export', done: () => 'Spustil export' },
+  listen_to_film: { now: 'Počúva film', done: () => 'Vypočul si film' },
+  second_look: { now: 'Pozerá film očami diváka', done: () => 'Prešiel film ešte raz očami diváka' },
   wait: { now: 'Čaká na hotový súbor', done: () => 'Dočkal sa hotového súboru' },
 };
 
@@ -66,17 +68,16 @@ export function describe(a: Activity): string {
   return words.done(a.count);
 }
 
-export function sentText(pictures: number): string {
-  return pictures === 0
-    ? 'Od otvorenia filmu z počítača neodišiel žiadny obrázok.'
-    : `${pictures > 1 && pictures < 5 ? 'Odišli' : pictures === 1 ? 'Odišiel' : 'Odišlo'} ${picturesText(pictures)}. Žiadne video ani poloha.`;
+export function sentText(pictures: number, sound = false): string {
+  if (pictures === 0) return sound ? 'Odišiel zvuk filmu. Žiadne video ani poloha.' : 'Od otvorenia filmu z počítača neodišiel žiadny obrázok.';
+  const verb = pictures > 1 && pictures < 5 ? 'Odišli' : pictures === 1 ? 'Odišiel' : 'Odišlo';
+  return `${verb} ${picturesText(pictures)}${sound ? ' a zvuk filmu' : ''}. Žiadne video ani poloha.`;
 }
 
 /** A finished step takes the place of the same step while it ran. */
 export function follow(log: Entry[], next: Activity): Entry[] {
-  const last = log.at(-1);
-  if (next.done && last && !last.done && last.tool === next.tool) {
-    return [...log.slice(0, -1), { ...next, id: last.id }];
-  }
-  return [...log, { ...next, id: (last?.id ?? 0) + 1 }];
+  // An AI may do several things at once, and a second look has other steps inside.
+  const begun = next.done ? log.findIndex((e) => !e.done && e.tool === next.tool) : -1;
+  if (begun >= 0) return log.map((e, i) => (i === begun ? { ...next, id: e.id } : e));
+  return [...log, { ...next, id: (log.at(-1)?.id ?? 0) + 1 }];
 }

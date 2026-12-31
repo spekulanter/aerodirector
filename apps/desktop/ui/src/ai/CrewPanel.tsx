@@ -5,18 +5,25 @@ import { codeOf } from '../film/engine.ts';
 import { againText, effortText, limitName, programs, troubleText, whoNames } from '../i18n/sk.ts';
 import type { Say } from '../settings/say.ts';
 import { Button, Segment } from '../ui/parts.tsx';
-import { helperOf, modelOf, useCrew } from './crew.tsx';
+import { helperOf, modelOf, ready, useCrew } from './crew.tsx';
 
-const JOBS: { key: keyof Crew; name: string; about: string; who: Who[]; model: boolean }[] = [
+const JOBS: { key: Exclude<keyof Crew, 'second_look'>; name: string; about: string; who: Who[]; model: boolean }[] = [
   { key: 'director', name: 'Réžia', about: 'Vyberá zábery, strihá a mení film.', who: ['gpt', 'claude', 'own'], model: true },
   { key: 'music', name: 'Hudba', about: 'Skladá novú hudbu na mieru filmu.', who: ['gpt', 'eleven_labs', 'built_in'], model: false },
   { key: 'review', name: 'Kontrola', about: 'Pozrie si hotový film a poradí. Nič nemení.', who: ['nobody', 'gpt', 'claude'], model: true },
 ];
 
+/** What happens while the chosen one is not here. */
+const MEANWHILE = {
+  director: 'Prihlás sa alebo vyber iný model.',
+  music: 'Hudbu zatiaľ skladá appka.',
+  review: 'Film po sebe zatiaľ kontroluje Réžia sama.',
+};
+
 const choices = (models: ModelCard[]) =>
   models.map((m) => (
     <option key={m.id} value={m.id}>
-      {m.name}
+      {m.hears ? `${m.name}, aj počuje` : m.name}
     </option>
   ));
 
@@ -31,7 +38,7 @@ function ModelChoice({ role, onChange }: { role: Role; onChange: (role: Role) =>
     <>
       <select
         aria-label="Model"
-        value={role.model ?? ''}
+        value={helper.models.some((m) => m.id === role.model) ? (role.model ?? '') : ''}
         onChange={(e) => onChange({ who: role.who, model: e.target.value || null, effort: null })}
       >
         <option value="">{usual ? `Bežný (${usual.name})` : 'Bežný model'}</option>
@@ -265,14 +272,16 @@ export function CrewPanel({ say }: { say: Say }) {
   const act = (work: Promise<void>) =>
     void work.catch((error: unknown) => say({ text: troubleText(codeOf(error)), tone: 'warn' }));
   const crew = card?.crew;
-  const claude = crew && Object.values(crew).some((role) => role.who === 'claude');
+  const claude = crew && JOBS.some((job) => crew[job.key].who === 'claude');
+  const hears = crew && [crew.director, crew.review].some((role) => modelOf(helperOf(card, role), role)?.hears);
   return (
     <>
       <Accounts act={act} />
       <section className="jobs" aria-label="Kto čo robí">
         <h3>Kto čo robí</h3>
         <p className="hint">
-          Film riadi vždy jeden model. Dvaja by si navzájom prepisovali prácu, preto ten druhý skladá hudbu alebo radí.
+          Stačí aj jeden model: film zloží aj skontroluje a hudbu doplní appka. Keď máš oba, film riadi jeden a druhý
+          skladá hudbu alebo radí.
         </p>
         {crew ? (
           JOBS.map((job) => {
@@ -293,6 +302,11 @@ export function CrewPanel({ say }: { say: Say }) {
                   />
                   {job.model && <ModelChoice role={role} onChange={change} />}
                 </div>
+                {role.who in programs && !ready(card, role) && (
+                  <p className="hint warn">
+                    {programs[role.who]} tu nie je prihlásený. {MEANWHILE[job.key]}
+                  </p>
+                )}
                 {role.who === 'own' && <OwnModel say={say} />}
                 {role.who === 'eleven_labs' && <ElevenKey say={say} />}
               </div>
@@ -301,8 +315,26 @@ export function CrewPanel({ say }: { say: Say }) {
         ) : (
           <p className="hint">Zisťujem, ktoré modely máš k dispozícii.</p>
         )}
+        {crew && (
+          <label className="switch">
+            <input
+              type="checkbox"
+              checked={crew.second_look}
+              onChange={(e) => act(set({ ...crew, second_look: e.target.checked }))}
+            />
+            <span>
+              Hotový film si AI ešte raz pozrie a opraví
+              <small>
+                {crew.review.who === 'nobody' || !ready(card, crew.review)
+                  ? 'Réžia ho prejde očami diváka a vylepší slabé miesta.'
+                  : 'Najprv ho posúdi Kontrola, potom ho Réžia podľa toho vylepší.'}{' '}
+                {hears ? 'Model, ktorý vie počúvať, si film aj vypočuje.' : ''} Minie sa viac z predplatného.
+              </small>
+            </span>
+          </label>
+        )}
         {claude && (
-          <p className="hint">
+          <p className="hint after">
             Claude tu beží cez tvoje prihlásenie v Claude Code. Pravidlá Anthropicu takúto osobnú appku výslovne neriešia,
             istejšie je otvoriť ho vo vlastnom okne.
           </p>

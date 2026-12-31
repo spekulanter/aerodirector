@@ -27,7 +27,14 @@ export type RecipeId =
   | 'rush'
   | 'arrive'
   | 'flash'
-  | 'chapter';
+  | 'chapter'
+  | 'colour'
+  | 'frame'
+  | 'album'
+  | 'inverse'
+  | 'strips'
+  | 'clouds'
+  | 'page';
 
 export interface Recipe {
   transition?: Transition;
@@ -64,6 +71,13 @@ export const RECIPES: Record<RecipeId, Recipe> = {
   arrive: { motion: 'none', percent: 200, ramp: 'slow_down' },
   flash: { transition: 'fade_white', seconds: 0.3, motion: 'push_in' },
   chapter: { transition: 'circle_open', seconds: 0.8, motion: 'pull_out' },
+  colour: { effect: 'color_returns', motion: 'push_in', percent: 100, ramp: 'none' },
+  frame: { effect: 'window', percent: 100, ramp: 'none' },
+  album: { transition: 'snapshot', seconds: 0.9, motion: 'pull_out' },
+  inverse: { transition: 'negative', seconds: 0.5, percent: 150, ramp: 'slow_down' },
+  strips: { transition: 'slices', seconds: 0.7, percent: 150 },
+  clouds: { transition: 'mist', seconds: 1.5, motion: 'push_in', percent: 100, ramp: 'none' },
+  page: { transition: 'torn_paper', seconds: 0.8 },
 };
 
 /** How long a transition takes when nobody said it, in seconds. */
@@ -78,6 +92,11 @@ const NATURAL: Partial<Record<Transition, number>> = {
   blur: 0.8,
   light_leak: 0.9,
   fade_black: 1,
+  mist: 1.4,
+  negative: 0.5,
+  slices: 0.7,
+  snapshot: 0.9,
+  torn_paper: 0.8,
 };
 const naturally = (transition: Transition, film: Film) => toFrames(NATURAL[transition] ?? USUAL, film.rate);
 

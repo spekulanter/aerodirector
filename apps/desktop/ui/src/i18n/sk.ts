@@ -112,6 +112,12 @@ export const effects: Record<Effect, string> = {
   miniature: 'Miniatúra',
   dream: 'Snový svit',
   sunlight: 'Slnko do objektívu',
+  color_returns: 'Farba sa vracia',
+  window: 'Okno do farby',
+  photo: 'Fotka v obraze',
+  only_warm: 'Len teplé farby',
+  only_green: 'Len zelená',
+  only_blue: 'Len modrá',
 };
 
 export const ramps: Record<ReadyRamp, string> = {
@@ -159,6 +165,11 @@ export const transitions: Record<Transition, string> = {
   blur: 'Rozostrenie',
   light_leak: 'Únik svetla',
   glitch: 'Glitch',
+  negative: 'Negatív',
+  slices: 'Pásy',
+  snapshot: 'Fotka',
+  mist: 'Cez oblak',
+  torn_paper: 'Roztrhnutý papier',
 };
 
 export const transitionGroups: Record<TransitionGroup, string> = {
@@ -188,6 +199,13 @@ export const recipes: Record<RecipeId, { name: string; about: string }> = {
   arrive: { name: 'Dojazd', about: 'Rýchly začiatok, pokojný koniec.' },
   flash: { name: 'Záblesk', about: 'Krátky biely záblesk, dobrý na úder hudby.' },
   chapter: { name: 'Nová kapitola', about: 'Kruh sa otvorí do ďalšieho miesta.' },
+  colour: { name: 'Farba sa vracia', about: 'Čiernobiely obraz sa od stredu zafarbí.' },
+  frame: { name: 'Okno do farby', about: 'Farebné okno sa roztvorí cez sivý obraz.' },
+  album: { name: 'Cvaknutá fotka', about: 'Záblesk, záber sa zmení na fotku a odpadne.' },
+  inverse: { name: 'Negatív', about: 'Obraz sa prevráti do negatívu a späť. Na silný úder.' },
+  strips: { name: 'Pásy', about: 'Obraz sa rozreže na pásy a vymení sa.' },
+  clouds: { name: 'Cez oblak', about: 'Ďalší výhľad sa vynorí z hmly.' },
+  page: { name: 'Roztrhnutý papier', about: 'Nový záber príde ako list s roztrhnutým okrajom.' },
 };
 
 /** Moving graphics over the picture. */
@@ -316,8 +334,10 @@ const EFFORTS: Record<string, string> = {
   xhigh: 'veľmi dôkladne',
   max: 'naplno',
   ultra: 'naplno, najdlhšie',
+  persistent: 'vytrvalo, kým nie je hotovo',
 };
-export const effortText = (effort: string) => EFFORTS[effort] ?? effort;
+/** Levels of models that come later have no words here yet, so they are shown as they are called. */
+export const effortText = (effort: string) => EFFORTS[effort] ?? `„${effort}“`;
 
 const TROUBLES: Record<string, string> = {
   folder_refused: 'Do tohto priečinka sa nedá ukladať. Vyber iný.',

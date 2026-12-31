@@ -63,6 +63,9 @@ const READY: Ready[] = (
     { id: 'roztiahnutie8mini', drone: 'fimimini', name: 'Roztiahnutie Fimi Mini', about: 'Červený Fimi X8 Mini sa roztiahne do šírky na diely a stlačí sa späť.', role: 'intro' },
     { id: 'roztiahnutie8se', drone: 'fimix8', name: 'Roztiahnutie Fimi X8 SE', about: 'Fimi X8 SE sa roztiahne do šírky na diely a stlačí sa späť.', role: 'intro' },
     { id: 'makro3', drone: 'mini3', name: 'Zblízka Mini 3', about: 'Rozletí sa na diely a kamera letí tesne po nich, kým sa skladajú. Potom vletí do objektívu, kde sa otvorí tvoj prvý záber.', role: 'intro' },
+    { id: 'makro3b', drone: 'mini3', name: 'Dielik po dieliku Mini 3', about: 'Kamera letí tesne po súčiastkach a pri každej niečo zapadne na miesto, od cievok motora po čipy na doske. Potom vletí do objektívu, kde sa otvorí tvoj prvý záber.', role: 'intro' },
+    { id: 'makro8mini', drone: 'fimimini', name: 'Dielik po dieliku Fimi Mini', about: 'Kamera letí tesne po súčiastkach a pri každej niečo zapadne na miesto, od cievok motora po čipy na doske. Potom vletí do objektívu, kde sa otvorí tvoj prvý záber.', role: 'intro' },
+    { id: 'makro8se', drone: 'fimix8', name: 'Dielik po dieliku Fimi X8 SE', about: 'Kamera letí tesne po súčiastkach a pri každej niečo zapadne na miesto, od cievok motora po čipy na doske. Potom vletí do objektívu, kde sa otvorí tvoj prvý záber.', role: 'intro' },
     { id: 'dovnutra3', drone: 'mini3', name: 'Cez objektív Mini 3', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro' },
     { id: 'dovnutra4', drone: 'mini4', name: 'Cez objektív Mini 4 Pro', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro' },
     { id: 'dovnutra5', drone: 'mini5', name: 'Cez objektív Mini 5 Pro', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro' },
@@ -75,16 +78,16 @@ const READY: Ready[] = (
   ...r,
   sizes: [
     { quality: '2k', bytes: 5_000_000, here: r.drone !== 'fimix8' },
-    { quality: '4k', bytes: 20_000_000, here: r.id === 'makro3' },
+    { quality: '4k', bytes: 20_000_000, here: r.id.startsWith('makro') },
   ],
   own: null,
 }));
 const READY_FROM = 9000;
-const MAKRO = 19.88;
+const MAKRO: Record<string, number> = { makro3: 19.88, makro3b: 30.97, makro8mini: 31.27, makro8se: 31.27 };
 const LONGER = /^(suciastky|stavebnica|rontgen|vrstvy|skladacka|roztiahnutie)/;
 /** The end of these plays on under the first shot, which appears in the lens. */
 const intoLens = (id: string | null) => /^(dovnutra|makro)/.test(id ?? '');
-const readySeconds = (id: string) => (id === 'makro3' ? MAKRO : intoLens(id) ? 11.8 : LONGER.test(id) ? 8 : 6.5);
+const readySeconds = (id: string) => MAKRO[id] ?? (intoLens(id) ? 11.8 : LONGER.test(id) ? 8 : 6.5);
 const readyVideos: Video[] = READY.map((r, i) => ({
   id: READY_FROM + i,
   name: r.id,
@@ -160,8 +163,8 @@ const HELPERS: CrewCard['helpers'] = [
     installed: true,
     signed_in: true,
     models: [
-      { id: 'gpt-demo', name: 'GPT Demo 2', efforts: ['low', 'medium', 'high'], default_effort: 'medium', is_default: true, older: false },
-      { id: 'gpt-demo-mini', name: 'GPT Demo 2 mini', efforts: ['low', 'medium'], default_effort: 'medium', is_default: false, older: false },
+      { id: 'gpt-demo', name: 'GPT Demo 2', efforts: ['low', 'medium', 'high'], default_effort: 'medium', is_default: true, older: false, hears: true },
+      { id: 'gpt-demo-mini', name: 'GPT Demo 2 mini', efforts: ['low', 'medium'], default_effort: 'medium', is_default: false, older: false, hears: false },
     ],
   },
   {
@@ -169,9 +172,9 @@ const HELPERS: CrewCard['helpers'] = [
     installed: true,
     signed_in: true,
     models: [
-      { id: 'opus', name: 'Claude Opus 2', efforts: ['low', 'medium', 'high'], default_effort: 'medium', is_default: true, older: false },
-      { id: 'sonnet', name: 'Claude Sonnet 2', efforts: ['low', 'medium', 'high'], default_effort: null, is_default: false, older: false },
-      { id: 'claude-opus-1', name: 'Claude Opus 1', efforts: ['low', 'medium', 'high'], default_effort: null, is_default: false, older: true },
+      { id: 'opus', name: 'Claude Opus 2', efforts: ['low', 'medium', 'high'], default_effort: 'medium', is_default: true, older: false, hears: false },
+      { id: 'sonnet', name: 'Claude Sonnet 2', efforts: ['low', 'medium', 'high'], default_effort: null, is_default: false, older: false, hears: false },
+      { id: 'claude-opus-1', name: 'Claude Opus 1', efforts: ['low', 'medium', 'high'], default_effort: null, is_default: false, older: true, hears: false },
     ],
   },
 ];
@@ -181,14 +184,16 @@ const inHours = (hours: number) => Math.round(Date.now() / 1000 + hours * 3600);
 /** Nothing newer, and all there is. */
 export const DEMO_APP: AboutApp = { version: '0.2.0', installed: true, automatic: true, has_ffmpeg: true, newer: null };
 
-export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP): Engine {
+/** `only`: the one model of somebody who has no other. */
+export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP, only?: 'gpt' | 'claude'): Engine {
+  const helpers = HELPERS.map((h) => (only && h.who !== only ? { ...h, signed_in: false } : h));
   const loaded: Loaded = { ...start, videos: [...start.videos, ...readyVideos] };
   const steps: Film[] = [linkShots(loaded.film, loaded.shots, loaded.videos)];
   let at = 0;
   let version = 1;
   let { shots } = loaded;
   let eleven: ElevenCard = { has_key: false, refused: false, free: false, unpaid: false, used_percent: null };
-  let crew: Crew = { director: { who: 'gpt' }, music: { who: 'gpt' }, review: { who: 'nobody' } };
+  let crew: Crew = { director: { who: only ?? 'gpt' }, music: { who: 'gpt' }, review: { who: 'nobody' }, second_look: true };
   let ready = READY;
   let shelfSounds = [demoSound('Prejazd auta', 5, 2.4, false), demoSound('Vietor v tráve', 20, 0, true)];
   const demoAccents: AccentItem[] = ACCENTS.map(([accent, name, seconds, cue]) => ({
@@ -470,7 +475,7 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP): Engine {
     shelf: () => Promise.resolve({ tracks: loaded.tracks, templates: loaded.templates, genres: SAMPLE_GENRES, ready: ready.filter((r) => !hidden.has(r.id)), hidden: hidden.size }),
     addMusic: () => Promise.resolve([]),
 
-    crew: () => Promise.resolve({ crew, helpers: HELPERS, own_model: null, eleven }),
+    crew: () => Promise.resolve({ crew, helpers, own_model: null, eleven }),
     limits: (who) =>
       Promise.resolve([
         { minutes: 300, used_percent: who === 'claude' ? 88 : 34, again_at: inHours(2) },

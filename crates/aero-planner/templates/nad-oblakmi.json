@@ -1,0 +1,15 @@
+{
+  "id": "nad-oblakmi", "name": "Nad oblakmi",
+  "about": "Pomalé vysoké zábery, ktoré sa jeden z druhého vynoria z hmly.",
+  "guide": "For height, mountains, forests and mornings. Choose the widest and highest shots; the next view comes out of the mist where the last one ended, so neighbours should move in the same direction. Hold every view. No fast cuts at all.",
+  "tempo": [66, 82], "mood": "calm", "max_motion": 1900,
+  "acts": [
+    {"name": "rise", "share": 26, "beats": [8, 12], "roles": ["opening"], "moves": ["pull_out", "forward", "still"], "hard_cuts": 0, "transitions": ["mist"]},
+    {"name": "above", "share": 48, "beats": [8, 12], "roles": ["hero", "build"], "moves": ["forward", "pull_out", "pan_left", "pan_right", "spin"], "hard_cuts": 0, "transitions": ["mist", "zoomblend"], "peak": true},
+    {"name": "landing", "share": 26, "beats": [12, 8], "roles": ["closing"], "moves": ["pull_out", "still", "backward"], "hard_cuts": 0, "transitions": ["mist"]}
+  ],
+  "look": "cool_teal", "look_strength": 45, "grain": 0, "vignette": 8, "bars": "none",
+  "fade_in_ms": 1600, "fade_out_ms": 2600, "still_motion": true, "contrast": 15,
+  "accents": "soft",
+  "title": {"style": "elegant", "position": "center", "animation": "letters"}
+}

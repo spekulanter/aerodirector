@@ -5,7 +5,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, vi } from 'vitest';
-import { demoEngine, loadDemo } from './demo.ts';
+import { DEMO_APP, demoEngine, loadDemo } from './demo.ts';
 import { NextApp } from './NextApp.tsx';
 
 beforeAll(() => {
@@ -36,9 +36,9 @@ afterAll(() => {
   vi.restoreAllMocks();
 });
 
-export async function open() {
+export async function open(only?: 'gpt' | 'claude') {
   const user = userEvent.setup();
-  render(<NextApp engine={demoEngine(await loadDemo())} />);
+  render(<NextApp engine={demoEngine(await loadDemo(), DEMO_APP, only)} />);
   await user.click(await screen.findByRole('button', { name: 'Pokračovať' }));
   return user;
 }

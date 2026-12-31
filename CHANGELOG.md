@@ -5,13 +5,25 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 ## [Nevydané]
 
 ### Pridané
-- **Intro Zblízka** s Mini 3, najdlhšie zo všetkých. Dron sa rozletí na diely a kým sa skladá, kamera letí pár milimetrov nad nimi: po vrtuli, do motora s medeným vinutím, dookola ramena, pomedzi čipy a po chrbte až ku kamere. Potom naraz odskočí na celý dron a vletí mu do objektívu, kde sa otvorí prvý záber tvojho filmu. Trvá asi 18 sekúnd, preto sa hodí skôr k dlhším filmom.
+- **Intro Zblízka** s Mini 3. Dron sa rozletí na diely a kým sa skladá, kamera letí pár milimetrov nad nimi: po vrtuli, do motora s medeným vinutím, dookola ramena, pomedzi čipy a po chrbte až ku kamere. Potom naraz odskočí na celý dron a vletí mu do objektívu, kde sa otvorí prvý záber tvojho filmu. Trvá asi 18 sekúnd, preto sa hodí skôr k dlhším filmom.
+- **Intrá Dielik po dieliku** s Mini 3, Fimi X8 Mini a Fimi X8 SE. Kamera ide pomaly od súčiastky k súčiastke a pri každej zastávke niečo zapadne na miesto: medené cievky motora, svetielka, čipy, zlaté kolíky aj šošovky. Medzi zastávkami zrýchli a na konci vletí do objektívu. Trvajú asi 30 sekúnd.
 - **Intrá v 4K.** Pri každom intre v Štúdiu vidíš, či je v 2K alebo 4K, a keď sú v ponuke obe, dá sa podľa toho filtrovať. Do filmu v nižšom rozlíšení si appka 4K intro sama zmenší.
+- **AI si po sebe film skontroluje.** Keď ho dokončí, prejde ho ešte raz očami diváka a slabé miesta opraví. Ak máš vybranú aj Kontrolu, najprv film posúdi ona a Réžia ho podľa toho vylepší. V nastaveniach sa to dá vypnúť.
+- **AI film aj počúva**, ak to jej model vie (dnes GPT-6.3 Astra). Posúdi podľa sluchu hudbu, zvuky aj to, či strihy sedia do rytmu.
+- **Pripravené na nové modely.** Appka si z Codexu v príkazovom riadku a z aplikácie Codex vyberie ten novší, aby si mal v ponuke najnovšie modely. Keď niektorý model skončí, prejde sama na bežný.
+- **Stačí ti jeden model, Claude alebo GPT.** Keď ten druhý v počítači nie je alebo nie je prihlásený, hudbu zloží appka a ponúkne len to, čo naozaj pôjde.
+- **Päť nových prechodov:** Negatív, Pásy, Fotka, Cez oblak a Roztrhnutý papier.
+- **Šesť nových efektov záberu:** Farba sa vracia, Okno do farby, Fotka v obraze a záber, v ktorom ostane len teplá farba, zelená alebo modrá.
+- **Štyri nové štýly filmu:** Farba sa vracia, Nad oblakmi, Album a Negatív.
 - **Intrá sa dajú zmazať z počítača** aj znova stiahnuť, po jednom alebo naraz pre celý dron. Filmom, v ktorých už sú, sa nič nestane.
 - **Inštalátor sa opýta, pre ktoré drony chceš intrá**: univerzálne, DJI Mini 3, Mini 4 Pro, Mini 5 Pro, Fimi X8 Mini a Fimi X8 SE. Vybrané si appka po spustení stiahne na pozadí.
 
 ### Zmenené
 - Intrá už nie sú súčasťou inštalátora, preto je menší a nová verzia appky sa stiahne rýchlejšie. Po aktualizácii zo staršej verzie si appka raz stiahne všetky intrá.
+
+### Opravené
+- Na užšom okne sa v Rýchlom strihu už neprekrývajú políčka Titulok a Podpis.
+- Keď AI robila dve veci naraz, niektoré hotové kroky vyzerali, akoby stále bežali.
 
 ## [0.4.1] - 2026-12-30
 

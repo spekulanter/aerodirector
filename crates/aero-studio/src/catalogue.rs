@@ -133,7 +133,9 @@ const fn into_lens(it: BuiltIn) -> BuiltIn {
 
 const THROUGH: &str = "Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.";
 
-static INTROS: [BuiltIn; 20] = [
+const PIECES: &str = "Kamera letí tesne po súčiastkach a pri každej niečo zapadne na miesto, od cievok motora po čipy na doske. Potom vletí do objektívu, kde sa otvorí tvoj prvý záber.";
+
+static INTROS: [BuiltIn; 23] = [
     opening(
         Drone::Any,
         "svetlo",
@@ -211,6 +213,24 @@ static INTROS: [BuiltIn; 20] = [
         "makro3",
         "Zblízka Mini 3",
         "Rozletí sa na diely a kamera letí tesne po nich, kým sa skladajú. Potom vletí do objektívu, kde sa otvorí tvoj prvý záber.",
+    )),
+    into_lens(opening(
+        Drone::Mini3,
+        "makro3b",
+        "Dielik po dieliku Mini 3",
+        PIECES,
+    )),
+    into_lens(opening(
+        Drone::FimiMini,
+        "makro8mini",
+        "Dielik po dieliku Fimi Mini",
+        PIECES,
+    )),
+    into_lens(opening(
+        Drone::FimiX8,
+        "makro8se",
+        "Dielik po dieliku Fimi X8 SE",
+        PIECES,
     )),
     into_lens(opening(
         Drone::Mini3,

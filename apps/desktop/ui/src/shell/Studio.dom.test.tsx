@@ -150,3 +150,21 @@ test('a kind of music chooses a style that suits it, and the film waits for the 
   expect(await screen.findByRole('button', { name: 'Čaká na hudbu…' })).toBeDisabled();
   await waitFor(() => expect(screen.getByRole('button', { name: 'Vytvoriť nanovo' })).toBeEnabled(), { timeout: 8000 });
 }, 15_000);
+
+test('one model is enough: the app composes and offers nothing the other one would make', async () => {
+  const user = await open('claude');
+  const music = await screen.findByRole('combobox', { name: 'Hudba' });
+  // The programs have answered once the director has a name.
+  await screen.findByText('Claude Opus 2');
+  await waitFor(() => expect(within(music).queryByText('Pokojná príroda')).not.toBeInTheDocument());
+  await user.selectOptions(music, 'compose');
+  await user.click(screen.getByRole('radio', { name: 'Štúdio' }));
+  await user.click(screen.getByRole('radio', { name: 'Zvuky' }));
+  expect(await screen.findByText(/^Nové zvuky/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Nájsť zvuky vo filme' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('radio', { name: 'Hudba' }));
+  expect(screen.queryByRole('button', { name: /^Nová od/ })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Pridať vlastnú' })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Nastavenia' }));
+  expect(await screen.findByText(/Codex tu nie je prihlásený\. Hudbu zatiaľ skladá appka\./)).toBeInTheDocument();
+});

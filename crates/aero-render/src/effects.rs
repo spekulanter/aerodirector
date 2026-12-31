@@ -354,6 +354,88 @@ pub(crate) fn finish(
             "{TO_LIGHT},split[xs{i}][xb{i}];[xb{i}]{}[xd{i}];[xs{i}][xd{i}]blend=all_mode=screen:all_opacity=0.38,{back}",
             blurred(0.012)
         )),
+        ClipEffect::OnlyWarm | ClipEffect::OnlyGreen | ClipEffect::OnlyBlue => {
+            let name = format!("{effect:?}.cube").to_lowercase();
+            if !files.iter().any(|(n, _)| *n == name) {
+                files.push((name.clone(), one_colour(kept(effect))));
+            }
+            Some(format!(
+                "{TO_LIGHT},lut3d=file={name}:interp=tetrahedral,{back}"
+            ))
+        }
+        ClipEffect::ColorReturns => {
+            let small = (320 * height).div_ceil(width).max(2);
+            let far = format!(
+                "(hypot((X+0.5)/W-0.5,((Y+0.5)/H-0.5)*{0:.5})/{1:.5})",
+                f64::from(height) / f64::from(width),
+                0.5 * (f64::from(height) / f64::from(width)).hypot(1.0)
+            );
+            let mask = steady(&format!(
+                "st(0,{})*0+st(1,clip((ld(0)*1.4-{far})/0.4,0,1))*0+1023*ld(1)*ld(1)*(3-2*ld(1))",
+                eased_part(shown, 0.06, 0.6)
+            ));
+            Some(format!(
+                "{TO_LIGHT},split[xs{i}][xb{i}];[xb{i}]{GREY}[xd{i}];color=c=black:s=320x{small}:{0},format=gray10le,geq=lum='{mask}',scale={width}:{height}:flags=bicubic,mergeplanes=0x000000:gbrp10le[xm{i}];[xd{i}][xs{i}][xm{i}]maskedmerge,{back}",
+                timing(shown)
+            ))
+        }
+        ClipEffect::Photo => {
+            let even = |part: f64, of: u32| (f64::from(of) * part / 2.0).round() as u32 * 2;
+            let (wide, high) = (even(PHOTO_SIZE, width), even(PHOTO_SIZE, height));
+            let edge = even(PHOTO_EDGE, width);
+            let name = "photo.pgm";
+            if !files.iter().any(|(n, _)| n == name) {
+                files.push((
+                    name.into(),
+                    photo_shade(f64::from(height) / f64::from(width)),
+                ));
+            }
+            let still = format!(
+                "movie=filename={name},format=gray,scale={width}:{height}:flags=bicubic,format=gbrp10le,loop=loop=-1:size=1,setpts=N*{}/({}*TB),trim=end_frame={}",
+                shown.rate.den, shown.rate.num, shown.frames
+            );
+            Some(format!(
+                "split[xs{i}][xb{i}];[xb{i}]crop={}:{},{TO_LIGHT},{}[xd{i}];{still}[xm{i}];[xd{i}][xm{i}]blend=all_mode=multiply,{back}[xe{i}];[xs{i}]scale={wide}:{high}:flags=area,pad={}:{}:{edge}:{edge}:color=white,format={}[xf{i}];[xe{i}][xf{i}]overlay=(W-w)/2:(H-h)/2:eof_action=repeat",
+                even(0.8, width),
+                even(0.8, height),
+                blurred(0.02),
+                wide + 2 * edge,
+                high + 2 * edge,
+                shown.pixels
+            ))
+        }
+        ClipEffect::Window => {
+            let open = eased_part(shown, 0.1, 0.65);
+            // The window is a row and a column that are multiplied, so only two
+            // thin pictures have to be worked out.
+            let side = |of: u32, axis: char, from: f64, more: f64| {
+                let half = format!("(({from}+{:.4}*{open}+{more})*{of})", WINDOW_LAST - from);
+                let line = steady(&format!("1023*clip({half}-abs({axis}+0.5-{of}/2)+0.5,0,1)"));
+                let size = if axis == 'X' {
+                    format!("{of}x2")
+                } else {
+                    format!("2x{of}")
+                };
+                format!(
+                    "color=c=black:s={size}:{},format=gray10le,geq=lum='{line}',scale={width}:{height}:flags=neighbor",
+                    timing(shown)
+                )
+            };
+            let flat = f64::from(width) / f64::from(height);
+            let mask = |name: &str, more: f64| {
+                format!(
+                    "{}[{name}x{i}];{}[{name}y{i}];[{name}x{i}][{name}y{i}]blend=all_mode=multiply,mergeplanes=0x000000:gbrp10le[{name}{i}]",
+                    side(width, 'X', WINDOW_FIRST.0, more),
+                    side(height, 'Y', WINDOW_FIRST.1, more * flat)
+                )
+            };
+            Some(format!(
+                "{TO_LIGHT},split[xs{i}][xb{i}];[xb{i}]{GREY},lutrgb=r=val*{WINDOW_DIM}:g=val*{WINDOW_DIM}:b=val*{WINDOW_DIM}[xd{i}];color=c=white:s={width}x{height}:{0},format=gbrp10le[xw{i}];{1};{2};[xd{i}][xw{i}][xo{i}]maskedmerge[xe{i}];[xe{i}][xs{i}][xm{i}]maskedmerge,{back}",
+                timing(shown),
+                mask("xo", WINDOW_LINE),
+                mask("xm", 0.0)
+            ))
+        }
         ClipEffect::Sunlight => {
             let last = shown.frames.saturating_sub(1).max(1);
             let part = format!("(N/{last})");
@@ -377,6 +459,106 @@ pub(crate) fn finish(
             ))
         }
     }
+}
+
+/// Every colour becomes its lightness.
+const GREY: &str =
+    "colorchannelmixer=0.2126:0.7152:0.0722:0:0.2126:0.7152:0.0722:0:0.2126:0.7152:0.0722:0";
+
+/// Size of a photograph in the picture, and its white edge in picture widths.
+const PHOTO_SIZE: f64 = 0.76;
+const PHOTO_EDGE: f64 = 0.008;
+
+/// Half of the window when it starts to open, across and down, and at the end,
+/// when its line is outside of the picture.
+const WINDOW_FIRST: (f64, f64) = (0.17, 0.33);
+const WINDOW_LAST: f64 = 0.505;
+const WINDOW_LINE: f64 = 0.0016;
+const WINDOW_DIM: f64 = 0.55;
+
+/// Rate and length of a picture made for a clip.
+fn timing(shown: &Shown<'_>) -> String {
+    format!(
+        "r={}/{},trim=end_frame={}",
+        shown.rate.num, shown.rate.den, shown.frames
+    )
+}
+
+/// Slow, fast, slow from 0 to 1: starts after `from` of the clip and takes
+/// `long` of it.
+fn eased_part(shown: &Shown<'_>, from: f64, long: f64) -> String {
+    let last = shown.frames.saturating_sub(1).max(1);
+    let t = format!("clip((N/{last}-{from})/{long},0,1)");
+    format!("({t}*{t}*(3-2*{t}))")
+}
+
+/// Middle of the colours that stay and how far they reach, in degrees.
+fn kept(effect: ClipEffect) -> (f64, f64) {
+    match effect {
+        ClipEffect::OnlyGreen => (105.0, 40.0),
+        ClipEffect::OnlyBlue => (212.0, 36.0),
+        _ => (24.0, 34.0),
+    }
+}
+
+/// A colour table that turns everything grey except the colours around one.
+fn one_colour((middle, reach): (f64, f64)) -> Vec<u8> {
+    const POINTS: u32 = 33;
+    let mut file = format!("LUT_3D_SIZE {POINTS}\n");
+    let smooth = |from: f64, to: f64, v: f64| {
+        let t = ((v - from) / (to - from)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let part = |n: u32| f64::from(n) / f64::from(POINTS - 1);
+    for blue in 0..POINTS {
+        for green in 0..POINTS {
+            for red in 0..POINTS {
+                let (r, g, b) = (part(red), part(green), part(blue));
+                let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+                let strong = most - least;
+                let hue = if strong <= 0.0 {
+                    0.0
+                } else if most == r {
+                    ((g - b) / strong).rem_euclid(6.0) * 60.0
+                } else if most == g {
+                    ((b - r) / strong + 2.0) * 60.0
+                } else {
+                    ((r - g) / strong + 4.0) * 60.0
+                };
+                let off = (hue - middle).abs();
+                let off = off.min(360.0 - off);
+                let stays = (1.0 - smooth(reach, reach + 22.0, off)) * smooth(0.05, 0.17, strong);
+                let grey = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                let [r, g, b] = [r, g, b].map(|c| grey + (c - grey) * stays);
+                file.push_str(&format!("{r:.6} {g:.6} {b:.6}\n"));
+            }
+        }
+    }
+    file.into_bytes()
+}
+
+/// How bright the blurred picture around a photograph is, with the shadow of the
+/// photograph. `flat` is the height for a width of one.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a picture of values between 0 and 255"
+)]
+fn photo_shade(flat: f64) -> Vec<u8> {
+    const WIDE: u32 = 960;
+    let high = (f64::from(WIDE) * flat).round() as u32;
+    let mut file = format!("P5\n{WIDE} {high}\n255\n").into_bytes();
+    for row in 0..high {
+        for column in 0..WIDE {
+            let x = ((f64::from(column) + 0.5) / f64::from(WIDE) - 0.5).abs();
+            let y = ((f64::from(row) + 0.5) / f64::from(high) - 0.5).abs() * flat;
+            let far = (x - PHOTO_SIZE / 2.0 - PHOTO_EDGE)
+                .max(0.0)
+                .hypot((y - PHOTO_SIZE / 2.0 * flat - PHOTO_EDGE).max(0.0));
+            file.push((0.62 * (1.0 - 0.5 * (-far / 0.02).exp()) * 255.0).round() as u8);
+        }
+    }
+    file
 }
 
 /// How blurred each row of a miniature is: black stays sharp.

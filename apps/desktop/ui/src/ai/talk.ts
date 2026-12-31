@@ -74,5 +74,7 @@ export function noted(talks: Talk[], activity: Activity): Talk[] {
   }));
 }
 
+export const soundIn = (talks: Talk[]): boolean => talks.some((talk) => talk.log.some((e) => e.tool === 'listen_to_film'));
+
 export const picturesIn = (talks: Talk[]): number =>
   talks.reduce((sum, talk) => sum + talk.log.reduce((n, e) => n + (e.done ? e.pictures : 0), 0), 0);

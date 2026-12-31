@@ -60,7 +60,9 @@ pub fn breath(clip_id: ClipId, from: u32, cut: u32) -> Vec<PlannedAccent> {
 pub fn sound_of(kind: TransitionKind) -> Option<Accent> {
     use TransitionKind as T;
     match kind {
-        T::WhipLeft | T::WhipRight | T::WhipUp | T::WhipDown | T::Spin => Some(Accent::Whoosh),
+        T::WhipLeft | T::WhipRight | T::WhipUp | T::WhipDown | T::Spin | T::Slices => {
+            Some(Accent::Whoosh)
+        }
         T::BeatZoom | T::Portal | T::Lens => Some(Accent::Whoosh),
         T::ZoomPunch
         | T::ZoomThrough
@@ -68,7 +70,10 @@ pub fn sound_of(kind: TransitionKind) -> Option<Accent> {
         | T::SlideLeft
         | T::SlideRight
         | T::SlideUp
-        | T::SlideDown => Some(Accent::Swish),
+        | T::SlideDown
+        | T::TornPaper
+        | T::Snapshot => Some(Accent::Swish),
+        T::Negative => Some(Accent::Reverse),
         T::LightLeak | T::FadeWhite => Some(Accent::Shimmer),
         T::Glitch | T::Pixelize => Some(Accent::Glitch),
         _ => None,

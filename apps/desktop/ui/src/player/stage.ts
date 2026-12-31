@@ -10,7 +10,7 @@ import { view } from './effects.ts';
 import type { Camera, Effect, Motion } from './effects.ts';
 import { Programs } from './programs.ts';
 import type { Program } from './programs.ts';
-import { EFFECT_KINDS, familyOf, KINDS } from './shaders.ts';
+import { EFFECT_KINDS, extraOf, familyOf, KINDS, PLAIN } from './shaders.ts';
 import type { Transition } from './transitions.ts';
 
 export type { Effect, Motion, Transition };
@@ -66,7 +66,7 @@ export class Stage {
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     this.pictures = [this.picture(), this.picture()];
     // One clip without anything around it can always be shown.
-    this.programs.now('still', false);
+    this.programs.now('still', PLAIN);
   }
 
   /** Told when a transition or an effect can be drawn that could not before. */
@@ -76,24 +76,24 @@ export class Stage {
   }
 
   /** Prepare what a film needs before the player comes to it. */
-  expect(joins: Iterable<{ transition: Transition | null; effects: boolean }>) {
+  expect(joins: Iterable<{ transition: Transition | null; effects: number }>) {
     for (const { transition, effects } of joins) this.programs.get(transition ? familyOf(transition) : 'still', effects);
   }
 
   /** The program for this moment. Until it is prepared the nearest one there is
    * draws: without the effect, then a plain blend, then a cut. */
   private choose({ now, before, transition }: Moment): { program: Program; join: Transition; two: boolean } {
-    const has = (layer: Layer | null) => layer !== null && EFFECT_KINDS[layer.effect] > 0;
-    const effects = has(now) || has(before);
+    const has = (layer: Layer | null) => (layer ? extraOf(layer.effect) : PLAIN);
+    const effects = has(now) | has(before);
     const { programs } = this;
     if (before) {
       const family = familyOf(transition);
-      const own = programs.get(family, effects) ?? programs.get(family, false);
+      const own = programs.get(family, effects) ?? programs.get(family, PLAIN);
       if (own) return { program: own, join: transition, two: true };
-      const plain = programs.get('simple', false);
+      const plain = programs.get('simple', PLAIN);
       if (plain) return { program: plain, join: 'fade', two: true };
     }
-    return { program: programs.get('still', effects) ?? programs.now('still', false), join: 'none', two: false };
+    return { program: programs.get('still', effects) ?? programs.now('still', PLAIN), join: 'none', two: false };
   }
 
   private picture(): WebGLTexture {

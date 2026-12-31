@@ -131,7 +131,7 @@ and an AI director that can do everything both can.
       colour, and the day of filming in one click.
 - [x] The timeline shows what is done to a clip: transition, speed with its curve, zoom, effect and
       own colours; a click on a mark opens its settings.
-- [x] Twenty ready-made openings and closings (`crates/aero-studio/intros`) with their own sound,
+- [x] Twenty-three ready-made openings and closings (`crates/aero-studio/intros`) with their own sound,
       and own ones: from a video, or from a short film made in the Studio; renamed, moved, deleted.
 - [ ] The owner has tried it on real projects; then the old screens and calculators go.
 - [x] Effects kit: whip pan, zoom blur, spin, blur, light leak and glitch transitions, five clip
@@ -145,9 +145,13 @@ and an AI director that can do everything both can.
       (`crates/aero-music/src/accents.rs`) that stay on their cuts, and the breath before a drop
       (music behind a wall, a rise, a hit). Learnt from a professional showreel together with
       cutting by contrast, ending where the film began and a name over the last picture; the
-      Showreel template does all of it, the others as much as suits them (15 templates in all).
+      Showreel template does all of it, the others as much as suits them.
       A breath comes only where the music is strong after the cut (energy of the beats), and muffled
       music goes with its cut when the film changes.
+- [x] Five more transitions (negative, slices, torn paper, mist, snapshot) and six effects (colour
+      returns, a window of colour, a photograph, only one colour), with four styles built on them (19
+      templates in all). Clouds and the torn edge are computed (`crates/aero-render/src/textures.rs`)
+      and the preview computes the same ones.
 - [x] Padding in the sound mix has a fixed end; without one FFmpeg now and then never finished.
 - [x] Moving graphics: 19 kinds (labels, pins, arrows, routes, areas, counters and more) that the
       app keeps on their place while the drone moves (`crates/aero-analysis/src/follow.rs`), drawn

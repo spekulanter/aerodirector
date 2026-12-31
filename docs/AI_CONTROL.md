@@ -13,11 +13,28 @@ it, change what is wrong. The server's own instructions and the `guide` tool say
   can add protection but cannot remove it.
 - **Small pictures, no videos.** The AI gets JPEG sheets of a few hundred kB, never a video, a full
   path or a position. File names are visible.
+- **The sound of the film, for a model that hears.** In the panel, a model whose program says that it
+  takes audio also gets the mixed sound of the film with every request. Nothing in the app names such
+  a model: when a new one can hear, it is used.
 - **All or nothing.** A film or a list of edits is one undo step. When one step of a list fails,
   nothing changes and the answer names the step.
 - **Revision checks.** An edit may carry the revision it was planned on; a stale one is refused.
 - **No shell, no FFmpeg arguments.** Exports go to `exports/` next to the project under a new name
   and never overwrite.
+
+## Models and the second look
+
+- The lists of models, their efforts and what they can take come from the person's own Codex and
+  Claude Code each time the app asks. "Bežný model" is the program's own choice, so a new model is
+  used without an update of the app. A chosen model that is not offered anymore gives way to it.
+- Codex may be on the computer twice, as a command and inside its app. An older one does not know
+  the newest models, so the app asks both for their version and takes the newer.
+- After `make_film` in the panel the director looks at the film once more with the eyes of a
+  stranger and mends it (`second_look` in `apps/desktop/src/crew.rs`). When somebody is chosen under
+  "Kontrola", that one watches first and the director works with the opinion. It can be switched off.
+- One model is enough. `makers` in `crew.rs` says who makes music and sounds here and now: without
+  GPT and without ElevenLabs the built-in composer does the music, `make_music` and `make_sounds`
+  refuse with what to use instead, and the interface does not offer them.
 
 ## Tools
 

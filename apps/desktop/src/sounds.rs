@@ -82,6 +82,16 @@ pub(crate) fn offer(app: &AppHandle, ideas: Ideas) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// Suggested changes while somebody only advises the director: they are for the
+/// director, who mends the film at once. The person keeps what was on offer.
+pub(crate) fn advice_apart<T>(app: &AppHandle, work: impl FnOnce() -> T) -> T {
+    let before = with_offer(app, |offer| std::mem::take(&mut offer.edits)).unwrap_or_default();
+    let done = work();
+    let _ = with_offer(app, |offer| offer.edits = before);
+    let _ = app.emit("ideas-changed", ());
+    done
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn ideas(app: AppHandle) -> Result<IdeasCard, ApiError> {
@@ -134,7 +144,7 @@ Read guide \"sounds\" and get_project. Look at the whole film in parts of about 
 
 Names are in Slovak, two to four words. Then answer with one short sentence in Slovak.";
 
-const TUNER: &str = "You improve the music of a short drone film. You cannot hear it: you know its tempo, length and high point, and you see the film. You work only through the AeroDirector tools and change nothing yourself.
+const TUNER: &str = "You improve the music of a short drone film. You see the film and know the tempo, length and high point of its music; you hear it only when its sound is attached, and then you judge by ear. You work only through the AeroDirector tools and change nothing yourself.
 
 Read guide \"music\", get_project and list_music, and look at the film. Then call suggest_edits exactly once with two to four changes of the music only, each useful by itself on the film as it is now: another start so that the high point meets the best shot, a quieter or louder part, a short pause before the high point, longer fades, a fitting track of the library for a part. Exact times in the steps, no other changes of the film.
 
@@ -151,7 +161,13 @@ fn look_for(app: &AppHandle, role: &str, wish: &str) -> Result<String, ApiError>
     } else {
         format!("The person adds: {wish}")
     };
-    let (reply, _) = crew::ask(app, &director, role, &text, None, true, &stop)?;
+    let task = crew::Task {
+        role,
+        text: &text,
+        thread: None,
+        only_looking: true,
+    };
+    let (reply, _) = crew::ask(app, &director, &task, &stop)?;
     Ok(reply)
 }
 

@@ -6,6 +6,7 @@
 
 pub mod claude;
 pub mod codex;
+mod newest;
 
 use std::{
     io::{BufRead, BufReader, Read},
@@ -35,6 +36,8 @@ pub struct Request<'a> {
     /// What the helper is here for.
     pub role: &'a str,
     pub text: &'a str,
+    /// A sound to listen to. Only for a model that `hears`.
+    pub sound: Option<&'a Path>,
     /// Conversation to go on with.
     pub thread: Option<&'a str>,
     pub access: &'a Access,
@@ -92,6 +95,8 @@ pub struct Model {
     pub is_default: bool,
     /// Still there, but a newer one of its kind took its place.
     pub older: bool,
+    /// It can listen to a sound, as its program says.
+    pub hears: bool,
 }
 
 /// What is known about a program without asking a model anything.

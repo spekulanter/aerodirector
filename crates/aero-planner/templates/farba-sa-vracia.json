@@ -1,0 +1,15 @@
+{
+  "id": "farba-sa-vracia", "name": "Farba sa vracia",
+  "about": "Začne čiernobielo, zostane len jedna farba. Na vrchole hudby sa do krajiny vleje všetka.",
+  "guide": "One idea carries the film: the land is grey until the high point, then colour pours in from the middle. Open with calm shots that have one warm thing in them: a roof, autumn trees, a person in red. The shot on the high point must be the most colourful one there is and stay on screen for at least four seconds.",
+  "tempo": [84, 104], "mood": "epic", "max_motion": 2600,
+  "acts": [
+    {"name": "grey", "share": 34, "beats": [8, 8, 4], "roles": ["opening", "build"], "moves": ["still", "forward", "push_in", "pan_left", "pan_right"], "hard_cuts": 50, "transitions": ["dissolve"], "effect": "only_warm"},
+    {"name": "colour", "share": 40, "beats": [12, 8, 4, 8], "roles": ["hero", "detail"], "moves": ["pull_out", "forward", "spin"], "hard_cuts": 50, "transitions": ["zoompunch", "zoomblend"], "speeds": [100, 200], "enter_hard": true, "peak": true, "breath": true, "effect": "color_returns", "effect_once": true},
+    {"name": "closing", "share": 26, "beats": [12], "roles": ["closing"], "moves": ["pull_out", "backward", "still"], "hard_cuts": 0, "transitions": ["dissolve"]}
+  ],
+  "look": "natural_pop", "look_strength": 90, "grain": 4, "vignette": 14, "bars": "none",
+  "fade_in_ms": 900, "fade_out_ms": 2000, "still_motion": true, "flights": 2, "rests": 3,
+  "accents": "soft", "contrast": 40,
+  "title": {"style": "cinematic", "position": "center"}
+}

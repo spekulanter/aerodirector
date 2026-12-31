@@ -17,7 +17,7 @@ interface Making {
   failed: boolean;
 }
 
-const keyOf = (family: Family, effects: boolean) => `${family}${effects ? '+' : ''}`;
+const keyOf = (family: Family, effects: number) => `${family}+${effects}`;
 
 export class Programs {
   private readonly all = new Map<string, Making>();
@@ -35,19 +35,19 @@ export class Programs {
   }
 
   /** The program, or null while the card still prepares it. */
-  get(family: Family, effects: boolean): Program | null {
+  get(family: Family, effects: number): Program | null {
     return (this.all.get(keyOf(family, effects)) ?? this.start(family, effects)).ready;
   }
 
   /** The program, however long it takes. For the smallest one only. */
-  now(family: Family, effects: boolean): Program {
+  now(family: Family, effects: number): Program {
     const making = this.all.get(keyOf(family, effects)) ?? this.start(family, effects);
     if (!making.ready) this.finish(making);
     if (!making.ready) throw new Error(this.gl.getProgramInfoLog(making.program) ?? 'program');
     return making.ready;
   }
 
-  private start(family: Family, effects: boolean): Making {
+  private start(family: Family, effects: number): Making {
     const { gl } = this;
     const program = gl.createProgram();
     for (const [type, text] of [

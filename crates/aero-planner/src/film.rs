@@ -1404,6 +1404,18 @@ fn joins(
                 };
                 from[rng.below(from.len())]
             };
+            let length = match kind.natural_ms() {
+                Some(natural) => {
+                    let natural = grid.frames_at_ms(natural);
+                    let length = natural.min(shorter * 2 / 5);
+                    // Hurried it would only be a flicker.
+                    if length * 5 < natural * 3 {
+                        return Join::HARD;
+                    }
+                    length
+                }
+                None => length,
+            };
             last = Some(kind);
             let length = length.min(grid.frames_at_ms(kind.longest_ms()));
             let lead = length * kind.change_pct() / 100;
@@ -1520,7 +1532,8 @@ fn cut(
         } else {
             ClipMotion::None
         };
-        let effect = if act.effect.jolts() {
+        let first = i == 0 || slots[i - 1].act != slot.act;
+        let effect = if act.effect.jolts() || act.effect_once && !first {
             ClipEffect::None
         } else {
             act.effect

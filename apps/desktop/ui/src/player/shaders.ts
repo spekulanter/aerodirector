@@ -44,6 +44,11 @@ export const KINDS: Record<Transition, number> = {
   zoom_blend: 29,
   zoom_punch: 30,
   lens: 31,
+  negative: 32,
+  slices: 33,
+  torn_paper: 34,
+  mist: 35,
+  snapshot: 36,
 };
 
 export const EFFECT_KINDS: Record<Effect, number> = {
@@ -54,21 +59,40 @@ export const EFFECT_KINDS: Record<Effect, number> = {
   miniature: 1,
   dream: 2,
   sunlight: 3,
+  color_returns: 4,
+  only_warm: 5,
+  only_green: 6,
+  only_blue: 7,
+  photo: 8,
+  window: 9,
 };
 
 /** Everything a film can need: the clips alone, and each blend of two. */
+/** What a program can do to a clip: blur and light, take colour away, or both.
+ * A program carries only what its clips use, because the blur costs the most. */
+export const PLAIN = 0;
+export const LIGHT = 1;
+export const COLOUR = 2;
+
+export function extraOf(effect: Effect): number {
+  const kind = EFFECT_KINDS[effect];
+  return kind === 0 ? PLAIN : kind < 4 || kind === EFFECT_KINDS.photo ? LIGHT : COLOUR;
+}
+
 export function needsOf(clips: { transition: Transition; transitionFrames: number; effect: Effect }[]) {
   return clips.flatMap((clip, i) => {
-    const effects = EFFECT_KINDS[clip.effect] > 0;
+    const effects = extraOf(clip.effect);
     const before = clips[i - 1];
     const alone = { transition: null, effects };
     if (!before || clip.transitionFrames === 0) return [alone];
-    return [alone, { transition: clip.transition, effects: effects || EFFECT_KINDS[before.effect] > 0 }];
+    return [alone, { transition: clip.transition, effects: effects | extraOf(before.effect) }];
   });
 }
 
+/** Transitions that are a family of their own, in the order of their numbers. */
+const OWN = ['blur', 'leak', 'glitch', 'landing', 'portal', 'closer', 'punch', 'lens', 'negative', 'slices', 'torn', 'mist', 'snapshot'] as const;
 /** `still` shows one clip, `simple` has all transitions of one step. */
-export const FAMILIES = ['still', 'simple', 'whip', 'rush', 'blur', 'leak', 'glitch', 'landing', 'portal', 'closer', 'punch', 'lens'] as const;
+export const FAMILIES = ['still', 'simple', 'whip', 'rush', ...OWN] as const;
 export type Family = (typeof FAMILIES)[number];
 
 export function familyOf(transition: Transition): Exclude<Family, 'still'> {
@@ -76,7 +100,7 @@ export function familyOf(transition: Transition): Exclude<Family, 'still'> {
   if (kind < 18) return 'simple';
   if (kind < 22) return 'whip';
   if (kind < 24) return 'rush';
-  return (['blur', 'leak', 'glitch', 'landing', 'portal', 'closer', 'punch', 'lens'] as const)[kind - 24]!;
+  return OWN[kind - 24]!;
 }
 
 export const VERTEX = `#version 300 es
@@ -86,7 +110,7 @@ void main() { uv = vec2(corner.x, 1.0 - corner.y); gl_Position = vec4(corner * 2
 /** One clip as the shader sees it: `raw` is its graded picture under the
  * digital camera, the last function adds the effect of the clip, which costs
  * the most. `taps` is how many places a blur looks at. */
-const side = (S: 'A' | 'B', name: 'a' | 'b', effects: boolean, blurs: boolean) => `
+const side = (S: 'A' | 'B', name: 'a' | 'b', effects: number, blurs: boolean) => `
 vec3 raw${S}(vec2 at) {
   at = abs(at - 2.0 * floor(at * 0.5 + 0.5));
   vec2 d = (at - 0.5) * vec2(aspect, 1.0);
@@ -98,7 +122,7 @@ vec3 raw${S}(vec2 at) {
   return textureLod(table${S}, seen * ${(TABLE_SIZE - 1).toFixed(1)} / ${TABLE_SIZE.toFixed(1)} + 0.5 / ${TABLE_SIZE.toFixed(1)}, 0.0).rgb;
 }
 ${
-  effects || blurs
+  effects & LIGHT || blurs
     ? `vec3 soft${S}(vec2 at, float size, int taps) {
   vec3 sum = vec3(0.0);
   float from = random(at) * 6.2832;
@@ -114,23 +138,93 @@ ${
 ${
   effects
     ? `vec3 ${name}(vec2 at, int taps) {
-  vec3 c = raw${S}(at);
+  vec2 seen = at;${
+        effects & LIGHT
+          ? `
+  float size = 0.0, much = 0.0;
   if (effect${S} == 1) {
-    float t = clamp((abs(at.y - 0.56) - 0.1) / 0.24, 0.0, 1.0);
-    if (t > 0.0) c = mix(c, soft${S}(at, 0.006, taps), t * t * (3.0 - 2.0 * t));
-  } else if (effect${S} == 2) {
-    c = mix(c, screen(c, soft${S}(at, 0.012, taps)), 0.38);
-  } else if (effect${S} == 3) {
+    size = 0.006;
+    much = smoothstep(0.1, 0.34, abs(at.y - 0.56));
+  } else if (effect${S} == 2) { size = 0.012; much = 1.0; }
+  else if (effect${S} == 8) {
+    // A photograph over its own blurred picture.
+    vec2 d = abs(at - 0.5) * vec2(1.0, 1.0 / aspect) - 0.38 * vec2(1.0, 1.0 / aspect);
+    if (max(d.x, d.y) < 0.0) seen = (at - 0.5) / 0.76 + 0.5;
+    else if (max(d.x, d.y) < 0.008) return vec3(1.0);
+    else {
+      seen = (at - 0.5) * 0.8 + 0.5;
+      size = 0.016;
+      much = 0.62 * (1.0 - 0.5 * exp(-length(max(d - 0.008, 0.0)) / 0.02));
+    }
+  }`
+          : ''
+      }
+  vec3 c = raw${S}(seen);
+  ${effects & COLOUR ? `if (effect${S} > 3 && effect${S} != 8) return coloured(c, at, effect${S}, part${S}.x);` : ''}${
+    effects & LIGHT
+      ? `
+  // One blur for all of them: the loop is what a card needs long to prepare.
+  vec3 blurred = much > 0.0 ? soft${S}(seen, size, taps) : c;
+  if (effect${S} == 1) c = mix(c, blurred, much);
+  else if (effect${S} == 2) c = mix(c, screen(c, blurred), 0.38);
+  else if (effect${S} == 8) c = much > 0.0 ? blurred * much : c;
+  else if (effect${S} == 3) {
     vec2 sun = vec2(0.96 - 0.22 * part${S}.x, -0.06 + 0.1 * part${S}.x);
     float wide = (0.62 + 0.06 * sin(2.1 * part${S}.y)) * spot(at, sun, 0.2);
     float core = 0.35 * spot(at, sun, 0.02);
     c = screen(c, min(vec3(1.0), vec3(1.0, 0.7, 0.36) * wide + vec3(1.0, 0.92, 0.75) * core));
+  }`
+      : ''
   }
   return c;
 }`
     : `vec3 ${name}(vec2 at, int taps) { return raw${S}(at); }`
 }
 vec3 ${name}(vec2 at) { return ${name}(at, 32); }`;
+
+/** Effects that only take colour away. */
+const COLOURED = `float lightness(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+vec3 coloured(vec3 c, vec2 at, int effect, float part) {
+  vec3 grey = vec3(lightness(c));
+  if (effect == 4) {
+    float far = length((at - 0.5) * vec2(aspect, 1.0)) / (0.5 * length(vec2(aspect, 1.0)));
+    float open = smoothstep(0.06, 0.66, part);
+    return mix(grey, c, smoothstep(0.0, 0.4, open * 1.4 - far));
+  }
+  if (effect == 9) {
+    float open = smoothstep(0.1, 0.75, part);
+    vec2 past = abs(at - 0.5) - mix(vec2(0.17, 0.33), vec2(0.505), open);
+    float line = max(past.x, past.y / aspect);
+    return line < 0.0 ? c : line < 0.0016 ? vec3(1.0) : grey * 0.55;
+  }
+  float most = max(c.r, max(c.g, c.b)), strong = most - min(c.r, min(c.g, c.b));
+  float hue = 0.0;
+  if (strong > 0.0) hue = 60.0 * (most == c.r ? mod((c.g - c.b) / strong, 6.0) : most == c.g ? (c.b - c.r) / strong + 2.0 : (c.r - c.g) / strong + 4.0);
+  vec2 kept = effect == 5 ? vec2(24.0, 34.0) : effect == 6 ? vec2(105.0, 40.0) : vec2(212.0, 36.0);
+  float off = abs(hue - kept.x);
+  off = min(off, 360.0 - off);
+  return mix(grey, c, (1.0 - smoothstep(kept.y, kept.y + 22.0, off)) * smoothstep(0.05, 0.17, strong));
+}`;
+
+const CHANCE = `float chance(uint x, uint y) {
+  uint h = x * 0x9E3779B1u ^ y * 0x85EBCA77u;
+  h ^= h >> 15; h *= 0xC2B2AE3Du; h ^= h >> 13;
+  return float(h >> 8) / 16777216.0;
+}`;
+
+/** Clouds and the fibres of paper, the same as in `textures.rs`. */
+const CLOUD = `${CHANCE}
+float hills(vec2 p) {
+  uvec2 i = uvec2(floor(p));
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(chance(i.x, i.y), chance(i.x + 1u, i.y), f.x), mix(chance(i.x, i.y + 1u), chance(i.x + 1u, i.y + 1u), f.x), f.y);
+}
+float cloud(vec2 p) {
+  float sum = 0.0, high = 1.0;
+  for (int i = 0; i < 3; i++) { sum += high * hills(p * exp2(float(i)) + 17.0 * float(i)); high *= 0.5; }
+  return sum / 1.75;
+}`;
 
 const HEAD = `#version 300 es
 precision highp float; precision highp int; precision highp sampler3D;
@@ -264,11 +358,7 @@ vec3 leak() {
     'leak',
   ],
   glitch: [
-    `float chance(uint x, uint y) {
-  uint h = x * 0x9E3779B1u ^ y * 0x85EBCA77u;
-  h ^= h >> 15; h *= 0xC2B2AE3Du; h ^= h >> 13;
-  return float(h >> 8) / 16777216.0;
-}
+    `${CHANCE}
 vec3 glitch() {
   float at = floor(blend * frames + 0.001);
   uint tick = uint(at) / 2u, stripe = uint(clamp(uv.y, 0.0, 0.9999) * 18.0);
@@ -365,6 +455,85 @@ vec3 lens() {
 }`,
     'lens',
   ],
+  negative: [
+    `// A cool negative spreads from the middle, and the next picture comes out of its own.
+vec3 turned() {
+  float at = floor(blend * frames + 0.001);
+  bool first = at < ceil(frames / 2.0);
+  vec3 c = first ? a(uv) : b(uv), no = 1.0 - c;
+  no = 0.45 * no + 0.55 * vec3(0.8, 0.93, 1.12) * dot(no, vec3(0.2126, 0.7152, 0.0722));
+  float far = length((uv - 0.5) * vec2(aspect, 1.0)) / (0.5 * length(vec2(aspect, 1.0)));
+  float q = clamp(first ? (at + 1.0) / frames / 0.26 : (at / frames - 0.58) / 0.42, 0.0, 1.0);
+  float round = clamp((q * 1.4 - far) / 0.4, 0.0, 1.0);
+  return mix(c, min(no, 1.0), smoothstep(0.0, 1.0, first ? round : 1.0 - round));
+}`,
+    'turned',
+  ],
+  slices: [
+    `float eased(float p) { p = clamp(p, 0.0, 1.0); return p * p * p * (p * (p * 6.0 - 15.0) + 10.0); }
+vec3 slices() {
+  int strip = int(clamp(uv.x, 0.0, 0.9999) * 5.0);
+  float late = float[5](0.2, 0.0, 0.3, 0.1, 0.4)[strip];
+  bool up = strip % 2 == 0;
+  float way = eased((blend - late) / 0.6), trail = (eased((blend + 1.0 / frames - late) / 0.6) - way) * 0.6;
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < 16; i++) {
+    float y = uv.y + ((float(i) + 0.5) / 16.0 - 0.5) * trail + (up ? way : 1.0 - way);
+    bool next = y >= 1.0;
+    vec2 there = vec2(uv.x, next ? y - 1.0 : y);
+    sum += next == up ? b(there, 4) : a(there, 4);
+  }
+  return sum / 16.0;
+}`,
+    'slices',
+  ],
+  torn: [
+    `${CLOUD}
+// The next picture is a sheet of paper; its edge is torn and throws a shadow.
+vec3 torn() {
+  float v = uv.y, x = uv.x - (1.34 * blend * blend * (3.0 - 2.0 * blend) - 0.24);
+  float edge = 0.09 * (cloud(vec2(v * 6.0, 3.7)) - 0.5) + 0.012 * (cloud(vec2(v * 70.0, 11.3)) - 0.5) + 0.06 * (v - 0.5);
+  float end = edge + 0.010 + 0.022 * cloud(vec2(v * 11.0, 21.9)) + 0.004 * cloud(vec2(v * 160.0, 31.1));
+  if (x < edge) return b(uv);
+  if (x < end) return vec3(0.965, 0.95, 0.925) * (0.9 + 0.1 * cloud(vec2((x + 0.1) * 90.0, v * 50.0)));
+  return a(uv) * (1.0 - 0.5 * exp(-(x - end) / 0.022));
+}`,
+    'torn',
+  ],
+  mist: [
+    `${CLOUD}
+vec3 mist() {
+  float p = blend, e = sin(PI * p);
+  float thick = clamp((cloud(vec2(uv.x + 0.16 * p, uv.y / aspect) * 5.0) - 0.22) / 0.56, 0.0, 1.0);
+  vec3 c = mix(a(uv), b(uv), smoothstep(0.0, 0.45, p * 1.45 - thick));
+  return mix(c, vec3(0.859, 0.890, 0.929), 0.85 * e * e * (0.35 + 0.65 * thick));
+}`,
+    'mist',
+  ],
+  snapshot: [
+    `${MELTED}
+// A flash, and the picture is a photograph that falls out of the next one.
+vec3 snapshot() {
+  float back = 1.0 - pow(1.0 - clamp((blend - 0.03) / 0.4, 0.0, 1.0), 3.0);
+  float fall = pow(clamp((blend - 0.6) / 0.4, 0.0, 1.0), 2.0);
+  float turn = 0.3 * fall - 0.07 * back;
+  // Places on the photograph, in picture widths from its middle.
+  vec2 half_ = 0.5 * vec2(1.0, 1.0 / aspect);
+  vec2 d = (uv - 0.5) * vec2(1.0, 1.0 / aspect) - fall * vec2(0.1, 1.35 / aspect);
+  d = vec2(cos(turn) * d.x + sin(turn) * d.y, cos(turn) * d.y - sin(turn) * d.x) / (1.0 - 0.36 * back);
+  vec2 past = abs(d) - half_;
+  float far = max(past.x, past.y);
+  vec3 c;
+  if (far < 0.0) c = a(d / vec2(1.0, 1.0 / aspect) + 0.5);
+  else if (far < 0.022) c = vec3(1.0);
+  else {
+    float away = length(max(past - 0.022, 0.0));
+    c = b(uv) * (1.0 - (away < 0.05 ? 0.45 * exp(-away / 0.012) : 0.0));
+  }
+  return mix(c, vec3(1.0), 0.85 * (1.0 - melted(0.0, 0.18)));
+}`,
+    'snapshot',
+  ],
 };
 
 const MAIN = `void main() {
@@ -377,12 +546,14 @@ const MAIN = `void main() {
 }`;
 
 /** The text of one program. */
-export function fragment(family: Family, effects: boolean): string {
-  if (family === 'still') return [HEAD, side('B', 'b', effects, false), 'vec3 joined() { return b(uv); }', MAIN].join('\n');
+export function fragment(family: Family, effects: number): string {
+  const colours = effects & COLOUR ? [COLOURED] : [];
+  if (family === 'still') return [HEAD, ...colours, side('B', 'b', effects, false), 'vec3 joined() { return b(uv); }', MAIN].join('\n');
   const [text, name] = JOINS[family];
   const blurs = family === 'blur';
   return [
     HEAD,
+    ...colours,
     side('A', 'a', effects, blurs),
     side('B', 'b', effects, blurs),
     text,

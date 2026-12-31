@@ -303,34 +303,35 @@ windows-version 0.1.7 (MIT OR Apache-2.0) https://crates.io/crates/windows-versi
 windows_x86_64_msvc 0.52.6 (MIT OR Apache-2.0) https://crates.io/crates/windows_x86_64_msvc/0.52.6 [text 184, 185]
 windows_x86_64_msvc 0.53.1 (MIT OR Apache-2.0) https://crates.io/crates/windows_x86_64_msvc/0.53.1 [text 184, 185]
 winnow 1.0.4 (MIT) https://crates.io/crates/winnow/1.0.4 [text 186]
+winreg 0.55.0 (MIT) https://crates.io/crates/winreg/0.55.0 [text 187]
 writeable 0.6.4 (Unicode-3.0) https://crates.io/crates/writeable/0.6.4 [text 83]
-wry 0.57.0 (Apache-2.0 OR MIT) https://crates.io/crates/wry/0.57.0 [text 9, 187, 188]
+wry 0.57.0 (Apache-2.0 OR MIT) https://crates.io/crates/wry/0.57.0 [text 9, 188, 189]
 yoke 0.8.3 (Unicode-3.0) https://crates.io/crates/yoke/0.8.3 [text 83]
 yoke-derive 0.8.4 (Unicode-3.0) https://crates.io/crates/yoke-derive/0.8.4 [text 83]
 zerofrom 0.1.8 (Unicode-3.0) https://crates.io/crates/zerofrom/0.1.8 [text 83]
 zerofrom-derive 0.1.8 (Unicode-3.0) https://crates.io/crates/zerofrom-derive/0.1.8 [text 83]
-zeroize 1.9.1 (Apache-2.0 OR MIT) https://crates.io/crates/zeroize/1.9.1 [text 139, 189]
+zeroize 1.9.1 (Apache-2.0 OR MIT) https://crates.io/crates/zeroize/1.9.1 [text 139, 190]
 zerotrie 0.2.5 (Unicode-3.0) https://crates.io/crates/zerotrie/0.2.5 [text 83]
 zerovec 0.11.8 (Unicode-3.0) https://crates.io/crates/zerovec/0.11.8 [text 83]
 zerovec-derive 0.11.6 (Unicode-3.0) https://crates.io/crates/zerovec-derive/0.11.6 [text 83]
-zlib-rs 0.6.8 (Zlib) https://crates.io/crates/zlib-rs/0.6.8 [text 190]
+zlib-rs 0.6.8 (Zlib) https://crates.io/crates/zlib-rs/0.6.8 [text 191]
 zmij 1.0.23 (MIT) https://crates.io/crates/zmij/1.0.23 [text 3]
 
 == Interface ==
 
-@tauri-apps/api 2.12.1 (Apache-2.0 OR MIT) https://www.npmjs.com/package/@tauri-apps/api/v/2.12.1 [text 55, 155, 191]
+@tauri-apps/api 2.12.1 (Apache-2.0 OR MIT) https://www.npmjs.com/package/@tauri-apps/api/v/2.12.1 [text 55, 155, 192]
 @tauri-apps/plugin-dialog 2.8.1 (MIT OR Apache-2.0) https://www.npmjs.com/package/@tauri-apps/plugin-dialog/v/2.8.1 [text 156]
-lucide-react 1.96.0 (ISC) https://www.npmjs.com/package/lucide-react/v/1.96.0 [text 192]
-react 19.3.0 (MIT) https://www.npmjs.com/package/react/v/19.3.0 [text 193]
-react-dom 19.3.0 (MIT) https://www.npmjs.com/package/react-dom/v/19.3.0 [text 193]
-scheduler 0.28.0 (MIT) https://www.npmjs.com/package/scheduler/v/0.28.0 [text 193]
+lucide-react 1.96.0 (ISC) https://www.npmjs.com/package/lucide-react/v/1.96.0 [text 193]
+react 19.3.0 (MIT) https://www.npmjs.com/package/react/v/19.3.0 [text 194]
+react-dom 19.3.0 (MIT) https://www.npmjs.com/package/react-dom/v/19.3.0 [text 194]
+scheduler 0.28.0 (MIT) https://www.npmjs.com/package/scheduler/v/0.28.0 [text 194]
 
 == Fonts (SIL Open Font License 1.1) ==
 
-Barlow [text 194]
-BebasNeue [text 195]
-GildaDisplay [text 196]
-Marcellus [text 197]
+Barlow [text 195]
+BebasNeue [text 196]
+GildaDisplay [text 197]
+Marcellus [text 198]
 
 
 ---------- text 1 ----------
@@ -12362,6 +12363,29 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ---------- text 187 ----------
 
+Copyright (c) 2015 Igor Shaula
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+
+---------- text 188 ----------
+
 MIT License
 
 Copyright (c) 2020-2023 Ngo Iok Ui & Tauri Programme within The Commons Conservancy
@@ -12385,7 +12409,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
----------- text 188 ----------
+---------- text 189 ----------
 
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
@@ -12409,7 +12433,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/wry.git
 Creator: Person: Daniel Thompson-Yvetot
 
 
----------- text 189 ----------
+---------- text 190 ----------
 
 Copyright (c) 2018-2026 The RustCrypto Project Developers
 
@@ -12438,7 +12462,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 
----------- text 190 ----------
+---------- text 191 ----------
 
 (C) 2024 Trifecta Tech Foundation
 
@@ -12461,7 +12485,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 
 
----------- text 191 ----------
+---------- text 192 ----------
 
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
@@ -12485,7 +12509,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/tauri.git
 Creator: Person: Daniel Thompson-Yvetot
 
 
----------- text 192 ----------
+---------- text 193 ----------
 
 ISC License
 
@@ -12532,7 +12556,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
----------- text 193 ----------
+---------- text 194 ----------
 
 MIT License
 
@@ -12557,7 +12581,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
----------- text 194 ----------
+---------- text 195 ----------
 
 Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
 
@@ -12654,7 +12678,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
----------- text 195 ----------
+---------- text 196 ----------
 
 Copyright © 2010 by Dharma Type.
 
@@ -12751,7 +12775,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
----------- text 196 ----------
+---------- text 197 ----------
 
 Copyright 2012 The Gilda Display Project Authors (https://github.com/etunni/gilda-display) with Reserved Font Name 'Gilda'.
 
@@ -12848,7 +12872,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
----------- text 197 ----------
+---------- text 198 ----------
 
 Copyright (c) 2012, Brian J. Bonislawsky DBA Astigmatic (AOETI) (astigma@astigmatic.com), with Reserved Font Names "Marcellus"
 

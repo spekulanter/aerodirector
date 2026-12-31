@@ -26,6 +26,19 @@ test('a finished step takes the place of the running one', () => {
   );
 });
 
+test('steps done at the same time all come to an end', () => {
+  let log: Entry[] = [];
+  for (const [tool, done] of [
+    ['look_at_film', false],
+    ['check_film', false],
+    ['look_at_film', true],
+    ['check_film', true],
+  ] as const) {
+    log = follow(log, step({ tool, done }));
+  }
+  assert.deepEqual(log.map(describe), ['Pozrel si hotový film', 'Kontrola prešla']);
+});
+
 test('words follow the number and a failure is not called done', () => {
   assert.equal(describe(step({ done: true, count: 1 })), 'Pozrel 1 záber');
   assert.equal(describe(step({ done: true, count: 3 })), 'Pozrel 3 zábery');
@@ -39,4 +52,6 @@ test('says what left the computer', () => {
   assert.match(sentText(0), /neodišiel žiadny obrázok/);
   assert.equal(sentText(2), 'Odišli 2 náhľady. Žiadne video ani poloha.');
   assert.equal(sentText(71), 'Odišlo 71 náhľadov. Žiadne video ani poloha.');
+  assert.equal(sentText(2, true), 'Odišli 2 náhľady a zvuk filmu. Žiadne video ani poloha.');
+  assert.equal(sentText(0, true), 'Odišiel zvuk filmu. Žiadne video ani poloha.');
 });

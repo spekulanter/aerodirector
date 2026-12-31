@@ -1118,7 +1118,31 @@ export type ClipEffect = "none" |
 /**
  * Warm sunlight falls into the lens from a corner.
  */
-"sunlight"
+"sunlight" |
+/**
+ * Starts black and white; the colour spreads from the middle.
+ */
+"color_returns" |
+/**
+ * Only reds, oranges and yellows keep their colour.
+ */
+"only_warm" |
+/**
+ * Only greens keep their colour.
+ */
+"only_green" |
+/**
+ * Only blues keep their colour.
+ */
+"only_blue" |
+/**
+ * The clip is a photograph with a white edge over its own blurred picture.
+ */
+"photo" |
+/**
+ * A window into colour opens in a dim black and white picture.
+ */
+"window"
 /**
  * A digital camera move inside the frame, for shots that stand still.
  */
@@ -1218,7 +1242,12 @@ ai_music: boolean }
  * One AI directs. Two that change the same film would undo each other's work,
  * so the others only make music and give advice.
  */
-export type Crew = { director: Role; music: Role; review: Role }
+export type Crew = { director: Role; music: Role; review: Role;
+/**
+ * After a new film the director looks at it once more, with the eyes of a
+ * stranger, and mends it. Takes more of the plan.
+ */
+second_look?: boolean }
 export type CrewAnswer = { word: Word }
 export type CrewCard = { crew: Crew; helpers: HelperCard[];
 /**
@@ -1746,7 +1775,11 @@ export type ModelCard = { id: string; name: string; efforts: string[]; default_e
 /**
  * A newer one of its kind took its place.
  */
-older: boolean }
+older: boolean;
+/**
+ * It can listen to the sound of a film.
+ */
+hears: boolean }
 /**
  * A stretch where the music sounds as if from behind a wall. It comes back at
  * once at the end, which is what makes a drop feel like one.
@@ -2283,7 +2316,27 @@ export type TransitionKind = "fade" | "wipeleft" | "wiperight" | "wipeup" | "wip
  * The next clip appears small and round in the middle, as in a lens, and
  * opens until it fills the picture. The clip before stays as it is.
  */
-"lens"
+"lens" |
+/**
+ * The picture turns into its negative and the next one comes out of it.
+ */
+"negative" |
+/**
+ * Five upright strips slide away one after the other.
+ */
+"slices" |
+/**
+ * The next clip is a sheet of paper with a torn edge that covers this one.
+ */
+"tornpaper" |
+/**
+ * Flies through a cloud into the next clip.
+ */
+"mist" |
+/**
+ * A flash, and this clip is a photograph that falls out of the next one.
+ */
+"snapshot"
 /**
  * A point of the volume curve. Between two points the level goes straight.
  */

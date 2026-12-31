@@ -53,7 +53,7 @@ pub struct Step {
     pub curve: Option<Vec<u8>>,
     /// Digital camera move.
     pub motion: Option<String>,
-    /// What happens to the picture: none, miniature, dream or sunlight.
+    /// What happens to the picture: none, color_returns, window, photo, only_warm, only_green, only_blue, miniature, dream or sunlight.
     pub effect: Option<String>,
     /// Kind of transition into the clip.
     pub transition: Option<String>,
@@ -162,7 +162,7 @@ fn clip_effect(text: &str) -> Result<ClipEffect, String> {
     let effect: ClipEffect = named(text, "effect")?;
     if effect.jolts() {
         return Err(format!(
-            "{text} makes the picture jump on every beat and people do not like it; use none, miniature, dream or sunlight"
+            "{text} makes the picture jump on every beat and people do not like it; use another one from guide \"editing\""
         ));
     }
     Ok(effect)

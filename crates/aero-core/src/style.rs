@@ -168,6 +168,18 @@ pub enum ClipEffect {
     Dream,
     /// Warm sunlight falls into the lens from a corner.
     Sunlight,
+    /// Starts black and white; the colour spreads from the middle.
+    ColorReturns,
+    /// Only reds, oranges and yellows keep their colour.
+    OnlyWarm,
+    /// Only greens keep their colour.
+    OnlyGreen,
+    /// Only blues keep their colour.
+    OnlyBlue,
+    /// The clip is a photograph with a white edge over its own blurred picture.
+    Photo,
+    /// A window into colour opens in a dim black and white picture.
+    Window,
 }
 
 impl ClipEffect {
@@ -177,13 +189,19 @@ impl ClipEffect {
         matches!(self, Self::Pulse | Self::Shake)
     }
 
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 12] = [
         Self::None,
         Self::Pulse,
         Self::Shake,
         Self::Miniature,
         Self::Dream,
         Self::Sunlight,
+        Self::ColorReturns,
+        Self::OnlyWarm,
+        Self::OnlyGreen,
+        Self::OnlyBlue,
+        Self::Photo,
+        Self::Window,
     ];
 }
 

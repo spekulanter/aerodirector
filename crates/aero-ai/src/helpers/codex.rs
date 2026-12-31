@@ -1,5 +1,6 @@
 //! Codex through its app server: one JSON message per line in both directions.
 
+use super::newest::{newest, store_folders};
 use super::{
     About, Access, Answer, Ending, Limit, Model, Request, Trouble, find, home, lines, next,
     percent, start,
@@ -49,12 +50,24 @@ pub fn program() -> Option<PathBuf> {
         .into_iter()
         .chain(home().map(|h| h.join(".local/bin")))
         .collect();
-    let found = find(&["codex.exe", "codex.cmd", "codex"], &more)?;
+    let command = find(&["codex.exe", "codex.cmd", "codex"], &more).map(behind);
+    // The Codex app brings one of its own and updates itself.
+    let app = store_folders("OpenAI.Codex_")
+        .into_iter()
+        .map(|folder| folder.join("app/resources/codex.exe"))
+        .filter(|file| file.is_file());
+    newest(command.into_iter().chain(app).collect())
+}
+
+/// The program itself behind the small script that npm makes for it.
+fn behind(found: PathBuf) -> PathBuf {
     if found.extension().is_none_or(|e| e != "cmd") {
-        return Some(found);
+        return found;
     }
-    let package = found.parent()?.join("node_modules/@openai/codex");
-    deeper(&package, 9).or(Some(found))
+    found
+        .parent()
+        .and_then(|folder| deeper(&folder.join("node_modules/@openai/codex"), 9))
+        .unwrap_or(found)
 }
 
 fn deeper(folder: &Path, levels: u32) -> Option<PathBuf> {
@@ -80,6 +93,8 @@ struct Server<W: Write> {
     asked: u64,
     /// Sound was ordered, which counts into the person's limit.
     ordered_sound: bool,
+    /// It began to answer or to use a tool.
+    at_work: bool,
 }
 
 impl<W: Write> Server<W> {
@@ -156,6 +171,7 @@ impl<W: Write> Server<W> {
             if message["method"] == "item/started" {
                 let item = &params["item"];
                 let talk = ["agentMessage", "reasoning", "userMessage", "plan"];
+                self.at_work |= item["type"] != "userMessage";
                 self.ordered_sound |= !talk.iter().any(|t| item["type"] == **t)
                     && item.to_string().contains(SOUND_TOOL);
             }
@@ -228,6 +244,7 @@ fn with_server<T>(
         from,
         asked: 0,
         ordered_sound: false,
+        at_work: false,
     };
     let result = server.greet(stop).and_then(|()| work(&mut server));
     // It ends by itself when nobody can write to it anymore.
@@ -291,6 +308,9 @@ fn models_of(list: &Value) -> Vec<Model> {
                 default_effort: text_of(&m["defaultReasoningEffort"]),
                 is_default: m["isDefault"] == true,
                 older: false,
+                hears: m["inputModalities"]
+                    .as_array()
+                    .is_some_and(|inputs| inputs.iter().any(|i| i == "audio")),
             })
         })
         .collect()
@@ -394,12 +414,29 @@ pub fn ask(
             "threadId": thread,
             "input": [{"type": "text", "text": request.text, "text_elements": []}],
         });
+        if let (Some(sound), Some(input)) = (request.sound, turn["input"].as_array_mut()) {
+            input.push(json!({"type": "localAudio", "path": sound}));
+        }
         if let Some(effort) = request.effort {
             turn["effort"] = effort.into();
         }
-        let text = server.turn(&thread, &turn, said, stop)?;
+        match server.turn(&thread, &turn, said, stop) {
+            // Another model may not take what is in the old conversation, such
+            // as a sound. Nothing was done yet, so begin a new one.
+            Err(Trouble::Failed(_)) if request.thread.is_some() && !server.at_work => {}
+            text => {
+                return Ok(Answer {
+                    text: text?,
+                    thread: Some(thread),
+                });
+            }
+        }
+        let opened = server.ask("thread/start", &start, stop)?;
+        let thread = text_of(&opened["thread"]["id"])
+            .ok_or_else(|| Trouble::Failed("no conversation was opened".into()))?;
+        turn["threadId"] = thread.clone().into();
         Ok(Answer {
-            text,
+            text: server.turn(&thread, &turn, said, stop)?,
             thread: Some(thread),
         })
     })
@@ -739,6 +776,7 @@ mod tests {
                 from,
                 asked: 0,
                 ordered_sound: false,
+                at_work: false,
             },
             paper,
         )

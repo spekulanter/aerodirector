@@ -80,6 +80,7 @@ fn newest() -> Vec<Model> {
             default_effort: None,
             is_default: false,
             older: false,
+            hears: false,
         })
         .collect()
 }
@@ -185,6 +186,8 @@ fn models_of(list: &Value, applied: &Value) -> Vec<Model> {
                 efforts,
                 is_default,
                 older: m["overflow"] == true,
+                // Claude reads pictures and text.
+                hears: false,
             })
         })
         .collect()
@@ -517,6 +520,7 @@ mod tests {
                     effort: None,
                     role: "Direct.",
                     text: "",
+                    sound: None,
                     thread: Some(thread),
                     access: &access,
                     folder: Path::new("."),
@@ -555,6 +559,7 @@ mod tests {
                 effort: None,
                 role: "Direct.",
                 text: "--dangerous",
+                sound: None,
                 thread: Some("s1"),
                 access: &access,
                 folder: Path::new("."),

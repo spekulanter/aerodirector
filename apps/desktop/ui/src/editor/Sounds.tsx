@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { AudioLines, FilePlus, Play, Sparkles, Square, Trash2, Waves } from 'lucide-react';
 import type { SoundIdea, Tie } from '../bindings.ts';
+import { makesSounds, useCrew } from '../ai/crew.tsx';
 import type { DirectorState } from '../ai/Director.tsx';
 import { remove } from '../film/edit.ts';
 import { runningJobs, useFilm } from '../film/FilmProvider.tsx';
@@ -227,6 +228,7 @@ function Accents() {
 /** What can be heard in the videos: found by the AI, ordered or from a file. */
 function VideoSounds({ director }: { director: DirectorState }) {
   const { engine, film, video, sounds, refreshSounds, clock, apply, select, say } = useFilm();
+  const { card } = useCrew();
   const hearing = useHearing();
   const playing = new Set(heard(film, video).map((h) => h.sound.id));
   const silent = film.sounds.filter((s) => !playing.has(s.id));
@@ -246,20 +248,29 @@ function VideoSounds({ director }: { director: DirectorState }) {
     });
   return (
     <>
-      <Button
-        tone="ai"
-        icon={<AudioLines />}
-        disabled={director.busy || film.clips.length === 0}
-        onClick={() => director.look('sounds', '')}
-      >
-        Nájsť zvuky vo filme
-      </Button>
-      <Progress director={director} about="sounds" />
-      <Found director={director} />
-      <p className="hint">
-        AI si prejde malé náhľady filmu a vypíše, čo by v ňom bolo počuť. Vyrobí sa až to, čo si vyberieš.
-      </p>
-      <Own />
+      {makesSounds(card) ? (
+        <>
+          <Button
+            tone="ai"
+            icon={<AudioLines />}
+            disabled={director.busy || film.clips.length === 0}
+            onClick={() => director.look('sounds', '')}
+          >
+            Nájsť zvuky vo filme
+          </Button>
+          <Progress director={director} about="sounds" />
+          <Found director={director} />
+          <p className="hint">
+            AI si prejde malé náhľady filmu a vypíše, čo by v ňom bolo počuť. Vyrobí sa až to, čo si vyberieš.
+          </p>
+          <Own />
+        </>
+      ) : (
+        <p className="hint">
+          Nové zvuky, napríklad auto alebo vtáky, vyrába GPT cez Codex a ten tu nie je prihlásený. Vlastné súbory a zvuky
+          strihu fungujú aj bez neho.
+        </p>
+      )}
       {silent.length > 0 && (
         <section className="found" aria-label="Zvuky bez záberu">
           <h3>Nepočuť, ich záber si vystrihol</h3>

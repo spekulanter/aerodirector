@@ -4,7 +4,7 @@
     "name": "Filmová",
     "about": "Orchester, ktorý pomaly rastie k veľkému vrcholu. Hory, hrady, veľké výhľady.",
     "tempo": [84, 98],
-    "templates": ["velke-vyhlady", "odhalenie", "filmova-drama"],
+    "templates": ["velke-vyhlady", "odhalenie", "filmova-drama", "farba-sa-vracia"],
     "brief": "Cinematic orchestral score for wide aerial views: soft strings and a lone horn at the start, pulsing low strings in the build, then full orchestra with deep drums at the high point, and a long ringing last chord."
   },
   {
@@ -12,7 +12,7 @@
     "name": "Pokojná príroda",
     "about": "Klavír, jemné sláčiky a veľa priestoru. Lúky, jazerá, hmla.",
     "tempo": [66, 80],
-    "templates": ["pokojna-krajina", "zlata-hodina"],
+    "templates": ["pokojna-krajina", "zlata-hodina", "nad-oblakmi"],
     "brief": "Quiet nature music: felt piano with long reverb, soft strings, a little harp, slow harmony and a lot of space. It opens up gently at the high point, never loud, no drums, and fades like breath."
   },
   {
@@ -20,7 +20,7 @@
     "name": "Vzdušná",
     "about": "Dlhé plochy bez bicích, ako let v oblakoch. More, sneh, inverzia.",
     "tempo": [60, 76],
-    "templates": ["pokojna-krajina", "filmova-drama"],
+    "templates": ["pokojna-krajina", "filmova-drama", "nad-oblakmi"],
     "brief": "Airy ambient music like gliding above the clouds: wide warm synthesizer pads, distant glassy bells, slow swells, soft low drone, no drums. The high point is one bright wide swell, then it thins out to silence."
   },
   {
@@ -52,7 +52,7 @@
     "name": "Cestovateľská",
     "about": "Akustická gitara, tlieskanie a dobrá nálada. Výlety a cesty.",
     "tempo": [98, 112],
-    "templates": ["cestovatelsky-dennik", "letny-den"],
+    "templates": ["cestovatelsky-dennik", "letny-den", "album"],
     "brief": "Uplifting acoustic travel music: strummed acoustic guitar, hand claps, light foot-stomp drums, glockenspiel, warm bass, a feeling of setting out. It starts with one guitar, everybody joins at the high point, and it ends with the guitar alone."
   },
   {
@@ -60,7 +60,7 @@
     "name": "Dobrodružná",
     "about": "Veľké bubny a napätie objavovania. Lesy, skaly, kaňony, divočina.",
     "tempo": [96, 112],
-    "templates": ["odhalenie", "energia"],
+    "templates": ["odhalenie", "energia", "farba-sa-vracia"],
     "brief": "Adventurous exploration music: big hand drums and toms, low strings in a driving pattern, wooden flute calls, growing excitement. Sparse and curious at the start, thundering drums and a broad heroic melody at the high point, one last hit at the end."
   },
   {
@@ -76,7 +76,7 @@
     "name": "Dojemná",
     "about": "Klavír a violončelo, nežná melódia. Rodina, spomienky, svadba.",
     "tempo": [66, 82],
-    "templates": ["spomienky", "zlata-hodina"],
+    "templates": ["spomienky", "zlata-hodina", "album"],
     "brief": "Emotional, tender music for memories: intimate piano, a singing cello, soft strings that carry the melody at the high point, no drums or only a distant pulse, honest and warm rather than sad, a quiet last piano note."
   },
   {
@@ -84,7 +84,7 @@
     "name": "Nočné mesto",
     "about": "Synťáky z osemdesiatych rokov a pulzujúca basa. Svetlá, cesty, mosty.",
     "tempo": [88, 106],
-    "templates": ["mesto-a-stavby", "do-rytmu"],
+    "templates": ["mesto-a-stavby", "do-rytmu", "negativ"],
     "brief": "Modern synthwave for a flight above a city at night: pulsing analog bass, gated drums, shimmering arpeggios, wide neon pads. A dark humming start, the lead melody and full drums at the high point, an arpeggio fading away at the end."
   },
   {
@@ -108,7 +108,7 @@
     "name": "Drum and bass",
     "about": "Veľmi rýchle bicie pod širokou melódiou. FPV, autá, šport.",
     "tempo": [168, 176],
-    "templates": ["energia", "do-rytmu"],
+    "templates": ["energia", "do-rytmu", "negativ"],
     "brief": "Liquid drum and bass for fast low flights: rolling crisp breakbeat, deep smooth sub bass, wide emotional pads and a bright melody. A floating start without drums, a riser, the full beat and melody at the high point, and pads alone at the end."
   }
 ]

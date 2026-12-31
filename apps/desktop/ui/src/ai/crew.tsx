@@ -32,9 +32,10 @@ export function useCrew(): CrewTools {
 export const helperOf = (card: CrewCard | null, role: Role | undefined): HelperCard | undefined =>
   card?.helpers.find((h) => h.who === role?.who);
 
-/** The model that works: the chosen one, or the program's own choice. */
+/** The model that works: the chosen one, or the program's own choice, also
+ * when the chosen one is not offered anymore. */
 export function modelOf(helper: HelperCard | undefined, role: Role): ModelCard | undefined {
-  return helper?.models.find((m) => (role.model ? m.id === role.model : m.is_default));
+  return helper?.models.find((m) => m.id === role.model) ?? helper?.models.find((m) => m.is_default);
 }
 
 /** `Claude Opus 5.6`, or only who it is while the program does not say. */
@@ -45,18 +46,27 @@ export function roleText(card: CrewCard | null, role: Role | undefined): string 
   return model?.name ?? role.model ?? whoNames[role.who];
 }
 
-/** Who makes a new track when asked; null while only the app itself composes. */
+const here = (card: CrewCard | null, who: Who) => {
+  const helper = card?.helpers.find((h) => h.who === who);
+  return !helper || (helper.installed && helper.signed_in);
+};
+
+/** Who makes a new track when asked; null while only the app itself composes,
+ * also when the chosen one is not on this computer. */
 export function composer(card: CrewCard | null): Extract<Who, 'gpt' | 'eleven_labs'> | null {
   const who = card?.crew.music.who;
-  return who === 'gpt' || who === 'eleven_labs' ? who : null;
+  if (who === 'gpt') return here(card, who) ? who : null;
+  return who === 'eleven_labs' && card?.eleven.has_key ? who : null;
 }
+
+/** New sounds come only from GPT. */
+export const makesSounds = (card: CrewCard | null) => here(card, 'gpt');
 
 /** Whether the one with this role can start working. */
 export function ready(card: CrewCard | null, role: Role | undefined): boolean {
   if (!card || !role) return false;
   if (role.who === 'own') return Boolean(card.own_model);
-  const helper = helperOf(card, role);
-  return !helper || (helper.installed && helper.signed_in);
+  return here(card, role.who);
 }
 
 export function CrewProvider({ engine, children }: { engine: Engine; children: ReactNode }) {
