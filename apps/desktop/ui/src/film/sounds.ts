@@ -5,7 +5,7 @@
 
 import { edgesOf, filmFrames, milliseconds, musicSpan, placed, progress, sourceFrame } from './model.ts';
 import type { Accent } from '../bindings.ts';
-import type { Clip, Film, FilmMusic, FilmSound, MusicShape, Ramp, SoundPlace, Span, Track, Video, VolumePoint } from './model.ts';
+import type { Clip, Film, FilmMusic, FilmSound, MusicShape, Ramp, SoundPlace, Span, Title, Track, Video, VolumePoint } from './model.ts';
 
 type Videos = (id: number) => Video | undefined;
 
@@ -13,8 +13,12 @@ export const PLAIN: MusicShape = { parts: [], volume: [], muffled: [], fadeIn: n
 export const isPlain = (s: MusicShape) =>
   s.parts.length === 0 && s.volume.length === 0 && s.muffled.length === 0 && s.fadeIn === null && s.fadeOut === null;
 
+/** Whether the keys of a title are heard: what is drawn arrives in a way of its own. */
+export const isHeard = (title: Title) => title.keys && title.animation === 'typing' && title.decor === 'none';
+
 /** Whether one plain track is not all there is to hear. */
-export const needsMix = (film: Film) => film.sounds.length > 0 || (film.music !== null && !isPlain(film.music.shape));
+export const needsMix = (film: Film) =>
+  film.sounds.length > 0 || film.titles.some(isHeard) || (film.music !== null && !isPlain(film.music.shape));
 
 /** Milliseconds of the film with music under them. */
 export function musicTimes(film: Film, video: Videos): { from: number; to: number } {

@@ -131,6 +131,8 @@ export interface Title {
   /** Rows of the credits. */
   rows: TitleRow[];
   animation: TitleAnimation;
+  /** Quiet keys are heard while `typing` writes the letters. */
+  keys: boolean;
   /** Family name of a font on this computer; empty is the font of the style. */
   font: string;
   /** Percent of the usual size. */

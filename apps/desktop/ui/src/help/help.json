@@ -133,6 +133,13 @@
       ]
     },
     {
+      "id": "typing", "group": 3, "ask": "Písať nápis ako na klávesnici", "words": "efekt pisania pisanie kurzor tukanie klavesy zvuk pismena postupne nazivo",
+      "steps": [
+        { "place": "row-titles", "do": "Klikni na nápis, ktorý sa má písať." },
+        { "place": "side", "open": { "side": "properties" }, "do": "Dole pri Animácii vyber Písanie. Pod ňou zapneš alebo vypneš ťukanie kláves." }
+      ]
+    },
+    {
       "id": "own-title", "group": 3, "ask": "Mať svoj titulok pre každý film", "words": "ulozit vlastny napis sablona oblubeny znovu pouzit podpis",
       "steps": [
         { "place": "row-titles", "do": "Klikni na nápis, ktorý sa ti podaril." },

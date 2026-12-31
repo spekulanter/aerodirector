@@ -96,6 +96,7 @@ export function planDemo(film: Film, order: Order, shots: Shot[], videos: Video[
             note: inNote ? order.subtitle.trim() : '',
             rows: [],
             animation: 'own',
+            keys: false,
             font: decor?.font ?? '',
             size: 100,
             color: decor?.color ?? 'white',

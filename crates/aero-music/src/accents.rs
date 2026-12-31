@@ -34,9 +34,9 @@ fn plan(kind: Accent) -> (f32, f32, f32) {
     }
 }
 
-struct Noise(u32);
+pub(crate) struct Noise(pub(crate) u32);
 impl Noise {
-    fn next(&mut self) -> f32 {
+    pub(crate) fn next(&mut self) -> f32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 17;
         self.0 ^= self.0 << 5;
@@ -46,13 +46,13 @@ impl Noise {
 
 /// A filter whose frequency may move with every sample.
 #[derive(Default)]
-struct Filter {
+pub(crate) struct Filter {
     low: f32,
     band: f32,
 }
 impl Filter {
     /// Low, band and high part of `x` around `hz`.
-    fn run(&mut self, x: f32, hz: f32, narrow: f32) -> (f32, f32, f32) {
+    pub(crate) fn run(&mut self, x: f32, hz: f32, narrow: f32) -> (f32, f32, f32) {
         let g = (std::f32::consts::PI * hz.clamp(20.0, RATE * 0.45) / RATE).tan();
         let k = 1.0 / narrow;
         let high = (x - (k + g) * self.band - self.low) / (1.0 + k * g + g * g);
@@ -65,13 +65,13 @@ impl Filter {
 }
 
 /// The echo of a large room, one per ear.
-struct Room {
+pub(crate) struct Room {
     combs: Vec<(Vec<f32>, usize, f32)>,
     passes: Vec<(Vec<f32>, usize)>,
     keep: f32,
 }
 impl Room {
-    fn new(ear: usize, keep: f32) -> Self {
+    pub(crate) fn new(ear: usize, keep: f32) -> Self {
         let line = |n: usize| vec![0.0; n + ear * 23];
         Self {
             combs: [1557, 1617, 1491, 1422, 1277, 1356]
@@ -82,7 +82,7 @@ impl Room {
             keep,
         }
     }
-    fn run(&mut self, x: f32) -> f32 {
+    pub(crate) fn run(&mut self, x: f32) -> f32 {
         let mut out = 0.0;
         for (line, at, dull) in &mut self.combs {
             let y = line[*at];

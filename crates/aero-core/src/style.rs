@@ -699,6 +699,9 @@ pub struct TitleDesign {
     pub position: TitlePosition,
     #[serde(skip_serializing_if = "is_default")]
     pub animation: TitleAnimation,
+    /// Quiet keys are heard while `typing` writes the letters.
+    #[serde(skip_serializing_if = "is_default")]
+    pub keys: bool,
     /// Family name of a font on this computer. Empty is the font of the style.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub font: String,
@@ -722,6 +725,11 @@ pub struct TitleDesign {
 }
 
 impl TitleDesign {
+    /// Whether its keys are heard: what is drawn arrives in a way of its own.
+    pub fn is_heard(&self) -> bool {
+        self.keys && self.animation == TitleAnimation::Typing && self.decor == TitleDecor::None
+    }
+
     pub fn is_valid(&self) -> bool {
         let short = |t: &str| is_title_text(t) && t.chars().count() <= MAX_ROW_CHARS;
         let inside = |v: i32| (0..=WHOLE).contains(&v);

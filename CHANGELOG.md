@@ -12,6 +12,7 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 - **Prehľadnejšie Štúdio.** Knižnica má karty s ikonami po ľavej strane a všetky zvuky sú v jednom riadku: modré k videu, fialové na strihoch.
 - **Osem titulkov s ozdobami:** Dve linky, Rám s rohmi, Hrebeň, Pečiatka, Kalendár, Denník, Menovka miesta a Záverečné titulky. Každý sa sám rozohrá aj zmizne a dátum natočenia si doplní z videí. Do záverečných titulkov si appka doplní aj dron a skladbu, ak ich pozná. Nájdeš ich v Štúdiu pod **Nápisy** a v Rýchlom strihu pod **Viac možností**.
 - **Titulok posunieš myšou** kamkoľvek v obraze. Pri pôvodnom mieste sa sám prichytí a jedným klikom sa naň vráti.
+- **Písanie s kurzorom a ťukaním.** Nápis s animáciou Písanie má blikajúci kurzor a pri každom písmene ticho ťukne kláves. Písmená prichádzajú o kúsok nepravidelne, ako keď naozaj niekto píše. Ťukanie vypneš pri nápise pod Animáciou. V starších filmoch pribudne len kurzor, zvuk si zapneš.
 - **Moje titulky.** Titulok, ktorý sa ti podaril, uložíš jedným klikom a máš ho v každom ďalšom filme, aj s písmom, farbou, miestom a dĺžkou. Vie ho použiť aj AI.
 - **Priblíženie na vybrané miesto.** Rámikom v obraze ukážeš, kam má kamera ísť, a vyberieš, či sa priblíži, vzdiali, alebo pôjde tam aj späť.
 - **Zladenie farieb medzi zábermi.** Jedno tlačidlo vyrovná svetlo a farby, keď sú zábery z rôznych dronov alebo z inej hodiny. Vzor si vieš vybrať aj sám a večer ostane večerom.
@@ -39,6 +40,8 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 
 ### Opravené
 - Prechod alebo efekt pre celý film už nezmení intro a záver. Doteraz tak vedel pokaziť intro Cez objektív.
+- Keď spustíš nový inštalátor sám a necháš ho najprv odinštalovať starú verziu, stiahnuté intrá ostanú v počítači.
+- Nápis pridaný na úplnom konci filmu sa hneď prehrá od svojho začiatku. Doteraz film začal hrať odznova.
 - Na užšom okne sa v Rýchlom strihu už neprekrývajú políčka Titulok a Podpis.
 - Stopa rýchleho prechodu Švih a prechodu Pásy vyzerá pri exporte vždy rovnako. Predtým bola po prelínačke iná ako po obyčajnom strihu.
 - Keď AI robila dve veci naraz, niektoré hotové kroky vyzerali, akoby stále bežali.

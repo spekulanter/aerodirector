@@ -12,6 +12,7 @@ use aero_core::{
     },
     time::{FLICKS_PER_SECOND, Rational32, SeqTime},
 };
+use aero_music::Stroke;
 use std::fmt::Write;
 
 /// Font files used by the title styles.
@@ -238,7 +239,16 @@ fn units(text: &str, words: bool) -> Vec<String> {
 struct Pace {
     step: i64,
     grow: i64,
+    typed: bool,
 }
+
+/// How much sooner than its turn a key goes down, in percent of a turn: nobody
+/// types like a machine.
+const HASTE: [i64; 13] = [0, 18, 5, 30, 10, 24, 0, 35, 12, 28, 6, 20, 32];
+/// How long the cursor behind the last letter is seen, and then not.
+const BLINK: i64 = 530;
+/// Keys closer to each other than this are heard as one.
+const NEAREST_KEYS: i64 = 45;
 
 impl Pace {
     fn of(animation: TitleAnimation, parts: i64, length: i64) -> Self {
@@ -256,6 +266,17 @@ impl Pace {
         Self {
             step: ((most - grow) / (parts - 1).max(1)).clamp(0, step),
             grow,
+            typed: animation == TitleAnimation::Typing,
+        }
+    }
+
+    /// When the part with this number begins to arrive.
+    fn at(&self, part: usize) -> i64 {
+        let turn = self.step * i64::try_from(part).unwrap_or(0);
+        if self.typed {
+            turn - self.step * HASTE[part % HASTE.len()] / 100
+        } else {
+            turn
         }
     }
 
@@ -268,17 +289,94 @@ impl Pace {
 /// `alpha`.
 fn staged(parts: &[String], pace: &Pace, alpha: &str) -> String {
     let mut out = String::new();
-    let mut at = 0;
-    for part in parts {
+    for (i, part) in parts.iter().enumerate() {
+        let at = pace.at(i);
         let end = at + pace.grow;
         let _ = write!(
             out,
             "{{\\1a&HFF&\\t({at},{end},\\1a{alpha})}}{}",
             literal(part)
         );
-        at += pace.step;
     }
     out
+}
+
+/// The cursor of a typed title: it stands behind the letter that came last and
+/// blinks once all are there. The letters are in the line too, but not seen, so
+/// that every cursor has its place; it takes no room itself.
+fn cursor(parts: &[String], pace: &Pace, line: &Placed<'_>, length: i64, alpha: &str) -> String {
+    let size = line.size;
+    let wide = (size * 5 / 100).max(3);
+    // Nearly as high as a capital letter and a little under the line.
+    let (high, under) = (size * 66 / 100, size * 7 / 100);
+    // Letters close to each other keep it at a distance.
+    let left = wide + (size * 6 / 100 - line.spacing).max(0);
+    let right = left + wide;
+    let mut out = String::new();
+    for (i, part) in parts.iter().enumerate() {
+        let from = pace.at(i);
+        let mut shown = String::new();
+        let mut turn = |at: i64, alpha: &str| {
+            let _ = write!(shown, "\\t({at},{},\\1a{alpha})", at + 1);
+        };
+        turn(from, alpha);
+        if i + 1 < parts.len() {
+            turn(pace.at(i + 1), "&HFF&");
+        } else {
+            for (n, at) in (from + BLINK..length).step_by(BLINK as usize).enumerate() {
+                turn(at, if n % 2 == 0 { "&HFF&" } else { alpha });
+            }
+        }
+        // The letter gives up the room that the cursor needs: a drawing is as
+        // wide as it is, whatever the space between letters.
+        let _ = write!(
+            out,
+            "{{\\1a&HFF&\\fsp{}}}{}{{\\pbo{under}{shown}\\p1}}m {left} 0 l {right} 0 {right} {high} {left} {high}{{\\p0}}",
+            line.spacing - wide,
+            literal(part),
+        );
+    }
+    out
+}
+
+/// The keys that are heard while the letters of a title arrive, counted from
+/// its start.
+pub(crate) fn strokes(title: &TimelineTitle) -> Vec<Stroke> {
+    if !title.design.is_heard() {
+        return Vec::new();
+    }
+    let parts = units(&main_text(title, &chosen_face(&title.design)), false);
+    let count = i64::try_from(parts.len()).unwrap_or(1).max(1);
+    let pace = Pace::of(TitleAnimation::Typing, count, long(title));
+    let mut last = -NEAREST_KEYS;
+    let mut out = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        let at = pace.at(i);
+        if at >= last + NEAREST_KEYS {
+            last = at;
+            out.push(Stroke {
+                at_ms: u32::try_from(at).unwrap_or(0),
+                space: part.trim().is_empty(),
+            });
+        }
+    }
+    out
+}
+
+/// The main line as it is written.
+fn main_text(title: &TimelineTitle, face: &Face<'_>) -> String {
+    let text = title.text.trim();
+    if face.capitals {
+        text.to_uppercase()
+    } else {
+        text.to_owned()
+    }
+}
+
+/// How long a title is seen, in milliseconds.
+fn long(title: &TimelineTitle) -> i64 {
+    let ms = i128::from(title.duration.0) * 1000 / i128::from(FLICKS_PER_SECOND);
+    i64::try_from(ms).unwrap_or(0)
 }
 
 /// Copies that make a soft edge, and how wide it is. `COPIES` layers as
@@ -298,6 +396,8 @@ struct Placed<'a> {
     x: i64,
     y: i64,
     size: i64,
+    /// Extra space between letters.
+    spacing: i64,
     /// A little more than the text is wide.
     wide: i64,
     canvas: Canvas,
@@ -368,11 +468,13 @@ fn animated(
             let _ = writeln!(out, "Dialogue: {layer},{times},T,,0,0,0,,{{{tags}}}{text}");
         };
         match animation {
-            TitleAnimation::Typing | TitleAnimation::Letters | TitleAnimation::Words => event(
-                &all,
-                &format!("{still}{colour}\\fad(0,{fade_out})"),
-                &staged(&parts, &pace, alpha),
-            ),
+            TitleAnimation::Typing | TitleAnimation::Letters | TitleAnimation::Words => {
+                let tags = format!("{still}{colour}\\fad(0,{fade_out})");
+                event(&all, &tags, &staged(&parts, &pace, alpha));
+                if animation == TitleAnimation::Typing {
+                    event(&all, &tags, &cursor(&parts, &pace, line, length, alpha));
+                }
+            }
             TitleAnimation::Focus => event(
                 &all,
                 &format!(
@@ -470,10 +572,7 @@ pub(crate) fn subtitles(
             continue;
         };
         let times = format!("{},{}", clock(title.sequence_start), clock(end));
-        let length =
-            i64::try_from(i128::from(title.duration.0) * 1000 / i128::from(FLICKS_PER_SECOND))
-                .unwrap_or(0);
-        block(&mut out, title, canvas, &times, length);
+        block(&mut out, title, canvas, &times, long(title));
     }
     out
 }
@@ -482,11 +581,7 @@ fn block(out: &mut String, title: &TimelineTitle, canvas: Canvas, times: &str, l
     let (width, height) = (canvas.width, canvas.height);
     let (side, low) = (width * 130 / 1920, height * 19 / 108);
     let face = chosen_face(&title.design);
-    let main = if face.capitals {
-        title.text.trim().to_uppercase()
-    } else {
-        title.text.trim().to_owned()
-    };
+    let main = main_text(title, &face);
     let sub = title.design.subtitle.trim();
     // Long titles shrink so that they stay on one line inside the picture.
     let count = letters(&main).max(1);
@@ -562,6 +657,7 @@ fn block(out: &mut String, title: &TimelineTitle, canvas: Canvas, times: &str, l
             x,
             y,
             size,
+            spacing,
             wide: wide.min(room),
             canvas,
         };
@@ -734,13 +830,65 @@ mod tests {
         let mut typed = title("Dom č. 5", TitleStyle::Caption);
         typed.design.animation = TitleAnimation::Typing;
         let file = subtitles(&[typed.clone()], (1920, 1080), 0, RATE);
-        // Shadow and letters, eight characters each.
-        assert_eq!(file.matches("\\1a&HFF&\\t(").count(), 16, "{file}");
-        assert!(file.contains("{\\1a&HFF&\\t(75,76,\\1a&H00&)}o"), "{file}");
+        // Shadow and letters, eight characters each, nobody types them evenly.
+        assert_eq!(file.matches("{\\1a&HFF&\\t(").count(), 16, "{file}");
+        assert!(file.contains("{\\1a&HFF&\\t(62,63,\\1a&H00&)}o"), "{file}");
+        assert!(
+            file.contains("{\\1a&HFF&\\t(147,148,\\1a&H00&)}m"),
+            "{file}"
+        );
         typed.design.animation = TitleAnimation::Words;
         let file = subtitles(&[typed], (1920, 1080), 0, RATE);
         assert!(file.contains("\\1a&H00&)}Dom {"), "{file}");
         assert_eq!(units("e\u{301}a", false), ["e\u{301}", "a"]);
+    }
+
+    #[test]
+    fn a_cursor_goes_with_the_typed_letters_and_blinks_after_them() {
+        let mut typed = title("Dom 5", TitleStyle::Caption);
+        typed.design.animation = TitleAnimation::Typing;
+        let file = subtitles(&[typed.clone()], (1920, 1080), 0, RATE);
+        let cursors: Vec<&str> = file.lines().filter(|l| l.contains("\\p1}m 4 0")).collect();
+        // One with the shadow, one with the letters; a place behind every letter.
+        assert_eq!(cursors.len(), 2, "{file}");
+        assert_eq!(cursors[1].matches("\\p1}m 4 0 l 7 0 7 30 4 30{").count(), 5);
+        // It takes no room: the letters stay where they are.
+        assert!(
+            cursors[1]
+                .contains("{\\1a&HFF&\\fsp-2}D{\\pbo3\\t(0,1,\\1a&H00&)\\t(62,63,\\1a&HFF&)\\p1}")
+        );
+        // Behind the last letter it goes and comes until the title leaves.
+        assert!(
+            cursors[1].contains(
+                "5{\\pbo3\\t(293,294,\\1a&H00&)\\t(823,824,\\1a&HFF&)\\t(1353,1354,\\1a&H00&)"
+            ),
+            "{}",
+            cursors[1]
+        );
+        typed.design.animation = TitleAnimation::Letters;
+        let file = subtitles(&[typed], (1920, 1080), 0, RATE);
+        assert!(!file.contains("\\p1}"), "{file}");
+    }
+
+    #[test]
+    fn keys_are_heard_when_their_letters_come() {
+        let mut typed = title("Dom č. 5", TitleStyle::Caption);
+        typed.design.animation = TitleAnimation::Typing;
+        assert!(strokes(&typed).is_empty(), "nobody asked for them");
+        typed.design.keys = true;
+        let keys = strokes(&typed);
+        let times: Vec<u32> = keys.iter().map(|k| k.at_ms).collect();
+        assert_eq!(times, [0, 62, 147, 203, 293, 357, 450, 499]);
+        let spaces: Vec<bool> = keys.iter().map(|k| k.space).collect();
+        assert_eq!(spaces.iter().filter(|s| **s).count(), 2);
+        assert!(spaces[3] && spaces[6]);
+        // A long title in a short time is not a rattle.
+        typed.text = "Prázdniny pri mori s celou rodinou a psom".into();
+        typed.duration = SeqTime(FLICKS_PER_SECOND);
+        let keys = strokes(&typed);
+        assert!(keys.windows(2).all(|k| k[1].at_ms - k[0].at_ms >= 45));
+        typed.design.decor = TitleDecor::Diary;
+        assert!(strokes(&typed).is_empty());
     }
 
     #[test]

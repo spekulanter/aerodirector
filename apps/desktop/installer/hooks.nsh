@@ -114,8 +114,12 @@
   ${EndIf}
 !macroend
 
+; A newer installer that removes the old version first runs the uninstaller where
+; it lies; for a person it runs from a temporary folder. Only a person who
+; removes the program wants the fetched videos gone too.
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
+  ${AndIf} $EXEDIR != $INSTDIR
     Delete "$INSTDIR\${INTROS_FILE}"
     ; Only what the program fetched. Films and own openings are not here.
     Delete "$APPDATA\${BUNDLEID}\intros\ready\*-2k.mp4"

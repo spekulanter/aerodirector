@@ -405,3 +405,51 @@ fn music_behind_a_wall_keeps_only_its_bass() {
     assert!((deep.0 - deep.1).abs() < 2.0, "{deep:?}");
     let _ = std::fs::remove_dir_all(folder);
 }
+
+#[test]
+fn a_typed_title_is_heard_in_the_mix() {
+    let mut film_ = film(Vec::new());
+    let mut title = aero_api::TimelineTitle {
+        clip_id: ClipId(9),
+        text: "Jar".into(),
+        design: aero_core::style::TitleDesign {
+            animation: aero_core::style::TitleAnimation::Typing,
+            ..Default::default()
+        },
+        sequence_start: SeqTime(705_600_000),
+        duration: SeqTime(2 * 705_600_000),
+        protected: false,
+    };
+    film_.titles = vec![title.clone()];
+    assert!(!is_needed(&film_, None), "nobody asked for the keys");
+    title.design.keys = true;
+    film_.titles = vec![title];
+    assert!(is_needed(&film_, None));
+    // The keys are no file of the person that could be missing.
+    let (words, files) = recipe(&film_, &media(false), None);
+    assert!(files.is_empty());
+    assert!(words.contains("adelay=1000:all=1"), "{words}");
+    // Other letters or another time make another mix.
+    film_.titles[0].text = "Leto".into();
+    assert_ne!(recipe(&film_, &media(false), None).0, words);
+
+    let folder = std::env::temp_dir().join(format!("aero-keys-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("mix.wav");
+    let missing = render_soundtrack(
+        &SystemRunner,
+        &film_,
+        &media(false),
+        None,
+        Path::new("ffmpeg"),
+        &path,
+        &CancellationToken::default(),
+    );
+    let wav = std::fs::read(&path);
+    let _ = std::fs::remove_dir_all(&folder);
+    assert_eq!(missing.unwrap(), 0);
+    let wav = wav.unwrap();
+    assert!(loudness(&wav, 0, 990) < -90.0);
+    assert!(loudness(&wav, 1000, 1300) > -40.0);
+    assert!(loudness(&wav, 2000, 2900) < -80.0);
+}

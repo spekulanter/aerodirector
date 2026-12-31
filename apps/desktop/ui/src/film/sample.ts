@@ -142,7 +142,7 @@ export function sample(): Loaded {
       adjust: NO_ADJUST,
       protected: false,
     })),
-    titles: [{ id: 'c8', text: 'Ráno v doline', subtitle: '', style: 'cinematic', place: 'center', spot: null, decor: 'none', note: '', rows: [], animation: 'own', font: '', size: 100, color: 'white', at: 24, frames: 130, protected: false }],
+    titles: [{ id: 'c8', text: 'Ráno v doline', subtitle: '', style: 'cinematic', place: 'center', spot: null, decor: 'none', note: '', rows: [], animation: 'own', keys: false, font: '', size: 100, color: 'white', at: 24, frames: 130, protected: false }],
     music: { file: tracks[0]!.file, start: 46_956, volume: 0, shape: PLAIN },
     sounds: [],
     graphics: [],

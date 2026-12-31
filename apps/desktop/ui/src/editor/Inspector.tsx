@@ -9,7 +9,7 @@ import { Lock, LockOpen, Plus, RotateCcw, Star, Trash2, X } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { clipAt } from '../film/model.ts';
 import type { Clip, FilmStyle, Title, TitleDecor, TitleRow, Video } from '../film/model.ts';
-import { change, changeAll, changeTitle, remove, setSpeed, slip, slowest, trim } from '../film/edit.ts';
+import { arriving, change, changeAll, changeTitle, remove, setSpeed, slip, slowest, trim } from '../film/edit.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import type { ColorAdjust, Look } from '../player/grade.ts';
 import { secondsText } from '../player/clock.ts';
@@ -426,12 +426,18 @@ function TitlePanel({ title }: { title: Title }) {
               font={title.font}
               value={title.animation}
               onChoose={(animation) => {
-                set({ animation });
+                set(arriving(title, animation));
                 // Show it in the picture.
                 clock.seek(title.at);
                 clock.play();
               }}
             />
+            {title.animation === 'typing' && (
+              <label className="field check">
+                <input type="checkbox" checked={title.keys} onChange={(e) => set({ keys: e.target.checked })} />
+                <span>Ťukanie kláves</span>
+              </label>
+            )}
           </Field>
         )}
       </div>

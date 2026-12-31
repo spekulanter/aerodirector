@@ -2448,6 +2448,10 @@ export type TitleDesign = {
  */
 subtitle: string; style: TitleStyle; position: TitlePosition; animation: TitleAnimation;
 /**
+ * Quiet keys are heard while `typing` writes the letters.
+ */
+keys: boolean;
+/**
  * Family name of a font on this computer. Empty is the font of the style.
  */
 font: string; size: TitleSize; color: TitleColor; decor: TitleDecor;

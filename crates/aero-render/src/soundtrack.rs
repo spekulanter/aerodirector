@@ -11,7 +11,7 @@
 
 use crate::{
     BackgroundMusicSpec, CancellationToken, RenderError, RenderGraph, RenderSegment, WorkFolder,
-    absolute, script::closing_fade, script::music_frames, soundtrack_has_audio,
+    absolute, script::closing_fade, script::music_frames, soundtrack_has_audio, titles::strokes,
 };
 use aero_api::MediaDescriptor;
 use aero_core::{
@@ -20,6 +20,7 @@ use aero_core::{
     style::SpeedRamp,
 };
 use aero_media::runner::{ProcessRunner, ProcessSpec};
+use aero_music::{Stroke, keys_ms, render_keys};
 use std::{
     ffi::OsString,
     fmt::Write as _,
@@ -528,12 +529,42 @@ fn chain(piece: &Piece) -> String {
 }
 
 /// Whether one plain track under the film is not all there is to hear.
-pub(crate) fn is_needed(graph: &RenderGraph, music: Option<&BackgroundMusicSpec>) -> bool {
-    !graph.sounds.is_empty() || music.is_some_and(|m| !m.mixed && !m.shape.is_plain())
+pub fn is_needed(graph: &RenderGraph, music: Option<&BackgroundMusicSpec>) -> bool {
+    !graph.sounds.is_empty()
+        || graph.titles.iter().any(|t| t.design.is_heard())
+        || music.is_some_and(|m| !m.mixed && !m.shape.is_plain())
+}
+
+/// The keys of the typed titles, each title a sound of its own. The files are
+/// made when the film is mixed; until then they are only names.
+fn typed(graph: &RenderGraph, total: u32) -> Vec<(Piece, Vec<Stroke>)> {
+    let mut all = Vec::new();
+    for title in &graph.titles {
+        let keys = strokes(title);
+        let at = u32::try_from(title.sequence_start.0.max(0) / 705_600).unwrap_or(u32::MAX);
+        let length = keys_ms(&keys).min(total.saturating_sub(at));
+        if length < SHORTEST {
+            continue;
+        }
+        let piece = Piece {
+            file: format!("keys-{}.wav", all.len()).into(),
+            start: 0,
+            at,
+            length,
+            fade_in: 0,
+            fade_out: CLICK,
+            db_tenths: 0,
+            side: 0,
+        };
+        all.push((piece, keys));
+    }
+    all
 }
 
 struct Mix {
     files: Vec<PathBuf>,
+    /// Those of the files that have to be made.
+    keys: Vec<(PathBuf, Vec<Stroke>)>,
     graph: String,
 }
 
@@ -551,6 +582,8 @@ fn build(
     tunes.retain(|p| usable(&p.file));
     let mut effects: Vec<&Piece> = heard.iter().flat_map(|h| &h.pieces).collect();
     effects.retain(|p| usable(&p.file));
+    let typed = typed(graph, total);
+    effects.extend(typed.iter().map(|(piece, _)| piece));
 
     let mut files: Vec<PathBuf> = Vec::new();
     let mut uses: Vec<Vec<String>> = Vec::new();
@@ -656,6 +689,7 @@ fn build(
     Mix {
         files,
         graph: graph.join(";\n") + "\n",
+        keys: typed.into_iter().map(|(p, keys)| (p.file, keys)).collect(),
     }
 }
 
@@ -665,7 +699,11 @@ pub fn recipe(
     media: &[MediaDescriptor],
     music: Option<&BackgroundMusicSpec>,
 ) -> (String, Vec<PathBuf>) {
-    let mix = build(graph, media, music, &|_| true);
+    let mut mix = build(graph, media, music, &|_| true);
+    for (name, keys) in &mix.keys {
+        let _ = writeln!(mix.graph, "{} {keys:?}", name.display());
+        mix.files.retain(|file| file != name);
+    }
     (mix.graph, mix.files)
 }
 
@@ -680,7 +718,7 @@ pub fn render_soundtrack<R: ProcessRunner>(
     path: &Path,
     cancel: &CancellationToken,
 ) -> Result<usize, RenderError> {
-    let all = build(graph, media, music, &|_| true).files;
+    let (_, all) = recipe(graph, media, music);
     let good: Vec<bool> = std::thread::scope(|scope| {
         let looks: Vec<_> = all
             .iter()
@@ -708,7 +746,16 @@ pub fn render_soundtrack<R: ProcessRunner>(
     let mut args: Vec<OsString> = ["-hide_banner", "-y", "-v", "error"].map(Into::into).into();
     for file in &mix.files {
         args.extend(["-protocol_whitelist", "file", "-i"].map(OsString::from));
-        args.push(absolute(file).into_os_string());
+        let made = mix.keys.iter().find(|(name, _)| name == file);
+        let file = match made {
+            Some((name, keys)) => {
+                let path = absolute(&work.0.join(name));
+                std::fs::write(&path, render_keys(keys))?;
+                path
+            }
+            None => absolute(file),
+        };
+        args.push(file.into_os_string());
     }
     args.extend(["-/filter_complex".into(), script.into_os_string()]);
     args.extend(["-map", "[out]", "-c:a", "pcm_s16le", "-f", "wav"].map(OsString::from));

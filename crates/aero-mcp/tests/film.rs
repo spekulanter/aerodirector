@@ -262,6 +262,26 @@ async fn edits_come_in_batches_that_happen_whole_or_not_at_all() {
         refused(&c, "edit_film", json!({"steps": [step]})).await;
     }
 
+    // A typed title is heard until the step says otherwise.
+    for (step, heard) in [
+        (json!({"animation": "typing"}), true),
+        (json!({"keys": false}), false),
+        (json!({"size": 120}), false),
+        (json!({"animation": "rise", "keys": true}), false),
+    ] {
+        let mut whole = json!({"do": "title", "clip": project["titles"][0]["clip"]});
+        whole
+            .as_object_mut()
+            .unwrap()
+            .extend(step.as_object().unwrap().clone());
+        good(&c, "edit_film", json!({"steps": [whole]})).await;
+        let title = &good(&c, "get_project", json!({})).await["titles"][0];
+        assert_eq!(title["keys"] == json!(true), heard, "{step} {title}");
+    }
+    for _ in 0..4 {
+        good(&c, "undo", json!({})).await;
+    }
+
     // The camera goes to a place in the picture; what is not said stays usual.
     let near =
         json!({"do": "motion", "clip": "c2", "motion": "to", "x": 70, "y": 32.5, "way": "return"});

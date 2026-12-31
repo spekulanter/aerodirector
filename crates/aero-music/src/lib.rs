@@ -13,8 +13,10 @@ use serde::Deserialize;
 mod accents;
 pub mod beats;
 mod compose;
+mod keys;
 pub use accents::{AccentSound, AccentTimes, accent_times, render_accent};
 pub use compose::{ComposeSpec, Mood, compose};
+pub use keys::{Stroke, keys_ms, render_keys};
 
 pub const SAMPLE_RATE: u32 = 44_100;
 pub const MAX_SECONDS: u32 = 300;

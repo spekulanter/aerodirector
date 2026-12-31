@@ -1,4 +1,5 @@
-//! Renders every decorated title over a video, to look at them and to time them.
+//! Renders every decorated title over a video, and a typed one in every style
+//! with its keys, to look at them, to hear them and to time them.
 //!
 //! `titles <video.mp4> <folder> [height] [first frame] [part of a name]`
 //!
@@ -8,7 +9,10 @@ use aero_api::{MediaDescriptor, Resolution, TimelineTitle};
 use aero_core::{
     ids::{ClipId, MediaId},
     source::ExactTime,
-    style::{ClipEffect, ClipMotion, SpeedRamp, TitleDecor, TitleDesign, TitleRow},
+    style::{
+        ClipEffect, ClipMotion, SpeedRamp, TitleAnimation, TitleDecor, TitleDesign, TitleRow,
+        TitleStyle,
+    },
     time::{FrameRate, Rational32, SeqTime, SrcTime},
 };
 use aero_media::runner::SystemRunner;
@@ -112,6 +116,19 @@ fn sample(decor: TitleDecor) -> TimelineTitle {
     }
 }
 
+/// The same words typed in a style.
+fn typed(style: TitleStyle) -> TimelineTitle {
+    let mut title = sample(TitleDecor::None);
+    title.text = "Pod kopcami, 5. jún 2020".into();
+    title.design = TitleDesign {
+        style,
+        animation: TitleAnimation::Typing,
+        keys: true,
+        ..TitleDesign::default()
+    };
+    title
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let base = Rational32::new(1, 30_000);
@@ -137,8 +154,18 @@ fn main() {
     let height: u32 = args.get(3).map_or(1080, |h| h.parse().unwrap());
     let start: i64 = args.get(4).map_or(60, |s| s.parse().unwrap());
     let part = args.get(5).cloned().unwrap_or_default();
-    for kind in TitleDecor::ALL {
-        if !kind.name().contains(&part) {
+    let styles = [
+        ("typed-cinematic", TitleStyle::Cinematic),
+        ("typed-elegant", TitleStyle::Elegant),
+        ("typed-bold", TitleStyle::Bold),
+        ("typed-caption", TitleStyle::Caption),
+    ];
+    let decorated = TitleDecor::ALL.map(|kind| (kind.name(), sample(kind)));
+    let all = decorated
+        .into_iter()
+        .chain(styles.map(|(name, style)| (name, typed(style))));
+    for (name, title) in all {
+        if !name.contains(&part) {
             continue;
         }
         let graph = RenderGraph {
@@ -152,7 +179,7 @@ fn main() {
             look: Default::default(),
             adjust: Default::default(),
             finish: Default::default(),
-            titles: vec![sample(kind)],
+            titles: vec![title],
             sounds: Vec::new(),
             graphics: Vec::new(),
         };
@@ -169,16 +196,16 @@ fn main() {
             &Resolver,
             settings,
             "ffmpeg",
-            &folder.join(format!("{}.mp4", kind.name())),
+            &folder.join(format!("{name}.mp4")),
             true,
             &CancellationToken::default(),
-            AudioMode::Silent,
+            AudioMode::SourceAudio,
             None,
             |_| {},
         );
         match result {
-            Ok(_) => println!("{}: {} ms", kind.name(), started.elapsed().as_millis()),
-            Err(error) => println!("{}: {error}", kind.name()),
+            Ok(_) => println!("{name}: {} ms", started.elapsed().as_millis()),
+            Err(error) => println!("{name}: {error}"),
         }
     }
 }

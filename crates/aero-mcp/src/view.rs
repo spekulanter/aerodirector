@@ -242,6 +242,9 @@ pub fn film_json(session: &ProjectSession, shots: &[FilmShot]) -> Result<Value, 
             if design.color != TitleColor::White {
                 row["color"] = name_of(design.color);
             }
+            if design.is_heard() {
+                row["keys"] = json!(true);
+            }
             if design.decor != TitleDecor::None {
                 row["decor"] = name_of(design.decor);
             }

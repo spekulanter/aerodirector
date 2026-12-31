@@ -207,6 +207,7 @@ export const ownTitle = (t: Title, rate: Rate): OwnTitle => ({
   note: t.note,
   rows: t.rows,
   animation: t.animation,
+  keys: t.keys,
   font: t.font,
   size: t.size,
   color: t.color,

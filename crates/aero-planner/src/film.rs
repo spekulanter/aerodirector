@@ -1647,6 +1647,7 @@ fn title(request: &FilmRequest, grid: &Grid, clips: &[FilmClip], frames: u64) ->
                 style: TitleStyle::Caption,
                 position: TitlePosition::LowerLeft,
                 animation: TitleAnimation::Typing,
+                keys: request.template.accents != Accents::None,
                 ..TitleDesign::default()
             }
         } else if decor != TitleDecor::None {
@@ -1657,6 +1658,8 @@ fn title(request: &FilmRequest, grid: &Grid, clips: &[FilmClip], frames: u64) ->
                 style: request.template.title.style,
                 position: request.template.title.position,
                 animation: request.template.title.animation,
+                keys: request.template.title.animation == TitleAnimation::Typing
+                    && request.template.accents != Accents::None,
                 ..TitleDesign::default()
             }
         },

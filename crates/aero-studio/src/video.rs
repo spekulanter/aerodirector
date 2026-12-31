@@ -177,6 +177,7 @@ impl Studio {
         session: &ProjectSession,
     ) -> Result<Option<(PathBuf, u32)>, VideoError> {
         if session.sounds().is_empty()
+            && !has_keys(session)
             && session
                 .background_music()
                 .is_none_or(|m| m.shape.is_plain())
@@ -189,7 +190,8 @@ impl Studio {
     /// The sound of the film for a model that can hear, small and in one
     /// channel, written to `to`. False when there is nothing to hear.
     pub fn sound_to_hear(&self, session: &ProjectSession, to: &Path) -> Result<bool, VideoError> {
-        if session.sounds().is_empty() && session.background_music().is_none() {
+        if session.sounds().is_empty() && session.background_music().is_none() && !has_keys(session)
+        {
             return Ok(false);
         }
         let Some((mix, _)) = self.film_mix(session)? else {
@@ -345,6 +347,13 @@ fn prepare(session: &ProjectSession) -> Result<(String, Film), VideoError> {
 }
 
 /// Remove the oldest rendered films of this cache folder.
+/// Whether the keys of a typed title are heard in the film.
+fn has_keys(session: &ProjectSession) -> bool {
+    session
+        .timeline_view()
+        .is_ok_and(|view| view.titles.iter().any(|t| t.design.is_heard()))
+}
+
 fn forget_old(folder: &Path, extension: &str) {
     let mut films: Vec<_> = std::fs::read_dir(folder)
         .into_iter()

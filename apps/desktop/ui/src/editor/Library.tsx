@@ -4,7 +4,7 @@ import { AudioLines, Clapperboard, Film as FilmIcon, MapPin, Music, Sparkles, Ty
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { DirectorState } from '../ai/Director.tsx';
 import type { MusicOrder } from '../ai/MusicWindow.tsx';
-import { addTitle, changeTitle } from '../film/edit.ts';
+import { addTitle, arriving, changeTitle } from '../film/edit.ts';
 import type { LibraryPart, OwnTitle, Title, TitleAnimation, TitleStyle } from '../film/model.ts';
 import { clipAt, filmFrames } from '../film/model.ts';
 import { decorated, DECORS, filmedTexts, inThisFilm, THEMES } from '../film/titles.ts';
@@ -48,9 +48,11 @@ function TitleTab() {
     clock.play();
   };
   const animate = (animation: TitleAnimation) => {
-    if (plain) apply('Animácia nápisu', (f) => changeTitle(f, plain.id, { animation }));
+    if (plain) apply('Animácia nápisu', (f) => changeTitle(f, plain.id, arriving(plain, animation)));
     else add('cinematic', animation);
-    clock.seek(plain?.at ?? clock.frame);
+    // Near the end of the film a new one begins sooner than the player stands.
+    const made = plain ? null : addTitle(film, clock.frame, 'cinematic', animation);
+    clock.seek((plain ?? made?.film.titles.find((title) => title.id === made.id))?.at ?? clock.frame);
     clock.play();
   };
   return (

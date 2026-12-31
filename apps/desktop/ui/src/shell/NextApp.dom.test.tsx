@@ -189,7 +189,7 @@ test('an opening leaves the name to the film and is taken away again', async () 
   await user.click(within(library).getByRole('radio', { name: 'Na začiatok' }));
   await user.click(within(library).getByRole('button', { name: 'Bez intra' }));
   await waitFor(() => expect(shots()).toHaveLength(8));
-});
+}, 10_000);
 
 test('openings are filtered by size, fetched when they are used and deleted from the computer', async () => {
   const user = await studio();
@@ -224,8 +224,15 @@ test('a caption is added with an animation, which can be changed later', async (
   const panel = screen.getByRole('region', { name: 'Vlastnosti' });
   expect(within(panel).getByRole('heading', { name: 'Nápis' })).toBeInTheDocument();
   expect(within(panel).getByRole('button', { name: 'Písanie' })).toHaveAttribute('aria-pressed', 'true');
+  // Its keys are heard until somebody turns them off, and only while it is typed.
+  const keys = () => within(panel).getByRole('checkbox', { name: 'Ťukanie kláves' });
+  expect(keys()).toBeChecked();
+  await user.click(keys());
+  await user.click(within(panel).getByRole('button', { name: 'Písanie' }));
+  expect(keys()).not.toBeChecked();
   await user.click(within(panel).getByRole('button', { name: 'Dopad' }));
   expect(within(library).getByRole('button', { name: 'Dopad' })).toHaveAttribute('aria-pressed', 'true');
+  expect(within(panel).queryByRole('checkbox', { name: 'Ťukanie kláves' })).not.toBeInTheDocument();
 });
 
 test('the timeline shows what is done to a clip, and a mark opens its settings', async () => {

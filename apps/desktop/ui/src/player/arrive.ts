@@ -15,6 +15,12 @@ const PACE: Record<TitleAnimation, [number, number]> = {
   wipe: [0, 900],
 };
 
+/** How much sooner than its turn a key goes down, in percent of a turn: nobody
+ * types like a machine. */
+const HASTE = [0, 18, 5, 30, 10, 24, 0, 35, 12, 28, 6, 20, 32];
+/** How long the cursor behind the last letter is seen, and then not. */
+const BLINK = 530;
+
 const STAGED: TitleAnimation[] = ['typing', 'letters', 'words'];
 
 /** Characters with the marks that belong to them, or words with the space
@@ -32,6 +38,8 @@ export interface Arrival {
   parts: number[];
   /** 0 to 1 for the soft halo, which comes last. */
   halo: number;
+  /** The part behind which the cursor of a typed title stands, when it is seen. */
+  cursor: number | null;
 }
 
 const part = (value: number) => Math.min(1, Math.max(0, value));
@@ -44,9 +52,14 @@ export function arrivalAt(animation: TitleAnimation, count: number, at: number, 
   const step = Math.min(between, Math.max(0, (most - grow) / Math.max(1, count - 1)));
   const ready = step * (count - 1) + grow;
   const late = STAGED.includes(animation) || animation === 'wipe' ? 0.75 : 0.4;
+  const typed = animation === 'typing';
+  const from = Array.from({ length: count }, (_, i) => step * (typed ? i - HASTE[i % HASTE.length]! / 100 : i));
+  const last = Math.max(0, from.findLastIndex((ms) => ms <= at));
+  const seen = last < count - 1 || Math.floor((at - from[last]!) / BLINK) % 2 === 0;
   return {
     ready,
-    parts: Array.from({ length: count }, (_, i) => part((at - i * step) / grow)),
+    parts: from.map((ms) => part((at - ms) / grow)),
     halo: part((at - ready * late) / (ready / 2)),
+    cursor: typed && seen ? last : null,
   };
 }

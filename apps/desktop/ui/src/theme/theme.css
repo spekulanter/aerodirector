@@ -200,6 +200,7 @@ html.next #storage-calc-root { display: none; }
 .title-halo { position: absolute; inset: 0; color: transparent; }
 .title-frame, .title-letters { position: relative; display: block; }
 .title-letters { text-shadow: 0 0 0.8cqw rgb(0 0 0 / 72%); }
+.title-cursor { position: relative; display: inline-block; width: 0; height: 0; } .title-cursor b { position: absolute; background: currentcolor; box-shadow: 0 0 0.8cqw rgb(0 0 0 / 72%); }
 
 /* quick mode ----------------------------------------------------------- */
 

@@ -219,6 +219,13 @@ function placeFor(titles: Title[], title: Title): Title | null {
   return place ? { ...title, place } : null;
 }
 
+/** A title that arrives this way: its keys are heard as soon as it is typed,
+ * until somebody turns them off. */
+export const arriving = (title: Title, animation: TitleAnimation): Pick<Title, 'animation' | 'keys'> => ({
+  animation,
+  keys: animation === 'typing' && (title.keys || title.animation !== 'typing'),
+});
+
 export function changeTitle(film: Film, id: string, values: Partial<Title>): Film {
   const old = film.titles.find((t) => t.id === id);
   if (!old) return film;
@@ -264,6 +271,7 @@ export function addTitle(
     note: '',
     rows: [],
     animation,
+    keys: animation === 'typing',
     font: '',
     size: 100,
     color: 'white',

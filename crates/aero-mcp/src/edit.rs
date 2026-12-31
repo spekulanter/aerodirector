@@ -99,15 +99,18 @@ pub struct Step {
     /// How the letters arrive: own (belongs to the style), typing, letters, words, rise, focus,
     /// slam or wipe.
     pub animation: Option<String>,
+    /// Whether quiet keys are heard while `typing` writes the title. They are unless the step
+    /// says false.
+    pub keys: Option<bool>,
     /// Font of the title: own (belongs to the style), script, handwriting, festive, typewriter,
     /// poster, modern, heavy, light or classic.
     pub font: Option<String>,
     /// Size of the title in percent of the usual one, 50 to 250.
     pub size: Option<u16>,
-    /// What is drawn around the title: none, lines, frame, ridge, stamp, calendar, diary, tag or
-    /// title: one the person saved for other films, by its text (own_titles of
-    /// get_project). What the step says besides changes it.
+    /// A title the person saved for other films, by its text (own_titles of get_project). What the
+    /// step says besides changes it.
     pub saved: Option<String>,
+    /// What is drawn around the title: none, lines, frame, ridge, stamp, calendar, diary, tag or
     /// credits. It brings letters, a colour and a way to arrive of its own.
     pub decor: Option<String>,
     /// Third text of a decorated title, usually the day of filming.
@@ -845,6 +848,11 @@ impl Desk<'_> {
             (Some(x), Some(y)) => Some(spot(x, y)),
             _ => return Err("a title needs both x and y".into()),
         };
+        let animation = match &step.animation {
+            Some(name) => named::<TitleAnimation>(name, "animation")?,
+            None => before.animation,
+        };
+        let typed = animation == TitleAnimation::Typing;
         let design = TitleDesign {
             subtitle: step.subtitle.clone().unwrap_or(before.subtitle),
             style: match &step.style {
@@ -855,10 +863,11 @@ impl Desk<'_> {
                 Some(name) => named::<TitlePosition>(name, "place")?,
                 None => before.position,
             },
-            animation: match &step.animation {
-                Some(name) => named::<TitleAnimation>(name, "animation")?,
-                None => before.animation,
-            },
+            animation,
+            keys: typed
+                && step
+                    .keys
+                    .unwrap_or(before.keys || before.animation != TitleAnimation::Typing),
             font: match step.font.as_deref() {
                 Some("own") => String::new(),
                 Some(name) => theme_font(name)?,

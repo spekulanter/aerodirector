@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { milliseconds } from '../film/model.ts';
@@ -57,8 +57,37 @@ const glow = (size: number): CSSProperties => ({
 
 const between = (value: number) => Math.max(0, Math.min(1, value));
 
+/** The cursor of a typed title. It takes no room, so the letters stay where
+ * they are. */
+const Cursor = ({ size, spacing }: { size: number; spacing: number }) => (
+  <i className="title-cursor">
+    <b
+      style={{
+        left: wide(Math.max(0, size * 0.06 - spacing)),
+        width: wide(Math.max(3, Math.floor(size * 0.05))),
+        height: wide(size * 0.66),
+        bottom: wide(-size * 0.07),
+      }}
+    />
+  </i>
+);
+
 /** The letters of an animation the person chose. */
-function Letters({ text, animation, size, at, length }: { text: string; animation: TitleAnimation; size: number; at: number; length: number }) {
+function Letters({
+  text,
+  animation,
+  size,
+  spacing,
+  at,
+  length,
+}: {
+  text: string;
+  animation: TitleAnimation;
+  size: number;
+  spacing: number;
+  at: number;
+  length: number;
+}) {
   const parts = partsOf(text, animation);
   const now = arrivalAt(animation, parts.length, at, length);
   const p = between(at / now.ready);
@@ -86,12 +115,13 @@ function Letters({ text, animation, size, at, length }: { text: string; animatio
       </i>
       <i className="title-frame" style={frame}>
         <i className="title-letters" style={style}>
-          {parts.length === 1
+          {parts.length === 1 && animation !== 'typing'
             ? text
             : parts.map((letter, i) => (
-                <i key={i} style={{ opacity: now.parts[i] }}>
-                  {letter}
-                </i>
+                <Fragment key={i}>
+                  <i style={{ opacity: now.parts[i] }}>{letter}</i>
+                  {now.cursor === i && <Cursor size={size} spacing={spacing} />}
+                </Fragment>
               ))}
         </i>
       </i>
@@ -167,7 +197,7 @@ function TitleView({ title, at, length, id }: { title: Shown; at: number; length
               <i className="title-letters">{text}</i>
             </>
           ) : (
-            <Letters text={text} animation={title.animation} size={size} at={at} length={length} />
+            <Letters text={text} animation={title.animation} size={size} spacing={face.spacing * shrink} at={at} length={length} />
           )}
         </strong>
       </div>
