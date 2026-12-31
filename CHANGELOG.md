@@ -4,6 +4,9 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 
 ## [Nevydané]
 
+### Pridané
+- **Štyri závery s Mini 4 Pro** v 4K: Z objektívu, Kufrík, Pristátie a Do západu.
+
 ### Zmenené
 - **Intro a záver sa vloží rýchlejšie, keď má počítač veľa práce.** Appka naň už nečaká za ostatnými programami a hore ukáže, že ho práve pripravuje.
 

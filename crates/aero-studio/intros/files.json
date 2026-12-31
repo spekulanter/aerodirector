@@ -55,10 +55,22 @@
       "sha256": "6a2fe8239d482a93723ef094fb515af39c2f880830936783286b97da72f4d23c"
     }
   },
+  "dozapadu4": {
+    "4k": {
+      "bytes": 9729742,
+      "sha256": "f0a444a0139e3d9134eb9e85ebf76cc1c56f384d4ac7839806b704d7f3905f90"
+    }
+  },
   "kufrik3": {
     "4k": {
       "bytes": 5699404,
       "sha256": "a214eb37bad999c474e57ec6c29977f9ca40924ee10550835603b2858aa2aad1"
+    }
+  },
+  "kufrik4": {
+    "4k": {
+      "bytes": 6005651,
+      "sha256": "c781324a4821050254109042e6c1e962be41893ef2aca38bb05ebfa09b31b39a"
     }
   },
   "makro3": {
@@ -131,6 +143,12 @@
       "sha256": "f7e8ddec3f5424749fbc3d2d8e76623988f7cc9673ce8407638d6cd7a4c1355d"
     }
   },
+  "pristatie4": {
+    "4k": {
+      "bytes": 7043028,
+      "sha256": "d6e505f8d23680661fd2dc1cfdd09216f87d48272156ec76b98977a691b1ed7f"
+    }
+  },
   "rontgen": {
     "2k": {
       "bytes": 8244893,
@@ -189,6 +207,12 @@
     "4k": {
       "bytes": 4974426,
       "sha256": "70ecedf48c88224e8715c1927c669d12e8ddfc77fb831b0421a8e385f6963789"
+    }
+  },
+  "zobjektivu4": {
+    "4k": {
+      "bytes": 4944315,
+      "sha256": "9fd3c126b046517e5b4c0334d196ee023c9affca23bbd21edd159b089059ac91"
     }
   },
   "zotmenie": {
