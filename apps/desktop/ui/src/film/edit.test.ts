@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as edit from './edit.ts';
-import { clipAt, edgesOf, filmFrames, musicSpan, placed, sourceFrame, speedAt } from './model.ts';
+import { bodyOf, clipAt, edgesOf, filmFrames, musicSpan, placed, sourceFrame, speedAt } from './model.ts';
 import type { Film, Shot, Track, Video } from './model.ts';
 import { NO_ADJUST } from '../player/grade.ts';
 import { framesOf } from './fromEngine.ts';
@@ -136,6 +136,8 @@ test('music lies between a ready-made opening and closing', () => {
     clips: [{ ...clip!, id: 'c8', video: 2, frames: 50 }, ...f.clips, { ...clip!, id: 'c9', video: 3, frames: 40 }],
   };
   assert.deepEqual(musicSpan(around, find), { from: 50, to: 320 });
+  // A change of the whole film leaves both alone.
+  assert.deepEqual(bodyOf(around, find), f.clips);
   // In the middle of the film it is a clip like any other.
   assert.deepEqual(edgesOf(edit.move(around, ['c8'], 3), find).intro, []);
   const only = { ...f, clips: around.clips.slice(0, 1) };

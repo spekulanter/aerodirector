@@ -194,7 +194,8 @@ struct EdgeParams {
     /// skladacka, roztiahnutie8mini, roztiahnutie8se, makro3, makro3b, makro8mini,
     /// makro8se, dovnutra3, dovnutra4, dovnutra5, dovnutra8mini, dovnutra8se, or "none" to take it away.
     intro: Option<String>,
-    /// odlet, zotmenie, or "none" to take it away.
+    /// odlet, zotmenie, or one with the drone of the film: zobjektivu, kufrik, pristatie or
+    /// dozapadu with 3, 4, 5, 8mini or 8se behind it, such as kufrik3; "none" to take it away.
     outro: Option<String>,
     /// Name of the film over its first shot. Ready-made openings carry no text.
     title: Option<String>,

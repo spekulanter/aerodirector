@@ -138,6 +138,9 @@ and an AI director that can do everything both can.
       own colours; a click on a mark opens its settings.
 - [x] Twenty-three ready-made openings and closings (`crates/aero-studio/intros`) with their own sound,
       and own ones: from a video, or from a short film made in the Studio; renamed, moved, deleted.
+- [ ] Twenty closings, four for each of the five drones, 4K only: out of the lens (the last shot closes
+      in it, transition `lensclose`), into the case, landing, into the sunset. Designed and in the
+      catalogue; one appears in the app when its video is rendered. Their final sound comes last.
 - [ ] The owner has tried it on real projects; then the old screens and calculators go.
 - [x] Effects kit: whip pan, zoom blur, spin, blur, light leak and glitch transitions, five clip
       effects (miniature, dream, sunlight; beat pulse and shake only play in old films, the owner

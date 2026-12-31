@@ -4,8 +4,8 @@ installer gets apps/desktop/installer/sizes.nsh: how many there are for each dro
 
     python scripts/intros.py [folder with <id>-4k.mp4] [--check] [--publish <folder>]
 
-The 2K files are in crates/aero-studio/intros. The 4K files are too big for the repository. Without a folder their
-entries stay as they are. Only the biggest file of an opening is offered to people, and `--publish` copies those under
+The 2K files are in crates/aero-studio/intros; newer videos have none. The 4K files are too big for the repository.
+Without a folder their entries stay as they are. A video of the catalogue without any file is not shown to anybody yet. Only the biggest file of an opening is offered to people, and `--publish` copies those under
 the names they have on GitHub.
 """
 
@@ -29,13 +29,14 @@ def facts(path: Path) -> dict:
     return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
-def sizes(files: dict[str, dict]) -> str:
-    """What the installer says beside each drone."""
+def catalogue() -> dict[str, str]:
+    """The drone of every opening and closing the program names."""
     source = CATALOGUE.read_text(encoding="utf-8").split("static INTROS")[1].split("\n];")[0]
-    drones = {name: drone for drone, name in re.findall(r'Drone::(\w+),\s*"(\w+)"', source)}
-    drones |= {name: "Any" for name in re.findall(r'closing\(\s*"(\w+)"', source)}
-    if set(drones) != set(files):
-        sys.exit(f"files.json and catalogue.rs do not agree: {sorted(set(drones) ^ set(files))}")
+    return {name: drone for drone, name in re.findall(r'Drone::(\w+),\s*"(\w+)"', source)}
+
+
+def sizes(files: dict[str, dict], drones: dict[str, str]) -> str:
+    """What the installer says beside each drone."""
     lines = ["; Written by scripts/intros.py"]
     for drone in DRONES:
         biggest = [max(files[name].items())[1]["bytes"] for name in files if drones[name] == drone]
@@ -49,10 +50,15 @@ def main() -> int:
     publish = Path(args[args.index("--publish") + 1]) if "--publish" in args else None
     folders = [Path(a) for a in args if not a.startswith("--") and Path(a) != publish]
     old = json.loads(LIST.read_text(encoding="utf-8")) if LIST.exists() else {}
-    files: dict[str, dict] = {}
+    drones = catalogue()
+    files: dict[str, dict] = {name: {} for name in drones}
+    sources: dict[tuple[str, str], Path] = {}
     for path in sorted(HERE.glob("*-2k.mp4")):
-        files[path.stem[:-3]] = {"2k": facts(path)}
-    sources = {(name, "2k"): HERE / f"{name}-2k.mp4" for name in files}
+        name = path.stem[:-3]
+        if name not in files:
+            sys.exit(f"{path.name} is not in catalogue.rs")
+        files[name]["2k"] = facts(path)
+        sources[name, "2k"] = path
     for name in files:
         if "4k" in old.get(name, {}):
             files[name]["4k"] = old[name]["4k"]
@@ -61,8 +67,9 @@ def main() -> int:
             if path.exists():
                 files[name]["4k"] = facts(path)
                 sources[name, "4k"] = path
+    files = {name: one for name, one in files.items() if one}
     text = json.dumps(files, indent=2, sort_keys=True) + "\n"
-    said = sizes(files)
+    said = sizes(files, drones)
     if "--check" in args:
         if LIST.read_text(encoding="utf-8") != text or SIZES.read_text(encoding="utf-8") != said:
             print("files.json or sizes.nsh is not up to date: run python scripts/intros.py")

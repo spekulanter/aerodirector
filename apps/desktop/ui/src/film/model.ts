@@ -406,6 +406,13 @@ export function edgesOf(film: Film, video: (id: number) => Video | undefined): {
   return { intro, outro: film.clips.slice(Math.max(last + 1, intro.length)) };
 }
 
+/** The film without its opening and closing. Their ways in and out belong to
+ * them: a change of the whole film leaves them alone. */
+export function bodyOf(film: Film, video: (id: number) => Video | undefined): Clip[] {
+  const { intro, outro } = edgesOf(film, video);
+  return film.clips.slice(intro.length, film.clips.length - outro.length);
+}
+
 /** Frames of the film with music under them: the opening and the closing have
  * their own sound. */
 export function musicSpan(film: Film, video: (id: number) => Video | undefined): Span {

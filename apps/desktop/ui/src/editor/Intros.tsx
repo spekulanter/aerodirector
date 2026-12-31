@@ -4,7 +4,7 @@ import { byDrone } from '../film/drones.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { NO_EDGE, readyPicture, readyPreview, useEdges } from '../film/ready.ts';
 import type { Edge } from '../film/ready.ts';
-import { milliseconds } from '../film/model.ts';
+import { milliseconds, toFrames } from '../film/model.ts';
 import type { Quality, Ready } from '../film/model.ts';
 import { areMixed, hasSize, idOf, keyOf, megabytes, missingOf, SIZE_NAME } from '../film/sizes.ts';
 import type { SizeFilter } from '../film/sizes.ts';
@@ -135,83 +135,92 @@ function Fetch() {
   );
 }
 
-const PARTS: { edge: Edge; title: string; none: string }[] = [
-  { edge: 'intro', title: 'Na začiatok', none: 'Bez intra' },
-  { edge: 'outro', title: 'Na koniec', none: 'Bez záveru' },
+const PARTS: { value: Edge; text: string }[] = [
+  { value: 'intro', text: 'Na začiatok' },
+  { value: 'outro', text: 'Na koniec' },
 ];
+const HINTS: Record<Edge, string> = {
+  intro: 'Intrá sú bez nápisov, hodia sa ku každému filmu. Titulok sa ukáže až na prvom zábere a hudba začne po intre.',
+  outro: 'Záver má vlastný zvuk, hudba filmu skončí pred ním. Vyber si ho s tým istým dronom ako intro.',
+};
+/** Seconds of the film that play before a closing, to see how it is joined. */
+const LEAD = 2;
 
 export function IntrosTab() {
   const { ready, hiddenReady, film, clock, desk, engine, refreshShelf, length, fetching } = useFilm();
   const edges = useEdges();
   const [heard, setHeard] = useState<string | null>(null);
   const [work, setWork] = useState<IntroWork | null>(null);
+  const [edge, setEdge] = useState<Edge>('intro');
   const [wished, setFilter] = useState<SizeFilter>('all');
   const mixed = areMixed(ready);
   const filter = mixed ? wished : 'all';
   const empty = film.clips.length === 0;
   const tooLong = milliseconds(length, film.rate) > 30_000;
-  const use = async (edge: Edge, id: string, size: SizeFilter = filter) => {
+  const use = async (id: string, size: SizeFilter = filter) => {
     setHeard(null);
     if (!(await edges.put(edge, id, size)) || id === NO_EDGE) return;
     // Show what it does in the film.
     const { clips } = desk.film;
-    const last = clips.at(-1)?.frames ?? 0;
-    clock.seek(edge === 'intro' ? 0 : clips.reduce((sum, c) => sum + c.frames, 0) - last);
+    const start = clips.slice(0, -1).reduce((sum, c) => sum + c.frames, 0);
+    clock.seek(edge === 'intro' ? 0 : Math.max(0, start - toFrames(LEAD, film.rate)));
     clock.play();
   };
-  const shown = ready.filter((r) => hasSize(r, filter));
+  const shown = ready.filter((r) => r.role === edge && hasSize(r, filter));
   return (
     <div className="library-body">
-      <p className="hint">
-        {empty
-          ? 'Najprv vytvor film, potom mu pridáš intro.'
-          : 'Intrá sú bez nápisov, hodia sa ku každému filmu. Titulok sa ukáže až na prvom zábere a hudba začne po intre.'}
-      </p>
+      <Segment
+        label="Kam patrí"
+        value={edge}
+        options={PARTS}
+        onChange={(now) => {
+          setHeard(null);
+          setEdge(now);
+        }}
+      />
+      <p className="hint">{empty ? 'Najprv vytvor film, potom mu pridáš intro alebo záver.' : HINTS[edge]}</p>
+      {edges[edge] !== NO_EDGE && (
+        <Button tone="quiet" onClick={() => void use(NO_EDGE)}>
+          {edge === 'intro' ? 'Bez intra' : 'Bez záveru'}
+        </Button>
+      )}
       {mixed && <Segment label="Rozlíšenie" value={filter} options={FILTERS} onChange={setFilter} />}
       <Fetch />
-      {PARTS.map(({ edge, title, none }) => (
-        <section key={edge} className="ready">
-          <h3>{title}</h3>
-          {byDrone(shown.filter((r) => r.role === edge)).map(({ drone, items }) => {
-            const missing = missingOf(items, filter);
-            return (
-              <Fragment key={drone}>
-                <h4>
-                  {drone}
-                  {missing.keys.length > 0 && (
-                    <Button tone="quiet" icon={<Download />} disabled={fetching.now !== null} onClick={() => void fetching.more(missing.keys)}>
-                      Stiahnuť, {megabytes(missing.bytes)}
-                    </Button>
-                  )}
-                </h4>
-                <ul>
-                  {items.map((one) => (
-                    <Card
-                      key={one.id}
-                      one={one}
-                      used={edges[edge] === one.id ? edges.size(edge) : null}
-                      busy={edges.busy === one.id}
-                      disabled={empty || edges.busy !== null}
-                      heard={heard === one.id}
-                      onHear={(on) => {
-                        clock.pause();
-                        setHeard(on ? one.id : null);
-                      }}
-                      onUse={(size) => void use(edge, one.id, size)}
-                      onEdit={() => setWork({ what: 'one', one })}
-                    />
-                  ))}
-                </ul>
-              </Fragment>
-            );
-          })}
-          {edges[edge] !== NO_EDGE && (
-            <Button tone="quiet" onClick={() => void use(edge, NO_EDGE)}>
-              {none}
-            </Button>
-          )}
-        </section>
-      ))}
+      <section className="ready">
+        {byDrone(shown).map(({ drone, items }) => {
+          const missing = missingOf(items, filter);
+          return (
+            <Fragment key={drone}>
+              <h4>
+                {drone}
+                {missing.keys.length > 0 && (
+                  <Button tone="quiet" icon={<Download />} disabled={fetching.now !== null} onClick={() => void fetching.more(missing.keys)}>
+                    Stiahnuť, {megabytes(missing.bytes)}
+                  </Button>
+                )}
+              </h4>
+              <ul>
+                {items.map((one) => (
+                  <Card
+                    key={one.id}
+                    one={one}
+                    used={edges[edge] === one.id ? edges.size(edge) : null}
+                    busy={edges.busy === one.id}
+                    disabled={empty || edges.busy !== null}
+                    heard={heard === one.id}
+                    onHear={(on) => {
+                      clock.pause();
+                      setHeard(on ? one.id : null);
+                    }}
+                    onUse={(size) => void use(one.id, size)}
+                    onEdit={() => setWork({ what: 'one', one })}
+                  />
+                ))}
+              </ul>
+            </Fragment>
+          );
+        })}
+      </section>
       {shown.length === 0 && <p className="hint">V tomto rozlíšení tu zatiaľ nič nie je.</p>}
       <section className="ready">
         <h3>Vlastné</h3>

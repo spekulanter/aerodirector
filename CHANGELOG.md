@@ -21,6 +21,7 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 - **Môj štýl.** Ukáž appke v nastaveniach hotové filmy, s ktorými máš radosť, a ona sa v nich pozrie, aké dlhé máš zábery, ako ich spájaš, ako letí kamera a či strihy sedia na hudbu. Podľa toho ti v Rýchlom strihu pribudne štýl **Môj štýl** a AI to vie pri každom filme. Učí sa aj z toho, čo vo filmoch od appky zmeníš a čo v nich pri exporte necháš: prechod, ktorý dávaš preč, ti prestane ponúkať. Všetko, čo sa naučila, vidíš napísané, dá sa to vypnúť po jednom aj celé zabudnúť. Môžeš k tomu dopísať vlastné slová.
 - **Intro Zblízka** s Mini 3. Dron sa rozletí na diely a kým sa skladá, kamera letí pár milimetrov nad nimi: po vrtuli, do motora s medeným vinutím, dookola ramena, pomedzi čipy a po chrbte až ku kamere. Potom naraz odskočí na celý dron a vletí mu do objektívu, kde sa otvorí prvý záber tvojho filmu. Trvá asi 18 sekúnd, preto sa hodí skôr k dlhším filmom.
 - **Intrá Dielik po dieliku** s Mini 3, Fimi X8 Mini a Fimi X8 SE. Kamera ide pomaly od súčiastky k súčiastke a pri každej zastávke niečo zapadne na miesto: medené cievky motora, svetielka, čipy, zlaté kolíky aj šošovky. Medzi zastávkami zrýchli a na konci vletí do objektívu. Trvajú asi 30 sekúnd.
+- **Štyri nové závery** pre Mini 3, Mini 4 Pro, Mini 5 Pro, Fimi X8 Mini aj Fimi X8 SE, všetky v 4K. **Z objektívu:** tvoj posledný záber sa zmenší do objektívu, kamera z neho vyletí, dron sa zloží a svetlá zhasnú. **Kufrík:** dron sa zloží, klesne do kufríka a veko sa zatvorí. **Pristátie:** dron dosadne do svetelného kruhu a vrtule sa zastavia. **Do západu:** dron odletí ponad more do zapadajúceho slnka.
 - **Intrá v 4K.** Pri každom intre v Štúdiu vidíš, či je v 2K alebo 4K, a keď sú v ponuke obe, dá sa podľa toho filtrovať. Do filmu v nižšom rozlíšení si appka 4K intro sama zmenší.
 - **AI si po sebe film skontroluje.** Keď ho dokončí, prejde ho ešte raz očami diváka a slabé miesta opraví. Ak máš vybranú aj Kontrolu, najprv film posúdi ona a Réžia ho podľa toho vylepší. V nastaveniach sa to dá vypnúť.
 - **AI film aj počúva**, ak to jej model vie (dnes GPT-6.3 Astra). Posúdi podľa sluchu hudbu, zvuky aj to, či strihy sedia do rytmu.
@@ -37,6 +38,7 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 - Intrá už nie sú súčasťou inštalátora, preto je menší a nová verzia appky sa stiahne rýchlejšie. Po aktualizácii zo staršej verzie si appka raz stiahne všetky intrá.
 
 ### Opravené
+- Prechod alebo efekt pre celý film už nezmení intro a záver. Doteraz tak vedel pokaziť intro Cez objektív.
 - Na užšom okne sa v Rýchlom strihu už neprekrývajú políčka Titulok a Podpis.
 - Stopa rýchleho prechodu Švih a prechodu Pásy vyzerá pri exporte vždy rovnako. Predtým bola po prelínačke iná ako po obyčajnom strihu.
 - Keď AI robila dve veci naraz, niektoré hotové kroky vyzerali, akoby stále bežali.

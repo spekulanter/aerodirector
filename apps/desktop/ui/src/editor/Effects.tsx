@@ -4,7 +4,7 @@ import { useFilm } from '../film/FilmProvider.tsx';
 import { applyRecipe, nearestCut, OFFERED_EFFECTS, RECIPES } from '../film/effects.ts';
 import type { Recipe, RecipeId } from '../film/effects.ts';
 import { slowest } from '../film/edit.ts';
-import { clipAt, RAMPS } from '../film/model.ts';
+import { bodyOf, clipAt, RAMPS } from '../film/model.ts';
 import type { Clip, ReadyRamp } from '../film/model.ts';
 import { arrivalOf } from '../player/CloserHandle.tsx';
 import { closerOf, MOTIONS } from '../player/effects.ts';
@@ -85,9 +85,11 @@ export function EffectsTab() {
   const cut = useSyncExternalStore(clock.listen, () => nearestCut(film, clock.frame));
 
   const cuts = kind === 'cut';
-  const all = film.clips.slice(cuts ? 1 : 0).map((c) => c.id);
+  const body = bodyOf(film, video);
+  const able = film.clips.slice(cuts ? 1 : 0).map((c) => c.id);
+  const all = body.slice(cuts ? 1 : 0).map((c) => c.id);
   const own = marked.filter((id) => film.clips.some((c) => c.id === id));
-  const chosen = own.length > 0 ? own.filter((id) => all.includes(id)) : [cuts ? cut : playhead].filter((id) => id !== null);
+  const chosen = own.length > 0 ? own.filter((id) => able.includes(id)) : [cuts ? cut : playhead].filter((id) => id !== null);
   const targets = reach === 'all' ? all : chosen;
   const first = film.clips.find((c) => c.id === targets[0]);
   const at = first ? film.clips.indexOf(first) : -1;

@@ -172,6 +172,8 @@ test('an opening leaves the name to the film and is taken away again', async () 
   await user.click(screen.getByRole('radio', { name: 'Intro' }));
   const library = screen.getByRole('complementary', { name: 'Knižnica' });
   expect(within(library).getByRole('button', { name: /^Nálet/ })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(within(library).getByRole('radio', { name: 'Na koniec' }));
+  expect(within(library).queryByRole('button', { name: /^Nálet/ })).not.toBeInTheDocument();
   await user.click(within(library).getByRole('button', { name: /^Odlet/ }));
   const timeline = screen.getByRole('region', { name: 'Časová os' });
   // Nothing is written in the opening: the title starts after it.
@@ -181,6 +183,10 @@ test('an opening leaves the name to the film and is taken away again', async () 
   await waitFor(() => expect(shots()).toHaveLength(9));
   expect(shots()[0]).toHaveAccessibleName('Záber 1: Nálet');
   expect(shots()[8]).toHaveAccessibleName('Záber 9: Odlet');
+  // One that begins in the lens takes the last shot into it.
+  await user.click(within(library).getByRole('button', { name: /^Z objektívu Mini 3/ }));
+  expect(await within(timeline).findByRole('button', { name: 'Prechod medzi záberom 8 a 9: Do objektívu' })).toBeInTheDocument();
+  await user.click(within(library).getByRole('radio', { name: 'Na začiatok' }));
   await user.click(within(library).getByRole('button', { name: 'Bez intra' }));
   await waitFor(() => expect(shots()).toHaveLength(8));
 });

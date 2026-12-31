@@ -59,8 +59,8 @@ pub struct Intro {
     pub role: MediaRole,
     /// Only an opening of the person can show the name of the film.
     pub title: Option<Room>,
-    /// Milliseconds at its end during which the camera flies through a lens and
-    /// the film appears in it.
+    /// Milliseconds during which the camera flies through a lens and the film is
+    /// seen in it: at the end of an opening, at the start of a closing.
     pub into_film: Option<u32>,
     pub(crate) source: Source,
 }
@@ -659,7 +659,16 @@ impl ReadyEdges {
             }
             Wanted::Ready(video) => {
                 let media = register(session, video)?;
-                edges.outro = vec![clip(next(), media, frames(length_ms(video)))];
+                let mut closing = clip(next(), media, frames(length_ms(video)));
+                // Some begin inside a lens, where the last shot of the film gets
+                // small and disappears.
+                if let Some(flight) = self.known(video).and_then(|i| i.into_film)
+                    && !film.clips.is_empty()
+                {
+                    closing.transition_frames = frames(flight);
+                    closing.transition_kind = TransitionKind::LensClose;
+                }
+                edges.outro = vec![closing];
             }
         }
         Ok(film.with_edges(edges))

@@ -5,6 +5,7 @@ export const TRANSITIONS = [
   'beat_zoom',
   'portal',
   'lens',
+  'lens_close',
   'zoom_through',
   'whip_left',
   'whip_right',

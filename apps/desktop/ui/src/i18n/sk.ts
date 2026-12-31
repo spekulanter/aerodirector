@@ -171,6 +171,7 @@ export const transitions: Record<Transition, string> = {
   beat_zoom: 'Do rytmu',
   portal: 'Prelet do obrazu',
   lens: 'Cez objektív',
+  lens_close: 'Do objektívu',
   zoom_blend: 'Prelínanie so zoomom',
   spin: 'Otočka',
   blur: 'Rozostrenie',

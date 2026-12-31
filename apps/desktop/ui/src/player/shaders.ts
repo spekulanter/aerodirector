@@ -44,6 +44,7 @@ export const KINDS: Record<Transition, number> = {
   zoom_blend: 29,
   zoom_punch: 30,
   lens: 31,
+  lens_close: 37,
   negative: 32,
   slices: 33,
   torn_paper: 34,
@@ -90,7 +91,7 @@ export function needsOf(clips: { transition: Transition; transitionFrames: numbe
 }
 
 /** Transitions that are a family of their own, in the order of their numbers. */
-const OWN = ['blur', 'leak', 'glitch', 'landing', 'portal', 'closer', 'punch', 'lens', 'negative', 'slices', 'torn', 'mist', 'snapshot'] as const;
+const OWN = ['blur', 'leak', 'glitch', 'landing', 'portal', 'closer', 'punch', 'lens', 'negative', 'slices', 'torn', 'mist', 'snapshot', 'closing'] as const;
 /** `still` shows one clip, `simple` has all transitions of one step. */
 export const FAMILIES = ['still', 'simple', 'whip', 'rush', ...OWN] as const;
 export type Family = (typeof FAMILIES)[number];
@@ -248,6 +249,10 @@ float middle() {
 }`;
 
 const ZOOMED = `vec2 zoomed(float scale) { return (uv - 0.5) / scale + 0.5; }`;
+
+/** The size of the hole in the lens of the ready-made openings and closings,
+ * frame by frame. */
+const HOLE = 'float hole(float p) { return 0.05 * pow(15.0, p + 0.8 * p * p - 0.8 * p * p * p); }';
 
 const MELTED = `// A blend between two parts of the transition, in whole frames.
 float melted(float from, float to) {
@@ -438,8 +443,7 @@ vec3 punched() {
   ],
   lens: [
     `${ZOOMED}
-// The size of the hole in the lens of the ready-made openings, frame by frame.
-float hole(float p) { return 0.05 * pow(15.0, p + 0.8 * p * p - 0.8 * p * p * p); }
+${HOLE}
 vec3 lens() {
   // A shorter one is the last part of the whole flight.
   float p = mix(begun, 1.0, blend);
@@ -454,6 +458,24 @@ vec3 lens() {
   return mix(a(uv), sum / 12.0, m);
 }`,
     'lens',
+  ],
+  // The same backwards: the picture that ends is in the hole and gets small.
+  closing: [
+    `${ZOOMED}
+${HOLE}
+vec3 closing() {
+  float way = 1.0 - begun, p = 1.0 - blend * way;
+  float r = hole(p), far = length((uv - 0.5) * vec2(1.0, 1.0 / aspect));
+  float m = smoothstep(0.0, 1.0, (r - far) / (0.1 * r)) * smoothstep(0.0, 0.22, 1.0 - blend);
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < 12; i++) {
+    float t = max(0.0, p - float(i) / 12.0 * way / frames);
+    float small = pow(1.0 + pow(0.27 / hole(t), 4.0), -0.25);
+    sum += a(zoomed(1.0 - (1.0 - small) * (1.0 - pow(t, 4.0))), 4);
+  }
+  return mix(b(uv), sum / 12.0, m);
+}`,
+    'closing',
   ],
   negative: [
     `// A cool negative spreads from the middle, and the next picture comes out of its own.

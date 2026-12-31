@@ -17,6 +17,7 @@ test('every transition has a program that draws it', () => {
   assert.equal(familyOf('zoom_blend'), 'closer');
   assert.equal(familyOf('zoom_punch'), 'punch');
   assert.equal(familyOf('lens'), 'lens');
+  assert.equal(familyOf('lens_close'), 'closing');
   assert.equal(familyOf('negative'), 'negative');
   assert.equal(familyOf('torn_paper'), 'torn');
   assert.equal(familyOf('snapshot'), 'snapshot');

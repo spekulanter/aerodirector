@@ -116,14 +116,20 @@ const fn opening(
     }
 }
 
-const fn closing(id: &'static str, name: &'static str, about: &'static str) -> BuiltIn {
+const fn closing(
+    drone: Drone,
+    id: &'static str,
+    name: &'static str,
+    about: &'static str,
+) -> BuiltIn {
     BuiltIn {
         role: MediaRole::Outro,
-        ..opening(Drone::Any, id, name, about)
+        ..opening(drone, id, name, about)
     }
 }
 
-/// The camera flies through the lens at its end, this many milliseconds.
+/// The camera flies through the lens, at the end of an opening or at the start
+/// of a closing, this many milliseconds.
 const fn into_lens(it: BuiltIn) -> BuiltIn {
     BuiltIn {
         into_film: Some(1400),
@@ -135,7 +141,15 @@ const THROUGH: &str = "Rozloží sa, rozoberie a zloží. V jeho objektíve sa o
 
 const PIECES: &str = "Kamera letí tesne po súčiastkach a pri každej niečo zapadne na miesto, od cievok motora po čipy na doske. Potom vletí do objektívu, kde sa otvorí tvoj prvý záber.";
 
-static INTROS: [BuiltIn; 23] = [
+const OUT_OF: &str = "Tvoj posledný záber sa zmenší do objektívu, dron sa zloží a svetlá zhasnú.";
+
+const INTO_CASE: &str = "Dron sa zloží, klesne do kufríka a veko sa zatvorí.";
+
+const LANDS: &str = "Dron pristane do svetelného kruhu a vrtule sa zastavia.";
+
+const TO_THE_SUN: &str = "Dron odletí ponad more do zapadajúceho slnka.";
+
+static INTROS: [BuiltIn; 43] = [
     opening(
         Drone::Any,
         "svetlo",
@@ -263,14 +277,91 @@ static INTROS: [BuiltIn; 23] = [
         THROUGH,
     )),
     closing(
+        Drone::Any,
         "odlet",
         "Odlet",
         "Dron odlieta do diaľky, ostane po ňom svetielko.",
     ),
     closing(
+        Drone::Any,
         "zotmenie",
         "Zotmenie",
         "Vrtule sa zastavia a svetlá zhasnú.",
+    ),
+    into_lens(closing(
+        Drone::Mini3,
+        "zobjektivu3",
+        "Z objektívu Mini 3",
+        OUT_OF,
+    )),
+    into_lens(closing(
+        Drone::Mini4,
+        "zobjektivu4",
+        "Z objektívu Mini 4 Pro",
+        OUT_OF,
+    )),
+    into_lens(closing(
+        Drone::Mini5,
+        "zobjektivu5",
+        "Z objektívu Mini 5 Pro",
+        OUT_OF,
+    )),
+    into_lens(closing(
+        Drone::FimiMini,
+        "zobjektivu8mini",
+        "Z objektívu Fimi Mini",
+        OUT_OF,
+    )),
+    into_lens(closing(
+        Drone::FimiX8,
+        "zobjektivu8se",
+        "Z objektívu Fimi X8 SE",
+        OUT_OF,
+    )),
+    closing(Drone::Mini3, "kufrik3", "Kufrík Mini 3", INTO_CASE),
+    closing(Drone::Mini4, "kufrik4", "Kufrík Mini 4 Pro", INTO_CASE),
+    closing(Drone::Mini5, "kufrik5", "Kufrík Mini 5 Pro", INTO_CASE),
+    closing(
+        Drone::FimiMini,
+        "kufrik8mini",
+        "Kufrík Fimi Mini",
+        INTO_CASE,
+    ),
+    closing(Drone::FimiX8, "kufrik8se", "Kufrík Fimi X8 SE", INTO_CASE),
+    closing(Drone::Mini3, "pristatie3", "Pristátie Mini 3", LANDS),
+    closing(Drone::Mini4, "pristatie4", "Pristátie Mini 4 Pro", LANDS),
+    closing(Drone::Mini5, "pristatie5", "Pristátie Mini 5 Pro", LANDS),
+    closing(
+        Drone::FimiMini,
+        "pristatie8mini",
+        "Pristátie Fimi Mini",
+        LANDS,
+    ),
+    closing(Drone::FimiX8, "pristatie8se", "Pristátie Fimi X8 SE", LANDS),
+    closing(Drone::Mini3, "dozapadu3", "Do západu Mini 3", TO_THE_SUN),
+    closing(
+        Drone::Mini4,
+        "dozapadu4",
+        "Do západu Mini 4 Pro",
+        TO_THE_SUN,
+    ),
+    closing(
+        Drone::Mini5,
+        "dozapadu5",
+        "Do západu Mini 5 Pro",
+        TO_THE_SUN,
+    ),
+    closing(
+        Drone::FimiMini,
+        "dozapadu8mini",
+        "Do západu Fimi Mini",
+        TO_THE_SUN,
+    ),
+    closing(
+        Drone::FimiX8,
+        "dozapadu8se",
+        "Do západu Fimi X8 SE",
+        TO_THE_SUN,
     ),
 ];
 
@@ -360,8 +451,10 @@ impl Studio {
     }
 
     /// The built-in ones, with the video that is used when nothing else is said.
+    /// One whose video is not made yet is left out.
     pub(crate) fn built_in(&self) -> impl Iterator<Item = Intro> {
-        INTROS.iter().map(|i| Intro {
+        let made = |i: &&BuiltIn| ready_files().iter().any(|f| f.id == i.id);
+        INTROS.iter().filter(made).map(|i| Intro {
             id: i.id.into(),
             name: i.name.into(),
             about: i.about.into(),
@@ -416,16 +509,16 @@ mod tests {
         for id in list.keys() {
             assert!(is_built_in(id), "{id} is in files.json only");
         }
-        for intro in &INTROS {
-            let small = ready_files()
-                .iter()
-                .find(|f| f.id == intro.id && f.quality == Quality::K2)
-                .unwrap_or_else(|| panic!("{} is not in files.json", intro.id));
+        for small in ready_files().iter().filter(|f| f.quality == Quality::K2) {
             assert!(
                 has_size(&sources().join(small.file_name()), small.bytes),
                 "run python scripts/intros.py, {} is another one",
-                intro.id
+                small.id
             );
+        }
+        // All that are shown can be used in one size at least.
+        for id in list.keys() {
+            assert!(ready_files().iter().any(|f| f.id == id), "{id} has no file");
         }
         let mut names: Vec<String> = ready_files()
             .iter()
@@ -442,7 +535,9 @@ mod tests {
     #[test]
     fn one_video_of_each_opening_is_offered_and_it_is_the_biggest() {
         let offered: Vec<&str> = offered_files().map(|f| f.id).collect();
-        assert_eq!(offered, INTROS.iter().map(|i| i.id).collect::<Vec<_>>());
+        let mut ids: Vec<&str> = ready_files().iter().map(|f| f.id).collect();
+        ids.dedup();
+        assert_eq!(offered, ids);
         assert!(offered_files().all(|o| {
             ready_files()
                 .iter()
@@ -494,6 +589,9 @@ mod tests {
         let shown =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/ui/public/intros");
         for intro in &INTROS {
+            if !ready_files().iter().any(|f| f.id == intro.id) {
+                continue;
+            }
             for n in 0..4 {
                 assert!(shown.join(format!("{}-{n}.jpg", intro.id)).is_file());
             }
@@ -501,7 +599,11 @@ mod tests {
             if !aero_media::tools::are_there() {
                 continue;
             }
+            // The newer ones exist only in 4K, outside of the repository.
             let path = sources().join(format!("{}-2k.mp4", intro.id));
+            if !path.is_file() {
+                continue;
+            }
             let facts = aero_media::import::probe_facts(&path).unwrap();
             assert_eq!(
                 (facts.width, facts.height),

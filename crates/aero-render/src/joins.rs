@@ -59,7 +59,8 @@ impl Join<'_> {
             T::Portal => self.portal(),
             T::ZoomBlend => self.zoom_blend(),
             T::ZoomPunch => self.zoom_punch(),
-            T::Lens => self.lens(),
+            T::Lens => self.lens(false),
+            T::LensClose => self.lens(true),
             T::Negative => self.negative(),
             T::Slices => self.slices(),
             T::TornPaper => self.torn_paper(),
@@ -342,20 +343,26 @@ impl Join<'_> {
     /// The next picture is seen through a round hole that opens. Its size is that
     /// of the hole in the lens at the end of the ready-made openings which fly
     /// into the camera, frame by frame, so it must not change on its own.
-    fn lens(&mut self) -> Vec<String> {
+    /// `closing` is the same backwards, at the start of the closings that leave a
+    /// lens: the clip before is in the hole and gets small.
+    fn lens(&mut self, closing: bool) -> Vec<String> {
         let (i, n, (width, height)) = (self.index, self.frames, self.size);
         let (num, den) = (self.rate.num, self.rate.den);
         // Drawn small and enlarged: the edge is soft.
         let (w, h) = (480, (480 * height).div_ceil(width).max(2));
-        // A shorter one is the last part of the whole flight, because the video
-        // of the opening flies at its own pace.
+        // A shorter one is the part of the whole flight that is next to the film,
+        // because the video of the opening flies at its own pace.
         let most = i64::try_from(TransitionKind::Lens.longest_ms()).unwrap_or(0);
         let whole = u64::try_from(most * i64::from(num) / (1000 * i64::from(den)))
             .unwrap_or(n)
             .max(n);
         let gone = whole - n;
-        let p = format!("(N/{n})");
-        let hole = LENS_HOLE.replace('P', &format!("((N+{gone})/{whole})"));
+        let (p, flown) = if closing {
+            (format!("(({n}-N)/{n})"), format!("(({whole}-N)/{whole})"))
+        } else {
+            (format!("(N/{n})"), format!("((N+{gone})/{whole})"))
+        };
+        let hole = LENS_HOLE.replace('P', &flown);
         let far = "(hypot(X+0.5-W/2,Y+0.5-H/2)/W)";
         let edge = format!("clip(({hole}-{far})/({LENS_EDGE}*{hole}),0,1)");
         let come = format!("clip({p}/{LENS_COMES},0,1)");
@@ -367,17 +374,23 @@ impl Join<'_> {
             "{},format=gbrp",
             TO_LIGHT.trim_end_matches(",format=gbrp10le")
         );
+        let (around, inside) = if closing { ("jb", "ja") } else { ("ja", "jb") };
+        let flight = if closing {
+            format!("(({whole}-{n}*P)/{whole})")
+        } else {
+            format!("(({gone}+{n}*P)/{whole})")
+        };
         vec![
             self.zoomed(
-                &format!("jb{i}"),
+                &format!("{inside}{i}"),
                 &format!("jq{i}"),
-                &lens_scale(gone, whole),
+                &lens_scale(&flight),
                 None,
             ),
             format!(
                 "color=c=black:s={w}x{h}:r={num}/{den},format=gray,geq=lum='{mask}',trim=end_frame={n},scale={width}:{height}:flags=bicubic,mergeplanes=0x000000:gbrp[jm{i}]"
             ),
-            format!("[ja{i}]{as_light}[jc{i}]"),
+            format!("[{around}{i}]{as_light}[jc{i}]"),
             format!("[jq{i}]{as_light}[jd{i}]"),
             format!(
                 "[jc{i}][jd{i}][jm{i}]maskedmerge,{FROM_LIGHT},format={},{}[jo{i}]",
@@ -839,9 +852,9 @@ const LENS_EDGE: &str = "0.1";
 const LENS_COMES: &str = "0.22";
 
 /// The picture in the hole is as high as the hole and never larger than itself.
-fn lens_scale(gone: u64, whole: u64) -> String {
-    format!("(1-(1-pow(1+pow(0.27/{LENS_HOLE},4),-0.25))*(1-pow(P,4)))")
-        .replace('P', &format!("(({gone}+{}*P)/{whole})", whole - gone))
+/// `flight` is how far through the lens it is.
+fn lens_scale(flight: &str) -> String {
+    format!("(1-(1-pow(1+pow(0.27/{LENS_HOLE},4),-0.25))*(1-pow(P,4)))").replace('P', flight)
 }
 
 /// Part of the width that a stripe can jump, with the split colours.
@@ -900,7 +913,7 @@ mod tests {
             index: 1,
             files: &mut files,
         };
-        let mask = join.lens().swap_remove(1);
+        let mask = join.lens(false).swap_remove(1);
         assert!(mask.contains("if(isnan(ld(9)),"), "{mask}");
         // All three colours get the same mask.
         assert!(mask.contains("mergeplanes=0x000000:gbrp"), "{mask}");

@@ -8,7 +8,7 @@ import { Blend, Plus, X } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { applyRecipe } from '../film/effects.ts';
 import { change } from '../film/edit.ts';
-import { placed } from '../film/model.ts';
+import { bodyOf, placed } from '../film/model.ts';
 import { secondsText } from '../player/clock.ts';
 import { transitions } from '../i18n/sk.ts';
 import { Button, IconButton, Slider } from '../ui/parts.tsx';
@@ -76,6 +76,7 @@ function JoinWindow({ spot, onClose }: { spot: Spot; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const index = film.clips.findIndex((c) => c.id === spot.id);
   const clip = film.clips[index]!;
+  const cuts = bodyOf(film, video).slice(1).map((c) => c.id);
   const pictures = usePictures(clip);
   const show = useShown();
   const longest = Math.max(5, Math.floor(Math.min(clip.frames, film.clips[index - 1]?.frames ?? clip.frames) / 2));
@@ -116,12 +117,12 @@ function JoinWindow({ spot, onClose }: { spot: Spot; onClose: () => void }) {
         </h2>
         <Button
           tone="quiet"
-          disabled={film.clips.length < 3}
+          disabled={!cuts.some((id) => id !== clip.id)}
           onClick={() =>
             apply('Prechod na všetky strihy', (f) => ({
               ...f,
-              clips: f.clips.map((c, i) =>
-                i === 0 ? c : { ...c, transition: clip.transition, transitionFrames: Math.min(clip.transitionFrames, Math.floor(c.frames / 2)) },
+              clips: f.clips.map((c) =>
+                !cuts.includes(c.id) ? c : { ...c, transition: clip.transition, transitionFrames: Math.min(clip.transitionFrames, Math.floor(c.frames / 2)) },
               ),
             }), { whole: true })
           }

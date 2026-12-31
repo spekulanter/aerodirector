@@ -709,6 +709,21 @@ async fn a_persons_own_opening_is_used_changed_and_deleted() {
     assert_eq!(project["clips"][1]["transition"], "lens");
     assert!((number(&project["clips"][1]["transition_seconds"]) - 0.8).abs() < 0.05);
     studio.delete_intro(&lens).unwrap();
+    // A closing with the same mark begins in the lens: the last shot closes there.
+    let closing = IntroAbout {
+        name: "Z objektívu".into(),
+        role: MediaRole::Outro,
+        title: None,
+    };
+    let lens = studio.add_intro(&marked, closing).unwrap();
+    good(&c, "set_intro", json!({"outro": lens})).await;
+    let project = good(&c, "get_project", json!({})).await;
+    let last = project["clips"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["transition"], "lensclose", "{last}");
+    assert!((number(&last["transition_seconds"]) - 0.8).abs() < 0.05);
+    assert!((number(&last["seconds"]) - 4.0).abs() < 0.1, "{last}");
+    good(&c, "set_intro", json!({"outro": "none"})).await;
+    studio.delete_intro(&lens).unwrap();
 
     studio.delete_intro(&id).unwrap();
     assert!(card(&id).is_none());

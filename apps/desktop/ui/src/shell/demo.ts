@@ -73,6 +73,10 @@ const READY: Ready[] = (
     { id: 'dovnutra8se', drone: 'fimix8', name: 'Cez objektív Fimi X8 SE', about: 'Rozloží sa, rozoberie a zloží. V jeho objektíve sa otvorí tvoj prvý záber.', role: 'intro' },
     { id: 'odlet', drone: 'any', name: 'Odlet', about: 'Dron odlieta do diaľky, ostane po ňom svetielko.', role: 'outro' },
     { id: 'zotmenie', drone: 'any', name: 'Zotmenie', about: 'Vrtule sa zastavia a svetlá zhasnú.', role: 'outro' },
+    { id: 'zobjektivu3', drone: 'mini3', name: 'Z objektívu Mini 3', about: 'Tvoj posledný záber sa zmenší do objektívu, dron sa zloží a svetlá zhasnú.', role: 'outro' },
+    { id: 'kufrik3', drone: 'mini3', name: 'Kufrík Mini 3', about: 'Dron sa zloží, klesne do kufríka a veko sa zatvorí.', role: 'outro' },
+    { id: 'pristatie3', drone: 'mini3', name: 'Pristátie Mini 3', about: 'Dron pristane do svetelného kruhu a vrtule sa zastavia.', role: 'outro' },
+    { id: 'dozapadu3', drone: 'mini3', name: 'Do západu Mini 3', about: 'Dron odletí ponad more do zapadajúceho slnka.', role: 'outro' },
   ] as const
 ).map((r) => ({
   ...r,
@@ -83,11 +87,11 @@ const READY: Ready[] = (
   own: null,
 }));
 const READY_FROM = 9000;
-const MAKRO: Record<string, number> = { makro3: 19.88, makro3b: 30.97, makro8mini: 31.27, makro8se: 31.27 };
+const SECONDS: Record<string, number> = { zobjektivu3: 8.4, kufrik3: 8.3, pristatie3: 7.6, dozapadu3: 8.4, makro3: 19.88, makro3b: 30.97, makro8mini: 31.27, makro8se: 31.27 };
 const LONGER = /^(suciastky|stavebnica|rontgen|vrstvy|skladacka|roztiahnutie)/;
 /** The end of these plays on under the first shot, which appears in the lens. */
 const intoLens = (id: string | null) => /^(dovnutra|makro)/.test(id ?? '');
-const readySeconds = (id: string) => MAKRO[id] ?? (intoLens(id) ? 11.8 : LONGER.test(id) ? 8 : 6.5);
+const readySeconds = (id: string) => SECONDS[id] ?? (intoLens(id) ? 11.8 : LONGER.test(id) ? 8 : 6.5);
 const readyVideos: Video[] = READY.map((r, i) => ({
   id: READY_FROM + i,
   name: r.id,
@@ -121,7 +125,11 @@ function surround(film: Film, videos: Video[], intro: string | null, outro: stri
     adjust: NO_ADJUST,
     protected: true,
   });
-  const edge = (wanted: string | null, now: Clip[], n: number) => (wanted === null ? now : wanted === 'none' ? [] : [clip(wanted, n)]);
+  const edge = (wanted: string | null, now: Clip[], n: number): Clip[] => {
+    if (wanted === null || wanted === 'none') return wanted === null ? now : [];
+    // The last shot closes in the lens in which this one begins.
+    return [{ ...clip(wanted, n), ...(wanted.startsWith('zobjektivu') ? { transition: 'lens_close', transitionFrames: flight } : {}) }];
+  };
   const before = edge(intro, old.intro, 0);
   const [first, ...rest] = film.clips.slice(old.intro.length, film.clips.length - old.outro.length);
   const lens = intoLens(intro) && first ? { transition: 'lens' as const, transitionFrames: flight } : {};

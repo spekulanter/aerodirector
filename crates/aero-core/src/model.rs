@@ -146,6 +146,9 @@ pub enum TransitionKind {
     /// The next clip appears small and round in the middle, as in a lens, and
     /// opens until it fills the picture. The clip before stays as it is.
     Lens,
+    /// The other way round: this clip closes into a round hole in the middle of
+    /// the next one, as in a lens that the camera leaves backwards.
+    LensClose,
     /// The picture turns into its negative and the next one comes out of it.
     Negative,
     /// Five upright strips slide away one after the other.
@@ -160,7 +163,7 @@ pub enum TransitionKind {
 
 impl TransitionKind {
     /// Every transition, for tests and pickers.
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 39] = [
         Self::Fade,
         Self::WipeLeft,
         Self::WipeRight,
@@ -194,6 +197,7 @@ impl TransitionKind {
         Self::ZoomBlend,
         Self::ZoomPunch,
         Self::Lens,
+        Self::LensClose,
         Self::Negative,
         Self::Slices,
         Self::TornPaper,
@@ -208,6 +212,8 @@ impl TransitionKind {
             Self::BeatZoom | Self::ZoomPunch => 40,
             // The next clip only begins to show here.
             Self::Portal | Self::Lens => 60,
+            // Most of the old picture is gone early.
+            Self::LensClose => 30,
             // The flash is what the eye sees.
             Self::Snapshot => 0,
             _ => 50,
@@ -224,7 +230,7 @@ impl TransitionKind {
         match self {
             Self::ZoomPunch => 340,
             Self::Negative => 700,
-            Self::Lens => 1400,
+            Self::Lens | Self::LensClose => 1400,
             _ => 2000,
         }
     }
@@ -280,6 +286,7 @@ impl TransitionKind {
             | Self::ZoomBlend
             | Self::ZoomPunch
             | Self::Lens
+            | Self::LensClose
             | Self::Negative
             | Self::Slices
             | Self::TornPaper

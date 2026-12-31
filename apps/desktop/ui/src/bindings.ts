@@ -2554,6 +2554,11 @@ export type TransitionKind = "fade" | "wipeleft" | "wiperight" | "wipeup" | "wip
  */
 "lens" |
 /**
+ * The other way round: this clip closes into a round hole in the middle of
+ * the next one, as in a lens that the camera leaves backwards.
+ */
+"lensclose" |
+/**
  * The picture turns into its negative and the next one comes out of it.
  */
 "negative" |

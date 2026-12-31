@@ -65,6 +65,7 @@ export const TRANSITION_KIND_LABELS: Record<TransitionKind, string> = {
   zoomblend: 'Zoom blend',
   zoompunch: 'Zoom punch',
   lens: 'Lens',
+  lensclose: 'Lens closing',
   negative: 'Negative',
   slices: 'Slices',
   tornpaper: 'Torn paper',

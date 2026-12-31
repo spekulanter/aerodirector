@@ -87,6 +87,7 @@ const NATURAL: Partial<Record<Transition, number>> = {
   beat_zoom: 0.7,
   portal: 0.9,
   lens: 1.4,
+  lens_close: 1.4,
   zoom_blend: 1,
   dissolve: 0.9,
   blur: 0.8,

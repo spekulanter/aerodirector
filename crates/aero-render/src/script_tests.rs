@@ -461,3 +461,22 @@ fn the_hole_of_the_lens_opens_as_far_as_the_picture_reaches() {
     assert!(hole(0.0) < 0.06 && hole(1.0) * 0.9 > 0.574);
     assert!((1..=20).all(|k| hole(f64::from(k) / 20.0) > hole(f64::from(k - 1) / 20.0)));
 }
+
+#[test]
+fn a_closing_lens_is_the_opening_one_backwards() {
+    let g = graph(vec![segment(0, 0), {
+        let mut s = segment(1, 20);
+        s.transition_kind = TransitionKind::LensClose;
+        s
+    }]);
+    let text = silent(&g).graph;
+    // It begins with the whole flight and ends before the hole is smallest.
+    assert!(text.contains("((42-N)/42)"), "{text}");
+    assert!(text.contains("((20-N)/20)"), "{text}");
+    assert!(!text.contains("*P"), "{text}");
+    // The clip before is the one in the hole.
+    assert!(
+        text.contains("[ja1]fps=") && text.contains("[jb1]setparams="),
+        "{text}"
+    );
+}

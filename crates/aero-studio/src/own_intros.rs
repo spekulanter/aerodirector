@@ -50,7 +50,7 @@ pub struct IntroAbout {
 pub(crate) struct Own {
     pub id: String,
     pub milliseconds: u32,
-    /// See `Intro::into_film`. Kept by a ready-made opening that got other music.
+    /// See `Intro::into_film`. Kept by a ready-made one that got other music.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub into_film: Option<u32>,
     #[serde(default = "smaller")]
@@ -108,7 +108,8 @@ impl Own {
     }
 }
 
-/// The mark in the comment of a video whose end flies through a lens.
+/// The mark in the comment of a video that flies through a lens: an opening at
+/// its end, a closing at its start.
 const INTO_FILM: &str = "aerodirector:into_film=";
 
 fn into_film(video: &Path) -> Option<u32> {
@@ -221,10 +222,7 @@ impl Studio {
             id: id.clone(),
             milliseconds,
             quality,
-            into_film: (about.role == MediaRole::Intro)
-                .then(|| into_film(video))
-                .flatten()
-                .filter(|tail| *tail < milliseconds / 2),
+            into_film: into_film(video).filter(|flight| *flight < milliseconds / 2),
             about,
         });
         self.save_list(&list)?;

@@ -174,7 +174,7 @@
     },
     {
       "id": "intro", "group": 4, "ask": "Pridať intro alebo záver", "words": "zaciatok koniec dron uvod vlastne intro",
-      "steps": [{ "place": "library", "open": { "library": "intros" }, "do": "Trojuholník ukáže ukážku, kliknutie na intro ho dá do filmu. Dole pridáš aj vlastné z videa." }]
+      "steps": [{ "place": "library", "open": { "library": "intros" }, "do": "Hore vyber Na začiatok alebo Na koniec. Trojuholník prehrá ukážku, kliknutie na obrázok ho dá do filmu. Dole pridáš aj vlastné z videa." }]
     },
     {
       "id": "sizes", "group": 5, "ask": "Zväčšiť alebo zmenšiť časť obrazovky", "words": "okraj panel sirka vyska posunut roztiahnut miesto velkost rozlozenie",
