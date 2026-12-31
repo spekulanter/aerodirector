@@ -1,11 +1,13 @@
 // The moving graphics to choose from. Each plays under the pointer; a click
-// puts it into the film where the player stands.
+// shows it on the film in the big player, a drag puts it there.
 
 import { useEffect, useRef, useState } from 'react';
 import { useFilm } from '../film/FilmProvider.tsx';
-import { FIRST_LOOK, marksPlace, newGraphic, shownFrame } from '../film/graphics.ts';
+import { FIRST_LOOK, marksPlace, newGraphic, putGraphic, shownFrame } from '../film/graphics.ts';
 import { clipAt, GRAPHICS } from '../film/model.ts';
 import type { GraphicKind } from '../film/model.ts';
+import type { Thing } from '../film/trial.ts';
+import { useThing } from '../ui/drag.tsx';
 import { graphicNames } from '../i18n/sk.ts';
 import { draw, faceOf, isWords } from '../player/draw.ts';
 import type { Point } from '../player/draw.ts';
@@ -108,8 +110,9 @@ function Sample({ kind, moving }: { kind: GraphicKind; moving: boolean }) {
   return <canvas ref={canvas} width={WIDTH * 2} height={HEIGHT * 2} aria-hidden="true" />;
 }
 
-function Tile({ kind, picture, disabled, onUse }: { kind: GraphicKind; picture: string | undefined; disabled: boolean; onUse: () => void }) {
+function Tile({ kind, picture, disabled, thing }: { kind: GraphicKind; picture: string | undefined; disabled: boolean; thing: Thing }) {
   const [moving, setMoving] = useState(false);
+  const handle = useThing();
   const { name, about } = graphicNames[kind];
   return (
     <button
@@ -117,7 +120,7 @@ function Tile({ kind, picture, disabled, onUse }: { kind: GraphicKind; picture: 
       className="effect graphic"
       disabled={disabled}
       title={about}
-      onClick={onUse}
+      {...handle(thing)}
       onPointerEnter={() => setMoving(true)}
       onPointerLeave={() => setMoving(false)}
       onFocus={() => setMoving(true)}
@@ -136,26 +139,39 @@ export function GraphicsTab() {
   const { film, video, clock, shot, select, keepGraphic, setAim } = useFilm();
   const none = film.clips.length === 0;
   const picture = shot(clipAt(film, clock.frame)?.clip.shot ?? film.clips[0]?.shot ?? null)?.pictures[1];
-  const use = (kind: GraphicKind) => {
-    const made = newGraphic(film, video, kind, clock.frame);
-    if (!made) return;
-    clock.pause();
-    void keepGraphic('Pridať grafiku', made);
-    const span = spansOf({ ...film, graphics: [made] }, video)[0];
-    if (span && clock.frame < shownFrame(film, span)) clock.seek(shownFrame(film, span));
-    select(made.id);
-    if (marksPlace(kind)) setAim(made.id);
+  const make = (kind: GraphicKind, frame: number) => {
+    const made = newGraphic(film, video, kind, frame);
+    const [span] = made ? spansOf({ ...film, graphics: [made] }, video) : [];
+    return made && span ? { made, span } : null;
   };
+  const thingOf = (kind: GraphicKind): Thing => ({
+    key: `graphic:${kind}`,
+    name: graphicNames[kind].name,
+    lands: 'time',
+    look: () => {
+      const one = make(kind, clock.frame);
+      return one && { film: putGraphic(film, one.made), from: one.span.first, to: one.span.first + one.span.count };
+    },
+    put: ({ frame }) => {
+      const one = make(kind, frame);
+      if (!one) return;
+      clock.pause();
+      void keepGraphic('Pridať grafiku', one.made);
+      clock.seek(Math.max(frame, shownFrame(film, one.span)));
+      select(one.made.id);
+      if (marksPlace(kind)) setAim(one.made.id);
+    },
+  });
   const tiles = (marks: boolean) => (
     <div className="effect-group">
       {GRAPHICS.filter((kind) => marksPlace(kind) === marks).map((kind) => (
-        <Tile key={kind} kind={kind} picture={picture} disabled={none} onUse={() => use(kind)} />
+        <Tile key={kind} kind={kind} picture={picture} disabled={none} thing={thingOf(kind)} />
       ))}
     </div>
   );
   return (
     <div className="library-body">
-      <p className="hint">Vyber značku a klikni v obraze na miesto. Appka ho bude v zábere sledovať, aj keď sa dron hýbe.</p>
+      <p className="hint">Klikni a uvidíš ju vo filme. Potiahni ju na časovú os a potom klikni v obraze na miesto, ktoré má označiť. Appka ho bude sledovať, aj keď sa dron hýbe.</p>
       <h3>Na mieste v obraze</h3>
       {tiles(true)}
       <h3>Cez celý obraz</h3>

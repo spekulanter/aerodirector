@@ -5,10 +5,11 @@ import { useFilm } from '../film/FilmProvider.tsx';
 import { milliseconds, musicSpan, placed } from '../film/model.ts';
 import type { Film, Span, Track } from '../film/model.ts';
 import { beatsUnder, stretches } from '../film/sounds.ts';
-import { clipOf, insert, move } from '../film/edit.ts';
+import { move } from '../film/edit.ts';
+import { landingAt } from '../film/trial.ts';
 import { clockText, secondsText, useFrame } from '../player/clock.ts';
 import { Joins } from '../editor/Joins.tsx';
-import { follow, useShotZone } from '../ui/drag.tsx';
+import { follow, useDropZone } from '../ui/drag.tsx';
 import { readyPictures } from '../film/ready.ts';
 
 /** Where the part with music lies on something as wide as the film. */
@@ -63,7 +64,7 @@ function Head({ time = false }: { time?: boolean }) {
 }
 
 export function FilmStrip() {
-  const { film, clock, length, shot, shots, video, ready, tracks, marked, select, apply, touchedByAi } = useFilm();
+  const { film, clock, length, shot, video, ready, tracks, marked, select, apply, touchedByAi } = useFilm();
   const strip = useRef<HTMLDivElement>(null);
   const whole = useRef<HTMLElement>(null);
   const [drop, setDrop] = useState<number | null>(null);
@@ -128,17 +129,12 @@ export function FilmStrip() {
     );
   };
 
-  useShotZone(whole, {
-    over: (x) => setDrop(gapAt(x)),
+  // Only shots are offered beside the strip.
+  const landing = (x: number) => landingAt(film, video, clips.length > 0 ? frameAt(x) : 0);
+  useDropZone(whole, {
+    over: (x) => setDrop(landing(x).gap),
     leave: () => setDrop(null),
-    drop: (id, x) => {
-      const found = shots.find((s) => s.id === id);
-      const source = found && video(found.video);
-      const gap = gapAt(x);
-      if (found && source) {
-        apply('Pridať záber', (f) => insert(f, clipOf(f, found, source, Math.round((4 * f.rate.num) / f.rate.den)), gap));
-      }
-    },
+    drop: (x, thing) => thing.put(landing(x)),
   });
 
   if (film.clips.length === 0) {

@@ -1,21 +1,25 @@
-// Dragging a shot into the film. Windows gives the window either files from
-// outside or its own drag and drop, never both, so shots follow the pointer.
+// Dragging things of the library into the film. Windows gives the window
+// either files from outside or its own drag and drop, never both, so they
+// follow the pointer.
 
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { PointerEvent as Press, RefObject } from 'react';
+import { useFilm } from '../film/FilmProvider.tsx';
+import type { Thing } from '../film/trial.ts';
 
 interface Dragged {
-  shot: string;
-  picture: string | undefined;
+  thing: Thing;
   x: number;
   y: number;
+  /** It can be let go here. */
+  over: boolean;
 }
 
 interface Zone {
   element: RefObject<HTMLElement | null>;
-  over: (x: number) => void;
+  over: (x: number, thing: Thing) => void;
   leave: () => void;
-  drop: (shot: string, x: number) => void;
+  drop: (x: number, thing: Thing) => void;
 }
 
 let dragged: Dragged | null = null;
@@ -29,17 +33,27 @@ const zoneAt = (x: number, y: number) =>
     return box && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
   });
 
-export function dragShot(e: Press, shot: string, picture: string | undefined) {
+/** The button a drag began on is not clicked when it ends there again. */
+function swallowClick() {
+  const swallow = (e: Event) => {
+    e.stopPropagation();
+    e.preventDefault();
+  };
+  window.addEventListener('click', swallow, { capture: true, once: true });
+  setTimeout(() => window.removeEventListener('click', swallow, true));
+}
+
+function carry(e: Press, thing: Thing) {
   if (e.button !== 0) return;
   const { clientX, clientY } = e;
   let over: Zone | undefined;
   const go = (m: PointerEvent) => {
     if (!dragged && Math.hypot(m.clientX - clientX, m.clientY - clientY) < 6) return;
-    dragged = { shot, picture, x: m.clientX, y: m.clientY };
     const zone = zoneAt(m.clientX, m.clientY);
+    dragged = { thing, x: m.clientX, y: m.clientY, over: zone !== undefined };
     if (over !== zone) over?.leave();
     over = zone;
-    over?.over(m.clientX);
+    over?.over(m.clientX, thing);
     tell();
   };
   const stop = (m: PointerEvent) => {
@@ -48,8 +62,9 @@ export function dragShot(e: Press, shot: string, picture: string | undefined) {
     window.removeEventListener('pointercancel', stop);
     if (!dragged) return;
     dragged = null;
+    swallowClick();
     over?.leave();
-    if (m.type === 'pointerup') over?.drop(shot, m.clientX);
+    if (m.type === 'pointerup') over?.drop(m.clientX, thing);
     tell();
   };
   window.addEventListener('pointermove', go);
@@ -57,16 +72,27 @@ export function dragShot(e: Press, shot: string, picture: string | undefined) {
   window.addEventListener('pointercancel', stop);
 }
 
-/** The element takes shots; `x` is where the pointer is in the window. */
-export function useShotZone(element: RefObject<HTMLElement | null>, zone: Omit<Zone, 'element'>) {
+/** What makes a button of the library one of its things: a click shows it in
+ * the big player and changes nothing, a drag puts it into the film. */
+export function useThing() {
+  const { trial, tryOut } = useFilm();
+  return (thing: Thing) => ({
+    'data-thing': trial?.thing.key === thing.key ? 'shown' : '',
+    onPointerDown: (e: Press) => carry(e, thing),
+    onClick: () => void tryOut(thing),
+  });
+}
+
+/** The element takes things; `x` is where the pointer is in the window. */
+export function useDropZone(element: RefObject<HTMLElement | null>, zone: Omit<Zone, 'element'>) {
   const latest = useRef(zone);
   latest.current = zone;
   useEffect(() => {
     const own: Zone = {
       element,
-      over: (x) => latest.current.over(x),
+      over: (x, thing) => latest.current.over(x, thing),
       leave: () => latest.current.leave(),
-      drop: (shot, x) => latest.current.drop(shot, x),
+      drop: (x, thing) => latest.current.drop(x, thing),
     };
     zones.add(own);
     return () => {
@@ -75,8 +101,8 @@ export function useShotZone(element: RefObject<HTMLElement | null>, zone: Omit<Z
   }, [element]);
 }
 
-/** The picture that travels with the pointer. */
-export function DraggedShot() {
+/** What travels with the pointer. */
+export function DraggedThing() {
   const now = useSyncExternalStore(
     (l) => {
       listeners.add(l);
@@ -85,9 +111,10 @@ export function DraggedShot() {
     () => dragged,
   );
   if (!now) return null;
+  const { thing, x, y, over } = now;
   return (
-    <div className="dragged" style={{ transform: `translate(${now.x + 10}px, ${now.y + 10}px)` }}>
-      {now.picture && <img src={now.picture} alt="" />}
+    <div className={`dragged ${thing.picture ? '' : 'words'} ${over ? 'over' : ''}`} style={{ transform: `translate(${x + 10}px, ${y + 10}px)` }}>
+      {thing.picture ? <img src={thing.picture} alt="" /> : thing.name}
     </div>
   );
 }

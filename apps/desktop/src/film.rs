@@ -1216,7 +1216,12 @@ pub(crate) fn allow_folders(app: &AppHandle) {
     let scope = app.asset_protocol_scope();
     if let Ok(studio) = mcp::studio(app) {
         let own_intros = studio.places().intros.join("own");
-        for folder in [&studio.places().cache, &studio.places().music, &own_intros] {
+        for folder in [
+            &studio.places().cache,
+            &studio.places().music,
+            &own_intros,
+            &studio.places().ready,
+        ] {
             let _ = std::fs::create_dir_all(folder);
             let _ = scope.allow_directory(folder, true);
         }

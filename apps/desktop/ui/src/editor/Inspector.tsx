@@ -7,6 +7,8 @@ import { MusicPanel, SoundPanel } from './SoundPanels.tsx';
 import { SpeedEditor } from './SpeedEditor.tsx';
 import { Lock, LockOpen, Plus, RotateCcw, Star, Trash2, X } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
+import type { Thing } from '../film/trial.ts';
+import { useThing } from '../ui/drag.tsx';
 import { clipAt } from '../film/model.ts';
 import type { Clip, FilmStyle, Title, TitleDecor, TitleRow, Video } from '../film/model.ts';
 import { arriving, change, changeAll, changeTitle, remove, setSpeed, slip, slowest, trim } from '../film/edit.ts';
@@ -59,16 +61,24 @@ function Adjust({ value, onChange }: { value: ColorAdjust; onChange: (value: Col
   );
 }
 
-export function LookGrid({ value, picture, onChange }: { value: Look; picture: string | undefined; onChange: (look: Look) => void }) {
+export function LookGrid({ value, picture, onChange, thing }: {
+  value: Look;
+  picture: string | undefined;
+  /** For what is chosen in the film. */
+  onChange?: (look: Look) => void;
+  /** In the library: something to look at and to drag. */
+  thing?: (look: Look) => Thing;
+}) {
+  const handle = useThing();
   return (
-    <div className="look-grid" role="radiogroup" aria-label="Farby">
+    <div className="look-grid" role={thing ? 'group' : 'radiogroup'} aria-label="Farby">
       {choices(looks).map((look) => (
         <button
           key={look.value}
           type="button"
-          role="radio"
-          aria-checked={look.value === value}
-          onClick={() => onChange(look.value)}
+          {...(thing
+            ? { 'data-now': look.value === value, ...handle(thing(look.value)) }
+            : { role: 'radio', 'aria-checked': look.value === value, onClick: () => onChange?.(look.value) })}
         >
           <Graded src={picture} look={look.value} width={128} height={72} />
           <span>{look.text}</span>

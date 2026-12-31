@@ -2,18 +2,11 @@
 // that show where to begin.
 
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { expect, test, vi } from 'vitest';
-import { clips, open, studio } from './stage.testing.tsx';
+import { expect, test } from 'vitest';
+import { clips, drag, open, studio, wide } from './stage.testing.tsx';
 
 const film = () => screen.getByRole('region', { name: 'Film' });
 const lanes = () => screen.getByRole('region', { name: 'Časová os' });
-
-/** The test browser has no layout: everything is as wide as 1000 pixels. */
-function wide() {
-  return vi
-    .spyOn(Element.prototype, 'getBoundingClientRect')
-    .mockReturnValue({ left: 0, right: 1000, width: 1000, top: 0, bottom: 60, height: 60, x: 0, y: 0, toJSON: () => null });
-}
 
 test('dragging over the strip moves through the film and leaves the clips where they are', async () => {
   await open();
@@ -90,4 +83,83 @@ test('empty sound tracks are there from the start and lead to their sounds', asy
   expect(screen.getByRole('region', { name: 'Zvuky strihu' })).toBeInTheDocument();
   await user.click(within(lanes()).getByRole('button', { name: 'Pridať hudbu' }));
   expect(screen.getByRole('button', { name: 'Navrhnúť úpravy hudby' })).toBeInTheDocument();
+});
+
+const library = () => screen.getByRole('complementary', { name: 'Knižnica' });
+const trial = () => screen.queryByRole('group', { name: /^Ukážka:/ });
+const onLane = (name: RegExp) => within(lanes()).queryAllByRole('button', { name });
+
+test('a click on a shot only plays it, a drag puts it into the film', async () => {
+  const user = await open();
+  const [shot] = (await within(screen.getByRole('region', { name: 'Zábery' })).findAllByRole('button', { name: /^Záber:/ })) as [HTMLElement];
+  const before = clips().length;
+  await user.click(shot);
+  expect(trial()).toBeInTheDocument();
+  expect(clips()).toHaveLength(before);
+  await user.keyboard('{Escape}');
+  expect(trial()).not.toBeInTheDocument();
+
+  drag(shot, 990);
+  await waitFor(() => expect(clips()).toHaveLength(before + 1));
+  expect(clips().at(-1)).toHaveAccessibleName(new RegExp(shot.getAttribute('aria-label')!.slice('Záber: '.length)));
+  // Let go beside the film it changes nothing and plays nothing.
+  fireEvent.pointerDown(shot, { button: 0, clientX: 5, clientY: 500 });
+  fireEvent.pointerMove(window, { clientX: 400, clientY: 900 });
+  fireEvent.pointerUp(window, { clientX: 400, clientY: 900 });
+  expect(clips()).toHaveLength(before + 1);
+  expect(trial()).not.toBeInTheDocument();
+});
+
+test('everything in the library is shown first and changes the film only when it is dragged there', async () => {
+  const user = await studio();
+  const tab = (name: string) => user.click(screen.getByRole('radio', { name }));
+  const undo = () => screen.getByRole('button', { name: /^Späť \(|Ctrl\+Z/ });
+  const looks = async (name: RegExp) => {
+    await user.click(within(library()).getAllByRole('button', { name })[0]!);
+    await waitFor(() => expect(trial()).toBeInTheDocument());
+  };
+  await tab('Intro');
+  await looks(/^Nálet/);
+  expect(trial()).toHaveAccessibleName('Ukážka: Nálet');
+  await tab('Hudba');
+  await looks(/\w/);
+  await tab('Nápisy');
+  await looks(/^Pečiatka/);
+  await tab('Grafika');
+  await looks(/^Značka s názvom/);
+  await tab('Efekty');
+  await user.click(within(library()).getByRole('radio', { name: 'Prechody' }));
+  await looks(/^Švih doľava/);
+  expect(undo()).toBeDisabled();
+
+  // A transition goes on the cut it is let go at.
+  drag(within(library()).getByRole('button', { name: 'Švih doľava' }), 990);
+  const cuts = onLane(/^Prechod medzi záberom/);
+  await waitFor(() => expect(onLane(/^Prechod medzi záberom/).at(-1)).toHaveAccessibleName(/: Švih doľava$/));
+  expect(cuts.length).toBeGreaterThan(2);
+  expect(trial()).not.toBeInTheDocument();
+  expect(undo()).toBeEnabled();
+  // An effect goes on the clip under the pointer.
+  await user.click(within(library()).getByRole('radio', { name: 'Zoom' }));
+  drag(within(library()).getByRole('button', { name: 'Priblížiť' }), 14);
+  await waitFor(() => expect(onLane(/^Záber 1:/)[0]).toHaveAccessibleName(/pohyb obrazu Priblížiť/));
+}, 15_000);
+
+test('what is shown can be put into the film without a mouse, and the film goes on where it was', async () => {
+  const user = await studio();
+  await user.click(screen.getByRole('radio', { name: 'Nápisy' }));
+  const stamp = within(library()).getByRole('button', { name: 'Pečiatka' });
+  stamp.focus();
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(trial()).toBeInTheDocument());
+  const titles = onLane(/^Leto|^Výlet|2026/).length;
+  await user.click(within(trial()!).getByRole('button', { name: 'Vložiť do filmu' }));
+  expect(trial()).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole('region', { name: 'Vlastnosti' })).toHaveTextContent('Pečiatka'));
+  expect(onLane(/^Leto|^Výlet|2026/).length).toBeGreaterThanOrEqual(titles);
+  // Going through the film ends what is shown.
+  await user.click(stamp);
+  await waitFor(() => expect(trial()).toBeInTheDocument());
+  await user.click(onLane(/^Záber 3:/)[0]!);
+  expect(trial()).not.toBeInTheDocument();
 });

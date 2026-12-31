@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { expect, test } from 'vitest';
-import { open, studio } from './stage.testing.tsx';
+import { drag, open, studio } from './stage.testing.tsx';
 
 test('an own opening is added, renamed and deleted, a built-in one is hidden', async () => {
   const user = await open();
@@ -82,10 +82,10 @@ test('the music breathes in before a cut, and every step can be taken back', asy
   await user.click(screen.getByRole('radio', { name: 'Zvuky' }));
   await user.click(screen.getByRole('radio', { name: 'Zvuky strihu' }));
   const accents = screen.getByRole('region', { name: 'Zvuky strihu' });
-  await user.click(await within(accents).findByRole('button', { name: 'Nádych pred dropom' }));
+  await user.click(await within(accents).findByRole('button', { name: /^Pridať nádych na strih/ }));
   await waitFor(() => expect(soundsOnLane().length).toBeGreaterThanOrEqual(2));
   const before = soundsOnLane().length;
-  await user.click(within(accents).getByRole('button', { name: 'Trblietanie' }));
+  drag(within(accents).getByRole('button', { name: 'Trblietanie' }), 400);
   await waitFor(() => expect(soundsOnLane()).toHaveLength(before + 1));
   // The one just added is chosen and can be put a little beside its cut.
   expect(screen.getByRole('slider', { name: 'Posun od strihu' })).toBeInTheDocument();
@@ -99,7 +99,7 @@ const graphicsOnLane = () => within(screen.getByRole('region', { name: 'Časová
 test('a mark is put on a place, follows it, is written over and removed', async () => {
   const user = await studio();
   await user.click(screen.getByRole('radio', { name: 'Grafika' }));
-  await user.click(screen.getByRole('button', { name: /^Značka s názvom/ }));
+  drag(screen.getByRole('button', { name: /^Značka s názvom/ }), 400);
   await waitFor(() => expect(graphicsOnLane()).toHaveLength(1));
   const text = screen.getByRole('textbox', { name: 'Text' });
   await user.clear(text);
@@ -116,7 +116,7 @@ test('a mark is put on a place, follows it, is written over and removed', async 
 test('a mark deleted while it is still being followed comes back with one step', async () => {
   const user = await studio();
   await user.click(screen.getByRole('radio', { name: 'Grafika' }));
-  await user.click(screen.getByRole('button', { name: /^Špendlík/ }));
+  drag(screen.getByRole('button', { name: /^Špendlík/ }), 400);
   await waitFor(() => expect(graphicsOnLane()).toHaveLength(1));
   await user.click(within(screen.getByRole('region', { name: 'Vlastnosti' })).getByRole('button', { name: 'Odstrániť' }));
   await waitFor(() => expect(graphicsOnLane()).toHaveLength(0));

@@ -14,7 +14,7 @@ import { ExportWindow } from '../export/ExportWindow.tsx';
 import { remove } from '../film/edit.ts';
 import { codeOf, EngineError } from '../film/engine.ts';
 import type { Engine, FilmCard, Screen } from '../film/engine.ts';
-import { FilmProvider, useFilm } from '../film/FilmProvider.tsx';
+import { FilmProvider, OnStage, useFilm } from '../film/FilmProvider.tsx';
 import type { Notice } from '../film/FilmProvider.tsx';
 import { clipAt } from '../film/model.ts';
 import type { Genre } from '../film/model.ts';
@@ -28,6 +28,7 @@ import { allDays } from '../film/titles.ts';
 import { troubleText, videosText, whoNames } from '../i18n/sk.ts';
 import { Player } from '../player/Player.tsx';
 import { Transport } from '../player/Transport.tsx';
+import { TrialBar } from '../player/TrialBar.tsx';
 import { ClipTools } from '../quick/ClipTools.tsx';
 import { genreOf, MakePanel, possible } from '../quick/MakePanel.tsx';
 import { ShotList } from '../quick/ShotList.tsx';
@@ -35,7 +36,7 @@ import { usual } from '../quick/wish.ts';
 import type { Wish } from '../quick/wish.ts';
 import { SettingsWindow } from '../settings/SettingsWindow.tsx';
 import type { Section } from '../settings/SettingsWindow.tsx';
-import { DraggedShot } from '../ui/drag.tsx';
+import { DraggedThing } from '../ui/drag.tsx';
 import { Button, IconButton } from '../ui/parts.tsx';
 import { Window } from '../ui/Window.tsx';
 import { useAbout } from './About.tsx';
@@ -49,7 +50,9 @@ import type { Mode } from './TopBar.tsx';
 import '../theme/theme.css';
 
 function useKeys(onExport: () => void, onHelp: () => void) {
-  const { clock, film, undo, redo, marked, mark, apply, select, copy, pasteCopied, duplicate, cut } = useFilm();
+  const { clock: ofFilm, film, undo, redo, marked, mark, apply, select, copy, pasteCopied, duplicate, cut, trial, tryOut } = useFilm();
+  // The keys go through what the player shows.
+  const clock = trial?.clock ?? ofFilm;
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
       const target = e.target instanceof Element ? e.target : document.body;
@@ -76,13 +79,14 @@ function useKeys(onExport: () => void, onHelp: () => void) {
       else if (key === 'end') clock.seek(Infinity);
       else if (key === 's') cut();
       else if ((key === 'delete' || key === 'backspace') && marked.length > 0) away();
+      else if (key === 'escape' && trial) void tryOut(null);
       else if (key === 'escape') select(null);
       else return;
       e.preventDefault();
     };
     window.addEventListener('keydown', press);
     return () => window.removeEventListener('keydown', press);
-  }, [clock, film, undo, redo, marked, mark, apply, select, copy, pasteCopied, duplicate, cut, onExport, onHelp]);
+  }, [clock, film, undo, redo, marked, mark, apply, select, copy, pasteCopied, duplicate, cut, trial, tryOut, onExport, onHelp]);
 }
 
 /** Videos were moved or a disk is not connected. */
@@ -160,7 +164,7 @@ function Workspace({
   onHome: () => void;
   onSettings: (section: Section) => void;
 }) {
-  const { engine, clock, film, desk, videos, tracks, templates, genres, whenMade, say, selected, select, openPart, openLibrary } = useFilm();
+  const { engine, clock, film, desk, videos, tracks, templates, genres, whenMade, say, selected, select, openPart, openLibrary, trial } = useFilm();
   const videoOf = useReadyVideo();
   const { card } = useCrew();
   const day = allDays(videos);
@@ -352,10 +356,16 @@ function Workspace({
       {/* One player for both modes: switching does not stop the film. */}
       <main className="stage" data-help="player">
         <Missing />
-        <Player />
-        <Transport onExact={videos.length > 0 && film.clips.length > 0 ? () => setOpen('exact') : null}>
-          {mode === 'quick' && <ClipTools onStudio={() => setMode('studio')} />}
-        </Transport>
+        <OnStage>
+          <Player />
+        </OnStage>
+        {trial ? (
+          <TrialBar key={trial.thing.key} trial={trial} />
+        ) : (
+          <Transport onExact={videos.length > 0 && film.clips.length > 0 ? () => setOpen('exact') : null}>
+            {mode === 'quick' && <ClipTools onStudio={() => setMode('studio')} />}
+          </Transport>
+        )}
       </main>
       {mode === 'quick' ? (
         <MakePanel
@@ -423,7 +433,7 @@ function Workspace({
         </Window>
       )}
       <Notices />
-      <DraggedShot />
+      <DraggedThing />
     </div>
   );
 }

@@ -16,6 +16,7 @@ import { linkShots } from './fromEngine.ts';
 import { clipAt, filmFrames, milliseconds, musicSpan } from './model.ts';
 import { cutMusicAt, followCuts, needsMix, pasteSounds, PLAIN, putPart, stretches } from './sounds.ts';
 import type { AccentItem, SoundItem } from './sounds.ts';
+import type { Thing, Trial } from './trial.ts';
 import type { ClipPart, Film, Genre, Graphic, LibraryPart, OwnTitle, Ready, Shot, Span, Template, Track, Video } from './model.ts';
 
 /** Something the person should know, shown for a moment. */
@@ -48,6 +49,11 @@ export interface FilmTools {
   shelfReady: boolean;
   clock: Clock;
   length: number;
+  /** Something of the library that the player shows instead of the film. */
+  trial: Trial | null;
+  /** Show it; the one that is shown already stops or goes on. Null goes back
+   * to the film. */
+  tryOut: (thing: Thing | null) => Promise<void>;
   video: (id: number) => Video | undefined;
   shot: (id: string | null) => Shot | undefined;
   /** The clip, title, sound or stretch of music the panel shows, and all that
@@ -178,6 +184,63 @@ function useMix(engine: Engine, wanted: boolean, revision: string, say: (notice:
   return wanted ? mix : null;
 }
 
+/** What the player shows instead of the film. It ends as soon as somebody goes
+ * on with the film. */
+function useTrial(film: Clock, length: number, mix: Mix | null, say: (notice: Notice) => void) {
+  const [trial, setTrial] = useState<Trial | null>(null);
+  const latest = useRef({ trial, length, mix });
+  latest.current = { trial, length, mix };
+  /** Grows with every wish: only the last one is shown. */
+  const wishes = useRef(0);
+  const tryOut = useCallback<FilmTools['tryOut']>(
+    async (thing) => {
+      const mine = (wishes.current += 1);
+      const { trial: now } = latest.current;
+      if (thing === null) return now ? setTrial(null) : undefined;
+      if (now?.thing.key === thing.key) return now.clock.toggle();
+      film.pause();
+      now?.clock.pause();
+      const look = await Promise.resolve(thing.look()).catch(() => null);
+      if (mine !== wishes.current) return;
+      if (!look) return say({ text: 'Ukážku sa nepodarilo prehrať.', tone: 'warn' });
+      const { from = 0, to = filmFrames(look.film), start = from, video, sound } = look;
+      const clock = new Clock(start, from);
+      clock.setFilm(look.film.rate, to);
+      // The finished sound of the film suits only what is as long as the film.
+      const same = look.film.music !== null || look.film.sounds.length > 0 ? filmFrames(look.film) === latest.current.length : false;
+      const heard = sound?.url ? { url: sound.url, missing: 0 } : same ? latest.current.mix : null;
+      setTrial({ thing, film: look.film, clock, from, to, mix: heard, wave: sound?.wave ?? null, ...(video ? { video } : {}) });
+      clock.play();
+    },
+    [film, say],
+  );
+  useEffect(() => {
+    if (!trial) return;
+    const off = film.listen(() => setTrial(null));
+    return () => {
+      off();
+      trial.clock.pause();
+    };
+  }, [film, trial]);
+  return [trial, tryOut] as const;
+}
+
+/** Around the player: what it shows is the film, or the trial instead. */
+export function OnStage({ children }: { children: ReactNode }) {
+  const tools = useFilm();
+  const { trial, video } = tools;
+  // The player opens everything again when this one changes.
+  const find = useCallback((id: number) => (trial?.video?.id === id ? trial.video : video(id)), [trial, video]);
+  const shown = useMemo<FilmTools>(
+    () =>
+      trial
+        ? { ...tools, film: trial.film, clock: trial.clock, length: trial.to, video: find, mix: trial.mix, selected: null, marked: [], aim: null }
+        : tools,
+    [tools, trial, find],
+  );
+  return <Context.Provider value={shown}>{children}</Context.Provider>;
+}
+
 const NO_IDEAS: Ideas = { sounds: [], edits: [] };
 
 /** `at` is the frame the player begins at. */
@@ -224,6 +287,7 @@ export function FilmProvider({
   );
   const length = filmFrames(film);
   const mix = useMix(engine, needsMix(desk.truth.film), revision, say);
+  const [trial, tryOut] = useTrial(clock, length, mix, say);
 
   useEffect(() => {
     clock.setFilm(film.rate, length);
@@ -293,6 +357,7 @@ export function FilmProvider({
 
   const apply = useCallback<FilmTools['apply']>(
     (label, change, options = {}) => {
+      void tryOut(null);
       // One that is taken away while it waits comes into the film first, so
       // that a step back brings it again.
       const waits = [...newest.current.values()];
@@ -325,7 +390,7 @@ export function FilmProvider({
         options.whole ?? false,
       );
     },
-    [desk, video, draftGraphic, forgetDraft],
+    [desk, video, draftGraphic, forgetDraft, tryOut],
   );
 
   const [holds, setHolds] = useState(0);
@@ -429,6 +494,7 @@ export function FilmProvider({
   const select = useCallback<FilmTools['select']>(
     (id, how = 'only') => {
       setAim(null);
+      void tryOut(null);
       if (id === null) mark([]);
       else if (how === 'only') mark([id]);
       else {
@@ -442,7 +508,7 @@ export function FilmProvider({
         });
       }
     },
-    [desk],
+    [desk, tryOut],
   );
 
   const tools = useMemo<FilmTools>(() => {
@@ -466,8 +532,10 @@ export function FilmProvider({
       }
       if (ids.length > 0) mark(ids);
     };
-    const step = (n: number) =>
+    const step = (n: number) => {
+      void tryOut(null);
       void desk.history(n).catch((error: unknown) => say({ text: troubleText(codeOf(error)), tone: 'warn' }));
+    };
     return {
       engine,
       film,
@@ -484,6 +552,8 @@ export function FilmProvider({
       shelfReady: shelf !== null,
       clock,
       length,
+      trial,
+      tryOut,
       video,
       shot: (id) => shots.find((s) => s.id === id),
       selected: alive.at(-1) ?? null,
@@ -588,7 +658,7 @@ export function FilmProvider({
     };
     // `desk.version` stands for everything the desk holds.
   }, [
-    engine, film, videos, missing, shots, part, library, footage.pending, shelf, fetching, clock, length, video, marked, select, copied, apply,
+    engine, film, videos, missing, shots, part, library, footage.pending, shelf, fetching, clock, length, trial, tryOut, video, marked, select, copied, apply,
     canUndo, canRedo, revision, desk, desk.version, setFootage, jobs, refreshShelf, notice, sounds, accents, refreshSounds, ownTitles, ideas, refreshIdeas, mix,
     draftGraphic, keepGraphic, holds, aim,
   ]);

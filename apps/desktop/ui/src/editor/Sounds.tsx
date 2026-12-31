@@ -2,7 +2,7 @@
 // chosen it.
 
 import { useState } from 'react';
-import { AudioLines, FilePlus, Play, Sparkles, Square, Trash2, Waves } from 'lucide-react';
+import { AudioLines, FilePlus, Play, Sparkles, Trash2, Waves } from 'lucide-react';
 import type { SoundIdea, Tie } from '../bindings.ts';
 import { makesSounds, useCrew } from '../ai/crew.tsx';
 import type { DirectorState } from '../ai/Director.tsx';
@@ -11,11 +11,14 @@ import { runningJobs, useFilm } from '../film/FilmProvider.tsx';
 import { placeTo } from '../film/fromEngine.ts';
 import { milliseconds, toFrames } from '../film/model.ts';
 import { addAccent, addBreath, addSound, heard, isStrongAfter, musicTimes, nearestCut, placeAt, soundName } from '../film/sounds.ts';
-import type { SoundItem } from '../film/sounds.ts';
+import type { AccentItem, SoundItem } from '../film/sounds.ts';
+import { lookAtSound } from '../film/trial.ts';
+import type { Thing } from '../film/trial.ts';
 import { many, secondText, soundsText, ties, troubleText } from '../i18n/sk.ts';
 import { useFrame } from '../player/clock.ts';
+import { useThing } from '../ui/drag.tsx';
 import { Button, IconButton, Segment, Slider } from '../ui/parts.tsx';
-import { AudioRow, useHearing } from './AudioRow.tsx';
+import { AudioRow, PlayingSign } from './AudioRow.tsx';
 import { Progress } from './Progress.tsx';
 
 /** Made with one request; more would take too long. */
@@ -173,7 +176,7 @@ function Own() {
 /** The sounds of the edit itself: they go on the cut nearest to the player. */
 function Accents() {
   const { film, video, tracks, accents, clock, apply, select, say } = useFilm();
-  const hearing = useHearing();
+  const handle = useThing();
   const frame = useFrame(clock);
   const cut = nearestCut(film, milliseconds(frame, film.rate));
   const breathe = () => {
@@ -185,15 +188,28 @@ function Accents() {
     }
     else say({ text: 'Pred týmto strihom je na nádych málo miesta.', tone: 'warn' });
   };
+  const thingOf = (item: AccentItem): Thing => ({
+    key: `accent:${item.accent}`,
+    name: item.name,
+    lands: 'cut',
+    look: () => lookAtSound(film, item),
+    put: ({ cut: on }) =>
+      on !== null &&
+      apply('Zvuk strihu', (f) => {
+        const made = addAccent(f, item, on);
+        select(made.id);
+        return made.film;
+      }),
+  });
   return (
     <section className="accents" aria-label="Zvuky strihu">
-      <p className="hint">Švihy, nárasty a údery na strihoch. Klikni na zvuk a pôjde na strih najbližšie k prehrávaču.</p>
+      <p className="hint">Švihy, nárasty a údery na strihoch. Klikni a zvuk si vypočuješ, potiahni ho na strih na časovej osi.</p>
       <Button icon={<Waves />} disabled={!cut || accents.length === 0} onClick={breathe}>
-        Nádych pred dropom
+        {cut ? `Pridať nádych na strih ${secondText(cut.ms)}` : 'Pridať nádych pred dropom'}
       </Button>
       <p className="hint">
         {cut
-          ? `Hudba pred strihom stíchne ako za stenou a na strihu udrie. Pôjde to na strih v čase ${secondText(cut.ms)}.`
+          ? 'Nádych pred dropom: hudba pred strihom stíchne ako za stenou a na strihu udrie. Pôjde na strih najbližšie k prehrávaču.'
           : 'Zvuky strihu sa dávajú na strihy. Film ich zatiaľ nemá.'}
       </p>
       <ul>
@@ -202,22 +218,11 @@ function Accents() {
             <button
               type="button"
               className="accent"
-              disabled={!cut}
-              title={cut ? `Dať na strih v čase ${secondText(cut.ms)}` : undefined}
-              onClick={() =>
-                apply('Zvuk strihu', (f) => {
-                  if (!cut) return null;
-                  const made = addAccent(f, item, cut.clip);
-                  select(made.id);
-                  return made.film;
-                })
-              }
+              {...handle(thingOf(item))}
             >
+              <PlayingSign thing={thingOf(item)} />
               {item.name}
             </button>
-            <IconButton name={`Vypočuť: ${item.name}`} onClick={() => hearing.hear(item.file, item.url, 0)}>
-              {hearing.file === item.file ? <Square /> : <Play />}
-            </IconButton>
           </li>
         ))}
       </ul>
@@ -229,7 +234,6 @@ function Accents() {
 function VideoSounds({ director }: { director: DirectorState }) {
   const { engine, film, video, sounds, refreshSounds, clock, apply, select, say } = useFilm();
   const { card } = useCrew();
-  const hearing = useHearing();
   const playing = new Set(heard(film, video).map((h) => h.sound.id));
   const silent = film.sounds.filter((s) => !playing.has(s.id));
   const bring = async () => {
@@ -238,14 +242,22 @@ function VideoSounds({ director }: { director: DirectorState }) {
     await engine.addSounds(paths);
     await refreshSounds();
   };
-  const use = (item: SoundItem) =>
-    apply('Pridať zvuk', (f) => {
-      // Something short happens; something long is the air of a shot.
-      const kind = item.to - item.from < 9000 ? 'moment' : 'shot';
-      const made = addSound(f, video, item, kind, milliseconds(clock.frame, f.rate));
-      if (made) select(made.id);
-      return made?.film ?? null;
-    });
+  const thingOf = (item: SoundItem): Thing => ({
+    key: `sound:${item.file}`,
+    name: soundName(item.file),
+    lands: 'time',
+    look: () => lookAtSound(film, item, item.from),
+    put: ({ frame }) => {
+      apply('Pridať zvuk', (f) => {
+        // Something short happens; something long is the air of a shot.
+        const kind = item.to - item.from < 9000 ? 'moment' : 'shot';
+        const made = addSound(f, video, item, kind, milliseconds(frame, f.rate));
+        if (made) select(made.id);
+        return made?.film ?? null;
+      });
+      clock.seek(frame);
+    },
+  });
   return (
     <>
       {makesSounds(card) ? (
@@ -296,25 +308,22 @@ function VideoSounds({ director }: { director: DirectorState }) {
           Pridať súbor
         </Button>
       </div>
-      {sounds.length === 0 && <p className="hint">Zatiaľ prázdna. Vyrobené zvuky tu ostanú aj pre ďalšie filmy.</p>}
+      <p className="hint">
+        {sounds.length === 0
+          ? 'Zatiaľ prázdna. Vyrobené zvuky tu ostanú aj pre ďalšie filmy.'
+          : 'Klikni a zvuk si vypočuješ. Do filmu ho potiahni na časovú os.'}
+      </p>
       <ul className="tracks">
-        {sounds.map((item) => {
-          const used = film.sounds.some((s) => s.file === item.file);
-          return (
-            <AudioRow
-              key={item.file}
-              name={soundName(item.file)}
-              file={item.file}
-              about={secondText(item.milliseconds)}
-              wave={item.wave}
-              used={used}
-              use={used ? 'Je vo filme, pridať znova' : 'Dať tam, kde stojí prehrávač'}
-              heard={hearing.file === item.file}
-              onHear={() => hearing.hear(item.file, item.url, item.from / 1000)}
-              onUse={() => use(item)}
-            />
-          );
-        })}
+        {sounds.map((item) => (
+          <AudioRow
+            key={item.file}
+            thing={thingOf(item)}
+            file={item.file}
+            about={secondText(item.milliseconds)}
+            wave={item.wave}
+            used={film.sounds.some((s) => s.file === item.file)}
+          />
+        ))}
       </ul>
     </>
   );

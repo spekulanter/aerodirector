@@ -6,9 +6,11 @@ import { troubleText } from '../i18n/sk.ts';
 import { codeOf } from './engine.ts';
 import { useFilm } from './FilmProvider.tsx';
 import { edgesOf } from './model.ts';
-import type { Quality, Ready, Video } from './model.ts';
+import type { Film, Quality, Ready, Video } from './model.ts';
 import { idOf, keyOf, sizeToUse } from './sizes.ts';
 import type { SizeFilter } from './sizes.ts';
+import { lookAtVideo } from './trial.ts';
+import type { Look } from './trial.ts';
 
 export type Edge = 'intro' | 'outro';
 export const NO_EDGE = 'none';
@@ -26,6 +28,53 @@ export function readyPictures(video: Video | undefined, ready: Ready[]): string[
   // A deleted one lives on in the films that use it, without pictures.
   if (own || isOwn(video.name)) return own?.pictures ?? [];
   return PICTURES.map((n) => readyPicture(video.name, n));
+}
+
+/** Seconds a video lasts, or null when this window cannot play it. */
+function lengthOf(url: string): Promise<number | null> {
+  return new Promise((done) => {
+    const video = document.createElement('video');
+    const end = (seconds: number | null) => {
+      clearTimeout(timer);
+      video.onloadedmetadata = null;
+      video.onerror = null;
+      video.removeAttribute('src');
+      video.load();
+      done(seconds);
+    };
+    const timer = setTimeout(() => end(null), 5000);
+    // Without the right decoder only its sound would play.
+    video.onloadedmetadata = () => end(video.videoWidth > 0 && Number.isFinite(video.duration) ? video.duration : null);
+    video.onerror = () => end(null);
+    video.preload = 'metadata';
+    video.src = url;
+    video.load();
+  });
+}
+
+let big: Promise<boolean> | undefined;
+/** Whether this computer plays the whole videos without effort. They are HEVC
+ * with 60 pictures a second, which not every Windows can show. */
+const playsBig = () =>
+  (big ??= Promise.resolve(
+    navigator.mediaCapabilities?.decodingInfo({
+      type: 'file',
+      video: { contentType: 'video/mp4; codecs="hvc1.1.6.L153.B0"', width: 3840, height: 2160, bitrate: 8_000_000, framerate: 60 },
+    }),
+  ).then(
+    (can) => can !== undefined && can.supported && can.smooth && can.powerEfficient,
+    () => false,
+  ));
+
+/** What the player shows of an opening: its whole video when that is here, or
+ * the small one that comes with the program. */
+export async function lookAtReady(film: Film, one: Ready): Promise<Look | null> {
+  const whole = one.file && (await playsBig()) ? one.file : null;
+  for (const url of [whole, one.own?.preview ?? readyPreview(one.id)]) {
+    const long = url && (await lengthOf(url));
+    if (url && long) return lookAtVideo(film, one.id, one.role, url, long);
+  }
+  return null;
 }
 
 /** Which size a film has of an opening. */
@@ -49,7 +98,7 @@ export function useReadyVideo() {
 }
 
 export function useEdges() {
-  const { film, video, desk, engine, clock, say } = useFilm();
+  const { film, video, desk, engine, clock, say, tryOut } = useFilm();
   const videoOf = useReadyVideo();
   const [busy, setBusy] = useState<string | null>(null);
   const edges = edgesOf(film, video);
@@ -65,6 +114,7 @@ export function useEdges() {
   const put = useCallback(
     async (edge: Edge, id: string, filter: SizeFilter = 'all') => {
       setBusy(id);
+      void tryOut(null);
       clock.pause();
       try {
         const name = await videoOf(id, filter);
@@ -79,7 +129,7 @@ export function useEdges() {
         setBusy(null);
       }
     },
-    [desk, engine, clock, say, videoOf],
+    [desk, engine, clock, say, videoOf, tryOut],
   );
   return { intro: now('intro'), outro: now('outro'), size, busy, put };
 }

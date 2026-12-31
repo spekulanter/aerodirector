@@ -16,6 +16,7 @@ import { LENS_FLIGHT } from './transitions.ts';
 import { barHeight, GraphicHandles, GraphicLayer, lightAt } from './GraphicLayer.tsx';
 import { CardLayer, TitleHandle } from './TitleCards.tsx';
 import { TitleLayer } from './TitleLayer.tsx';
+import { Trying } from './TrialBar.tsx';
 
 /** Videos kept open: the clips around the playhead. */
 const OPEN = 5;
@@ -72,14 +73,21 @@ class Projector {
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    private readonly clock: Clock,
-    private readonly video: (id: number) => Video | undefined,
+    private clock: Clock,
+    private video: (id: number) => Video | undefined,
     private readonly still: (clip: Clip) => string | undefined,
     private readonly beats: () => number[],
     private readonly shown: () => void,
   ) {
     this.stage = new Stage(canvas);
     this.stage.listen(this.redraw);
+  }
+
+  /** Go on with another film: the open videos stay, none of them plays on. */
+  follow(clock: Clock, video: (id: number) => Video | undefined) {
+    this.clock = clock;
+    this.video = video;
+    this.sources.forEach(({ element }) => element.pause());
   }
 
   private source(clip: Clip): HTMLVideoElement | null {
@@ -341,7 +349,7 @@ function useAimed(film: Film, aim: string | null, clock: Clock): Film {
 }
 
 export function Player() {
-  const { film, clock, video, tracks, shot, mix, aim } = useFilm();
+  const { film, clock, video, tracks, shot, mix, aim, trial } = useFilm();
   const canvas = useRef<HTMLCanvasElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const projector = useRef<Projector | null>(null);
@@ -366,21 +374,25 @@ export function Player() {
       return;
     }
     projector.current = made;
-    const draw = () => made.draw(latest.current);
-    const stop = clock.listen(draw);
     const watch = new ResizeObserver(([entry]) => entry && made.resize(entry.contentRect.width));
     watch.observe(frame.current);
     // A driver update or sleep can take the graphics away; start on a new canvas.
     const lost = () => setAttempt((n) => n + 1);
     surface.addEventListener('webglcontextlost', lost);
-    draw();
     return () => {
-      stop();
       watch.disconnect();
       surface.removeEventListener('webglcontextlost', lost);
       made.dispose();
       projector.current = null;
     };
+  }, [attempt]);
+  useEffect(() => {
+    const made = projector.current;
+    if (!made) return;
+    made.follow(clock, video);
+    const draw = () => made.draw(latest.current);
+    draw();
+    return clock.listen(draw);
   }, [clock, video, attempt]);
 
   const whole = useAimed(film, aim, clock);
@@ -403,6 +415,7 @@ export function Player() {
         <GraphicHandles />
         <TitleHandle />
         <CloserHandle />
+        {trial && <Trying trial={trial} />}
       </div>
     </div>
   );

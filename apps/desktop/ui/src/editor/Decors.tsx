@@ -1,8 +1,11 @@
 // Titles with decorations to choose from. Each plays under the pointer.
 
 import { useEffect, useRef, useState } from 'react';
+import type { ButtonHTMLAttributes } from 'react';
 import type { TitleDecor } from '../film/model.ts';
 import { DECORS, fontsOf, rgbOf } from '../film/titles.ts';
+import type { Thing } from '../film/trial.ts';
+import { useThing } from '../ui/drag.tsx';
 import type { Decor } from '../film/titles.ts';
 import { drawCard } from '../player/cards.ts';
 import { faceOf, isWords } from '../player/draw.ts';
@@ -76,7 +79,7 @@ function Sample({ decor, moving }: { decor: Decor; moving: boolean }) {
   return <canvas ref={canvas} width={WIDTH * 2} height={HEIGHT * 2} aria-hidden="true" />;
 }
 
-function Tile({ decor, picture, disabled, chosen, onUse }: { decor: Decor; picture: string | undefined; disabled: boolean; chosen: boolean; onUse: () => void }) {
+function Tile({ decor, picture, disabled, chosen, use }: { decor: Decor; picture: string | undefined; disabled: boolean; chosen: boolean | undefined; use: ButtonHTMLAttributes<HTMLButtonElement> }) {
   const [moving, setMoving] = useState(false);
   return (
     <button
@@ -85,7 +88,7 @@ function Tile({ decor, picture, disabled, chosen, onUse }: { decor: Decor; pictu
       disabled={disabled}
       aria-pressed={chosen}
       title={decor.about}
-      onClick={onUse}
+      {...use}
       onPointerEnter={() => setMoving(true)}
       onPointerLeave={() => setMoving(false)}
       onFocus={() => setMoving(true)}
@@ -105,16 +108,28 @@ export function Decors({
   picture,
   disabled = false,
   onChoose,
+  thing,
 }: {
   value?: TitleDecor;
   picture: string | undefined;
   disabled?: boolean;
-  onChoose: (decor: Decor) => void;
+  /** For a title that is there already. */
+  onChoose?: (decor: Decor) => void;
+  /** In the library: a new title with it. */
+  thing?: (decor: Decor) => Thing;
 }) {
+  const handle = useThing();
   return (
     <div className="effect-group" role="group" aria-label="Titulky s ozdobami">
       {DECORS.map((decor) => (
-        <Tile key={decor.id} decor={decor} picture={picture} disabled={disabled} chosen={decor.id === value} onUse={() => onChoose(decor)} />
+        <Tile
+          key={decor.id}
+          decor={decor}
+          picture={picture}
+          disabled={disabled}
+          chosen={thing ? undefined : decor.id === value}
+          use={thing ? handle(thing(decor)) : { onClick: () => onChoose?.(decor) }}
+        />
       ))}
     </div>
   );

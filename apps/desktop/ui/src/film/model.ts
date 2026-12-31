@@ -317,6 +317,8 @@ export interface Ready {
   sizes: ReadySize[];
   /** One the person added: addresses of its pictures and small video. */
   own: { pictures: string[]; preview: string; milliseconds: number; quality: Quality; title: ReadyTitle | null } | null;
+  /** Its whole video, when it is on this computer. */
+  file: string | null;
 }
 
 export type Drone = 'any' | 'mini3' | 'mini4' | 'mini5' | 'fimimini' | 'fimix8';

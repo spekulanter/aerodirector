@@ -1,14 +1,16 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
-import { Check, Clapperboard, Download, FilePlus2, LoaderCircle, Pause, Pencil, Play } from 'lucide-react';
+import { Fragment, useState } from 'react';
+import { Check, Clapperboard, Download, FilePlus2, LoaderCircle, Pencil } from 'lucide-react';
 import { byDrone } from '../film/drones.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
-import { NO_EDGE, readyPicture, readyPreview, useEdges } from '../film/ready.ts';
+import { lookAtReady, NO_EDGE, readyPicture, useEdges } from '../film/ready.ts';
 import type { Edge } from '../film/ready.ts';
-import { milliseconds, toFrames } from '../film/model.ts';
+import { milliseconds } from '../film/model.ts';
 import type { Quality, Ready } from '../film/model.ts';
 import { areMixed, hasSize, idOf, keyOf, megabytes, missingOf, SIZE_NAME } from '../film/sizes.ts';
 import type { SizeFilter } from '../film/sizes.ts';
+import type { Thing } from '../film/trial.ts';
 import { troubleText } from '../i18n/sk.ts';
+import { useThing } from '../ui/drag.tsx';
 import { Button, IconButton, Segment } from '../ui/parts.tsx';
 import { IntroWindow } from './IntroWindow.tsx';
 import type { IntroWork } from './IntroWindow.tsx';
@@ -24,8 +26,7 @@ function Card({
   used,
   busy,
   disabled,
-  heard,
-  onHear,
+  thing,
   onUse,
   onEdit,
 }: {
@@ -34,24 +35,14 @@ function Card({
   used: Quality | null;
   busy: boolean;
   disabled: boolean;
-  heard: boolean;
-  onHear: (on: boolean) => void;
-  onUse: (size?: Quality) => void;
+  /** With the size to use, or the usual one. */
+  thing: (size?: Quality) => Thing;
+  /** Change the size of the one in the film. */
+  onUse: (size: Quality) => void;
   onEdit: () => void;
 }) {
   const { fetching } = useFilm();
-  const preview = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const video = preview.current;
-    if (!video) return;
-    if (!heard) {
-      video.pause();
-      video.load();
-      return;
-    }
-    video.currentTime = 0;
-    void video.play().catch(() => onHear(false));
-  }, [heard]);
+  const handle = useThing();
   const comes = fetching.now !== null && idOf(fetching.now) === one.id;
   const percent = Math.floor((fetching.done / Math.max(1, fetching.bytes)) * 100);
   const text = comes
@@ -63,11 +54,11 @@ function Card({
         : one.about;
   return (
     <li className={used ? 'used' : ''}>
-      <button type="button" className="ready-use" onClick={() => onUse()} disabled={disabled} aria-pressed={used !== null}>
-        <video ref={preview} src={one.own?.preview ?? readyPreview(one.id)} poster={one.own?.pictures[1] ?? readyPicture(one.id, 2)} preload="none" onEnded={() => onHear(false)} />
+      <button type="button" className="ready-use" {...handle(thing())}>
+        <img src={one.own?.pictures[1] ?? readyPicture(one.id, 2)} alt="" loading="lazy" draggable={false} />
         <b>
           {one.name}
-          {used && <Check />}
+          {used && <Check aria-label="Je vo filme" />}
         </b>
         <span>{text}</span>
       </button>
@@ -76,7 +67,13 @@ function Card({
         {one.sizes.map(({ quality, bytes, here }) => {
           const name = SIZE_NAME[quality];
           const waits = fetching.now === keyOf(one.id, quality) || fetching.waiting.includes(keyOf(one.id, quality));
-          const what = here ? `Použiť ${one.name} v ${name}` : `Stiahnuť ${one.name} v ${name}, ${megabytes(bytes)}`;
+          // The one in the film can have another size; the others are dragged.
+          const change = here && used !== null && used !== quality;
+          const what = !here
+            ? `Stiahnuť ${one.name} v ${name}, ${megabytes(bytes)}`
+            : change
+              ? `${one.name} v ${name}, vymeniť vo filme`
+              : `${one.name} v ${name}`;
           return (
             <button
               key={quality}
@@ -84,8 +81,8 @@ function Card({
               className={`${here ? 'here' : ''} ${used === quality ? 'on' : ''}`}
               title={what}
               aria-label={what}
-              disabled={waits || (here && disabled)}
-              onClick={() => (here ? onUse(quality) : void fetching.more([keyOf(one.id, quality)]))}
+              disabled={waits || (change && disabled)}
+              {...(here && !change ? handle(thing(quality)) : { onClick: () => (change ? onUse(quality) : void fetching.more([keyOf(one.id, quality)])) })}
             >
               {name}
               {waits ? <LoaderCircle className="turning" /> : !here && <Download />}
@@ -93,9 +90,6 @@ function Card({
           );
         })}
       </div>
-      <IconButton name={heard ? `Zastaviť ukážku ${one.name}` : `Prehrať ukážku ${one.name}`} onClick={() => onHear(!heard)}>
-        {heard ? <Pause /> : <Play />}
-      </IconButton>
       <IconButton name={`Upraviť ${one.name}`} className="edit" onClick={onEdit}>
         <Pencil />
       </IconButton>
@@ -140,16 +134,13 @@ const PARTS: { value: Edge; text: string }[] = [
   { value: 'outro', text: 'Na koniec' },
 ];
 const HINTS: Record<Edge, string> = {
-  intro: 'Intrá sú bez nápisov, hodia sa ku každému filmu. Titulok sa ukáže až na prvom zábere a hudba začne po intre.',
-  outro: 'Záver má vlastný zvuk, hudba filmu skončí pred ním. Vyber si ho s tým istým dronom ako intro.',
+  intro: 'Klikni a intro sa prehrá. Potiahni ho na časovú os a pôjde na začiatok filmu. Titulok sa ukáže až na prvom zábere a hudba začne po intre.',
+  outro: 'Klikni a záver sa prehrá. Potiahni ho na časovú os a pôjde na koniec filmu. Má vlastný zvuk, hudba filmu skončí pred ním.',
 };
-/** Seconds of the film that play before a closing, to see how it is joined. */
-const LEAD = 2;
 
 export function IntrosTab() {
   const { ready, hiddenReady, film, clock, desk, engine, refreshShelf, length, fetching } = useFilm();
   const edges = useEdges();
-  const [heard, setHeard] = useState<string | null>(null);
   const [work, setWork] = useState<IntroWork | null>(null);
   const [edge, setEdge] = useState<Edge>('intro');
   const [wished, setFilter] = useState<SizeFilter>('all');
@@ -158,14 +149,19 @@ export function IntrosTab() {
   const empty = film.clips.length === 0;
   const tooLong = milliseconds(length, film.rate) > 30_000;
   const use = async (id: string, size: SizeFilter = filter) => {
-    setHeard(null);
     if (!(await edges.put(edge, id, size)) || id === NO_EDGE) return;
-    // Show what it does in the film.
+    // Show where it lies in the film.
     const { clips } = desk.film;
-    const start = clips.slice(0, -1).reduce((sum, c) => sum + c.frames, 0);
-    clock.seek(edge === 'intro' ? 0 : Math.max(0, start - toFrames(LEAD, film.rate)));
-    clock.play();
+    clock.seek(edge === 'intro' ? 0 : clips.slice(0, -1).reduce((sum, c) => sum + c.frames, 0));
   };
+  const thingOf = (one: Ready) => (size?: Quality): Thing => ({
+    key: `ready:${one.id}`,
+    name: one.name,
+    picture: one.own?.pictures[1] ?? readyPicture(one.id, 2),
+    lands: edge === 'intro' ? 'start' : 'end',
+    look: () => lookAtReady(film, one),
+    put: () => void use(one.id, size),
+  });
   const shown = ready.filter((r) => r.role === edge && hasSize(r, filter));
   return (
     <div className="library-body">
@@ -173,10 +169,7 @@ export function IntrosTab() {
         label="Kam patrí"
         value={edge}
         options={PARTS}
-        onChange={(now) => {
-          setHeard(null);
-          setEdge(now);
-        }}
+        onChange={setEdge}
       />
       <p className="hint">{empty ? 'Najprv vytvor film, potom mu pridáš intro alebo záver.' : HINTS[edge]}</p>
       {edges[edge] !== NO_EDGE && (
@@ -207,11 +200,7 @@ export function IntrosTab() {
                     used={edges[edge] === one.id ? edges.size(edge) : null}
                     busy={edges.busy === one.id}
                     disabled={empty || edges.busy !== null}
-                    heard={heard === one.id}
-                    onHear={(on) => {
-                      clock.pause();
-                      setHeard(on ? one.id : null);
-                    }}
+                    thing={thingOf(one)}
                     onUse={(size) => void use(one.id, size)}
                     onEdit={() => setWork({ what: 'one', one })}
                   />

@@ -127,10 +127,10 @@ export function shelfOf(
 ): { tracks: Track[]; templates: Template[]; genres: Genre[]; ready: Ready[]; hidden: number } {
   return {
     // The demo folder is older than the openings.
-    ready: (library.intros ?? []).flatMap(({ id, name, about, role, drone, sizes, own }) =>
+    ready: (library.intros ?? []).flatMap(({ id, name, about, role, drone, sizes, own, file }) =>
       role === 'footage'
         ? []
-        : [{ id, name, about, role, drone, sizes, own: own && { ...own, pictures: own.pictures.map(url), preview: url(own.preview) } }],
+        : [{ id, name, about, role, drone, sizes, own: own && { ...own, pictures: own.pictures.map(url), preview: url(own.preview) }, file: file ? url(file) : null }],
     ),
     hidden: library.hidden_intros ?? 0,
     genres: library.genres ?? [],

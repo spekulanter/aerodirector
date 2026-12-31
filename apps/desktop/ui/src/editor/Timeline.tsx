@@ -4,11 +4,13 @@ import { ClipboardPaste, Copy, Film as FilmIcon, Lock, AudioLines, Magnet, MapPi
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Choose } from '../film/FilmProvider.tsx';
 import { musicSpan, placed, toFrames } from '../film/model.ts';
-import type { Clip, Title } from '../film/model.ts';
-import { changeTitle, clipOf, insert, move, remove, trim } from '../film/edit.ts';
+import type { Clip, Film, Title } from '../film/model.ts';
+import { changeTitle, move, remove, trim } from '../film/edit.ts';
+import { canLand, landingAt } from '../film/trial.ts';
+import type { Landing, Thing } from '../film/trial.ts';
 import { beatFrames } from '../film/sounds.ts';
 import { clockText, secondsText, useFrame } from '../player/clock.ts';
-import { follow, useShotZone } from '../ui/drag.tsx';
+import { follow, useDropZone } from '../ui/drag.tsx';
 import { Joins } from './Joins.tsx';
 import { graphicRows, GraphicsLane } from './GraphicsLane.tsx';
 import { MusicLane, SoundsLane, soundRows } from './SoundLanes.tsx';
@@ -27,6 +29,12 @@ type Drag =
   | { kind: 'trim'; id: string; edge: 'start' | 'end'; from: number; done: number }
   | { kind: 'move'; ids: string[]; by: number; gap: number }
   | { kind: 'title'; id: string; from: number; at: number; frames: number; part: 'all' | 'start' | 'end' };
+
+/** Something from the library over the timeline. */
+interface Drop {
+  thing: Thing;
+  landing: Landing;
+}
 
 /** Ctrl adds one more, Shift takes everything between. */
 const how = (e: Press): Choose => (e.shiftKey ? 'upto' : e.ctrlKey || e.metaKey ? 'also' : 'only');
@@ -48,6 +56,23 @@ function Playhead({ wide }: { wide: number }) {
   const { clock, length } = useFilm();
   const frame = useFrame(clock);
   return <i className="playhead" style={{ transform: `translateX(${(frame / Math.max(1, length)) * wide}px)` }} />;
+}
+
+/** Where on the timeline something from the library lies when it is let go,
+ * in frames; null when the clips themselves show it. */
+function lineOf(film: Film, length: number, { thing, landing }: Drop): number | null {
+  switch (thing.lands) {
+    case 'time':
+      return landing.frame;
+    case 'cut':
+      return placed(film).find((p) => p.clip.id === landing.cut)?.at ?? null;
+    case 'start':
+      return 0;
+    case 'end':
+      return length;
+    default:
+      return null;
+  }
 }
 
 /** Pictures of a clip, repeated so that they never stretch. */
@@ -84,9 +109,9 @@ function LaneHead({ help, icon, name, add, onAdd }: { help: string; icon: ReactN
   );
 }
 
-function EmptyLane({ onAdd, children }: { onAdd: () => void; children: ReactNode }) {
+function EmptyLane({ name, onAdd, children }: { name: string; onAdd: () => void; children: ReactNode }) {
   return (
-    <div className="lane empty-lane">
+    <div className={`lane empty-lane ${name}`}>
       <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={onAdd}>
         <Plus />
         {children}
@@ -97,7 +122,7 @@ function EmptyLane({ onAdd, children }: { onAdd: () => void; children: ReactNode
 
 export function Timeline() {
   const {
-    film, clock, length, shot, shots, video, tracks, ready, marked, select, apply, touchedByAi, copy, pasteCopied, canPaste, cut, openPart, openLibrary,
+    film, clock, length, shot, video, tracks, ready, marked, select, apply, touchedByAi, copy, pasteCopied, canPaste, cut, openPart, openLibrary, say,
   } = useFilm();
   const [zoom, setZoom] = useState(1);
   const [snap, setSnap] = useState(true);
@@ -151,17 +176,28 @@ export function Timeline() {
     const frame = frameAt(x);
     return clips.filter((p) => p.at + p.clip.frames / 2 < frame).length;
   };
-  const [drop, setDrop] = useState<number | null>(null);
-  useShotZone(scroller, {
-    over: (x) => setDrop(gapAt(x)),
+  const [drop, setDrop] = useState<Drop | null>(null);
+  /** Moments like to fall on a beat. */
+  const landing = (x: number, { lands }: Thing) => {
+    const frame = frameAt(x);
+    return landingAt(film, video, lands === 'time' ? pulled(frame) : frame);
+  };
+  useDropZone(scroller, {
+    over: (x, thing) => {
+      const here = landing(x, thing);
+      setDrop(canLand(film, thing, here) ? { thing, landing: here } : null);
+    },
     leave: () => setDrop(null),
-    drop: (id, x) => {
-      const found = shots.find((s) => s.id === id);
-      const source = found && video(found.video);
-      const gap = gapAt(x);
-      if (found && source) apply('Pridať záber', (f) => insert(f, clipOf(f, found, source, toFrames(4, f.rate)), gap));
+    drop: (x, thing) => {
+      const here = landing(x, thing);
+      if (canLand(film, thing, here)) thing.put(here);
+      else say({ text: film.clips.length === 0 ? 'Najprv daj do filmu nejaké zábery.' : 'Sem sa to dať nedá.', tone: 'warn' });
     },
   });
+  const line = drop && lineOf(film, length, drop);
+  const changed = new Set(drop?.thing.lands === 'clip' ? drop.thing.onto?.(drop.landing) : []);
+  /** Before this clip a new or moved one lies. */
+  const gap = drag?.kind === 'move' ? drag.gap : drop?.thing.lands === 'gap' ? drop.landing.gap : null;
 
   const scrub = (e: Press) => {
     if (e.button !== 0) return;
@@ -290,7 +326,7 @@ export function Timeline() {
   let x = 0;
   return (
     <section
-      className={`timeline ${tall > 0 ? 'with-more' : ''} ${tall > 1 ? 'with-most' : ''} ${drawnRows.length > 0 ? 'with-graphics' : ''}`}
+      className={`timeline ${tall > 0 ? 'with-more' : ''} ${tall > 1 ? 'with-most' : ''} ${drawnRows.length > 0 ? 'with-graphics' : ''} ${drop?.thing.lands === 'music' ? 'drop-music' : ''}`}
       aria-label="Časová os"
       onWheel={onWheel}
       style={lanes}
@@ -387,14 +423,14 @@ export function Timeline() {
               const own = shot(clip.shot);
               const name = own?.subject || clip.shot || ready.find((r) => r.id === video(clip.video)?.name)?.name || '';
               const lifted = drag?.kind === 'move' && drag.ids.includes(clip.id);
-              const before = (drag?.kind === 'move' ? drag.gap : drop) === index;
+              const beside = gap === index ? 'drop-before' : gap === clips.length && index === clips.length - 1 ? 'drop-after' : '';
               return (
                 <div
                   key={clip.id}
                   role="button"
                   tabIndex={0}
                   aria-label={`Záber ${index + 1}: ${name}${marksText(clip)}`}
-                  className={`clip ${marked.includes(clip.id) ? 'chosen' : ''} ${touchedByAi.has(clip.id) ? 'by-ai' : ''} ${lifted ? 'lifted' : ''} ${before ? 'drop-before' : ''}`}
+                  className={`clip ${marked.includes(clip.id) ? 'chosen' : ''} ${touchedByAi.has(clip.id) ? 'by-ai' : ''} ${lifted ? 'lifted' : ''} ${beside} ${changed.has(clip.id) ? 'drop-on' : ''}`}
                   style={{
                     left,
                     width: frames * scale - 2,
@@ -427,9 +463,10 @@ export function Timeline() {
                 </div>
               );
             })}
+            {clips.length === 0 && <p className={`lane-hint ${gap === null ? '' : 'over'}`}>Sem potiahni zábery z knižnice vľavo.</p>}
             {drag === null && <Joins wide={(frames) => frames * scale} left={(frame) => frame * scale - 1} />}
           </div>
-          {film.music ? <MusicLane ruler={ruler} /> : <EmptyLane onAdd={() => openLibrary('music')}>Pridať hudbu</EmptyLane>}
+          {film.music ? <MusicLane ruler={ruler} /> : <EmptyLane name="music-lane" onAdd={() => openLibrary('music')}>Pridať hudbu</EmptyLane>}
           {heardRows.length > 0 ? (
             <SoundsLane ruler={ruler} rows={heardRows} />
           ) : (
@@ -444,6 +481,7 @@ export function Timeline() {
               </button>
             </div>
           )}
+          {line !== null && <i className="drop-line" style={{ transform: `translateX(${line * scale}px)` }} />}
           <Playhead wide={wide} />
         </div>
       </div>

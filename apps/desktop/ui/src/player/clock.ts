@@ -6,6 +6,7 @@ import type { Rate } from '../film/model.ts';
 export class Clock {
   frame: number;
   playing = false;
+  private readonly first: number;
   private rate: Rate = { num: 30, den: 1 };
   private length = 0;
   private started = 0;
@@ -13,7 +14,9 @@ export class Clock {
   private waiting = 0;
   private readonly listeners = new Set<() => void>();
 
-  constructor(frame = 0) {
+  /** It never goes before `first`, and begins there again after the end. */
+  constructor(frame = 0, first = 0) {
+    this.first = first;
     this.frame = frame;
   }
 
@@ -43,7 +46,7 @@ export class Clock {
 
   seek(frame: number) {
     if (Number.isNaN(frame)) return;
-    const next = Math.min(Math.max(0, this.length - 1), Math.max(0, Math.round(frame)));
+    const next = Math.max(this.first, Math.min(this.length - 1, Math.round(frame)));
     if (next === this.frame && !this.playing) return;
     this.frame = next;
     this.anchor();
@@ -52,7 +55,7 @@ export class Clock {
 
   play() {
     if (this.playing || this.length === 0) return;
-    if (this.frame >= this.length - 1) this.frame = 0;
+    if (this.frame >= this.length - 1) this.frame = this.first;
     this.playing = true;
     this.anchor();
     this.tell();

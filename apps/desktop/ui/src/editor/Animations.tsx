@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import type { TitleAnimation, TitleStyle } from '../film/model.ts';
 import { titleAnimations } from '../i18n/sk.ts';
+import type { Thing } from '../film/trial.ts';
+import { useThing } from '../ui/drag.tsx';
 import { TitleSample } from '../player/TitleLayer.tsx';
 
 const ALL = Object.keys(titleAnimations) as TitleAnimation[];
@@ -12,13 +14,18 @@ export function Animations({
   value,
   disabled = false,
   onChoose,
+  thing,
 }: {
   style: TitleStyle;
   font?: string;
-  value: TitleAnimation | null;
+  value?: TitleAnimation;
   disabled?: boolean;
-  onChoose: (animation: TitleAnimation) => void;
+  /** For a title that is there already. */
+  onChoose?: (animation: TitleAnimation) => void;
+  /** In the library: a new title that arrives like this. */
+  thing?: (animation: TitleAnimation) => Thing;
 }) {
+  const handle = useThing();
   const [moving, setMoving] = useState<TitleAnimation | null>(null);
   return (
     <div className="animations" role="group" aria-label="Animácia nápisu">
@@ -27,9 +34,9 @@ export function Animations({
           key={one}
           type="button"
           aria-label={titleAnimations[one]}
-          aria-pressed={one === value}
+          aria-pressed={thing ? undefined : one === value}
           disabled={disabled}
-          onClick={() => onChoose(one)}
+          {...(thing ? handle(thing(one)) : { onClick: () => onChoose?.(one) })}
           onPointerEnter={() => setMoving(one)}
           onPointerLeave={() => setMoving(null)}
           onFocus={() => setMoving(one)}

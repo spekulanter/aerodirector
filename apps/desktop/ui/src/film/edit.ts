@@ -125,7 +125,7 @@ export function split(film: Film, frame: number, video: (id: number) => Video | 
 }
 
 /** The middle of a shot as a clip of at most `most` frames. */
-export function clipOf(film: Film, shot: Shot, video: Video, most: number): Clip {
+export function clipOf(film: Film, shot: Pick<Shot, 'id' | 'video' | 'from' | 'frames'>, video: Video, most: number): Clip {
   const room = Math.floor((shot.frames * film.rate.num * video.rate.den) / (video.rate.num * film.rate.den));
   const frames = Math.max(SHORTEST, Math.min(most, room));
   const spare = Math.max(0, shot.frames - usedFrames(film, video, frames, 100));

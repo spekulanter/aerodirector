@@ -90,6 +90,8 @@ pub struct IntroCard {
     pub sizes: Vec<SizeCard>,
     /// Added by the person, with pictures and a small video of its own.
     pub own: Option<OwnCard>,
+    /// The video itself, when it is on this computer.
+    pub file: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -138,6 +140,13 @@ impl Studio {
             .intros()
             .into_iter()
             .map(|i| IntroCard {
+                file: match &i.source {
+                    Source::File(path) => Some(text(path)),
+                    Source::Ready(file) if self.ready_here(file) => {
+                        Some(text(&self.ready_path(file)))
+                    }
+                    Source::Ready(_) | Source::Away => None,
+                },
                 own: list.own.iter().find(|o| o.id == i.id).map(|o| {
                     let (pictures, preview) = self.own_pictures(&o.id);
                     OwnCard {

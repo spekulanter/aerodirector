@@ -3,14 +3,14 @@
     { "id": "mode", "name": "Rýchly strih a Štúdio", "in": ["quick", "studio"], "what": "Dva pohľady na ten istý film. V Rýchlom strihu ho appka zloží za teba, v Štúdiu si doladíš každý detail. Prepínať môžeš kedykoľvek, o nič neprídeš." },
     { "id": "undo", "name": "Späť a Znova", "in": ["quick", "studio"], "what": "Vráti poslednú zmenu, tvoju aj od AI. Skúšať môžeš čokoľvek, vždy sa dá vrátiť." },
     { "id": "export", "name": "Exportovať", "in": ["quick", "studio"], "what": "Uloží hotové video do počítača. Tu si vyberieš rozlíšenie, kvalitu a tvar obrazu." },
-    { "id": "player", "name": "Prehrávač", "in": ["quick", "studio"], "what": "Tu vidíš film tak, ako bude vyzerať. Medzerník ho pustí a zastaví, šípky posúvajú po obrázkoch." },
-    { "id": "shots", "name": "Zábery", "in": ["quick"], "what": "Appka prešla tvoje videá a vybrala z nich najlepšie miesta. Do filmu ich nemusíš dávať ručne. Ak chceš, klikni na záber na plus alebo ho potiahni do filmu." },
+    { "id": "player", "name": "Prehrávač", "in": ["quick", "studio"], "what": "Tu vidíš film tak, ako bude vyzerať. Medzerník ho pustí a zastaví, šípky posúvajú po obrázkoch. Prehrajú sa tu aj veci z knižnice, vtedy je hore nápis Ukážka." },
+    { "id": "shots", "name": "Zábery", "in": ["quick"], "what": "Appka prešla tvoje videá a vybrala z nich najlepšie miesta. Do filmu ich nemusíš dávať ručne. Klik záber prehrá, a ak ho vo filme chceš, potiahni ho tam myšou." },
     { "id": "strip", "name": "Film", "in": ["quick"], "what": "Toto je tvoj film od začiatku po koniec, každý obrázok je jeden záber. Ťahaním sa v ňom pohybuješ, kliknutím záber vyberieš. Krúžok medzi zábermi mení prechod." },
     { "id": "styles", "name": "Štýl", "in": ["quick"], "what": "Šablóny strihu, nie sú to časti filmu. Každá strihá inak: pokojne, svižne, do rytmu. Vyber jednu, alebo to nechaj na AI." },
     { "id": "wishes", "name": "Možnosti", "in": ["quick"], "what": "Stačí dĺžka a hudba. Pod Viac možností je tempo, efekty, zvuky na strihoch, intro, záver, titulok, dátum a podpis. Nič z toho nemusíš meniť." },
     { "id": "make", "name": "Vytvoriť", "in": ["quick"], "what": "Jedným kliknutím zloží celý film zo záberov, podľa štýlu a možností vedľa. Keď sa ti nepáči, klikni znova a vyjde iný." },
     { "id": "director", "name": "Režisér", "in": ["quick", "studio"], "what": "Sem píšeš AI vlastnými slovami, čo chceš: aký film, čo skrátiť, akú hudbu. Aj keď niečo nevieš nájsť, spýtaj sa tu." },
-    { "id": "library", "name": "Knižnica", "in": ["studio"], "what": "Odtiaľto berieš všetko, čo sa dá do filmu vložiť. Vľavo vyberieš druh a vedľa neho klikneš na to, čo chceš." },
+    { "id": "library", "name": "Knižnica", "in": ["studio"], "what": "Odtiaľto berieš všetko, čo sa dá do filmu vložiť. Klik vec len prehrá vo veľkom prehrávači. Do filmu ju dáš tak, že ju potiahneš myšou na časovú os." },
     { "id": "tools", "name": "Nástroje osi", "in": ["studio"], "what": "Rozdeliť záber, kopírovať, vložiť, odstrániť. Magnet prichytáva strihy na rytmus hudby, vpravo je priblíženie osi." },
     { "id": "row-titles", "name": "Nápisy", "in": ["studio"], "row": true, "what": "Názov filmu a texty v obraze. Ťahaním ich posunieš, ťahaním za kraj predĺžiš." },
     { "id": "row-graphics", "name": "Grafika", "in": ["studio"], "row": true, "what": "Značky, šípky a popisy, ktoré sa držia miesta v obraze." },
@@ -63,7 +63,7 @@
     {
       "id": "add-shot", "group": 1, "ask": "Pridať záber do filmu", "words": "video vlozit klip dalsi",
       "steps": [
-        { "place": "library", "open": { "library": "shots" }, "do": "Tu sú všetky zábery. Prejdi myšou ponad obrázok a uvidíš, čo na ňom je." },
+        { "place": "library", "open": { "library": "shots" }, "do": "Tu sú všetky zábery. Klikni na záber a prehrá sa vo veľkom prehrávači." },
         { "place": "row-video", "do": "Potiahni záber sem, na miesto, kde má byť." }
       ]
     },
@@ -99,8 +99,8 @@
     {
       "id": "own-music", "group": 2, "ask": "Pridať vlastnú hudbu", "words": "pesnicka skladba mp3 audio",
       "steps": [
-        { "place": "library", "open": { "library": "music" }, "do": "Daj Pridať vlastnú a vyber súbor. Potom klikni na plus pri skladbe a pôjde do filmu." },
-        { "place": "row-music", "do": "Tu ju uvidíš. Hlasitosť zmeníš ťahaním čiary." }
+        { "place": "library", "open": { "library": "music" }, "do": "Daj Pridať vlastnú a vyber súbor. Kliknutím si skladbu vypočuješ." },
+        { "place": "row-music", "do": "Potiahni skladbu sem. Hlasitosť potom zmeníš ťahaním čiary." }
       ]
     },
     {
@@ -120,15 +120,15 @@
     {
       "id": "accents", "group": 2, "ask": "Pridať švihy a údery na strihy", "words": "whoosh naraz zvuky strihu narast",
       "steps": [
-        { "place": "library", "open": { "library": "accents" }, "do": "Trojuholník zvuk prehrá, kliknutie na názov ho dá na najbližší strih." },
-        { "place": "row-sounds", "do": "Tu ich uvidíš fialovou a môžeš ich posunúť alebo zmazať." }
+        { "place": "library", "open": { "library": "accents" }, "do": "Klikni na zvuk a vypočuješ si ho." },
+        { "place": "row-sounds", "do": "Potiahni ho na strih na časovej osi. Tu ho uvidíš fialovou a môžeš ho posunúť alebo zmazať." }
       ]
     },
     {
       "id": "title", "group": 3, "ask": "Pridať názov, titulok alebo nápis", "words": "titulok text pismo font datum nadpis animacia ozdoba ornament peciatka ram zaverecne titulky posunut",
       "steps": [
-        { "place": "library", "open": { "library": "titles" }, "do": "Klikni na titulok s ozdobou alebo na jednoduchý nápis. Pod myšou sa ti prehrá." },
-        { "place": "row-titles", "do": "Nápis pribudne tu, na mieste prehrávača." },
+        { "place": "library", "open": { "library": "titles" }, "do": "Klikni na titulok s ozdobou alebo na jednoduchý nápis a uvidíš ho vo svojom filme." },
+        { "place": "row-titles", "do": "Potiahni ho sem, na miesto, kde sa má ukázať." },
         { "place": "side", "open": { "side": "properties" }, "do": "Tu prepíšeš text, dátum, veľkosť, farbu aj trvanie. V obraze ho chytíš myšou a posunieš, kam chceš." }
       ]
     },
@@ -150,7 +150,7 @@
     {
       "id": "graphics", "group": 3, "ask": "Označiť miesto v obraze", "words": "sipka grafika popis kruh trasa znacka vzdialenost",
       "steps": [
-        { "place": "library", "open": { "library": "graphics" }, "do": "Vyber značku, napríklad šípku alebo popis miesta." },
+        { "place": "library", "open": { "library": "graphics" }, "do": "Vyber značku, napríklad šípku alebo popis miesta, a potiahni ju na záber na časovej osi." },
         { "place": "player", "do": "Klikni v obraze na miesto. Značka sa ho bude držať, aj keď sa dron hýbe." }
       ]
     },
@@ -167,21 +167,20 @@
     {
       "id": "effects", "group": 4, "ask": "Pridať efekt, zoom alebo pohyb", "words": "priblizenie miniatura svetlo hotove efekty",
       "steps": [
-        { "place": "row-video", "open": { "clip": true }, "do": "Klikni na záber, na ktorý má efekt ísť." },
-        { "place": "library", "open": { "library": "effects", "clip": true }, "do": "Podíď myšou na efekt a uvidíš ho na svojom zábere. Kliknutím ho použiješ." }
+        { "place": "library", "open": { "library": "effects", "clip": true }, "do": "Klikni na efekt a uvidíš ho na svojom zábere." },
+        { "place": "row-video", "do": "Potiahni ho na záber, na ktorý má ísť. Prechod potiahni na strih medzi zábermi." }
       ]
     },
     {
       "id": "closer", "group": 4, "ask": "Priblížiť na jedno miesto v obraze", "words": "zoom na dom auto cloveka vybrane miesto kamera detail",
       "steps": [
-        { "place": "row-video", "open": { "clip": true }, "do": "Klikni na záber." },
-        { "place": "library", "open": { "library": "effects", "clip": true }, "do": "Pod Zoom vyber Na vybrané miesto." },
+        { "place": "library", "open": { "library": "effects", "clip": true }, "do": "Pod Zoom nájdeš Na vybrané miesto. Potiahni ho na záber na časovej osi." },
         { "place": "player", "do": "Rámik v obraze potiahni na miesto, ťahaním za roh nastavíš, ako veľmi sa priblíži." }
       ]
     },
     {
       "id": "intro", "group": 4, "ask": "Pridať intro alebo záver", "words": "zaciatok koniec dron uvod vlastne intro",
-      "steps": [{ "place": "library", "open": { "library": "intros" }, "do": "Hore vyber Na začiatok alebo Na koniec. Trojuholník prehrá ukážku, kliknutie na obrázok ho dá do filmu. Dole pridáš aj vlastné z videa." }]
+      "steps": [{ "place": "library", "open": { "library": "intros" }, "do": "Hore vyber Na začiatok alebo Na koniec. Klikni a intro sa prehrá. Do filmu ho dáš potiahnutím na časovú os. Dole pridáš aj vlastné z videa." }]
     },
     {
       "id": "sizes", "group": 5, "ask": "Zväčšiť alebo zmenšiť časť obrazovky", "words": "okraj panel sirka vyska posunut roztiahnut miesto velkost rozlozenie",

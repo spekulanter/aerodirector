@@ -4,6 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Recipe } from '../film/effects.ts';
+import type { Thing } from '../film/trial.ts';
+import { useThing } from '../ui/drag.tsx';
 import { placed, progress, toFrames } from '../film/model.ts';
 import type { Clip, Film } from '../film/model.ts';
 import { NO_ADJUST } from '../player/grade.ts';
@@ -124,7 +126,8 @@ function Preview({ pictures, recipe, moving, rest }: { pictures: Pictures; recip
   return <canvas ref={canvas} width={WIDTH} height={HEIGHT} aria-hidden="true" />;
 }
 
-/** One effect: it moves under the pointer, a click puts it into the film. */
+/** One effect: it moves under the pointer. For a chosen cut a click uses it;
+ * in the library it is a thing to look at and to drag. */
 export function Tile({
   name,
   note,
@@ -136,6 +139,7 @@ export function Tile({
   chosen,
   disabled,
   onUse,
+  thing,
 }: {
   name: string;
   note?: string;
@@ -146,16 +150,18 @@ export function Tile({
   rest?: number;
   chosen?: boolean;
   disabled: boolean;
-  onUse: () => void;
+  onUse?: () => void;
+  thing?: Thing;
 }) {
   const [moving, setMoving] = useState(false);
+  const handle = useThing();
   return (
     <button
       type="button"
       className="effect"
-      {...(chosen === undefined ? {} : { role: 'radio', 'aria-checked': chosen })}
+      {...(thing ? { 'data-now': chosen } : chosen === undefined ? {} : { role: 'radio', 'aria-checked': chosen })}
       disabled={disabled}
-      onClick={onUse}
+      {...(thing ? handle(thing) : { onClick: onUse })}
       onPointerEnter={() => setMoving(true)}
       onPointerLeave={() => setMoving(false)}
       onFocus={() => setMoving(true)}

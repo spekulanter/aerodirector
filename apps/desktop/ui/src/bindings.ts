@@ -1833,7 +1833,11 @@ sizes: SizeCard[];
 /**
  * Added by the person, with pictures and a small video of its own.
  */
-own: OwnCard | null }
+own: OwnCard | null;
+/**
+ * The video itself, when it is on this computer.
+ */
+file: string | null }
 /**
  * What the person sees of the fetching.
  */

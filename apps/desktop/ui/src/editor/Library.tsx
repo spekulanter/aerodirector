@@ -4,11 +4,12 @@ import { AudioLines, Clapperboard, Film as FilmIcon, MapPin, Music, Sparkles, Ty
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { DirectorState } from '../ai/Director.tsx';
 import type { MusicOrder } from '../ai/MusicWindow.tsx';
-import { addTitle, arriving, changeTitle } from '../film/edit.ts';
-import type { LibraryPart, OwnTitle, Title, TitleAnimation, TitleStyle } from '../film/model.ts';
-import { clipAt, filmFrames } from '../film/model.ts';
+import { addTitle } from '../film/edit.ts';
+import type { Film, LibraryPart, OwnTitle, TitleStyle } from '../film/model.ts';
+import { clipAt, filmFrames, musicSpan, toFrames } from '../film/model.ts';
 import { decorated, DECORS, filmedTexts, inThisFilm, THEMES } from '../film/titles.ts';
 import type { Decor } from '../film/titles.ts';
+import type { Thing } from '../film/trial.ts';
 import { Animations } from './Animations.tsx';
 import { Decors } from './Decors.tsx';
 import { Faces } from './Faces.tsx';
@@ -18,53 +19,64 @@ import { IntrosTab } from './Intros.tsx';
 import { MusicTab } from './Music.tsx';
 import { SoundsTab } from './Sounds.tsx';
 import { ShotList } from '../quick/ShotList.tsx';
-import { t, titleStyles } from '../i18n/sk.ts';
+import { t, titleAnimations, titleStyles } from '../i18n/sk.ts';
+import { useThing } from '../ui/drag.tsx';
 import { IconButton } from '../ui/parts.tsx';
 
 function TitleTab() {
-  const { apply, clock, select, selected, film, videos, shot, ownTitles, keepTitle } = useFilm();
-  // Titles with decorations come in a way of their own.
-  const plain = film.titles.find((title) => title.id === selected && title.decor === 'none');
+  const { apply, clock, select, film, video, videos, shot, ownTitles, keepTitle } = useFilm();
+  const handle = useThing();
   const days = filmedTexts(film, videos);
-  const add = (style: TitleStyle, animation: TitleAnimation = 'own', more: Partial<Title> = {}, at = clock.frame) =>
-    apply('Pridať nápis', (f) => {
-      const made = addTitle(f, at, style, animation, more);
-      if (made) select(made.id);
-      return made?.film ?? null;
-    });
   const picture = shot(clipAt(film, clock.frame)?.clip.shot ?? film.clips[0]?.shot ?? null)?.pictures[1];
-  const decorate = (decor: Decor) => {
-    const more = decorated(decor, film, videos);
+  const none = film.clips.length === 0;
+  /** A new title in the film that begins about there. */
+  type Make = (f: Film, at: number) => { film: Film; id: string } | null;
+  const thingOf = (key: string, name: string, make: Make): Thing => {
+    const placeIn = (made: ReturnType<Make>) => made?.film.titles.find((title) => title.id === made.id);
+    return {
+      key: `title:${key}`,
+      name,
+      lands: 'time',
+      look: () => {
+        // On the footage: an opening has no words.
+        const made = make(film, Math.max(clock.frame, musicSpan(film, video).from));
+        const title = placeIn(made);
+        return made && title ? { film: made.film, from: title.at, to: title.at + title.frames } : null;
+      },
+      put: ({ frame }) => {
+        let at = frame;
+        apply('Pridať nápis', (f) => {
+          const made = make(f, frame);
+          const title = placeIn(made);
+          if (!made || !title) return null;
+          select(made.id);
+          // By its middle all of it has arrived.
+          at = title.at + Math.floor(title.frames / 2);
+          return made.film;
+        });
+        clock.seek(at);
+      },
+    };
+  };
+  const simple = (style: TitleStyle) => thingOf(`style:${style}`, titleStyles[style], (f, at) => addTitle(f, at, style));
+  const decorate = (decor: Decor) =>
     // Closing titles go to the end by themselves.
-    const last = decor.id === 'credits' ? addTitle(film, filmFrames(film), decor.style, 'own', more) : null;
-    const at = last?.film.titles.find((title) => title.id === last.id)?.at ?? clock.frame;
-    add(decor.style, 'own', more, at);
-    clock.seek(at);
-    clock.play();
-  };
-  const addOwn = (own: OwnTitle) => {
-    const { ms, ...title } = inThisFilm(own, film, videos);
-    add(title.style, title.animation, { ...title, frames: Math.round((ms * film.rate.num) / film.rate.den / 1000) });
-    clock.play();
-  };
-  const animate = (animation: TitleAnimation) => {
-    if (plain) apply('Animácia nápisu', (f) => changeTitle(f, plain.id, arriving(plain, animation)));
-    else add('cinematic', animation);
-    // Near the end of the film a new one begins sooner than the player stands.
-    const made = plain ? null : addTitle(film, clock.frame, 'cinematic', animation);
-    clock.seek((plain ?? made?.film.titles.find((title) => title.id === made.id))?.at ?? clock.frame);
-    clock.play();
-  };
+    thingOf(`decor:${decor.id}`, decor.name, (f, at) => addTitle(f, decor.id === 'credits' ? filmFrames(f) : at, decor.style, 'own', decorated(decor, f, videos)));
+  const own = (title: OwnTitle) =>
+    thingOf(`own:${title.text}`, title.text, (f, at) => {
+      const { ms, ...rest } = inThisFilm(title, f, videos);
+      return addTitle(f, at, rest.style, rest.animation, { ...rest, frames: toFrames(ms / 1000, f.rate) });
+    });
   return (
     <div className="library-body">
-      <p className="hint">Titulok sa vloží tam, kde stojí prehrávač. Text zmeníš vpravo a myšou ho v obraze posunieš, kam chceš.</p>
+      <p className="hint">Klikni a titulok sa ukáže vo filme. Potiahni ho na časovú os a vpravo mu zmeníš text, v obraze ho myšou posunieš.</p>
       {ownTitles.length > 0 && (
         <>
           <h3>Moje titulky</h3>
           <div className="title-cards own">
             {ownTitles.map((title) => (
               <div key={title.text}>
-                <button type="button" className={`face ${title.style}`} disabled={film.clips.length === 0} onClick={() => addOwn(title)}>
+                <button type="button" className={`face ${title.style}`} disabled={none} {...handle(own(title))}>
                   <b style={title.font ? { fontFamily: `"${title.font}"` } : undefined}>{title.text}</b>
                   <span>{DECORS.find((d) => d.id === title.decor)?.name ?? titleStyles[title.style]}</span>
                 </button>
@@ -77,11 +89,11 @@ function TitleTab() {
         </>
       )}
       <h3>Titulky s ozdobami</h3>
-      <Decors picture={picture} disabled={film.clips.length === 0} onChoose={decorate} />
+      <Decors picture={picture} disabled={none} thing={decorate} />
       <h3>Jednoduché nápisy</h3>
       <div className="title-cards">
         {(Object.keys(titleStyles) as TitleStyle[]).map((style) => (
-          <button key={style} type="button" className={`face ${style}`} disabled={film.clips.length === 0} onClick={() => add(style)}>
+          <button key={style} type="button" className={`face ${style}`} disabled={none} {...handle(simple(style))}>
             <b>Leto pri vode</b>
             <span>{titleStyles[style]}</span>
           </button>
@@ -89,28 +101,25 @@ function TitleTab() {
       </div>
       <h3>Tematické písma</h3>
       <Faces
-        value={null}
         only={THEMES.filter((theme) => theme.font)}
-        disabled={film.clips.length === 0}
-        onChoose={({ style, font }) => add(style, 'own', { font })}
+        disabled={none}
+        thing={({ id, name, style, font }) => thingOf(`font:${id}`, name, (f, at) => addTitle(f, at, style, 'own', { font }))}
       />
       {days.length > 0 && (
         <div className="days">
           <span>Dátum natočenia</span>
           {days.map((day) => (
-            <button key={day} type="button" disabled={film.clips.length === 0} onClick={() => add('caption', 'typing', { text: day })}>
+            <button key={day} type="button" disabled={none} {...handle(thingOf(`day:${day}`, day, (f, at) => addTitle(f, at, 'caption', 'typing', { text: day })))}>
               {day}
             </button>
           ))}
         </div>
       )}
-      <h3>{plain ? `Animácia nápisu ${plain.text}` : 'Nápis s animáciou'}</h3>
+      <h3>Nápis s animáciou</h3>
       <Animations
-        style={plain?.style ?? 'cinematic'}
-        font={plain?.font}
-        value={plain?.animation ?? null}
-        disabled={film.clips.length === 0}
-        onChoose={animate}
+        style="cinematic"
+        disabled={none}
+        thing={(animation) => thingOf(`way:${animation}`, titleAnimations[animation], (f, at) => addTitle(f, at, 'cinematic', animation))}
       />
     </div>
   );

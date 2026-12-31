@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
-import { Check, FileVideo, FolderOpen, Plus, TriangleAlert } from 'lucide-react';
+import { Check, FileVideo, FolderOpen, TriangleAlert } from 'lucide-react';
 import { runningJobs, useFilm } from '../film/FilmProvider.tsx';
 import type { Shot } from '../film/model.ts';
 import { clipOf, insert } from '../film/edit.ts';
-import { clipAt } from '../film/model.ts';
+import { placed, toFrames } from '../film/model.ts';
+import { lookAtShot } from '../film/trial.ts';
+import type { Thing } from '../film/trial.ts';
 import { secondsText } from '../player/clock.ts';
-import { dragShot } from '../ui/drag.tsx';
+import { useThing } from '../ui/drag.tsx';
 import { IconButton, Segment, Stars } from '../ui/parts.tsx';
 import { moves, problems, shotsText, t, videosText } from '../i18n/sk.ts';
 
@@ -16,11 +18,32 @@ function byWorth(a: Shot, b: Shot): number {
   return b.rating - a.rating || b.quality - a.quality || a.video - b.video || a.from - b.from;
 }
 
-export function ShotTile({ shot, used, onAdd }: { shot: Shot; used: boolean; onAdd: () => void }) {
-  const { rate, video } = useFilm();
+/** Seconds of a shot that go into the film. */
+const PART = 4;
+
+function ShotTile({ shot, used }: { shot: Shot; used: boolean }) {
+  const { film, desk, clock, rate, video, apply, select } = useFilm();
+  const handle = useThing();
   const [at, setAt] = useState(1);
   const own = video(shot.video);
   const about = shot.subject || moves[shot.move];
+  const thing: Thing = {
+    key: `shot:${shot.id}`,
+    name: about,
+    picture: shot.pictures[at],
+    lands: 'gap',
+    look: () => (own ? lookAtShot(film, shot, own) : null),
+    put: ({ gap }) => {
+      if (!own) return;
+      apply('Pridať záber', (f) => {
+        const clip = clipOf(f, shot, own, toFrames(PART, f.rate));
+        select(clip.id);
+        return insert(f, clip, gap);
+      });
+      const there = placed(desk.film)[gap];
+      if (there) clock.seek(there.at + Math.floor(there.clip.frames / 3));
+    },
+  };
   return (
     <article
       className={`shot ${used ? 'used' : ''} ${shot.rating === 1 ? 'out' : ''}`}
@@ -31,7 +54,7 @@ export function ShotTile({ shot, used, onAdd }: { shot: Shot; used: boolean; onA
       }}
       onMouseLeave={() => setAt(1)}
     >
-      <div className="shot-picture" onPointerDown={(e) => dragShot(e, shot.id, shot.pictures[at])}>
+      <button type="button" className="shot-picture" aria-label={`Záber: ${about}`} {...handle(thing)}>
         {shot.pictures[at] && <img src={shot.pictures[at]} alt="" loading="lazy" draggable={false} />}
         {used && (
           <span className="shot-used">
@@ -44,10 +67,7 @@ export function ShotTile({ shot, used, onAdd }: { shot: Shot; used: boolean; onA
           </span>
         )}
         <span className="shot-length">{own && secondsText(shot.frames, own.rate)}</span>
-        <button type="button" className="shot-add" onPointerDown={(e) => e.stopPropagation()} onClick={onAdd} aria-label={`Pridať do filmu: ${about}`}>
-          <Plus />
-        </button>
-      </div>
+      </button>
       <p title={about}>{about}</p>
       <Stars value={shot.rating} onChange={(stars) => rate(shot.id, stars)} />
     </article>
@@ -55,7 +75,7 @@ export function ShotTile({ shot, used, onAdd }: { shot: Shot; used: boolean; onA
 }
 
 export function ShotList({ onBring }: { onBring: (paths: string[]) => void }) {
-  const { engine, shots, film, videos: all, video, apply, clock, select, analysing, jobs } = useFilm();
+  const { engine, shots, film, videos: all, analysing, jobs } = useFilm();
   const videos = all.filter((v) => v.role === 'footage');
   const bringing = runningJobs(jobs).some((job) => job.kind === 'Import');
   const [filter, setFilter] = useState<Filter>('best');
@@ -66,17 +86,6 @@ export function ShotList({ onBring }: { onBring: (paths: string[]) => void }) {
     if (filter === 'all') return shots;
     return sorted.filter((s) => s.rating !== 1 && s.quality >= 80).slice(0, 40);
   }, [shots, filter, used]);
-
-  const add = (shot: Shot) => {
-    const source = video(shot.video);
-    if (!source) return;
-    const here = clipAt(film, clock.frame);
-    apply('Pridať záber', (f) => {
-      const clip = clipOf(f, shot, source, Math.round((4 * f.rate.num) / f.rate.den));
-      select(clip.id);
-      return insert(f, clip, here ? here.index + 1 : 0);
-    });
-  };
 
   return (
     <section className="shots" aria-label={t.shots} data-help="shots">
@@ -113,9 +122,10 @@ export function ShotList({ onBring }: { onBring: (paths: string[]) => void }) {
       {!bringing && analysing === 0 && videos.length === 0 && (
         <p className="hint shots-news">Potiahni sem videá alebo priečinok z dronu.</p>
       )}
+      {listed.length > 0 && <p className="hint shots-news">Klikni a záber sa prehrá. Do filmu ho potiahni myšou.</p>}
       <div className="shots-grid">
         {listed.map((s) => (
-          <ShotTile key={s.id} shot={s} used={used.has(s.id)} onAdd={() => add(s)} />
+          <ShotTile key={s.id} shot={s} used={used.has(s.id)} />
         ))}
       </div>
     </section>

@@ -3,6 +3,8 @@ import type { CSSProperties } from 'react';
 import type { Title } from '../film/model.ts';
 import { COLORS, FONTS, isFontName, THEMES } from '../film/titles.ts';
 import type { Theme } from '../film/titles.ts';
+import type { Thing } from '../film/trial.ts';
+import { useThing } from '../ui/drag.tsx';
 
 /** Its letters are about as tall as those of the other tiles. */
 const themeFont = (font: string): CSSProperties | undefined =>
@@ -25,24 +27,29 @@ export function Faces({
   only = THEMES,
   disabled = false,
   onChoose,
+  thing,
 }: {
-  value: Pick<Title, 'style' | 'font'> | null;
+  value?: Pick<Title, 'style' | 'font'>;
   only?: Theme[];
   disabled?: boolean;
-  onChoose: (theme: Theme) => void;
+  /** For a title that is there already. */
+  onChoose?: (theme: Theme) => void;
+  /** In the library: a new title in this font. */
+  thing?: (theme: Theme) => Thing;
 }) {
+  const handle = useThing();
   return (
-    <div className="faces" role="radiogroup" aria-label="Štýl písma">
+    <div className="faces" role={thing ? 'group' : 'radiogroup'} aria-label="Štýl písma">
       {only.map((theme) => (
         <button
           key={theme.id}
           type="button"
-          role="radio"
-          aria-checked={value !== null && theme.style === value.style && theme.font === value.font}
+          {...(thing
+            ? handle(thing(theme))
+            : { role: 'radio', 'aria-checked': theme.style === value?.style && theme.font === value.font, onClick: () => onChoose?.(theme) })}
           className={theme.font ? 'face theme' : `face ${theme.style}`}
           style={themeFont(theme.font)}
           disabled={disabled}
-          onClick={() => onChoose(theme)}
         >
           {theme.name}
         </button>

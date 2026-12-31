@@ -85,6 +85,7 @@ const READY: Ready[] = (
     { quality: '4k', bytes: 20_000_000, here: r.id.startsWith('makro') },
   ],
   own: null,
+  file: null,
 }));
 const READY_FROM = 9000;
 const SECONDS: Record<string, number> = { zobjektivu3: 8.4, kufrik3: 8.3, pristatie3: 7.6, dozapadu3: 8.4, makro3: 19.88, makro3b: 30.97, makro8mini: 31.27, makro8se: 31.27 };
@@ -453,7 +454,7 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP, only?: 'gpt'
       await wait(900, stop.signal);
       const pictures = [0, 1, 2, 3].map((n) => `intros/svetlo-${n}.jpg`);
       const own = { pictures, preview: 'intros/svetlo.mp4', milliseconds: 6500, quality: '2k' as const, title: about.title };
-      ready = [...ready, { id: `own${ready.length}`, about: '', name: about.name, role: about.role, drone: null, sizes: [], own }];
+      ready = [...ready, { id: `own${ready.length}`, about: '', name: about.name, role: about.role, drone: null, sizes: [], own, file: null }];
     },
     changeReady: (id, about) => {
       ready = ready.map((r) => (r.id === id && r.own ? { ...r, name: about.name, role: about.role, own: { ...r.own, title: about.title } } : r));
