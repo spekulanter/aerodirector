@@ -21,9 +21,9 @@ const RATE: f32 = SAMPLE_RATE as f32;
 const TAIL_MS: u32 = 450;
 /// A key comes up this long after it went down.
 const UP: f32 = 0.072;
-/// The loudest moment, about 11 decibels under the loudest there is: heard over
-/// music, never in front of it.
-const PEAK: f32 = 0.28;
+/// The loudest moment, about 17 decibels under the loudest there is: noticed
+/// under music, never in front of it.
+const PEAK: f32 = 0.14;
 
 /// How long the sound of these keys is.
 pub fn keys_ms(strokes: &[Stroke]) -> u32 {
@@ -121,9 +121,9 @@ mod tests {
         assert!(loud(0, 1650) <= PEAK);
         for stroke in strokes {
             let at = stroke.at_ms as usize;
-            assert!(loud(at, at + 12) > 0.05, "{stroke:?}");
+            assert!(loud(at, at + 12) > PEAK / 4.0, "{stroke:?}");
         }
-        assert!(loud(1000, 1199) < 0.003, "{}", loud(1000, 1199));
+        assert!(loud(1000, 1199) < PEAK / 60.0, "{}", loud(1000, 1199));
         assert_eq!(keys_ms(&strokes), 1650);
         assert!(render_keys(&[]).len() == 44);
     }
