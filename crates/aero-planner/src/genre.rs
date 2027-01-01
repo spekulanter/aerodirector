@@ -33,15 +33,16 @@ impl Genre {
     /// The words for a new track, with what the person adds.
     pub fn words(&self, wish: &str) -> String {
         let (from, to) = self.tempo;
+        self.words_at(u32::midpoint(from, to), wish)
+    }
+
+    /// The same with a tempo, in beats per minute.
+    pub fn words_at(&self, bpm: u32, wish: &str) -> String {
         let own = match wish.trim() {
             "" => String::new(),
             wish => format!(" Above all: {wish}"),
         };
-        format!(
-            "{} About {} beats per minute.{own}",
-            self.brief,
-            u32::midpoint(from, to)
-        )
+        format!("{} About {bpm} beats per minute.{own}", self.brief)
     }
 }
 

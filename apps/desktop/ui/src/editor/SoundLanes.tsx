@@ -21,6 +21,7 @@ import {
   stretches,
   stretchSound,
 } from '../film/sounds.ts';
+import { nameIn } from '../film/tracks.ts';
 import type { Heard } from '../film/sounds.ts';
 import { levelText, t } from '../i18n/sk.ts';
 import { clockText } from '../player/clock.ts';
@@ -177,7 +178,7 @@ export function MusicLane({ ruler }: { ruler: Ruler }) {
     <div className="lane music-lane">
       <div className="music-block" style={{ left: span.from * ruler.scale, width: wide }}>
         {stretches(music, long).map((s) => {
-          const name = s.file === null ? 'Ticho' : s.file.replace(/\.\w+$/, '');
+          const name = s.file === null ? 'Ticho' : nameIn(film.name, s.file);
           return (
             <div
               key={s.index}
@@ -292,7 +293,7 @@ export function SoundsLane({ ruler, rows }: { ruler: Ruler; rows: InRow[] }) {
           >
             {(sound.place.kind === 'moment' || ofEdit) && item && (
               <Wave
-                track={{ file: item.file, url: null, bpm: 0, milliseconds: item.milliseconds, beats: [], firstBar: 0, peak: 0, wave: item.wave }}
+                track={{ file: item.file, url: null, bpm: 0, milliseconds: item.milliseconds, beats: [], firstBar: 0, peak: 0, wave: item.wave, origin: 'own', came: 0 }}
                 start={sound.start}
                 span={h.length}
               />

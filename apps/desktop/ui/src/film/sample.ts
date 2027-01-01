@@ -110,6 +110,8 @@ export function sample(): Loaded {
       firstBar: 0,
       peak: 62_608,
       wave: Array.from({ length: 480 }, (_, i) => Math.round(30 + 45 * Math.exp(-(((i - 205) / 90) ** 2)) + 12 * Math.abs(Math.sin(i * 1.7)))),
+      origin: 'own',
+      came: 0,
     },
   ];
   const act = (name: string, share: number, beats: number[], peak = false) => ({ name, share, beats, peak });

@@ -30,6 +30,7 @@ mod graphics;
 mod intros;
 mod jobs;
 mod mcp;
+mod music_wish;
 mod musicgen;
 mod places;
 mod sounds;
@@ -657,7 +658,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         crew::crew_ask,
         crew::crew_review,
         crew::crew_stop,
-        crew::crew_music,
+        music_wish::crew_music,
         eleven::eleven_set_key,
         crew::crew_sign_in,
         crew::crew_open,

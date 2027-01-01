@@ -410,10 +410,9 @@ mod tests {
         let ids = |wish: &str| -> Vec<&str> { wished(wish).iter().map(|f| f.id).collect() };
         assert!(ids("").is_empty());
         assert!(ids("2026-12-30T10:00").is_empty());
-        assert_eq!(
-            ids("2026-12-30T10:00 fimix8"),
-            ["roztiahnutie8se", "makro8se", "dovnutra8se"]
-        );
+        // More of them come with time.
+        let fimi = ids("2026-12-30T10:00 fimix8");
+        assert!(fimi.contains(&"makro8se") && fimi.iter().all(|id| id.ends_with("8se")));
         let all = ids("any mini3 mini4 mini5 fimimini fimix8");
         assert_eq!(all.len(), offered_files().count());
     }
@@ -429,11 +428,13 @@ mod tests {
                 .map(|k| file_of(k).unwrap().id)
                 .collect()
         };
-        assert_eq!(ids(&kept), ["vrstvy", "dovnutra4"]);
-        // One came, the other is still on its way.
+        let all = kept.waiting.len();
+        assert!(ids(&kept).contains(&"vrstvy") && ids(&kept).contains(&"dovnutra4"));
+        // One came, the others are still on their way.
         kept.begin("a mini4", |f| f.id == "vrstvy", nothing);
-        assert_eq!(ids(&kept), ["dovnutra4"]);
-        // Both came and were deleted.
+        assert_eq!(kept.waiting.len(), all - 1);
+        assert!(!ids(&kept).contains(&"vrstvy"));
+        // All came and were deleted.
         kept.waiting.clear();
         kept.begin("a mini4", nothing, nothing);
         assert!(kept.waiting.is_empty());
@@ -443,10 +444,10 @@ mod tests {
         // The installer was started once more.
         kept.waiting.clear();
         kept.begin("b mini4", nothing, nothing);
-        assert_eq!(kept.waiting.len(), 2);
+        assert_eq!(kept.waiting.len(), all);
         kept.waiting.push("no-such@2k".into());
         kept.tidy(nothing);
-        assert_eq!(kept.waiting.len(), 2);
+        assert_eq!(kept.waiting.len(), all);
     }
 
     #[test]

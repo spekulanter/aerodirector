@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { ChevronDown, Film as FilmIcon, Palette, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { ChevronDown, Film as FilmIcon, Music, Palette, Replace, SlidersHorizontal, Sparkles } from 'lucide-react';
 import type { CrewCard, WishedAccents } from '../bindings.ts';
 import { byDrone } from '../film/drones.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
+import { milliseconds, musicSpan } from '../film/model.ts';
 import type { Genre, TitleDecor } from '../film/model.ts';
 import { allDays } from '../film/titles.ts';
+import { playingIn, shelvesOf, trackName, withTrack } from '../film/tracks.ts';
 import { composer, roleText, useCrew } from '../ai/crew.tsx';
 import { Button, Segment } from '../ui/parts.tsx';
 import { NO_EDGE, useEdges } from '../film/ready.ts';
@@ -17,8 +19,6 @@ import { Styles } from './Styles.tsx';
 import { ACCENTS, DECORATED, EFFECTS, keepMoreShown, LENGTHS, lengthText, moreShown, PACES, setText } from './wish.ts';
 import type { Wish } from './wish.ts';
 
-/** Opens the window for a new track instead of choosing one. */
-const ORDER = '+gpt';
 const GENRE = 'genre:';
 
 /** The kind of new music somebody wished for. */
@@ -96,7 +96,11 @@ export function MakePanel({
   /** Whether the film waits for its music. */
   waiting: boolean;
 }) {
-  const { film, length: frames, videos, tracks, shots, shelfReady, genres } = useFilm();
+  const { film, video, apply, length: frames, videos, tracks, shots, shelfReady, genres } = useFilm();
+  const shelves = shelvesOf(tracks, [...playingIn(film.music), wish.music]);
+  const span = musicSpan(film, video);
+  // A track that was chosen can take the place of the music alone.
+  const swap = film.clips.length > 0 && film.music?.file !== wish.music ? tracks.find((t) => t.file === wish.music) : undefined;
   const day = allDays(videos);
   const { card } = useCrew();
   const maker = composer(card);
@@ -112,7 +116,6 @@ export function MakePanel({
   const byAi = wish.template === null;
   const genre = genreOf(wish, genres);
   const chooseMusic = (music: string) => {
-    if (music === ORDER) return onMusic();
     // The style follows the music, unless it suits it already.
     const suits = genres.find((g) => GENRE + g.id === music)?.templates;
     const template = suits && wish.template !== null && !suits.includes(wish.template) ? suits[0]! : wish.template;
@@ -176,20 +179,34 @@ export function MakePanel({
                         {g.name}
                       </option>
                     ))}
-                    <option value={ORDER}>Vlastnými slovami…</option>
                   </optgroup>
                 )}
-                {tracks.length > 0 && (
-                  <optgroup label="Tvoja knižnica">
-                    {tracks.map((track) => (
-                      <option key={track.file} value={track.file}>
-                        {track.file.replace(/\.\w+$/, '')}
-                      </option>
-                    ))}
-                  </optgroup>
+                {[
+                  { label: 'Hudba tohto filmu', list: shelves.made },
+                  { label: 'Tvoje skladby', list: shelves.own },
+                ].map(
+                  ({ label, list }) =>
+                    list.length > 0 && (
+                      <optgroup key={label} label={label}>
+                        {list.map(({ file }) => (
+                          <option key={file} value={file}>
+                            {trackName(file)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ),
                 )}
               </select>
             </label>
+            {swap ? (
+              <Button className="new-music" aria-label="Vymeniť len hudbu" icon={<Replace />} onClick={() => apply('Vymeniť hudbu', (f) => withTrack(f, swap, milliseconds(span.to - span.from, film.rate)))} title="Strihy ostanú, zmení sa len hudba. Keď má strih sadnúť na nové údery, daj Vytvoriť nanovo.">
+                Len vymeniť
+              </Button>
+            ) : (
+              <Button className="new-music" aria-label="Zložiť hudbu" icon={<Music />} onClick={onMusic} title="Žáner, nálada, tempo, nástroje aj vlastné slová. Doterajšia hudba ostane v zozname.">
+                Zložiť novú
+              </Button>
+            )}
             <button type="button" className="more" aria-expanded={more} aria-controls="more-wishes" onClick={() => showMore(!more)}>
               Viac možností
               <ChevronDown />

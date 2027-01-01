@@ -4,7 +4,8 @@ import { X } from 'lucide-react';
 import { composer, CrewProvider, useCrew } from '../ai/crew.tsx';
 import { Director, useDirector } from '../ai/Director.tsx';
 import { MusicWindow } from '../ai/MusicWindow.tsx';
-import type { MusicOrder } from '../ai/MusicWindow.tsx';
+import { PLAIN_WISH } from '../ai/MusicForm.tsx';
+import type { MusicOrder } from '../ai/MusicForm.tsx';
 import { Library } from '../editor/Library.tsx';
 import { Side } from '../editor/Side.tsx';
 import type { SideName } from '../editor/Side.tsx';
@@ -74,7 +75,13 @@ function useKeys(onExport: () => void, onHelp: () => void) {
         else return;
       } else if (key === 'f1') onHelp();
       else if (key === ' ') clock.toggle();
-      else if (key === 'arrowleft') clock.seek(clock.frame - (e.shiftKey ? 15 : 1));
+      else if (key === 'k') clock.pause();
+      // What is tried out always plays at its own speed.
+      else if (key === 'j' && !trial) clock.hurry(-1);
+      else if (key === 'l' && !trial) {
+        if (clock.playing) clock.hurry(1);
+        else clock.play();
+      } else if (key === 'arrowleft') clock.seek(clock.frame - (e.shiftKey ? 15 : 1));
       else if (key === 'arrowright') clock.seek(clock.frame + (e.shiftKey ? 15 : 1));
       else if (key === 'home') clock.seek(0);
       else if (key === 'end') clock.seek(Infinity);
@@ -287,11 +294,10 @@ function Workspace({
     setWaiting(true);
     try {
       const job = await engine.music({
+        ...PLAIN_WISH,
         genre: kind.id,
-        brief: '',
         seconds,
         peak: Math.min(seconds - 1, Math.round((wish.seconds * (share || 60)) / 100)),
-        like: null,
         name: `${wish.title || film.name} ${kind.name}`,
       });
       say({ text: `${whoNames[who]} skladá hudbu, trvá to asi dve minúty. Film sa potom zloží sám.` });

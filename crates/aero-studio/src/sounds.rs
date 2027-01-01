@@ -3,6 +3,7 @@
 use crate::{
     Studio,
     accents::ACCENTS,
+    belongs::Origin,
     file_fingerprint,
     music::{MusicError, is_music_name, store_in_library},
 };
@@ -67,6 +68,7 @@ pub struct SoundCard {
     pub fall_ms: u32,
     /// Loudness from 0 to 100, evenly spread over the file.
     pub wave: Vec<u8>,
+    pub origin: Origin,
 }
 
 /// A sound that would suit the film and is not made yet.
@@ -221,14 +223,21 @@ impl Studio {
             rise_ms: heard.rise_ms,
             fall_ms: heard.fall_ms,
             wave: heard.wave,
+            origin: self.sound_origin(name, None),
         })
     }
 
-    /// The whole library; what cannot be read is left out.
-    pub fn sounds(&self) -> Vec<SoundCard> {
+    /// The whole library; what cannot be read is left out. `film` is the open
+    /// film's name for its sounds.
+    pub fn sounds(&self, film: Option<&str>) -> Vec<SoundCard> {
         self.sound_files()
             .iter()
-            .filter_map(|name| self.sound(name).ok())
+            .filter_map(|name| {
+                Some(SoundCard {
+                    origin: self.sound_origin(name, film),
+                    ..self.sound(name).ok()?
+                })
+            })
             .collect()
     }
 

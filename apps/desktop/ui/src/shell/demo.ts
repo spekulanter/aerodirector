@@ -152,7 +152,7 @@ function demoSound(name: string, seconds: number, cue: number, air: boolean): So
     return Math.round(100 * Math.min(1, swell * (0.75 + 0.25 * Math.abs(Math.sin(i * 2.3))) + 0.02));
   });
   const whole = seconds * 1000;
-  return { file: `${name} (GPT).wav`, url: '', milliseconds: whole, from: 0, to: whole, cue: cue * 1000, rise: 30, fall: 250, wave };
+  return { file: `${name} (GPT).wav`, url: '', milliseconds: whole, from: 0, to: whole, cue: cue * 1000, rise: 30, fall: 250, wave, origin: 'this_film' };
 }
 
 const ACCENTS: [Accent, string, number, number][] = [
@@ -288,7 +288,7 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP, only?: 'gpt'
     tell({ what: 'changed' });
   };
 
-  const job = (kind: JobKind, ms: number, path: string) => {
+  const job = (kind: JobKind, ms: number, path: string, done?: () => void) => {
     jobs += 1;
     const id = jobs;
     const control = new AbortController();
@@ -303,6 +303,7 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP, only?: 'gpt'
         say({ percent });
         await wait(ms / 25, control.signal);
       }
+      done?.();
       say({ state: 'Done', percent: 100, completion: { path, revision: null, wall_time_ms: ms, imported: [], thumbnails: [] } });
     };
     // The one who asked gets the number first.
@@ -571,7 +572,15 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP, only?: 'gpt'
       stop.abort();
       return Promise.resolve();
     },
-    music: () => job('Music', 4000, loaded.tracks[0]?.file ?? ''),
+    // The same track under a new name.
+    music: (wish) => {
+      const [like] = loaded.tracks;
+      if (!like) return job('Music', 4000, '');
+      const maker = wish.by_app ? 'appka' : crew.music.who === 'eleven_labs' ? 'ElevenLabs' : 'GPT';
+      const count = loaded.tracks.filter((t) => t.file.startsWith(`${wish.name} (${maker})`)).length;
+      const file = `${wish.name} (${maker})${count > 0 ? `-${count + 1}` : ''}.wav`;
+      return job('Music', wish.by_app ? 1000 : 4000, file, () => loaded.tracks.push({ ...like, file, origin: 'this_film', came: Date.now() / 1000 }));
+    },
     sounds: () => Promise.resolve(shelfSounds),
     accents: () => Promise.resolve(demoAccents),
     addSounds: () => Promise.resolve([]),

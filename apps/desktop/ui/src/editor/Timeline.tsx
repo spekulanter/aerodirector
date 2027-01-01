@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, PointerEvent as Press, ReactNode, WheelEvent } from 'react';
-import { ClipboardPaste, Copy, Film as FilmIcon, Lock, AudioLines, Magnet, MapPin, Music, Plus, Scissors, Sparkles, Trash2, Type, ZoomIn, ZoomOut } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties, PointerEvent as Press, ReactNode } from 'react';
+import { ClipboardPaste, Copy, Film as FilmIcon, Lock, AudioLines, Magnet, MapPin, Music, Plus, Scissors, Shrink, Sparkles, Trash2, Type, ZoomIn, ZoomOut } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Choose } from '../film/FilmProvider.tsx';
-import { musicSpan, placed, toFrames } from '../film/model.ts';
+import { musicSpan, placed, seconds, toFrames } from '../film/model.ts';
 import type { Clip, Film, Title } from '../film/model.ts';
 import { change, changeTitle, move, remove, trim } from '../film/edit.ts';
 import { joinRange } from '../film/effects.ts';
@@ -23,8 +23,10 @@ import { placeOf } from '../help/places.ts';
 import { IconButton } from '../ui/parts.tsx';
 import { shotsText, t, titleAnimations, transitions } from '../i18n/sk.ts';
 
-const ZOOM_MIN = 1;
-const ZOOM_MAX = 12;
+/** Three seconds fill the view at most; a very long timeline would be slow. */
+const mostZoom = (long: number) => Math.min(60, Math.max(12, long / 3));
+/** Pixels beside the film inside the scrolled part. */
+const MARGIN = 12;
 /** How near an edge jumps to a beat or a cut, in pixels. */
 const PULL = 8;
 
@@ -39,6 +41,108 @@ type Drag =
 interface Drop {
   thing: Thing;
   landing: Landing;
+}
+
+/** How near the timeline is seen and which part of it: the wheel, the keys and
+ * the middle button. What is under the pointer stays there. */
+function useView(length: number, long: number) {
+  const { clock } = useFilm();
+  const section = useRef<HTMLElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(1000);
+  const [zoom, setZoom] = useState(1);
+  const most = mostZoom(long);
+  const near = Math.min(zoom, most);
+  const wide = Math.max(100, room * near);
+  const scale = wide / Math.max(1, length);
+  /** Newer than what is drawn when the wheel turns fast. */
+  const now = useRef({ zoom: near, scale, most });
+  now.current = { zoom: near, scale, most };
+  const hold = useRef<{ frame: number; x: number } | null>(null);
+
+  const zoomTo = useRef((change: (zoom: number) => number, pointer?: number) => {
+    const box = scroller.current;
+    if (!box) return;
+    const next = Math.min(now.current.most, Math.max(1, change(now.current.zoom)));
+    if (next === now.current.zoom) return;
+    now.current.zoom = next;
+    const head = MARGIN + clock.frame * now.current.scale - box.scrollLeft;
+    const middle = head >= 0 && head <= box.clientWidth ? head : box.clientWidth / 2;
+    const x = pointer === undefined ? middle : pointer - box.getBoundingClientRect().left;
+    hold.current = { frame: (x + box.scrollLeft - MARGIN) / now.current.scale, x };
+    setZoom(next);
+  }).current;
+  useLayoutEffect(() => {
+    const held = hold.current;
+    hold.current = null;
+    if (held && scroller.current) scroller.current.scrollLeft = MARGIN + held.frame * scale - held.x;
+  }, [scale]);
+
+  useEffect(() => {
+    const turn = (e: WheelEvent) => {
+      const box = scroller.current;
+      if (!box) return;
+      const by = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * (e.deltaMode === 1 ? 33 : 1);
+      e.preventDefault();
+      if (e.altKey || e.ctrlKey || e.metaKey) zoomTo((z) => z * Math.exp(-by * 0.0018), e.clientX);
+      else box.scrollLeft += by;
+    };
+    // Windows would go to the menu of the window after Alt.
+    const release = (e: KeyboardEvent) => e.key === 'Alt' && e.preventDefault();
+    const press = (e: KeyboardEvent) => {
+      const target = e.target instanceof Element ? e.target : document.body;
+      if (e.defaultPrevented || target.closest('input:not([type="range"]), textarea, select, dialog')) return;
+      if (e.key === '+' || e.key === '=') zoomTo((z) => z * 1.4);
+      else if (e.key === '-') zoomTo((z) => z / 1.4);
+      else if (e.key.toLowerCase() === 'z' && e.shiftKey && !e.ctrlKey && !e.metaKey) zoomTo(() => 1);
+      else return;
+      e.preventDefault();
+    };
+    const box = section.current;
+    box?.addEventListener('wheel', turn, { passive: false });
+    window.addEventListener('keyup', release);
+    window.addEventListener('keydown', press);
+    return () => {
+      box?.removeEventListener('wheel', turn);
+      window.removeEventListener('keyup', release);
+      window.removeEventListener('keydown', press);
+    };
+  }, [zoomTo]);
+
+  // The timeline goes along with the player, unless the person looks elsewhere.
+  const held = useRef(false);
+  useEffect(() => {
+    let last = scroller.current?.scrollLeft ?? 0;
+    let along = true;
+    return clock.listen(() => {
+      const box = scroller.current;
+      if (!box || held.current) return;
+      const x = MARGIN + clock.frame * now.current.scale - box.scrollLeft;
+      if (x >= 0 && x <= box.clientWidth) along = true;
+      else {
+        if (clock.playing && Math.abs(box.scrollLeft - last) > 1) along = false;
+        if (along || !clock.playing) box.scrollLeft += x - box.clientWidth * (clock.playing ? 0.08 : 0.5);
+      }
+      last = box.scrollLeft;
+    });
+  }, [clock]);
+  /** A press anywhere on the timeline: it stays still while something is
+   * dragged, and the middle button moves it. */
+  const press = (e: Press) => {
+    const box = scroller.current;
+    held.current = true;
+    const from = box?.scrollLeft ?? 0;
+    const pans = e.button === 1;
+    follow(
+      (m) => {
+        if (pans && box) box.scrollLeft = from + e.clientX - m.clientX;
+      },
+      () => {
+        held.current = false;
+      },
+    );
+  };
+  return { section, scroller, setRoom, zoom: near, most, wide, scale, zoomTo, press };
 }
 
 /** Ctrl adds one more, Shift takes everything between. */
@@ -148,18 +252,14 @@ export function Timeline() {
   const {
     film, clock, length, shot, video, tracks, ready, marked, select, apply, touchedByAi, copy, pasteCopied, canPaste, cut, openPart, openLibrary, say,
   } = useFilm();
-  const [zoom, setZoom] = useState(1);
   const [snap, setSnap] = useState(true);
-  const [room, setRoom] = useState(1000);
+  const { section, scroller, setRoom, zoom, most, wide, scale, zoomTo, press } = useView(length, seconds(length, film.rate));
   /** Height of the lane with the pictures. */
   const [laneHigh, setLaneHigh] = useState(74);
   const [drag, setDrag] = useState<Drag | null>(null);
-  const scroller = useRef<HTMLDivElement>(null);
   const track = tracks.find((m) => m.file === film.music?.file);
   const clips = placed(film);
   const rows = useMemo(() => rowsOf(film.titles), [film.titles]);
-  const wide = Math.max(100, room * zoom);
-  const scale = wide / Math.max(1, length);
 
   useEffect(() => {
     if (!scroller.current) return;
@@ -167,13 +267,13 @@ export function Timeline() {
     const watch = new ResizeObserver((entries) => {
       for (const { target, contentRect } of entries) {
         if (target === lane) setLaneHigh(Math.round(contentRect.height));
-        else setRoom(contentRect.width - 24);
+        else setRoom(contentRect.width - 2 * MARGIN);
       }
     });
     watch.observe(scroller.current);
     if (lane) watch.observe(lane);
     return () => watch.disconnect();
-  }, []);
+  }, [scroller, setRoom]);
 
   const { from: musicFrom, to: musicTo } = musicSpan(film, video);
   const beats = useMemo(
@@ -186,7 +286,7 @@ export function Timeline() {
   const frameAt = (x: number) => {
     const box = scroller.current;
     if (!box) return 0;
-    return (x - box.getBoundingClientRect().left + box.scrollLeft - 12) / scale;
+    return (x - box.getBoundingClientRect().left + box.scrollLeft - MARGIN) / scale;
   };
   /** The nearest beat, when it is near enough to pull. */
   const pulled = (frame: number) => {
@@ -352,11 +452,6 @@ export function Timeline() {
     );
   };
 
-  const onWheel = (e: WheelEvent) => {
-    if (!e.ctrlKey) return;
-    setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z * (e.deltaY < 0 ? 1.2 : 1 / 1.2))));
-  };
-
   const withEffects = film.clips.some((c) => hasPart(c.effect));
   const high = (inRows: { row: number }[], each: number) => `${Math.max(1, ...inRows.map((h) => h.row + 1)) * each + 3}px`;
   const lanes = {
@@ -388,7 +483,7 @@ export function Timeline() {
     <section
       className={`timeline ${tall > 0 ? 'with-more' : ''} ${tall > 1 ? 'with-most' : ''} ${drawnRows.length > 0 ? 'with-graphics' : ''} ${withEffects ? 'with-effects' : ''} ${drop?.thing.lands === 'music' ? 'drop-music' : ''}`}
       aria-label="Časová os"
-      onWheel={onWheel}
+      ref={section}
       style={lanes}
     >
       <div className="timeline-tools" data-help="tools">
@@ -416,21 +511,28 @@ export function Timeline() {
           {marked.length > 1 && `, označené ${marked.length}`}, {clockText(length, film.rate)}
           {track && `, ${Math.round(track.bpm)} úderov za minútu`}
         </span>
-        <IconButton name="Oddialiť" onClick={() => setZoom((z) => Math.max(ZOOM_MIN, z / 1.5))}>
-          <ZoomOut />
-        </IconButton>
-        <input
-          type="range"
-          min={ZOOM_MIN}
-          max={ZOOM_MAX}
-          step={0.1}
-          value={zoom}
-          aria-label="Priblíženie osi"
-          onChange={(e) => setZoom(Number(e.target.value))}
-        />
-        <IconButton name="Priblížiť" onClick={() => setZoom((z) => Math.min(ZOOM_MAX, z * 1.5))}>
-          <ZoomIn />
-        </IconButton>
+        <div className="timeline-zoom" data-help="zoom">
+          <IconButton name="Ukázať celý film (Shift+Z)" disabled={zoom === 1} onClick={() => zoomTo(() => 1)}>
+            <Shrink />
+          </IconButton>
+          <IconButton name="Oddialiť (−, alebo Alt a koliesko)" onClick={() => zoomTo((z) => z / 1.5)}>
+            <ZoomOut />
+          </IconButton>
+          {/* Every step of it feels the same. */}
+          <input
+            type="range"
+            min={0}
+            max={Math.log2(most)}
+            step={0.01}
+            value={Math.log2(zoom)}
+            aria-label="Priblíženie osi"
+            title="Alt a koliesko myši približuje pri kurzore, samotné koliesko posúva"
+            onChange={(e) => zoomTo(() => 2 ** Number(e.target.value))}
+          />
+          <IconButton name="Priblížiť (+, alebo Alt a koliesko)" onClick={() => zoomTo((z) => z * 1.5)}>
+            <ZoomIn />
+          </IconButton>
+        </div>
       </div>
       <div className="timeline-heads">
         <span />
@@ -441,7 +543,13 @@ export function Timeline() {
         <LaneHead help="row-music" icon={<Music />} name={t.music} add="Pridať hudbu" onAdd={() => openLibrary('music')} />
         <LaneHead help="row-sounds" icon={<AudioLines />} name={t.sounds} add="Pridať zvuk" onAdd={() => openLibrary('sounds')} />
       </div>
-      <div className="timeline-scroll" ref={scroller}>
+      <div
+        className="timeline-scroll"
+        ref={scroller}
+        onPointerDownCapture={press}
+        // No scrolling of its own with the middle button.
+        onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+      >
         <div
           className="timeline-body"
           style={{ width: wide }}

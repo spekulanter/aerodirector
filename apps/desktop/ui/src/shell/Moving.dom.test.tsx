@@ -167,7 +167,7 @@ test('everything in the library is shown first and changes the film only when it
   await looks(/^Nálet/);
   expect(trial()).toHaveAccessibleName('Ukážka: Nálet');
   await tab('Hudba');
-  await looks(/\w/);
+  await looks(/^Pokojný let$/);
   await tab('Nápisy');
   await looks(/^Pečiatka/);
   await tab('Grafika');
@@ -219,3 +219,48 @@ test('an opening that has to be fetched says so until it is in the film', async 
   await waitFor(() => expect(onLane(/^Záber 1:/)[0]).toHaveAccessibleName(/Roztiahnutie/), { timeout: 6000 });
   await waitFor(() => expect(pill()).not.toBeInTheDocument());
 }, 15_000);
+
+test('the wheel moves the timeline, and with Alt brings it nearer where the pointer is', async () => {
+  const user = await studio();
+  const view = lanes().querySelector<HTMLElement>('.timeline-scroll')!;
+  const width = () => parseFloat(lanes().querySelector<HTMLElement>('.timeline-body')!.style.width);
+  Object.defineProperty(view, 'clientWidth', { value: 1000 });
+  const whole = width();
+  // What is under the pointer stays there.
+  fireEvent.wheel(view, { deltaY: -400, altKey: true, clientX: 512 });
+  await waitFor(() => expect(width()).toBeGreaterThan(whole * 1.9));
+  const times = width() / whole;
+  expect(view.scrollLeft).toBeCloseTo(12 + 500 * times - 512, -1);
+  const there = view.scrollLeft;
+  fireEvent.wheel(view, { deltaY: 120 });
+  expect(view.scrollLeft).toBeCloseTo(there + 120, 0);
+  // The middle button takes hold of it.
+  fireEvent.pointerDown(view, { button: 1, clientX: 500 });
+  fireEvent.pointerMove(window, { button: 1, clientX: 560 });
+  fireEvent.pointerUp(window, { button: 1, clientX: 560 });
+  expect(view.scrollLeft).toBeCloseTo(there + 60, 0);
+  await user.keyboard('{Shift>}Z{/Shift}');
+  await waitFor(() => expect(width()).toBe(whole));
+  await user.keyboard('+');
+  await waitFor(() => expect(width()).toBeGreaterThan(whole * 1.3));
+  await user.click(screen.getByRole('button', { name: /^Ukázať celý film/ }));
+  await waitFor(() => expect(width()).toBe(whole));
+});
+
+test('the film plays faster in both modes, by buttons and by keys', async () => {
+  const user = await open();
+  const speed = (name: string) => within(screen.getByRole('radiogroup', { name: 'Rýchlosť prehrávania' })).getByRole('radio', { name });
+  expect(speed('1×')).toBeChecked();
+  await user.click(speed('4×'));
+  expect(speed('4×')).toBeChecked();
+  await user.click(screen.getByRole('radio', { name: 'Štúdio' }));
+  expect(speed('4×')).toBeChecked();
+  await user.keyboard('j');
+  expect(speed('2×')).toBeChecked();
+  // The first press plays, every other one hurries.
+  await user.keyboard('ll');
+  expect(speed('4×')).toBeChecked();
+  expect(screen.getByRole('button', { name: /^Zastaviť/ })).toBeInTheDocument();
+  await user.keyboard('k');
+  expect(screen.getByRole('button', { name: /^Prehrať/ })).toBeInTheDocument();
+});

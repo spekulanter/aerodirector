@@ -102,7 +102,6 @@ test('one model directs, and the choice of who does what is kept', async () => {
 
 test('ElevenLabs makes music only when it is chosen and has a key', async () => {
   const user = await open();
-  const music = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Hudba' });
   await screen.findByRole('group', { name: 'Nová od GPT' });
   await user.click(screen.getByRole('button', { name: /GPT/ }));
   const box = screen.getByRole('dialog', { name: 'Nastavenia' });
@@ -121,8 +120,9 @@ test('ElevenLabs makes music only when it is chosen and has a key', async () => 
   expect(key).toHaveValue('');
   await user.click(within(box).getByRole('button', { name: 'Zavrieť' }));
   expect(screen.getByRole('group', { name: 'Nová od ElevenLabs' })).toBeInTheDocument();
-  await user.selectOptions(music(), 'Vlastnými slovami…');
-  const order = screen.getByRole('dialog', { name: 'Nová hudba od ElevenLabs' });
+  await user.click(screen.getByRole('button', { name: 'Zložiť hudbu' }));
+  const order = screen.getByRole('dialog', { name: 'Nová hudba' });
+  await user.click(within(order).getByText('Dĺžka a vrchol'));
   expect(within(order).getByRole('spinbutton', { name: 'Dĺžka v sekundách' })).toHaveAttribute('max', '600');
 });
 

@@ -1,7 +1,7 @@
 //! What the screen shows of the footage, the music and the templates. Unlike
 //! the AI, the app gets places of files, so that it can show and play them.
 
-use crate::{FilmBase, Footage, Studio, file_fingerprint, footage::working_video};
+use crate::{FilmBase, Footage, Origin, Studio, file_fingerprint, footage::working_video};
 use aero_api::{MediaDescriptor, ShotRole, TimelineClip};
 use aero_core::{ids::MediaId, source::ExactTime, time::Rational32};
 use aero_media::runner::background_command;
@@ -83,6 +83,9 @@ pub struct TrackCard {
     pub peak_ms: u32,
     /// Loudness from 0 to 100, evenly spread over the track.
     pub wave: Vec<u8>,
+    pub origin: Origin,
+    /// When it came into the library, in seconds since 1970.
+    pub came: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -267,13 +270,16 @@ impl Studio {
             .map(|(_, picture)| picture)
     }
 
-    pub fn track_cards(&self) -> Vec<TrackCard> {
+    /// `film` is the open film's name for its music.
+    pub fn track_cards(&self, film: Option<&str>) -> Vec<TrackCard> {
         self.tracks(&self.music_files())
             .into_iter()
             .map(|t| {
                 let path = self.places.music.join(&t.file);
                 let rhythm = t.rhythm;
                 TrackCard {
+                    origin: self.music_origin(&t.file, film),
+                    came: came(&path),
                     path,
                     bpm_x100: rhythm.as_ref().map_or(0, |r| r.bpm_x100),
                     length_ms: t.length_ms,
@@ -312,6 +318,15 @@ fn stand_in(pictures: &mut Vec<PathBuf>) {
             picture.clone_from(&other);
         }
     }
+}
+
+fn came(file: &Path) -> u32 {
+    std::fs::metadata(file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|d| u32::try_from(d.as_secs()).ok())
+        .unwrap_or(0)
 }
 
 fn frame_at(time: ExactTime, rate: Rational32) -> u64 {

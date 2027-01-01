@@ -904,52 +904,6 @@ pub fn crew_stop(state: State<'_, CrewState>) {
 
 // ---- Music
 
-/// Characters of the words for a new track, with those of its kind.
-const LONGEST_BRIEF: usize = 2000;
-
-#[derive(Clone, Debug, Deserialize, Type)]
-pub struct MusicWish {
-    /// Id of a kind of music; `brief` then only adds to it.
-    pub genre: Option<String>,
-    /// The music in words. Only this and the numbers leave the computer.
-    pub brief: String,
-    pub seconds: u32,
-    /// Second of the high point.
-    pub peak: Option<u32>,
-    /// A track made earlier; `brief` then says what should be different.
-    pub like: Option<String>,
-    pub name: String,
-}
-
-/// Have a new track made. Returns a job; its result is a file of the library.
-#[tauri::command]
-#[specta::specta]
-pub fn crew_music(app: AppHandle, wish: MusicWish) -> Result<u32, ApiError> {
-    let brief = match &wish.genre {
-        None => wish.brief.trim().to_owned(),
-        Some(id) => aero_planner::Genre::find(id)
-            .ok_or_else(|| fail("invalid_music", "there is no such kind of music"))?
-            .words(&wish.brief),
-    };
-    if brief.is_empty()
-        || brief.chars().count() > LONGEST_BRIEF
-        || wish.peak.is_some_and(|p| p >= wish.seconds)
-    {
-        return Err(fail("invalid_music", "a few words, the peak inside"));
-    }
-    start_music(
-        &app,
-        MusicOrder {
-            brief,
-            seconds: wish.seconds,
-            peak: wish.peak,
-            sections: Vec::new(),
-            like: wish.like,
-            name: wish.name,
-        },
-    )
-}
-
 /// A name without anything a folder could stumble over.
 pub(crate) fn plain_name(name: &str, otherwise: &str) -> String {
     let clean: String = name
@@ -1036,6 +990,7 @@ pub(crate) fn start_music(app: &AppHandle, order: MusicOrder) -> Result<u32, Api
         return Err(fail("invalid_music", format!("10 to {most} seconds")));
     }
     let studio = mcp::studio(app)?;
+    let film = crate::music_wish::film_of(app)?;
     let like = order.like.as_deref().map(|name| {
         studio.recipe_of(name).ok_or_else(|| {
             fail(
@@ -1063,6 +1018,7 @@ pub(crate) fn start_music(app: &AppHandle, order: MusicOrder) -> Result<u32, Api
         let name = studio
             .store_music(&track_name(&order.name, who), &bytes)
             .map_err(|e| fail("music_failed", e.to_string()))?;
+        studio.music_is_for(&name, &film);
         // Listen to it at once: the next thing anybody wants are its beats.
         studio
             .track(&name)

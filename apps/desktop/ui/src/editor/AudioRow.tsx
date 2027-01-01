@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Check, Pause, Play } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { Thing } from '../film/trial.ts';
@@ -14,13 +15,27 @@ export function PlayingSign({ thing }: { thing: Thing }) {
 }
 
 /** One file of the library: a click plays it, a drag puts it into the film. */
-export function AudioRow({ thing, file, about, wave, used }: { thing: Thing; file: string; about: string; wave: number[]; used: boolean }) {
+export function AudioRow({
+  thing,
+  file,
+  about,
+  wave,
+  used,
+  actions,
+}: {
+  thing: Thing;
+  file: string;
+  about: string;
+  wave: number[];
+  used: boolean;
+  actions?: ReactNode;
+}) {
   const handle = useThing();
   const step = Math.max(1, Math.round(wave.length / 80));
   const bars = wave.filter((_, i) => i % step === 0);
   return (
     <li className={used ? 'used' : ''}>
-      <button type="button" aria-label={thing.name} title={file} {...handle(thing)}>
+      <button type="button" className="track" aria-label={thing.name} title={file} {...handle(thing)}>
         <PlayingSign thing={thing} />
         <span>
           <strong>{thing.name}</strong>
@@ -31,8 +46,22 @@ export function AudioRow({ thing, file, about, wave, used }: { thing: Thing; fil
           </svg>
           <small>{about}</small>
         </span>
-        {used && <Check aria-label="Je vo filme" />}
+        {used && !actions && <Check aria-label="Je vo filme" />}
       </button>
+      {actions && <div className="track-actions">{actions}</div>}
     </li>
+  );
+}
+
+/** A group that is not about this film and opens with a click. */
+export function Others({ count, children }: { count: number; children: ReactNode }) {
+  if (count === 0) return null;
+  return (
+    <details className="others">
+      <summary>
+        Z iných filmov <small>{count}</small>
+      </summary>
+      {children}
+    </details>
   );
 }

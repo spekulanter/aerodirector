@@ -549,6 +549,7 @@ pub async fn film_new(app: AppHandle, paths: Vec<String>) -> Result<FilmScreen, 
             },
         );
         set_name(&mut session, &name);
+        aero_studio::own_key(&mut session);
         let path = folder.join(FILE);
         session.save(&path)?;
         show(&app, session, path)
@@ -721,8 +722,17 @@ pub async fn film_library(app: AppHandle) -> Result<FilmLibrary, ApiError> {
     aside(move || {
         let studio = mcp::studio(&app)?;
         let (intros, hidden) = studio.intro_cards();
+        // Without an open film there is only what belongs to all of them.
+        let film = with_project(&app.state::<AppState>(), |project| {
+            let (film, new) = studio.settle(&mut project.session);
+            if new {
+                autosave(project)?;
+            }
+            Ok(film)
+        })
+        .unwrap_or_default();
         Ok(FilmLibrary {
-            tracks: studio.track_cards(),
+            tracks: studio.track_cards(film.as_deref()),
             templates: studio.template_cards(),
             intros,
             hidden_intros: u32::try_from(hidden).unwrap_or(0),

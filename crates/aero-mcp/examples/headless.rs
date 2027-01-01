@@ -215,7 +215,7 @@ fn screen(host: &Headless) -> Result<(), String> {
         "sequence": session.sequence_settings(),
         "music": session.background_music(),
         "footage": host.studio.footage_cards(&base, &footage, &[], Duration::from_secs(600)),
-        "tracks": host.studio.track_cards(),
+        "tracks": host.studio.track_cards(None),
         "templates": host.studio.template_cards(),
     });
     println!("{value}");

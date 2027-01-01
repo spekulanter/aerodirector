@@ -3,9 +3,18 @@
 import { useSyncExternalStore } from 'react';
 import type { Rate } from '../film/model.ts';
 
+/** How many times faster than usual the film can be looked through. */
+export const SPEEDS = [1, 2, 4, 8] as const;
+export type Speed = (typeof SPEEDS)[number];
+
+/** Faster than this the sound is only noise, so nothing is heard. */
+const FASTEST_HEARD = 2;
+export const isHeard = (speed: Speed) => speed <= FASTEST_HEARD;
+
 export class Clock {
   frame: number;
   playing = false;
+  speed: Speed = 1;
   private readonly first: number;
   private rate: Rate = { num: 30, den: 1 };
   private length = 0;
@@ -69,6 +78,18 @@ export class Clock {
     this.tell();
   }
 
+  setSpeed(speed: Speed) {
+    if (speed === this.speed) return;
+    this.speed = speed;
+    this.anchor();
+    this.tell();
+  }
+
+  /** One step faster or slower. */
+  hurry(by: 1 | -1) {
+    this.setSpeed(SPEEDS[SPEEDS.indexOf(this.speed) + by] ?? this.speed);
+  }
+
   toggle() {
     if (this.playing) this.pause();
     else this.play();
@@ -77,7 +98,7 @@ export class Clock {
   private tick = () => {
     if (!this.playing) return;
     const passed = performance.now() - this.started;
-    const frame = this.startFrame + Math.floor((passed * this.rate.num) / (1000 * this.rate.den));
+    const frame = this.startFrame + Math.floor((passed * this.speed * this.rate.num) / (1000 * this.rate.den));
     if (frame >= this.length) {
       this.frame = this.length - 1;
       this.pause();
@@ -97,6 +118,10 @@ export function useFrame(clock: Clock): number {
 
 export function usePlaying(clock: Clock): boolean {
   return useSyncExternalStore(clock.listen, () => clock.playing);
+}
+
+export function useSpeed(clock: Clock): Speed {
+  return useSyncExternalStore(clock.listen, () => clock.speed);
 }
 
 /** `1:07,3` */

@@ -64,6 +64,42 @@ test('the music is cut where the player stands and one part is silenced', async 
   await waitFor(() => expect(parts()).toHaveLength(1));
 });
 
+test('new music takes the place of the old one, which stays to be taken back', async () => {
+  const user = await studio();
+  const playing = () => within(screen.getByRole('region', { name: 'Časová os' })).getByRole('button', { name: /^Hudba:/ });
+  const before = playing().getAttribute('aria-label');
+  await user.click(screen.getByRole('radio', { name: 'Hudba' }));
+  const order = async (mood: string) => {
+    await user.click(screen.getByRole('radio', { name: 'Zložiť novú' }));
+    await user.click(within(screen.getByRole('group', { name: 'Nálada' })).getByRole('button', { name: mood }));
+    await user.click(screen.getByRole('button', { name: 'Zložiť hudbu' }));
+  };
+  await user.click(screen.getByRole('radio', { name: 'Zložiť novú' }));
+  await user.click(screen.getByRole('radio', { name: 'Appka' }));
+  await order('Radostná');
+  expect(await screen.findByText('Skladá sa nová hudba')).toBeInTheDocument();
+  const made = screen.getByRole('region', { name: 'Hudba tohto filmu' });
+  const rows = () => within(made).queryAllByRole('listitem');
+  await waitFor(() => expect(rows()).toHaveLength(1), { timeout: 4000 });
+  await waitFor(() => expect(within(rows()[0]!).getByText('Hrá vo filme')).toBeInTheDocument());
+  expect(playing().getAttribute('aria-label')).not.toBe(before);
+
+  // The choices are still there; this one only joins the list.
+  await user.click(screen.getByRole('radio', { name: 'Zložiť novú' }));
+  expect(screen.getByRole('button', { name: 'Radostná' })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(screen.getByRole('checkbox', { name: /^Hneď ju dať do filmu/ }));
+  await order('Pokojná');
+  const list = () => within(screen.getByRole('region', { name: 'Hudba tohto filmu' })).queryAllByRole('listitem');
+  await waitFor(() => expect(list()).toHaveLength(2), { timeout: 4000 });
+  const first = playing().getAttribute('aria-label');
+  const other = within(screen.getByRole('region', { name: 'Hudba tohto filmu' })).getByRole('button', { name: /^Dať do filmu/ });
+  await user.click(other);
+  await waitFor(() => expect(playing().getAttribute('aria-label')).not.toBe(first));
+  // One step back and the one before plays again.
+  await user.click(screen.getByRole('button', { name: /Ctrl\+Z/ }));
+  await waitFor(() => expect(playing().getAttribute('aria-label')).toBe(first));
+}, 20_000);
+
 test('a suggestion for the music changes nothing until it is taken', async () => {
   const user = await studio();
   await user.click(screen.getByRole('radio', { name: 'Hudba' }));
@@ -163,8 +199,10 @@ test('one model is enough: the app composes and offers nothing the other one wou
   expect(await screen.findByText(/^Nové zvuky/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Nájsť zvuky vo filme' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('radio', { name: 'Hudba' }));
-  expect(screen.queryByRole('button', { name: /^Nová od/ })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pridať vlastnú' })).toBeEnabled();
+  await user.click(screen.getByRole('radio', { name: 'Zložiť novú' }));
+  expect(screen.queryByRole('radiogroup', { name: 'Kto skladá' })).not.toBeInTheDocument();
+  expect(screen.getByText(/^Appka skladá hneď a zadarmo/)).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Nastavenia' }));
   expect(await screen.findByText(/Codex tu nie je prihlásený\. Hudbu zatiaľ skladá appka\./)).toBeInTheDocument();
 });

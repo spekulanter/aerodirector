@@ -18,7 +18,7 @@ import { many, secondText, soundsText, ties, troubleText } from '../i18n/sk.ts';
 import { useFrame } from '../player/clock.ts';
 import { useThing } from '../ui/drag.tsx';
 import { Button, IconButton, Segment, Slider } from '../ui/parts.tsx';
-import { AudioRow, PlayingSign } from './AudioRow.tsx';
+import { AudioRow, Others, PlayingSign } from './AudioRow.tsx';
 import { Progress } from './Progress.tsx';
 
 /** Made with one request; more would take too long. */
@@ -258,6 +258,11 @@ function VideoSounds({ director }: { director: DirectorState }) {
       clock.seek(frame);
     },
   });
+  const used = (item: SoundItem) => film.sounds.some((s) => s.file === item.file);
+  const [ours, others] = [true, false].map((here) => sounds.filter((s) => here === (s.origin !== 'other_film' || used(s)))) as [SoundItem[], SoundItem[]];
+  const row = (item: SoundItem) => (
+    <AudioRow key={item.file} thing={thingOf(item)} file={item.file} about={secondText(item.milliseconds)} wave={item.wave} used={used(item)} />
+  );
   return (
     <>
       {makesSounds(card) ? (
@@ -309,22 +314,14 @@ function VideoSounds({ director }: { director: DirectorState }) {
         </Button>
       </div>
       <p className="hint">
-        {sounds.length === 0
-          ? 'Zatiaľ prázdna. Vyrobené zvuky tu ostanú aj pre ďalšie filmy.'
+        {ours.length === 0
+          ? 'Zatiaľ prázdna. Zvuky vyrobené pre tento film a tvoje súbory budú tu.'
           : 'Klikni a zvuk si vypočuješ. Do filmu ho potiahni na časovú os.'}
       </p>
-      <ul className="tracks">
-        {sounds.map((item) => (
-          <AudioRow
-            key={item.file}
-            thing={thingOf(item)}
-            file={item.file}
-            about={secondText(item.milliseconds)}
-            wave={item.wave}
-            used={film.sounds.some((s) => s.file === item.file)}
-          />
-        ))}
-      </ul>
+      <ul className="tracks">{ours.map(row)}</ul>
+      <Others count={others.length}>
+        <ul className="tracks">{others.map(row)}</ul>
+      </Others>
     </>
   );
 }

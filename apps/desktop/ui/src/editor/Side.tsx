@@ -1,4 +1,4 @@
-import type { MusicOrder } from '../ai/MusicWindow.tsx';
+import type { MusicOrder } from '../ai/MusicForm.tsx';
 import type { DirectorState } from '../ai/Director.tsx';
 import { Director } from '../ai/Director.tsx';
 import { Segment } from '../ui/parts.tsx';

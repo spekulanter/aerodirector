@@ -157,6 +157,9 @@ export interface OwnTitle extends Omit<Title, 'id' | 'at' | 'frames' | 'protecte
   ms: number;
 }
 
+/** Brought by the person, or made for this or for another film. */
+export type Origin = 'own' | 'this_film' | 'other_film';
+
 export interface Track {
   file: string;
   url: string | null;
@@ -169,6 +172,9 @@ export interface Track {
   peak: number;
   /** Loudness from 0 to 100, evenly spread over the track. */
   wave: number[];
+  origin: Origin;
+  /** When it came into the library, in seconds since 1970. */
+  came: number;
 }
 
 export interface FilmMusic {

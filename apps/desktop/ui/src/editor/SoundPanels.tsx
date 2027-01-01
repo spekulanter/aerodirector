@@ -1,6 +1,6 @@
 import { Copy, Play, Scissors, Sparkles, Trash2 } from 'lucide-react';
 import type { Tie } from '../bindings.ts';
-import type { MusicOrder } from '../ai/MusicWindow.tsx';
+import type { MusicOrder } from '../ai/MusicForm.tsx';
 import { composer, useCrew } from '../ai/crew.tsx';
 import { remove, startIn } from '../film/edit.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
@@ -23,7 +23,8 @@ import {
   swapSound,
   tieSound,
 } from '../film/sounds.ts';
-import { secondText, ties, whoNames } from '../i18n/sk.ts';
+import { playingIn, shelvesOf, trackName } from '../film/tracks.ts';
+import { secondText, ties } from '../i18n/sk.ts';
 import { Button, Pick, Slider } from '../ui/parts.tsx';
 
 const secondsOf = (tenths: number) => `${(tenths / 10).toFixed(1).replace('.', ',')} s`;
@@ -49,7 +50,8 @@ export function MusicPanel({ music, index, onMusic }: { music: FilmMusic; index:
   const { fadeIn, fadeOut, volume } = music.shape;
   // Without an own length the music ends together with the picture.
   const closing = Math.round(Math.max(400, milliseconds(film.style.fadeOut, film.rate)) / 100);
-  const files = [...new Set([...tracks.map((t) => t.file), ...(here.file === null ? [] : [here.file])])];
+  const { made, own } = shelvesOf(tracks, playingIn(music));
+  const files = [...new Set([...made, ...own].map((t) => t.file).concat(here.file ?? []))];
   return (
     <>
       <header className="inspector-head">
@@ -63,7 +65,7 @@ export function MusicPanel({ music, index, onMusic }: { music: FilmMusic; index:
           label="Čo hrá"
           value={here.file ?? SILENCE}
           options={[
-            ...files.map((file) => ({ value: file, text: file.replace(/\.\w+$/, '') })),
+            ...files.map((file) => ({ value: file, text: trackName(file) })),
             ...(here.index > 0 || here.file === null ? [{ value: SILENCE, text: 'Ticho' }] : []),
           ]}
           onChange={(file) => {
@@ -156,29 +158,27 @@ export function MusicPanel({ music, index, onMusic }: { music: FilmMusic; index:
             Zrušiť zmeny hlasitosti v čase
           </Button>
         )}
-        {maker && (
-          <div className="music-new">
+        <div className="music-new">
+          <Button
+            tone="ai"
+            icon={<Sparkles />}
+            onClick={() => onMusic(only ? {} : { part: { from: Math.round(here.from), to: Math.round(here.to) } })}
+          >
+            {only ? 'Zložiť novú' : 'Zložiť nový úsek'}
+          </Button>
+          {maker && here.file && madeHere(here.file) && (
             <Button
-              tone="ai"
-              icon={<Sparkles />}
-              onClick={() => onMusic(only ? {} : { part: { from: Math.round(here.from), to: Math.round(here.to) } })}
+              onClick={() =>
+                onMusic({
+                  like: here.file ?? '',
+                  ...(only ? {} : { part: { from: Math.round(here.from), to: Math.round(here.to) } }),
+                })
+              }
             >
-              {only ? 'Nová' : 'Úsek'} od {whoNames[maker]}
+              Iná verzia
             </Button>
-            {here.file && madeHere(here.file) && (
-              <Button
-                onClick={() =>
-                  onMusic({
-                    like: here.file ?? '',
-                    ...(only ? {} : { part: { from: Math.round(here.from), to: Math.round(here.to) } }),
-                  })
-                }
-              >
-                Iná verzia
-              </Button>
-            )}
-          </div>
-        )}
+          )}
+        </div>
       </div>
       <footer className="inspector-foot">
         <Button tone="quiet" icon={<Scissors />} onClick={cut}>

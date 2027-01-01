@@ -143,6 +143,9 @@ export function shelfOf(
       firstBar: t.first_bar,
       peak: t.peak_ms,
       wave: t.wave,
+      // The demo folder is older than this, too.
+      origin: t.origin ?? 'own',
+      came: t.came ?? 0,
     })),
     templates: library.templates.map((t) => ({
       id: t.id,
@@ -266,6 +269,7 @@ export const soundItem = (s: SoundCard, url: Url): SoundItem => ({
   rise: s.rise_ms,
   fall: s.fall_ms,
   wave: s.wave,
+  origin: s.origin,
 });
 
 type Design = Omit<OwnTitle, 'text' | 'ms'>;

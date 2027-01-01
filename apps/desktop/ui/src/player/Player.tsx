@@ -4,7 +4,7 @@ import { clipAt, milliseconds, musicSpan, seconds, sourceFrame, speedAt, toFrame
 import { beatFrames, levelAt, playingAt } from '../film/sounds.ts';
 import type { Clip, Film, Placed, Span, Track, Video } from '../film/model.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
-import { usePlaying } from './clock.ts';
+import { isHeard, usePlaying } from './clock.ts';
 import type { Clock } from './clock.ts';
 import { CloserHandle } from './CloserHandle.tsx';
 import { closerOf, effectNow, hits } from './effects.ts';
@@ -94,8 +94,7 @@ class Projector {
     if (!source) {
       const element = document.createElement('video');
       element.crossOrigin = 'anonymous';
-      // Only a ready-made opening or closing is heard.
-      element.muted = video.role === 'footage';
+      element.muted = true;
       element.playsInline = true;
       element.preload = 'auto';
       element.src = video.url;
@@ -137,14 +136,18 @@ class Projector {
     const off = Math.abs(element.currentTime - wanted);
     const half = video.rate.den / video.rate.num / 2;
     const pace = speedAt(clip, local);
+    const { speed: rush } = this.clock;
+    // Only a ready-made opening or closing is heard.
+    element.muted = video.role === 'footage' || !isHeard(rush);
     // A frozen picture stands still while the film plays.
     if (plays && pace > 0) {
-      const speed = Math.min(4, Math.max(0.1, pace));
+      // Browsers play at most sixteen times faster.
+      const speed = Math.min(rush > 1 ? 16 : 4, Math.max(0.1, pace * rush));
       if (Math.abs(element.playbackRate - speed) > 0.02) element.playbackRate = speed;
       if (element.paused) {
         if (off > half) element.currentTime = wanted;
         void element.play().catch(() => undefined);
-      } else if (off > 0.2 && !element.seeking) {
+      } else if (off > 0.2 * rush && !element.seeking) {
         element.currentTime = wanted;
       }
     } else {
@@ -203,7 +206,7 @@ class Projector {
   /** Open the next clip early, so the cut does not wait for it. */
   private prepare(film: Film, here: Placed, local: number) {
     const next = film.clips[here.index + 1];
-    if (!next || here.clip.frames - local > 75) return;
+    if (!next || here.clip.frames - local > 75 * this.clock.speed) return;
     const video = this.video(next.video);
     const element = this.source(next);
     if (!element || !video || !element.paused || element.seeking) return;
@@ -277,7 +280,7 @@ function heardAt(film: Film, tracks: Track[], mix: Mix | null, { from, to }: Spa
 class Speaker {
   private readonly open = new Map<string, HTMLAudioElement>();
 
-  play({ url, seconds: wanted, volume }: Playing) {
+  play({ url, seconds: wanted, volume }: Playing, speed: number) {
     this.rest(url);
     let element = this.open.get(url);
     if (!element) {
@@ -289,7 +292,8 @@ class Speaker {
     this.open.set(url, element);
     if (this.open.size > 3) this.close(this.open.keys().next().value!);
     element.volume = volume;
-    if (Math.abs(element.currentTime - wanted) > 0.12) element.currentTime = wanted;
+    if (element.playbackRate !== speed) element.playbackRate = speed;
+    if (Math.abs(element.currentTime - wanted) > 0.12 * speed) element.currentTime = wanted;
     if (element.paused) void element.play().catch(() => undefined);
   }
 
@@ -322,8 +326,8 @@ function useSound(film: Film, tracks: Track[], mix: Mix | null, clock: Clock, { 
   }, []);
   useEffect(() => {
     const follow = () => {
-      const now = clock.playing ? heardAt(film, tracks, mix, { from, to }, clock.frame) : null;
-      if (now) speaker.current?.play(now);
+      const now = clock.playing && isHeard(clock.speed) ? heardAt(film, tracks, mix, { from, to }, clock.frame) : null;
+      if (now) speaker.current?.play(now, clock.speed);
       else speaker.current?.rest();
     };
     follow();

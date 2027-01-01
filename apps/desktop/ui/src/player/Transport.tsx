@@ -4,9 +4,10 @@ import { Camera, Pause, Play, ScanEye, SkipBack, SkipForward } from 'lucide-reac
 import { codeOf } from '../film/engine.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { placed } from '../film/model.ts';
-import { IconButton } from '../ui/parts.tsx';
+import { IconButton, Segment } from '../ui/parts.tsx';
 import { t, troubleText } from '../i18n/sk.ts';
-import { clockText, useFrame, usePlaying } from './clock.ts';
+import { clockText, SPEEDS, useFrame, usePlaying, useSpeed } from './clock.ts';
+import type { Clock, Speed } from './clock.ts';
 
 /** Saves the picture under the playhead in full quality, beside the exports. */
 function SavePicture() {
@@ -34,6 +35,27 @@ function SavePicture() {
   );
 }
 
+/** Looking through the film faster; the film itself stays as it is. */
+function SpeedPick({ clock }: { clock: Clock }) {
+  const speed = useSpeed(clock);
+  return (
+    <div className="speeds" data-help="speeds" title="Rýchlosť prehrávania: L zrýchli, J spomalí, K zastaví. Od 4× bez zvuku. Hotový film sa tým nezmení.">
+      <Segment
+        label="Rýchlosť prehrávania"
+        value={String(speed)}
+        options={SPEEDS.map((s) => ({ value: String(s), text: `${s}×` }))}
+        onChange={(value) => clock.setSpeed(Number(value) as Speed)}
+      />
+      {/* Where there is less room. */}
+      <select aria-label="Rýchlosť prehrávania" value={speed} onChange={(e) => clock.setSpeed(Number(e.target.value) as Speed)}>
+        {SPEEDS.map((s) => (
+          <option key={s} value={s}>{`${s}×`}</option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 export function Transport({ onExact, children }: { onExact: (() => void) | null; children?: ReactNode }) {
   const { clock, film, length } = useFilm();
   const frame = useFrame(clock);
@@ -41,10 +63,13 @@ export function Transport({ onExact, children }: { onExact: (() => void) | null;
   const cuts = placed(film).map((p) => p.at);
   return (
     <div className="transport">
-      <span className="time">
-        {clockText(frame, film.rate, true)}
-        <i>{clockText(length, film.rate)}</i>
-      </span>
+      <div className="transport-start">
+        <span className="time">
+          {clockText(frame, film.rate, true)}
+          <i>{clockText(length, film.rate)}</i>
+        </span>
+        <SpeedPick clock={clock} />
+      </div>
       <div className="transport-keys">
         <IconButton
           name="Predchádzajúci strih"

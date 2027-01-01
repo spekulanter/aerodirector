@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { AudioLines, Clapperboard, Film as FilmIcon, MapPin, Music, Sparkles, Type, X } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { DirectorState } from '../ai/Director.tsx';
-import type { MusicOrder } from '../ai/MusicWindow.tsx';
+import type { MusicOrder } from '../ai/MusicForm.tsx';
 import { addTitle } from '../film/edit.ts';
 import type { Film, LibraryPart, OwnTitle, TitleStyle } from '../film/model.ts';
 import { clipAt, filmFrames, musicSpan, toFrames } from '../film/model.ts';

@@ -1,4 +1,4 @@
-import type { MusicOrder } from '../ai/MusicWindow.tsx';
+import type { MusicOrder } from '../ai/MusicForm.tsx';
 import { Animations } from './Animations.tsx';
 import { GraphicPanel } from './GraphicPanel.tsx';
 import { Matching } from './Matching.tsx';

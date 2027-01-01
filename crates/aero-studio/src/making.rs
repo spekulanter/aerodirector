@@ -1,6 +1,9 @@
 //! From a wish ("a calm half minute") to an exact film plan.
 
-use crate::Studio;
+use crate::{
+    Studio,
+    belongs::{Origin, film_key},
+};
 use aero_analysis::AnalysisReport;
 use aero_api::{MediaDescriptor, MediaRole, ProjectSession, SessionError, ShotNote};
 use aero_core::{history::Rev, ids::ClipId, ids::MediaId, style::TitleDecor, time::FrameRate};
@@ -58,6 +61,8 @@ pub struct FilmBase {
     pub rate: FrameRate,
     pub revision: Rev,
     pub first_clip_id: ClipId,
+    /// The name what is made for this film is remembered under.
+    pub film: Option<String>,
 }
 
 impl FilmBase {
@@ -73,6 +78,7 @@ impl FilmBase {
             rate: session.sequence_settings().0,
             revision: session.revision_state().revision,
             first_clip_id: next_clip_id(session)?,
+            film: film_key(session),
         })
     }
 
@@ -195,7 +201,7 @@ impl Studio {
                     }),
                 ))
             }
-            MusicChoice::Auto => self.suitable_track(&template, order),
+            MusicChoice::Auto => self.suitable_track(&template, order, base.film.as_deref()),
         };
         let mut request = FilmRequest {
             template,
@@ -244,6 +250,9 @@ impl Studio {
                 let wav = aero_music::render_wav(&score).map_err(|e| e.to_string())?;
                 self.store_music(&name, &wav).map_err(|e| e.to_string())?
             };
+            if let Some(film) = &base.film {
+                self.music_is_for(&name, film);
+            }
             let path = self.music_path(&name).map_err(|e| e.to_string())?;
             plan.music = Some((path.to_string_lossy().into_owned(), 0, 0));
         }
@@ -256,13 +265,19 @@ impl Studio {
     }
 
     /// The library track whose tempo suits the template best. Tracks shorter
-    /// than the film are left out.
-    fn suitable_track(&self, template: &Template, order: &FilmOrder) -> Option<(String, Beats)> {
+    /// than the film are left out, and those made for other films.
+    fn suitable_track(
+        &self,
+        template: &Template,
+        order: &FilmOrder,
+        film: Option<&str>,
+    ) -> Option<(String, Beats)> {
         let mut names: Vec<String> = self
             .music_files()
             .into_iter()
             // Music composed for an earlier film would not fit this one.
             .filter(|n| !n.starts_with("aero-"))
+            .filter(|n| self.music_origin(n, film) != Origin::OtherFilm)
             .collect();
         if names.len() > MOST_TRACKS {
             let start = usize::try_from(order.seed).unwrap_or(0) % names.len();

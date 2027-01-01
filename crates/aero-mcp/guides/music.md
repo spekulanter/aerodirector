@@ -1,7 +1,7 @@
 # Music
 
-`list_music` gives the tracks of the person's library with tempo, length and the high point. `make_film` takes `music`:
-- `auto` (default): the library track whose tempo suits the template; without a library, composed music.
+`list_music` gives the songs of the person and the tracks made for this film, with tempo, length and the high point. `made_for_other_films` are names only: take one of them when the person asks for it, never by yourself. `make_film` takes `music`:
+- `auto` (default): the track from `list_music` whose tempo suits the template; without any, composed music.
 - a file name from `list_music`: the film starts at the bar that puts the high point of the track on the hero shot, and every cut falls on a beat.
 - `compose`: made for this film by the built-in synthesiser. Simple pads, plucks and bells; use it when the person has no fitting track.
 - `none`: silent film.

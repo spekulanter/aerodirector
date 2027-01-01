@@ -1958,6 +1958,12 @@ speed: number }
  * once at the end, which is what makes a drop feel like one.
  */
 export type Muffled = { from_ms: number; to_ms: number }
+/**
+ * How strong the music is from its start to its end.
+ */
+export type MusicCourse = "grows" | "even" | "strong"
+export type MusicInstrument = "piano" | "strings" | "guitar" | "synths" | "flute" | "brass" | "drums" | "no_drums"
+export type MusicMood = "calm" | "joyful" | "tender" | "grand" | "tense" | "mysterious"
 export type MusicOption = { id: string; name: string;
 /**
  * `local`, `cloud` or `built_in`.
@@ -2006,13 +2012,15 @@ volume: VolumePoint[]; muffled: Muffled[];
  * `None` leaves it to the app.
  */
 fade_in_ms?: number | null; fade_out_ms?: number | null }
+export type MusicTempo = "slow" | "steady" | "lively"
 export type MusicWish = {
 /**
- * Id of a kind of music; `brief` then only adds to it.
+ * Id of a kind of music; everything else then only adds to it.
  */
-genre: string | null;
+genre: string | null; mood: MusicMood | null; tempo: MusicTempo | null; course: MusicCourse | null; instruments: MusicInstrument[];
 /**
- * The music in words. Only this and the numbers leave the computer.
+ * The music in the person's words. Only this, the choices above and the
+ * numbers leave the computer.
  */
 brief: string; seconds: number;
 /**
@@ -2020,9 +2028,14 @@ brief: string; seconds: number;
  */
 peak: number | null;
 /**
- * A track made earlier; `brief` then says what should be different.
+ * A track made earlier; the rest then says what should be different.
  */
-like: string | null; name: string }
+like: string | null; name: string;
+/**
+ * Composed at once by the app itself: the mood, the tempo, the length and
+ * the high point count.
+ */
+by_app: boolean }
 /**
  * Where the name of the film stands in an opening of the person.
  */
@@ -2052,6 +2065,19 @@ analyzed_media: string[];
  * Media without a usable proxy in the app cache; not analyzed.
  */
 skipped_media: string[]; candidates: number; skipped_candidates: number }
+export type Origin =
+/**
+ * Brought by the person.
+ */
+"own" |
+/**
+ * Made for the open film.
+ */
+"this_film" |
+/**
+ * Made for another film, or before films were remembered.
+ */
+"other_film"
 export type OwnCard = { pictures: string[]; preview: string; milliseconds: number; quality: Quality; title: NamePlace | null }
 /**
  * It is known by its text; saving another one with the same text replaces it.
@@ -2230,7 +2256,7 @@ rise_ms: number; fall_ms: number;
 /**
  * Loudness from 0 to 100, evenly spread over the file.
  */
-wave: number[] }
+wave: number[]; origin: Origin }
 /**
  * A sound that would suit the film and is not made yet.
  */
@@ -2541,7 +2567,11 @@ bpm_x100: number; length_ms: number; beats_ms: number[]; first_bar: number; peak
 /**
  * Loudness from 0 to 100, evenly spread over the track.
  */
-wave: number[] }
+wave: number[]; origin: Origin;
+/**
+ * When it came into the library, in seconds since 1970.
+ */
+came: number }
 /**
  * Per-clip transition style. Every variant maps to a fixed renderer filter name.
  */

@@ -5,7 +5,7 @@
 
 import { edgesOf, filmFrames, milliseconds, musicSpan, placed, progress, sourceFrame } from './model.ts';
 import type { Accent } from '../bindings.ts';
-import type { Clip, Film, FilmMusic, FilmSound, MusicShape, Ramp, SoundPlace, Span, Title, Track, Video, VolumePoint } from './model.ts';
+import type { Clip, Film, FilmMusic, FilmSound, MusicShape, Origin, Ramp, SoundPlace, Span, Title, Track, Video, VolumePoint } from './model.ts';
 
 type Videos = (id: number) => Video | undefined;
 
@@ -422,6 +422,7 @@ export interface SoundItem {
   rise: number;
   fall: number;
   wave: number[];
+  origin: Origin;
 }
 
 /** A sound of the edit itself, made by the app. */

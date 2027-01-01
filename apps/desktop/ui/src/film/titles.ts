@@ -1,6 +1,7 @@
 // Fonts, sizes and days for captions.
 
 import { placed } from './model.ts';
+import { trackName } from './tracks.ts';
 import type { Film, OwnTitle, Rate, Spot, Title, TitleColor, TitleDecor, TitlePlace, TitleRow, TitleStyle, Video } from './model.ts';
 
 /** How the captions of a theme look: a style and a font of this computer. */
@@ -123,7 +124,7 @@ export function creditRows(film: Film, videos: Video[]): TitleRow[] {
     { name: 'Natočené', value: filmedTexts(film, videos)[0] ?? '' },
     { name: 'Miesto', value: '' },
     { name: 'Dron', value: [...new Set(drones)].join(', ') },
-    { name: 'Hudba', value: film.music?.file.replace(/\.\w+$/, '').slice(0, 60) ?? '' },
+    { name: 'Hudba', value: film.music && !film.music.file.startsWith('aero-') ? trackName(film.music.file).slice(0, 60) : '' },
   ];
 }
 

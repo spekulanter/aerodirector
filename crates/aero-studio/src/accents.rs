@@ -1,7 +1,7 @@
 //! The sounds of the edit as files, and the accents of a film as sounds on its
 //! cuts.
 
-use crate::{SoundCard, Studio, next_sound_id};
+use crate::{Origin, SoundCard, Studio, next_sound_id};
 use aero_core::{
     ids::ClipId,
     sound::{Accent, Sound, SoundPlace},
@@ -103,6 +103,7 @@ impl Studio {
                 rise_ms: 0,
                 fall_ms: 0,
                 wave,
+                origin: Origin::Own,
             },
         })
     }

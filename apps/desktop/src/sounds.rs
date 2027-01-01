@@ -206,6 +206,7 @@ pub(crate) fn make(app: &AppHandle, wanted: Vec<SoundIdea>) -> Result<u32, ApiEr
     }
     let studio = mcp::studio(app)?;
     let epoch = with_project(&app.state::<AppState>(), |p| Ok(p.epoch))?;
+    let film = crate::music_wish::film_of(app)?;
     let shop = crew::workshop("sounds")?;
     let handle = app.clone();
     jobs::start_making(app, jobs::JobKind::Sounds, move |stop| {
@@ -229,6 +230,7 @@ pub(crate) fn make(app: &AppHandle, wanted: Vec<SoundIdea>) -> Result<u32, ApiEr
             .filter_map(|(idea, file)| {
                 let name = format!("{} (GPT)", crew::plain_name(&idea.name, "Zvuk"));
                 let card = studio.keep_made_sound(&file?, &name, idea.tie).ok()?;
+                studio.sound_is_for(&card.file, &film);
                 Some((idea.clone(), card))
             })
             .collect();
@@ -282,7 +284,11 @@ fn allow(app: &AppHandle, path: &Path) {
 #[specta::specta]
 pub async fn sound_library(app: AppHandle) -> Result<Vec<SoundCard>, ApiError> {
     aside(move || {
-        let sounds = mcp::studio(&app)?.sounds();
+        let film = with_project(&app.state::<AppState>(), |p| {
+            Ok(aero_studio::film_key(&p.session))
+        })
+        .unwrap_or_default();
+        let sounds = mcp::studio(&app)?.sounds(film.as_deref());
         sounds.iter().for_each(|s| allow(&app, &s.path));
         Ok(sounds)
     })

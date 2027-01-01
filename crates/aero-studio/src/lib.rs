@@ -6,6 +6,7 @@
 //! source file and its replies never contain a path.
 
 mod accents;
+mod belongs;
 mod cards;
 mod catalogue;
 mod checks;
@@ -24,6 +25,7 @@ mod taste;
 mod video;
 
 pub use accents::AccentCard;
+pub use belongs::{Origin, film_key, own_key};
 pub use cards::{ActCard, FootageCards, ShotCard, TemplateCard, TrackCard};
 pub use catalogue::{Drone, Quality, ReadyFile, offered_files, ready_files};
 pub use checks::{Check, check_film, shot_of};

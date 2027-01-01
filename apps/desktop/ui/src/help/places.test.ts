@@ -25,6 +25,8 @@ test('things are found by the words people use', () => {
   assert.equal(first('export'), 'export');
   assert.equal(first('zväčšiť panel'), 'sizes');
   assert.equal(first('intro'), 'intro');
+  assert.equal(first('vymeniť hudbu'), 'swap-music');
+  assert.equal(first('priblížiť os'), 'timeline');
   assert.equal(findTasks('').length, HELP.tasks.length);
   assert.deepEqual(findTasks('xyzxyz'), []);
 });

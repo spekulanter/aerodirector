@@ -7,8 +7,8 @@ use aero_api::{ProjectSession, ShotNote, ShotRole};
 use aero_core::{history::Rev, style::TitleDecor};
 use aero_planner::{Accents, FilmShot, Genre, Pick, Template};
 use aero_studio::{
-    EdgeOrder, FilmBase, FilmOrder, FilmVideo, Footage, MusicChoice, Picture, SoundIdea, Studio,
-    TemplateChoice, Tie, check_film, film_graph, place_at,
+    EdgeOrder, FilmBase, FilmOrder, FilmVideo, Footage, MusicChoice, Origin, Picture, SoundIdea,
+    Studio, TemplateChoice, Tie, check_film, film_graph, film_key, own_key, place_at,
 };
 use base64::Engine;
 use rmcp::{
@@ -1317,7 +1317,12 @@ impl AeroMcp {
 
     fn list_music(&self) -> Answer {
         let studio = self.host.studio()?;
-        let names = studio.music_files();
+        let (film, playing) = self.reading(|s| Ok((film_key(s), studio.music_in(s))))?;
+        let (names, others): (Vec<String>, Vec<String>) =
+            studio.music_files().into_iter().partition(|name| {
+                playing.contains(name)
+                    || studio.music_origin(name, film.as_deref()) != Origin::OtherFilm
+            });
         let tracks: Vec<Value> = studio
             .tracks(&names)
             .into_iter()
@@ -1333,17 +1338,26 @@ impl AeroMcp {
             .collect();
         Ok(Reply {
             count: u32::try_from(tracks.len()).ok(),
-            ..Reply::json(&json!({ "tracks": tracks }))
+            ..Reply::json(&if others.is_empty() {
+                json!({ "tracks": tracks })
+            } else {
+                json!({ "tracks": tracks, "made_for_other_films": others })
+            })
         })
     }
 
     fn compose_music(&self, p: ComposeParams) -> Answer {
         let (name, wav, seconds) = music::compose(p)?;
-        let stored = self
-            .host
-            .studio()?
-            .store_music(&name, &wav)
-            .map_err(|e| e.to_string())?;
+        let studio = self.host.studio()?;
+        let stored = studio.store_music(&name, &wav).map_err(|e| e.to_string())?;
+        self.host.run(&mut |session| {
+            let (film, new) = own_key(session);
+            studio.music_is_for(&stored, &film);
+            Ok(Outcome {
+                value: Value::Null,
+                changed: new,
+            })
+        })?;
         Ok(Reply::json(&json!({ "file": stored, "seconds": seconds })))
     }
 
@@ -1383,11 +1397,13 @@ impl AeroMcp {
     }
 
     fn list_sounds(&self) -> Answer {
+        let film = self.reading(|s| Ok(film_key(s)))?;
         let sounds: Vec<Value> = self
             .host
             .studio()?
-            .sounds()
+            .sounds(film.as_deref())
             .into_iter()
+            .filter(|s| s.origin != Origin::OtherFilm)
             .map(|s| {
                 json!({
                     "file": s.file,
