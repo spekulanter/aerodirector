@@ -26,16 +26,20 @@ mod accents;
 mod creative;
 mod film;
 mod genre;
+mod ideas;
 mod regen;
 mod rhythm;
 mod template;
+mod theme;
 pub use accents::{PlannedAccent, breath, sound_of};
 pub use creative::*;
 pub use film::*;
 pub use genre::Genre;
+pub use ideas::ideas;
 pub use regen::*;
 pub use rhythm::Rhythm;
 pub use template::*;
+pub use theme::{Theme, themes_of};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {

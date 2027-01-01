@@ -20,6 +20,8 @@ Settings, "Music generation" detects the graphics card and memory and says which
 `aero-music` composes from a number, a tempo, a mood and a course (`compose.rs`): nine bands
 (orchestra, guitars, house, piano, big drums, chillout, folk, synthwave, ambient), several rows of
 chords for every mood, a melody made of thoughts that come back, and a breath before the high point.
+With a film it takes the tempo whose beats fall on the cuts, puts the bar of the high point on the best
+shot, and where the picture turns to something else another melody over other chords begins.
 Any instruments can be asked for together. The sounds are computed (`voices.rs`), so no recording and
 no licence is involved; a real recording sounds richer. The beats and the high point are stored with
 the track, they are not guessed by listening.
@@ -31,8 +33,15 @@ to two percent of the five-hour allowance (measured 2027-01-01). GPT is asked to
 harmony, players and a course of its own, fills all fields of the Sound tool and divides the piece into
 sections. A model that hears then listens to its track and may make it once more when something spoils
 it (the switch for the second look in the settings). Sent are the description, the length, the second
-of the high point, what earlier music of this film was like, and, unless it is switched off in the
-form, what the film shows in words, made of the notes about the shots. No pictures, no names of files.
+of the high point, what the last music of this and of other films was like, and, unless it is switched
+off in the form, what the film shows: words made of the notes about the shots, and one sheet with a
+small picture of each shot and its second. No videos, no names of files, no positions. ElevenLabs gets
+the same without the pictures.
+
+The tempo it says and the high point that was ordered are kept with the track and lead the search for
+its beats (`beats::expected_rhythm`), because broken rhythms often repeat as well at four thirds of their
+own tempo. Before GPT listens to its take the app measures it: a stretch that is nearly silent for
+longer than a second and a half (`beats::silent_parts`) is named and has to be made better.
 The piece in the composer's words is kept with the track, so that another take can start from it. The
 result is
 checked, saved to the music library and never overwrites a track. The pages of OpenAI read on

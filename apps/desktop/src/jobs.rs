@@ -1827,6 +1827,7 @@ fn start_one_tap_creative(
                     course: aero_music::Course::Grows,
                     instruments: Vec::new(),
                     drums: None,
+                    scenes: Vec::new(),
                 }))
                 .ok()
                 .and_then(|wav| {

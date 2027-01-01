@@ -2,10 +2,10 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from 'react';
 import type { JobStatus, SoundIdea } from '../bindings.ts';
 import { Clock } from '../player/clock.ts';
-import { soundsText, troubleText } from '../i18n/sk.ts';
+import { matchText, soundsText, troubleText } from '../i18n/sk.ts';
 import { Desk } from './desk.ts';
 import type { Change } from './desk.ts';
-import { copyOf, keepTitlesInside, paste, split, startIn } from './edit.ts';
+import { copyOf, keepTitlesInside, paste, split } from './edit.ts';
 import type { Copied } from './edit.ts';
 import { copiedGraphic, isSamePlace, needsHold, putGraphic, withoutWaiting } from './graphics.ts';
 import { codeOf } from './engine.ts';
@@ -13,9 +13,11 @@ import type { Engine, Ideas, Mix, Screen, Shelf } from './engine.ts';
 import { useFetching } from './fetching.ts';
 import type { Fetching } from './fetching.ts';
 import { linkShots } from './fromEngine.ts';
+import { heroAt, matchCuts } from './match.ts';
 import { clipAt, filmFrames, milliseconds, musicSpan } from './model.ts';
-import { cutMusicAt, followCuts, needsMix, pasteSounds, PLAIN, putPart, stretches } from './sounds.ts';
+import { cutMusicAt, followCuts, needsMix, pasteSounds, putPart, stretches } from './sounds.ts';
 import type { AccentItem, SoundItem } from './sounds.ts';
+import { withTrack } from './tracks.ts';
 import type { Thing, Trial } from './trial.ts';
 import type { ClipPart, Film, Genre, Graphic, LibraryPart, OwnTitle, Ready, Shot, Span, Template, Track, Video } from './model.ts';
 
@@ -104,6 +106,11 @@ export interface FilmTools {
   /** Use a finished track in the film as soon as it is there, all through it
    * or between two milliseconds of the music. */
   useWhenMade: (job: number, part: Span | null) => void;
+  /** Milliseconds from where the music begins to the best shot of the film. */
+  hero: number | undefined;
+  /** Move the cuts onto the beats of the music; `all` those of the person's
+   * own clips, too. */
+  cutToBeats: (all?: boolean) => void;
   /** Told the new track, or null when nothing came of it. */
   whenMade: (job: number, then: (file: string | null) => void) => void;
   /** The library of sounds. */
@@ -433,6 +440,25 @@ export function FilmProvider({
     [engine, video, apply, draftGraphic, forgetDraft],
   );
 
+  const shelfNow = useRef<Track[]>([]);
+  const shotsNow = useRef<Shot[]>([]);
+  useEffect(() => {
+    shelfNow.current = shelf?.tracks ?? [];
+    shotsNow.current = shots;
+  }, [shelf, shots]);
+  const heroOf = useCallback(
+    (f: Film) => heroAt(linkShots(f, shotsNow.current, desk.truth.videos), video, (id) => shotsNow.current.find((s) => s.id === id)),
+    [desk, video],
+  );
+  const cutToBeats = useCallback(
+    (all = false) => {
+      const sum = matchCuts(desk.film, shelfNow.current, video, all);
+      if (sum.moved > 0) apply('Zladiť strihy s hudbou', () => sum.film, { whole: true });
+      say({ text: matchText(sum), action: sum.own > 0 ? { text: 'Zladiť aj tie', run: () => cutToBeats(true) } : undefined });
+    },
+    [desk, video, apply],
+  );
+
   // What the app tells, as long as this film is open.
   useEffect(() => {
     let videosDone = 0;
@@ -443,9 +469,11 @@ export function FilmProvider({
         const span = musicSpan(f, video);
         const long = milliseconds(span.to - span.from, f.rate);
         if (part && f.music) return { ...f, music: putPart(f.music, part.from, part.to, long, file, 0) };
-        const start = track ? startIn(track, long) : 0;
-        return { ...f, music: { file, start, volume: f.music?.volume ?? 0, shape: PLAIN } };
+        return withTrack(f, track ?? { file }, long, heroOf(f));
       });
+      // The cuts were made before this music was there.
+      if (part || !track || matchCuts(desk.film, [track], video).moved === 0) say({ text: 'Nová hudba je vo filme.' });
+      else say({ text: 'Nová hudba je vo filme. Strihy môžu sadnúť na jej údery.', action: { text: 'Zladiť strihy', run: cutToBeats } });
     };
     return engine.listen((news) => {
       if (news.what === 'changed') {
@@ -470,7 +498,9 @@ export function FilmProvider({
         if (file && part !== undefined) {
           wanted.current.delete(job.id);
           void useTrack(file, part);
-        } else if (file && then) {
+          return;
+        }
+        if (file && then) {
           waiting.current.delete(job.id);
           void refreshShelf().finally(() => then(file));
         } else void refreshShelf();
@@ -487,7 +517,7 @@ export function FilmProvider({
       }
       if (job.state === 'Failed') say({ text: troubleText(job.error?.code ?? 'internal'), tone: 'warn' });
     });
-  }, [engine, desk, refreshShelf, refreshSounds, refreshIdeas, apply, video]);
+  }, [engine, desk, refreshShelf, refreshSounds, refreshIdeas, apply, video, heroOf, cutToBeats]);
 
   useEffect(() => {
     if (!notice) return;
@@ -615,6 +645,8 @@ export function FilmProvider({
       },
       jobs,
       refreshShelf,
+      hero: heroAt(film, video, (id) => shots.find((s) => s.id === id)),
+      cutToBeats,
       useWhenMade: (job, part) => {
         wanted.current.set(job, part);
       },

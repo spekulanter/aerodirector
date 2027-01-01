@@ -108,7 +108,7 @@
     {
       "id": "new-music", "group": 2, "ask": "Dať zložiť novú hudbu", "words": "gpt elevenlabs zaner nalada tempo nastroje generovat vyrobit",
       "steps": [
-        { "place": "library", "open": { "library": "music" }, "do": "Daj Zložiť novú a vyber žáner, náladu, tempo a ľubovoľné nástroje, aj celý orchester. Keď nevyberieš nič, príde zakaždým iný druh hudby. GPT aj ElevenLabs skladajú podľa záberov vo filme." },
+        { "place": "library", "open": { "library": "music" }, "do": "Daj Zložiť novú. Žáner nechaj Podľa filmu a skladateľ ho vyberie podľa záberov, alebo vyber žáner, náladu, tempo a ľubovoľné nástroje sám. Naraz si vieš dať zložiť až tri rôzne skladby." },
         { "place": "row-music", "do": "Hotová skladba sa dá rovno do filmu. Doterajšia ostane v zozname a vrátiš ju jedným klikom." }
       ]
     },
@@ -116,6 +116,12 @@
       "id": "swap-music", "group": 2, "ask": "Vymeniť hudbu za inú", "words": "nepaci zla ina druha predosla povodna vratit verzia",
       "steps": [
         { "place": "library", "open": { "library": "music" }, "do": "Pod Hudba tohto filmu sú všetky skladby, ktoré si preň dal zložiť. Klikni na skladbu a vypočuješ si ju, tlačidlom pod ňou ju vymeníš za tú vo filme." }
+      ]
+    },
+    {
+      "id": "match-cuts", "group": 2, "ask": "Zladiť strihy s hudbou", "words": "rytmus udery beat doba takt sediet nesedi synchronizovat",
+      "steps": [
+        { "place": "library", "open": { "library": "music" }, "do": "Pod Skladby daj Zladiť strihy s hudbou. Každý strih sa posunie najviac o tretinu sekundy na najbližší úder, film ostane rovnako dlhý. Cez Späť je všetko ako predtým." }
       ]
     },
     {

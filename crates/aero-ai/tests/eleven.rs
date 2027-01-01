@@ -82,12 +82,13 @@ fn order() -> TrackOrder {
     TrackOrder {
         brief: "calm piano, then strings".into(),
         seconds: 40,
-        peak: Some(20),
+        peak: Some(20_000),
         sections: vec![(0, 8, "only piano".into())],
         seed: 77,
-        story: vec![(0, 9, "fog over a lake".into())],
+        story: vec![(0, 9_000, "fog over a lake".into())],
         before: vec!["slow strings".into()],
-        again: false,
+        ideas: vec!["a kalimba".into()],
+        ..TrackOrder::default()
     }
 }
 
@@ -113,9 +114,10 @@ fn a_track_is_planned_first_and_then_made_once() {
     let words = asked[0].body["prompt"].as_str().unwrap();
     for part in [
         "calm piano, then strings",
-        "second 20",
+        "second 20.0",
         "0 to 8 s: only piano",
-        "0 to 9 s: fog over a lake",
+        "0.0 to 9.0 s: fog over a lake",
+        "a kalimba",
         "slow strings",
         "No vocals",
     ] {

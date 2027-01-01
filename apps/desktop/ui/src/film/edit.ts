@@ -330,13 +330,21 @@ const HIGH_POINT = 0.62;
 /** Latest millisecond of the track where a film this long may start. */
 export const latestStart = (track: Track, length: number) => Math.max(0, Math.round(track.milliseconds - length));
 
+/** A track this much longer than the film was made for it, in milliseconds. */
+const MADE_FOR = 4000;
+
 /** The bar from which the track suits a film of `length` milliseconds: its high
- * point falls into the film and it does not end too early. */
-export function startIn(track: Track, length: number): number {
+ * point falls into the film and it does not end too early. `high` is where the
+ * film has its best shot, when that is known. */
+export function startIn(track: Track, length: number, high = length * HIGH_POINT): number {
   // Nothing to suit yet: the film comes later.
   if (length <= 0) return 0;
   const latest = latestStart(track, length);
-  const wanted = Math.min(latest, Math.max(0, track.peak - length * HIGH_POINT));
+  const aim = track.peak - high;
+  // Every part of it has its place in the film, which a later start would
+  // only spoil.
+  if (latest > 0 && latest < MADE_FOR && (Math.abs(aim) < 600 || aim < 0 || aim > latest + 1000)) return 0;
+  const wanted = Math.min(latest, Math.max(0, aim));
   const bars = track.beats.filter((ms, i) => (i - track.firstBar) % 4 === 0 && ms <= latest);
   return Math.round(bars.reduce((best, ms) => (Math.abs(ms - wanted) < Math.abs(best - wanted) ? ms : best), bars[0] ?? wanted));
 }

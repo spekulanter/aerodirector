@@ -14,6 +14,7 @@ fn spec(seed: u64, mood: Mood) -> ComposeSpec {
         course: Course::Grows,
         instruments: Vec::new(),
         drums: None,
+        scenes: Vec::new(),
     }
 }
 
@@ -167,19 +168,34 @@ fn the_wanted_instruments_play_and_no_others() {
 }
 
 #[test]
-fn notes_belong_to_one_key() {
+fn notes_belong_to_one_key_that_may_rise_at_the_high_point() {
+    let mut risen = 0;
     for seed in 0..30 {
         for mood in Mood::ALL {
-            let score = compose(&spec(seed, mood));
-            let classes: HashSet<u8> = score
-                .tracks
-                .iter()
-                .filter(|t| t.instrument != Instrument::Drums)
-                .flat_map(|t| t.notes.iter().map(|n| n.pitch % 12))
-                .collect();
-            assert!(classes.len() <= 7, "{} {seed}: {classes:?}", mood.name());
+            let score = compose(&ComposeSpec {
+                peak_bar: Some(12),
+                scenes: vec![6],
+                ..spec(seed, mood)
+            });
+            let classes = |after: bool| -> HashSet<u8> {
+                let notes = score
+                    .tracks
+                    .iter()
+                    .filter(|t| t.instrument != Instrument::Drums)
+                    .flat_map(|t| &t.notes);
+                notes
+                    .filter(|n| (n.start >= 12 * 8) == after)
+                    .map(|n| n.pitch % 12)
+                    .collect()
+            };
+            let (before, after) = (classes(false), classes(true));
+            assert!(before.len() <= 7, "{} {seed}: {before:?}", mood.name());
+            assert!(after.len() <= 7, "{} {seed}: {after:?}", mood.name());
+            risen += u32::from(before.union(&after).count() > 7);
         }
     }
+    // Often enough to surprise, not so often that one waits for it.
+    assert!((20..=75).contains(&risen), "{risen} of 150");
 }
 
 #[test]
@@ -231,4 +247,32 @@ fn it_renders_and_longest_edit_fits() {
     }))
     .unwrap();
     assert!(wav.len() > 1_000_000);
+}
+
+#[test]
+fn a_new_scene_brings_another_melody_but_not_beside_the_high_point() {
+    let with = |scenes: Vec<u32>| {
+        compose(&ComposeSpec {
+            band: Some(Band::Guitar),
+            peak_bar: Some(16),
+            scenes,
+            ..spec(4, Mood::Bright)
+        })
+    };
+    let notes = |score: &Score, bars: std::ops::Range<u32>| -> Vec<(u32, u8)> {
+        let inside = |n: &&aero_music::Note| (bars.start * 8..bars.end * 8).contains(&n.start);
+        let tracks = score
+            .tracks
+            .iter()
+            .filter(|t| t.instrument != Instrument::Drums);
+        tracks
+            .flat_map(|t| t.notes.iter().filter(inside).map(|n| (n.start, n.pitch)))
+            .collect()
+    };
+    let (plain, turned) = (with(Vec::new()), with(vec![8, 9, 15]));
+    turned.validate().unwrap();
+    assert_eq!(notes(&plain, 0..7), notes(&turned, 0..7));
+    assert_ne!(notes(&plain, 8..15), notes(&turned, 8..15));
+    assert_eq!(notes(&plain, 16..22), notes(&turned, 16..22));
+    assert_eq!(with(vec![15, 17, 1]), plain);
 }

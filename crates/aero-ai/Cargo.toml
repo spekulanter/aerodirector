@@ -19,6 +19,7 @@ winreg = "0.55"
 [dev-dependencies]
 aero-api = { path = "../aero-api" }
 aero-core = { path = "../aero-core" }
+aero-planner = { path = "../aero-planner" }
 aero-studio = { path = "../aero-studio" }
 
 [lints]

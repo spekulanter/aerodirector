@@ -259,6 +259,7 @@ impl Studio {
                     course: Course::Grows,
                     instruments: Vec::new(),
                     drums: None,
+                    scenes: Vec::new(),
                 });
                 self.store_score(&name, &score, wanted.peak_bar)
                     .map_err(|e| e.to_string())?

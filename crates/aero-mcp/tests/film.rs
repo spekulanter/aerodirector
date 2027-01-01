@@ -415,6 +415,43 @@ async fn edits_come_in_batches_that_happen_whole_or_not_at_all() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn music_can_be_ordered_for_the_film_as_it_is_cut() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let host = real_host();
+    let (uri, ct) = start(host.clone()).await;
+    let c = client(&uri).await;
+    let follow = json!({"follow": true, "seconds": 10, "peak": 2});
+    let why = refused(&c, "make_music", follow.clone()).await;
+    assert!(why.contains("no film"), "{why}");
+    let why = refused(&c, "make_music", json!({"seconds": 10})).await;
+    assert!(why.contains("follow"), "{why}");
+    let made = json!({"steps": [
+        {"do": "add", "shot": "S1-01", "seconds": 1.6, "from": 0},
+        {"do": "add", "shot": "S1-01", "seconds": 2, "from": 1},
+    ]});
+    good(&c, "edit_film", made).await;
+    good(&c, "set_intro", json!({"intro": "svetlo"})).await;
+    let film = good(&c, "get_project", json!({})).await;
+    good(&c, "make_music", follow).await;
+    let by_genre = json!({"genre": "keltska", "seconds": 10});
+    good(&c, "make_music", by_genre).await;
+    {
+        let tracks = host.tracks.lock().unwrap();
+        // It counts from the end of the opening, and the high point is a cut.
+        let begins = number(&film["clips"][0]["seconds"]) * 1000.0;
+        let from = f64::from(tracks[0].follow_ms.unwrap());
+        assert!((from - begins).abs() < 60.0, "{from} {begins}");
+        assert!(tracks[0].peak_ms.unwrap().abs_diff(1600) < 60);
+        assert_eq!((tracks[0].kinds.len(), tracks[0].ideas.len()), (5, 5));
+        assert_eq!((tracks[1].follow_ms, tracks[1].kinds.len()), (None, 0));
+        assert_eq!(tracks[1].ideas.len(), 5);
+    }
+    ct.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_effect_can_last_for_a_part_of_a_clip() {
     if !has_ffmpeg() {
         return;

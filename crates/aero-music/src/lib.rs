@@ -14,10 +14,12 @@ mod accents;
 pub mod beats;
 mod compose;
 mod keys;
+mod tempo;
 mod voices;
 pub use accents::{AccentSound, AccentTimes, accent_times, render_accent};
 pub use compose::{Band, ComposeSpec, Course, Mood, compose};
 pub use keys::{Stroke, keys_ms, render_keys};
+pub use tempo::tempo_for;
 
 pub const SAMPLE_RATE: u32 = 44_100;
 pub const MAX_SECONDS: u32 = 300;

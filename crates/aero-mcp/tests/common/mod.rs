@@ -58,6 +58,7 @@ pub struct TestHost {
     pub exports: Mutex<Vec<ExportOrder>>,
     pub seen: Mutex<Vec<Activity>>,
     pub ideas: Mutex<Vec<Ideas>>,
+    pub tracks: Mutex<Vec<MusicOrder>>,
     pub folder: Folder,
 }
 
@@ -85,6 +86,7 @@ impl TestHost {
             exports: Mutex::new(Vec::new()),
             seen: Mutex::new(Vec::new()),
             ideas: Mutex::new(Vec::new()),
+            tracks: Mutex::new(Vec::new()),
             folder,
         })
     }
@@ -114,7 +116,9 @@ impl Host for TestHost {
         Ok(format!("film {frame}.jpg"))
     }
     fn make_music(&self, order: MusicOrder) -> Result<Value, String> {
-        Ok(json!({ "job": 7, "seconds": order.seconds, "peak": order.peak }))
+        let told = json!({ "job": 7, "seconds": order.seconds, "peak": order.peak_ms.map(|ms| ms / 1000) });
+        self.tracks.lock().unwrap().push(order);
+        Ok(told)
     }
     fn suggest(&self, ideas: Ideas) -> Result<(), String> {
         self.ideas.lock().unwrap().push(ideas);

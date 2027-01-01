@@ -6,7 +6,7 @@ import { Music } from 'lucide-react';
 import type { MusicBand, MusicCourse, MusicInstrument, MusicMood, MusicTempo, MusicWish } from '../bindings.ts';
 import { codeOf } from '../film/engine.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
-import { milliseconds, musicSpan, placed } from '../film/model.ts';
+import { milliseconds, musicSpan } from '../film/model.ts';
 import type { Span } from '../film/model.ts';
 import { madeHere } from '../film/sounds.ts';
 import { leastHeard, playingIn, shelvesOf, trackName } from '../film/tracks.ts';
@@ -38,15 +38,6 @@ const MOODS: { value: MusicMood; text: string }[] = [
   { value: 'tense', text: 'Napínavá' },
   { value: 'mysterious', text: 'Tajomná' },
 ];
-/** Which kinds of music suit a mood; without one all of them do. */
-const SUITS: Record<MusicMood, string[]> = {
-  calm: ['pokojna-priroda', 'ambientna', 'chillout', 'hory-a-dedina', 'moderna-klasika', 'lofi', 'jazz'],
-  joyful: ['letna', 'cestovatelska', 'melodicky-house', 'moderna', 'indie', 'afro-house', 'latino'],
-  tender: ['dojemna', 'pokojna-priroda', 'hory-a-dedina', 'chillout', 'moderna-klasika', 'lofi'],
-  grand: ['filmova', 'dobrodruzna', 'drum-and-bass', 'basova', 'hybridna'],
-  tense: ['basova', 'dobrodruzna', 'nocne-mesto', 'drum-and-bass', 'hybridna', 'hip-hop'],
-  mysterious: ['ambientna', 'nocne-mesto', 'filmova', 'basova', 'jazz', 'hip-hop'],
-};
 /** What the app itself can play. */
 const BANDS: { value: MusicBand; text: string; about: string; moods: MusicMood[] }[] = [
   { value: 'orchestra', text: 'Orchester', about: 'Sláčiky, plechy, flauta, zbor a veľké bubny.', moods: ['grand', 'tender', 'tense', 'mysterious'] },
@@ -60,6 +51,8 @@ const BANDS: { value: MusicBand; text: string; about: string; moods: MusicMood[]
   { value: 'ambient', text: 'Vzdušná', about: 'Dlhé plochy bez rytmu, ako let nad oblakmi.', moods: ['calm', 'mysterious'] },
 ];
 const ANY = 'any';
+const ANY_KIND = 'Podľa filmu';
+const ANY_ABOUT = 'Druh hudby vyberie skladateľ podľa záberov a zakaždým iný.';
 const TEMPOS: { value: MusicTempo | typeof ANY; text: string }[] = [
   { value: ANY, text: 'Podľa žánru' },
   { value: 'slow', text: 'Pomalé' },
@@ -98,11 +91,16 @@ const against = (one: MusicInstrument): MusicInstrument[] => (one === 'no_drums'
 
 /** Nothing chosen. */
 export const PLAIN_WISH: Omit<MusicWish, 'seconds' | 'name'> = {
-  genre: null, band: null, mood: null, tempo: null, course: null, instruments: [], brief: '', peak: null, follow_ms: null, like: null, by_app: false,
+  genre: null, band: null, mood: null, tempo: null, course: null, instruments: [], brief: '', peak: null, follow_ms: null, like: null, draw: null, turn: 0, of: 1, by_app: false,
 };
+/** A number for the maker to draw lots with. */
+export const anyNumber = () => Math.floor(Math.random() * 2 ** 31);
+const COUNTS = ['1', '2', '3'] as const;
 type Choices = Pick<MusicWish, 'genre' | 'band' | 'mood' | 'tempo' | 'course' | 'instruments' | 'brief'> & {
-  /** Its maker gets to know in words what the film shows. */
+  /** Its maker gets to know what the film shows. */
   follow: boolean;
+  /** How many different tracks to have made at once. */
+  count: (typeof COUNTS)[number];
   /** Null while it follows the film. */
   seconds: number | null;
   peak: number | null;
@@ -110,7 +108,7 @@ type Choices = Pick<MusicWish, 'genre' | 'band' | 'mood' | 'tempo' | 'course' | 
   use: boolean;
   byApp: boolean;
 };
-const FRESH: Choices = { ...PLAIN_WISH, follow: true, seconds: null, name: '', use: true, byApp: false };
+const FRESH: Choices = { ...PLAIN_WISH, follow: true, count: '1', seconds: null, name: '', use: true, byApp: false };
 /** The choices of the open film stay when the panel shows something else. */
 let kept: { film: string; choices: Choices } | null = null;
 
@@ -131,7 +129,7 @@ function Chips<T extends string>({ label, options, chosen, onToggle }: { label: 
 
 /** `wide` has room for the kinds of music with their descriptions. */
 export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: MusicOrder; wide?: boolean; onOrdered: () => void }) {
-  const { engine, film, video, desk, shot, say, useWhenMade, tracks, genres } = useFilm();
+  const { engine, film, video, desk, say, useWhenMade, tracks, genres, hero } = useFilm();
   const { card } = useCrew();
   const { id } = desk.truth;
   // One part, or another take of a track, is a thing of its own.
@@ -157,33 +155,43 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
   const usual = Math.min(maker.longest, Math.max(10, wanted));
   const seconds = part ? usual : (choices.seconds ?? usual);
   // The best shot of the film is where the music should be strongest.
-  const hero = placed(film).find((p) => shot(p.clip.shot)?.role === 'hero');
-  const high = hero && !part ? inSeconds(Math.max(0, hero.at - span.from)) : Math.round(seconds * 0.6);
+  const high = hero !== undefined && !part ? Math.round(hero / 1000) : Math.round(seconds * 0.6);
   const peak = Math.min(Math.max(0, seconds - 1), choices.peak ?? high);
   const genre = like || byApp ? undefined : genres.find((g) => g.id === choices.genre);
   const band = byApp ? BANDS.find((b) => b.value === choices.band) : undefined;
   /** There is a film the music can follow. */
-  const follows = !byApp && !like && length > 0;
+  const follows = !like && length > 0;
+  const count = own ? 1 : Number(choices.count);
   const mood = MOODS.find((m) => m.value === choices.mood);
   const earlier = tracks.filter((t) => madeHere(t.file) && (t.origin !== 'other_film' || t.file === like));
   const said = [length > 0 && !part && choices.seconds === null ? `dlhá ako film (${clockText(length, film.rate)})` : `${seconds} s`, `najsilnejšia v ${peak}. sekunde`];
 
-  /** Without a kind of music and instruments: one that this film has not had yet. */
-  const surprise = () => {
-    if (own || choices.instruments.length || (!byApp && choices.brief.trim())) return {};
-    const files = shelvesOf(tracks, playingIn(film.music)).made.map((t) => t.file);
-    if (byApp) return { band: band ?? leastHeard(BANDS.filter((b) => !choices.mood || b.moods.includes(choices.mood)), files, id) };
-    const suits = genres.filter((g) => !choices.mood || SUITS[choices.mood].includes(g.id)).map((g) => ({ ...g, text: g.name }));
-    return { genre: genre ?? leastHeard(suits.length ? suits : genres.map((g) => ({ ...g, text: g.name })), files, id) };
+  const from = Math.round(milliseconds(span.from, film.rate)) + (part?.from ?? 0);
+  /** Bands the app should play in, each another one that suits what the film
+   * shows and that it has not had yet, when nobody said who or what should play. */
+  const bands = async (): Promise<(typeof band)[]> => {
+    if (band || own || choices.instruments.length) return Array.from({ length: count }, () => band);
+    const heard = shelvesOf(tracks, playingIn(film.music)).made.map((t) => t.file);
+    const fits = follows ? await engine.bandsFor(from, seconds) : [];
+    const able = BANDS.filter((b) => !choices.mood || b.moods.includes(choices.mood));
+    const best = able.filter((b) => fits.includes(b.value));
+    const suits = best.length > 0 ? best : able;
+    return Array.from({ length: count }, () => {
+      const next = leastHeard(suits, heard, id);
+      if (next) heard.push(next.text);
+      return next;
+    });
   };
+  /** Nobody said what it should sound like: its maker chooses by the film. */
+  const open = !byApp && !own && !genre && choices.instruments.length === 0 && !choices.brief.trim();
 
   const make = async () => {
     setBusy(true);
-    try {
-      const plays = { genre, band, ...surprise() };
-      const job = await engine.music({
-        genre: plays.genre?.id ?? null,
-        band: plays.band?.value ?? null,
+    const draw = own ? null : anyNumber();
+    const order = (turn: number, plays: typeof band) =>
+      engine.music({
+        genre: genre?.id ?? null,
+        band: plays?.value ?? null,
         mood: choices.mood,
         tempo: choices.tempo,
         course: choices.course,
@@ -192,17 +200,28 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
         seconds,
         // Music that is the same all the time has no high point.
         peak: choices.course === 'even' ? null : peak,
-        follow_ms: follows && choices.follow ? Math.round(milliseconds(span.from, film.rate)) + (part?.from ?? 0) : null,
+        follow_ms: follows && (byApp || choices.follow) ? from : null,
         like: byApp ? null : like || null,
-        name: choices.name.trim() || [film.name, plays.genre?.name ?? plays.band?.text ?? mood?.text].filter(Boolean).join(' '),
+        // An open one is called after what it becomes.
+        name: choices.name.trim() || (open ? '' : [film.name, genre?.name ?? plays?.text ?? mood?.text].filter(Boolean).join(' ')),
+        draw,
+        turn,
+        of: count,
         by_app: byApp,
       });
-      if (choices.use) useWhenMade(job, part ?? null);
-      say({ text: `${nameOf(who)} skladá hudbu. ${maker.takes}` });
-      onOrdered();
+    let ordered = 0;
+    try {
+      for (const plays of byApp ? await bands() : Array.from({ length: count }, () => undefined)) {
+        const job = await order(ordered, plays);
+        // The others wait in the list to be compared.
+        if (choices.use && ordered === 0) useWhenMade(job, part ?? null);
+        ordered += 1;
+      }
+      say({ text: `${nameOf(who)} skladá ${count === 1 ? 'hudbu' : `${count} rôzne skladby`}. ${maker.takes}` });
     } catch (error) {
       say({ text: troubleText(codeOf(error)), tone: 'warn' });
     }
+    if (ordered > 0) onOrdered();
     setBusy(false);
   };
   const toggle = (value: MusicInstrument) =>
@@ -235,6 +254,10 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
       )}
       {!like && !byApp && wide && (
         <div className="genres" role="radiogroup" aria-label="Žáner">
+          <button type="button" role="radio" aria-checked={!genre} onClick={() => set({ genre: null })}>
+            <strong>{ANY_KIND}</strong>
+            <span>{ANY_ABOUT}</span>
+          </button>
           {genres.map((g) => (
             <button key={g.id} type="button" role="radio" aria-checked={genre?.id === g.id} onClick={() => set({ genre: genre?.id === g.id ? null : g.id })}>
               <strong>{g.name}</strong>
@@ -248,10 +271,10 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
           <Pick
             label="Žáner"
             value={genre?.id ?? ''}
-            options={[{ value: '', text: 'Zakaždým iný' }, ...genres.map((g) => ({ value: g.id, text: g.name }))]}
+            options={[{ value: '', text: ANY_KIND }, ...genres.map((g) => ({ value: g.id, text: g.name }))]}
             onChange={(value) => set({ genre: value || null })}
           />
-          {genre && <p className="hint">{genre.about}</p>}
+          <p className="hint">{genre?.about ?? ANY_ABOUT}</p>
         </>
       )}
       {byApp && wide && (
@@ -299,12 +322,17 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
           />
         </label>
       )}
-      {follows && (
+      {follows && byApp && <p className="hint">Tempo, zmeny aj vrchol prispôsobí strihom vo filme.</p>}
+      {follows && !byApp && (
         <label className="switch">
           <input type="checkbox" checked={choices.follow} onChange={(e) => set({ follow: e.target.checked })} />
           <span>
             Skladať podľa záberov vo filme
-            <small>{nameOf(who)} dostane poradie záberov a krátky opis, čo na nich je. Obrázky ani názvy súborov neodídu.</small>
+            <small>
+              {who === 'gpt'
+                ? 'GPT uvidí malé obrázky záberov, ich časy a krátky opis, čo na nich je. Celé videá ani názvy súborov neodídu.'
+                : `${nameOf(who)} dostane časy záberov a krátky opis, čo na nich je. Obrázky ani názvy súborov neodídu.`}
+            </small>
           </span>
         </label>
       )}
@@ -329,15 +357,22 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
           </label>
         </div>
       </details>
+      {!own && !like && (
+        <div className="field">
+          <span>Koľko skladieb naraz</span>
+          <Segment label="Koľko skladieb naraz" value={choices.count} options={COUNTS.map((value) => ({ value, text: value }))} onChange={(value) => set({ count: value })} />
+          {count > 1 && <p className="hint">Každá bude iná, porovnáš si ich v zozname.{who === 'gpt' ? ' Limit sa minie za každú.' : who === 'eleven_labs' ? ' Kredity sa minú za každú.' : ''}</p>}
+        </div>
+      )}
       <label className="switch">
         <input type="checkbox" checked={choices.use} onChange={(e) => set({ use: e.target.checked })} />
         <span>
-          {part ? `Hneď ju dať do úseku od ${secondText(part.from)} do ${secondText(part.to)}` : 'Hneď ju dať do filmu'}
+          {part ? `Hneď ju dať do úseku od ${secondText(part.from)} do ${secondText(part.to)}` : count > 1 ? 'Prvú hneď dať do filmu' : 'Hneď ju dať do filmu'}
           {!part && film.music && <small>Terajšia hudba ostane v zozname, vrátiš ju jedným klikom.</small>}
         </span>
       </label>
       <Button tone="ai" icon={<Music />} onClick={() => void make()} disabled={busy || !(seconds >= 10 && seconds <= maker.longest)}>
-        Zložiť hudbu
+        {count > 1 ? `Zložiť ${count} skladby` : 'Zložiť hudbu'}
       </Button>
     </div>
   );

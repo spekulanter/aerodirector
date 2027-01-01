@@ -66,6 +66,9 @@ pub struct ComposeSpec {
     pub instruments: Vec<Instrument>,
     /// Whether there are drums; without it the band decides.
     pub drums: Option<bool>,
+    /// Bars with which the picture turns to something else: another thought
+    /// and other chords begin there.
+    pub scenes: Vec<u32>,
 }
 
 impl Mood {
@@ -993,6 +996,9 @@ pub fn compose(spec: &ComposeSpec) -> Score {
     let rows = spec.mood.rows();
     let verse = rng.below(rows.len() as u32) as usize;
     let chorus = (verse + 1 + rng.below(rows.len() as u32 - 1) as usize) % rows.len();
+    // Its own numbers, so that a film without scenes keeps its music.
+    let mut more = Rng(spec.seed ^ 0x5CE7_E500);
+    let bridge = (verse + 1 + more.below(rows.len() as u32 - 1) as usize) % rows.len();
     // Calm bands may stay on a chord for two bars.
     let slow = match band {
         Band::Ambient => true,
@@ -1014,28 +1020,44 @@ pub fn compose(spec: &ComposeSpec) -> Score {
         .unwrap_or((bars * 2).div_ceil(5))
         .clamp(1, bars - 1);
     let energy = energies(bars, peak, spec.course);
+    let turns = turns(&spec.scenes, bars, peak);
+    // Every other scene has thoughts of its own.
+    let aside = |bar: u32| turns.iter().filter(|turn| **turn <= bar).count() % 2 == 1;
+    // Some pieces lift everything by a whole tone at the high point.
+    let lifted = spec.course == Course::Grows && bars - peak >= 8 && more.below(3) == 0;
+    let high = Key {
+        tonic: (key.tonic + 2) % 12,
+        scale: key.scale,
+    };
     let mut layers = parts(band, &mut rng);
     cast(&mut layers, &spec.instruments, spec.drums, &mut rng);
 
     // The rows of chords run so that the high point starts a new one.
     let from_peak = |bar: u32| (i64::from(bar) - i64::from(peak)).rem_euclid(8) as usize;
-    let chord_at = |step: usize, loud: bool| -> i32 {
-        let row = rows[if loud { chorus } else { verse }];
+    let chord_at = |step: usize, part: usize| -> i32 {
+        let row = rows[[verse, chorus, bridge][part]];
         row[if slow { step / 2 } else { step % 4 }]
+    };
+    // 0 is the quiet part, 1 the high point, 2 the other quiet part.
+    let part_of = |bar: u32| match energy[bar as usize] {
+        4 => 1,
+        _ if aside(bar) => 2,
+        _ => 0,
     };
     let chord_of = |bar: u32| -> i32 {
         // It starts and ends at home.
         if bar + 1 == bars || (bar == 0 && spec.course != Course::Strong) {
             0
         } else {
-            chord_at(from_peak(bar), energy[bar as usize] == 4)
+            chord_at(from_peak(bar), part_of(bar))
         }
     };
-    let chords = |loud: bool| -> [i32; 8] { std::array::from_fn(|step| chord_at(step, loud)) };
+    let chords = |part: usize| -> [i32; 8] { std::array::from_fn(|step| chord_at(step, part)) };
     let start = i32::from(u8::try_from(rng.below(3)).unwrap_or(0)) * 2;
     let tunes = [
-        melody(&chords(false), start, &mut rng),
-        melody(&chords(true), start + 2, &mut rng),
+        melody(&chords(0), start, &mut rng),
+        melody(&chords(1), start + 2, &mut rng),
+        melody(&chords(2), start + 1, &mut more),
     ];
 
     let mut tracks: Vec<Track> = Vec::new();
@@ -1067,6 +1089,7 @@ pub fn compose(spec: &ComposeSpec) -> Score {
             };
             let at = bar * 16;
             let chord = chord_of(bar);
+            let key = if lifted && bar >= peak { &high } else { &key };
             let voices = key.voiced(chord, colours, l.low, &before);
             match l.play {
                 Play::Hold => {
@@ -1141,7 +1164,7 @@ pub fn compose(spec: &ComposeSpec) -> Score {
                 Play::Tune => {
                     let place = from_peak(bar) as u32;
                     let base = key.base(l.low);
-                    for (on, length, degree) in &tunes[usize::from(now == 4)] {
+                    for (on, length, degree) in &tunes[part_of(bar)] {
                         if on / 16 == place {
                             pen.note(key.pitch(base, *degree), at + on % 16, *length, force, 0);
                         }
@@ -1187,7 +1210,7 @@ pub fn compose(spec: &ComposeSpec) -> Score {
         }
     }
     if tracks.iter().any(|t| t.instrument == Instrument::Drums) {
-        let fills = lifts(&energy, band, &mut rng);
+        let fills = lifts(&energy, &turns, band, &mut rng);
         if !fills.is_empty() {
             tracks.push(Track {
                 instrument: Instrument::Drums,
@@ -1206,8 +1229,24 @@ pub fn compose(spec: &ComposeSpec) -> Score {
     Score { bpm, pump, tracks }
 }
 
-/// A roll of drums into each louder part, and a cymbal where it begins.
-fn lifts(energy: &[u8], band: Band, rng: &mut Rng) -> Vec<Note> {
+/// The bars with which something new begins: not too close to each other or to
+/// the high point, which is new enough.
+fn turns(scenes: &[u32], bars: u32, peak: u32) -> Vec<u32> {
+    let mut scenes = scenes.to_vec();
+    scenes.sort_unstable();
+    let mut turns: Vec<u32> = Vec::new();
+    for bar in scenes {
+        let apart = bar >= turns.last().map_or(2, |last| last + 4);
+        if apart && bar.abs_diff(peak) >= 3 && bar + 2 < bars {
+            turns.push(bar);
+        }
+    }
+    turns
+}
+
+/// A roll of drums into each louder part and each new one, and a cymbal where
+/// it begins.
+fn lifts(energy: &[u8], turns: &[u32], band: Band, rng: &mut Rng) -> Vec<Note> {
     let big = matches!(band, Band::Orchestra | Band::Drums);
     let mut pen = Pen {
         notes: Vec::new(),
@@ -1215,7 +1254,9 @@ fn lifts(energy: &[u8], band: Band, rng: &mut Rng) -> Vec<Note> {
         feel: Rng(rng.next()),
     };
     for (bar, pair) in energy.windows(2).enumerate() {
-        if pair[1] <= pair[0] || pair[1] < 3 {
+        let louder = pair[1] > pair[0] && pair[1] >= 3;
+        let new = pair[1] >= 2 && turns.contains(&(bar as u32 + 1));
+        if !louder && !new {
             continue;
         }
         let at = bar as u32 * 16;
@@ -1224,14 +1265,20 @@ fn lifts(energy: &[u8], band: Band, rng: &mut Rng) -> Vec<Note> {
         } else {
             &[38, 38, 47, 45]
         };
-        let roll = if pair[1] == 4 { 8 } else { 4 };
+        let roll = if louder && pair[1] == 4 { 8 } else { 4 };
         for i in 0..roll {
             let force = 40 + 55 * i / roll;
             let drum = drums[(i / 2 % 4) as usize];
             pen.note(drum, at + 16 - roll + i, 2, force, 0);
         }
-        pen.note(49, at + 16, 2, if pair[1] == 4 { 90 } else { 55 }, 0);
-        if big {
+        pen.note(
+            49,
+            at + 16,
+            2,
+            if louder && pair[1] == 4 { 90 } else { 55 },
+            0,
+        );
+        if big && louder {
             pen.note(35, at + 16, 2, 100, 0);
         }
     }

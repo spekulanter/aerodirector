@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, FileMusic, LoaderCircle, RefreshCw, Replace, Sparkles, WandSparkles } from 'lucide-react';
+import { AudioLines, Check, FileMusic, LoaderCircle, RefreshCw, Replace, Sparkles, WandSparkles } from 'lucide-react';
 import { EditIdeas } from '../ai/Ideas.tsx';
 import type { DirectorState } from '../ai/Director.tsx';
 import { MusicForm } from '../ai/MusicForm.tsx';
@@ -21,7 +21,7 @@ import { Progress } from './Progress.tsx';
 type Part = 'tracks' | 'new';
 
 export function MusicTab({ director, onMusic }: { director: DirectorState; onMusic: (order?: MusicOrder) => void }) {
-  const { engine, tracks, film, video, selected, select, apply, refreshShelf, shelfReady, jobs, say } = useFilm();
+  const { engine, tracks, film, video, selected, select, apply, refreshShelf, shelfReady, jobs, say, hero, cutToBeats } = useFilm();
   const { card } = useCrew();
   const span = musicSpan(film, video);
   const long = milliseconds(span.to - span.from, film.rate);
@@ -61,7 +61,7 @@ export function MusicTab({ director, onMusic }: { director: DirectorState; onMus
         select(`m${under.index}`);
         return;
       }
-      apply('Hudba', (f) => withTrack(f, track, long));
+      apply('Hudba', (f) => withTrack(f, track, long, hero));
     },
   });
   const row = (track: Track) => {
@@ -87,7 +87,7 @@ export function MusicTab({ director, onMusic }: { director: DirectorState; onMus
                 Hrá vo filme
               </span>
             ) : (
-              <Button tone="quiet" icon={<Replace />} aria-label={`Dať do filmu ${name}`} onClick={() => apply('Vymeniť hudbu', (f) => withTrack(f, track, long))}>
+              <Button tone="quiet" icon={<Replace />} aria-label={`Dať do filmu ${name}`} onClick={() => apply('Vymeniť hudbu', (f) => withTrack(f, track, long, hero))}>
                 {film.music ? 'Vymeniť za túto' : 'Dať do filmu'}
               </Button>
             )}
@@ -128,6 +128,14 @@ export function MusicTab({ director, onMusic }: { director: DirectorState; onMus
                   </Button>
                 )}
               </div>
+              {film.clips.length > 1 && (
+                <div className="matching">
+                  <Button icon={<AudioLines />} onClick={() => cutToBeats()}>
+                    Zladiť strihy s hudbou
+                  </Button>
+                  <p className="hint">Strihy sa posunú najviac o tretinu sekundy, aby padli na údery. Dĺžka filmu sa nezmení.</p>
+                </div>
+              )}
               <Progress director={director} about="music" />
               <EditIdeas disabled={director.busy} />
             </>

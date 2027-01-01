@@ -281,9 +281,16 @@ struct MakeMusicParams {
     /// What happens when, for example a calm start, drums, the high point, a quiet end. In order, not overlapping.
     #[serde(default)]
     sections: Vec<SectionParams>,
+    /// True when the film is cut already and the music should follow it: its maker then gets
+    /// the shots with their times and notes, and GPT sees a small picture of each. Times count
+    /// from where the music begins, which is after the opening. Genre and brief may then be
+    /// left out: it chooses a kind that suits the film and was not made lately.
+    #[serde(default)]
+    follow: bool,
     /// A track made earlier, to get another take of it with the changes in `brief`.
     like: Option<String>,
-    /// Short name for the library.
+    /// Short name for the library. Left out, the track is called after the film and its kind.
+    #[serde(default)]
     name: String,
 }
 
@@ -1367,10 +1374,12 @@ impl AeroMcp {
 
     fn make_music(&self, p: MakeMusicParams) -> Answer {
         let wish = p.brief.trim();
-        if wish.chars().count() > 1500 || (wish.is_empty() && p.genre.is_none()) {
-            return Err("give a genre, a brief of 1 to 1500 characters, or both".into());
+        let free = wish.is_empty() && p.genre.is_none() && p.like.is_none() && p.follow;
+        if wish.chars().count() > 1500 || (wish.is_empty() && p.genre.is_none() && !free) {
+            return Err("give a genre, a brief of 1 to 1500 characters, or both; or follow, when there is a film".into());
         }
         let brief = match &p.genre {
+            None if free => "Instrumental music for this film.".to_owned(),
             None => wish.to_owned(),
             Some(id) => Genre::find(id.trim())
                 .ok_or("unknown genre; guide \"music\" lists them")?
@@ -1388,14 +1397,39 @@ impl AeroMcp {
             .map(|s| (s.from, s.to, s.music))
             .collect();
         sections_fit(&sections, p.seconds)?;
+        // A kind of music alone would sound like the last one of its kind.
+        let plain = wish.is_empty() && p.like.is_none() && sections.is_empty();
+        let mut peak_ms = p.peak.map(|second| second * 1000);
+        let mut follow_ms = None;
+        let mut view = aero_studio::FilmView::default();
+        if p.follow {
+            let begins = self.reading(|s| Ok(aero_studio::music_begins(s)))?;
+            let begins = begins.ok_or("there is no film to follow yet")?;
+            view = self.reading(|s| Ok(aero_studio::view_for_music(s, begins, p.seconds)))?;
+            peak_ms = peak_ms.map(|ms| view.cut_near(ms).unwrap_or(ms));
+            follow_ms = Some(begins);
+        }
+        let (mut ideas, mut kinds) = (Vec::new(), Vec::new());
+        if plain {
+            let number = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(1, |d| d.subsec_nanos());
+            let (studio, draw) = (self.host.studio()?, aero_studio::Draw::one(number));
+            ideas = studio.ideas_for_music(draw);
+            if free {
+                kinds = studio.kinds_in_words(None, &view, peak_ms, draw, |range| range);
+            }
+        }
         self.host
             .make_music(MusicOrder {
                 brief,
                 seconds: p.seconds,
-                peak: p.peak,
+                peak_ms,
                 sections,
-                // The director puts what the film shows into its own words.
-                follow_ms: None,
+                genre: p.genre.map(|id| id.trim().to_owned()),
+                kinds,
+                ideas,
+                follow_ms,
                 like: p.like,
                 name: p.name,
             })

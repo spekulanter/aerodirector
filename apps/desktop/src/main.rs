@@ -659,6 +659,7 @@ fn commands() -> tauri_specta::Builder<tauri::Wry> {
         crew::crew_review,
         crew::crew_stop,
         music_wish::crew_music,
+        music_wish::music_bands,
         eleven::eleven_set_key,
         crew::crew_sign_in,
         crew::crew_open,

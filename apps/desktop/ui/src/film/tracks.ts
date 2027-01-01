@@ -2,7 +2,7 @@
 // takes the place of another.
 
 import { startIn } from './edit.ts';
-import type { Film, FilmMusic, Track } from './model.ts';
+import type { Film, FilmMusic, Genre, Track } from './model.ts';
 import { PLAIN } from './sounds.ts';
 
 const MOODS: Record<string, string> = { epic: 'veľkolepá', calm: 'pokojná', warm: 'hrejivá', dark: 'temná', bright: 'veselá' };
@@ -36,6 +36,12 @@ export function leastHeard<T extends { text: string }>(from: readonly T[], files
   return [...from.slice(turn), ...from.slice(0, turn)].reduce<T | undefined>((best, one) => (best && heard(best) <= heard(one) ? best : one), undefined);
 }
 
+/** Kinds of music that suit a style of films; without one all of them do. */
+export function suited(genres: Genre[], template: string | null): (Genre & { text: string })[] {
+  const suits = genres.filter((g) => template && g.templates.includes(template));
+  return (suits.length > 0 ? suits : genres).map((g) => ({ ...g, text: g.name }));
+}
+
 /** Files that play in the film. */
 export const playingIn = (music: FilmMusic | null): string[] =>
   music ? [music.file, ...music.shape.parts.flatMap((p) => p.file ?? [])] : [];
@@ -59,12 +65,13 @@ export function shelvesOf<T extends Pick<Track, 'file' | 'origin' | 'came'>>(ite
   };
 }
 
-/** Another track all through the film, as loud as the one before. */
-export const withTrack = (film: Film, track: Pick<Track, 'file'> & Partial<Track>, long: number): Film => ({
+/** Another track all through the film, as loud as the one before. `high` is
+ * where the film has its best shot. */
+export const withTrack = (film: Film, track: Pick<Track, 'file'> & Partial<Track>, long: number, high?: number): Film => ({
   ...film,
   music: {
     file: track.file,
-    start: track.beats ? startIn(track as Track, long) : 0,
+    start: track.beats ? startIn(track as Track, long, high) : 0,
     volume: film.music?.volume ?? 0,
     shape: PLAIN,
   },

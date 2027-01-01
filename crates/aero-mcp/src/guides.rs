@@ -148,6 +148,8 @@ pub fn text(topic: &str, templates: &[Template]) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use aero_planner::Theme;
+
     use super::*;
 
     #[test]
@@ -158,5 +160,38 @@ mod tests {
         assert!(text.contains("- F1: "));
         // Every step leads to a part that is described above.
         assert!(!text.contains("  - row-"), "{text}");
+    }
+
+    /// The line of a theme names only styles and kinds of music that exist, and
+    /// only music that is offered for that theme.
+    #[test]
+    fn what_goes_together_by_theme_exists() {
+        let themes = [
+            Theme::Action,
+            Theme::City,
+            Theme::Nature,
+            Theme::Country,
+            Theme::Travel,
+            Theme::Family,
+        ];
+        let named = |line: &str, before: &str| -> Vec<String> {
+            let (_, rest) = line.split_once(before).expect(before);
+            let (names, _) = rest.split_once('.').expect(before);
+            names.split(", ").map(Into::into).collect()
+        };
+        let styles = Template::bundled();
+        let text = text("directing", &[]).unwrap();
+        let (_, part) = text.split_once("## The theme decides").unwrap();
+        let lines: Vec<&str> = part.lines().filter(|l| l.starts_with("- **")).collect();
+        assert!(lines.len() >= themes.len());
+        for (line, theme) in lines.into_iter().zip(themes) {
+            for id in named(line, "Templates ") {
+                assert!(styles.iter().any(|t| t.id == id), "{theme:?}: {id}");
+            }
+            for id in named(line, "Music ") {
+                let kind = Genre::find(&id).unwrap_or_else(|| panic!("{theme:?}: {id}"));
+                assert!(kind.scenes.contains(&theme), "{theme:?}: {id}");
+            }
+        }
     }
 }

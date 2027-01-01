@@ -1,7 +1,10 @@
-//! What a film shows, in words and seconds, for whoever writes its music.
+//! What a film shows, in words, times and small pictures, for whoever writes
+//! its music.
 
-use aero_api::{ProjectSession, ShotNote, ShotRole, TimelineClip};
+use crate::sheets::Picture;
+use aero_api::{MediaRole, ProjectSession, ShotNote, ShotRole, TimelineClip, edge_counts};
 use aero_core::time::Rational32;
+use aero_planner::{Theme, themes_of};
 
 const FLICKS_PER_MS: i64 = 705_600;
 /// A line of the story is no shorter, unless the film is.
@@ -9,42 +12,144 @@ const SHORTEST_MS: u32 = 3_000;
 const MOST_LINES: usize = 10;
 const LONGEST_LINE: usize = 200;
 
+/// More pictures than this only get smaller.
+const MOST_PICTURES: usize = 20;
+/// Shots this long are seen at their start and at their end, if there are few.
+const TWICE_MS: u32 = 6_000;
+
+/// A film while its music plays. Times are milliseconds of the music.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FilmView {
+    /// From, to, and what is to be seen. Made of the notes about the shots, no
+    /// name of a file.
+    pub story: Vec<(u32, u32, String)>,
+    /// Where one shot follows another.
+    pub cuts: Vec<u32>,
+    /// From the first shot to the last, each with its second.
+    pub pictures: Vec<Picture>,
+}
+
+impl FilmView {
+    /// The usual length of a shot, in milliseconds.
+    pub fn pace(&self) -> Option<u32> {
+        let mut long: Vec<u32> = self.cuts.windows(2).map(|w| w[1] - w[0]).collect();
+        long.sort_unstable();
+        long.get(long.len() / 2).copied()
+    }
+
+    /// What it is about, as far as the notes about its shots say.
+    pub fn themes(&self) -> Vec<Theme> {
+        let parts = self.story.iter();
+        themes_of(parts.map(|(from, to, words)| (to - from, words.as_str())))
+    }
+
+    /// The cut nearest to `ms`, if one is as near as a rounded second.
+    pub fn cut_near(&self, ms: u32) -> Option<u32> {
+        let near = self.cuts.iter().min_by_key(|cut| cut.abs_diff(ms))?;
+        (near.abs_diff(ms) <= 600).then_some(*near)
+    }
+}
+
 struct Line {
     from: u32,
     to: u32,
     words: Vec<String>,
 }
 
-/// The film from `from_ms` on, `seconds` of it, as lines: from and to in
-/// seconds of the music, and what is to be seen. Made of the notes about the
-/// shots; no picture, no name of a file.
-pub fn film_story(session: &ProjectSession, from_ms: u32, seconds: u32) -> Vec<(u32, u32, String)> {
+/// The clips between a ready-made opening and closing, which have their own
+/// sound.
+fn body<'a>(session: &ProjectSession, clips: &'a [TimelineClip]) -> &'a [TimelineClip] {
+    let role = |clip: &TimelineClip| {
+        let mut all = session.media_list().iter();
+        let media = all.find(|m| m.id == clip.media_id);
+        media.map(|m| m.role).unwrap_or_default()
+    };
+    let roles: Vec<MediaRole> = clips.iter().map(role).collect();
+    let (intro, outro) = edge_counts(&roles);
+    clips.get(intro..clips.len() - outro).unwrap_or_default()
+}
+
+/// Where the music of a film begins, in milliseconds: after its opening.
+/// `None` without a film.
+pub fn music_begins(session: &ProjectSession) -> Option<u32> {
+    let view = session.timeline_view().ok()?;
+    let first = body(session, &view.clips).first()?;
+    u32::try_from(first.sequence_start.0 / FLICKS_PER_MS).ok()
+}
+
+/// The film from `from_ms` on, `seconds` of it.
+pub fn view_for_music(session: &ProjectSession, from_ms: u32, seconds: u32) -> FilmView {
     let Ok(view) = session.timeline_view() else {
-        return Vec::new();
+        return FilmView::default();
     };
     let end = seconds.saturating_mul(1000);
     let ms = |flicks: i64| u32::try_from(flicks / FLICKS_PER_MS).unwrap_or(0);
-    let lines = view.clips.iter().filter_map(|clip| {
-        let from = ms(clip.sequence_start.0);
-        let to = ms(clip.sequence_start.0 + clip.duration.0).saturating_sub(from_ms);
-        let from = from.saturating_sub(from_ms);
-        (to > from && from < end).then(|| Line {
-            from,
-            to: to.min(end),
-            words: vec![words_of(session, clip, to - from)],
+    let seen: Vec<(u32, u32, &TimelineClip)> = body(session, &view.clips)
+        .iter()
+        .filter_map(|clip| {
+            let from = ms(clip.sequence_start.0);
+            let to = ms(clip.sequence_start.0 + clip.duration.0).saturating_sub(from_ms);
+            let from = from.saturating_sub(from_ms);
+            (to > from && from < end).then(|| (from, to.min(end), clip))
         })
+        .collect();
+    let lines = seen.iter().map(|(from, to, clip)| Line {
+        from: *from,
+        to: *to,
+        words: vec![words_of(session, clip, to - from)],
     });
-    joined(lines.collect())
+    let story = joined(lines.collect())
         .into_iter()
         .map(|line| {
             let text = line.words.join(", then ");
             (
-                (line.from + 500) / 1000,
-                (line.to + 500) / 1000,
+                line.from,
+                line.to,
                 text.chars().take(LONGEST_LINE).collect(),
             )
         })
-        .filter(|(from, to, _)| to > from)
+        .collect();
+    FilmView {
+        story,
+        cuts: seen
+            .iter()
+            .map(|(from, _, _)| *from)
+            .filter(|ms| *ms > 0)
+            .collect(),
+        pictures: pictures(session, &seen),
+    }
+}
+
+/// One picture of every shot, or of evenly chosen ones.
+fn pictures(session: &ProjectSession, seen: &[(u32, u32, &TimelineClip)]) -> Vec<Picture> {
+    let few = seen.len() * 2 <= MOST_PICTURES;
+    let chosen = (0..seen.len().min(MOST_PICTURES))
+        .map(|i| seen[i * seen.len() / seen.len().min(MOST_PICTURES)]);
+    chosen
+        .filter_map(|(from, to, clip)| {
+            let rate = session
+                .media_list()
+                .iter()
+                .find(|m| m.id == clip.media_id)?
+                .frame_rate;
+            let first = crate::cards::frame_at(clip.source_in, rate);
+            let last = crate::cards::frame_at(clip.source_out, rate).max(first + 1) - 1;
+            // Sixths of the way: a shot that fades in or out is seen well.
+            let parts: &[u32] = if few && to - from >= TWICE_MS {
+                &[1, 5]
+            } else {
+                &[3]
+            };
+            Some(parts.iter().map(move |sixth| {
+                let at = from + (to - from) * sixth / 6;
+                Picture {
+                    media_id: clip.media_id,
+                    frame: first + (last - first) * u64::from(*sixth) / 6,
+                    label: format!("{}.{} s", at / 1000, at % 1000 / 100),
+                }
+            }))
+        })
+        .flatten()
         .collect()
 }
 
@@ -155,6 +260,18 @@ mod tests {
             .collect();
         assert_eq!(found[0], (0, 7_500, "fog+road+car".to_owned()));
         assert_eq!(found.last().unwrap().2, "lake");
+    }
+
+    #[test]
+    fn the_pace_and_the_cut_at_the_high_point_are_known() {
+        let view = FilmView {
+            cuts: vec![2_000, 3_500, 9_000, 11_400],
+            ..FilmView::default()
+        };
+        assert_eq!(view.pace(), Some(2_400));
+        assert_eq!(view.cut_near(9_400), Some(9_000));
+        assert_eq!(view.cut_near(6_000), None);
+        assert_eq!(FilmView::default().pace(), None);
     }
 
     #[test]

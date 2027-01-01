@@ -43,6 +43,14 @@ impl Rhythm {
     }
 }
 
+/// What is known about a track before it is heard, because it was ordered so.
+/// Whoever made it may have done something else, so it only leads the ear.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Expected {
+    pub bpm: Option<u32>,
+    pub peak_ms: Option<u32>,
+}
+
 struct Moments {
     /// How much starts at each moment, over all bands.
     onset: Vec<f32>,
@@ -133,8 +141,10 @@ fn flatten(values: &[f32]) -> Vec<f32> {
     out
 }
 
-/// Beat length in moments that repeats best.
-fn period(onset: &[f32]) -> Option<f32> {
+/// Beat length in moments that repeats best. A tempo that is expected wins when
+/// the music repeats in it about as well: broken rhythms often repeat as well
+/// at four thirds of their own.
+fn period(onset: &[f32], expected: Option<u32>) -> Option<f32> {
     let shortest = (60.0 * RATE / FASTEST_BPM) as usize;
     let longest = (60.0 * RATE / SLOWEST_BPM).ceil() as usize;
     if onset.len() < longest * 8 {
@@ -155,17 +165,28 @@ fn period(onset: &[f32]) -> Option<f32> {
         let part = lag - i as f32;
         table[i] * (1.0 - part) + table.get(i + 1).copied().unwrap_or(0.0) * part
     };
+    let strength = |lag: f32| at(lag) + 0.5 * at(lag * 2.0) + 0.25 * at(lag * 4.0);
+    let wanted = expected
+        .map(|bpm| 60.0 * RATE / bpm.max(1) as f32)
+        .filter(|lag| (shortest as f32..=longest as f32).contains(lag));
+    let mut led = (0.0, 0.0);
     let mut best = (0.0, 0.0);
     let mut lag = shortest as f32;
     while lag <= longest as f32 {
         let bpm = 60.0 * RATE / lag;
         // People tap most music between 80 and 125.
         let taste = (-0.5 * ((bpm / 110.0).log2() / 0.75).powi(2)).exp();
-        let score = (at(lag) + 0.5 * at(lag * 2.0) + 0.25 * at(lag * 4.0)) * taste;
-        if score > best.0 {
-            best = (score, lag);
+        let strong = strength(lag);
+        if strong * taste > best.0 {
+            best = (strong * taste, lag);
+        }
+        if strong > led.0 && wanted.is_some_and(|w| (lag / w - 1.0).abs() < 0.04) {
+            led = (strong, lag);
         }
         lag += 0.05;
+    }
+    if led.0 > 0.0 && led.0 * 2.0 > strength(best.1) {
+        return Some(led.1);
     }
     (best.0 > 0.0).then_some(best.1)
 }
@@ -211,12 +232,17 @@ fn chain(onset: &[f32], period: f32) -> Vec<usize> {
 /// Find the rhythm of mono samples at [`BEAT_SAMPLE_RATE`], or `None` when the
 /// track is shorter than a few bars or silent.
 pub fn find_rhythm(samples: &[f32]) -> Option<Rhythm> {
+    expected_rhythm(samples, Expected::default())
+}
+
+/// The same for a track that was ordered with a tempo or a high point.
+pub fn expected_rhythm(samples: &[f32], expected: Expected) -> Option<Rhythm> {
     let moments = listen(samples);
     let onset = flatten(&moments.onset);
     if onset.iter().all(|v| *v < 1e-3) {
         return None;
     }
-    let period = period(&onset)?;
+    let period = period(&onset, expected.bpm)?;
     let beats = chain(&flatten(&moments.felt), period);
     if beats.len() < BAR * 2 {
         return None;
@@ -247,10 +273,62 @@ pub fn find_rhythm(samples: &[f32]) -> Option<Rhythm> {
         .unwrap_or(0);
 
     let bpm_x100 = (6000.0 * RATE / steady_period(&beats, period)) as u32;
-    let beats_ms = beats.iter().map(|b| ms(*b)).collect();
+    let beats_ms: Vec<u32> = beats.iter().map(|b| ms(*b)).collect();
+    let peak = expected
+        .peak_ms
+        .and_then(|at| rise_near(&loudness_of(&moments, &beats), &beats_ms, at));
+    // The high point begins a bar.
+    let first_bar = peak.map_or(first_bar, |beat| beat % BAR);
     Some(rhythm(
-        &moments, &beats, beats_ms, bpm_x100, first_bar, None,
+        &moments, &beats, beats_ms, bpm_x100, first_bar, peak,
     ))
+}
+
+/// The beat close to `at` where the music opens up, if it does.
+fn rise_near(loud: &[f32], beats_ms: &[u32], at: u32) -> Option<usize> {
+    let mean = |from: usize, to: usize| {
+        let to = to.min(loud.len());
+        loud[from.min(to)..to].iter().sum::<f32>() / to.saturating_sub(from).max(1) as f32
+    };
+    let whole = mean(0, loud.len()).max(1e-9);
+    (BAR..loud.len().saturating_sub(BAR))
+        .filter(|beat| beats_ms[*beat].abs_diff(at) <= 1500)
+        .map(|beat| {
+            let rise = (mean(beat, beat + BAR) - mean(beat - BAR, beat)) / whole;
+            (beat, rise - beats_ms[beat].abs_diff(at) as f32 / 10_000.0)
+        })
+        .filter(|(_, rise)| *rise > 0.05)
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(beat, _)| beat)
+}
+
+/// Where a track is nearly silent for longer than a second and a half although
+/// it goes on afterwards, in milliseconds: people think the sound is broken.
+pub fn silent_parts(samples: &[f32]) -> Vec<(u32, u32)> {
+    const STEP_MS: u32 = 100;
+    let step = (BEAT_SAMPLE_RATE * STEP_MS / 1000) as usize;
+    let levels: Vec<f32> = samples
+        .chunks(step)
+        .map(|part| (part.iter().map(|v| v * v).sum::<f32>() / part.len() as f32).sqrt())
+        .collect();
+    let mut sorted = levels.clone();
+    sorted.sort_by(f32::total_cmp);
+    let usual = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
+    let quiet = |level: &f32| *level < usual / 10.0;
+    let end = levels.iter().rposition(|l| !quiet(l)).unwrap_or(0);
+    let mut out = Vec::new();
+    let mut from = None;
+    for (i, level) in levels.iter().take(end + 1).enumerate() {
+        let at = i as u32 * STEP_MS;
+        if quiet(level) {
+            from.get_or_insert(at);
+        } else if let Some(began) = from.take()
+            && at - began > 1500
+        {
+            out.push((began, at));
+        }
+    }
+    out
 }
 
 /// The rhythm of mono samples at [`BEAT_SAMPLE_RATE`] whose tempo is known: the
@@ -274,6 +352,18 @@ pub fn known_rhythm(samples: &[f32], bpm: u32, peak_bar: Option<u32>) -> Option<
         .then(|| rhythm(&moments, &beats, beats_ms, bpm * 100, 0, peak))
 }
 
+fn loudness_of(moments: &Moments, beats: &[usize]) -> Vec<f32> {
+    beats
+        .iter()
+        .enumerate()
+        .map(|(i, from)| {
+            let to = beats.get(i + 1).copied().unwrap_or(moments.loudness.len());
+            let span = &moments.loudness[*from..to.max(from + 1).min(moments.loudness.len())];
+            (span.iter().map(|v| v * v).sum::<f32>() / span.len().max(1) as f32).sqrt()
+        })
+        .collect()
+}
+
 /// How loud each beat is and, unless it is known, where the music opens up.
 fn rhythm(
     moments: &Moments,
@@ -283,15 +373,7 @@ fn rhythm(
     first_bar: usize,
     peak: Option<usize>,
 ) -> Rhythm {
-    let loud: Vec<f32> = beats
-        .iter()
-        .enumerate()
-        .map(|(i, from)| {
-            let to = beats.get(i + 1).copied().unwrap_or(moments.loudness.len());
-            let span = &moments.loudness[*from..to.max(from + 1).min(moments.loudness.len())];
-            (span.iter().map(|v| v * v).sum::<f32>() / span.len().max(1) as f32).sqrt()
-        })
-        .collect();
+    let loud = loudness_of(moments, beats);
     let loudest = loud.iter().copied().fold(1e-9, f32::max);
     let energy: Vec<u16> = loud.iter().map(|v| (v / loudest * 1000.0) as u16).collect();
     let peak = peak.unwrap_or_else(|| peak_beat(&loud, first_bar));
@@ -421,6 +503,61 @@ mod tests {
         // Without a bar it is found by loudness, also past the end.
         assert!(known_rhythm(&samples, 97, Some(99)).is_some());
         assert!(known_rhythm(&samples[..100], 97, None).is_none());
+    }
+
+    #[test]
+    fn what_was_ordered_leads_the_ear() {
+        // Three hits over each bar of four: many hear 72 as 54 or 108.
+        let (bpm, rate) = (72.0, BEAT_SAMPLE_RATE as f32);
+        let mut samples = drums(bpm, 60.0, 32);
+        let beat = 60.0 / bpm * rate;
+        for hit in 0..(samples.len() as f32 / (beat * 2.0 / 3.0)) as usize {
+            let start = (hit as f32 * beat * 2.0 / 3.0) as usize;
+            for i in 0..2200.min(samples.len() - start) {
+                let t = i as f32 / rate;
+                samples[start + i] +=
+                    0.9 * (std::f32::consts::TAU * 70.0 * t).sin() * (-t * 30.0).exp();
+            }
+        }
+        let guessed = find_rhythm(&samples).unwrap().bpm_x100;
+        assert!(guessed.abs_diff(7200) > 1000, "{guessed}");
+        let order = |bpm, peak_ms| Expected { bpm, peak_ms };
+        let found = expected_rhythm(&samples, order(Some(73), None)).unwrap();
+        assert!(found.bpm_x100.abs_diff(7200) < 60, "{}", found.bpm_x100);
+        // A tempo that nobody plays is not believed.
+        let other = expected_rhythm(&samples, order(Some(91), None)).unwrap();
+        assert_eq!(other.bpm_x100, guessed);
+
+        // Two lifts: the louder one at beat 64, the ordered one at beat 32.
+        let mut samples = drums(120.0, 60.0, 32);
+        for (v, more) in samples.iter_mut().zip(drums(120.0, 60.0, 64)) {
+            *v += more * 2.0;
+        }
+        let beat = |r: &Rhythm| (r.peak_ms as f32 / 500.0).round() as u32;
+        assert_eq!(beat(&find_rhythm(&samples).unwrap()), 64);
+        let near = expected_rhythm(&samples, order(None, Some(15_700))).unwrap();
+        assert_eq!(beat(&near), 32);
+        assert!(near.beats_ms.contains(&near.peak_ms));
+        // Nothing opens up there, so it is looked for everywhere.
+        let wrong = expected_rhythm(&samples, order(None, Some(45_000))).unwrap();
+        assert_eq!(beat(&wrong), 64);
+    }
+
+    #[test]
+    fn holes_in_the_music_are_noticed() {
+        let mut samples = drums(100.0, 20.0, 0);
+        assert_eq!(silent_parts(&samples), []);
+        let rate = BEAT_SAMPLE_RATE as usize;
+        samples[4 * rate..7 * rate]
+            .iter_mut()
+            .for_each(|v| *v *= 0.02);
+        // A breath is fine, and so is an end that fades away.
+        samples[10 * rate..11 * rate]
+            .iter_mut()
+            .for_each(|v| *v = 0.0);
+        samples[16 * rate..].iter_mut().for_each(|v| *v = 0.0);
+        assert_eq!(silent_parts(&samples), [(4000, 7000)]);
+        assert_eq!(silent_parts(&[]), []);
     }
 
     #[test]

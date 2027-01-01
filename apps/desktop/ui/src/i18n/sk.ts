@@ -1,6 +1,7 @@
 // Every text of the new interface. One place, so another language is one more
 // file.
 
+import type { Matched } from '../film/match.ts';
 import type { Tie, Who } from '../bindings.ts';
 import type { Look } from '../player/grade.ts';
 import type { Closer, ReadyMotion } from '../player/effects.ts';
@@ -16,6 +17,15 @@ export function many(n: number, one: string, few: string, more: string): string 
 
 export const shotsText = (n: number) => many(n, 'záber', 'zábery', 'záberov');
 export const soundsText = (n: number) => many(n, 'zvuk', 'zvuky', 'zvukov');
+/** What came of moving the cuts onto the beats. */
+export function matchText({ moved, onBeat, own, cuts, beats }: Omit<Matched, 'film'>): string {
+  if (cuts === 0) return 'Film má len jeden záber, niet čo zladiť.';
+  if (beats === 0) return 'V tejto hudbe nie je jasný rytmus, strihy ostali na svojom mieste.';
+  const now = `Na údere je ${onBeat} z ${cuts} ${cuts === 1 ? 'strihu' : 'strihov'}.`;
+  const left = own > 0 ? ` Pri záberoch, ktoré si upravil sám, ostalo ${many(own, 'miesto', 'miesta', 'miest')} bez zmeny.` : '';
+  if (moved === 0 && own === 0) return onBeat === cuts ? 'Všetky strihy už sedia na údery hudby.' : `${now} Ostatné sa bližšie posunúť nedajú.`;
+  return now + left;
+}
 export const videosText = (n: number) => many(n, 'video', 'videá', 'videí');
 export const picturesText = (n: number) => many(n, 'náhľad', 'náhľady', 'náhľadov');
 

@@ -16,6 +16,7 @@ import type {
   JobStatus,
   LimitCard,
   McpStatus,
+  MusicBand,
   MusicWish,
   Place,
   SoundIdea,
@@ -225,6 +226,9 @@ export interface Engine {
   review: () => Promise<Word>;
   stop: () => Promise<void>;
   music: (wish: MusicWish) => Promise<number>;
+  /** Who of the app's own composer suits what the film shows from there on, in
+   * milliseconds and seconds. Empty when nobody knows what it shows. */
+  bandsFor: (follow: number, seconds: number) => Promise<MusicBand[]>;
   ideas: () => Promise<Ideas>;
   /** Leave one suggested change, or all suggested sounds. */
   dropIdeas: (edit: number | null) => Promise<void>;

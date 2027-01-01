@@ -4,6 +4,8 @@
     "name": "Filmová",
     "about": "Orchester, ktorý pomaly rastie k veľkému vrcholu. Hory, hrady, veľké výhľady.",
     "tempo": [84, 98],
+    "moods": ["grand", "mysterious"],
+    "scenes": ["nature", "travel"],
     "templates": ["velke-vyhlady", "odhalenie", "filmova-drama", "farba-sa-vracia"],
     "brief": "Cinematic orchestral score for wide aerial views: soft strings and a lone horn at the start, pulsing low strings in the build, then full orchestra with deep drums at the high point, and a long ringing last chord."
   },
@@ -12,6 +14,8 @@
     "name": "Pokojná príroda",
     "about": "Klavír, jemné sláčiky a veľa priestoru. Lúky, jazerá, hmla.",
     "tempo": [66, 80],
+    "moods": ["calm", "tender"],
+    "scenes": ["nature", "country"],
     "templates": ["pokojna-krajina", "zlata-hodina", "nad-oblakmi"],
     "brief": "Quiet nature music: felt piano with long reverb, soft strings, a little harp, slow harmony and a lot of space. It opens up gently at the high point, never loud, no drums, and fades like breath."
   },
@@ -20,6 +24,8 @@
     "name": "Vzdušná",
     "about": "Dlhé plochy bez bicích, ako let v oblakoch. More, sneh, inverzia.",
     "tempo": [60, 76],
+    "moods": ["calm", "mysterious"],
+    "scenes": ["nature"],
     "templates": ["pokojna-krajina", "filmova-drama", "nad-oblakmi"],
     "brief": "Airy ambient music like gliding above the clouds: wide warm synthesizer pads, distant glassy bells, slow swells, soft low drone, no drums. The high point is one bright wide swell, then it thins out to silence."
   },
@@ -28,6 +34,8 @@
     "name": "Chillout",
     "about": "Mäkký pomalý rytmus a teplé elektrické piano. Podvečer, dvor, voda.",
     "tempo": [80, 94],
+    "moods": ["calm", "tender"],
+    "scenes": ["nature", "travel"],
     "templates": ["zlata-hodina", "velke-vyhlady", "spomienky"],
     "brief": "Warm chillout for a summer evening: mellow electric piano, round bass, soft laid-back drums with brushed hats, a gentle guitar phrase, vinyl warmth. Relaxed groove that gets a little fuller at the high point and ends softly."
   },
@@ -36,6 +44,8 @@
     "name": "Melodický house",
     "about": "Plynulý tanečný rytmus a zasnená melódia. Západ slnka nad krajinou.",
     "tempo": [116, 124],
+    "moods": ["joyful"],
+    "scenes": ["travel", "city", "action"],
     "templates": ["speed-ramp", "letny-den"],
     "brief": "Melodic organic house for a sunset flight: steady soft kick, warm rolling bass, dreamy plucked melody, wide pads. A filtered start, a short breakdown before the high point, then the full melody with the beat, and a calm outro."
   },
@@ -44,6 +54,8 @@
     "name": "Letná",
     "about": "Slnečná a ľahká, s marimbou a gitarou. More, kúpalisko, dovolenka.",
     "tempo": [100, 114],
+    "moods": ["joyful"],
+    "scenes": ["travel", "family"],
     "templates": ["letny-den", "miniaturny-svet", "cestovatelsky-dennik"],
     "brief": "Sunny tropical summer music: bright marimba and muted guitar, light percussion with shakers and claps, bouncy soft bass, happy but not childish. The melody comes complete at the high point and it ends on a clean ringing note."
   },
@@ -52,6 +64,8 @@
     "name": "Cestovateľská",
     "about": "Akustická gitara, tlieskanie a dobrá nálada. Výlety a cesty.",
     "tempo": [98, 112],
+    "moods": ["joyful"],
+    "scenes": ["travel", "country"],
     "templates": ["cestovatelsky-dennik", "letny-den", "album"],
     "brief": "Uplifting acoustic travel music: strummed acoustic guitar, hand claps, light foot-stomp drums, glockenspiel, warm bass, a feeling of setting out. It starts with one guitar, everybody joins at the high point, and it ends with the guitar alone."
   },
@@ -60,6 +74,8 @@
     "name": "Dobrodružná",
     "about": "Veľké bubny a napätie objavovania. Lesy, skaly, kaňony, divočina.",
     "tempo": [96, 112],
+    "moods": ["grand", "tense"],
+    "scenes": ["nature", "action"],
     "templates": ["odhalenie", "energia", "farba-sa-vracia"],
     "brief": "Adventurous exploration music: big hand drums and toms, low strings in a driving pattern, wooden flute calls, growing excitement. Sparse and curious at the start, thundering drums and a broad heroic melody at the high point, one last hit at the end."
   },
@@ -68,6 +84,8 @@
     "name": "Hory a dedina",
     "about": "Drevená píšťala, husle a gitara. Naše dediny, salaše a kopce.",
     "tempo": [74, 96],
+    "moods": ["calm", "tender"],
+    "scenes": ["country", "nature"],
     "templates": ["velke-vyhlady", "cestovatelsky-dennik", "pokojna-krajina"],
     "brief": "Gentle Central European folk colours in a modern film setting: a deep wooden shepherd's flute, solo violin, cimbalom touches, fingerpicked guitar and warm strings. Homely and wide, a simple singable melody that blooms at the high point, a quiet flute at the end."
   },
@@ -76,6 +94,8 @@
     "name": "Dojemná",
     "about": "Klavír a violončelo, nežná melódia. Rodina, spomienky, svadba.",
     "tempo": [66, 82],
+    "moods": ["tender"],
+    "scenes": ["family", "country"],
     "templates": ["spomienky", "zlata-hodina", "album"],
     "brief": "Emotional, tender music for memories: intimate piano, a singing cello, soft strings that carry the melody at the high point, no drums or only a distant pulse, honest and warm rather than sad, a quiet last piano note."
   },
@@ -84,6 +104,8 @@
     "name": "Nočné mesto",
     "about": "Synťáky z osemdesiatych rokov a pulzujúca basa. Svetlá, cesty, mosty.",
     "tempo": [88, 106],
+    "moods": ["tense", "mysterious"],
+    "scenes": ["city"],
     "templates": ["mesto-a-stavby", "do-rytmu", "negativ"],
     "brief": "Modern synthwave for a flight above a city at night: pulsing analog bass, gated drums, shimmering arpeggios, wide neon pads. A dark humming start, the lead melody and full drums at the high point, an arpeggio fading away at the end."
   },
@@ -92,6 +114,8 @@
     "name": "Čistá moderná",
     "about": "Presný ľahký rytmus bez pátosu. Stavby, domy na predaj, firma.",
     "tempo": [102, 116],
+    "moods": ["joyful"],
+    "scenes": ["city"],
     "templates": ["mesto-a-stavby", "cisty-strih"],
     "brief": "Clean modern music for architecture and property: precise light electronic beat, muted plucks, soft piano chords, tidy bass, confident and optimistic without pathos. It adds one layer at a time, is fullest at the high point and stops cleanly."
   },
@@ -100,6 +124,8 @@
     "name": "Basová s dropom",
     "about": "Napätý začiatok, drop a mohutné basy. Showreel a rýchle prelety.",
     "tempo": [94, 104],
+    "moods": ["grand", "tense", "mysterious"],
+    "scenes": ["action", "city"],
     "templates": ["showreel", "speed-ramp"],
     "brief": "Dark modern cinematic bass music for an aerial showreel: a tense, quiet start with a distant texture, then a drop with very deep sub bass and massive slow hits. In the middle one bar without any bass like a held breath, then a second, stronger drop at the high point. Calm ending without drums."
   },
@@ -108,14 +134,38 @@
     "name": "Drum and bass",
     "about": "Veľmi rýchle bicie pod širokou melódiou. FPV, autá, šport.",
     "tempo": [168, 176],
+    "moods": ["grand", "tense"],
+    "scenes": ["action", "city"],
     "templates": ["energia", "do-rytmu", "negativ"],
     "brief": "Liquid drum and bass for fast low flights: rolling crisp breakbeat, deep smooth sub bass, wide emotional pads and a bright melody. A floating start without drums, a riser, the full beat and melody at the high point, and pads alone at the end."
+  },
+  {
+    "id": "phonk",
+    "name": "Phonk",
+    "about": "Tvrdý pulz, kravský zvonec a hlboké basy. Autá, drift, nočné jazdy.",
+    "tempo": [136, 156],
+    "moods": ["tense", "grand"],
+    "scenes": ["action", "city"],
+    "templates": ["energia", "speed-ramp", "negativ"],
+    "brief": "Instrumental drift phonk for fast cars and night rides: a catchy distorted cowbell melody, sliding sub bass, hard punchy kick, crisp rolling hats, a dusty tape texture far behind. Tight and physical, short stops before each new part, the full weight and a second melody at the high point, a dry sudden ending."
+  },
+  {
+    "id": "sportova",
+    "name": "Športová",
+    "about": "Energické syntetizátory, tlieskanie a veľký refrén. Preteky, voda, bicykle.",
+    "tempo": [140, 154],
+    "moods": ["joyful", "grand"],
+    "scenes": ["action"],
+    "templates": ["energia", "speed-ramp", "showreel"],
+    "brief": "Modern instrumental sports anthem between future bass and live rock drums: short plucked synths that push forward, claps and stomps of a crowd, a growing snare run, then huge bright chords with a bold lead line and a heavy half-time beat at the high point. Winning, physical, clean, with one surprising quiet bar in the middle."
   },
   {
     "id": "hybridna",
     "name": "Orchester s elektronikou",
     "about": "Sláčiky a plechy nad hlbokým basom a moderným rytmom. Hrebene, mestá, veľké odhalenia.",
     "tempo": [100, 118],
+    "moods": ["grand", "tense"],
+    "scenes": ["action", "nature", "city"],
     "templates": ["velke-vyhlady", "odhalenie", "showreel"],
     "brief": "Hybrid score where a symphony orchestra meets modern electronics: ticking muted strings, warm analog bass, brass swells, processed percussion. It starts with one pulsing note, orchestra and electronics answer each other in the build, both play the theme together at the high point, and a single string tone remains."
   },
@@ -124,6 +174,8 @@
     "name": "Moderná klasika",
     "about": "Živý klavír a sláčikové kvarteto v jemnom pohybe. Voda, cesty, pomalé oblety.",
     "tempo": [72, 92],
+    "moods": ["calm", "tender"],
+    "scenes": ["nature", "family"],
     "templates": ["zlata-hodina", "pokojna-krajina", "spomienky"],
     "brief": "Contemporary classical music: flowing piano figures that slowly change their harmony, a string quartet that answers, a warm close recording where one hears the felt and the bows. It moves all the time but never hurries, opens wide at the high point and comes back to the first figure alone."
   },
@@ -132,6 +184,8 @@
     "name": "Indie s gitarami",
     "about": "Jasné elektrické gitary a živé bicie. Leto, priatelia, cesty.",
     "tempo": [104, 124],
+    "moods": ["joyful"],
+    "scenes": ["travel", "action", "family"],
     "templates": ["letny-den", "cestovatelsky-dennik", "album"],
     "brief": "Bright instrumental indie music of a live band: chiming electric guitars with delay, a melodic bass, real drums in a good room, a warm organ underneath. One guitar phrase starts alone, the band comes in step by step, the high point is wide and joyful, the end is the last ringing chord."
   },
@@ -140,6 +194,8 @@
     "name": "Lo-fi",
     "about": "Tlmené bicie, teplý klavír a šum platne. Dvor, dážď, pokojné ráno.",
     "tempo": [72, 86],
+    "moods": ["calm", "tender"],
+    "scenes": ["city", "family"],
     "templates": ["zlata-hodina", "spomienky", "cisty-strih"],
     "brief": "Warm lo-fi beat: dusty swinging drums, a detuned soft piano, round bass, small guitar and vinyl details, jazzy chords with surprising turns. Relaxed and close, a counter-melody joins at the high point, and it fades with the piano."
   },
@@ -148,6 +204,8 @@
     "name": "Afro house",
     "about": "Živé perkusie, teplý bas a spevné motívy. Pobrežie, slnko, tanec.",
     "tempo": [118, 124],
+    "moods": ["joyful"],
+    "scenes": ["travel", "city"],
     "templates": ["letny-den", "speed-ramp", "do-rytmu"],
     "brief": "Organic afro house: layered hand percussion and shakers, deep warm bass, steady soft kick, kalimba and plucked strings in an interlocking pattern, airy pads. It starts with percussion alone, the melody rises after a short break at the high point, and the percussion closes it."
   },
@@ -156,6 +214,8 @@
     "name": "Hip-hop",
     "about": "Ťažký pomalý rytmus, hlboký bas a výrazná melódia. Mesto, autá, showreel.",
     "tempo": [78, 94],
+    "moods": ["tense", "mysterious"],
+    "scenes": ["city", "action"],
     "templates": ["showreel", "mesto-a-stavby", "do-rytmu"],
     "brief": "Modern instrumental hip-hop with a cinematic touch: heavy slow drums with space between the hits, deep sliding bass, crisp hats, a dark plucked or orchestral melody one remembers. Confident walking pace, a bar without drums before the high point, then everything, and a dry clean ending."
   },
@@ -164,6 +224,8 @@
     "name": "Latino",
     "about": "Nylonová gitara, kongá a trúbky. Dovolenka, námestie, oslava.",
     "tempo": [92, 108],
+    "moods": ["joyful"],
+    "scenes": ["travel", "city", "family"],
     "templates": ["letny-den", "cestovatelsky-dennik", "miniaturny-svet"],
     "brief": "Sunny Latin music by real players: nylon guitar with a catchy phrase, congas, bongos and a light beat, upright bass, short trumpet answers. Warm and playful, never a parody. Guitar alone at first, the trumpets take the theme at the high point, one joyful last accent."
   },
@@ -172,7 +234,149 @@
     "name": "Mestský jazz",
     "about": "Kontrabas, metličky a tlmená trúbka. Večerné mesto, kaviarne, strechy.",
     "tempo": [94, 126],
+    "moods": ["calm", "mysterious"],
+    "scenes": ["city"],
     "templates": ["mesto-a-stavby", "cisty-strih", "negativ"],
     "brief": "Elegant modern jazz for a city in the evening: walking double bass, brushed drums, a warm piano with rich chords, a muted trumpet that sings the theme. Cool and intimate at the start, the band opens up at the high point, and the bass says the last word."
+  },
+  {
+    "id": "severska",
+    "name": "Severská",
+    "about": "Starodávne sláky a hlboké bubny. Drsné pobrežie, sneh, hmla, skaly.",
+    "tempo": [70, 92],
+    "moods": ["mysterious", "grand"],
+    "scenes": ["nature"],
+    "templates": ["odhalenie", "filmova-drama", "nad-oblakmi"],
+    "brief": "Nordic folk in a cinematic setting: a bowed nyckelharpa and a bukkehorn over a low drone, deep frame drums played with soft mallets, icy string harmonics. Bare and cold at the start, the drums gather, the old tune stands wide and proud at the high point, and only the drone is left."
+  },
+  {
+    "id": "keltska",
+    "name": "Keltská",
+    "about": "Píšťalka, husle a bodhrán. Zelené kopce, hrady, pobrežia.",
+    "tempo": [92, 116],
+    "moods": ["joyful", "grand"],
+    "scenes": ["country", "nature"],
+    "templates": ["velke-vyhlady", "cestovatelsky-dennik", "odhalenie"],
+    "brief": "Celtic music by a small live band in a modern film sound: tin whistle and fiddle trade a dancing tune in six-eight, bodhran, bouzouki, a low whistle for the quiet places, strings far behind. One whistle alone at first, everybody dances at the high point, the last note rings over the hills."
+  },
+  {
+    "id": "sakralna",
+    "name": "Zbor a organ",
+    "about": "Zbor bez slov, organ a veľa priestoru. Hrady, kostoly, hory nad hmlou.",
+    "tempo": [58, 76],
+    "moods": ["grand", "mysterious", "calm"],
+    "scenes": ["nature"],
+    "templates": ["filmova-drama", "nad-oblakmi", "farba-sa-vracia"],
+    "brief": "Sacred, spacious music as if sung in a stone cathedral: a wordless choir in slow moving voices, a soft pipe organ underneath, a solo cello between them, one deep bell. It begins with a few voices, the organ opens all its pipes at the high point, and the echo dies away in the vault."
+  },
+  {
+    "id": "trailerova",
+    "name": "Trailerová",
+    "about": "Ako upútavka na veľký film: údery, napätie, obrovský vrchol.",
+    "tempo": [84, 110],
+    "moods": ["tense", "grand"],
+    "scenes": ["action", "nature"],
+    "templates": ["showreel", "filmova-drama", "energia"],
+    "brief": "Music for the trailer of a big film: one ticking note and a distant boom, hits with silence between them, strings that climb higher and higher, braams, metal percussion, then the whole orchestra with huge drums plays one short unforgettable motif at the high point. A last hit and a long dark tail."
+  },
+  {
+    "id": "melodicke-techno",
+    "name": "Melodické techno",
+    "about": "Hypnotický pulz, ktorý stále rastie. Nočné svetlá, pobrežie, svitanie.",
+    "tempo": [120, 126],
+    "moods": ["tense", "mysterious", "joyful"],
+    "scenes": ["city", "action"],
+    "templates": ["speed-ramp", "negativ", "do-rytmu"],
+    "brief": "Melodic techno with a story: a deep dry kick, a rolling bass line, an analog sequence that slowly opens its filter, a melancholic lead with long echoes, tiny metallic percussion. It hypnotises at first, everything but the pads drops away before the high point, then the lead returns at full width."
+  },
+  {
+    "id": "downtempo",
+    "name": "Downtempo",
+    "about": "Lámaný pomalý rytmus, sláčiky a tajomný bas. Lesy, rieky, dážď.",
+    "tempo": [76, 92],
+    "moods": ["mysterious", "calm"],
+    "scenes": ["city", "nature"],
+    "templates": ["zlata-hodina", "negativ", "velke-vyhlady"],
+    "brief": "Cinematic downtempo: a slow broken beat with real drums, dusty double bass, a small string section with bent notes, a Rhodes piano and one strange plucked instrument from far away. Smoky and curious, the strings take over at the high point, and the beat walks off alone."
+  },
+  {
+    "id": "funk",
+    "name": "Funk a disco",
+    "about": "Živá basgitara, gitara a dychy. Dobrá nálada, mesto, autá, kúpalisko.",
+    "tempo": [104, 118],
+    "moods": ["joyful"],
+    "scenes": ["city", "action", "family"],
+    "templates": ["letny-den", "mesto-a-stavby", "album"],
+    "brief": "Feel-good funk and disco by a tight live band: a bass guitar that leads the dance, chopped rhythm guitar, crisp drums with open hats, clavinet, a small horn section with witty answers, disco strings. Bass and drums tease at first, horns and strings burst in at the high point, a clean final stab."
+  },
+  {
+    "id": "reggae",
+    "name": "Reggae a dub",
+    "about": "Uvoľnený rytmus, hlboký bas a ozveny. Voda, pláž, leto.",
+    "tempo": [72, 88],
+    "moods": ["joyful", "calm"],
+    "scenes": ["travel", "family"],
+    "templates": ["letny-den", "zlata-hodina", "miniaturny-svet"],
+    "brief": "Sunny instrumental reggae with dub echoes: a heavy round bass line that is the melody, off-beat guitar and organ bubble, one-drop drums with rim shots, a melodica or trombone that sings, tape echo throws. Lazy and wide, the horns join at the high point, the echo carries the end away."
+  },
+  {
+    "id": "orient",
+    "name": "Orientálna cesta",
+    "about": "Lutna oud, darbuka a dlhé sláky. Púšť, kamenné mestá, ďaleké cesty.",
+    "tempo": [88, 108],
+    "moods": ["mysterious", "grand"],
+    "scenes": ["travel"],
+    "templates": ["cestovatelsky-dennik", "odhalenie", "farba-sa-vracia"],
+    "brief": "A journey through the near east in film sound: an oud phrase with space around it, darbuka and riq in a winding groove, a ney flute, a string section that plays in unison with fine ornaments, a warm low drone. A free slow start, the caravan moves, the whole ensemble plays the theme at the high point."
+  },
+  {
+    "id": "flamenco",
+    "name": "Flamenco",
+    "about": "Ohnivá španielska gitara a tlieskanie. Skaly, slnko, staré uličky.",
+    "tempo": [96, 122],
+    "moods": ["tense", "joyful"],
+    "scenes": ["travel"],
+    "templates": ["energia", "cestovatelsky-dennik", "album"],
+    "brief": "Modern flamenco: a virtuoso nylon guitar with fiery runs and sudden silences, palmas, cajon, heel strokes, a second guitar, a dark cello line underneath. It begins with one guitar out of nowhere, the hands and the cajon drive it, fast and proud at the high point, a last rasgueado and stop."
+  },
+  {
+    "id": "balkan",
+    "name": "Balkánska dychovka",
+    "about": "Divoké trúbky a tuba v nepárnom rytme. Dedina, oslava, jazda.",
+    "tempo": [112, 136],
+    "moods": ["joyful"],
+    "scenes": ["family", "country"],
+    "templates": ["energia", "letny-den", "album"],
+    "brief": "Wild Balkan brass: trumpets in close harmony with ornaments, a bouncing tuba, big marching drum with a switch, an accordion and a clarinet that laughs, a rhythm that limps in seven yet dances. Tuba and drum sneak in first, the trumpets go mad at the high point, everybody stops on one shout of brass."
+  },
+  {
+    "id": "americana",
+    "name": "Americana",
+    "about": "Gitara so slajdom, bendžo a dlhá cesta. Lúky, farmy, prašné cesty.",
+    "tempo": [78, 100],
+    "moods": ["calm", "tender", "joyful"],
+    "scenes": ["country", "travel"],
+    "templates": ["cestovatelsky-dennik", "velke-vyhlady", "spomienky"],
+    "brief": "Wide open americana for a long road: a steel-string guitar with a slide, sparse banjo, pedal steel like a horizon, brushed drums, upright bass, a harmonica from the porch. It starts with boots and one guitar, the pedal steel opens the sky at the high point, and it ends as the sun goes down."
+  },
+  {
+    "id": "valcik",
+    "name": "Filmový valčík",
+    "about": "Akordeón, sláčiky a krok na tri. Staré mestá, parky, svadby, nostalgia.",
+    "tempo": [92, 126],
+    "moods": ["tender", "joyful"],
+    "scenes": ["family", "country"],
+    "templates": ["spomienky", "miniaturny-svet", "album"],
+    "brief": "A waltz from an old European film: accordion and toy piano with a slightly crooked charming tune, pizzicato strings, a music box, a bowed saw in the distance, then a real string orchestra that turns round and round at the high point. Three beats in a bar, a wink at the end."
+  },
+  {
+    "id": "hrava",
+    "name": "Hravá",
+    "about": "Pizzicato, fagot a drobné zvončeky. Miniatúrny svet, autíčka, zvieratá.",
+    "tempo": [104, 124],
+    "moods": ["joyful"],
+    "scenes": ["family"],
+    "templates": ["miniaturny-svet", "letny-den", "album"],
+    "brief": "Playful orchestral miniature for a world seen like a toy: tiptoeing pizzicato strings, a bassoon and a clarinet who tease each other, toy piano, woodblocks, celesta, a proud little tuba. Surprises and small stops, the whole tiny orchestra marches past at the high point, a cheeky last note."
   }
 ]

@@ -13,6 +13,7 @@ mod checks;
 mod colours;
 mod footage;
 mod graphics;
+mod inspire;
 mod intros;
 mod making;
 mod music;
@@ -33,6 +34,7 @@ pub use checks::{Check, check_film, shot_of};
 pub use colours::Matching;
 pub use footage::Footage;
 pub use graphics::Held;
+pub use inspire::Draw;
 pub use intros::{EdgeOrder, Intro, IntroCard, OwnCard, ReadyEdges, Room, SizeCard, ready_id};
 pub use making::{FilmBase, FilmOrder, MusicChoice, TemplateChoice};
 pub use music::{MusicError, Recipe, Track, store_in_library};
@@ -42,7 +44,7 @@ pub use sheets::Picture;
 pub use sounds::{
     SoundCard, SoundIdea, Tie, film_graph, next_sound_id, place_at, sound_from, sound_name,
 };
-pub use story::film_story;
+pub use story::{FilmView, music_begins, view_for_music};
 pub use subject::Cut;
 pub use taste::{
     Finding, Left, OWN_STYLE, TasteCard, TasteFilm, TasteFinding, TasteTrouble, TasteWish,

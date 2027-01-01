@@ -767,6 +767,18 @@ async crewMusic(wish: MusicWish) : Promise<Result<number, ApiError>> {
 }
 },
 /**
+ * Who of the app's own composer suits what the film shows from `follow_ms` on.
+ * Empty when its shots have no notes that say it; then everybody does.
+ */
+async musicBands(followMs: number, seconds: number) : Promise<Result<MusicBand[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("music_bands", { followMs, seconds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Keep a key, or forget it with an empty one. A key the service refuses is
  * not kept.
  */
@@ -2027,8 +2039,7 @@ genre: string | null;
  */
 band: MusicBand | null; mood: MusicMood | null; tempo: MusicTempo | null; course: MusicCourse | null; instruments: MusicInstrument[];
 /**
- * The music in the person's words. Only this, the choices above and the
- * numbers leave the computer.
+ * The music in the person's words.
  */
 brief: string; seconds: number;
 /**
@@ -2036,14 +2047,30 @@ brief: string; seconds: number;
  */
 peak: number | null;
 /**
- * Where in the film the track begins, in milliseconds, when its maker
- * should know in words what the film shows.
+ * Where in the film the track begins, in milliseconds, when it should
+ * follow the film. The app composes by its cuts; the others get to know in
+ * words what it shows, and GPT sees one sheet of small pictures. Without
+ * it only the choices, the words and the numbers leave the computer.
  */
 follow_ms: number | null;
 /**
  * A track made earlier; the rest then says what should be different.
  */
-like: string | null; name: string;
+like: string | null;
+/**
+ * Without one it is called after the film and the kind of music.
+ */
+name: string;
+/**
+ * Any number, when the maker may surprise: with kinds of music nobody
+ * chose and with ideas that were not used lately.
+ */
+draw: number | null;
+/**
+ * Which one it is of several ordered together with the same number, from
+ * 0, and how many there are.
+ */
+turn: number; of: number;
 /**
  * Composed at once by the app itself: everything but the kind of music and
  * the words counts.

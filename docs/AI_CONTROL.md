@@ -100,9 +100,19 @@ The library is the music folder of the app (Settings, "Open music folder"): mp3,
 and aac. The app finds the beats, bars and the high point of every track, and `make_film` puts the
 strongest shot there. The AI chooses tracks by file name, never by path.
 
-A track that is made new has a `genre`: twenty-two kinds that suit drone footage, in
-`crates/aero-planner/genres.json`. Each has a tempo, a description for the composer and the film
-styles that go with it, so the window for new music, the quick cut and `make_music` all say the same.
+A track that is made new has a `genre`: thirty-eight kinds that suit drone footage, in
+`crates/aero-planner/genres.json`. Each has a tempo, moods, a description for the composer and the
+film styles that go with it, so the window for new music, the quick cut and `make_music` all say the
+same.
+
+What keeps music from repeating itself is in `crates/aero-studio/src/inspire.rs`: when nobody named a
+kind, the composer gets five that suit the film and were not made lately, and five surprises from
+`crates/aero-planner/ideas.json` (a lead, a rhythm, a sound, a form, a harmony). Both are remembered
+with the track. Four of the five suit what the film is about, the fifth may surprise:
+`aero_planner::themes_of` reads from the words of the shot notes (Slovak, Czech, English) whether it is
+nature, country, city, action, travel or family. What a film shows comes from `story.rs`: its shots in words with times to a tenth of
+a second, its cuts, and one sheet of small pictures for a composer that sees. The tempo is chosen so
+that its beats fall on the cuts (`aero_music::tempo_for`).
 
 ## Moving graphics
 

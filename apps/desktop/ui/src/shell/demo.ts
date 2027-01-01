@@ -577,10 +577,12 @@ export function demoEngine(start: Loaded, app: AboutApp = DEMO_APP, only?: 'gpt'
       const [like] = loaded.tracks;
       if (!like) return job('Music', 4000, '');
       const maker = wish.by_app ? 'appka' : crew.music.who === 'eleven_labs' ? 'ElevenLabs' : 'GPT';
-      const count = loaded.tracks.filter((t) => t.file.startsWith(`${wish.name} (${maker})`)).length;
-      const file = `${wish.name} (${maker})${count > 0 ? `-${count + 1}` : ''}.wav`;
+      const name = wish.name || `${film.name} ${SAMPLE_GENRES[wish.turn % SAMPLE_GENRES.length]?.name}`;
+      const count = loaded.tracks.filter((t) => t.file.startsWith(`${name} (${maker})`)).length;
+      const file = `${name} (${maker})${count > 0 ? `-${count + 1}` : ''}.wav`;
       return job('Music', wish.by_app ? 1000 : 4000, file, () => loaded.tracks.push({ ...like, file, origin: 'this_film', came: Date.now() / 1000 }));
     },
+    bandsFor: () => Promise.resolve([]),
     sounds: () => Promise.resolve(shelfSounds),
     accents: () => Promise.resolve(demoAccents),
     addSounds: () => Promise.resolve([]),

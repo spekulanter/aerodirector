@@ -21,6 +21,7 @@ dependencies = [
  "aero-api",
  "aero-core",
  "aero-mcp",
+ "aero-planner",
  "aero-studio",
  "base64 0.23.1",
  "reqwest",

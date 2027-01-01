@@ -15,7 +15,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::helpers::codex::{FREE_HANDS, TrackOrder};
+use crate::helpers::codex::{FREE_HANDS, TrackOrder, clock};
 
 const ADDRESS: &str = "https://api.elevenlabs.io";
 const MODEL: &str = "music_v2_5";
@@ -341,7 +341,7 @@ fn words(order: &TrackOrder, again: bool) -> String {
         " Steady tempo, clean and wide mix, a real ending. The description may be in any \
          language; write the styles in English.",
     );
-    if let Some(peak) = order.peak.filter(|p| *p > 0) {
+    if let Some(peak) = order.peak.filter(|p| *p > 0).map(clock) {
         text.push_str(&format!(
             " The music builds up and its high point starts at second {peak}."
         ));
@@ -353,8 +353,13 @@ fn words(order: &TrackOrder, again: bool) -> String {
     if !order.story.is_empty() {
         text.push_str("\nWhat the film shows meanwhile, for the mood and the pace:");
         for (from, to, what) in &order.story {
-            text.push_str(&format!("\n{from} to {to} s: {what}"));
+            text.push_str(&format!("\n{} to {} s: {what}", clock(*from), clock(*to)));
         }
+    }
+    if !order.ideas.is_empty() {
+        text.push_str("\nSurprises to build in where they suit: ");
+        text.push_str(&order.ideas.join("; "));
+        text.push('.');
     }
     if !order.before.is_empty() {
         text.push_str("\nThe film already had this music, make something clearly different:");
@@ -371,9 +376,11 @@ fn words(order: &TrackOrder, again: bool) -> String {
 fn marks(order: &TrackOrder) -> Vec<i64> {
     let total = i64::from(order.seconds) * 1000;
     let mut marks: Vec<i64> = Vec::new();
-    let sections = order.sections.iter().map(|(from, _, _)| *from);
-    for second in order.peak.into_iter().chain(sections) {
-        let mark = i64::from(second) * 1000;
+    let sections = order
+        .sections
+        .iter()
+        .map(|(from, _, _)| from.saturating_mul(1000));
+    for mark in order.peak.into_iter().chain(sections).map(i64::from) {
         let far = |other: i64| (mark - other).abs() >= SHORTEST_MS;
         if far(0) && far(total) && (0..total).contains(&mark) && marks.iter().all(|m| far(*m)) {
             marks.push(mark);
@@ -394,6 +401,7 @@ struct Part {
 
 /// `plan` with its parts moved to `marks`, exactly `total` long and without
 /// singing. `None` when the answer is not a plan of this kind.
+/// `peak` in milliseconds.
 fn fit(plan: &Value, total: i64, marks: &[i64], peak: Option<u32>) -> Option<Value> {
     let chunks: Vec<(&Value, i64)> = plan["chunks"]
         .as_array()?
@@ -451,7 +459,7 @@ fn fit(plan: &Value, total: i64, marks: &[i64], peak: Option<u32>) -> Option<Val
         .map(|p| p.from)
         .chain([total])
         .collect();
-    let peak = peak.map(|p| i64::from(p) * 1000).filter(|p| *p > 0);
+    let peak = peak.map(i64::from).filter(|p| *p > 0);
     let mut fitted = Vec::new();
     for (part, end) in parts.iter().zip(ends) {
         let high = peak == Some(part.from);
@@ -625,12 +633,12 @@ mod tests {
     fn a_part_begins_exactly_at_the_high_point() {
         // The nearest part moves there.
         assert_eq!(
-            fitted(&[10_000, 10_000, 20_000], 40_000, &[17_500], Some(17)),
+            fitted(&[10_000, 10_000, 20_000], 40_000, &[17_500], Some(17_500)),
             at(&[(0, "style 0"), (10_000, "style 1"), (17_500, "style 2")])
         );
         // Nothing near: a part is cut in two.
         assert_eq!(
-            fitted(&[30_000, 10_000], 40_000, &[15_000], Some(15)),
+            fitted(&[30_000, 10_000], 40_000, &[15_000], Some(15_000)),
             at(&[(0, "style 0"), (15_000, "style 0"), (30_000, "style 1")])
         );
         // The plan came in another length than ordered.
@@ -673,7 +681,7 @@ mod tests {
 
     #[test]
     fn nobody_sings() {
-        let made = fit(&plan(&[10_000, 30_000]), 40_000, &[10_000], Some(10)).unwrap();
+        let made = fit(&plan(&[10_000, 30_000]), 40_000, &[10_000], Some(10_000)).unwrap();
         let first = &made["chunks"][0];
         assert_eq!(first["text"], "[Part 0]\n{soft hit}");
         assert_eq!(
@@ -691,7 +699,7 @@ mod tests {
         );
         // In another take the high point may be somewhere else.
         assert!(!without_high(&made).to_string().contains("high point"));
-        let moved = fit(&made, 40_000, &[20_000], Some(20)).unwrap();
+        let moved = fit(&made, 40_000, &[20_000], Some(20_000)).unwrap();
         assert_eq!(moved.to_string().matches("high point").count(), 1);
     }
 
@@ -711,7 +719,7 @@ mod tests {
     fn the_high_point_wins_over_a_section_beside_it() {
         let order = TrackOrder {
             seconds: 40,
-            peak: Some(18),
+            peak: Some(18_000),
             sections: vec![
                 (0, 10, "calm".into()),
                 (10, 17, "build".into()),

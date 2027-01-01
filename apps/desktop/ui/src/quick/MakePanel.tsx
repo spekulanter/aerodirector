@@ -5,7 +5,7 @@ import type { CrewCard, WishedAccents } from '../bindings.ts';
 import { byDrone } from '../film/drones.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { milliseconds, musicSpan } from '../film/model.ts';
-import type { Genre, TitleDecor } from '../film/model.ts';
+import type { Genre, TitleDecor, Track } from '../film/model.ts';
 import { allDays } from '../film/titles.ts';
 import { playingIn, shelvesOf, trackName, withTrack } from '../film/tracks.ts';
 import { composer, roleText, useCrew } from '../ai/crew.tsx';
@@ -20,6 +20,8 @@ import { ACCENTS, DECORATED, EFFECTS, keepMoreShown, LENGTHS, lengthText, moreSh
 import type { Wish } from './wish.ts';
 
 const GENRE = 'genre:';
+/** New music of a kind that suits the style and was not heard lately. */
+export const ANY_GENRE = GENRE;
 
 /** The kind of new music somebody wished for. */
 export const genreOf = (wish: Wish, genres: Genre[]) => genres.find((g) => GENRE + g.id === wish.music);
@@ -96,7 +98,7 @@ export function MakePanel({
   /** Whether the film waits for its music. */
   waiting: boolean;
 }) {
-  const { film, video, apply, length: frames, videos, tracks, shots, shelfReady, genres } = useFilm();
+  const { film, video, apply, length: frames, videos, tracks, shots, shelfReady, genres, hero, cutToBeats, say } = useFilm();
   const shelves = shelvesOf(tracks, [...playingIn(film.music), wish.music]);
   const span = musicSpan(film, video);
   // A track that was chosen can take the place of the music alone.
@@ -108,6 +110,10 @@ export function MakePanel({
   const edges = useEdges();
   const edgeSet = (edge: Edge) => (wish[edge] ?? edges[edge]) !== NO_EDGE;
   const [more, setMore] = useState(moreShown);
+  const swapMusic = (track: Track) => {
+    apply('Vymeniť hudbu', (f) => withTrack(f, track, milliseconds(span.to - span.from, film.rate), hero));
+    say({ text: 'Hudba je vymenená. Strihy môžu sadnúť na jej údery.', action: { text: 'Zladiť strihy', run: cutToBeats } });
+  };
   const showMore = (shown: boolean) => {
     setMore(shown);
     keepMoreShown(shown);
@@ -174,6 +180,7 @@ export function MakePanel({
                 <option value="none">{t.noMusic}</option>
                 {maker && (
                   <optgroup label={`Nová od ${whoNames[maker]}`}>
+                    <option value={ANY_GENRE}>Zakaždým iná</option>
                     {genres.map((g) => (
                       <option key={g.id} value={GENRE + g.id} title={g.about}>
                         {g.name}
@@ -199,7 +206,7 @@ export function MakePanel({
               </select>
             </label>
             {swap ? (
-              <Button className="new-music" aria-label="Vymeniť len hudbu" icon={<Replace />} onClick={() => apply('Vymeniť hudbu', (f) => withTrack(f, swap, milliseconds(span.to - span.from, film.rate)))} title="Strihy ostanú, zmení sa len hudba. Keď má strih sadnúť na nové údery, daj Vytvoriť nanovo.">
+              <Button className="new-music" aria-label="Vymeniť len hudbu" icon={<Replace />} onClick={() => swapMusic(swap)} title="Zábery ostanú, zmení sa len hudba. Strihy potom jedným klikom sadnú na jej údery.">
                 Len vymeniť
               </Button>
             ) : (

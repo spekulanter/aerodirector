@@ -50,6 +50,15 @@ Look at the footage and choose one. Mixing both makes a film without character.
 - The shot is already moving when it comes in and still moving when it goes; cut away before the move ends. A shot that gets faster (`ramp` speed_up) leads into the cut.
 - After three or four fast shots give one calm wide shot, or nothing feels fast any more.
 
+## The theme decides everything together
+Cut, colours, letters, sounds and music come from one world. Name the theme from what you saw, write it into the notes of the shots (the music is chosen by them), and take all of it from one line. They are starting points, not rules: the footage may ask for a mix.
+- **Sport, races, cars**: hits. Templates energia, speed-ramp, showreel. Ramps that slow down on the jump or the overtaking, then away again. Title font poster, `accents` full. Music sportova, phonk, drum-and-bass, basova, trailerova, melodicke-techno.
+- **City, downtown, buildings**: hits by day, glides at night. Templates mesto-a-stavby, do-rytmu, negativ, speed-ramp. Straight lines, views from above, lights and traffic. Title font modern, `accents` soft or full. Music nocne-mesto, moderna, hip-hop, jazz, melodicke-techno, afro-house, lofi.
+- **Mountains, water, woods**: flows. Templates velke-vyhlady, pokojna-krajina, odhalenie, nad-oblakmi, zlata-hodina. Title font light, `accents` none or soft. Music filmova, severska, moderna-klasika, ambientna, downtempo.
+- **Villages, fields, old places**: flows, with a few lively moments. Templates cestovatelsky-dennik, velke-vyhlady, zlata-hodina. Title font classic. Music hory-a-dedina, keltska, americana, pokojna-priroda.
+- **Holidays and trips**: light and lively. Templates letny-den, cestovatelsky-dennik, miniaturny-svet. Title font handwriting. Music letna, indie, latino, reggae, melodicky-house.
+- **Family and celebrations**: warm, people stay longer in the picture. Templates spomienky, album, letny-den. Title font script or festive. Music dojemna, valcik, hrava, balkan, funk.
+
 ## A story, also without people
 1. Open with a question: something dark, half hidden or close, quiet music, one bar. Not the best picture.
 2. The first drop answers it: the music comes in with the brightest or strongest shot (`breath` on that clip).

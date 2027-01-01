@@ -4,7 +4,7 @@ import { X } from 'lucide-react';
 import { composer, CrewProvider, useCrew } from '../ai/crew.tsx';
 import { Director, useDirector } from '../ai/Director.tsx';
 import { MusicWindow } from '../ai/MusicWindow.tsx';
-import { PLAIN_WISH } from '../ai/MusicForm.tsx';
+import { anyNumber, PLAIN_WISH } from '../ai/MusicForm.tsx';
 import type { MusicOrder } from '../ai/MusicForm.tsx';
 import { Library } from '../editor/Library.tsx';
 import { Side } from '../editor/Side.tsx';
@@ -19,6 +19,7 @@ import { FilmProvider, OnStage, useFilm } from '../film/FilmProvider.tsx';
 import type { Notice } from '../film/FilmProvider.tsx';
 import { clipAt } from '../film/model.ts';
 import type { Genre } from '../film/model.ts';
+import { leastHeard, suited } from '../film/tracks.ts';
 import { Explain } from '../help/Explain.tsx';
 import { HelpWindow } from '../help/HelpWindow.tsx';
 import { helped, keepHelped, placeOf, tourOf } from '../help/places.ts';
@@ -31,7 +32,7 @@ import { Player } from '../player/Player.tsx';
 import { Transport } from '../player/Transport.tsx';
 import { TrialBar } from '../player/TrialBar.tsx';
 import { ClipTools } from '../quick/ClipTools.tsx';
-import { genreOf, MakePanel, possible } from '../quick/MakePanel.tsx';
+import { ANY_GENRE, genreOf, MakePanel, possible } from '../quick/MakePanel.tsx';
 import { ShotList } from '../quick/ShotList.tsx';
 import { usual } from '../quick/wish.ts';
 import type { Wish } from '../quick/wish.ts';
@@ -275,6 +276,7 @@ function Workspace({
     if (wish.music === 'none') parts.push('Bez hudby.');
     else if (wish.music === 'compose') parts.push('Hudbu zlož novú.');
     else if (genre) parts.push(`Najprv daj cez make_music zložiť novú hudbu, žáner ${genre.id}, a film nastrihaj na ňu.`);
+    else if (wish.music === ANY_GENRE) parts.push('Najprv daj cez make_music zložiť novú hudbu, žáner vyber podľa záberov a iný než naposledy, a film nastrihaj na ňu.');
     else if (wish.music !== 'auto') parts.push(`Použi skladbu ${wish.music}.`);
     if (wish.intro && wish.intro !== 'none') parts.push(`Na začiatok daj intro ${wish.intro}.`);
     if (wish.outro && wish.outro !== 'none') parts.push(`Na koniec daj záver ${wish.outro}.`);
@@ -296,6 +298,7 @@ function Workspace({
       const job = await engine.music({
         ...PLAIN_WISH,
         genre: kind.id,
+        draw: anyNumber(),
         seconds,
         peak: Math.min(seconds - 1, Math.round((wish.seconds * (share || 60)) / 100)),
         name: `${wish.title || film.name} ${kind.name}`,
@@ -309,7 +312,8 @@ function Workspace({
   };
   const make = async (replace_own: boolean, newTrack: string | null = null) => {
     if (wish.template === null) return direct();
-    if (genre && !newTrack) return makeWithNewMusic(genre);
+    const kind = wish.music === ANY_GENRE ? leastHeard(suited(genres, wish.template), tracks.map((t) => t.file), film.name) : genre;
+    if (kind && !newTrack) return makeWithNewMusic(kind);
     const { template } = wish;
     // Nothing starts again from a track that is gone.
     const music = newTrack ?? (tracks.some((t) => t.file === wish.music) || !wish.music.includes('.') ? wish.music : 'auto');

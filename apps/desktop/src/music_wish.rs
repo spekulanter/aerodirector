@@ -2,9 +2,11 @@
 //! it. Nothing has to be written: every choice has words of its own.
 
 use aero_music::{Band, Instrument};
-use aero_planner::Genre;
-use serde::Deserialize;
+use aero_planner::{Genre, Theme};
+use aero_studio::{Draw, FilmView};
+use serde::{Deserialize, Serialize};
 use specta::Type;
+use tauri::Manager;
 
 use super::{
     ApiError,
@@ -68,7 +70,7 @@ pub enum MusicInstrument {
 }
 
 /// Who plays when the app composes: each has its own way of playing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum MusicBand {
     Piano,
@@ -92,24 +94,45 @@ pub struct MusicWish {
     pub tempo: Option<MusicTempo>,
     pub course: Option<MusicCourse>,
     pub instruments: Vec<MusicInstrument>,
-    /// The music in the person's words. Only this, the choices above and the
-    /// numbers leave the computer.
+    /// The music in the person's words.
     pub brief: String,
     pub seconds: u32,
     /// Second of the high point.
     pub peak: Option<u32>,
-    /// Where in the film the track begins, in milliseconds, when its maker
-    /// should know in words what the film shows.
+    /// Where in the film the track begins, in milliseconds, when it should
+    /// follow the film. The app composes by its cuts; the others get to know in
+    /// words what it shows, and GPT sees one sheet of small pictures. Without
+    /// it only the choices, the words and the numbers leave the computer.
     pub follow_ms: Option<u32>,
     /// A track made earlier; the rest then says what should be different.
     pub like: Option<String>,
+    /// Without one it is called after the film and the kind of music.
     pub name: String,
+    /// Any number, when the maker may surprise: with kinds of music nobody
+    /// chose and with ideas that were not used lately.
+    pub draw: Option<u32>,
+    /// Which one it is of several ordered together with the same number, from
+    /// 0, and how many there are.
+    pub turn: u32,
+    pub of: u32,
     /// Composed at once by the app itself: everything but the kind of music and
     /// the words counts.
     pub by_app: bool,
 }
 
 impl MusicMood {
+    /// As the kinds of music call it.
+    const fn id(self) -> &'static str {
+        match self {
+            Self::Calm => "calm",
+            Self::Joyful => "joyful",
+            Self::Tender => "tender",
+            Self::Grand => "grand",
+            Self::Tense => "tense",
+            Self::Mysterious => "mysterious",
+        }
+    }
+
     const fn words(self) -> &'static str {
         match self {
             Self::Calm => "calm and peaceful",
@@ -133,6 +156,18 @@ impl MusicMood {
 }
 
 impl MusicBand {
+    const ALL: [Self; 9] = [
+        Self::Piano,
+        Self::Orchestra,
+        Self::Guitar,
+        Self::Chill,
+        Self::House,
+        Self::Synthwave,
+        Self::Ambient,
+        Self::Drums,
+        Self::Folk,
+    ];
+
     const fn for_composer(self) -> Band {
         match self {
             Self::Piano => Band::Piano,
@@ -216,15 +251,50 @@ impl MusicInstrument {
     }
 }
 
+/// The bar that begins nearest to a moment.
+const fn bar_at(ms: u32, bpm: u32) -> u32 {
+    let (ms, bpm) = (ms as u64, bpm as u64);
+    ((ms * bpm + 120_000) / 240_000) as u32
+}
+
 impl MusicWish {
-    fn bpm(&self, genre: Option<&Genre>) -> Option<u32> {
-        let (slow, lively) = genre.map_or((70, 126), |g| g.tempo);
-        Some(match self.tempo {
-            None => genre.map(|_| u32::midpoint(slow, lively))?,
-            Some(MusicTempo::Slow) => slow,
-            Some(MusicTempo::Steady) => u32::midpoint(slow, lively),
-            Some(MusicTempo::Lively) => lively,
+    /// The high point, exactly on the cut that was meant.
+    fn peak_ms(&self, film: &FilmView) -> Option<u32> {
+        let ms = self.peak?.saturating_mul(1000);
+        Some(film.cut_near(ms).unwrap_or(ms))
+    }
+
+    /// What was asked for out of a range of tempos.
+    fn range(&self, (slow, lively): (u32, u32)) -> (u32, u32) {
+        let third = (lively - slow) / 3;
+        match self.tempo {
+            None => (slow, lively),
+            Some(MusicTempo::Slow) => (slow, slow + third),
+            Some(MusicTempo::Steady) => (slow + third, lively - third),
+            Some(MusicTempo::Lively) => (lively - third, lively),
+        }
+    }
+
+    /// The tempo of a range that was asked for and suits the cuts of the film.
+    fn bpm(&self, range: (u32, u32), film: &FilmView, seed: u64) -> u32 {
+        aero_music::tempo_for(self.range(range), &film.cuts, self.peak_ms(film), seed)
+    }
+
+    fn draw(&self) -> Option<Draw> {
+        Some(Draw {
+            number: self.draw?,
+            turn: self.turn,
+            of: self.of.max(1),
         })
+    }
+
+    fn number(&self) -> u64 {
+        u64::from(self.draw.unwrap_or(0)) + u64::from(self.turn)
+    }
+
+    /// Nobody said what it should sound like.
+    fn is_open(&self) -> bool {
+        self.like.is_none() && self.instruments.is_empty() && self.brief.trim().is_empty()
     }
 
     /// What was chosen and written, without the kind of music.
@@ -250,8 +320,9 @@ impl MusicWish {
         said.join(" ")
     }
 
-    /// The words for whoever makes the track.
-    fn words(&self) -> Result<String, ApiError> {
+    /// The words for whoever makes the track. `kinds` when it gets kinds of
+    /// music to choose from, each with its tempo.
+    fn words(&self, film: &FilmView, kinds: bool) -> Result<String, ApiError> {
         let genre = self
             .genre
             .as_deref()
@@ -261,8 +332,10 @@ impl MusicWish {
             })
             .transpose()?;
         let said = self.said();
-        let words = match (&genre, self.bpm(genre.as_ref())) {
-            (Some(genre), Some(bpm)) => genre.words_at(bpm, &said),
+        let any = self.tempo.filter(|_| !kinds && genre.is_none());
+        let bpm = any.map(|_| self.bpm((70, 126), film, self.number()));
+        let words = match (&genre, bpm) {
+            (Some(genre), _) => genre.words_at(self.bpm(genre.tempo, film, self.number()), &said),
             _ if self.like.is_some() => {
                 let tempo = self
                     .tempo
@@ -296,24 +369,25 @@ impl MusicWish {
 
     /// The order for the app's own composer. What was not chosen comes from
     /// the number, so the next track is another one.
-    fn composed(&self, seed: u64) -> aero_music::ComposeSpec {
+    fn composed(&self, film: &FilmView, seed: u64) -> aero_music::ComposeSpec {
         let has = |one| self.instruments.contains(&one);
         let mood = self.mood.map(MusicMood::for_composer);
         let band = match self.band {
             Some(band) => band.for_composer(),
             None if has(MusicInstrument::Orchestra) => Band::Orchestra,
             None if has(MusicInstrument::EpicDrums) => Band::Drums,
-            None => Band::pick(mood, None, seed),
+            None => {
+                let suits = bands_for(&film.themes());
+                // The next number still gives another one.
+                (0..9)
+                    .map(|more| Band::pick(mood, None, seed + more))
+                    .find(|band| suits.is_empty() || suits.contains(band))
+                    .unwrap_or_else(|| Band::pick(mood, None, seed))
+            }
         };
         let other = |count: usize| usize::try_from(seed / 9).unwrap_or(0) % count.max(1);
         let mood = mood.unwrap_or_else(|| band.moods()[other(band.moods().len())]);
-        let (slow, fast) = band.tempo();
-        let bpm = match self.tempo {
-            Some(MusicTempo::Slow) => slow,
-            Some(MusicTempo::Steady) => u32::midpoint(slow, fast),
-            Some(MusicTempo::Lively) => fast,
-            None => slow + u32::try_from(other((fast - slow) as usize)).unwrap_or(0),
-        };
+        let bpm = self.bpm(band.tempo(), film, seed / 9);
         let mut instruments: Vec<Instrument> = Vec::new();
         for one in self.instruments.iter().flat_map(|i| i.for_composer()) {
             if !instruments.contains(one) {
@@ -335,7 +409,7 @@ impl MusicWish {
             bpm,
             seconds: self.seconds,
             mood,
-            peak_bar: self.peak.map(|second| (second * bpm + 120) / 240),
+            peak_bar: self.peak_ms(film).map(|ms| bar_at(ms, bpm)),
             band: Some(band),
             course: match self.course {
                 None | Some(MusicCourse::Grows) => aero_music::Course::Grows,
@@ -344,26 +418,98 @@ impl MusicWish {
             },
             instruments,
             drums,
+            scenes: film
+                .story
+                .iter()
+                .skip(1)
+                .map(|(from, _, _)| bar_at(*from, bpm))
+                .collect(),
         }
     }
+}
+
+/// The bands of the app's own composer for what a film is about; none when
+/// nobody knows it.
+fn bands_for(themes: &[Theme]) -> Vec<Band> {
+    let bands = |theme: &Theme| match theme {
+        Theme::Nature => &[
+            Band::Orchestra,
+            Band::Piano,
+            Band::Folk,
+            Band::Ambient,
+            Band::Chill,
+        ][..],
+        Theme::Country => &[Band::Folk, Band::Guitar, Band::Piano, Band::Chill],
+        Theme::City => &[Band::House, Band::Synthwave, Band::Chill, Band::Drums],
+        Theme::Action => &[Band::Drums, Band::House, Band::Synthwave, Band::Guitar],
+        Theme::Travel => &[Band::Guitar, Band::House, Band::Chill, Band::Orchestra],
+        Theme::Family => &[Band::Guitar, Band::Piano, Band::Folk, Band::Chill],
+    };
+    // What fills most of the film decides.
+    themes
+        .first()
+        .map_or_else(Vec::new, |theme| bands(theme).to_vec())
+}
+
+/// Who of the app's own composer suits what the film shows from `follow_ms` on.
+/// Empty when its shots have no notes that say it; then everybody does.
+#[tauri::command]
+#[specta::specta]
+pub fn music_bands(
+    app: tauri::AppHandle,
+    follow_ms: u32,
+    seconds: u32,
+) -> Result<Vec<MusicBand>, ApiError> {
+    let film = with_project(&app.state::<super::AppState>(), |project| {
+        Ok(aero_studio::view_for_music(
+            &project.session,
+            follow_ms,
+            seconds,
+        ))
+    })?;
+    let suits = bands_for(&film.themes());
+    let mut all = MusicBand::ALL.to_vec();
+    all.retain(|band| suits.contains(&band.for_composer()));
+    Ok(all)
 }
 
 /// Have a new track made. Returns a job; its result is a file of the library.
 #[tauri::command]
 #[specta::specta]
 pub fn crew_music(app: tauri::AppHandle, wish: MusicWish) -> Result<u32, ApiError> {
+    let film = with_project(&app.state::<super::AppState>(), |project| {
+        Ok(wish
+            .follow_ms
+            .map(|from| aero_studio::view_for_music(&project.session, from, wish.seconds)))
+    })?
+    .unwrap_or_default();
     if wish.by_app {
-        return compose_here(&app, &wish);
+        return compose_here(&app, &wish, &film);
     }
-    let brief = wish.words()?;
+    let studio = super::mcp::studio(&app)?;
+    let draw = wish.draw().filter(|_| wish.is_open());
+    let kinds: Vec<(String, String)> = match draw {
+        Some(draw) if wish.genre.is_none() => studio.kinds_in_words(
+            wish.mood.map(MusicMood::id),
+            &film,
+            wish.peak_ms(&film),
+            draw,
+            |range| wish.range(range),
+        ),
+        _ => Vec::new(),
+    };
+    let brief = wish.words(&film, !kinds.is_empty())?;
     super::crew::start_music(
         &app,
         aero_mcp::MusicOrder {
             brief,
             seconds: wish.seconds,
-            peak: wish.peak,
+            peak_ms: wish.peak_ms(&film),
             sections: Vec::new(),
             follow_ms: wish.follow_ms,
+            genre: wish.genre,
+            kinds,
+            ideas: draw.map_or_else(Vec::new, |draw| studio.ideas_for_music(draw)),
             like: wish.like,
             name: wish.name,
         },
@@ -371,7 +517,11 @@ pub fn crew_music(app: tauri::AppHandle, wish: MusicWish) -> Result<u32, ApiErro
 }
 
 /// The app's own composer: free, without any AI, done in seconds.
-fn compose_here(app: &tauri::AppHandle, wish: &MusicWish) -> Result<u32, ApiError> {
+fn compose_here(
+    app: &tauri::AppHandle,
+    wish: &MusicWish,
+    view: &FilmView,
+) -> Result<u32, ApiError> {
     if !(10..=LONGEST_OWN).contains(&wish.seconds) {
         return Err(fail(
             "invalid_music",
@@ -383,7 +533,7 @@ fn compose_here(app: &tauri::AppHandle, wish: &MusicWish) -> Result<u32, ApiErro
     let seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(1, |d| u64::from(d.subsec_nanos()) ^ d.as_secs());
-    let spec = wish.composed(seed);
+    let spec = wish.composed(view, seed);
     let name = format!(
         "{} (appka).wav",
         super::crew::plain_name(&wish.name, "Hudba")
@@ -404,7 +554,6 @@ fn compose_here(app: &tauri::AppHandle, wish: &MusicWish) -> Result<u32, ApiErro
 
 /// The open film's name for what is made for it. A film without one gets it.
 pub(crate) fn film_of(app: &tauri::AppHandle) -> Result<String, ApiError> {
-    use tauri::Manager;
     with_project(&app.state::<super::AppState>(), |project| {
         let (film, new) = aero_studio::own_key(&mut project.session);
         if new {
@@ -432,27 +581,87 @@ mod tests {
             follow_ms: None,
             like: None,
             name: "Jar".into(),
+            draw: None,
+            turn: 0,
+            of: 1,
             by_app: false,
         }
+    }
+
+    fn plain(wish: &MusicWish) -> Result<String, ApiError> {
+        wish.words(&FilmView::default(), false)
+    }
+
+    fn composed(wish: &MusicWish, seed: u64) -> aero_music::ComposeSpec {
+        wish.composed(&FilmView::default(), seed)
     }
 
     #[test]
     fn nothing_has_to_be_chosen_or_written() {
         assert_eq!(
-            wish().words().unwrap(),
+            plain(&wish()).unwrap(),
             "Instrumental music for a film of aerial drone footage."
         );
         let like = MusicWish {
             like: Some("Jar (GPT).wav".into()),
             ..wish()
         };
-        assert!(like.words().unwrap().contains("different melody"));
+        assert!(plain(&like).unwrap().contains("different melody"));
         // Own words alone stay as they are.
         let own = MusicWish {
             brief: " pokojný klavír ".into(),
             ..wish()
         };
-        assert_eq!(own.words().unwrap(), "pokojný klavír");
+        assert_eq!(plain(&own).unwrap(), "pokojný klavír");
+        assert!(wish().is_open() && !own.is_open() && !like.is_open());
+        // Kinds to choose from come with their own tempo.
+        let slow = MusicWish {
+            tempo: Some(MusicTempo::Slow),
+            ..wish()
+        };
+        assert!(plain(&slow).unwrap().contains("beats"));
+        let words = slow.words(&FilmView::default(), true).unwrap();
+        assert!(!words.contains("beats"), "{words}");
+    }
+
+    #[test]
+    fn the_band_of_the_app_suits_what_the_film_is_about() {
+        let film = |words: &str| FilmView {
+            story: vec![(0, 20_000, words.to_owned())],
+            ..FilmView::default()
+        };
+        let bands = |words: &str| {
+            let mut all: Vec<Band> = Vec::new();
+            for seed in 0..18 {
+                let band = wish().composed(&film(words), seed).band.unwrap();
+                if !all.contains(&band) {
+                    all.push(band);
+                }
+            }
+            all
+        };
+        let city = bands("nočné mesto, križovatka");
+        assert!(city.len() == 4 && city.contains(&Band::House), "{city:?}");
+        let sport = bands("preteky na divokej vode");
+        assert!(
+            sport.len() == 4 && !sport.contains(&Band::Piano),
+            "{sport:?}"
+        );
+        assert!(!bands("jazero v horách").contains(&Band::House));
+        assert_eq!(bands("").len(), 9);
+        // What the person asks for comes first.
+        let calm = MusicWish {
+            mood: Some(MusicMood::Tender),
+            ..wish()
+        };
+        for seed in 0..9 {
+            let spec = calm.composed(&film("preteky"), seed);
+            assert!(
+                Band::pick(Some(spec.mood), None, 0)
+                    .moods()
+                    .contains(&spec.mood)
+            );
+        }
     }
 
     #[test]
@@ -465,10 +674,10 @@ mod tests {
             brief: "na konci ticho".into(),
             ..wish()
         };
-        let words = all.words().unwrap();
+        let words = plain(&all).unwrap();
         for part in [
             "tender",
-            "70 beats",
+            "beats per minute",
             "quietly",
             "piano",
             "No drums",
@@ -482,9 +691,14 @@ mod tests {
             genre: Some("chillout".into()),
             ..all
         };
-        let words = of_kind.words().unwrap();
+        let words = plain(&of_kind).unwrap();
         assert!(words.starts_with(&genre.brief));
-        assert!(words.contains(&format!("About {} beats", genre.tempo.0)));
+        let (slow, lively) = genre.tempo;
+        let calm = slow..=slow + (lively - slow) / 3;
+        assert!(
+            calm.into_iter()
+                .any(|bpm| words.contains(&format!("About {bpm} beats")))
+        );
         assert!(words.contains("Above all: The mood is tender"));
     }
 
@@ -518,7 +732,7 @@ mod tests {
                 brief: "á".repeat(1200),
                 ..wish()
             };
-            assert!(most.words().is_ok(), "{}", genre.id);
+            assert!(plain(&most).is_ok(), "{}", genre.id);
         }
     }
 
@@ -538,7 +752,7 @@ mod tests {
                 ..wish()
             },
         ] {
-            assert!(bad.words().is_err());
+            assert!(plain(&bad).is_err());
         }
     }
 
@@ -552,23 +766,49 @@ mod tests {
             instruments: vec![MusicInstrument::Cello, MusicInstrument::Piano],
             ..wish()
         };
-        let spec = chosen.composed(1);
-        assert_eq!((spec.bpm, spec.mood), (77, aero_music::Mood::Calm));
-        // Bar of the 40th second at 77 beats per minute.
-        assert_eq!(spec.peak_bar, Some(13));
+        let spec = composed(&chosen, 1);
+        let (slow, fast) = Band::Piano.tempo();
+        assert!(spec.bpm > slow && spec.bpm < fast, "{}", spec.bpm);
+        assert_eq!(spec.mood, aero_music::Mood::Calm);
+        // The bar of the 40th second begins there, give or take a beat.
+        let begins = spec.peak_bar.unwrap() * 240_000 / spec.bpm;
+        assert!(begins.abs_diff(40_000) < 60_000 / spec.bpm, "{begins}");
         assert_eq!(spec.course, aero_music::Course::Even);
         assert_eq!(spec.instruments, [Instrument::Strings, Instrument::Piano]);
         assert_eq!(spec.drums, Some(false));
         let score = aero_music::compose(&spec);
-        assert_eq!(score.bpm, 77);
+        assert_eq!(score.bpm, spec.bpm);
         assert!(aero_music::render_wav(&score).is_ok());
         let orchestra = MusicWish {
             instruments: vec![MusicInstrument::Orchestra, MusicInstrument::Choir],
             ..wish()
         };
-        let spec = orchestra.composed(4);
+        let spec = composed(&orchestra, 4);
         assert_eq!((spec.band, spec.drums), (Some(Band::Orchestra), None));
         assert!(spec.instruments.contains(&Instrument::Choir));
+    }
+
+    #[test]
+    fn music_of_the_app_changes_with_the_film() {
+        // Cuts of an invented film; the best shot comes with the fifth.
+        let film = FilmView {
+            cuts: vec![4_100, 9_000, 15_400, 22_300, 30_260, 36_000, 41_700, 50_000],
+            story: [(0, 15_400), (15_400, 30_260), (30_260, 60_000)]
+                .map(|(from, to)| (from, to, "x".to_owned()))
+                .to_vec(),
+            ..FilmView::default()
+        };
+        let wish = MusicWish {
+            peak: Some(30),
+            ..wish()
+        };
+        assert_eq!(wish.peak_ms(&film), Some(30_260));
+        for seed in 0..180 {
+            let spec = wish.composed(&film, seed);
+            let high = spec.peak_bar.unwrap() * 240_000 / spec.bpm;
+            assert!(high.abs_diff(30_260) < 900, "{seed}: {high}");
+            assert_eq!(spec.scenes.len(), 2);
+        }
     }
 
     #[test]
@@ -576,7 +816,7 @@ mod tests {
         for mood in [None, Some(MusicMood::Calm), Some(MusicMood::Grand)] {
             let plain = MusicWish { mood, ..wish() };
             for seed in 100..120 {
-                let (one, two) = (plain.composed(seed), plain.composed(seed + 1));
+                let (one, two) = (composed(&plain, seed), composed(&plain, seed + 1));
                 assert_ne!(one.band, two.band, "{mood:?} {seed}");
             }
         }

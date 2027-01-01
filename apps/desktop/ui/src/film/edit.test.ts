@@ -151,6 +151,19 @@ test('engine lengths become whole frames', () => {
   assert.equal(framesOf(0, rate), 0);
 });
 
+test('music made for a film begins with it, other music where its high point fits', () => {
+  const every = (gap: number, n: number) => Array.from({ length: n }, (_, i) => i * gap);
+  const made = { milliseconds: 33_000, peak: 20_500, beats: every(750, 44), firstBar: 0 } as unknown as Track;
+  assert.equal(edit.startIn(made, 31_000, 20_487), 0);
+  // Its high point was heard somewhere else, which is no reason to cut off its beginning.
+  assert.equal(edit.startIn({ ...made, peak: 10_600 }, 31_000, 20_487), 0);
+  // A song has more to choose from, and begins with a bar.
+  const song = { ...made, milliseconds: 200_000, peak: 90_000, beats: every(500, 400) };
+  const start = edit.startIn(song, 31_000, 20_000);
+  assert.equal(start, 70_000);
+  assert.equal(start % 2000, 0);
+});
+
 test('music lies between a ready-made opening and closing', () => {
   const f = film();
   const videos: Video[] = [video, { ...video, id: 2, name: 'svetlo', role: 'intro' }, { ...video, id: 3, name: 'odlet', role: 'outro' }];

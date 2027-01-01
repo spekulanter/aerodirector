@@ -2,6 +2,24 @@
 
 Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)“ za dátumom vydá verziu, ktorú appka sama neponúka.
 
+## [Nevydané]
+
+### Pridané
+- **Hudba podľa témy.** Appka z opisu záberov spozná, či je film o meste, športe a autách, prírode, vidieku, dovolenke alebo rodine, a ponúkne skladateľovi hudbu, ktorá k tomu patrí. Mesto a šport dostanú moderné žánre. Platí to aj pre hudbu od appky.
+- **Téma rozhodne o celom filme.** AI režisér má pre šport, mesto, prírodu, vidiek, dovolenku aj rodinu prehľad, ktorý strih, farby, písmo, zvuky a hudba k sebe patria.
+- **Hudba podľa filmu.** GPT si pred skladaním pozrie malé obrázky záberov s ich časmi, vyberie druh hudby, ktorý k nim patrí, a zmeny v hudbe položí na miesta, kde sa mení obraz. Dá sa to vypnúť pri novej hudbe. ElevenLabs dostane len opis slovami.
+- **Zladiť strihy s hudbou.** Jedným tlačidlom v Štúdiu pod Hudba sa strihy posunú najviac o tretinu sekundy, aby padli na údery. Dĺžka filmu sa nezmení a zábery, ktoré si upravil sám, ostanú. Appka to ponúkne aj sama, keď príde nová hudba.
+- **Viac skladieb naraz.** Daj si zložiť dve alebo tri rôzne skladby a vyber si.
+- **Šestnásť nových druhov hudby:** phonk, športová, severská, keltská, zbor a organ, trailerová, melodické techno, downtempo, funk a disco, reggae, orientálna, flamenco, balkánska dychovka, americana, filmový valčík a hravá. Spolu ich je 38.
+
+### Zmenené
+- **Hudba je rozmanitejšia.** Skladateľ dostane ku každej skladbe päť nečakaných nápadov, napríklad nezvyčajný sólový nástroj alebo stavbu. Druhy hudby aj nápady sa neopakujú, kým sú iné, a to ani medzi rôznymi filmami.
+- **Tempo novej hudby sedí k strihom**, a najsilnejšie miesto príde presne so strihom na najkrajší záber.
+- **Hudba od appky sa mení s filmom.** Keď sa zmení to, čo vidieť, príde nová melódia aj akordy, a na vrchole niekedy stúpne o tón vyššie.
+- **Údery a vrchol novej hudby nájde appka presnejšie**, lebo vie, s akým tempom a vrcholom vznikla. Pri lámaných rytmoch sa predtým mýlila.
+- **Hudba od GPT bez hluchých miest.** Keď je v skladbe dlhé ticho, GPT sa to pri vypočutí dozvie a opraví ho.
+- **Hudba vyrobená pre film začne presne s ním.** Predtým mohla začať až o dve sekundy ďalej a potom nesedela.
+
 ## [0.5.4] - 2027-01-01
 
 ### Pridané

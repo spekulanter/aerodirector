@@ -151,6 +151,7 @@ export const appEngine: Engine = {
   review: async () => (await told(commands.crewReview())).word,
   stop: () => commands.crewStop(),
   music: (wish) => told(commands.crewMusic(wish)),
+  bandsFor: (follow, seconds) => told(commands.musicBands(follow, seconds)),
   ideas: () => told(commands.ideas()),
   dropIdeas: (edit) => nothing(commands.ideasDrop(edit)),
   useIdea: async (edit) => screenOf(await told(commands.ideaUse(edit))),

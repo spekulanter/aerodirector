@@ -600,15 +600,16 @@ pub(crate) struct Task<'a> {
     pub only_looking: bool,
 }
 
-/// Says to the person that an AI does something that is no tool.
-fn show(app: &AppHandle, what: &str, done: bool) {
+/// Says to the person that an AI does something that is no tool, and how many
+/// small pictures it was given for it.
+fn show(app: &AppHandle, what: &str, done: bool, pictures: usize) {
     let _ = app.emit(
         "ai-activity",
         Activity {
             tool: what.to_owned(),
             done,
             ok: true,
-            pictures: 0,
+            pictures: u32::try_from(pictures).unwrap_or(u32::MAX),
             count: None,
             error: None,
         },
@@ -625,7 +626,7 @@ fn sound_of_film(app: &AppHandle, folder: &Path) -> Option<PathBuf> {
         .and_then(|studio| studio.sound_to_hear(&session, &file).ok())
         .unwrap_or(false);
     if made {
-        show(app, "listen_to_film", true);
+        show(app, "listen_to_film", true, 0);
     }
     made.then_some(file)
 }
@@ -722,14 +723,14 @@ pub async fn crew_ask(app: AppHandle, text: String, place: Place) -> Result<Crew
         let (mut reply, mut thread) = ask(&app, &crew.director, &task, &stop)?;
         if crew.second_look && state.made.load(Ordering::Acquire) {
             // The film is there; whatever happens now must not take it away.
-            show(&app, "second_look", false);
+            show(&app, "second_look", false, 0);
             if let Ok((better, now)) = second_look(&app, &crew, &text, thread.as_deref(), &stop)
                 && !better.trim().is_empty()
             {
                 reply = better;
                 thread = now.or(thread);
             }
-            show(&app, "second_look", true);
+            show(&app, "second_look", true, 0);
         }
         let steps = undo_depth(&app)?.saturating_sub(before);
         let word = Word {
@@ -1004,17 +1005,35 @@ pub(crate) fn start_music(app: &AppHandle, order: MusicOrder) -> Result<u32, Api
     let like = like.transpose()?;
     let mut track = track_order(&order, like.as_ref());
     if like.is_none() {
-        track.before = earlier_music(&studio, &film);
+        (track.before, track.elsewhere) = earlier_music(&studio, &film);
+        track.kinds.clone_from(&order.kinds);
+        track.ideas.clone_from(&order.ideas);
     }
-    if let Some(from) = order.follow_ms {
-        track.story = with_project(&app.state::<AppState>(), |p| {
-            Ok(aero_studio::film_story(&p.session, from, order.seconds))
-        })?;
+    let (title, media, view) = with_project(&app.state::<AppState>(), |p| {
+        let view = order
+            .follow_ms
+            .map(|from| aero_studio::view_for_music(&p.session, from, order.seconds));
+        Ok((
+            crate::film::name_of(&p.session, p.path.as_deref()),
+            p.session.media_list().to_vec(),
+            view.unwrap_or_default(),
+        ))
+    })?;
+    track.story.clone_from(&view.story);
+    let mut kind = order.genre.clone();
+    // Only who sees or reads what the film shows can choose by it.
+    if (service.is_some() || view.story.is_empty()) && !track.kinds.is_empty() {
+        let (id, music) = track.kinds.swap_remove(0);
+        track.brief = format!("{music} {}", track.brief);
+        track.kinds.clear();
+        kind = Some(id);
     }
     let fitting = app.state::<CrewState>().fitting(&crew.music);
     let plan = like.and_then(|like| like.plan);
     let shop = workshop("music")?;
+    let teller = app.clone();
     jobs::start_making(app, jobs::JobKind::Music, move |stop| {
+        let mut bpm = codex::tempo_in(&track.brief);
         let (bytes, plan, piece) = if let Some(service) = service {
             let made = service
                 .make_music(&track, plan.as_ref(), stop)
@@ -1024,37 +1043,67 @@ pub(crate) fn start_music(app: &AppHandle, order: MusicOrder) -> Result<u32, Api
             let shop = shop.open()?;
             // Beside the tracks, not among them.
             let aside = shop.0.join("listen");
+            std::fs::create_dir_all(&aside).map_err(|_| fail("io", "work folder"))?;
             let hear = |file: &Path| {
-                std::fs::create_dir_all(&aside).ok()?;
                 let copy = aside.join("track.wav");
-                studio.copy_to_hear(file, &copy).then_some(copy)
+                studio.copy_to_hear(file, &copy).then(|| codex::Hearing {
+                    copy,
+                    holes: studio.silent_parts(file),
+                })
             };
+            // Without a picture it still has the words.
+            let sheet = aside.join("film.jpg");
+            let seen = !view.pictures.is_empty()
+                && studio
+                    .footage_sheet(&media, &view.pictures)
+                    .is_ok_and(|jpeg| std::fs::write(&sheet, jpeg).is_ok());
+            if seen {
+                show(&teller, "watch_for_music", true, view.pictures.len());
+            }
             let maker = codex::Maker {
                 model: fitting.model.as_deref(),
                 effort: fitting.effort.as_deref(),
+                film: seen.then_some(sheet.as_path()),
                 hear: (crew.second_look && fitting.hears).then_some(&hear as codex::Hear<'_>),
             };
             let made = codex::make_music(&track, &maker, &shop.0, stop).map_err(api_error)?;
             let bytes =
                 std::fs::read(made.file).map_err(|_| fail("music_failed", "no track came"))?;
+            kind = kind.or(made.kind);
+            bpm = made.bpm.or(bpm);
             (bytes, None, made.piece)
         };
+        let called = match order.name.trim() {
+            "" => {
+                let kind = kind.as_deref().and_then(aero_planner::Genre::find);
+                let kind = kind.map_or_else(|| "hudba".to_owned(), |g| g.name);
+                // The kind stays when the name of the film is long.
+                let film: String = title.chars().take(30).collect();
+                format!("{film} {kind}")
+            }
+            name => name.to_owned(),
+        };
         let name = studio
-            .store_music(&track_name(&order.name, who), &bytes)
+            .store_music(&track_name(&called, who), &bytes)
             .map_err(|e| fail("music_failed", e.to_string()))?;
         studio.music_is_for(&name, &film);
-        // Listen to it at once: the next thing anybody wants are its beats.
-        studio
-            .track(&name)
-            .map_err(|e| fail("music_failed", e.to_string()))?;
         studio.keep_recipe(
             &name,
             &Recipe {
                 brief: piece.unwrap_or(track.brief),
                 seed: track.seed,
                 plan,
+                kind,
+                ideas: track.ideas,
+                bpm,
+                peak_ms: track.peak,
             },
         );
+        // Listen to it at once: the next thing anybody wants are its beats.
+        // What it was ordered with helps to find them.
+        studio
+            .track(&name)
+            .map_err(|e| fail("music_failed", e.to_string()))?;
         Ok(jobs::Made {
             name: Some(name),
             warning: None,
@@ -1080,7 +1129,7 @@ fn track_order(order: &MusicOrder, like: Option<&Recipe>) -> TrackOrder {
     TrackOrder {
         brief,
         seconds: order.seconds,
-        peak: order.peak,
+        peak: order.peak_ms,
         sections: order.sections.clone(),
         seed,
         again: like.is_some(),
@@ -1088,16 +1137,15 @@ fn track_order(order: &MusicOrder, like: Option<&Recipe>) -> TrackOrder {
     }
 }
 
-/// The music this film had so far, in the words it was made from.
-fn earlier_music(studio: &Studio, film: &str) -> Vec<String> {
-    let mut pieces: Vec<String> = studio
-        .music_files()
-        .iter()
-        .filter(|name| studio.music_origin(name, Some(film)) == Origin::ThisFilm)
-        .filter_map(|name| Some(studio.recipe_of(name)?.brief))
-        .collect();
-    pieces.drain(..pieces.len().saturating_sub(4));
-    pieces
+/// The last music of this film and of the other ones, in the words it was
+/// made from.
+fn earlier_music(studio: &Studio, film: &str) -> (Vec<String>, Vec<String>) {
+    let (here, elsewhere): (Vec<_>, Vec<_>) = studio
+        .made_music()
+        .into_iter()
+        .partition(|(name, _)| studio.music_origin(name, Some(film)) == Origin::ThisFilm);
+    let last = |all: Vec<(String, Recipe)>| all.into_iter().take(4).map(|(_, r)| r.brief).collect();
+    (last(here), last(elsewhere))
 }
 
 // ---- Signing in and working in the helper's own window

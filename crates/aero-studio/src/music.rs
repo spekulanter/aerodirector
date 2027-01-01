@@ -6,7 +6,7 @@ use aero_core::{sound::MusicShape, style::ClipEffect};
 use aero_media::runner::quiet_command;
 use aero_music::{
     Score,
-    beats::{BEAT_SAMPLE_RATE, Rhythm, find_rhythm, known_rhythm},
+    beats::{BEAT_SAMPLE_RATE, Expected, Rhythm, expected_rhythm, known_rhythm, silent_parts},
 };
 use aero_planner::Beats;
 use aero_render::{BackgroundMusicSpec, RenderGraph};
@@ -55,7 +55,7 @@ pub struct Track {
 }
 
 /// What a track was made from.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recipe {
     /// The words it was ordered with.
     pub brief: String,
@@ -63,6 +63,18 @@ pub struct Recipe {
     /// Its parts, when the maker works with a plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<serde_json::Value>,
+    /// The kind of music, when it is one the app knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The surprises its maker was given.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ideas: Vec<String>,
+    /// The tempo and the high point it was made with, as far as they are known.
+    /// They lead the ear that looks for its beats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bpm: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_ms: Option<u32>,
 }
 
 /// What was heard in a file, as it is remembered.
@@ -279,6 +291,36 @@ impl Studio {
         {
             return Some(known);
         }
+        let samples = self.samples_of(path)?;
+        let heard = Heard {
+            length_ms: length_ms(&samples),
+            rhythm: expected_rhythm(&samples, self.expected_of(path)),
+            wave: wave(&samples),
+        };
+        heard.keep(&store);
+        Some(heard)
+    }
+
+    /// What is known about a file because it was made here.
+    fn expected_of(&self, path: &Path) -> Expected {
+        let name = path.file_name().and_then(|n| n.to_str());
+        let recipe = name
+            .filter(|_| path.parent() == Some(self.places.music.as_path()))
+            .and_then(|name| self.recipe_of(name));
+        recipe.map_or_else(Expected::default, |recipe| Expected {
+            bpm: recipe.bpm,
+            peak_ms: recipe.peak_ms,
+        })
+    }
+
+    /// Where a file with sound is nearly silent although it goes on afterwards,
+    /// from and to in milliseconds.
+    pub fn silent_parts(&self, path: &Path) -> Vec<(u32, u32)> {
+        silent_parts(&self.samples_of(path).unwrap_or_default())
+    }
+
+    /// The sound of a file for the ear of this program.
+    fn samples_of(&self, path: &Path) -> Option<Vec<f32>> {
         let mut child = quiet_command(&self.places.ffmpeg)
             .args([
                 "-v",
@@ -305,19 +347,14 @@ impl Studio {
         if !child.wait().ok()?.success() || !read || bytes.is_empty() {
             return None;
         }
-        let samples: Vec<f32> = bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|b| f32::from_le_bytes(*b))
-            .collect();
-        let heard = Heard {
-            length_ms: length_ms(&samples),
-            rhythm: find_rhythm(&samples),
-            wave: wave(&samples),
-        };
-        heard.keep(&store);
-        Some(heard)
+        Some(
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect(),
+        )
     }
 
     fn heard_file(&self, path: &Path) -> PathBuf {
@@ -367,6 +404,14 @@ impl Studio {
     fn recipe_file(&self, name: &str) -> PathBuf {
         let name = format!("{name}.json");
         self.places.music.join(".made").join(name)
+    }
+
+    /// When the track was made.
+    pub(crate) fn recipe_time(&self, name: &str) -> Option<std::time::SystemTime> {
+        std::fs::metadata(self.recipe_file(name))
+            .ok()?
+            .modified()
+            .ok()
     }
 
     pub fn keep_recipe(&self, name: &str, recipe: &Recipe) {
@@ -458,6 +503,7 @@ mod tests {
             course: Course::Grows,
             instruments: Vec::new(),
             drums: None,
+            scenes: Vec::new(),
         });
         let name = studio
             .store_score("Jar (appka).wav", &score, Some(4))

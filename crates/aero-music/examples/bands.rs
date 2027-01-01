@@ -21,6 +21,7 @@ fn main() {
             course: Course::Grows,
             instruments: Vec::new(),
             drums: None,
+            scenes: Vec::new(),
         });
         let out = folder.join(format!("{}-{seed}.wav", band.name()));
         std::fs::write(&out, render_wav(&score).expect("a valid score")).expect("written");

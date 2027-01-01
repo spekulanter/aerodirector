@@ -85,22 +85,29 @@ pub struct ExportOrder {
     pub quality: ExportQuality,
 }
 
-/// Music to be made by the service the person chose. Only these words and
-/// numbers leave the computer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Music to be made by the service the person chose. These words and numbers
+/// leave the computer, and what `follow_ms` says.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MusicOrder {
     pub brief: String,
     pub seconds: u32,
-    /// Second on which the music should reach its high point.
-    pub peak: Option<u32>,
+    /// Where the music should reach its high point, in milliseconds.
+    pub peak_ms: Option<u32>,
     /// What happens when, in seconds: from, to, words.
     pub sections: Vec<(u32, u32, String)>,
     /// Where in the film the track begins, in milliseconds, when its maker may
-    /// know in words what the film shows.
+    /// know what the film shows: in words, and in small pictures if it sees.
     pub follow_ms: Option<u32>,
+    /// Id of the kind of music, when somebody chose one.
+    pub genre: Option<String>,
+    /// Kinds to choose from, ids and words, when nobody did.
+    pub kinds: Vec<(String, String)>,
+    /// Surprises to build in, when nobody said exactly what it should be.
+    pub ideas: Vec<String>,
     /// A track of the library made earlier, to make another take of it.
     pub like: Option<String>,
-    /// Name for the library, without an extension.
+    /// Name for the library, without an extension. Without one it is called
+    /// after the film and the kind of music.
     pub name: String,
 }
 
