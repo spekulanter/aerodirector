@@ -91,7 +91,7 @@ fn scenes() -> Vec<(GraphicKind, &'static str, &'static str, Vec<Point>)> {
             "nad zemou",
             vec![(860.0, 900.0), (860.0, 200.0)],
         ),
-        (K::Bar, "Plavecký Peter", "Malé Karpaty", vec![]),
+        (K::Bar, "Vtáčia Lúka", "Malé Karpaty", vec![]),
         (K::Counter, "1 250 m", "nad morom", vec![]),
         (K::Viewfinder, "Dron", "4K 30", vec![]),
         (K::Frame, "Leto 2026", "", vec![]),

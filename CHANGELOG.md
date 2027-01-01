@@ -2,9 +2,10 @@
 
 Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)“ za dátumom vydá verziu, ktorú appka sama neponúka.
 
-## [Nevydané]
+## [0.5.3] - 2027-01-01
 
 ### Pridané
+- **Štyri závery s Mini 5 Pro** v 4K: Z objektívu, Kufrík, Pristátie a Do západu.
 - **Ľubovoľné nástroje dokopy.** Pri novej hudbe vyberieš, koľko nástrojov chceš: celý orchester, husle, čelo, zbor, harfu, elektrickú gitaru, hlboký bas, veľké bubny a ďalšie. Platí to pre GPT, ElevenLabs aj pre appku.
 - **Hudba podľa záberov.** GPT aj ElevenLabs vedia, čo je vo filme kedy vidieť, a podľa toho hudbu stavajú. Odchádza len krátky opis záberov, nie obrázky, a dá sa to vypnúť.
 - **Osem nových žánrov:** orchester s elektronikou, moderná klasika, indie s gitarami, lo-fi, afro house, hip-hop, latino a mestský jazz. Spolu ich je 22.

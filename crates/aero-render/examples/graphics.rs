@@ -165,7 +165,7 @@ fn sample(kind: GraphicKind) -> Graphic {
             TitleStyle::Bold,
         ),
         GraphicKind::Bar => (
-            "Plavecký Peter",
+            "Vtáčia Lúka",
             "Malé Karpaty",
             at(&[]),
             TitleColor::Gold,
