@@ -2,6 +2,12 @@
 
 Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)“ za dátumom vydá verziu, ktorú appka sama neponúka.
 
+## [Nevydané]
+
+### Opravené
+- **Prvá hudba od GPT po dlhšej prestávke už nezlyhá.** Appka čaká na nástroj Sound dlhšie, a keď sa naozaj nedá spojiť, povie to.
+- **Tiché časti hudby od GPT** majú byť počuť aj z malých reproduktorov.
+
 ## [0.5.3] - 2027-01-01
 
 ### Pridané

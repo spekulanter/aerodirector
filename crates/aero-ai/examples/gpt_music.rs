@@ -7,6 +7,23 @@
 use aero_ai::helpers::codex::{self, Hear, Maker, TrackOrder};
 use std::{path::Path, sync::atomic::AtomicBool};
 
+/// An invented film of that length.
+fn story(seconds: u32) -> Vec<(u32, u32, String)> {
+    let shots = [
+        "long and calm, fog over a forest at dawn",
+        "a road through a valley, then a bridge over a river",
+        "fast, low over the water of a lake",
+        "a castle on a rock against the sun (the best shot of the film)",
+        "long and calm, the last light behind the ridge",
+    ];
+    let at = |i: usize| seconds * u32::try_from(i).unwrap_or(0) / 5;
+    shots
+        .iter()
+        .enumerate()
+        .map(|(i, what)| (at(i), at(i + 1), (*what).to_owned()))
+        .collect()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let never = AtomicBool::new(false);
@@ -37,6 +54,7 @@ fn main() {
             seconds,
             seed: 1,
             peak: Some(seconds * 3 / 5),
+            story: story(seconds),
             ..TrackOrder::default()
         },
         &Maker {

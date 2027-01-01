@@ -23,7 +23,7 @@ export interface MusicOrder {
 }
 
 const MAKERS = {
-  gpt: { longest: 180, about: 'Skladá ako skladateľ: vymyslí vlastnú melódiu, nástroje aj stavbu. Najviac 3 minúty, bez spevu. Využíva limit tvojho predplatného ChatGPT.', takes: 'Trvá to niekoľko minút, zatiaľ môžeš strihať ďalej.' },
+  gpt: { longest: 180, about: 'Skladá ako skladateľ: vymyslí vlastnú melódiu, nástroje aj stavbu. Najviac 3 minúty, bez spevu. Využíva limit tvojho predplatného ChatGPT.', takes: 'Trvá to asi dve minúty, zatiaľ môžeš strihať ďalej.' },
   eleven_labs: { longest: 600, about: 'Najviac 10 minút, bez spevu. Míňa kredity tvojho účtu ElevenLabs.', takes: 'Zatiaľ môžeš strihať ďalej.' },
   app: { longest: 290, about: 'Appka skladá hneď a zadarmo, zakaždým niečo iné. Nástroje sú počítačové.', takes: 'O chvíľu je hotová.' },
 };

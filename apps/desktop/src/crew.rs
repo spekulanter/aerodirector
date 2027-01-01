@@ -502,6 +502,7 @@ pub(crate) fn api_error(trouble: Trouble) -> ApiError {
         Trouble::SignedOut => "helper_signed_out",
         Trouble::Limit(_) => "helper_limit",
         Trouble::Stopped => "stopped",
+        Trouble::NoSound => "no_sound_tool",
         Trouble::Failed(_) => "helper_failed",
     };
     fail(code, trouble.to_string())

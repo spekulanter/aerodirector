@@ -359,6 +359,7 @@ const TROUBLES: Record<string, string> = {
   helper_signed_out: 'Program nie je prihlásený. Prihlás sa a skús to znova.',
   helper_limit: 'Limit tvojho predplatného je vyčerpaný. Skús to neskôr alebo vyber iný model.',
   helper_failed: 'AI neodpovedala. Skús to znova.',
+  no_sound_tool: 'GPT sa teraz nevie spojiť s nástrojom Sound, ktorý vyrába zvuk. Skús to o chvíľu znova.',
   invalid_crew: 'Tento model túto prácu nevie robiť. Vyber iný v Nastaveniach, časť AI.',
   music_off: 'Hudbu teraz skladá zabudovaný skladateľ. Zmeníš to v Nastaveniach, časť AI.',
   invalid_music: 'Napíš, aká má hudba byť, a zvoľ aspoň 10 sekúnd. Najviac sú 3 minúty, s ElevenLabs 10 minút.',

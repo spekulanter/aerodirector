@@ -447,7 +447,7 @@ const SOUND: &str = "audiogen:generate-audio";
 /// The tool the skill calls.
 const SOUND_TOOL: &str = "generate_audio";
 /// How long the skills and tools of the account may take to arrive.
-const SKILLS_WAIT: Duration = Duration::from_secs(25);
+const SKILLS_WAIT: Duration = Duration::from_secs(90);
 
 /// Codex loads the skills of the account a few seconds after it starts, and a
 /// conversation only knows those that were there when it was opened.
@@ -471,9 +471,7 @@ fn wait_for_sound<W: Write>(
             return Ok(());
         }
         if Instant::now() >= end {
-            return Err(Trouble::Failed(
-                "Codex has no Sound skill on this computer".into(),
-            ));
+            return Err(Trouble::NoSound);
         }
         if stop.load(Ordering::Relaxed) {
             return Err(Trouble::Stopped);
@@ -508,9 +506,7 @@ fn wait_for_sound_tool<W: Write>(
             return Ok(());
         }
         if Instant::now() >= end {
-            return Err(Trouble::Failed(
-                "Codex has no connection to Sound right now".into(),
-            ));
+            return Err(Trouble::NoSound);
         }
         if stop.load(Ordering::Relaxed) {
             return Err(Trouble::Stopped);
@@ -640,7 +636,8 @@ const AGAIN: &str = "This is another take of an earlier piece, described below. 
 /// How the tool is filled, whoever had the idea.
 const FILL: &str = "Fill the tool with care, in English: `caption.description` with 100 to 200 words that \
      describe the finished recording the way a listener hears it from the first second to the last, \
-     with the tempo and the key; `caption.genres`, `caption.instruments` and `caption.keywords` with up \
+     with the tempo and the key; say there that the quiet parts stay close and clearly audible, because \
+     people hear the film from small speakers; `caption.genres`, `caption.instruments` and `caption.keywords` with up \
      to five each.";
 
 fn track_text(order: &TrackOrder) -> String {
@@ -726,7 +723,8 @@ fn listening_text(order: &TrackOrder) -> String {
         "The track you have just made is attached. Listen to all of it like a strict music director who \
          has to put it into the film. Check that every instrument the person named can be heard; that \
          there are {};{peak} that there is a theme you remember afterwards; that the music develops and \
-         does not go round in circles; that nothing clicks, hisses or ends cut off.\n\
+         does not go round in circles; that the quiet \
+         parts can still be heard from a small speaker; that nothing clicks, hisses or ends cut off.\n\
          If it works, change nothing and answer with one line that starts with GOOD:. Only when \
          something clearly spoils it, make one more take with the Sound skill: the same piece and \
          length, with words that cure exactly this and a new seed, saved as {BETTER} in the current \

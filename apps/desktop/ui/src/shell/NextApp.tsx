@@ -300,7 +300,7 @@ function Workspace({
         peak: Math.min(seconds - 1, Math.round((wish.seconds * (share || 60)) / 100)),
         name: `${wish.title || film.name} ${kind.name}`,
       });
-      say({ text: `${whoNames[who]} skladá hudbu, trvá to niekoľko minút. Film sa potom zloží sám.` });
+      say({ text: `${whoNames[who]} skladá hudbu, trvá to asi dve minúty. Film sa potom zloží sám.` });
       whenMade(job, (file) => setMade(file));
     } catch (error) {
       say({ text: troubleText(codeOf(error)), tone: 'warn' });

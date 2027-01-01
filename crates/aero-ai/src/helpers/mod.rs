@@ -68,6 +68,8 @@ pub enum Trouble {
     /// The allowance of the plan is used up.
     Limit(String),
     Stopped,
+    /// GPT has no way to its Sound tool right now.
+    NoSound,
     Failed(String),
 }
 
@@ -78,6 +80,7 @@ impl std::fmt::Display for Trouble {
             Self::SignedOut => write!(f, "the program is not signed in"),
             Self::Limit(why) => write!(f, "the allowance is used up: {why}"),
             Self::Stopped => write!(f, "stopped"),
+            Self::NoSound => write!(f, "GPT has no connection to its Sound tool right now"),
             Self::Failed(why) => write!(f, "{why}"),
         }
     }
