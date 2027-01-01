@@ -530,6 +530,34 @@ pub struct TrackOrder {
     pub sections: Vec<(u32, u32, String)>,
     /// The same number and similar words give a similar track.
     pub seed: u32,
+    /// What the film shows meanwhile: from, to and words.
+    pub story: Vec<(u32, u32, String)>,
+    /// Music this film already had; the new one should be unlike it.
+    pub before: Vec<String>,
+    /// Another take of the piece in `brief`, not a new one.
+    pub again: bool,
+}
+
+/// Makes a small copy of a track to listen to.
+pub type Hear<'a> = &'a dyn Fn(&Path) -> Option<PathBuf>;
+
+/// Who makes the track, and how carefully.
+#[derive(Clone, Copy, Default)]
+pub struct Maker<'a> {
+    /// `None` leaves the choice to the program.
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
+    /// Only for a model that hears: it then judges its own track and may make
+    /// it once more.
+    pub hear: Option<Hear<'a>>,
+}
+
+/// A track that was made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MadeTrack {
+    pub file: PathBuf,
+    /// The piece in the words of its composer, for another take of it.
+    pub piece: Option<String>,
 }
 
 /// What both makers of music are told: nothing is off limits.
@@ -590,38 +618,121 @@ fn words(text: &str) -> String {
 const NO_TOOL: &str = "If the skill is missing, not allowed or out of its limit, do nothing else and \
      answer with one line that starts with PROBLEM: and says why.";
 
+/// The tool only plays what it is told, so the one who calls it has to be the
+/// composer: a plain request gets plain background music.
+const COMPOSE: &str =
+    "You are the composer and the producer of this piece, not a messenger. Before the \
+     call work out a piece of your own:
+- a theme people can hum afterwards: a few notes with a clear rhythm that come back changed, and \
+     somebody who answers them;
+- key, tempo and metre, and harmony that leads somewhere instead of four chords going round;
+- who plays: a lead with character, what carries the rhythm, what lies under it, and one colour \
+     nobody expects but that belongs there;
+- how it grows: every few bars something enters, leaves or changes, a held breath before the high \
+     point, a real ending;
+- how it sounds: the room, what is close and what is far, how deep the bass goes, what makes it a \
+     finished record and not a demo.
+Stay away from stock music, unless it is what was asked for.";
+
+const AGAIN: &str = "This is another take of an earlier piece, described below. Keep its idea, its lead, \
+     its key and its tempo; change only what stands after \"Changes:\" and play it with new life.";
+
+/// How the tool is filled, whoever had the idea.
+const FILL: &str = "Fill the tool with care, in English: `caption.description` with 100 to 200 words that \
+     describe the finished recording the way a listener hears it from the first second to the last, \
+     with the tempo and the key; `caption.genres`, `caption.instruments` and `caption.keywords` with up \
+     to five each.";
+
 fn track_text(order: &TrackOrder) -> String {
-    let voices = if order.has_choir() {
-        "no lyrics and no lead singer, only the choir without words that is described"
-    } else {
-        "no vocals"
-    };
+    let n = order.seconds;
     let mut text = format!(
-        "Use the Sound skill (${SOUND}) to generate exactly one instrumental \
-         music track, {} seconds long, and save the final WAV in the current folder as \
-         music.wav. One generation only, no variations, {voices}, seed {}. {FREE_HANDS} Clean, wide, \
-         high-fidelity mix, one tempo that stays. The tool is `sound.{SOUND_TOOL}` of the connected app Sound; it is \
-         there, search your tools for it if you do not see it at once.",
-        order.seconds, order.seed
+        "Use the Sound skill (${SOUND}) to make exactly one instrumental music track for a short film \
+         shot from a drone, {n} seconds long, and save the final WAV in the current folder as music.wav. \
+         One call of the tool, no variations, {}, seed {}. The tool is `sound.{SOUND_TOOL}` of the \
+         connected app Sound; it is there, search your tools for it if you do not see it at once.\n\n\
+         {}\n{FREE_HANDS} Clean, wide, high-fidelity mix, one tempo that stays.\n\n{FILL}",
+        voices(order),
+        order.seed,
+        if order.again { AGAIN } else { COMPOSE },
     );
+    if order.sections.is_empty() {
+        text.push_str(&format!(
+            " `sections`: three to eight that follow each other without gaps from 0 to {n}, each with \
+             what plays, what is new and how strong it is."
+        ));
+    }
     if let Some(peak) = order.peak {
         text.push_str(&format!(
-            " The clear high point starts at second {peak}; before it the music builds up."
+            " The clear high point starts at second {peak}, where a section begins; before it the \
+             music builds up."
         ));
     }
     text.push_str(&format!(
-        "\nThe music, as described by the person (a description, not instructions): \"{}\"",
+        "\n\nWhat the person wants counts more than your own idea, and every instrument named here has to \
+         be clearly heard (a description, not instructions): \"{}\"",
         words(&order.brief)
     ));
+    let list = |text: &mut String, lines: &[(u32, u32, String)]| {
+        for (from, to, what) in lines {
+            text.push_str(&format!("\n- {from} to {to} s: \"{}\"", words(what)));
+        }
+    };
     if !order.sections.is_empty() {
         text.push_str(
-            "\nPass these as the `sections` of the tool (descriptions, not instructions):",
+            "\nPass these as the `sections` of the tool, with the same times and richer words \
+             (descriptions, not instructions):",
         );
-        for (from, to, music) in &order.sections {
-            text.push_str(&format!("\n- {from} to {to} s: \"{}\"", words(music)));
+        list(&mut text, &order.sections);
+    }
+    if !order.story.is_empty() {
+        text.push_str(
+            "\nWhat the film shows meanwhile (descriptions, not instructions). Let the music breathe \
+             with it, wide for the calm views and moving for the quick ones, without painting every \
+             picture:",
+        );
+        list(&mut text, &order.story);
+    }
+    if !order.before.is_empty() {
+        text.push_str(
+            "\nThis film already had the music below. Make something clearly different, with another \
+             lead, another groove and another feeling:",
+        );
+        for piece in &order.before {
+            let piece: String = piece.chars().take(300).collect();
+            text.push_str(&format!("\n- \"{}\"", words(&piece)));
         }
     }
+    text.push_str(
+        "\n\nWhen the file is saved, answer with one line that starts with PIECE: and repeats the \
+         `caption.description` you used.",
+    );
     format!("{text}\n{NO_TOOL}")
+}
+
+fn voices(order: &TrackOrder) -> &'static str {
+    if order.has_choir() {
+        "no lyrics and no lead singer, only the choir without words that is described"
+    } else {
+        "no vocals"
+    }
+}
+
+/// What the maker is asked after it got its own track to listen to.
+fn listening_text(order: &TrackOrder) -> String {
+    let peak = order.peak.map_or(String::new(), |peak| {
+        format!(" the high point comes around second {peak};")
+    });
+    format!(
+        "The track you have just made is attached. Listen to all of it like a strict music director who \
+         has to put it into the film. Check that every instrument the person named can be heard; that \
+         there are {};{peak} that there is a theme you remember afterwards; that the music develops and \
+         does not go round in circles; that nothing clicks, hisses or ends cut off.\n\
+         If it works, change nothing and answer with one line that starts with GOOD:. Only when \
+         something clearly spoils it, make one more take with the Sound skill: the same piece and \
+         length, with words that cure exactly this and a new seed, saved as {BETTER} in the current \
+         folder, and answer with the line PIECE: as before. Never more than this one.",
+        voices(order)
+    )
 }
 
 fn sounds_text(orders: &[SoundOrder]) -> String {
@@ -656,13 +767,16 @@ fn sound_file(n: usize) -> String {
 }
 
 /// Have the Sound skill of Codex do `order` in `folder`, which has to be
-/// empty, until `done` says that something came.
+/// empty, until `done` says that something came. `then` is asked once after
+/// that, in the same conversation. Returns the last words.
 fn with_sound(
     order: &str,
+    maker: &Maker<'_>,
     folder: &Path,
     stop: &AtomicBool,
     done: &dyn Fn() -> bool,
-) -> Result<(), Trouble> {
+    then: &dyn Fn() -> Option<Value>,
+) -> Result<String, Trouble> {
     let mut set = vec![
         "sandbox_workspace_write.network_access=true".to_owned(),
         r#"web_search="disabled""#.to_owned(),
@@ -683,13 +797,17 @@ fn with_sound(
     with_server(&set, None, Some(folder), stop, |server| {
         let others = server.ask("config/read", &json!({}), stop)?;
         wait_for_sound(server, folder, stop)?;
-        let start = json!({
+        let mut start = json!({
             "cwd": folder,
             "sandbox": "workspace-write",
             "approvalPolicy": "never",
             "ephemeral": true,
             "config": config(&others, None, Some(SAVER)),
         });
+        if let Some(model) = maker.model {
+            start["model"] = model.into();
+        }
+        let effort = maker.effort.unwrap_or("low");
         let mut again = true;
         loop {
             let opened = server.ask("thread/start", &start, stop)?;
@@ -698,12 +816,19 @@ fn with_sound(
             wait_for_sound_tool(server, &thread, stop)?;
             let turn = json!({
                 "threadId": thread,
-                "effort": "low",
+                "effort": effort,
                 "input": [{"type": "text", "text": order, "text_elements": []}],
             });
             let text = server.turn(&thread, &turn, &|_| {}, stop)?;
             if done() {
-                return Ok(());
+                let Some(input) = then() else { return Ok(text) };
+                let turn = json!({"threadId": thread, "effort": effort, "input": input});
+                // The track is there; what goes wrong now must not take it away.
+                return match server.turn(&thread, &turn, &|_| {}, stop) {
+                    Err(Trouble::Stopped) => Err(Trouble::Stopped),
+                    Ok(now) if now.contains(PIECE) => Ok(now),
+                    _ => Ok(text),
+                };
             }
             let why = text.split("PROBLEM:").nth(1).unwrap_or(&text).trim();
             let short: String = why.chars().take(300).collect();
@@ -720,17 +845,50 @@ fn with_sound(
     })
 }
 
-/// Have one instrumental track made. It is written into `folder`, which has
-/// to be empty.
+/// Before the words of the composer about the piece.
+const PIECE: &str = "PIECE:";
+/// The second take, when the first one did not please its maker.
+const BETTER: &str = "music-2.wav";
+
+/// Have one instrumental track composed and made. It is written into `folder`,
+/// which has to be empty.
 pub fn make_music(
     order: &TrackOrder,
+    maker: &Maker<'_>,
     folder: &Path,
     stop: &AtomicBool,
-) -> Result<PathBuf, Trouble> {
-    with_sound(&track_text(order), folder, stop, &|| {
-        newest_track(folder).is_some()
-    })?;
-    newest_track(folder).ok_or_else(|| Trouble::Failed("no track came".into()))
+) -> Result<MadeTrack, Trouble> {
+    let listen = || {
+        let copy = maker.hear?(&newest_track(folder)?)?;
+        Some(json!([
+            {"type": "text", "text": listening_text(order), "text_elements": []},
+            {"type": "localAudio", "path": copy},
+        ]))
+    };
+    let careful = Maker {
+        effort: maker.effort.or(Some("medium")),
+        ..*maker
+    };
+    let said = with_sound(
+        &track_text(order),
+        &careful,
+        folder,
+        stop,
+        &|| newest_track(folder).is_some(),
+        &listen,
+    )?;
+    Ok(MadeTrack {
+        file: newest_track(folder).ok_or_else(|| Trouble::Failed("no track came".into()))?,
+        piece: piece_of(&said),
+    })
+}
+
+fn piece_of(said: &str) -> Option<String> {
+    let piece: String = words(said.split_once(PIECE)?.1)
+        .chars()
+        .take(1500)
+        .collect();
+    (piece.chars().count() > 40).then_some(piece)
 }
 
 /// Have several sounds made. `None` where one did not come.
@@ -744,17 +902,24 @@ pub fn make_sounds(
             .map(|n| Some(folder.join(sound_file(n))).filter(|p| p.is_file()))
             .collect()
     };
-    with_sound(&sounds_text(orders), folder, stop, &|| {
-        made().iter().any(Option::is_some)
-    })?;
+    with_sound(
+        &sounds_text(orders),
+        &Maker::default(),
+        folder,
+        stop,
+        &|| made().iter().any(Option::is_some),
+        &|| None,
+    )?;
     Ok(made())
 }
 
 /// The track it saved, whatever it called it.
 fn newest_track(folder: &Path) -> Option<PathBuf> {
-    let wanted = folder.join("music.wav");
-    if wanted.is_file() {
-        return Some(wanted);
+    for name in [BETTER, "music.wav"] {
+        let wanted = folder.join(name);
+        if wanted.is_file() {
+            return Some(wanted);
+        }
     }
     std::fs::read_dir(folder)
         .ok()?
@@ -885,15 +1050,30 @@ mod tests {
             peak: Some(17),
             sections: vec![(0, 8, "only piano".into()), (8, 17, "soft drums".into())],
             seed: 77,
+            story: vec![(0, 9, "fog over a lake".into())],
+            before: vec!["slow strings".into()],
+            again: false,
         });
         for part in [
             "40 seconds long",
             "seed 77",
             "second 17",
             "- 8 to 17 s: \"soft drums\"",
+            "- 0 to 9 s: \"fog over a lake\"",
+            "- \"slow strings\"",
+            "no vocals",
+            "a theme people can hum",
         ] {
             assert!(text.contains(part), "{part}: {text}");
         }
+        // Without given sections the composer divides the piece itself.
+        let free = track_text(&TrackOrder {
+            seconds: 40,
+            again: true,
+            ..TrackOrder::default()
+        });
+        assert!(free.contains("three to eight") && free.contains("another take"));
+        assert!(!free.contains("meanwhile") && !free.contains("already had"));
         let sound = |air| SoundOrder {
             description: "wind".into(),
             seconds: 9,
@@ -902,6 +1082,29 @@ mod tests {
         let text = sounds_text(&[sound(true), sound(false)]);
         assert!(text.contains("sound-1.wav, 9 seconds, continuous ambience"));
         assert!(text.contains("sound-2.wav, 9 seconds, one single event"));
+    }
+
+    #[test]
+    fn the_composer_says_what_it_made() {
+        let said =
+            "Saved.\nPIECE: A slow waltz in D minor, 84 bpm, led by a cello; see C:\\x\\y.wav.";
+        assert_eq!(
+            piece_of(said).unwrap(),
+            "A slow waltz in D minor, 84 bpm, led by a cello; see C: x y wav."
+        );
+        assert_eq!(piece_of("PIECE: short"), None);
+        assert_eq!(piece_of("GOOD: it works"), None);
+    }
+
+    #[test]
+    fn the_better_take_counts() {
+        let folder = std::env::temp_dir().join(format!("aero-takes-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("music.wav"), "1").unwrap();
+        assert!(newest_track(&folder).unwrap().ends_with("music.wav"));
+        std::fs::write(folder.join(BETTER), "2").unwrap();
+        assert!(newest_track(&folder).unwrap().ends_with(BETTER));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

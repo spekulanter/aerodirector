@@ -23,7 +23,7 @@ export interface MusicOrder {
 }
 
 const MAKERS = {
-  gpt: { longest: 180, about: 'Najviac 3 minúty, bez spevu. Využíva limit tvojho predplatného ChatGPT.', takes: 'Trvá to asi dve minúty, zatiaľ môžeš strihať ďalej.' },
+  gpt: { longest: 180, about: 'Skladá ako skladateľ: vymyslí vlastnú melódiu, nástroje aj stavbu. Najviac 3 minúty, bez spevu. Využíva limit tvojho predplatného ChatGPT.', takes: 'Trvá to niekoľko minút, zatiaľ môžeš strihať ďalej.' },
   eleven_labs: { longest: 600, about: 'Najviac 10 minút, bez spevu. Míňa kredity tvojho účtu ElevenLabs.', takes: 'Zatiaľ môžeš strihať ďalej.' },
   app: { longest: 290, about: 'Appka skladá hneď a zadarmo, zakaždým niečo iné. Nástroje sú počítačové.', takes: 'O chvíľu je hotová.' },
 };
@@ -40,12 +40,12 @@ const MOODS: { value: MusicMood; text: string }[] = [
 ];
 /** Which kinds of music suit a mood; without one all of them do. */
 const SUITS: Record<MusicMood, string[]> = {
-  calm: ['pokojna-priroda', 'ambientna', 'chillout', 'hory-a-dedina'],
-  joyful: ['letna', 'cestovatelska', 'melodicky-house', 'moderna'],
-  tender: ['dojemna', 'pokojna-priroda', 'hory-a-dedina', 'chillout'],
-  grand: ['filmova', 'dobrodruzna', 'drum-and-bass', 'basova'],
-  tense: ['basova', 'dobrodruzna', 'nocne-mesto', 'drum-and-bass'],
-  mysterious: ['ambientna', 'nocne-mesto', 'filmova', 'basova'],
+  calm: ['pokojna-priroda', 'ambientna', 'chillout', 'hory-a-dedina', 'moderna-klasika', 'lofi', 'jazz'],
+  joyful: ['letna', 'cestovatelska', 'melodicky-house', 'moderna', 'indie', 'afro-house', 'latino'],
+  tender: ['dojemna', 'pokojna-priroda', 'hory-a-dedina', 'chillout', 'moderna-klasika', 'lofi'],
+  grand: ['filmova', 'dobrodruzna', 'drum-and-bass', 'basova', 'hybridna'],
+  tense: ['basova', 'dobrodruzna', 'nocne-mesto', 'drum-and-bass', 'hybridna', 'hip-hop'],
+  mysterious: ['ambientna', 'nocne-mesto', 'filmova', 'basova', 'jazz', 'hip-hop'],
 };
 /** What the app itself can play. */
 const BANDS: { value: MusicBand; text: string; about: string; moods: MusicMood[] }[] = [
@@ -98,9 +98,11 @@ const against = (one: MusicInstrument): MusicInstrument[] => (one === 'no_drums'
 
 /** Nothing chosen. */
 export const PLAIN_WISH: Omit<MusicWish, 'seconds' | 'name'> = {
-  genre: null, band: null, mood: null, tempo: null, course: null, instruments: [], brief: '', peak: null, like: null, by_app: false,
+  genre: null, band: null, mood: null, tempo: null, course: null, instruments: [], brief: '', peak: null, follow_ms: null, like: null, by_app: false,
 };
 type Choices = Pick<MusicWish, 'genre' | 'band' | 'mood' | 'tempo' | 'course' | 'instruments' | 'brief'> & {
+  /** Its maker gets to know in words what the film shows. */
+  follow: boolean;
   /** Null while it follows the film. */
   seconds: number | null;
   peak: number | null;
@@ -108,7 +110,7 @@ type Choices = Pick<MusicWish, 'genre' | 'band' | 'mood' | 'tempo' | 'course' | 
   use: boolean;
   byApp: boolean;
 };
-const FRESH: Choices = { ...PLAIN_WISH, seconds: null, name: '', use: true, byApp: false };
+const FRESH: Choices = { ...PLAIN_WISH, follow: true, seconds: null, name: '', use: true, byApp: false };
 /** The choices of the open film stay when the panel shows something else. */
 let kept: { film: string; choices: Choices } | null = null;
 
@@ -160,6 +162,8 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
   const peak = Math.min(Math.max(0, seconds - 1), choices.peak ?? high);
   const genre = like || byApp ? undefined : genres.find((g) => g.id === choices.genre);
   const band = byApp ? BANDS.find((b) => b.value === choices.band) : undefined;
+  /** There is a film the music can follow. */
+  const follows = !byApp && !like && length > 0;
   const mood = MOODS.find((m) => m.value === choices.mood);
   const earlier = tracks.filter((t) => madeHere(t.file) && (t.origin !== 'other_film' || t.file === like));
   const said = [length > 0 && !part && choices.seconds === null ? `dlhá ako film (${clockText(length, film.rate)})` : `${seconds} s`, `najsilnejšia v ${peak}. sekunde`];
@@ -188,6 +192,7 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
         seconds,
         // Music that is the same all the time has no high point.
         peak: choices.course === 'even' ? null : peak,
+        follow_ms: follows && choices.follow ? Math.round(milliseconds(span.from, film.rate)) + (part?.from ?? 0) : null,
         like: byApp ? null : like || null,
         name: choices.name.trim() || [film.name, plays.genre?.name ?? plays.band?.text ?? mood?.text].filter(Boolean).join(' '),
         by_app: byApp,
@@ -292,6 +297,15 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
             placeholder={like ? 'Napríklad: menej bicích, pokojnejší začiatok, dlhší záver' : 'Napríklad: orchester s elektronickým basom, po polovici sa pridajú husle, na konci stíchne'}
             onChange={(e) => set({ brief: e.target.value })}
           />
+        </label>
+      )}
+      {follows && (
+        <label className="switch">
+          <input type="checkbox" checked={choices.follow} onChange={(e) => set({ follow: e.target.checked })} />
+          <span>
+            Skladať podľa záberov vo filme
+            <small>{nameOf(who)} dostane poradie záberov a krátky opis, čo na nich je. Obrázky ani názvy súborov neodídu.</small>
+          </span>
         </label>
       )}
       <details>

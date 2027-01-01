@@ -20,6 +20,7 @@ mod own_intros;
 mod own_titles;
 mod sheets;
 mod sounds;
+mod story;
 mod subject;
 mod taste;
 mod video;
@@ -41,6 +42,7 @@ pub use sheets::Picture;
 pub use sounds::{
     SoundCard, SoundIdea, Tie, film_graph, next_sound_id, place_at, sound_from, sound_name,
 };
+pub use story::film_story;
 pub use subject::Cut;
 pub use taste::{
     Finding, Left, OWN_STYLE, TasteCard, TasteFilm, TasteFinding, TasteTrouble, TasteWish,

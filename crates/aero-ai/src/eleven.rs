@@ -350,6 +350,19 @@ fn words(order: &TrackOrder, again: bool) -> String {
         text.push_str(&format!("\n{from} to {to} s: {music}"));
     }
     text.push_str(&format!("\nThe music: {}", order.brief));
+    if !order.story.is_empty() {
+        text.push_str("\nWhat the film shows meanwhile, for the mood and the pace:");
+        for (from, to, what) in &order.story {
+            text.push_str(&format!("\n{from} to {to} s: {what}"));
+        }
+    }
+    if !order.before.is_empty() {
+        text.push_str("\nThe film already had this music, make something clearly different:");
+        for piece in &order.before {
+            text.push('\n');
+            text.extend(piece.chars().take(200));
+        }
+    }
     text.chars().take(MOST_WORDS).collect()
 }
 

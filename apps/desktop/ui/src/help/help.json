@@ -108,7 +108,7 @@
     {
       "id": "new-music", "group": 2, "ask": "Dať zložiť novú hudbu", "words": "gpt elevenlabs zaner nalada tempo nastroje generovat vyrobit",
       "steps": [
-        { "place": "library", "open": { "library": "music" }, "do": "Daj Zložiť novú a vyber žáner, náladu, tempo a ľubovoľné nástroje, aj celý orchester. Keď nevyberieš nič, príde zakaždým iný druh hudby." },
+        { "place": "library", "open": { "library": "music" }, "do": "Daj Zložiť novú a vyber žáner, náladu, tempo a ľubovoľné nástroje, aj celý orchester. Keď nevyberieš nič, príde zakaždým iný druh hudby. GPT aj ElevenLabs skladajú podľa záberov vo filme." },
         { "place": "row-music", "do": "Hotová skladba sa dá rovno do filmu. Doterajšia ostane v zozname a vrátiš ju jedným klikom." }
       ]
     },

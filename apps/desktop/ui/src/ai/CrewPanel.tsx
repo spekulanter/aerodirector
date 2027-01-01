@@ -9,7 +9,7 @@ import { helperOf, modelOf, ready, useCrew } from './crew.tsx';
 
 const JOBS: { key: Exclude<keyof Crew, 'second_look'>; name: string; about: string; who: Who[]; model: boolean }[] = [
   { key: 'director', name: 'Réžia', about: 'Vyberá zábery, strihá a mení film.', who: ['gpt', 'claude', 'own'], model: true },
-  { key: 'music', name: 'Hudba', about: 'Skladá novú hudbu na mieru filmu.', who: ['gpt', 'eleven_labs', 'built_in'], model: false },
+  { key: 'music', name: 'Hudba', about: 'Skladá novú hudbu na mieru filmu.', who: ['gpt', 'eleven_labs', 'built_in'], model: true },
   { key: 'review', name: 'Kontrola', about: 'Pozrie si hotový film a poradí. Nič nemení.', who: ['nobody', 'gpt', 'claude'], model: true },
 ];
 
@@ -27,17 +27,19 @@ const choices = (models: ModelCard[]) =>
     </option>
   ));
 
-function ModelChoice({ role, onChange }: { role: Role; onChange: (role: Role) => void }) {
+/** `usually`: how carefully the app has this job done when nobody chooses. */
+function ModelChoice({ job, usually, role, onChange }: { job: string; usually?: string; role: Role; onChange: (role: Role) => void }) {
   const { card } = useCrew();
   const helper = helperOf(card, role);
   if (!helper || helper.models.length === 0) return null;
   const model = modelOf(helper, role);
   const usual = helper.models.find((m) => m.is_default);
   const older = helper.models.filter((m) => m.older);
+  const effort = usually ?? model?.default_effort;
   return (
     <>
       <select
-        aria-label="Model"
+        aria-label={`${job}: model`}
         value={helper.models.some((m) => m.id === role.model) ? (role.model ?? '') : ''}
         onChange={(e) => onChange({ who: role.who, model: e.target.value || null, effort: null })}
       >
@@ -47,16 +49,16 @@ function ModelChoice({ role, onChange }: { role: Role; onChange: (role: Role) =>
       </select>
       {model && model.efforts.length > 0 && (
         <select
-          aria-label="Ako dôkladne rozmýšľa"
+          aria-label={`${job}: ako dôkladne rozmýšľa`}
           value={role.effort ?? ''}
           onChange={(e) => onChange({ ...role, effort: e.target.value || null })}
         >
           <option value="">
-            {model.default_effort ? `Ako zvyčajne (${effortText(model.default_effort)})` : 'Ako zvyčajne'}
+            {effort ? `Ako zvyčajne (${effortText(effort)})` : 'Ako zvyčajne'}
           </option>
-          {model.efforts.map((effort) => (
-            <option key={effort} value={effort}>
-              Rozmýšľa {effortText(effort)}
+          {model.efforts.map((one) => (
+            <option key={one} value={one}>
+              Rozmýšľa {effortText(one)}
             </option>
           ))}
         </select>
@@ -273,7 +275,7 @@ export function CrewPanel({ say }: { say: Say }) {
     void work.catch((error: unknown) => say({ text: troubleText(codeOf(error)), tone: 'warn' }));
   const crew = card?.crew;
   const claude = crew && JOBS.some((job) => crew[job.key].who === 'claude');
-  const hears = crew && [crew.director, crew.review].some((role) => modelOf(helperOf(card, role), role)?.hears);
+  const hears = crew && [crew.director, crew.music, crew.review].some((role) => modelOf(helperOf(card, role), role)?.hears);
   return (
     <>
       <Accounts act={act} />
@@ -300,7 +302,7 @@ export function CrewPanel({ say }: { say: Say }) {
                     options={job.who.map((who) => ({ value: who, text: whoNames[who] }))}
                     onChange={(who) => change({ who, model: null, effort: null })}
                   />
-                  {job.model && <ModelChoice role={role} onChange={change} />}
+                  {job.model && <ModelChoice job={job.name} usually={job.key === 'music' ? 'medium' : undefined} role={role} onChange={change} />}
                 </div>
                 {role.who in programs && !ready(card, role) && (
                   <p className="hint warn">
@@ -328,7 +330,7 @@ export function CrewPanel({ say }: { say: Say }) {
                 {crew.review.who === 'nobody' || !ready(card, crew.review)
                   ? 'Réžia ho prejde očami diváka a vylepší slabé miesta.'
                   : 'Najprv ho posúdi Kontrola, potom ho Réžia podľa toho vylepší.'}{' '}
-                {hears ? 'Model, ktorý vie počúvať, si film aj vypočuje.' : ''} Minie sa viac z predplatného.
+                {hears ? 'Model, ktorý vie počúvať, si film aj novú hudbu vypočuje.' : ''} Minie sa viac z predplatného.
               </small>
             </span>
           </label>

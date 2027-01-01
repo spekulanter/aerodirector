@@ -100,7 +100,7 @@ The library is the music folder of the app (Settings, "Open music folder"): mp3,
 and aac. The app finds the beats, bars and the high point of every track, and `make_film` puts the
 strongest shot there. The AI chooses tracks by file name, never by path.
 
-A track that is made new has a `genre`: fourteen kinds that suit drone footage, in
+A track that is made new has a `genre`: twenty-two kinds that suit drone footage, in
 `crates/aero-planner/genres.json`. Each has a tempo, a description for the composer and the film
 styles that go with it, so the window for new music, the quick cut and `make_music` all say the same.
 

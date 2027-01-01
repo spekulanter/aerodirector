@@ -1394,6 +1394,8 @@ impl AeroMcp {
                 seconds: p.seconds,
                 peak: p.peak,
                 sections,
+                // The director puts what the film shows into its own words.
+                follow_ms: None,
                 like: p.like,
                 name: p.name,
             })

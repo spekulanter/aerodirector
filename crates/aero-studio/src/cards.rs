@@ -329,7 +329,7 @@ fn came(file: &Path) -> u32 {
         .unwrap_or(0)
 }
 
-fn frame_at(time: ExactTime, rate: Rational32) -> u64 {
+pub(crate) fn frame_at(time: ExactTime, rate: Rational32) -> u64 {
     let frame = time.num * i128::from(rate.num) / (time.den * i128::from(rate.den)).max(1);
     u64::try_from(frame).unwrap_or(0)
 }

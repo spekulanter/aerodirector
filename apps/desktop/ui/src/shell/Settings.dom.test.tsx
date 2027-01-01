@@ -66,9 +66,12 @@ test('the settings say which models there are, with their versions, and what is 
   expect(within(claude).getByText(/zostáva 59 %/)).toBeInTheDocument();
   expect(within(within(box).getByRole('article', { name: 'GPT' })).getAllByRole('meter')).toHaveLength(2);
   await user.click(within(within(box).getByRole('radiogroup', { name: 'Réžia' })).getByRole('radio', { name: 'Claude' }));
-  const model = within(box).getByRole('combobox', { name: 'Model' });
+  const model = within(box).getByRole('combobox', { name: 'Réžia: model' });
   expect(within(model).getByRole('option', { name: 'Bežný (Claude Opus 2)' })).toBeInTheDocument();
   expect(within(within(model).getByRole('group', { name: 'Staršie verzie' })).getAllByRole('option')).toHaveLength(1);
+  // Whoever composes can be a model of its own.
+  const composer = within(box).getByRole('combobox', { name: 'Hudba: model' });
+  expect(within(composer).getByRole('option', { name: 'Bežný (GPT Demo 2)' })).toBeInTheDocument();
   await user.click(within(box).getByRole('button', { name: 'Zavrieť' }));
   // The director is called by the model that really works.
   await user.click(screen.getByRole('button', { name: 'Pokračovať' }));

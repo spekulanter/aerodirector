@@ -135,6 +135,12 @@ test('shots say what each choice shows, and the app composes with any instrument
   const order = screen.getByRole('dialog', { name: 'Nová hudba' });
   await user.click(within(order).getByRole('radio', { name: 'Appka' }));
   expect(within(within(order).getByRole('radiogroup', { name: 'Druh hudby' })).getAllByRole('radio')).toHaveLength(9);
+  // Only an AI can follow what the film shows.
+  const follow = () => within(order).queryByRole('checkbox', { name: /^Skladať podľa záberov/ });
+  expect(follow()).not.toBeInTheDocument();
+  await user.click(within(order).getByRole('radio', { name: 'GPT' }));
+  expect(follow()).toBeChecked();
+  await user.click(within(order).getByRole('radio', { name: 'Appka' }));
   const chip = (name: string) => within(order).getByRole('button', { name });
   await user.click(chip('Celý orchester'));
   await user.click(chip('Zbor'));

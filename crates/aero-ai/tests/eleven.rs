@@ -85,6 +85,9 @@ fn order() -> TrackOrder {
         peak: Some(20),
         sections: vec![(0, 8, "only piano".into())],
         seed: 77,
+        story: vec![(0, 9, "fog over a lake".into())],
+        before: vec!["slow strings".into()],
+        again: false,
     }
 }
 
@@ -112,6 +115,8 @@ fn a_track_is_planned_first_and_then_made_once() {
         "calm piano, then strings",
         "second 20",
         "0 to 8 s: only piano",
+        "0 to 9 s: fog over a lake",
+        "slow strings",
         "No vocals",
     ] {
         assert!(words.contains(part), "{part}: {words}");

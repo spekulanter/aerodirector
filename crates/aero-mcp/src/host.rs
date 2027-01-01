@@ -95,6 +95,9 @@ pub struct MusicOrder {
     pub peak: Option<u32>,
     /// What happens when, in seconds: from, to, words.
     pub sections: Vec<(u32, u32, String)>,
+    /// Where in the film the track begins, in milliseconds, when its maker may
+    /// know in words what the film shows.
+    pub follow_ms: Option<u32>,
     /// A track of the library made earlier, to make another take of it.
     pub like: Option<String>,
     /// Name for the library, without an extension.

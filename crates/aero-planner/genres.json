@@ -110,5 +110,69 @@
     "tempo": [168, 176],
     "templates": ["energia", "do-rytmu", "negativ"],
     "brief": "Liquid drum and bass for fast low flights: rolling crisp breakbeat, deep smooth sub bass, wide emotional pads and a bright melody. A floating start without drums, a riser, the full beat and melody at the high point, and pads alone at the end."
+  },
+  {
+    "id": "hybridna",
+    "name": "Orchester s elektronikou",
+    "about": "Sláčiky a plechy nad hlbokým basom a moderným rytmom. Hrebene, mestá, veľké odhalenia.",
+    "tempo": [100, 118],
+    "templates": ["velke-vyhlady", "odhalenie", "showreel"],
+    "brief": "Hybrid score where a symphony orchestra meets modern electronics: ticking muted strings, warm analog bass, brass swells, processed percussion. It starts with one pulsing note, orchestra and electronics answer each other in the build, both play the theme together at the high point, and a single string tone remains."
+  },
+  {
+    "id": "moderna-klasika",
+    "name": "Moderná klasika",
+    "about": "Živý klavír a sláčikové kvarteto v jemnom pohybe. Voda, cesty, pomalé oblety.",
+    "tempo": [72, 92],
+    "templates": ["zlata-hodina", "pokojna-krajina", "spomienky"],
+    "brief": "Contemporary classical music: flowing piano figures that slowly change their harmony, a string quartet that answers, a warm close recording where one hears the felt and the bows. It moves all the time but never hurries, opens wide at the high point and comes back to the first figure alone."
+  },
+  {
+    "id": "indie",
+    "name": "Indie s gitarami",
+    "about": "Jasné elektrické gitary a živé bicie. Leto, priatelia, cesty.",
+    "tempo": [104, 124],
+    "templates": ["letny-den", "cestovatelsky-dennik", "album"],
+    "brief": "Bright instrumental indie music of a live band: chiming electric guitars with delay, a melodic bass, real drums in a good room, a warm organ underneath. One guitar phrase starts alone, the band comes in step by step, the high point is wide and joyful, the end is the last ringing chord."
+  },
+  {
+    "id": "lofi",
+    "name": "Lo-fi",
+    "about": "Tlmené bicie, teplý klavír a šum platne. Dvor, dážď, pokojné ráno.",
+    "tempo": [72, 86],
+    "templates": ["zlata-hodina", "spomienky", "cisty-strih"],
+    "brief": "Warm lo-fi beat: dusty swinging drums, a detuned soft piano, round bass, small guitar and vinyl details, jazzy chords with surprising turns. Relaxed and close, a counter-melody joins at the high point, and it fades with the piano."
+  },
+  {
+    "id": "afro-house",
+    "name": "Afro house",
+    "about": "Živé perkusie, teplý bas a spevné motívy. Pobrežie, slnko, tanec.",
+    "tempo": [118, 124],
+    "templates": ["letny-den", "speed-ramp", "do-rytmu"],
+    "brief": "Organic afro house: layered hand percussion and shakers, deep warm bass, steady soft kick, kalimba and plucked strings in an interlocking pattern, airy pads. It starts with percussion alone, the melody rises after a short break at the high point, and the percussion closes it."
+  },
+  {
+    "id": "hip-hop",
+    "name": "Hip-hop",
+    "about": "Ťažký pomalý rytmus, hlboký bas a výrazná melódia. Mesto, autá, showreel.",
+    "tempo": [78, 94],
+    "templates": ["showreel", "mesto-a-stavby", "do-rytmu"],
+    "brief": "Modern instrumental hip-hop with a cinematic touch: heavy slow drums with space between the hits, deep sliding bass, crisp hats, a dark plucked or orchestral melody one remembers. Confident walking pace, a bar without drums before the high point, then everything, and a dry clean ending."
+  },
+  {
+    "id": "latino",
+    "name": "Latino",
+    "about": "Nylonová gitara, kongá a trúbky. Dovolenka, námestie, oslava.",
+    "tempo": [92, 108],
+    "templates": ["letny-den", "cestovatelsky-dennik", "miniaturny-svet"],
+    "brief": "Sunny Latin music by real players: nylon guitar with a catchy phrase, congas, bongos and a light beat, upright bass, short trumpet answers. Warm and playful, never a parody. Guitar alone at first, the trumpets take the theme at the high point, one joyful last accent."
+  },
+  {
+    "id": "jazz",
+    "name": "Mestský jazz",
+    "about": "Kontrabas, metličky a tlmená trúbka. Večerné mesto, kaviarne, strechy.",
+    "tempo": [94, 126],
+    "templates": ["mesto-a-stavby", "cisty-strih", "negativ"],
+    "brief": "Elegant modern jazz for a city in the evening: walking double bass, brushed drums, a warm piano with rich chords, a muted trumpet that sings the theme. Cool and intimate at the start, the band opens up at the high point, and the bass says the last word."
   }
 ]

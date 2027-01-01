@@ -26,8 +26,14 @@ the track, they are not guessed by listening.
 
 ## GPT
 
-Up to 180 seconds, no singing, about a minute and a half per track (measured once, 2026-12-28). Only
-the description, the length and the second of the high point are sent, no pictures. The result is
+Up to 180 seconds, no singing. GPT is asked to be the composer, not a messenger: it works out a theme,
+harmony, players and a course of its own, fills all fields of the Sound tool and divides the piece into
+sections. A model that hears then listens to its track and may make it once more when something spoils
+it (the switch for the second look in the settings). Sent are the description, the length, the second
+of the high point, what earlier music of this film was like, and, unless it is switched off in the
+form, what the film shows in words, made of the notes about the shots. No pictures, no names of files.
+The piece in the composer's words is kept with the track, so that another take can start from it. The
+result is
 checked, saved to the music library and never overwrites a track. The pages of OpenAI read on
 2026-12-28 do not say whether the music may be used commercially.
 

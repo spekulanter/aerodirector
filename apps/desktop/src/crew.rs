@@ -26,7 +26,7 @@ use aero_ai::{
     run_director,
 };
 use aero_mcp::{Activity, AeroMcp, MusicOrder, ServeConfig, serve_http};
-use aero_studio::Recipe;
+use aero_studio::{Origin, Recipe, Studio};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -973,7 +973,8 @@ impl Site {
 }
 
 pub(crate) fn start_music(app: &AppHandle, order: MusicOrder) -> Result<u32, ApiError> {
-    let who = stored(app).unwrap_or_default().music.who;
+    let crew = stored(app).unwrap_or_default();
+    let who = crew.music.who;
     let service = match who {
         Who::ElevenLabs => Some(eleven::client(app)?),
         Who::Gpt if codex::program().is_none() => return Err(api_error(Trouble::Missing)),
@@ -1000,20 +1001,42 @@ pub(crate) fn start_music(app: &AppHandle, order: MusicOrder) -> Result<u32, Api
         })
     });
     let like = like.transpose()?;
-    let track = track_order(&order, like.as_ref());
+    let mut track = track_order(&order, like.as_ref());
+    if like.is_none() {
+        track.before = earlier_music(&studio, &film);
+    }
+    if let Some(from) = order.follow_ms {
+        track.story = with_project(&app.state::<AppState>(), |p| {
+            Ok(aero_studio::film_story(&p.session, from, order.seconds))
+        })?;
+    }
+    let fitting = app.state::<CrewState>().fitting(&crew.music);
     let plan = like.and_then(|like| like.plan);
     let shop = workshop("music")?;
     jobs::start_making(app, jobs::JobKind::Music, move |stop| {
-        let (bytes, plan) = if let Some(service) = service {
+        let (bytes, plan, piece) = if let Some(service) = service {
             let made = service
                 .make_music(&track, plan.as_ref(), stop)
                 .map_err(|t| eleven::api_error(&t))?;
-            (made.audio, made.plan)
+            (made.audio, made.plan, None)
         } else {
             let shop = shop.open()?;
-            let made = codex::make_music(&track, &shop.0, stop).map_err(api_error)?;
-            let bytes = std::fs::read(made).map_err(|_| fail("music_failed", "no track came"))?;
-            (bytes, None)
+            // Beside the tracks, not among them.
+            let aside = shop.0.join("listen");
+            let hear = |file: &Path| {
+                std::fs::create_dir_all(&aside).ok()?;
+                let copy = aside.join("track.wav");
+                studio.copy_to_hear(file, &copy).then_some(copy)
+            };
+            let maker = codex::Maker {
+                model: fitting.model.as_deref(),
+                effort: fitting.effort.as_deref(),
+                hear: (crew.second_look && fitting.hears).then_some(&hear as codex::Hear<'_>),
+            };
+            let made = codex::make_music(&track, &maker, &shop.0, stop).map_err(api_error)?;
+            let bytes =
+                std::fs::read(made.file).map_err(|_| fail("music_failed", "no track came"))?;
+            (bytes, None, made.piece)
         };
         let name = studio
             .store_music(&track_name(&order.name, who), &bytes)
@@ -1026,7 +1049,7 @@ pub(crate) fn start_music(app: &AppHandle, order: MusicOrder) -> Result<u32, Api
         studio.keep_recipe(
             &name,
             &Recipe {
-                brief: track.brief,
+                brief: piece.unwrap_or(track.brief),
                 seed: track.seed,
                 plan,
             },
@@ -1059,7 +1082,21 @@ fn track_order(order: &MusicOrder, like: Option<&Recipe>) -> TrackOrder {
         peak: order.peak,
         sections: order.sections.clone(),
         seed,
+        again: like.is_some(),
+        ..TrackOrder::default()
     }
+}
+
+/// The music this film had so far, in the words it was made from.
+fn earlier_music(studio: &Studio, film: &str) -> Vec<String> {
+    let mut pieces: Vec<String> = studio
+        .music_files()
+        .iter()
+        .filter(|name| studio.music_origin(name, Some(film)) == Origin::ThisFilm)
+        .filter_map(|name| Some(studio.recipe_of(name)?.brief))
+        .collect();
+    pieces.drain(..pieces.len().saturating_sub(4));
+    pieces
 }
 
 // ---- Signing in and working in the helper's own window

@@ -197,18 +197,24 @@ impl Studio {
         let Some((mix, _)) = self.film_mix(session)? else {
             return Ok(false);
         };
-        let done = quiet_command(&self.places().ffmpeg)
-            .args(["-v", "error", "-nostdin", "-y", "-i"])
-            .arg(&mix)
-            .args(["-map_metadata", "-1", "-ac", "1", "-ar", "24000"])
-            .args(["-c:a", "pcm_s16le", "-f", "wav"])
-            .arg(to)
-            .status();
-        if done.is_ok_and(|s| s.success()) {
+        if self.copy_to_hear(&mix, to) {
             Ok(true)
         } else {
             Err(VideoError::Failed("FFmpeg could not mix the sound".into()))
         }
+    }
+
+    /// A small copy of a sound in one channel, for a model that can hear. Says
+    /// whether it worked.
+    pub fn copy_to_hear(&self, sound: &Path, to: &Path) -> bool {
+        quiet_command(&self.places().ffmpeg)
+            .args(["-v", "error", "-nostdin", "-y", "-i"])
+            .arg(sound)
+            .args(["-map_metadata", "-1", "-ac", "1", "-ar", "24000"])
+            .args(["-c:a", "pcm_s16le", "-f", "wav"])
+            .arg(to)
+            .status()
+            .is_ok_and(|s| s.success())
     }
 
     /// Music, sounds and accents of the film mixed into one file.

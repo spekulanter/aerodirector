@@ -2036,6 +2036,11 @@ brief: string; seconds: number;
  */
 peak: number | null;
 /**
+ * Where in the film the track begins, in milliseconds, when its maker
+ * should know in words what the film shows.
+ */
+follow_ms: number | null;
+/**
  * A track made earlier; the rest then says what should be different.
  */
 like: string | null; name: string;

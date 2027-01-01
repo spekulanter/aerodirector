@@ -6,8 +6,12 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 
 ### Pridané
 - **Ľubovoľné nástroje dokopy.** Pri novej hudbe vyberieš, koľko nástrojov chceš: celý orchester, husle, čelo, zbor, harfu, elektrickú gitaru, hlboký bas, veľké bubny a ďalšie. Platí to pre GPT, ElevenLabs aj pre appku.
+- **Hudba podľa záberov.** GPT aj ElevenLabs vedia, čo je vo filme kedy vidieť, a podľa toho hudbu stavajú. Odchádza len krátky opis záberov, nie obrázky, a dá sa to vypnúť.
+- **Osem nových žánrov:** orchester s elektronikou, moderná klasika, indie s gitarami, lo-fi, afro house, hip-hop, latino a mestský jazz. Spolu ich je 22.
+- **Model aj dôkladnosť pre hudbu** si vyberieš v nastaveniach, rovnako ako pre réžiu.
 
 ### Zmenené
+- **GPT hudbu naozaj skladá.** Predtým len odovzdal opis zvukovému nástroju. Teraz najprv vymyslí vlastnú melódiu, harmóniu, nástroje aj stavbu skladby, vyhne sa tomu, čo už film mal, a model, ktorý počuje, si výsledok vypočuje. Keď ho niečo zreteľne kazí, spraví ho ešte raz.
 - **Hudba od appky je zakaždým iná.** Predtým mala na každú náladu len jeden sled akordov a stále tých istých päť nástrojov. Teraz skladá deväť druhov hudby: orchester, gitary, house, klavír so sláčikmi, veľké bubny, chillout, flautu s harfou, synthwave a vzdušnú. Má nové nástroje aj bicie, vlastné melódie a nástup presne na najkrajší záber.
 - **Nová hudba bez výberu príde v inom žánri** než skladby, ktoré už film má. Platí to aj pre GPT a ElevenLabs.
 - **GPT a ElevenLabs majú voľnejšie ruky.** Zadanie im povoľuje akékoľvek nástroje a žánre, a keď si vyberieš zbor, smie znieť aj ten.

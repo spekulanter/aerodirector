@@ -98,6 +98,9 @@ pub struct MusicWish {
     pub seconds: u32,
     /// Second of the high point.
     pub peak: Option<u32>,
+    /// Where in the film the track begins, in milliseconds, when its maker
+    /// should know in words what the film shows.
+    pub follow_ms: Option<u32>,
     /// A track made earlier; the rest then says what should be different.
     pub like: Option<String>,
     pub name: String,
@@ -360,6 +363,7 @@ pub fn crew_music(app: tauri::AppHandle, wish: MusicWish) -> Result<u32, ApiErro
             seconds: wish.seconds,
             peak: wish.peak,
             sections: Vec::new(),
+            follow_ms: wish.follow_ms,
             like: wish.like,
             name: wish.name,
         },
@@ -425,6 +429,7 @@ mod tests {
             brief: String::new(),
             seconds: 60,
             peak: Some(40),
+            follow_ms: None,
             like: None,
             name: "Jar".into(),
             by_app: false,
