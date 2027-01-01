@@ -2,12 +2,17 @@
 
 Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)“ za dátumom vydá verziu, ktorú appka sama neponúka.
 
-## [Nevydané]
+## [0.5.2] - 2027-01-01
 
 ### Pridané
 - **Štyri závery s Mini 4 Pro** v 4K: Z objektívu, Kufrík, Pristátie a Do západu.
+- **Rýchlosť prehrávania 1×, 2×, 4× a 8×** pri čase pod obrazom, v Rýchlom strihu aj v Štúdiu. Na klávesnici L zrýchli, J spomalí a K zastaví. Od 4× hrá film bez zvuku. Hotové video sa tým nemení.
+- **Nová hudba s nastaveniami.** V Štúdiu pod Hudba je vľavo karta **Zložiť novú**: kto skladá, žáner, nálada, tempo, nástroje, priebeh aj vlastné slová. Čo nevyberieš, to ostane na skladateľovi, dĺžka a vrchol idú podľa filmu. Skladať vie aj samotná appka, hneď a zadarmo.
+- **Hudby si daj zložiť, koľko chceš.** Všetky skladby filmu ostanú v zozname **Hudba tohto filmu**. Klikom si ich vypočuješ a jedným tlačidlom vymeníš celú hudbu za inú, hlasitosť pritom ostane. V Rýchlom strihu sa dá vymeniť len hudba a strihy nechať tak.
 
 ### Zmenené
+- **Časová os sa ovláda kolieskom myši.** Alt a koliesko približuje presne tam, kde je kurzor, samotné koliesko posúva doľava a doprava a stlačeným kolieskom os chytíš a potiahneš. Klávesy + a − približujú pri prehrávači, Shift+Z ukáže celý film. Pri prehrávaní ide os s filmom.
+- **Nový film začína s vlastnou hudbou od nuly.** Skladby a zvuky vyrobené pre iné filmy sa doň už nemiešajú, nájdeš ich dole pod **Z iných filmov**. Tvoje vlastné skladby vidíš všade. Platí to aj pre AI.
 - **Intro a záver sa vloží rýchlejšie, keď má počítač veľa práce.** Appka naň už nečaká za ostatnými programami a hore ukáže, že ho práve pripravuje.
 
 ## [0.5.1] - 2026-12-31
