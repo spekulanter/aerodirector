@@ -13,6 +13,7 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 - **Sedemnásť nových druhov hudby:** Let a drop (tichý úvod, chvíľa ticha a potom pumpujúce basy), phonk, športová, severská, keltská, zbor a organ, trailerová, melodické techno, downtempo, funk a disco, reggae, orientálna, flamenco, balkánska dychovka, americana, filmový valčík a hravá. Spolu ich je 39.
 - **Galéria štýlov.** V novom filme ťa v strede obrazovky privítajú veľké karty štýlov s popisom, rozdelené na pokojné, filmové, svieže a akčné. Keď po karte prejdeš myšou, tvoje zábery sa na nej striedajú v rytme a farbách štýlu.
 - **Štýly aj v Štúdiu.** Nová karta Štýly vľavo vie všetko čo Rýchly strih: štýl, dĺžku, hudbu, tempo, efekty, intro, záver, titulok aj tlačidlo na zloženie filmu.
+- **Štyri závery s Fimi X8 SE** v 4K: Z objektívu, Kufrík, Pristátie a Do západu. Závery tak majú všetky drony.
 - **Štýl FPV let.** Film otvorí jeden dlhý pokojný let s názvom, obraz na pol sekundy stmavne a prvý strih padne presne na úder hudby. Potom ide záber na každý takt a koniec patrí dlhým letom a miestu, kde film začal.
 - **Skokový strih.** Ten istý záber na údery hudby dva- až trikrát poskočí dopredu. Nájdeš ho v Štúdiu medzi hotovými efektmi a vie ho použiť aj AI.
 - **Tma pred strihom.** Nový efekt: záber na konci zhasne a ďalší strih viac udrie.
