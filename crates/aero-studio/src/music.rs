@@ -7,6 +7,7 @@ use aero_media::runner::quiet_command;
 use aero_music::{
     Score,
     beats::{BEAT_SAMPLE_RATE, Expected, Rhythm, expected_rhythm, known_rhythm, silent_parts},
+    refit::Bars,
 };
 use aero_planner::Beats;
 use aero_render::{BackgroundMusicSpec, RenderGraph};
@@ -358,8 +359,29 @@ impl Studio {
     }
 
     fn heard_file(&self, path: &Path) -> PathBuf {
-        let name = format!("{}-2.json", file_fingerprint(path));
+        self.cached_about(path, "2")
+    }
+
+    pub(crate) fn cached_about(&self, path: &Path, what: &str) -> PathBuf {
+        let name = format!("{}-{what}.json", file_fingerprint(path));
         self.places.cache.join("rhythm").join(name)
+    }
+
+    /// What the bars of a track sound like; only needed when its length has to
+    /// change, so it is found out then and remembered.
+    pub(crate) fn bars_of(&self, path: &Path) -> Option<Bars> {
+        let store = self.cached_about(path, "bars-1");
+        let known = std::fs::read(&store).ok();
+        if let Some(bars) = known.and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
+            return Some(bars);
+        }
+        let rhythm = self.rhythm_of(path);
+        let bars = Bars::listen(&self.samples_of(path)?, rhythm.as_ref())?;
+        if let Ok(text) = serde_json::to_vec(&bars) {
+            // Only a cache.
+            let _ = std::fs::write(&store, text);
+        }
+        Some(bars)
     }
 
     /// Play a score and save it in the library. Its beats, and its high point

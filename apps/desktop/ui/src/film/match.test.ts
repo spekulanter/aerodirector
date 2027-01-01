@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { NO_ADJUST } from '../player/grade.ts';
-import { heroAt, matchCuts } from './match.ts';
+import { heroAt, matchCuts, offBeat } from './match.ts';
 import { filmFrames, placed } from './model.ts';
 import type { Clip, Film, Shot, Track, Video } from './model.ts';
 import { PLAIN } from './sounds.ts';
@@ -69,4 +69,17 @@ test('an opening keeps its end, and without music nothing moves', () => {
   const withHero = { ...opened, clips: opened.clips.map((c) => (c.id === 'c2' ? { ...c, shot: 'S2' } : c)) };
   assert.equal(Math.round(heroAt(withHero, video, shot)!), 2133);
   assert.equal(heroAt(opened, video, shot), undefined);
+});
+
+test('cuts beside the beats are noticed only when the music was fitted', () => {
+  const before = film([clip('c1', 60), clip('c2', 60), clip('c3', 60)]);
+  const longer = film([clip('c1', 60), clip('c4', 64), clip('c2', 60), clip('c3', 60)]);
+  // Without a join nothing was fitted.
+  assert.equal(offBeat(before, longer, [track], video), false);
+  const join = { at: 4000, file: 'a.wav', start: 2000, blend: 70, joined: true };
+  const fitted = { ...longer, music: { ...longer.music!, shape: { ...PLAIN, parts: [join] } } };
+  assert.equal(offBeat(before, fitted, [track], video), true);
+  // Cuts that never stood on beats do not have to.
+  assert.equal(offBeat(film([clip('c1', 52), clip('c2', 67), clip('c3', 60)]), fitted, [track], video), false);
+  assert.equal(offBeat(fitted, fitted, [track], video), false);
 });

@@ -2,6 +2,7 @@
 // whole frames of the film; positions in a video are whole frames of that
 // video. Seconds appear only in texts.
 
+import type { MusicFollow } from '../bindings.ts';
 import type { ColorAdjust, Look } from '../player/grade.ts';
 import type { Effect, Motion, Transition } from '../player/stage.ts';
 
@@ -193,6 +194,9 @@ export interface MusicPart {
   start: number;
   /** How long both are heard together. */
   blend: number;
+  /** The app made this cut so that the music lasts as long as the film. It
+   * belongs to the part before it. */
+  joined?: boolean;
 }
 
 export interface VolumePoint {
@@ -210,6 +214,10 @@ export interface MusicShape {
   /** Null leaves it to the app. */
   fadeIn: number | null;
   fadeOut: number | null;
+  /** The music stays as it is when the film gets longer or shorter. */
+  fixed?: boolean;
+  /** What the engine goes by when it fits the music; handed back untouched. */
+  follow?: MusicFollow | null;
 }
 
 /** Something that happens at a frame of a video, the air of a shot, or a

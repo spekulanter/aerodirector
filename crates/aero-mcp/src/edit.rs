@@ -95,6 +95,8 @@ pub struct Step {
     pub fade_in: Option<Seconds>,
     /// Closing fade in seconds.
     pub fade_out: Option<Seconds>,
+    /// Music: false leaves its length as it is when the film changes.
+    pub follow_film: Option<bool>,
     pub text: Option<String>,
     pub subtitle: Option<String>,
     /// Title style: cinematic, elegant, bold or caption.
@@ -1051,6 +1053,7 @@ impl Desk<'_> {
             Ok(MusicShape {
                 fade_in_ms: fade(step.fade_in, shape.fade_in_ms)?,
                 fade_out_ms: fade(step.fade_out, shape.fade_out_ms)?,
+                fixed: step.follow_film.map_or(shape.fixed, |follows| !follows),
                 ..shape
             })
         };

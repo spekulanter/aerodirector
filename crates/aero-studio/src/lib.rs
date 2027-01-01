@@ -11,6 +11,7 @@ mod cards;
 mod catalogue;
 mod checks;
 mod colours;
+mod follow;
 mod footage;
 mod graphics;
 mod inspire;

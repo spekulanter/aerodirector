@@ -376,6 +376,7 @@ fn sounds_and_the_shape_of_the_music_are_part_of_the_film() {
                 file_path: None,
                 start_ms: 0,
                 blend_ms: 300,
+                joined: false,
             }],
             ..MusicShape::default()
         },

@@ -1986,6 +1986,25 @@ export type MusicBand = "piano" | "orchestra" | "guitar" | "chill" | "house" | "
  * How strong the music is from its start to its end.
  */
 export type MusicCourse = "grows" | "even" | "strong"
+/**
+ * The app made the last part of the music as long as the film. From this it
+ * does so again after the next change, always from the music as it was meant
+ * and not from its own last try.
+ */
+export type MusicFollow = {
+/**
+ * The film ends with the end of the track.
+ */
+ends: boolean; homes: MusicHome[] }
+/**
+ * What was heard under a clip where a person, or a whole new film, put the
+ * music.
+ */
+export type MusicHome = { clip_id: string;
+/**
+ * Place in the track at which the clip began, and for how long it went on.
+ */
+track_ms: number; long_ms: number }
 export type MusicInstrument = "orchestra" | "piano" | "electric_piano" | "strings" | "violin" | "cello" | "guitar" | "electric_guitar" | "harp" | "flute" | "brass" | "choir" | "synths" | "bass" | "marimba" | "drums" | "epic_drums" | "no_drums"
 export type MusicMood = "calm" | "joyful" | "tender" | "grand" | "tense" | "mysterious"
 export type MusicOption = { id: string; name: string;
@@ -2013,7 +2032,12 @@ start_ms?: number;
 /**
  * How long the music before it and this one are heard together.
  */
-blend_ms?: number }
+blend_ms?: number;
+/**
+ * The app made this cut so that the music lasts as long as the film. It
+ * only goes on in the part before it, at another bar.
+ */
+joined: boolean }
 export type MusicSettings = { has_elevenlabs_key: boolean; local_url: string;
 /**
  * The local server answered `/health` just now.
@@ -2035,7 +2059,11 @@ volume: VolumePoint[]; muffled: Muffled[];
 /**
  * `None` leaves it to the app.
  */
-fade_in_ms?: number | null; fade_out_ms?: number | null }
+fade_in_ms?: number | null; fade_out_ms?: number | null;
+/**
+ * The music stays as it is when the film gets longer or shorter.
+ */
+fixed: boolean; follow?: MusicFollow | null }
 export type MusicTempo = "slow" | "steady" | "lively"
 export type MusicWish = {
 /**

@@ -1,4 +1,4 @@
-import { Copy, Play, Scissors, Sparkles, Trash2 } from 'lucide-react';
+import { Copy, Play, Ruler, Scissors, Sparkles, Trash2 } from 'lucide-react';
 import type { Tie } from '../bindings.ts';
 import type { MusicOrder } from '../ai/MusicForm.tsx';
 import { composer, useCrew } from '../ai/crew.tsx';
@@ -7,6 +7,7 @@ import { useFilm } from '../film/FilmProvider.tsx';
 import { filmFrames, milliseconds, musicSpan, toFrames } from '../film/model.ts';
 import type { FilmMusic, FilmSound } from '../film/model.ts';
 import {
+  addedTo,
   changePart,
   changeSound,
   heard,
@@ -30,6 +31,14 @@ import { Button, Pick, Slider } from '../ui/parts.tsx';
 const secondsOf = (tenths: number) => `${(tenths / 10).toFixed(1).replace('.', ',')} s`;
 const SILENCE = '';
 
+/** What the app did to the track so that it lasts as long as the film. */
+function fitText(added: number, joins: number): string {
+  if (joins === 0) return 'Keď film predĺžiš alebo skrátiš, hudba sa prispôsobí sama.';
+  const where = joins === 1 ? 'Spoj je na hranici' : joins < 5 ? `${joins} spoje sú na hraniciach` : `${joins} spojov je na hraniciach`;
+  const what = added > 0 ? `Predĺžená o ${added} s.` : added < 0 ? `Skrátená o ${-added} s.` : 'Upravená podľa záberov.';
+  return `${what} ${where} taktov.`;
+}
+
 /** One stretch of the music, and what holds for all of it. */
 export function MusicPanel({ music, index, onMusic }: { music: FilmMusic; index: number; onMusic: (order: MusicOrder) => void }) {
   const { film, video, tracks, apply, cut } = useFilm();
@@ -46,6 +55,10 @@ export function MusicPanel({ music, index, onMusic }: { music: FilmMusic; index:
   const track = tracks.find((t) => t.file === here.file);
   const set = (label: string, change: (music: FilmMusic) => FilmMusic) =>
     apply(label, (f) => f.music && { ...f, music: change(f.music) }, { join: true });
+  const fixed = music.shape.fixed === true;
+  const added = Math.round(addedTo(here) / 1000);
+  const silent = track ? Math.round((here.to - here.from - addedTo(here) - (track.milliseconds - here.start)) / 1000) : 0;
+  const part = { from: Math.round(here.from), to: Math.round(here.to) };
   const most = track ? Math.max(0, track.milliseconds - (here.to - here.from)) : 0;
   const { fadeIn, fadeOut, volume } = music.shape;
   // Without an own length the music ends together with the picture.
@@ -74,6 +87,35 @@ export function MusicPanel({ music, index, onMusic }: { music: FilmMusic; index:
             set('Úsek hudby', (m) => playIn(m, here.index, file === SILENCE ? null : file, start));
           }}
         />
+        {here.file !== null && (
+          <div className="fit-film">
+            <label className="switch">
+              <input
+                type="checkbox"
+                checked={!fixed}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  set('Dĺžka hudby', (m) => ({ ...m, shape: { ...m.shape, fixed: !on } }));
+                }}
+              />
+              <span>
+                Dĺžka podľa filmu
+                <small>
+                  {fixed
+                    ? silent > 1
+                      ? `Skladba skončí ${silent} s pred koncom filmu.`
+                      : 'Hudba ostane, ako je, aj keď sa film zmení.'
+                    : fitText(added, here.pieces.length - 1)}
+                </small>
+              </span>
+            </label>
+            {!fixed && added >= 8 && maker && madeHere(here.file) && (
+              <Button tone="ai" icon={<Ruler />} onClick={() => onMusic({ like: here.file ?? '', fit: true, ...(only ? {} : { part }) })}>
+                Zložiť na mieru
+              </Button>
+            )}
+          </div>
+        )}
         {most > 1000 && (
           <Slider
             label="Hrá od miesta v skladbe"
@@ -162,7 +204,7 @@ export function MusicPanel({ music, index, onMusic }: { music: FilmMusic; index:
           <Button
             tone="ai"
             icon={<Sparkles />}
-            onClick={() => onMusic(only ? {} : { part: { from: Math.round(here.from), to: Math.round(here.to) } })}
+            onClick={() => onMusic(only ? {} : { part })}
           >
             {only ? 'Zložiť novú' : 'Zložiť nový úsek'}
           </Button>
@@ -171,7 +213,7 @@ export function MusicPanel({ music, index, onMusic }: { music: FilmMusic; index:
               onClick={() =>
                 onMusic({
                   like: here.file ?? '',
-                  ...(only ? {} : { part: { from: Math.round(here.from), to: Math.round(here.to) } }),
+                  ...(only ? {} : { part }),
                 })
               }
             >

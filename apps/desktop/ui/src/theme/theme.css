@@ -658,6 +658,10 @@ html.next #storage-calc-root { display: none; }
 .music-part.silent { background: repeating-linear-gradient(-45deg, #14191a 0 6px, #191f20 6px 12px); }
 .music-part.chosen { box-shadow: inset 0 0 0 2px var(--accent); }
 .music-part .wave path { fill: #2f5f54; }
+.music-part .piece { position: absolute; top: 0; bottom: 0; }
+.fit-film { display: grid; gap: 10px; }
+/* Where the app joined the track: to be found, not to be noticed. */
+.music-part .piece + .piece::before { content: ''; position: absolute; inset: 0 auto 0 0; border-left: 1px dashed rgb(185 217 208 / 45%); }
 .music-part > em { position: absolute; inset: 0 auto 0 0; background: linear-gradient(to top right, transparent 49.5%, rgb(185 217 208 / 16%) 50.5%); }
 .music-part > span { position: absolute; left: 9px; right: 6px; bottom: 5px; font-size: 13px; line-height: 1.15; color: #b9d9d0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .beat { position: absolute; bottom: 0; width: 1px; height: 6px; background: rgb(255 255 255 / 22%); pointer-events: none; }

@@ -895,7 +895,9 @@ impl AeroMcp {
         let mut value = json!({});
         self.host.run(&mut |session| {
             let before = session.revision_state().revision;
-            let after = ready.put(session, before).map_err(|e| e.to_string())?;
+            let after = ready
+                .put(&studio, session, before)
+                .map_err(|e| e.to_string())?;
             value["revision"] = json!(after.0);
             value["seconds"] = crate::view::film_seconds(session);
             Ok(Outcome {
@@ -1017,7 +1019,7 @@ impl AeroMcp {
             value["dry_run"] = json!(true);
         } else {
             self.host.run(&mut |session| {
-                let revision = ready.put_film(session, base.revision, &plan, false).map_err(|e| {
+                let revision = ready.put_film(&studio, session, base.revision, &plan, false).map_err(|e| {
                     format!("{e}. Nothing was changed. If clips are protected, tell the person; edit_film can still change the others.")
                 })?;
                 value["revision"] = json!(revision.0);
@@ -1201,9 +1203,11 @@ impl AeroMcp {
             // An opening may end in a lens where the first shot appears.
             let arranged = |s: &ProjectSession| s.arrangement().map_err(|e| e.to_string());
             let mut whole = arranged(&trial)?;
-            let whole = studio
-                .begin_in_lens(&trial, &arranged(session)?, &mut whole)
-                .then_some(whole);
+            let before = arranged(session)?;
+            let in_lens = studio.begin_in_lens(&trial, &before, &mut whole);
+            // The music stays as long as the film.
+            let fitted = studio.fit_music(&trial, Some(&before), &mut whole);
+            let whole = (in_lens || fitted).then_some(whole);
             if let Some(film) = &whole {
                 let at = trial.revision_state().revision;
                 trial

@@ -175,6 +175,7 @@ fn music_is_cut_blended_and_silenced() {
         file_path: file.map(Into::into),
         start_ms,
         blend_ms,
+        joined: false,
     };
     let music = BackgroundMusicSpec {
         file_path: "a.mp3".into(),
@@ -295,6 +296,7 @@ fn the_mix_sounds_as_planned() {
                 file_path: None,
                 start_ms: 0,
                 blend_ms: 0,
+                joined: false,
             }],
             volume: vec![VolumePoint {
                 at_ms: 0,

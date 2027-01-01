@@ -834,7 +834,10 @@ fn arrange(
         person(&mut changed)?;
         let mut result = changed.arrangement()?;
         let before = project.session.arrangement()?;
-        let revision = if studio.begin_in_lens(&changed, &before, &mut result) {
+        let in_lens = studio.begin_in_lens(&changed, &before, &mut result);
+        // The music stays as long as the film.
+        let fitted = studio.fit_music(&changed, Some(&before), &mut result);
+        let revision = if in_lens || fitted {
             project
                 .session
                 .arrange_by_program(expected_revision, &result)?
@@ -993,7 +996,7 @@ pub async fn film_make(app: AppHandle, wish: FilmWish) -> Result<FilmScreen, Api
         with_project(&state, |project| {
             let before = Left::of(&project.session)?;
             let revision = ready
-                .put_film(&mut project.session, base.revision, &plan, true)
+                .put_film(&studio, &mut project.session, base.revision, &plan, true)
                 .map_err(|e| match e {
                     FilmApplyError::Session(e) => e.into(),
                     FilmApplyError::Film(e) => fail("make_failed", e.to_string()),
@@ -1027,11 +1030,12 @@ pub async fn film_edges(
         };
         let state = app.state::<AppState>();
         let rate = with_project(&state, |p| Ok(p.session.sequence_settings().0))?;
-        let ready = mcp::studio(&app)?
+        let studio = mcp::studio(&app)?;
+        let ready = studio
             .ready_edges(&order, rate)
             .map_err(|e| fail("intro_failed", e))?;
         with_project(&state, |project| {
-            if ready.put(&mut project.session, expected_revision)? != expected_revision {
+            if ready.put(&studio, &mut project.session, expected_revision)? != expected_revision {
                 autosave(project)?;
             }
             allow_videos(&app, &project.session);

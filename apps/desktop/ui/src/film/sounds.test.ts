@@ -8,6 +8,7 @@ import { remove } from './edit.ts';
 import type { Clip, Film, FilmMusic, FilmSound, SoundPlace, Track, Video } from './model.ts';
 import type { AccentItem } from './sounds.ts';
 import {
+  addedTo, changePart,
   addAccent, addBreath, addPoint, beatFrames, cutMusic, cutMusicAt, dropPoint, followCuts, heard, isMuffled, isPlain, joinPart, levelAt, moveCut, movePoint, moveSound,
   PLAIN, placeAt, played, playIn, playingAt, putPart, setLevel, setMuffled, stretches, stretchSound,
 } from './sounds.ts';
@@ -190,4 +191,29 @@ test('the music holds its breath for one bar before a drop', () => {
   assert.equal(followCuts(made, { ...made, name: 'Iný' }, video).music, made.music);
   // Nothing to hold before the first cut comes too soon.
   assert.equal(addBreath({ ...long, clips: [clip('c1', { frames: 12 }), clip('c2')] }, video, tracks, items, 'c2'), null);
+});
+
+test('joins of the app belong to the stretch they are in', () => {
+  const join = (at: number, start: number) => ({ at, file: 'a.mp3', start, blend: 70, joined: true });
+  // The track goes back by four seconds and later leaves out one.
+  const fitted: FilmMusic = { ...music(), shape: { ...PLAIN, parts: [join(6000, 6000), join(9000, 10_000)] } };
+  const [one, ...none] = stretches(fitted, 12_000);
+  assert.deepEqual([none.length, one!.from, one!.to, one!.pieces.map((p) => p.start)], [0, 0, 12_000, [4000, 6000, 10_000]]);
+  assert.equal(addedTo(one!), 4000 - 1000);
+  // A cut of the person parts it; what is heard stays.
+  const cut = cutMusic(fitted, 7000)!;
+  assert.deepEqual(stretches(cut, 12_000).map((s) => [s.index, s.pieces.length]), [[0, 2], [1, 2]]);
+  assert.deepEqual(playingAt(cut, 10_000), playingAt(fitted, 10_000));
+  // Cutting where the app has cut makes that cut the person's.
+  assert.deepEqual(stretches(cutMusic(fitted, 6040)!, 12_000).map((s) => s.from), [0, 6000]);
+  // Something else in the second stretch leaves the first one alone.
+  const other = playIn(cut, 1, 'b.mp3');
+  assert.deepEqual(stretches(other, 12_000).map((s) => [s.file, s.pieces.length]), [['a.mp3', 2], ['b.mp3', 1]]);
+  assert.deepEqual(changePart(fitted, 0, { start: 0 }).shape.parts, []);
+  // A moved cut may pass joins; on both sides the same is heard.
+  const moved = moveCut(cut, 1, 9500);
+  assert.deepEqual(playingAt(moved, 10_000), playingAt(cut, 10_000));
+  assert.deepEqual(stretches(moved, 12_000).map((s) => [s.from, s.pieces.length]), [[0, 2], [9500, 1]]);
+  assert.equal(stretches(joinPart(cut, 1), 12_000).length, 1);
+  assert.equal(remove({ ...film(), music: fitted }, ['m0']).music, null);
 });

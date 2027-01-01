@@ -54,6 +54,15 @@ export interface Matched {
   beats: number;
 }
 
+/** Whether cuts that stood on beats are beside them now, because the music was
+ * fitted to another length of the film. */
+export function offBeat(before: Film, after: Film, tracks: Track[], video: Find): boolean {
+  const joins = (f: Film) => JSON.stringify(f.music?.shape.parts.filter((p) => p.joined));
+  if (before.music?.file !== after.music?.file || joins(before) === joins(after)) return false;
+  const [was, now] = [matchCuts(before, tracks, video, true), matchCuts(after, tracks, video)];
+  return was.cuts > 0 && (was.onBeat - was.moved) * 2 > was.cuts && now.moved > 0;
+}
+
 /** Move the cuts onto the nearest beats of the music. The film stays as long
  * as it is, its opening and closing stay as they are. `all` moves the cuts of
  * clips the person made, too. */

@@ -20,7 +20,7 @@ Send all steps of one idea in one call. Either every step happens (one undo) or 
 | match | brings the light and colours of the clips together; takes no more | clip (only this one), like (the clip the others follow; without it the most usual one), strength (0 to 100, usually 85) |
 | finish | any of grain, vignette, look_strength (0 to 100), bars: none, wide, cinema, fade_in, fade_out (seconds) | |
 | title | text (or saved) | saved: a title of the person, by its text; clip (change this title), at, seconds, subtitle, style, place, animation, keys, font, size (50 to 250 percent), color, decor, note, rows, x and y (percent) |
-| music | file from list_music, or "none" | volume_db, start (seconds into the track), fade_in, fade_out |
+| music | file from list_music, or "none" | volume_db, start (seconds into the track), fade_in, fade_out, follow_film (false: its length is not fitted to the film) |
 | music_part | at, file from list_music or "none" for silence | seconds (without it to the next cut), start (seconds into the track), blend (default 0.3) |
 | music_volume | at, volume_db (added to the level of the music, 0 is as it was) | seconds (without it to the end), blend (default 0.5) |
 | music_muffle | at, seconds | muffled: false lets the music out again |

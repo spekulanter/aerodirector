@@ -125,7 +125,7 @@ export function remove(film: Film, ids: string[]): Film {
   const cuts = ids.map(stretchOf).filter((i) => i >= 0).sort((a, b) => b - a);
   return {
     ...film,
-    music: cuts.reduce((music, i) => music && (music.shape.parts.length === 0 ? null : joinPart(music, i)), film.music),
+    music: cuts.reduce((music, i) => music && (music.shape.parts.every((p) => p.joined) ? null : joinPart(music, i)), film.music),
     // An accent goes with its cut.
     sounds: film.sounds.filter((s) => !ids.includes(s.id) && !(s.place.kind === 'cut' && ids.includes(s.place.clip))),
     clips: firstWithoutTransition(film.clips.filter((c) => !ids.includes(c.id))),

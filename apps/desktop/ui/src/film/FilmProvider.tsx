@@ -13,7 +13,7 @@ import type { Engine, Ideas, Mix, Screen, Shelf } from './engine.ts';
 import { useFetching } from './fetching.ts';
 import type { Fetching } from './fetching.ts';
 import { linkShots } from './fromEngine.ts';
-import { heroAt, matchCuts } from './match.ts';
+import { heroAt, matchCuts, offBeat } from './match.ts';
 import { clipAt, filmFrames, milliseconds, musicSpan } from './model.ts';
 import { cutMusicAt, followCuts, needsMix, pasteSounds, putPart, stretches } from './sounds.ts';
 import type { AccentItem, SoundItem } from './sounds.ts';
@@ -458,6 +458,17 @@ export function FilmProvider({
     },
     [desk, video, apply],
   );
+
+  // The music goes on under a new shot in whole bars; the cuts behind it may
+  // stand beside its beats then.
+  const heardLast = useRef(desk.truth.film);
+  const { film: truth } = desk.truth;
+  useEffect(() => {
+    const before = heardLast.current;
+    heardLast.current = truth;
+    if (before === truth || !offBeat(before, truth, shelfNow.current, video)) return;
+    say({ text: 'Hudba sa prispôsobila filmu. Strihy môžu znova sadnúť na jej údery.', action: { text: 'Zladiť strihy', run: cutToBeats } });
+  }, [truth, video, cutToBeats]);
 
   // What the app tells, as long as this film is open.
   useEffect(() => {

@@ -515,9 +515,11 @@ impl ReadyEdges {
 
     /// Replace the film between its opening and closing by this one, as one undo
     /// step. Without `replace_own` a film with a person's own work stays and the
-    /// error says how much of it there is.
+    /// error says how much of it there is. Music that is too short for the film
+    /// is made as long as it is.
     pub fn put_film(
         &self,
+        studio: &Studio,
         session: &mut ProjectSession,
         expected: Rev,
         plan: &FilmPlan,
@@ -531,13 +533,22 @@ impl ReadyEdges {
         let mut film = self.around(session, plan.arrangement(), edges, true)?;
         film.sounds = settle_sounds(now.sounds, film.sounds);
         film.graphics = settle_graphics(now.graphics);
+        studio.fit_music(session, None, &mut film);
         Ok(session.arrange_by_program(expected, &film)?)
     }
 
     /// Put the opening and the closing around the film as it is now.
-    pub fn put(&self, session: &mut ProjectSession, expected: Rev) -> Result<Rev, SessionError> {
-        let (film, edges) = session.arrangement()?.without_edges(session.media_list());
-        let film = self.around(session, film, edges, false)?;
+    pub fn put(
+        &self,
+        studio: &Studio,
+        session: &mut ProjectSession,
+        expected: Rev,
+    ) -> Result<Rev, SessionError> {
+        let before = session.arrangement()?;
+        let (film, edges) = before.clone().without_edges(session.media_list());
+        let mut film = self.around(session, film, edges, false)?;
+        // An opening through the lens takes its flight from the first shot.
+        studio.fit_music(session, Some(&before), &mut film);
         session.arrange_by_program(expected, &film)
     }
 

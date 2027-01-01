@@ -20,7 +20,11 @@ export interface MusicOrder {
   like?: string;
   /** Only for this part of the music, in its milliseconds. */
   part?: Span;
+  /** The same music in the length that the film has now. */
+  fit?: boolean;
 }
+
+const SAME = 'The same melody, instruments, tempo and mood. Only the length and the place of the high point are new, so that it fits the film as it is now.';
 
 const MAKERS = {
   gpt: { longest: 180, about: 'Skladá ako skladateľ: vymyslí vlastnú melódiu, nástroje aj stavbu. Najviac 3 minúty, bez spevu. Využíva limit tvojho predplatného ChatGPT.', takes: 'Trvá to asi dve minúty, zatiaľ môžeš strihať ďalej.' },
@@ -188,7 +192,7 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
   const make = async () => {
     setBusy(true);
     const draw = own ? null : anyNumber();
-    const order = (turn: number, plays: typeof band) =>
+    const send = (turn: number, plays: typeof band) =>
       engine.music({
         genre: genre?.id ?? null,
         band: plays?.value ?? null,
@@ -196,7 +200,7 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
         tempo: choices.tempo,
         course: choices.course,
         instruments: choices.instruments,
-        brief: byApp ? '' : choices.brief,
+        brief: byApp ? '' : order.fit && !choices.brief.trim() ? SAME : choices.brief,
         seconds,
         // Music that is the same all the time has no high point.
         peak: choices.course === 'even' ? null : peak,
@@ -212,7 +216,7 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
     let ordered = 0;
     try {
       for (const plays of byApp ? await bands() : Array.from({ length: count }, () => undefined)) {
-        const job = await order(ordered, plays);
+        const job = await send(ordered, plays);
         // The others wait in the list to be compared.
         if (choices.use && ordered === 0) useWhenMade(job, part ?? null);
         ordered += 1;
@@ -244,7 +248,7 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
         {maker.about}
         {byApp && (hired ? ` Ako skutočná nahrávka znie ${nameOf(hired)}.` : ' Ako skutočná nahrávka znie hudba od GPT alebo ElevenLabs, pripojíš ich v nastaveniach.')}
       </p>
-      {wide && hired && earlier.length > 0 && (
+      {wide && hired && earlier.length > 0 && !order.fit && (
         <Pick
           label="Vychádzať z"
           value={like}
@@ -298,21 +302,25 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
           {band && <p className="hint">{band.about}</p>}
         </>
       )}
-      <Chips label="Nálada" options={MOODS} chosen={choices.mood ? [choices.mood] : []} onToggle={(value) => set({ mood: value === choices.mood ? null : value })} />
-      <div className="field">
-        <span>Tempo</span>
-        <Segment
-          label="Tempo"
-          value={choices.tempo ?? ANY}
-          options={TEMPOS.map((o) => (o.value === ANY && !genre ? { ...o, text: 'Hocijaké' } : o))}
-          onChange={(value) => set({ tempo: value === ANY ? null : value })}
-        />
-      </div>
-      <Chips label="Nástroje, koľko chceš" options={INSTRUMENTS} chosen={choices.instruments} onToggle={toggle} />
-      <Pick label="Priebeh" value={choices.course ?? ANY} options={COURSES} onChange={(value) => set({ course: value === ANY ? null : value })} />
+      {!order.fit && (
+        <>
+          <Chips label="Nálada" options={MOODS} chosen={choices.mood ? [choices.mood] : []} onToggle={(value) => set({ mood: value === choices.mood ? null : value })} />
+          <div className="field">
+            <span>Tempo</span>
+            <Segment
+              label="Tempo"
+              value={choices.tempo ?? ANY}
+              options={TEMPOS.map((o) => (o.value === ANY && !genre ? { ...o, text: 'Hocijaké' } : o))}
+              onChange={(value) => set({ tempo: value === ANY ? null : value })}
+            />
+          </div>
+          <Chips label="Nástroje, koľko chceš" options={INSTRUMENTS} chosen={choices.instruments} onToggle={toggle} />
+          <Pick label="Priebeh" value={choices.course ?? ANY} options={COURSES} onChange={(value) => set({ course: value === ANY ? null : value })} />
+        </>
+      )}
       {!byApp && (
         <label className="field">
-          <span>{like ? 'Čo má byť iné' : 'Vlastnými slovami, čokoľvek (nemusíš)'}</span>
+          <span>{order.fit ? 'Čo má byť ešte iné (nemusíš)' : like ? 'Čo má byť iné' : 'Vlastnými slovami, čokoľvek (nemusíš)'}</span>
           <textarea
             rows={2}
             maxLength={1200}

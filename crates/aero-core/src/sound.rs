@@ -11,8 +11,9 @@ use std::path::PathBuf;
 
 /// The longest film and the longest sound file that make sense here.
 const LONGEST_MS: u32 = 4 * 3_600_000;
-const MOST_PARTS: usize = 40;
+const MOST_PARTS: usize = 200;
 const MOST_POINTS: usize = 200;
+const MOST_HOMES: usize = 2_000;
 const MOST_SOUNDS: usize = 120;
 const MOST_NAME: usize = 80;
 /// Quietest and loudest level, in tenths of a decibel.
@@ -44,6 +45,10 @@ pub struct MusicPart {
     /// How long the music before it and this one are heard together.
     #[serde(default)]
     pub blend_ms: u32,
+    /// The app made this cut so that the music lasts as long as the film. It
+    /// only goes on in the part before it, at another bar.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub joined: bool,
 }
 
 /// A point of the volume curve. Between two points the level goes straight.
@@ -65,6 +70,30 @@ pub struct Muffled {
     pub to_ms: u32,
 }
 
+/// What was heard under a clip where a person, or a whole new film, put the
+/// music.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct MusicHome {
+    pub clip_id: ClipId,
+    /// Place in the track at which the clip began, and for how long it went on.
+    pub track_ms: u32,
+    pub long_ms: u32,
+}
+
+/// The app made the last part of the music as long as the film. From this it
+/// does so again after the next change, always from the music as it was meant
+/// and not from its own last try.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct MusicFollow {
+    /// The film ends with the end of the track.
+    pub ends: bool,
+    pub homes: Vec<MusicHome>,
+}
+
 /// What happens to the music in the course of the film. The default is one
 /// track from the start to the end at one level.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +113,11 @@ pub struct MusicShape {
     pub fade_in_ms: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fade_out_ms: Option<u32>,
+    /// The music stays as it is when the film gets longer or shorter.
+    #[serde(skip_serializing_if = "is_default")]
+    pub fixed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follow: Option<MusicFollow>,
 }
 
 impl MusicShape {
@@ -198,6 +232,12 @@ impl MusicShape {
                 .iter()
                 .all(|m| m.from_ms < m.to_ms && m.to_ms <= LONGEST_MS)
             && self.muffled.windows(2).all(|w| w[0].to_ms < w[1].from_ms)
+            && self.follow.as_ref().is_none_or(|f| {
+                f.homes.len() <= MOST_HOMES
+                    && f.homes
+                        .iter()
+                        .all(|h| h.track_ms <= LONGEST_MS && h.long_ms <= LONGEST_MS)
+            })
             && [self.fade_in_ms, self.fade_out_ms]
                 .into_iter()
                 .flatten()
@@ -247,6 +287,7 @@ impl Tune {
                 file_path,
                 start_ms,
                 blend_ms: blend,
+                joined: false,
             });
         };
         match file {
@@ -545,6 +586,7 @@ mod tests {
             file_path: None,
             start_ms: 0,
             blend_ms: 0,
+            joined: false,
         };
         for parts in [
             vec![part(0)],

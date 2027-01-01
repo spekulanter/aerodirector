@@ -16,6 +16,12 @@ When the film is cut already, give `follow: true` and the length from the end of
 {{genres}}
 Genre and template belong together: take a template from the list behind the genre, or a genre whose list has the template. Make the music first and cut the film to it: `make_music` with `peak` at about two thirds, `wait`, then `make_film` with the new file as `music`.
 
+## As long as the film
+
+You never have to make the music longer or shorter by hand. After every `edit_film`, `make_film` and `set_intro` the app plays whole bars of the track again or leaves some out, so that its ending is the ending of the film and every shot keeps the music it had. `get_project` shows such places as `joined_at`. They are on bar lines and hardly heard; do not cut the music there. After adding or removing shots the later cuts may be beside the beats: look at the beats in `look_at_film` and trim by a few frames where it matters.
+
+A track that has to last twice as long as it is, or more, repeats itself. Say so, and offer a new take in the right length: `make_music` with `like` and the new `seconds` and `peak`. `{"do":"music","follow_film":false}` leaves the music as it is, for a person who wants silence at the end or an exact place of a song.
+
 ## Music in the course of the film
 
 - Quieter or louder for a while: `{"do":"music_volume","at":20,"seconds":6,"volume_db":-8}`. Changes of 3 dB are felt, 10 dB is half as loud. `blend` is how long the change takes: 0.5 is quick, 2 is soft.

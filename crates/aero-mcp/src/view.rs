@@ -321,9 +321,16 @@ fn music_json(session: &ProjectSession) -> Result<Value, String> {
     });
     let shape = &music.shape;
     let begins = graph_of(session)?.map_or(0, |g| music_span(&g, session.media_list()).start);
-    if !shape.parts.is_empty() {
-        row["parts"] = shape
-            .parts
+    let (joins, parts): (Vec<_>, Vec<_>) = shape.parts.iter().partition(|p| p.joined);
+    if !joins.is_empty() {
+        // Bars played again or left out, so that it lasts as long as the film.
+        row["joined_at"] = joins.iter().map(|p| ms(begins + p.at_ms)).collect();
+    }
+    if shape.fixed {
+        row["fixed"] = json!(true);
+    }
+    if !parts.is_empty() {
+        row["parts"] = parts
             .iter()
             .map(|p| {
                 json!({

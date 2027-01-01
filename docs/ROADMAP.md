@@ -190,6 +190,11 @@ and an AI director that can do everything both can.
       each sampled on the person's own pictures in its colours and rhythm (`quick/Styles.tsx`). Later
       they are a row above the film. The Studio has the whole quick cut under "Štýly": both modes use
       the same wishes (`quick/Wishes.tsx`), so nothing can be had in one of them only.
+- [x] Music follows the film. After every change, whoever makes it, whole bars of the track are played
+      again or left out at places that sound alike, so that it ends with the film and every shot keeps
+      what was heard under it (`aero-music/src/refit.rs` finds the places, `aero-studio/src/follow.rs`
+      knows the film). Such cuts are marked `joined`; they belong to the part before them and are
+      always made from the music as it was meant, so many changes do not pile up.
 - [x] The person's own style, learnt from films they finished and from what they change (see
       [`AI_CONTROL.md`](AI_CONTROL.md)).
 - [x] A walk through each screen for the first time, a helper with a name on every part, how-to steps

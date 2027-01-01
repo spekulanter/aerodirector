@@ -228,3 +228,96 @@ async fn ideas_are_shown_and_change_nothing() {
     );
     ct.cancel();
 }
+
+/// A beat of 120 a minute under two chords that take turns, and a last one that
+/// dies away.
+fn song(path: &Path, seconds: u32) {
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg(format!(
+            "aevalsrc='(0.5*exp(-30*mod(t\\,0.5))*sin(2*PI*60*t)\
+             +0.2*sin(2*PI*if(lt(mod(t\\,4)\\,2)\\,220\\,330)*t))*min(1\\,({seconds}-t)/2)'\
+             :s=48000:d={seconds}"
+        ))
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(made.success());
+}
+
+/// Mean loudness in decibels from `from` on.
+fn loudness(path: &Path, from: u32) -> f64 {
+    let out = Command::new("ffmpeg")
+        .args(["-nostdin", "-ss", &from.to_string(), "-i"])
+        .arg(path)
+        .args(["-af", "volumedetect", "-f", "null", "-"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    let (_, rest) = text.split_once("mean_volume: ").expect("loudness");
+    rest.split(' ').next().unwrap().parse().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn music_is_as_long_as_the_film_after_every_change() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let host = real_host();
+    let places = host.studio.places().clone();
+    song(&places.music.join("pulz.wav"), 14);
+    let (uri, ct) = start(host.clone()).await;
+    let c = client(&uri).await;
+    let add = |shot: &str| json!({"do": "add", "shot": shot, "from": 0, "seconds": 4});
+    good(
+        &c,
+        "edit_film",
+        json!({"steps": [
+            add("S1-01"), add("S2-01"), add("S1-01"), {"do": "music", "file": "pulz.wav"},
+        ]}),
+    )
+    .await;
+    let film = good(&c, "get_project", json!({})).await;
+    assert!(film["music"]["joined_at"].is_null(), "{film}");
+
+    // Twice as long: it would be over after 14 seconds.
+    good(
+        &c,
+        "edit_film",
+        json!({"steps": [add("S2-01"), add("S1-01"), add("S2-01")]}),
+    )
+    .await;
+    let film = good(&c, "get_project", json!({})).await;
+    let music = &film["music"];
+    assert!(!music["joined_at"].as_array().unwrap().is_empty(), "{film}");
+    assert!(music["parts"].is_null(), "joins are no parts: {music}");
+    let session = host.session.lock().unwrap().clone().unwrap();
+    let (mix, _) = host.studio.film_sound(&session).unwrap().unwrap();
+    assert!(loudness(&mix, 20) > -30.0, "{}", loudness(&mix, 20));
+
+    // Back to the first length, and the music is as it was.
+    good(
+        &c,
+        "edit_film",
+        json!({"steps": [
+            {"do": "delete", "clip": "c4"}, {"do": "delete", "clip": "c5"}, {"do": "delete", "clip": "c6"},
+        ]}),
+    )
+    .await;
+    let film = good(&c, "get_project", json!({})).await;
+    assert!(film["music"]["joined_at"].is_null(), "{film}");
+
+    // Left alone, it is over when it is over.
+    good(
+        &c,
+        "edit_film",
+        json!({"steps": [
+            {"do": "music", "follow_film": false}, add("S2-01"), add("S1-01"), add("S2-01"),
+        ]}),
+    )
+    .await;
+    let film = good(&c, "get_project", json!({})).await;
+    assert_eq!(film["music"]["fixed"], json!(true));
+    assert!(film["music"]["joined_at"].is_null(), "{film}");
+    ct.cancel();
+}

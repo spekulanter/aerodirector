@@ -5,7 +5,7 @@
 
 import { edgesOf, filmFrames, milliseconds, musicSpan, placed, progress, sourceFrame } from './model.ts';
 import type { Accent } from '../bindings.ts';
-import type { Clip, Film, FilmMusic, FilmSound, MusicShape, Origin, Ramp, SoundPlace, Span, Title, Track, Video, VolumePoint } from './model.ts';
+import type { Clip, Film, FilmMusic, FilmSound, MusicPart, MusicShape, Origin, Ramp, SoundPlace, Span, Title, Track, Video, VolumePoint } from './model.ts';
 
 type Videos = (id: number) => Video | undefined;
 
@@ -126,9 +126,17 @@ export function isMuffled(shape: MusicShape, { from, to }: Span): boolean {
 
 // ---- Parts of the music
 
+/** A place of a track that plays on without a break. */
+export interface Piece {
+  /** Counted from where the music begins. */
+  from: number;
+  to: number;
+  start: number;
+}
+
 /** One stretch of the music: a file, or silence. */
 export interface Stretch {
-  /** 0 is the first track. */
+  /** 0 is the first track. Joins of the app do not count. */
   index: number;
   file: string | null;
   start: number;
@@ -136,21 +144,29 @@ export interface Stretch {
   from: number;
   to: number;
   blend: number;
+  /** More than one where the app joined the track to fit the film. */
+  pieces: Piece[];
 }
 
 export function stretches(music: FilmMusic, long: number): Stretch[] {
-  const parts = [{ at: 0, file: music.file as string | null, start: music.start, blend: 0 }, ...music.shape.parts];
-  return parts
-    .map((p, index) => ({
-      index,
-      file: p.file,
-      start: p.start,
-      blend: p.blend,
-      from: p.at,
-      to: Math.min(long, parts[index + 1]?.at ?? long),
-    }))
-    .filter((s) => s.from < long);
+  const parts: MusicPart[] = [{ at: 0, file: music.file, start: music.start, blend: 0 }, ...music.shape.parts];
+  const all: Stretch[] = [];
+  parts.forEach((p, index) => {
+    if (p.at >= long) return;
+    const piece = { from: p.at, to: Math.min(long, parts[index + 1]?.at ?? long), start: p.start };
+    const last = all.at(-1);
+    if (p.joined && last) {
+      last.pieces.push(piece);
+      last.to = piece.to;
+    } else all.push({ index: all.length, file: p.file, blend: p.blend, ...piece, pieces: [piece] });
+  });
+  return all;
 }
+
+/** How much of the track is played again to fill a stretch; less than nothing
+ * where some of it is left out. */
+export const addedTo = ({ pieces }: Stretch): number =>
+  pieces.slice(1).reduce((sum, p, i) => sum + pieces[i]!.start + pieces[i]!.to - pieces[i]!.from - p.start, 0);
 
 export interface Beat {
   /** Counted from where the music begins. */
@@ -164,9 +180,12 @@ export function beatsUnder(music: FilmMusic | null, tracks: Track[], long: numbe
   return stretches(music, long).flatMap((s) => {
     const track = tracks.find((t) => t.file === s.file);
     if (!track) return [];
-    return track.beats
-      .map((ms, i) => ({ ms: ms - s.start + s.from, bar: (i - track.firstBar) % 4 === 0 }))
-      .filter((b) => b.ms >= s.from && b.ms <= s.to);
+    return s.pieces.flatMap((p) =>
+      track.beats
+        .map((ms, i) => ({ ms: ms - p.start + p.from, bar: (i - track.firstBar) % 4 === 0 }))
+        // A beat on a join belongs to both sides of it.
+        .filter((b) => b.ms >= p.from && (p.to === s.to ? b.ms <= p.to : b.ms < p.to - 40)),
+    );
   });
 }
 
@@ -200,9 +219,12 @@ export function isStrongAfter(film: Film, tracks: Track[], ms: number): boolean 
 /** Cut the music without changing what is heard. */
 export function cutMusic(music: FilmMusic, at: number): FilmMusic | null {
   const ms = Math.round(at);
-  const near = [0, ...music.shape.parts.map((p) => p.at)].some((p) => Math.abs(p - ms) < 100);
-  if (near || ms <= 0) return null;
-  const parts = [...music.shape.parts, { at: ms, blend: 0, ...playingAt(music, ms) }].sort((a, b) => a.at - b.at);
+  const near = music.shape.parts.find((p) => Math.abs(p.at - ms) < 100);
+  if ((near && !near.joined) || ms < 100) return null;
+  // Where the app has cut it already, the cut is now the person's.
+  const parts = near
+    ? music.shape.parts.map((p) => (p === near ? { ...p, joined: false } : p))
+    : [...music.shape.parts, { at: ms, blend: 0, ...playingAt(music, ms) }].sort((a, b) => a.at - b.at);
   return { ...music, shape: { ...music.shape, parts } };
 }
 
@@ -212,20 +234,42 @@ export function cutMusicAt(film: Film, video: Videos, frame: number): { film: Fi
   if (!film.music || frame <= from || frame >= to) return null;
   const at = Math.round(milliseconds(frame - from, film.rate));
   const music = cutMusic(film.music, at);
-  return music && { film: { ...film, music }, id: `m${music.shape.parts.findIndex((p) => p.at === at) + 1}` };
+  return music && { film: { ...film, music }, id: `m${music.shape.parts.filter((p) => !p.joined && p.at < at + 100).length}` };
+}
+
+/** The part with which a stretch begins; the first one has none. */
+const partOf = ({ parts }: MusicShape, index: number): MusicPart | undefined =>
+  index === 0 ? undefined : parts.filter((p) => !p.joined)[index - 1];
+
+/** Joins of the app that belong to a stretch: the parts right behind it. */
+function joinsOf(shape: MusicShape, index: number): MusicPart[] {
+  const [from, to] = [partOf(shape, index)?.at ?? 0, partOf(shape, index + 1)?.at ?? Infinity];
+  return shape.parts.filter((p) => p.joined && p.at > from && p.at < to);
+}
+
+/** Without the joins of one stretch: the engine makes them anew. */
+function unjoined(music: FilmMusic, index: number): FilmMusic {
+  const joins = joinsOf(music.shape, index);
+  return joins.length === 0 ? music : { ...music, shape: { ...music.shape, parts: music.shape.parts.filter((p) => !joins.includes(p)) } };
 }
 
 /** Move the cut before a stretch; what is heard on both sides stays where it is. */
 export function moveCut(music: FilmMusic, index: number, at: number): FilmMusic {
-  const old = music.shape.parts[index - 1];
-  const moved = changePart(music, index, { at });
-  const now = moved.shape.parts[index - 1];
-  if (!old || !now || now.file === null) return moved;
-  return changePart(moved, index, { start: Math.max(0, now.start + now.at - old.at) });
+  const { parts } = music.shape;
+  const old = partOf(music.shape, index);
+  if (!old) return music;
+  const before = partOf(music.shape, index - 1)?.at ?? 0;
+  const after = partOf(music.shape, index + 1)?.at ?? Infinity;
+  const to = Math.round(Math.min(after - 100, Math.max(before + 100, at)));
+  const start = to >= old.at ? playingAt(music, to).start : Math.max(0, old.start + to - old.at);
+  const moved = { ...old, at: to, start: old.file === null ? 0 : start };
+  const kept = parts.filter((p) => !p.joined || p.at < Math.min(to, old.at) || p.at > Math.max(to, old.at));
+  return { ...music, shape: { ...music.shape, parts: kept.map((p) => (p === old ? moved : p)) } };
 }
 
 /** Play something else in a stretch; the others stay as they are. */
-export function playIn(music: FilmMusic, index: number, file: string | null, start = 0): FilmMusic {
+export function playIn(whole: FilmMusic, index: number, file: string | null, start = 0): FilmMusic {
+  const music = unjoined(whole, index);
   if (index === 0 && file !== null) return { ...music, file, start };
   const { parts } = music.shape;
   if (index === 0) {
@@ -233,26 +277,25 @@ export function playIn(music: FilmMusic, index: number, file: string | null, sta
     const rest = parts.filter((p) => p.at > 1);
     return { ...music, shape: { ...music.shape, parts: [{ at: 1, file: null, start: 0, blend: 0 }, ...rest] } };
   }
-  const change = parts.map((p, i) => (i === index - 1 ? { ...p, file, start: file === null ? 0 : start, blend: p.blend || 300 } : p));
+  const old = partOf(music.shape, index);
+  const change = parts.map((p) => (p === old ? { ...p, file, start: file === null ? 0 : start, blend: p.blend || 300 } : p));
   return { ...music, shape: { ...music.shape, parts: change } };
 }
 
-export function changePart(music: FilmMusic, index: number, values: { start?: number; blend?: number; at?: number }): FilmMusic {
+export function changePart(whole: FilmMusic, index: number, values: { start?: number; blend?: number }): FilmMusic {
+  const music = values.start === undefined ? whole : unjoined(whole, index);
   if (index === 0) return values.start === undefined ? music : { ...music, start: values.start };
-  const parts = music.shape.parts.map((p, i, all) => {
-    if (i !== index - 1) return p;
-    const next = { ...p, ...values };
-    const least = (all[i - 1]?.at ?? 0) + 100;
-    const most = (all[i + 1]?.at ?? Infinity) - 100;
-    return { ...next, at: Math.round(Math.min(most, Math.max(least, next.at))) };
-  });
+  const old = partOf(music.shape, index);
+  const parts = music.shape.parts.map((p) => (p === old ? { ...p, ...values } : p));
   return { ...music, shape: { ...music.shape, parts } };
 }
 
 /** Let the stretch before go on instead of this one. */
-export function joinPart(music: FilmMusic, index: number): FilmMusic {
+export function joinPart(whole: FilmMusic, index: number): FilmMusic {
+  const music = unjoined(whole, index);
   if (index > 0) {
-    return { ...music, shape: { ...music.shape, parts: music.shape.parts.filter((_, i) => i !== index - 1) } };
+    const old = partOf(music.shape, index);
+    return { ...music, shape: { ...music.shape, parts: music.shape.parts.filter((p) => p !== old) } };
   }
   // Without the first one the next begins at the start.
   const [next, ...rest] = music.shape.parts;

@@ -28,8 +28,9 @@ export function peakIn(film: Film, tracks: Track[], long: number): number | null
   const [first] = film.music ? stretches(film.music, long) : [];
   const track = tracks.find((t) => t.file === first?.file);
   if (!first || !track) return null;
-  const at = track.peak - first.start;
-  return at > 0 && at < first.to ? at / long : null;
+  // Heard more than once in a much longer film, the last one is the real one.
+  const piece = first.pieces.findLast((p) => track.peak > p.start && track.peak < p.start + p.to - p.from);
+  return piece ? (piece.from + track.peak - piece.start) / long : null;
 }
 
 /** The loudness curve of the part the film uses, drawn as one shape. */
@@ -210,11 +211,13 @@ export function FilmStrip() {
       <div className="strip-wave" onPointerDown={(e) => scrub(e, null)}>
         <div className="under" style={under(span, length)}>
           {film.music &&
-            stretches(film.music, long).map((s) => (
-              <span key={s.index} style={{ left: `${(s.from / long) * 100}%`, width: `${((s.to - s.from) / long) * 100}%` }}>
-                <Wave track={tracks.find((m) => m.file === s.file)} start={s.start} span={s.to - s.from} />
-              </span>
-            ))}
+            stretches(film.music, long).flatMap((s) =>
+              s.pieces.map((p) => (
+                <span key={p.from} style={{ left: `${(p.from / long) * 100}%`, width: `${((p.to - p.from) / long) * 100}%` }}>
+                  <Wave track={tracks.find((m) => m.file === s.file)} start={p.start} span={p.to - p.from} />
+                </span>
+              )),
+            )}
         </div>
         <Head />
       </div>

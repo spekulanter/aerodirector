@@ -155,7 +155,7 @@ export function MusicLane({ ruler }: { ruler: Ruler }) {
   };
   const pressCut = (e: Press, index: number) => {
     const now = film.music;
-    const part = now?.shape.parts[index - 1];
+    const part = now?.shape.parts.filter((p) => !p.joined)[index - 1];
     if (e.button !== 0 || !part || !now) return;
     e.stopPropagation();
     select(`m${index}`);
@@ -190,7 +190,11 @@ export function MusicLane({ ruler }: { ruler: Ruler }) {
               onPointerDown={(e) => press(e, s.index)}
               onKeyDown={(e) => e.key === 'Enter' && select(`m${s.index}`)}
             >
-              <Wave track={tracks.find((m) => m.file === s.file)} start={s.start} span={s.to - s.from} />
+              {s.pieces.map((p) => (
+                <div key={p.from} className="piece" style={{ left: x(p.from - s.from), width: x(p.to - p.from) }}>
+                  <Wave track={tracks.find((m) => m.file === s.file)} start={p.start} span={p.to - p.from} />
+                </div>
+              ))}
               {s.blend > 0 && <em style={{ width: x(s.blend) }} />}
               <span>{name}</span>
               {s.index > 0 && <i className="edge start" onPointerDown={(e) => pressCut(e, s.index)} />}

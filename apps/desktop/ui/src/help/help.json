@@ -127,6 +127,13 @@
       ]
     },
     {
+      "id": "fit-music", "group": 2, "ask": "Predĺžiť alebo skrátiť hudbu podľa filmu", "words": "natiahnut dotiahnut kratsia dlhsia dlzka koniec automaticky skoncila chyba ticho",
+      "steps": [
+        { "place": "row-music", "do": "Netreba nič ťahať. Keď pridáš alebo skrátiš záber, appka v skladbe zopakuje alebo vynechá celé takty a záver príde presne na koniec filmu. Prerušovaná čiarka ukazuje, kde to spojila." },
+        { "place": "side", "open": { "side": "properties" }, "do": "Klikni na hudbu a tu vidíš, o koľko je dlhšia. Pri hudbe od GPT alebo ElevenLabs si tu dáš zložiť tú istú hudbu na mieru. Keď má ostať tak, ako je, vypni Dĺžka podľa filmu." }
+      ]
+    },
+    {
       "id": "match-cuts", "group": 2, "ask": "Zladiť strihy s hudbou", "words": "rytmus udery beat doba takt sediet nesedi synchronizovat",
       "steps": [
         { "place": "library", "open": { "library": "music" }, "do": "Pod Skladby daj Zladiť strihy s hudbou. Každý strih sa posunie najviac o tretinu sekundy na najbližší úder, film ostane rovnako dlhý. Cez Späť je všetko ako predtým." }

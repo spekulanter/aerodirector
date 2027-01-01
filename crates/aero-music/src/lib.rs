@@ -14,6 +14,7 @@ mod accents;
 pub mod beats;
 mod compose;
 mod keys;
+pub mod refit;
 mod tempo;
 mod voices;
 pub use accents::{AccentSound, AccentTimes, accent_times, render_accent};

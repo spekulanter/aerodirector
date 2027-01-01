@@ -167,11 +167,14 @@ function shapeOf(shape: EngineShape | undefined): MusicShape {
       file: p.file_path === null ? null : fileName(p.file_path),
       start: p.start_ms ?? 0,
       blend: p.blend_ms ?? 0,
+      ...(p.joined ? { joined: true } : {}),
     })),
     volume: (shape?.volume ?? []).map((p) => ({ at: p.at_ms, tenths: p.db_tenths })),
     muffled: (shape?.muffled ?? []).map((m) => ({ from: m.from_ms, to: m.to_ms })),
     fadeIn: shape?.fade_in_ms ?? null,
     fadeOut: shape?.fade_out_ms ?? null,
+    fixed: shape?.fixed ?? false,
+    follow: shape?.follow ?? null,
   };
 }
 
@@ -415,11 +418,13 @@ export function arrangementOf(film: Film): Arrangement {
       volume_db: music.volume,
       start_ms: music.start,
       shape: {
-        parts: music.shape.parts.map((p) => ({ at_ms: p.at, file_path: p.file, start_ms: p.start, blend_ms: p.blend })),
+        parts: music.shape.parts.map((p) => ({ at_ms: p.at, file_path: p.file, start_ms: p.start, blend_ms: p.blend, joined: p.joined ?? false })),
         volume: music.shape.volume.map((p) => ({ at_ms: p.at, db_tenths: p.tenths })),
         muffled: music.shape.muffled.map((m) => ({ from_ms: m.from, to_ms: m.to })),
         fade_in_ms: music.shape.fadeIn,
         fade_out_ms: music.shape.fadeOut,
+        fixed: music.shape.fixed ?? false,
+        follow: music.shape.follow ?? null,
       },
     },
     sounds: film.sounds.map(soundTo),
