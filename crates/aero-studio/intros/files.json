@@ -153,24 +153,40 @@
     "2k": {
       "bytes": 1347645,
       "sha256": "832564f22cb70c994572dbaf5c1817cf051e36c8b4c0b102270b84b1430ad723"
+    },
+    "4k": {
+      "bytes": 4455420,
+      "sha256": "f4909269de103351155ae83dd0598c38a75b79b963dfbee03f82d90fec4e78ee"
     }
   },
   "objektiv": {
     "2k": {
       "bytes": 4015530,
       "sha256": "b5fb51d3e7292fc8bf8209c5e907c059328d5e11f13b807e285459b7c69608bf"
+    },
+    "4k": {
+      "bytes": 10108509,
+      "sha256": "eb4671db0ed9542227dbb2e8a5a2c822c24a1cb7d2ece7a52d7824a36ada979f"
     }
   },
   "odlet": {
     "2k": {
       "bytes": 1536679,
       "sha256": "6673aab14166d10b70314bf08c6dbaa486ae4756faed96f0c2e64c038d0d2e2d"
+    },
+    "4k": {
+      "bytes": 3462181,
+      "sha256": "a50c5d02978c01bc8040c3715d5bdecac2f8361204214abc3beb20dd02687146"
     }
   },
   "prelet": {
     "2k": {
       "bytes": 1493614,
       "sha256": "5017d658afca5b0d97cf1ce2e9c63dc76ba66538e6b8b6fda1fcd493fe0b0e2f"
+    },
+    "4k": {
+      "bytes": 4400308,
+      "sha256": "f0d06e39da38a1c8f9c3335ff0bc215c4d2b20ab95b9792e9590947b1edaa60f"
     }
   },
   "pristatie3": {
@@ -225,12 +241,20 @@
     "2k": {
       "bytes": 4266224,
       "sha256": "f9e2d8b04f912e80e5260abdc2f4bedb4b60800d6c678f8be197913b8c13f43b"
+    },
+    "4k": {
+      "bytes": 5091048,
+      "sha256": "962652ea18eaf7f222f3faeff2a403393667ac6aea66295ca07892ae4a03cf70"
     }
   },
   "start": {
     "2k": {
       "bytes": 4000478,
       "sha256": "52b0a4636cd65a72734fff94aaf5ea7a640a3f2633b819b49367e37ec9052134"
+    },
+    "4k": {
+      "bytes": 8785584,
+      "sha256": "174bd40963e51a0f1114785335bdcec78f5e3966d3e7e58d77f56514f1ed31dd"
     }
   },
   "stavebnica": {
@@ -249,12 +273,20 @@
     "2k": {
       "bytes": 3295582,
       "sha256": "5d73d6c5ab681588256b7808a05126e2a73d34f1f59174db757e141d16757cb3"
+    },
+    "4k": {
+      "bytes": 6639159,
+      "sha256": "071a5ecebabae0f41f27d70fc55d2b6e65d7e3e0edf4772d5d020d2937a9c100"
     }
   },
   "vrstvy": {
     "2k": {
       "bytes": 5699958,
       "sha256": "683cad0fad9adf2876827e5f26e83756104b269edf0273550fbc84c806cebef2"
+    },
+    "4k": {
+      "bytes": 7067169,
+      "sha256": "90e4e20b7e9f0b806f6bcd6484f1ba7c0054fc301ecb65596a72fc8d8d181ec1"
     }
   },
   "zobjektivu3": {
@@ -291,6 +323,10 @@
     "2k": {
       "bytes": 2003205,
       "sha256": "5b5e1c4d6c7aba906ed1ba57207e1cb539a3aefacfaa2fa5d5dff35d1ff73146"
+    },
+    "4k": {
+      "bytes": 4461537,
+      "sha256": "a5b996064c56272e35d782f97f366e54a4d45fe5f8ed0ce56cd7b69901d1a932"
     }
   }
 }

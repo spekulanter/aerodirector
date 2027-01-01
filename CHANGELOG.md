@@ -2,6 +2,11 @@
 
 Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)“ za dátumom vydá verziu, ktorú appka sama neponúka.
 
+## [Nevydané]
+
+### Zmenené
+- **Ďalších deväť intier v 4K:** Vrstvy, Skladačka a sedem univerzálnych (Nálet, Objektív, Odlet, Prelet, Štart, Svetlo, Zotmenie). Tie, ktoré si vybral v inštalátore, sa vo väčšej verzii stiahnu samy, ostatné stiahneš tlačidlom 4K na karte intra.
+
 ## [0.5.5] - 2027-01-01
 
 ### Pridané
