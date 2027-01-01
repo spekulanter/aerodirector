@@ -2,7 +2,7 @@
 
 Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)“ za dátumom vydá verziu, ktorú appka sama neponúka.
 
-## [Nevydané]
+## [0.5.5] - 2027-01-01
 
 ### Pridané
 - **Hudba podľa témy.** Appka z opisu záberov spozná, či je film o meste, športe a autách, prírode, vidieku, dovolenke alebo rodine, a ponúkne skladateľovi hudbu, ktorá k tomu patrí. Mesto a šport dostanú moderné žánre. Platí to aj pre hudbu od appky.
