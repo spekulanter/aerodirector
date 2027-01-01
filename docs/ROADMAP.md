@@ -186,6 +186,10 @@ and an AI director that can do everything both can.
       with the style `fpv` (one flight, black before the drop, a shot per bar, long flights at the
       end), jump cuts inside one shot, the effect `blackout`, the look `orange_teal`, the music
       `fpv-drop`, and shots that end when their subject is nearest (`moment` in a shot note).
+- [x] Styles are the first thing in a new film: a gallery over the empty player, by what they feel like,
+      each sampled on the person's own pictures in its colours and rhythm (`quick/Styles.tsx`). Later
+      they are a row above the film. The Studio has the whole quick cut under "Štýly": both modes use
+      the same wishes (`quick/Wishes.tsx`), so nothing can be had in one of them only.
 - [x] The person's own style, learnt from films they finished and from what they change (see
       [`AI_CONTROL.md`](AI_CONTROL.md)).
 - [x] A walk through each screen for the first time, a helper with a name on every part, how-to steps

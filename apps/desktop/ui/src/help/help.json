@@ -7,11 +7,12 @@
     { "id": "speeds", "name": "Rýchlosť prehrávania", "in": ["quick", "studio"], "map": false, "what": "Film si tu prejdeš 2×, 4× alebo 8× rýchlejšie. Od 4× hrá bez zvuku. Hotové video sa tým nemení." },
     { "id": "shots", "name": "Zábery", "in": ["quick"], "what": "Appka prešla tvoje videá a vybrala z nich najlepšie miesta. Do filmu ich nemusíš dávať ručne. Klik záber prehrá, a ak ho vo filme chceš, potiahni ho tam myšou." },
     { "id": "strip", "name": "Film", "in": ["quick"], "what": "Toto je tvoj film od začiatku po koniec, každý obrázok je jeden záber. Ťahaním sa v ňom pohybuješ, kliknutím záber vyberieš. Krúžok medzi zábermi mení prechod." },
-    { "id": "styles", "name": "Štýl", "in": ["quick"], "what": "Šablóny strihu, nie sú to časti filmu. Každá strihá inak: pokojne, svižne, do rytmu. Vyber jednu, alebo to nechaj na AI." },
+    { "id": "styles", "name": "Štýl", "in": ["quick"], "what": "Šablóny strihu, nie sú to časti filmu. Každá strihá inak: pokojne, svižne, do rytmu. Prejdi po nej myšou a uvidíš ju na svojich záberoch. Vyber jednu, alebo to nechaj na AI." },
     { "id": "wishes", "name": "Možnosti", "in": ["quick"], "what": "Stačí dĺžka a hudba. Pod Viac možností je tempo, efekty, zvuky na strihoch, intro, záver, titulok, dátum a podpis. Nič z toho nemusíš meniť." },
     { "id": "make", "name": "Vytvoriť", "in": ["quick"], "what": "Jedným kliknutím zloží celý film zo záberov, podľa štýlu a možností vedľa. Keď sa ti nepáči, klikni znova a vyjde iný." },
     { "id": "director", "name": "Režisér", "in": ["quick", "studio"], "what": "Sem píšeš AI vlastnými slovami, čo chceš: aký film, čo skrátiť, akú hudbu. Aj keď niečo nevieš nájsť, spýtaj sa tu." },
     { "id": "library", "name": "Knižnica", "in": ["studio"], "what": "Odtiaľto berieš všetko, čo sa dá do filmu vložiť. Klik vec len prehrá vo veľkom prehrávači. Do filmu ju dáš tak, že ju potiahneš myšou na časovú os." },
+    { "id": "studio-make", "name": "Zložiť film", "in": ["studio"], "map": false, "what": "To isté čo v Rýchlom strihu: dĺžka, hudba, tempo, efekty, intro, záver, titulok. Tlačidlo zloží celý film vo vybranom štýle." },
     { "id": "tools", "name": "Nástroje osi", "in": ["studio"], "what": "Rozdeliť záber, kopírovať, vložiť, odstrániť. Magnet prichytáva strihy na rytmus hudby, vpravo je priblíženie osi. Rýchlejšie to ide myšou: Alt a koliesko približuje tam, kde je kurzor, samotné koliesko posúva doľava a doprava." },
     { "id": "row-titles", "name": "Nápisy", "in": ["studio"], "row": true, "what": "Názov filmu a texty v obraze. Ťahaním ich posunieš, ťahaním za kraj predĺžiš." },
     { "id": "row-graphics", "name": "Grafika", "in": ["studio"], "row": true, "what": "Značky, šípky a popisy, ktoré sa držia miesta v obraze." },
@@ -24,7 +25,7 @@
     { "id": "edges", "name": "Okraj časti", "in": ["quick", "studio"], "map": false, "what": "Každú časť obrazovky zväčšíš alebo zmenšíš ťahaním za jej okraj. Dvojklik na okraj vráti pôvodnú veľkosť." }
   ],
   "tours": {
-    "quick": ["shots", "strip", "styles", "wishes", "make", "director", "mode"],
+    "quick": ["shots", "styles", "strip", "wishes", "make", "director", "mode"],
     "studio": ["library", "row-video", "joins", "row-music", "row-sounds", "side", "undo"]
   },
   "groups": ["Celý film", "Zábery a strih", "Hudba a zvuky", "Nápisy a grafika", "Vzhľad a efekty", "Nastavenia"],
@@ -35,6 +36,13 @@
         { "place": "styles", "do": "Vyber štýl. Keď nevieš ktorý, daj Nechaj na AI." },
         { "place": "wishes", "do": "Nastav dĺžku. Ostatné môže ostať tak." },
         { "place": "make", "do": "Klikni sem a film sa zloží sám." }
+      ]
+    },
+    {
+      "id": "restyle", "group": 0, "ask": "Zmeniť štýl filmu v Štúdiu", "words": "sablona template strih pokojny akcny fpv prestrihat nanovo studio",
+      "steps": [
+        { "place": "library", "open": { "library": "styles" }, "do": "Pod Štýly vyber, ako má film vyzerať." },
+        { "place": "studio-make", "open": { "library": "styles" }, "do": "Tu nastavíš dĺžku, hudbu aj ostatné a dáš film zložiť. Vrátiť sa dá cez Späť." }
       ]
     },
     {

@@ -14,6 +14,45 @@ test('one button makes a film in the chosen style and undo brings the old one ba
   expect(clips()[0]).toHaveAccessibleName('Záber 1: hmla nad lesom, 5,2 s');
 });
 
+test('an empty film begins with a gallery of styles, which later moves above the film', async () => {
+  const user = await open();
+  expect(screen.queryByRole('region', { name: 'Vyber štýl filmu' })).toBeNull();
+  // Large over the player, and away again.
+  await user.click(screen.getByRole('button', { name: 'Ukázať všetky' }));
+  await user.click(within(screen.getByRole('region', { name: 'Vyber štýl filmu' })).getByRole('button', { name: 'Späť na film' }));
+  clips()[0]!.focus();
+  await user.keyboard('{Control>}a{/Control}{Delete}');
+  const gallery = await screen.findByRole('region', { name: 'Vyber štýl filmu' });
+  // There is one place to choose a style, and nothing to go back to.
+  expect(screen.getAllByRole('radio', { name: 'Zlatá hodina' })).toHaveLength(1);
+  expect(within(gallery).queryByRole('button', { name: 'Späť na film' })).toBeNull();
+  await user.click(within(gallery).getByRole('radio', { name: 'Akčné' }));
+  expect(within(gallery).queryByRole('radio', { name: 'Zlatá hodina' })).toBeNull();
+  await user.click(within(gallery).getByRole('radio', { name: 'Energia' }));
+  await user.click(screen.getByRole('button', { name: 'Vytvoriť film' }));
+  await waitFor(() => expect(clips().length).toBeGreaterThan(0));
+  expect(screen.queryByRole('region', { name: 'Vyber štýl filmu' })).toBeNull();
+  expect(screen.getByRole('radio', { name: 'Energia' })).toBeChecked();
+});
+
+test('the studio makes a whole film in a style as the quick cut does', async () => {
+  const user = await open();
+  await user.click(screen.getByRole('radio', { name: 'Štúdio' }));
+  const library = screen.getByRole('complementary', { name: 'Knižnica' });
+  await user.click(within(library).getByRole('radio', { name: 'Štýly' }));
+  await user.click(within(library).getByRole('radio', { name: 'Energia' }));
+  await user.click(within(library).getByRole('radio', { name: 'Možnosti' }));
+  await user.click(within(library).getByRole('radio', { name: '15 s' }));
+  for (const label of ['Hudba', 'Zvuky', 'Intro', 'Záver', 'Titulok', 'Podpis']) expect(within(library).getByLabelText(label)).toBeInTheDocument();
+  await user.click(within(library).getByRole('button', { name: 'Vytvoriť nanovo' }));
+  const first = () => within(screen.getByRole('region', { name: 'Časová os' })).getAllByRole('button', { name: /^Záber 1/ })[0]!;
+  await waitFor(() => expect(first()).not.toHaveAccessibleName(/5,2 s/));
+  // The quick cut knows the same choice.
+  await user.click(screen.getByRole('radio', { name: 'Rýchly strih' }));
+  expect(screen.getByRole('radio', { name: 'Energia' })).toBeChecked();
+  expect(screen.getByRole('radio', { name: '15 s' })).toBeChecked();
+});
+
 test('a chosen clip can be made longer, locked and removed', async () => {
   const user = await open();
   clips()[1]!.focus();

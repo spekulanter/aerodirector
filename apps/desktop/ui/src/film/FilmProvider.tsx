@@ -146,7 +146,7 @@ export const runningJobs = (jobs: JobStatus[]) => jobs.filter(running);
 
 /** The shots, asked for again and again until every video was looked at. */
 function useFootage(engine: Engine, videos: number, news: string) {
-  const [found, setFound] = useState<{ shots: Shot[]; pending: number }>({ shots: [], pending: 0 });
+  const [found, setFound] = useState<{ shots: Shot[]; pending: number }>({ shots: [], pending: videos });
   useEffect(() => {
     let gone = false;
     const look = async () => {

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { AudioLines, Clapperboard, Film as FilmIcon, MapPin, Music, Sparkles, Type, X } from 'lucide-react';
+import { AudioLines, Clapperboard, Film as FilmIcon, MapPin, Music, Palette, Sparkles, Type, X } from 'lucide-react';
 import { useFilm } from '../film/FilmProvider.tsx';
 import type { DirectorState } from '../ai/Director.tsx';
 import type { MusicOrder } from '../ai/MusicForm.tsx';
@@ -18,7 +18,9 @@ import { GraphicsTab } from './Graphics.tsx';
 import { IntrosTab } from './Intros.tsx';
 import { MusicTab } from './Music.tsx';
 import { SoundsTab } from './Sounds.tsx';
+import { StylesTab } from './StylesTab.tsx';
 import { ShotList } from '../quick/ShotList.tsx';
+import type { Making } from '../quick/Wishes.tsx';
 import { t, titleAnimations, titleStyles } from '../i18n/sk.ts';
 import { useThing } from '../ui/drag.tsx';
 import { IconButton } from '../ui/parts.tsx';
@@ -127,6 +129,7 @@ function TitleTab() {
 
 const PARTS: { value: LibraryPart; text: string; icon: ReactNode }[] = [
   { value: 'shots', text: t.shots, icon: <FilmIcon /> },
+  { value: 'styles', text: 'Štýly', icon: <Palette /> },
   { value: 'music', text: t.music, icon: <Music /> },
   { value: 'sounds', text: t.sounds, icon: <AudioLines /> },
   { value: 'titles', text: t.titles, icon: <Type /> },
@@ -137,10 +140,13 @@ const PARTS: { value: LibraryPart; text: string; icon: ReactNode }[] = [
 
 export function Library({
   director,
+  making,
   onBring,
   onMusic,
 }: {
   director: DirectorState;
+  /** A whole film made for somebody, as in the quick cut. */
+  making: Making;
   onBring: (paths: string[]) => void;
   onMusic: (order?: MusicOrder) => void;
 }) {
@@ -167,6 +173,7 @@ export function Library({
       </div>
       <div className="library-part">
         {tab === 'shots' && <ShotList onBring={onBring} />}
+        {tab === 'styles' && <StylesTab {...making} />}
         {tab === 'music' && <MusicTab director={director} onMusic={onMusic} />}
         {(tab === 'sounds' || tab === 'accents') && <SoundsTab director={director} part={tab} />}
         {tab === 'titles' && <TitleTab />}

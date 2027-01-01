@@ -13,7 +13,7 @@ test('each screen is shown around once, the first time it is seen', async () => 
   expect(await screen.findByRole('dialog', { name: 'Sprievodca' })).toHaveTextContent('1 z 7');
   expect(within(guide()).getByRole('heading')).toHaveTextContent('Zábery');
   await user.click(screen.getByRole('button', { name: 'Ďalej' }));
-  expect(within(guide()).getByRole('heading')).toHaveTextContent('Film');
+  expect(within(guide()).getByRole('heading')).toHaveTextContent('Štýl');
   await user.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}');
   expect(guide()).toHaveTextContent('7 z 7');
   await user.click(screen.getByRole('button', { name: 'Rozumiem' }));

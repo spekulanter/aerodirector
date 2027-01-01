@@ -32,7 +32,10 @@ import { Player } from '../player/Player.tsx';
 import { Transport } from '../player/Transport.tsx';
 import { TrialBar } from '../player/TrialBar.tsx';
 import { ClipTools } from '../quick/ClipTools.tsx';
-import { ANY_GENRE, genreOf, MakePanel, possible } from '../quick/MakePanel.tsx';
+import { MakePanel } from '../quick/MakePanel.tsx';
+import { StyleGallery } from '../quick/Styles.tsx';
+import { ANY_GENRE, genreOf, possible } from '../quick/Wishes.tsx';
+import type { Making } from '../quick/Wishes.tsx';
 import { ShotList } from '../quick/ShotList.tsx';
 import { usual } from '../quick/wish.ts';
 import type { Wish } from '../quick/wish.ts';
@@ -270,6 +273,7 @@ function Workspace({
 
   const genre = genreOf(wish, genres);
   const direct = () => {
+    setSide('director');
     const parts = [`Sprav ${wish.seconds}-sekundový film${wish.title ? ` s názvom ${wish.title}` : ''}. Štýl vyber podľa záberov.`];
     if (wish.pace !== 'style') parts.push(wish.pace === 'calm' ? 'Nech má pokojné tempo a dlhšie zábery.' : 'Nech je svižný, s krátkymi zábermi.');
     if (wish.effects !== 'style') parts.push(wish.effects === 'none' ? 'Len čisté strihy, bez efektov.' : 'Použi viac efektov: prechody, zmeny rýchlosti a pohyb obrazu.');
@@ -350,6 +354,30 @@ function Workspace({
     // Once for every new track, with the wish as it is then.
   }, [made]);
 
+  /** All styles over the picture: in an empty film, or when asked for. */
+  const [gallery, setGallery] = useState(false);
+  const empty = film.clips.length === 0;
+  const choosing = mode === 'quick' && !trial && (empty || gallery);
+  useEffect(() => {
+    if (!gallery) return;
+    clock.pause();
+    const leave = (e: KeyboardEvent) => e.key === 'Escape' && setGallery(false);
+    window.addEventListener('keydown', leave);
+    return () => window.removeEventListener('keydown', leave);
+  }, [gallery, clock]);
+  const forFilm: Making = {
+    wish,
+    onWish: setWish,
+    onMake: () => {
+      setGallery(false);
+      void make(false);
+    },
+    onMusic: () => orderMusic(),
+    onTeach: () => onSettings('taste'),
+    busy: director.busy || making || waiting,
+    waiting,
+  };
+
   return (
     <div className={`workspace in-${mode}`}>
       <TopBar
@@ -363,9 +391,9 @@ function Workspace({
         onSettings={() => onSettings('ai')}
         onExport={openExport}
       />
-      {mode === 'quick' ? <ShotList onBring={take} /> : <Library director={director} onBring={take} onMusic={orderMusic} />}
+      {mode === 'quick' ? <ShotList onBring={take} /> : <Library director={director} making={forFilm} onBring={take} onMusic={orderMusic} />}
       {/* One player for both modes: switching does not stop the film. */}
-      <main className="stage" data-help="player">
+      <main className="stage" data-help={choosing ? undefined : 'player'}>
         <Missing />
         <OnStage>
           <Player />
@@ -377,17 +405,18 @@ function Workspace({
             {mode === 'quick' && <ClipTools onStudio={() => setMode('studio')} />}
           </Transport>
         )}
+        {choosing && (
+          <StyleGallery
+            value={wish.template}
+            suits={genre?.templates ?? []}
+            onChange={(template) => setWish({ ...wish, template })}
+            onTeach={forFilm.onTeach}
+            onClose={empty ? null : () => setGallery(false)}
+          />
+        )}
       </main>
       {mode === 'quick' ? (
-        <MakePanel
-          wish={wish}
-          onWish={setWish}
-          onMake={() => void make(false)}
-          onMusic={() => orderMusic()}
-          onTeach={() => onSettings('taste')}
-          busy={director.busy || making || waiting}
-          waiting={waiting}
-        />
+        <MakePanel {...forFilm} onStyles={empty || choosing ? null : () => setGallery(true)} />
       ) : (
         <Timeline />
       )}
