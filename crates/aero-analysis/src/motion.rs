@@ -173,6 +173,14 @@ impl Tracker {
         pairs
     }
 
+    /// How the camera moved from every first picture to the second one, which
+    /// follows `seconds` later.
+    pub(crate) fn across(&self, couples: &[(Vec<u8>, Vec<u8>)]) -> Vec<Pair> {
+        in_parallel(couples, |_, (first, second)| {
+            self.compare(&self.spectra(first), &self.spectra(second))
+        })
+    }
+
     /// How the camera moved between every two pictures that are `apart` steps
     /// from each other; `None` where the later one is missing.
     pub(crate) fn between(&self, frames: &[Vec<u8>], aparts: &[usize]) -> Vec<Vec<Option<Pair>>> {

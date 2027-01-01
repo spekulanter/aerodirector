@@ -33,6 +33,7 @@ fn music_brief(session: &ProjectSession) -> Result<Value, String> {
     let look = serde_json::to_value(session.look()).map_err(|e| e.to_string())?;
     let mood = match look.as_str().unwrap_or("none") {
         "warm_cinematic" | "golden_hour" => "warm, uplifting, cinematic",
+        "orange_teal" => "energetic, modern, cinematic",
         "cool_teal" => "cool, atmospheric, modern",
         "moody" | "black_white" => "dark, dramatic, emotional",
         "vivid" | "natural_pop" => "bright, positive, adventurous",

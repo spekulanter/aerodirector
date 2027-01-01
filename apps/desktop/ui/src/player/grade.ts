@@ -32,6 +32,7 @@ export type Look =
   | 'warm_cinematic'
   | 'vivid'
   | 'cool_teal'
+  | 'orange_teal'
   | 'golden_hour'
   | 'moody'
   | 'faded'
@@ -153,6 +154,8 @@ interface Recipe {
   /** Turn, saturation and brightness of greens, then of blues. */
   greens: Rgb;
   blues: Rgb;
+  /** The same for reds and oranges. */
+  warms?: Rgb;
   saturation: number;
   shadows: Rgb;
   middle: Rgb;
@@ -214,6 +217,19 @@ const RECIPES: Record<Exclude<Look, 'none' | 'black_white'>, Recipe> = {
     black: 0.012,
     white: 0.99,
   },
+  orange_teal: {
+    contrast: 1.24,
+    pivot: 0.41,
+    greens: [-18, 0.62, -0.03],
+    blues: [-26, 1.06, -0.05],
+    warms: [4, 1.24, 0.02],
+    saturation: 1.05,
+    shadows: [-0.036, 0.008, 0.028],
+    middle: [0.01, 0, -0.006],
+    lights: [0.042, 0.014, -0.034],
+    black: 0.012,
+    white: 0.99,
+  },
   golden_hour: {
     contrast: 1.08,
     pivot: 0.44,
@@ -262,10 +278,13 @@ function applyLook(input: Rgb, look: Look): Rgb {
   const r = RECIPES[look];
   let c = each(input, (v) => clamp(v));
   const colourful = smooth(0.05, 0.25, chroma(c));
-  for (const [center, width, [turn, saturation, light]] of [
+  for (const [center, width, change] of [
     [105, 65, r.greens],
     [215, 60, r.blues],
+    [22, 42, r.warms],
   ] as const) {
+    if (!change) continue;
+    const [turn, saturation, light] = change;
     const near = nearHue(hue(c), center, width) * colourful;
     if (near > 0) {
       c = turnHue(c, turn * near);

@@ -66,6 +66,7 @@ export const EFFECTS = [
   'miniature',
   'dream',
   'sunlight',
+  'blackout',
 ] as const;
 /** Something that happens to the picture, for the whole clip or a part of it. */
 export type Effect = (typeof EFFECTS)[number];

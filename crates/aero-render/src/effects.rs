@@ -520,6 +520,7 @@ pub(crate) fn finish(
     };
     match effect {
         ClipEffect::None | ClipEffect::Pulse | ClipEffect::Shake => None,
+        ClipEffect::Blackout => Some(format!("{TO_LIGHT},lutrgb=r=0:g=0:b=0,{back}")),
         ClipEffect::Miniature => {
             let name = "miniature.pgm";
             if !files.iter().any(|(n, _)| n == name) {

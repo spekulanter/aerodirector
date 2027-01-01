@@ -66,6 +66,7 @@ export const EFFECT_KINDS: Record<Effect, number> = {
   only_blue: 7,
   photo: 8,
   window: 9,
+  blackout: 10,
 };
 
 /** Everything a film can need: the clips alone, and each blend of two. */
@@ -199,6 +200,7 @@ const PAINTED = `vec3 painted(vec3 c) {
 /** Effects that only take colour away. */
 const COLOURED = `float lightness(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 coloured(vec3 c, vec2 at, int effect, float part) {
+  if (effect == 10) return vec3(0.0);
   vec3 grey = vec3(lightness(c));
   if (effect == 4) {
     float far = length((at - 0.5) * vec2(aspect, 1.0)) / (0.5 * length(vec2(aspect, 1.0)));

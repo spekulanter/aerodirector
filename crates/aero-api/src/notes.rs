@@ -47,6 +47,11 @@ pub struct ShotNote {
     pub subject: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// Source frame in which the shot is at its best: what it is about is
+    /// nearest, the jump is highest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(type = Option<f64>))]
+    pub moment: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -113,6 +118,9 @@ impl ShotNotes {
                     rating: note.rating,
                 });
             }
+            note.moment = note
+                .moment
+                .filter(|m| (note.source_in_frame..note.source_out_frame).contains(m));
             note.subject = one_line(&note.subject, MAX_SUBJECT_CHARS);
             note.note = one_line(&note.note, MAX_NOTE_CHARS);
             notes.retain(|old| {

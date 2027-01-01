@@ -254,6 +254,8 @@ pub enum ClipEffect {
     Photo,
     /// A window into colour opens in a dim black and white picture.
     Window,
+    /// Nothing but black. At the end of a clip it makes the next one hit.
+    Blackout,
 }
 
 impl ClipEffect {
@@ -268,7 +270,7 @@ impl ClipEffect {
         self != Self::None && !self.jolts()
     }
 
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::None,
         Self::Pulse,
         Self::Shake,
@@ -281,6 +283,7 @@ impl ClipEffect {
         Self::OnlyBlue,
         Self::Photo,
         Self::Window,
+        Self::Blackout,
     ];
 }
 

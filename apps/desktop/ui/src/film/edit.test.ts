@@ -90,6 +90,25 @@ test('a cut shows the same pictures as before', () => {
   assert.equal(edit.split(f, 92, () => video), null, 'too near the edge');
 });
 
+test('a shot jumps ahead in its own video and stays as long as it was', () => {
+  const clips = (f: Film) => f.clips.map((c) => [c.id, c.from, c.frames]);
+  const jumped = edit.jumpCut(film(), 'c1', video);
+  // Three seconds: in the middle and at three quarters, each time 75 pictures on.
+  assert.deepEqual(clips(jumped).slice(0, 4), [['c1', 45, 45], ['c4', 165, 23], ['c5', 263, 22], ['c2', 245, 90]]);
+  assert.equal(filmFrames(jumped), filmFrames(film()));
+  // On the beats of the music when there are any near.
+  const beats = [0, 15, 30, 42, 57, 71];
+  assert.deepEqual(clips(edit.jumpCut(film(), 'c1', video, beats)).slice(0, 3).map((c) => c[2]), [42, 29, 19]);
+  // The last clip has too little video behind it, so it starts sooner.
+  const last = edit.jumpCut(film(), 'c3', video);
+  const end = last.clips.at(-1)!;
+  assert.ok(end.from + end.frames <= video.frames && last.clips[2]!.from < 445);
+  // Nothing to jump over.
+  const short = { ...video, frames: 100 };
+  const whole = { ...film(), clips: film().clips.slice(0, 1).map((c) => ({ ...c, from: 0 })) };
+  assert.deepEqual(edit.jumpCut(whole, 'c1', short), whole);
+});
+
 test('an effect lasts for a part of a clip and stays on its pictures', () => {
   const dreamy = edit.change(film(), 'c1', { effect: 'dream' });
   const at = (f: Film, id = 'c1') => f.clips.find((c) => c.id === id)!;

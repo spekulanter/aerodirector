@@ -5,7 +5,7 @@ One flight or one day becomes one 16:9 film. Two things decide whether it is goo
 ## Look before you choose
 1. `look_at_footage` shows one picture per shot. Page through until you have seen everything worth seeing; the first page has the best shot of every video.
 2. For shots you may use, call `look_at_footage` again with their ids: several frames show where the camera goes and whether something ugly enters the picture.
-3. Save your judgement with `note_shots`. Notes stay in the project, so later films start from them.
+3. Save your judgement with `note_shots`. Notes stay in the project, so later films start from them. Give a `moment` to every shot that has one: the second into the shot where its subject is nearest, the car passes, the jump is highest. `make_film` and a new clip then end right after it.
 
 Rating: 5 must be in the film, 4 strong, 3 usable, 2 only if needed, 1 leave out.
 Judge light, a clear subject, depth (foreground and background), a move with a purpose. Technical `quality` only tells sharpness, exposure and steadiness, never beauty.
@@ -50,9 +50,17 @@ Look at the footage and choose one. Mixing both makes a film without character.
 - The shot is already moving when it comes in and still moving when it goes; cut away before the move ends. A shot that gets faster (`ramp` speed_up) leads into the cut.
 - After three or four fast shots give one calm wide shot, or nothing feels fast any more.
 
+**It flies** (FPV, a drone low and fast over land, cars, water), also measured on a professional film:
+- One single flight of up to fifteen seconds opens it, calm music, the name over it. The film does not hurry to begin.
+- Half a second of black, and the first cut falls exactly on the drop.
+- From there one shot per bar, hard cuts only, for half a minute; later two bars, and three long flights at the end when the music has calmed down. The last of them is over the place of the first one.
+- The subject is small when a shot begins, and the cut comes when it is nearest. Do not wait until it has gone.
+- Once in the film one shot jumps ahead in itself, three or four times on beats.
+- Warm orange against teal, the same in every shot. Template fpv does all of this; give it `moment` in the notes and it will cut there.
+
 ## The theme decides everything together
 Cut, colours, letters, sounds and music come from one world. Name the theme from what you saw, write it into the notes of the shots (the music is chosen by them), and take all of it from one line. They are starting points, not rules: the footage may ask for a mix.
-- **Sport, races, cars**: hits. Templates energia, speed-ramp, showreel. Ramps that slow down on the jump or the overtaking, then away again. Title font poster, `accents` full. Music sportova, phonk, drum-and-bass, basova, trailerova, melodicke-techno.
+- **Sport, races, cars, FPV**: hits or flies. Templates fpv, energia, speed-ramp, showreel. Ramps that slow down on the jump or the overtaking, then away again. Title font poster, `accents` full. Music fpv-drop, sportova, phonk, drum-and-bass, basova, trailerova, melodicke-techno.
 - **City, downtown, buildings**: hits by day, glides at night. Templates mesto-a-stavby, do-rytmu, negativ, speed-ramp. Straight lines, views from above, lights and traffic. Title font modern, `accents` soft or full. Music nocne-mesto, moderna, hip-hop, jazz, melodicke-techno, afro-house, lofi.
 - **Mountains, water, woods**: flows. Templates velke-vyhlady, pokojna-krajina, odhalenie, nad-oblakmi, zlata-hodina. Title font light, `accents` none or soft. Music filmova, severska, moderna-klasika, ambientna, downtempo.
 - **Villages, fields, old places**: flows, with a few lively moments. Templates cestovatelsky-dennik, velke-vyhlady, zlata-hodina. Title font classic. Music hory-a-dedina, keltska, americana, pokojna-priroda.

@@ -256,6 +256,8 @@ struct Recipe {
     greens: (f32, f32, f32),
     /// The same for blues (sky, water).
     blues: (f32, f32, f32),
+    /// The same for reds and oranges (roofs, soil, skin, low sun).
+    warms: (f32, f32, f32),
     saturation: f32,
     /// Colour added to the dark, middle and bright parts.
     shadows: Rgb,
@@ -271,6 +273,7 @@ const PLAIN: Recipe = Recipe {
     pivot: 0.42,
     greens: (0.0, 1.0, 0.0),
     blues: (0.0, 1.0, 0.0),
+    warms: (0.0, 1.0, 0.0),
     saturation: 1.0,
     shadows: [0.0; 3],
     middle: [0.0; 3],
@@ -295,6 +298,7 @@ fn recipe(look: CreativeLook) -> Recipe {
             pivot: 0.40,
             greens: (-14.0, 0.78, -0.02),
             blues: (-10.0, 0.86, -0.04),
+            warms: PLAIN.warms,
             saturation: 1.02,
             shadows: [-0.012, 0.004, 0.018],
             middle: [0.020, 0.004, -0.014],
@@ -314,10 +318,24 @@ fn recipe(look: CreativeLook) -> Recipe {
             pivot: 0.40,
             greens: (22.0, 0.62, -0.03),
             blues: (-20.0, 1.05, -0.04),
+            warms: PLAIN.warms,
             saturation: 1.0,
             shadows: [-0.034, 0.010, 0.030],
             middle: [0.004, 0.0, 0.0],
             lights: [0.040, 0.010, -0.036],
+            black: 0.012,
+            white: 0.99,
+        },
+        CreativeLook::OrangeTeal => Recipe {
+            contrast: 1.24,
+            pivot: 0.41,
+            greens: (-18.0, 0.62, -0.03),
+            blues: (-26.0, 1.06, -0.05),
+            warms: (4.0, 1.24, 0.02),
+            saturation: 1.05,
+            shadows: [-0.036, 0.008, 0.028],
+            middle: [0.010, 0.0, -0.006],
+            lights: [0.042, 0.014, -0.034],
             black: 0.012,
             white: 0.99,
         },
@@ -326,6 +344,7 @@ fn recipe(look: CreativeLook) -> Recipe {
             pivot: 0.44,
             greens: (-20.0, 0.92, 0.01),
             blues: (-6.0, 0.70, 0.0),
+            warms: PLAIN.warms,
             saturation: 1.06,
             shadows: [0.016, 0.0, -0.008],
             middle: [0.046, 0.012, -0.040],
@@ -338,6 +357,7 @@ fn recipe(look: CreativeLook) -> Recipe {
             pivot: 0.50,
             greens: (-10.0, 0.52, -0.05),
             blues: (-8.0, 0.66, -0.06),
+            warms: PLAIN.warms,
             saturation: 0.82,
             shadows: [-0.014, 0.0, 0.020],
             middle: [0.0, 0.0, 0.004],
@@ -350,6 +370,7 @@ fn recipe(look: CreativeLook) -> Recipe {
             pivot: 0.45,
             greens: (-12.0, 0.72, 0.0),
             blues: (-14.0, 0.76, 0.0),
+            warms: PLAIN.warms,
             saturation: 0.86,
             shadows: [0.010, 0.006, 0.026],
             middle: [0.014, 0.004, -0.008],
@@ -374,9 +395,14 @@ fn look(c: Rgb, look: CreativeLook) -> Rgb {
     let r = recipe(look);
     let mut c = c.map(|v| v.clamp(0.0, 1.0));
     let colourful = smooth(0.05, 0.25, chroma(c));
-    for (center, width, (turn, saturation, light)) in
-        [(105.0, 65.0, r.greens), (215.0, 60.0, r.blues)]
-    {
+    for (center, width, (turn, saturation, light)) in [
+        (105.0, 65.0, r.greens),
+        (215.0, 60.0, r.blues),
+        (22.0, 42.0, r.warms),
+    ] {
+        if (turn, saturation, light) == PLAIN.warms {
+            continue;
+        }
         let near = near_hue(hue(c), center, width) * colourful;
         if near > 0.0 {
             c = turn_hue(c, turn * near);

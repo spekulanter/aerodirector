@@ -158,6 +158,50 @@ export function split(film: Film, frame: number, video: (id: number) => Video | 
   return { ...film, clips };
 }
 
+/** Seconds of a piece of a shot that jumps ahead, and of the video it jumps
+ * over: less would look like a fault. */
+const JUMP_PIECE = 0.6;
+const LEAST_JUMP = 0.7;
+const MOST_JUMP = 2.5;
+/** Where a shot jumps, in parts of it. The longest piece comes first, so that
+ * the eye knows where it is. */
+const JUMPS = [[0.5, 0.667, 0.834], [0.5, 0.75], [0.5]];
+
+/** The shot jumps ahead in its own video a few times, on beats when there are
+ * any near. It stays as long as it is. Nothing changes when the video has no
+ * footage left to jump over. */
+export function jumpCut(film: Film, id: string, source: Video, beats: readonly number[] = []): Film {
+  const here = placed(film).find((p) => p.clip.id === id);
+  if (!here) return film;
+  const { clip, at } = here;
+  const frames = (seconds: number) => Math.ceil((seconds * film.rate.num) / film.rate.den);
+  const pictures = (seconds: number) => Math.round((seconds * source.rate.num) / source.rate.den);
+  const used = usedFrames(film, source, clip.frames, clip.percent);
+  const left = source.frames - used;
+  const piece = frames(JUMP_PIECE);
+  for (const parts of JUMPS) {
+    const cuts = parts.reduce<number[]>((all, part) => {
+      const usual = Math.round(clip.frames * part);
+      const near = beats.map((b) => b - at).sort((a, b) => Math.abs(a - usual) - Math.abs(b - usual))[0];
+      const cut = near !== undefined && Math.abs(near - usual) <= frames(0.3) ? near : usual;
+      return cut - (all.at(-1) ?? 0) >= piece ? [...all, cut] : all;
+    }, []);
+    const skip = Math.min(pictures(MOST_JUMP), Math.floor(left / parts.length));
+    if (cuts.length < parts.length || clip.frames - cuts.at(-1)! < piece || skip < pictures(LEAST_JUMP)) continue;
+    // Without enough footage after it the shot starts a little sooner.
+    const missing = Math.max(0, clip.from + used + skip * cuts.length - source.frames);
+    let next = missing > 0 ? slip(film, id, -missing, source) : film;
+    for (const cut of cuts) {
+      const fresh = nextId(next);
+      const two = split(next, at + cut, () => source);
+      if (!two) return film;
+      next = slip(two, fresh, skip, source);
+    }
+    return next;
+  }
+  return film;
+}
+
 /** The middle of a shot as a clip of at most `most` frames. */
 export function clipOf(film: Film, shot: Pick<Shot, 'id' | 'video' | 'from' | 'frames'>, video: Video, most: number): Clip {
   const room = Math.floor((shot.frames * film.rate.num * video.rate.den) / (video.rate.num * film.rate.den));

@@ -191,7 +191,11 @@ fn every_template_makes_a_film_that_can_be_rendered_and_undone() {
             let mut used: Vec<_> = plan.clips.iter().map(|c| &c.shot).collect();
             used.sort();
             used.dedup();
-            assert_eq!(used.len(), plan.clips.len(), "{name}");
+            // Pieces of one shot that jumps ahead follow each other.
+            let pairs = plan.clips.windows(2);
+            let jumps = pairs.filter(|p| p[0].shot == p[1].shot).count();
+            assert_eq!(used.len() + jumps, plan.clips.len(), "{name}");
+            assert!(jumps == 0 || template.id == "fpv", "{name}");
 
             let mut s = session(&clips);
             let before = s.revision_state().revision;
@@ -264,6 +268,7 @@ fn the_directors_ratings_and_roles_decide() {
         role,
         subject: "lake".into(),
         note: String::new(),
+        moment: None,
     };
     let plain = film_shots(&clips, &reports, &[]);
     let notes = vec![
@@ -432,6 +437,35 @@ fn a_clip_avoids_the_moment_when_the_camera_jerks() {
     assert_eq!(shot.rough_part(u64::try_from(start).unwrap(), 300), None);
     // A calm shot keeps its clearest picture in the middle.
     assert_eq!(shots[1].best_start(120, 300, 480), 390);
+}
+
+#[test]
+fn a_shot_is_left_when_its_subject_is_nearest() {
+    let (clips, reports) = footage(1);
+    let mut shot = film_shots(&clips, &reports, &[]).remove(0);
+    (shot.in_frame, shot.out_frame, shot.key_frame) = (0, 300, 150);
+    shot.moments.clear();
+    // An approach to its end, a shot that pulls away from its start.
+    shot.kind = ShotKind::PushIn;
+    assert_eq!(shot.best_start(60, 0, 240), 240);
+    shot.kind = ShotKind::PullOut;
+    assert_eq!(shot.best_start(60, 0, 240), 0);
+    shot.kind = ShotKind::Forward;
+    assert_eq!(shot.best_start(60, 0, 240), 120);
+    // Somebody saw when the car is nearest: a third of a second more, and cut.
+    shot.note = Some(ShotNote {
+        media_id: shot.media_id,
+        source_in_frame: 0,
+        source_out_frame: 300,
+        rating: 4,
+        role: ShotRole::Hero,
+        subject: "car".into(),
+        note: String::new(),
+        moment: Some(200),
+    });
+    assert_eq!(shot.best_start(60, 0, 240), 200 + 9 - 60);
+    shot.kind = ShotKind::PullOut;
+    assert_eq!(shot.best_start(60, 0, 240), 200 - 9);
 }
 
 #[test]
@@ -621,6 +655,97 @@ fn a_showreel_hits_by_contrast_and_holds_its_breath_before_a_drop() {
     plain.template = plain.template.tuned(Pace::AsTemplate, Effects::None);
     let plain = plan_film(&plain, &shots).unwrap();
     assert!(plain.accents.is_empty() && plain.muffled.is_empty());
+}
+
+#[test]
+fn an_fpv_film_flies_goes_black_drops_and_jumps_ahead() {
+    let (clips, mut reports) = footage(8);
+    let mut calm = film_shots(&clips, &reports, &[]);
+    for shot in reports.iter_mut().flat_map(|(_, r)| &mut r.shots) {
+        shot.speed *= 3;
+    }
+    let shots = film_shots(&clips, &reports, &[]);
+    let mut jumped = 0;
+    for seed in 0..6 {
+        let mut wish = request("fpv", 75);
+        wish.seed = seed;
+        wish.music = Some(music());
+        wish.title = "Let".into();
+        let plan = plan_film(&wish, &shots).unwrap();
+        check_clips(&plan, &shots);
+        assert!(plan.clips.iter().all(|c| c.transition_frames == 0));
+        // One flight with the name over it, black at its end, then the drop.
+        let (flight, drop) = (&plan.clips[0], &plan.clips[1]);
+        assert_eq!((flight.act.as_str(), drop.act.as_str()), ("flight", "drop"));
+        assert!(flight.frames > 3 * drop.frames, "{}", flight.frames);
+        assert_eq!(flight.effect, ClipEffect::Blackout);
+        let (from, to) = flight.effect_part.unwrap();
+        assert_eq!(to, flight.frames);
+        assert!((18..=20).contains(&(to - from)), "{}", to - from);
+        let title = plan.title.as_ref().unwrap();
+        assert!(title.at_frame + title.frames <= from);
+        let black = plan.clips.iter().filter(|c| c.effect != ClipEffect::None);
+        assert_eq!(black.count(), 1);
+
+        // The ids stay different and a shot that jumps goes only ahead.
+        let ids: std::collections::BTreeSet<ClipId> =
+            plan.clips.iter().map(|c| c.clip_id).collect();
+        assert_eq!(ids.len(), plan.clips.len());
+        assert!(!ids.contains(&title.clip_id));
+        for pair in plan.clips.windows(2) {
+            if pair[0].shot == pair[1].shot {
+                jumped += 1;
+                let end = pair[0].in_frame + pair[0].frames * u64::from(pair[0].speed_pct) / 100;
+                assert!(pair[1].in_frame >= end + 20, "{pair:?}");
+                assert_eq!(pair[0].act, "ride");
+            }
+        }
+        let mut s = session(&clips);
+        let before = s.revision_state().revision;
+        apply_film(&mut s, before, &plan).unwrap();
+        let kept = s.timeline_view().unwrap();
+        assert!(kept.clips[0].effect_range.is_some());
+    }
+    assert!(jumped >= 4, "{jumped}");
+    // In a slow flight a jump would look like a fault of the video.
+    calm.iter_mut().for_each(|s| s.speed = s.speed.min(300));
+    let plan = plan_film(&request("fpv", 75), &calm).unwrap();
+    assert!(plan.clips.windows(2).all(|p| p[0].shot != p[1].shot));
+
+    // Music made for the film: the first picture after the black comes with the
+    // drop, a bar sooner or later too, however long the shots are.
+    for (seconds, drop_ms) in [(60, 8_000), (60, 10_400), (75, 12_800), (90, 14_000)] {
+        for seed in 0..4 {
+            let mut wish = request("fpv", seconds);
+            wish.seed = seed;
+            let mut made = music();
+            made.beats.peak_ms = drop_ms;
+            wish.music = Some(made);
+            // The same when somebody chose the shots.
+            if seed % 2 == 1 {
+                wish.picks = (shots.iter().step_by(3).take(14))
+                    .map(|s| Pick {
+                        shot: s.id.clone(),
+                        milliseconds: None,
+                        speed_pct: None,
+                    })
+                    .collect();
+            }
+            let plan = plan_film(&wish, &shots).unwrap();
+            let (_, start, _) = plan.music.clone().unwrap();
+            let cut_ms = start + u32::try_from(plan.clips[0].frames * 1001 / 30).unwrap();
+            assert!(
+                cut_ms.abs_diff(drop_ms) <= 40,
+                "{seconds} s: {cut_ms} for {drop_ms}"
+            );
+        }
+    }
+
+    let mut plain = request("fpv", 75);
+    plain.template = plain.template.tuned(Pace::AsTemplate, Effects::None);
+    let plain = plan_film(&plain, &shots).unwrap();
+    assert!(plain.clips.iter().all(|c| c.effect == ClipEffect::None));
+    assert!(plain.clips.windows(2).all(|p| p[0].shot != p[1].shot));
 }
 
 #[test]

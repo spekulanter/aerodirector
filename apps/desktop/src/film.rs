@@ -670,6 +670,7 @@ pub async fn film_rate_shot(app: AppHandle, shot: String, rating: u8) -> Result<
             rating: rating.clamp(1, 5),
             role: old.as_ref().map_or(ShotRole::Build, |n| n.role),
             subject: old.as_ref().map(|n| n.subject.clone()).unwrap_or_default(),
+            moment: old.as_ref().and_then(|n| n.moment),
             note: old.map(|n| n.note).unwrap_or_default(),
         };
         with_project(&state, |project| {

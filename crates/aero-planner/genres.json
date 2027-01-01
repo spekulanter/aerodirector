@@ -46,7 +46,7 @@
     "tempo": [116, 124],
     "moods": ["joyful"],
     "scenes": ["travel", "city", "action"],
-    "templates": ["speed-ramp", "letny-den"],
+    "templates": ["speed-ramp", "letny-den", "fpv"],
     "brief": "Melodic organic house for a sunset flight: steady soft kick, warm rolling bass, dreamy plucked melody, wide pads. A filtered start, a short breakdown before the high point, then the full melody with the beat, and a calm outro."
   },
   {
@@ -130,13 +130,23 @@
     "brief": "Dark modern cinematic bass music for an aerial showreel: a tense, quiet start with a distant texture, then a drop with very deep sub bass and massive slow hits. In the middle one bar without any bass like a held breath, then a second, stronger drop at the high point. Calm ending without drums."
   },
   {
+    "id": "fpv-drop",
+    "name": "Let a drop",
+    "about": "Tichý úvod, chvíľa ticha a potom pumpujúce basy. FPV, autá, rýchle prelety.",
+    "tempo": [118, 128],
+    "moods": ["grand", "tense", "joyful"],
+    "scenes": ["action", "nature", "city"],
+    "templates": ["fpv", "showreel", "speed-ramp"],
+    "brief": "Modern melodic bass music for a fast low flight: a long floating start with one distant melody and wide air, no drums and nothing low, filtered and quiet. Everything stops for a blink, then the drop exactly at the high point: a big warm bass that pumps against the kick, crisp tight drums on every bar, the same melody now bright and proud on a lead synth. Later the drums step back once and return. It ends calm and open, the melody alone over soft chords."
+  },
+  {
     "id": "drum-and-bass",
     "name": "Drum and bass",
     "about": "Veľmi rýchle bicie pod širokou melódiou. FPV, autá, šport.",
     "tempo": [168, 176],
     "moods": ["grand", "tense"],
     "scenes": ["action", "city"],
-    "templates": ["energia", "do-rytmu", "negativ"],
+    "templates": ["energia", "do-rytmu", "negativ", "fpv"],
     "brief": "Liquid drum and bass for fast low flights: rolling crisp breakbeat, deep smooth sub bass, wide emotional pads and a bright melody. A floating start without drums, a riser, the full beat and melody at the high point, and pads alone at the end."
   },
   {
@@ -156,7 +166,7 @@
     "tempo": [140, 154],
     "moods": ["joyful", "grand"],
     "scenes": ["action"],
-    "templates": ["energia", "speed-ramp", "showreel"],
+    "templates": ["energia", "speed-ramp", "showreel", "fpv"],
     "brief": "Modern instrumental sports anthem between future bass and live rock drums: short plucked synths that push forward, claps and stomps of a crowd, a growing snare run, then huge bright chords with a bold lead line and a heavy half-time beat at the high point. Winning, physical, clean, with one surprising quiet bar in the middle."
   },
   {
@@ -286,7 +296,7 @@
     "tempo": [120, 126],
     "moods": ["tense", "mysterious", "joyful"],
     "scenes": ["city", "action"],
-    "templates": ["speed-ramp", "negativ", "do-rytmu"],
+    "templates": ["speed-ramp", "negativ", "do-rytmu", "fpv"],
     "brief": "Melodic techno with a story: a deep dry kick, a rolling bass line, an analog sequence that slowly opens its filter, a melancholic lead with long echoes, tiny metallic percussion. It hypnotises at first, everything but the pads drops away before the high point, then the lead returns at full width."
   },
   {

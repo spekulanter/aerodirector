@@ -73,6 +73,8 @@ function paint(context: CanvasRenderingContext2D, { before, now, style }: Pictur
   const far = ((recipe.percent ?? 100) / 200) * run;
   const part = alone && (recipe.percent !== undefined || recipe.ramp !== undefined) ? 1 - Math.abs(1 - (far % 2)) : run;
   const effect = recipe.effect ?? 'none';
+  // Black comes at the end, a jump goes nearer in steps.
+  const dark = Math.min(1, Math.max(0, (t - 0.5) / 0.2));
   const layer = (picture: HTMLImageElement, motion: Motion, at: number, effect: Layer['effect']): Layer => ({
     picture,
     width: picture.naturalWidth,
@@ -82,13 +84,14 @@ function paint(context: CanvasRenderingContext2D, { before, now, style }: Pictur
     effect,
     part: at,
     seconds: (t * ROUND) / 1000,
+    ...(effect === 'blackout' ? { effectNow: { part: at, seconds: 0, strength: dark } } : {}),
     length: ROUND / 1000,
     beat: ((t * ROUND) / 1000) % 0.5,
     strong: STRONG,
   });
-  const motion = alone ? (moves && recipe.motion === undefined ? 'drift_right' : 'none') : recipe.motion!;
+  const motion = recipe.jumps ? 'push_in' : alone ? (moves && recipe.motion === undefined ? 'drift_right' : 'none') : recipe.motion!;
   drawer.draw({
-    now: layer(now, motion, part, effect),
+    now: layer(now, motion, recipe.jumps ? (t < 0.5 ? 0 : Math.ceil((t - 0.5) * 6) / 3) : part, effect),
     before: blend < 1 ? layer(before ?? now, 'none', 0, 'none') : null,
     transition: recipe.transition ?? 'none',
     blend: joins ? blend : 1,

@@ -12,11 +12,11 @@ use crate::rhythm::{self, Rhythm};
 use crate::template::{Accents, Act, Light, Template};
 use aero_analysis::{
     AnalysisReport,
-    shots::{ShotKind, likeness, sample_quality},
+    shots::{ShotKind, likeness, qualities},
 };
 use aero_api::{
-    ArrangedClip, ArrangedMusic, ArrangedTitle, Arrangement, MediaDescriptor, ProjectSession,
-    SessionError, ShotNote, ShotRole,
+    ArrangedClip, ArrangedMusic, ArrangedPart, ArrangedTitle, Arrangement, MediaDescriptor,
+    ProjectSession, SessionError, ShotNote, ShotRole,
 };
 use aero_core::{
     graphic::Graphic,
@@ -45,6 +45,11 @@ const SAME_PICTURE_IN_ONE_VIDEO: u16 = 620;
 const SAME_TONE: i32 = 12;
 /// A moment of a shot below this quality (0 to 1000) is not worth showing.
 const POOR: u16 = 500;
+/// How far the picture has to move in the footage a jump leaves out, in
+/// hundredths of a percent of the frame.
+const JUMP_SEEN: i128 = 1_200;
+/// A moment that goes on as the one before it.
+const GOES_ON: u16 = 720;
 /// A digital move is added to shots slower than this at the picture edge
 /// (hundredths of a percent of the frame per second).
 const STANDS_STILL: u32 = 90;
@@ -58,6 +63,9 @@ const FLIGHT_MS: (u64, u64) = (2400, 4400);
 const REST_MS: u64 = 3200;
 /// Movement at the picture edge that is neither calm nor hurried.
 const EVEN: i64 = 600;
+/// A piece of a shot that jumps ahead is seen at least for so long, one beat or
+/// two of them.
+const SHORTEST_JUMP_MS: u64 = 600;
 /// Shots between two flights.
 const BETWEEN_FLIGHTS: usize = 2;
 
@@ -171,11 +179,46 @@ impl FilmShot {
         likeness(&self.fingerprint, &other.fingerprint) > limit
     }
 
-    /// Where `source` frames of this shot look best: around its key frame, but
-    /// away from moments when the camera jerks. The start lies in `first..=latest`.
+    /// Where `source` frames of this shot look best, but away from moments when
+    /// the camera jerks. The start lies in `first..=latest`. The shot is left
+    /// when what it is about is nearest: an approach is seen to its end, and one
+    /// that pulls away from its start.
     pub fn best_start(&self, source: i128, first: i128, latest: i128) -> i128 {
+        let second = i128::from(self.rate.num) / i128::from(self.rate.den.max(1));
+        let moment = self.note.as_ref().and_then(|n| n.moment).map(i128::from);
+        match (moment, self.kind) {
+            (Some(at), ShotKind::PullOut | ShotKind::Backward) => {
+                self.start_near(at - second / 3, 12, source, first, latest)
+            }
+            (Some(at), _) => self.start_near(at + second / 3 - source, 12, source, first, latest),
+            (None, ShotKind::PushIn) => self.start_near(latest, 3, source, first, latest),
+            (None, ShotKind::PullOut) => self.start_near(first, 3, source, first, latest),
+            _ => self.centred_start(source, first, latest),
+        }
+    }
+
+    /// The same with the best moment in the middle, where a shot that races,
+    /// slows down and races again is slow.
+    fn centred_start(&self, source: i128, first: i128, latest: i128) -> i128 {
+        let moment = self.note.as_ref().and_then(|n| n.moment);
+        let middle = i128::from(moment.unwrap_or(self.key_frame)) - source / 2;
+        let weight = if moment.is_some() { 12 } else { 1 };
+        self.start_near(middle, weight, source, first, latest)
+    }
+
+    /// The best start not far from `wanted`. Each frame away from it costs
+    /// `weight`, where a moment without a fault costs next to nothing and one
+    /// that jerks two thousand.
+    fn start_near(
+        &self,
+        wanted: i128,
+        weight: i128,
+        source: i128,
+        first: i128,
+        latest: i128,
+    ) -> i128 {
         let latest = latest.max(first);
-        let middle = (i128::from(self.key_frame) - source / 2).clamp(first, latest);
+        let middle = wanted.clamp(first, latest);
         let cost = |start: i128| -> i128 {
             let bad: i128 = self
                 .moments
@@ -186,7 +229,7 @@ impl FilmShot {
                     quality => i128::from(820u16.saturating_sub(quality)),
                 })
                 .sum();
-            bad + (start - middle).abs()
+            bad + (start - middle).abs() * weight
         };
         // The cost changes only where a moment enters or leaves.
         self.moments
@@ -232,12 +275,12 @@ pub fn film_shots<R: Borrow<AnalysisReport>>(
         let Some((_, report)) = reports.iter().find(|(id, _)| *id == video.id) else {
             continue;
         };
-        let quality: Vec<(u64, u16)> = report
-            .borrow()
-            .samples
+        let samples = &report.borrow().samples;
+        let quality: Vec<(u64, u16)> = qualities(samples)
             .iter()
-            .map(|s| {
-                let score = sample_quality(s).0.clamp(0, 1000);
+            .zip(samples)
+            .map(|(rated, s)| {
+                let score = rated.0.clamp(0, 1000);
                 (s.frame_index, u16::try_from(score).unwrap_or(0))
             })
             .collect();
@@ -385,6 +428,9 @@ pub struct FilmClip {
     pub ramp: SpeedRamp,
     pub motion: ClipMotion,
     pub effect: ClipEffect,
+    /// Only from one frame of the clip to another.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect_part: Option<(u64, u64)>,
     pub transition_frames: u64,
     pub transition: TransitionKind,
 }
@@ -474,6 +520,16 @@ impl Grid {
             }
             _ => 60_000_000 / u64::from(self.bpm.max(1)),
         }
+    }
+    /// The beat with the high point of the music, if there is music.
+    fn peak_beat(&self) -> Option<usize> {
+        let beats = self.music.as_ref()?;
+        beats.at_ms.iter().position(|ms| *ms >= beats.peak_ms)
+    }
+    /// From the first bar of the music to its high point.
+    fn beats_to_peak(&self) -> Option<usize> {
+        let first = self.music.as_ref()?.first_bar;
+        self.peak_beat()?.checked_sub(first)
     }
     /// Film frame of the `n`th beat after the start.
     fn frame(&self, n: usize) -> u64 {
@@ -599,7 +655,7 @@ pub fn plan_film(request: &FilmRequest, shots: &[FilmShot]) -> Result<FilmPlan, 
     let total_beats: usize = slots.iter().map(|s| s.beats).sum();
     grid.start = music_start(&grid, template, &slots, total_beats);
 
-    let clips = cut(request, shots, &grid, &slots, &mut rng)?;
+    let mut clips = cut(request, shots, &grid, &slots, &mut rng)?;
     let frames = clips.iter().map(|c| c.frames).sum::<u64>();
     let fade = |ms: u32| {
         let wanted = grid.frames_at_ms(u64::from(ms)).min(frames / 4);
@@ -661,6 +717,13 @@ pub fn plan_film(request: &FilmRequest, shots: &[FilmShot]) -> Result<FilmPlan, 
             .collect();
         accents::plan(template, &cuts)
     };
+    go_black(template, &grid, &slots, &mut clips);
+    // Somebody who chose the shots also says which of them jump.
+    let clips = if request.picks.is_empty() {
+        jump_ahead(request, shots, &grid, &slots, clips)
+    } else {
+        clips
+    };
     Ok(FilmPlan {
         accents,
         muffled,
@@ -706,9 +769,17 @@ fn follow(
 ) -> Result<Vec<Slot>, FilmError> {
     let acts = &request.template.acts;
     let count = request.picks.len();
-    let places: Vec<usize> = (0..count)
+    let mut places: Vec<usize> = (0..count)
         .map(|i| act_at(acts, (i * 1000 + 500) / count))
         .collect();
+    for i in 1..count {
+        // A part of one flight holds one shot.
+        if places[i] == places[i - 1] && acts[places[i]].one_shot && places[i] + 1 < acts.len() {
+            places[i] += 1;
+            let here = places[i];
+            places[i + 1..].iter_mut().for_each(|p| *p = (*p).max(here));
+        }
+    }
     let peak = acts.iter().position(|a| a.peak);
     let times = grid.times(request.template.tempo);
     let mut natural = (0..acts.len()).flat_map(|act| {
@@ -766,19 +837,27 @@ fn follow(
     if let Some(seconds) = request.seconds {
         // Stretch or shrink the free shots until the film has its length.
         let wanted = grid.beats_in(u64::from(seconds) * 1000);
-        let fixed: usize = slots.iter().filter(|s| s.fixed).map(|s| s.beats).sum();
-        let free: usize = slots.iter().filter(|s| !s.fixed).map(|s| s.beats).sum();
-        if free > 0 {
+        for slot in slots
+            .iter_mut()
+            .filter(|s| acts[s.act].one_shot && !s.fixed)
+        {
+            let share = (wanted * acts[slot.act].share as usize + 50) / 100;
+            slot.beats = flight_beats(acts, slot.act, share, grid);
+        }
+        let free = |s: &Slot| !s.fixed && !acts[s.act].one_shot;
+        let fixed: usize = slots.iter().filter(|s| !free(s)).map(|s| s.beats).sum();
+        let natural: usize = slots.iter().filter(|s| free(s)).map(|s| s.beats).sum();
+        if natural > 0 {
             let room = wanted.saturating_sub(fixed).max(slots.len());
             // Pairs of beats, so that cuts stay on the strong ones.
-            for slot in slots.iter_mut().filter(|s| !s.fixed) {
-                slot.beats = ((slot.beats * room + free) / (2 * free)).max(1) * 2;
+            for slot in slots.iter_mut().filter(|s| free(s)) {
+                slot.beats = ((slot.beats * room + natural) / (2 * natural)).max(1) * 2;
             }
-            let mut now: usize = slots.iter().filter(|s| !s.fixed).map(|s| s.beats).sum();
+            let mut now: usize = slots.iter().filter(|s| free(s)).map(|s| s.beats).sum();
             while now + 1 < room || now > room + 1 {
                 let longest = slots
                     .iter_mut()
-                    .filter(|s| !s.fixed)
+                    .filter(|s| free(s))
                     .max_by_key(|s| s.beats)
                     .expect("there are free shots");
                 if now < room {
@@ -794,6 +873,18 @@ fn follow(
         }
     }
     Ok(slots)
+}
+
+/// How long a part of one flight is: whole bars, so that the cut after it falls
+/// on a strong beat. Music made for the film has its high point near that cut;
+/// then the flight ends with it.
+fn flight_beats(acts: &[Act], act: usize, about: usize, grid: &Grid) -> usize {
+    let to_peak = grid.beats_to_peak().filter(|beats| {
+        acts.get(act + 1).is_some_and(|next| next.peak)
+            && act == 0
+            && beats.abs_diff(about) * 3 <= about
+    });
+    to_peak.unwrap_or((about + 2) / 4 * 4).max(4)
 }
 
 /// Pick shots for the template's acts.
@@ -839,9 +930,20 @@ fn choose(
     let held = held_ms(&usable, shots);
     for stretch in times..=times + 2 {
         lengths.clear();
+        // What the part before took more, and what it left.
+        let (mut more, mut less) = (0, 0);
         for (i, act) in acts.iter().enumerate() {
-            let mut left = (wanted * act.share as usize + 50) / 100;
+            let mut left = ((wanted * act.share as usize + 50) / 100 + less)
+                .saturating_sub(more)
+                .max(1);
+            (more, less) = (0, 0);
             let rhythm = act.rhythm.of(i, acts.len(), peak);
+            if act.one_shot {
+                let bars = flight_beats(acts, i, left, grid);
+                (more, less) = (bars.saturating_sub(left), left.saturating_sub(bars));
+                lengths.push((i, bars));
+                continue;
+            }
             if !act.phrases.is_empty() {
                 let (least, most) = rhythm::own_bounds(&act.phrases);
                 let most = most.min(grid.beats_in(held)).max(least);
@@ -1108,7 +1210,11 @@ fn fit_lengths(
         }
         beats
     };
-    let wanted: usize = slots.iter().map(|s| s.beats).sum();
+    let acts = &request.template.acts;
+    let in_act = |slots: &[Slot], act: usize| -> usize {
+        slots.iter().filter(|s| s.act == act).map(|s| s.beats).sum()
+    };
+    let wanted: Vec<usize> = (0..acts.len()).map(|act| in_act(slots, act)).collect();
     let mut shortened = Vec::new();
     for slot in slots.iter_mut() {
         let mut most = room(slot);
@@ -1130,25 +1236,45 @@ fn fit_lengths(
             shortened.join(", ")
         ));
     }
-    let mut missing = wanted.saturating_sub(slots.iter().map(|s| s.beats).sum());
     // Two beats at a time, never more than doubling. The shot that has grown
     // the least comes first, so that long shots stay long and short ones short.
     let start: Vec<usize> = slots.iter().map(|s| s.beats).collect();
-    while missing >= 2 {
-        let candidate = (0..slots.len())
-            .filter(|i| {
-                !slots[*i].fixed
-                    && slots[*i].beats + 2 <= room(&slots[*i])
-                    && slots[*i].beats + 2 <= start[*i] * 2
-            })
-            .min_by_key(|i| {
-                let grown = slots[*i].beats * 100 / start[*i].max(1);
-                (grown, std::cmp::Reverse(slots[*i].beats), *i)
-            });
-        let Some(i) = candidate else { break };
-        slots[i].beats += 2;
-        missing -= 2;
+    let grow = |slots: &mut [Slot], mut missing: usize, may: &dyn Fn(usize) -> bool| {
+        while missing >= 2 {
+            let candidate = (0..slots.len())
+                .filter(|i| {
+                    may(slots[*i].act)
+                        && !slots[*i].fixed
+                        && slots[*i].beats + 2 <= room(&slots[*i])
+                        && slots[*i].beats + 2 <= start[*i] * 2
+                })
+                .min_by_key(|i| {
+                    let grown = slots[*i].beats * 100 / start[*i].max(1);
+                    (grown, std::cmp::Reverse(slots[*i].beats), *i)
+                });
+            let Some(i) = candidate else { break };
+            slots[i].beats += 2;
+            missing -= 2;
+        }
+    };
+    // A part makes up for its own shots, so that the next one starts where it
+    // should. One flight is as long as it was meant to be.
+    for (act, wanted) in wanted.iter().enumerate() {
+        let missing = wanted.saturating_sub(in_act(slots, act));
+        grow(slots, missing, &|i| i == act && !acts[act].one_shot);
     }
+    let peak = acts.iter().position(|a| a.peak).unwrap_or(0);
+    let left = |slots: &[Slot]| {
+        wanted
+            .iter()
+            .sum::<usize>()
+            .saturating_sub(slots.iter().map(|s| s.beats).sum())
+    };
+    // What is still missing must not move the high point, if it can be helped.
+    let missing = left(slots);
+    grow(slots, missing, &|i| i >= peak && !acts[i].one_shot);
+    let missing = left(slots);
+    grow(slots, missing, &|i| !acts[i].one_shot);
 }
 
 /// The speed and its change with which a shot can race through its footage and
@@ -1313,11 +1439,7 @@ fn take_flight(request: &FilmRequest, shots: &[FilmShot], grid: &Grid, slots: &m
 /// point of the music falls on the first shot of the peak.
 fn music_start(grid: &Grid, template: &Template, slots: &[Slot], total: usize) -> usize {
     let Some(beats) = &grid.music else { return 0 };
-    let peak_beat = beats
-        .at_ms
-        .iter()
-        .position(|ms| *ms >= beats.peak_ms)
-        .unwrap_or(0);
+    let peak_beat = grid.peak_beat().unwrap_or(0);
     let before = slots
         .iter()
         .take_while(|s| !template.acts[s.act].peak)
@@ -1549,8 +1671,12 @@ fn cut(
         } else {
             last - source
         };
-        let in_frame = shot
-            .best_start(source, first, latest)
+        let in_frame = if ramp == SpeedRamp::Dip {
+            shot.centred_start(source, first, latest)
+        } else {
+            shot.best_start(source, first, latest)
+        };
+        let in_frame = in_frame
             // A shot shorter than its slot may borrow from the video itself.
             .min(i128::from(shot.media_frames) - source)
             .max(0);
@@ -1608,12 +1734,143 @@ fn cut(
             ramp,
             motion,
             effect,
+            effect_part: None,
             transition_frames: joins[i].frames,
             transition: joins[i].kind,
         });
         at += frames;
     }
     Ok(clips)
+}
+
+/// Black before the first cut of the acts that want it.
+fn go_black(template: &Template, grid: &Grid, slots: &[Slot], clips: &mut [FilmClip]) {
+    for i in 1..clips.len() {
+        let act = &template.acts[slots[i].act];
+        if act.black_ms == 0 || slots[i - 1].act == slots[i].act || clips[i].transition_frames > 0 {
+            continue;
+        }
+        let black = grid.frames_at_ms(u64::from(act.black_ms));
+        let before = &mut clips[i - 1];
+        // The shot has to be seen first.
+        if black > 1 && black * 3 <= before.frames {
+            before.effect = ClipEffect::Blackout;
+            before.effect_part = Some((before.frames - black, before.frames));
+        }
+    }
+}
+
+/// Lengths in beats into which a shot falls that jumps ahead, the longest first
+/// so that the eye knows where it is.
+fn jumps_of(beats: usize, beat_ms: u64) -> &'static [usize] {
+    match (beats, beat_ms >= SHORTEST_JUMP_MS) {
+        (4, true) => &[2, 1, 1],
+        (6, true) => &[3, 1, 2],
+        (8, true) => &[4, 1, 1, 2],
+        (6, false) => &[2, 2, 2],
+        (8, false) => &[4, 2, 2],
+        _ => &[],
+    }
+}
+
+/// In every act that wants it one shot jumps ahead in its own footage. It is
+/// the last thing that happens to the clips: afterwards they are more than the
+/// slots.
+fn jump_ahead(
+    request: &FilmRequest,
+    shots: &[FilmShot],
+    grid: &Grid,
+    slots: &[Slot],
+    clips: Vec<FilmClip>,
+) -> Vec<FilmClip> {
+    let acts = &request.template.acts;
+    // Footage from the first piece to the end of the last one.
+    let covered = |i: usize, pieces: &[usize], skip: i128| -> (i128, i128) {
+        let (clip, shot) = (&clips[i], &shots[slots[i].shot]);
+        let whole = needed(clip.frames, clip.speed_pct, shot.rate, request.rate).unwrap_or(0)
+            + (pieces.len() as i128 - 1) * skip;
+        let start = i128::from(clip.in_frame)
+            .min(i128::from(shot.out_frame) - whole)
+            .max(i128::from(shot.in_frame));
+        (start, start + whole)
+    };
+    // Footage that is left out at each jump, when the shot has enough.
+    let skipped = |i: usize| -> Option<(&'static [usize], i128)> {
+        let (slot, clip, shot) = (&slots[i], &clips[i], &shots[slots[i].shot]);
+        let pieces = jumps_of(slot.beats, grid.beat_us() / 1000);
+        let hard_end = clips.get(i + 1).is_none_or(|c| c.transition_frames == 0);
+        if pieces.is_empty()
+            || !acts[slot.act].jump_cut
+            || slot.fixed
+            || slots[i - 1].act != slot.act
+            || clip.transition_frames > 0
+            || !hard_end
+            || clip.ramp != SpeedRamp::None
+            || clip.motion != ClipMotion::None
+            || clip.effect != ClipEffect::None
+        {
+            return None;
+        }
+        let source = needed(clip.frames, clip.speed_pct, shot.rate, request.rate)?;
+        let spare = shot.frames() - source;
+        let second = i128::from(shot.rate.num) / i128::from(shot.rate.den);
+        let skip = (spare / (pieces.len() as i128 - 1)).min(second * 5 / 2);
+        // A smaller step would look like a fault of the video, and a jump
+        // into a swerve like a shaken camera.
+        let (from, until) = covered(i, pieces, skip);
+        let even = shot.moments.iter().all(|(frame, quality)| {
+            !(from..until).contains(&i128::from(*frame)) || *quality >= GOES_ON
+        });
+        // In a slow flight nobody would see where it has gone.
+        let seen = skip * i128::from(shot.speed) >= second * JUMP_SEEN;
+        (skip * 10 >= second * 7 && seen && even).then_some((pieces, skip))
+    };
+    let mut chosen: Vec<(usize, &[usize], i128)> = Vec::new();
+    for act in 0..acts.len() {
+        let best = (1..clips.len())
+            .filter(|i| slots[*i].act == act)
+            .filter_map(|i| skipped(i).map(|(pieces, skip)| (i, pieces, skip)))
+            .max_by_key(|(i, _, skip)| (*skip * i128::from(shots[slots[*i].shot].speed), *i));
+        chosen.extend(best);
+    }
+    let mut next_id = request.first_clip_id.0 + clips.len() as u64;
+    let mut out = Vec::with_capacity(clips.len() + 3 * chosen.len());
+    let (mut beat, mut at) = (0, 0u64);
+    for (i, (clip, slot)) in clips.iter().zip(slots).enumerate() {
+        let (from, until) = (at, at + clip.frames);
+        at = until;
+        let first_beat = beat;
+        beat += slot.beats;
+        let Some((_, pieces, skip)) = chosen.iter().find(|(n, _, _)| *n == i) else {
+            out.push(clip.clone());
+            continue;
+        };
+        let shot = &shots[slot.shot];
+        let (start, _) = covered(i, pieces, *skip);
+        let (mut inside, mut begins) = (first_beat, from);
+        for (n, beats) in pieces.iter().enumerate() {
+            inside += beats;
+            let ends = if n + 1 == pieces.len() {
+                until
+            } else {
+                grid.frame(inside)
+            };
+            let shown = needed(begins - from, clip.speed_pct, shot.rate, request.rate).unwrap_or(0);
+            out.push(FilmClip {
+                clip_id: if n == 0 {
+                    clip.clip_id
+                } else {
+                    next_id += 1;
+                    ClipId(next_id - 1)
+                },
+                in_frame: u64::try_from(start + shown + n as i128 * skip).unwrap_or(clip.in_frame),
+                frames: ends - begins,
+                ..clip.clone()
+            });
+            begins = ends;
+        }
+    }
+    out
 }
 
 /// The name of the film over its first picture.
@@ -1722,7 +1979,10 @@ impl FilmPlan {
                     ramp: c.ramp,
                     motion: c.motion,
                     effect: c.effect,
-                    effect_part: None,
+                    effect_part: c.effect_part.map(|(from, to)| ArrangedPart {
+                        from: short(from),
+                        frames: short(to - from),
+                    }),
                     look: CreativeLook::None,
                     adjust: ColorAdjust::default(),
                     transition_frames: short(c.transition_frames),

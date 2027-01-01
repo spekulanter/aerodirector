@@ -304,6 +304,35 @@ async fn edits_come_in_batches_that_happen_whole_or_not_at_all() {
         refused(&c, "edit_film", json!({"steps": [step]})).await;
     }
 
+    // A shot jumps over some of its footage; the film stays as long.
+    let before = good(&c, "get_project", json!({})).await;
+    let jumped = good(
+        &c,
+        "edit_film",
+        json!({"steps": [
+            {"do": "speed", "clip": "c2", "ramp": "none"},
+            {"do": "jump", "at": 1, "seconds": 0.5},
+        ]}),
+    )
+    .await;
+    assert_eq!(jumped["seconds"], before["seconds"]);
+    let count = |v: &Value| v["clips"].as_array().unwrap().len();
+    assert_eq!(count(&jumped), count(&before) + 1);
+    good(&c, "undo", json!({})).await;
+    for wrong in [
+        json!({"do": "jump"}),
+        json!({"do": "jump", "at": 0}),
+        json!({"do": "jump", "at": 1, "seconds": 900}),
+    ] {
+        refused(&c, "edit_film", json!({"steps": [wrong]})).await;
+    }
+    // Black at the end of a clip, where the next cut hits.
+    let black = json!({"steps": [{"do": "effect", "clip": "c2", "effect": "blackout"}]});
+    let black = good(&c, "edit_film", black).await["clips"][0].clone();
+    assert_eq!(black["effect"], "blackout");
+    assert!(black.to_string().contains("effect_"), "{black}");
+    good(&c, "undo", json!({})).await;
+
     // Colours of every shot brought to those of one of them.
     let colours = json!({"steps": [{"do": "match", "like": "c2", "strength": 100}]});
     let matched = good(&c, "edit_film", colours).await;

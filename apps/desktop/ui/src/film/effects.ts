@@ -1,7 +1,7 @@
 // Ready-made effects. Each is only several settings of a clip at once, so
 // everything it did can be seen and changed in the panel afterwards.
 
-import { change, setSpeed } from './edit.ts';
+import { change, jumpCut, setSpeed } from './edit.ts';
 import { edgesOf, placed, toFrames } from './model.ts';
 import type { Clip, Film, Ramp, Video } from './model.ts';
 import { EFFECTS, JOLTS } from '../player/effects.ts';
@@ -34,7 +34,8 @@ export type RecipeId =
   | 'inverse'
   | 'strips'
   | 'clouds'
-  | 'page';
+  | 'page'
+  | 'jump';
 
 export interface Recipe {
   transition?: Transition;
@@ -44,6 +45,8 @@ export interface Recipe {
   effect?: Effect;
   percent?: number;
   ramp?: Ramp;
+  /** The shot jumps ahead in its own video. */
+  jumps?: boolean;
 }
 
 export const OFFERED_EFFECTS = EFFECTS.filter((effect) => !JOLTS.includes(effect));
@@ -75,6 +78,7 @@ export const RECIPES: Record<RecipeId, Recipe> = {
   strips: { transition: 'slices', seconds: 0.7, percent: 150 },
   clouds: { transition: 'mist', seconds: 1.5, motion: 'push_in', percent: 100, ramp: 'none' },
   page: { transition: 'torn_paper', seconds: 0.8 },
+  jump: { motion: 'none', ramp: 'none', jumps: true },
 };
 
 /** How long a transition takes when nobody said it, in seconds. */
@@ -98,13 +102,19 @@ const NATURAL: Partial<Record<Transition, number>> = {
 };
 const naturally = (transition: Transition, film: Film) => toFrames(NATURAL[transition] ?? USUAL, film.rate);
 
+/** How long a clip is black at its end, in seconds: a blink of nothing, and the
+ * next cut hits. */
+const BLACK = 0.64;
+
 /** Give clips a recipe. The first clip of the film has nothing to come from,
- * so it gets everything but the transition. */
+ * so it gets everything but the transition. `beats` are the frames of the film
+ * on which its music beats. */
 export function applyRecipe(
   film: Film,
   ids: string[],
   recipe: Recipe,
   video: (id: number) => Video | undefined,
+  beats: readonly number[] = [],
 ): Film {
   return ids.reduce((now, id) => {
     const clip = now.clips.find((c) => c.id === id);
@@ -116,6 +126,10 @@ export function applyRecipe(
     if (recipe.ramp !== undefined) values.ramp = recipe.ramp;
     if (recipe.motion !== undefined) values.motion = recipe.motion;
     if (recipe.effect !== undefined) values.effect = recipe.effect;
+    if (recipe.effect === 'blackout') {
+      const black = toFrames(BLACK, film.rate);
+      values.effectPart = clip.frames > black ? { from: clip.frames - black, frames: black } : null;
+    }
     if (recipe.transition !== undefined && next.clips[0]?.id !== id) {
       values.transition = recipe.transition;
       values.transitionFrames =
@@ -128,7 +142,8 @@ export function applyRecipe(
               ? clip.transitionFrames
               : naturally(recipe.transition, film);
     }
-    return change(next, id, values);
+    next = change(next, id, values);
+    return recipe.jumps && source ? jumpCut(next, id, source, beats) : next;
   }, film);
 }
 

@@ -180,6 +180,12 @@ and an AI director that can do everything both can.
       `check_film` finds films that only rush. Neighbours never share light and colours.
 - [x] Speeds that fall between frames are mixed like a camera shutter does (`falls_between` in
       `crates/aero-render/src/script.rs`); taking the nearest frame made the picture tremble.
+- [x] Fast low flights are no shaking: when the pictures of a moment are too far apart to be compared,
+      the analysis also compares two that are a thirtieth of a second apart
+      (`crates/aero-analysis/src/lib.rs`, `near_step`). Learnt from a professional FPV reel together
+      with the style `fpv` (one flight, black before the drop, a shot per bar, long flights at the
+      end), jump cuts inside one shot, the effect `blackout`, the look `orange_teal`, the music
+      `fpv-drop`, and shots that end when their subject is nearest (`moment` in a shot note).
 - [x] The person's own style, learnt from films they finished and from what they change (see
       [`AI_CONTROL.md`](AI_CONTROL.md)).
 - [x] A walk through each screen for the first time, a helper with a name on every part, how-to steps

@@ -1,0 +1,15 @@
+{
+  "id": "fpv", "name": "FPV let",
+  "about": "Dlhý pokojný let na úvod, chvíľa tmy, úder a potom záber na každý takt. Koniec patrí dlhým letom a miestu, kde film začal.",
+  "guide": "For fast low flights, cars, races and whoever wants to feel the speed. Hard cuts only. One unbroken flight opens the film with the name over it, the picture goes black for half a second and the first cut falls on the drop. Then one shot per bar, later calmer flights of two to four bars, and the end at the place where the film began. Give it quick even flights close to something; end a shot when its subject is nearest. Put the longest beautiful flight first and a fast one on the drop.",
+  "tempo": [116, 128], "mood": "epic", "max_motion": 6500, "contrast": 90, "ring": true, "accents": "full",
+  "acts": [
+    {"name": "flight", "share": 14, "beats": [16], "roles": ["opening", "build"], "moves": ["forward", "push_in", "still", "pull_out"], "hard_cuts": 100, "transitions": [], "speeds": [100], "one_shot": true},
+    {"name": "drop", "share": 26, "beats": [4], "rhythm": "steady", "roles": ["hero", "detail"], "moves": ["forward", "push_in", "spin", "pan_left", "pan_right"], "hard_cuts": 100, "transitions": [], "speeds": [200, 150, 100], "enter_hard": true, "breath": true, "black_ms": 640, "peak": true, "lean": true},
+    {"name": "ride", "share": 34, "beats": [8, 4], "phrases": [[8, 4, 4], [6, 2, 8], [4, 4, 8], [8, 6, 2]], "roles": ["build", "hero", "detail"], "moves": ["forward", "push_in", "pan_left", "pan_right", "spin", "backward"], "hard_cuts": 100, "transitions": [], "speeds": [150, 100], "jump_cut": true},
+    {"name": "glide", "share": 26, "beats": [16], "phrases": [[12], [16]], "roles": ["closing", "build"], "moves": ["forward", "pull_out", "backward", "push_in"], "hard_cuts": 100, "transitions": [], "speeds": [100]}
+  ],
+  "look": "orange_teal", "look_strength": 75, "grain": 3, "vignette": 10, "bars": "none",
+  "fade_in_ms": 1500, "fade_out_ms": 2500, "still_motion": true, "flights": 2, "rests": 2,
+  "title": {"style": "bold", "position": "center", "animation": "letters"}
+}

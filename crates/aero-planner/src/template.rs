@@ -62,6 +62,16 @@ pub struct Act {
     /// then it drops on the first cut. Needs `accents`.
     #[serde(default, skip_serializing_if = "is_default")]
     pub breath: bool,
+    /// The picture is black for so long before the first cut of this part, in
+    /// milliseconds: a moment of nothing, and the cut hits.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub black_ms: u32,
+    /// This part is one flight without a cut.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub one_shot: bool,
+    /// One longer shot of this part jumps ahead in its own footage, on beats.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub jump_cut: bool,
     /// The light this part starts with.
     #[serde(default, skip_serializing_if = "is_default")]
     pub light: Light,
@@ -222,7 +232,7 @@ pub enum TemplateError {
 
 const MOODS: [&str; 5] = ["epic", "calm", "warm", "dark", "bright"];
 
-const BUNDLED: [&str; 19] = [
+const BUNDLED: [&str; 20] = [
     include_str!("../templates/odhalenie.json"),
     include_str!("../templates/velke-vyhlady.json"),
     include_str!("../templates/zlata-hodina.json"),
@@ -232,6 +242,7 @@ const BUNDLED: [&str; 19] = [
     include_str!("../templates/cestovatelsky-dennik.json"),
     include_str!("../templates/album.json"),
     include_str!("../templates/showreel.json"),
+    include_str!("../templates/fpv.json"),
     include_str!("../templates/energia.json"),
     include_str!("../templates/speed-ramp.json"),
     include_str!("../templates/do-rytmu.json"),
@@ -327,6 +338,8 @@ impl Template {
                     act.speeds = normal_speed();
                     act.ramp = SpeedRamp::None;
                     act.effect = ClipEffect::None;
+                    act.black_ms = 0;
+                    act.jump_cut = false;
                 }
                 Effects::AsTemplate => {}
                 Effects::Many => {
@@ -437,8 +450,15 @@ impl Template {
         if self.contrast > 100 {
             return bad("contrast goes from 0 to 100");
         }
-        if self.acts.first().is_some_and(|a| a.breath) {
+        if self
+            .acts
+            .first()
+            .is_some_and(|a| a.breath || a.black_ms > 0)
+        {
             return bad("the first act has nothing before it to hold its breath");
+        }
+        if self.acts.iter().any(|a| a.black_ms > 1500) {
+            return bad("black_ms may be up to 1500");
         }
         if self.accents == Accents::None && self.acts.iter().any(|a| a.breath) {
             return bad("a breath needs accents soft or full");

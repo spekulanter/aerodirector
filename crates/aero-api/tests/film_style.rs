@@ -69,6 +69,7 @@ fn note(from: u64, to: u64, rating: u8) -> ShotNote {
         role: ShotRole::Hero,
         subject: "jazero".into(),
         note: String::new(),
+        moment: None,
     }
 }
 

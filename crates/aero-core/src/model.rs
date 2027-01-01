@@ -42,6 +42,8 @@ pub enum CreativeLook {
     Vivid,
     /// Teal shadows, warm highlights.
     CoolTeal,
+    /// Orange land and skin against teal water, sky and shadows.
+    OrangeTeal,
     /// Low warm light: golden tones.
     GoldenHour,
     /// Darker, contrasty and desaturated.
@@ -54,12 +56,13 @@ pub enum CreativeLook {
 
 impl CreativeLook {
     /// Every look, for tests and pickers.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::None,
         Self::WarmCinematic,
         Self::NaturalPop,
         Self::Vivid,
         Self::CoolTeal,
+        Self::OrangeTeal,
         Self::GoldenHour,
         Self::Moody,
         Self::Faded,
@@ -77,6 +80,9 @@ impl CreativeLook {
             Self::Vivid => Some("eq=contrast=1.1:saturation=1.35"),
             Self::CoolTeal => Some(
                 "colorbalance=rs=-0.05:bs=0.06:rm=-0.02:bm=0.03:rh=0.04:bh=-0.04,eq=contrast=1.08:saturation=1.1",
+            ),
+            Self::OrangeTeal => Some(
+                "colorbalance=rs=-0.06:bs=0.06:rm=0.02:bm=-0.01:rh=0.06:bh=-0.05,eq=contrast=1.1:saturation=1.15",
             ),
             Self::GoldenHour => Some(
                 "colorbalance=rs=0.05:gs=0.01:bs=-0.06:rm=0.05:bm=-0.05:rh=0.06:bh=-0.06,eq=contrast=1.05:saturation=1.15:brightness=0.02",

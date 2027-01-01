@@ -149,6 +149,9 @@ struct NoteParams {
     /// Anything worth remembering, such as "bird crosses at the end".
     #[serde(default)]
     note: String,
+    /// Seconds into the shot where it is at its best: the subject is nearest, the car passes, the
+    /// jump is highest. The film cuts away right after it.
+    moment: Option<Seconds>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -853,6 +856,11 @@ impl AeroMcp {
                 role,
                 subject: n.subject,
                 note: n.note,
+                moment: n.moment.and_then(|at| {
+                    let (num, den) = (i64::from(shot.rate.num), i64::from(shot.rate.den));
+                    let into = u64::try_from(at.0 * num / (1000 * den)).ok()?;
+                    Some(shot.in_frame + into)
+                }),
             });
         }
         let count = notes.len();

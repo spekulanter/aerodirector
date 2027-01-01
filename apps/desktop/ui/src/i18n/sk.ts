@@ -97,6 +97,7 @@ export const looks: Record<Look, string> = {
   warm_cinematic: 'Teplé filmové',
   vivid: 'Sýte',
   cool_teal: 'Chladné filmové',
+  orange_teal: 'Oranžová a tyrkysová',
   golden_hour: 'Zlatá hodina',
   moody: 'Temné',
   faded: 'Vyblednuté',
@@ -139,6 +140,7 @@ export const effects: Record<Effect, string> = {
   only_warm: 'Len teplé farby',
   only_green: 'Len zelená',
   only_blue: 'Len modrá',
+  blackout: 'Tma pred strihom',
 };
 
 export const ramps: Record<ReadyRamp, string> = {
@@ -228,6 +230,7 @@ export const recipes: Record<RecipeId, { name: string; about: string }> = {
   strips: { name: 'Pásy', about: 'Obraz sa rozreže na pásy a vymení sa.' },
   clouds: { name: 'Cez oblak', about: 'Ďalší výhľad sa vynorí z hmly.' },
   page: { name: 'Roztrhnutý papier', about: 'Nový záber príde ako list s roztrhnutým okrajom.' },
+  jump: { name: 'Skokový strih', about: 'Ten istý záber na údery hudby trikrát poskočí dopredu.' },
 };
 
 /** Moving graphics over the picture. */

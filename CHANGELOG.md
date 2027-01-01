@@ -10,9 +10,16 @@ Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)�
 - **Hudba podľa filmu.** GPT si pred skladaním pozrie malé obrázky záberov s ich časmi, vyberie druh hudby, ktorý k nim patrí, a zmeny v hudbe položí na miesta, kde sa mení obraz. Dá sa to vypnúť pri novej hudbe. ElevenLabs dostane len opis slovami.
 - **Zladiť strihy s hudbou.** Jedným tlačidlom v Štúdiu pod Hudba sa strihy posunú najviac o tretinu sekundy, aby padli na údery. Dĺžka filmu sa nezmení a zábery, ktoré si upravil sám, ostanú. Appka to ponúkne aj sama, keď príde nová hudba.
 - **Viac skladieb naraz.** Daj si zložiť dve alebo tri rôzne skladby a vyber si.
-- **Šestnásť nových druhov hudby:** phonk, športová, severská, keltská, zbor a organ, trailerová, melodické techno, downtempo, funk a disco, reggae, orientálna, flamenco, balkánska dychovka, americana, filmový valčík a hravá. Spolu ich je 38.
+- **Sedemnásť nových druhov hudby:** Let a drop (tichý úvod, chvíľa ticha a potom pumpujúce basy), phonk, športová, severská, keltská, zbor a organ, trailerová, melodické techno, downtempo, funk a disco, reggae, orientálna, flamenco, balkánska dychovka, americana, filmový valčík a hravá. Spolu ich je 39.
+- **Štýl FPV let.** Film otvorí jeden dlhý pokojný let s názvom, obraz na pol sekundy stmavne a prvý strih padne presne na úder hudby. Potom ide záber na každý takt a koniec patrí dlhým letom a miestu, kde film začal.
+- **Skokový strih.** Ten istý záber na údery hudby dva- až trikrát poskočí dopredu. Nájdeš ho v Štúdiu medzi hotovými efektmi a vie ho použiť aj AI.
+- **Tma pred strihom.** Nový efekt: záber na konci zhasne a ďalší strih viac udrie.
+- **Farby Oranžová a tyrkysová**, teplá krajina proti tyrkysovej vode, oblohe a tieňom.
 
 ### Zmenené
+- **Rýchle lety už nie sú roztrasené zábery.** Appka rýchly nízky let predtým často označila za roztrasený a vynechala ho. Teraz rozozná plynulý rýchly let od trasenia. Zábery si preto pri otvorení filmu raz prezrie znova.
+- **Menej trhnutí vo filme.** Miesta, kde sa kamera prudko otočí späť alebo trhne, appka pozná a strih sa im vyhne.
+- **Záber končí, keď je to hlavné najbližšie.** Priblíženie vidieť až do konca, a AI si pri zábere poznačí, kedy je auto, dom alebo skok najbližšie.
 - **Hudba je rozmanitejšia.** Skladateľ dostane ku každej skladbe päť nečakaných nápadov, napríklad nezvyčajný sólový nástroj alebo stavbu. Druhy hudby aj nápady sa neopakujú, kým sú iné, a to ani medzi rôznymi filmami.
 - **Tempo novej hudby sedí k strihom**, a najsilnejšie miesto príde presne so strihom na najkrajší záber.
 - **Hudba od appky sa mení s filmom.** Keď sa zmení to, čo vidieť, príde nová melódia aj akordy, a na vrchole niekedy stúpne o tón vyššie.

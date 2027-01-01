@@ -687,6 +687,9 @@ impl Store {
             effect: ClipEffect::None,
             effect_once: false,
             breath: false,
+            black_ms: 0,
+            one_shot: false,
+            jump_cut: false,
             light: Light::Any,
             lean: false,
         };

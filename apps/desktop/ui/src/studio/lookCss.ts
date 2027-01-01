@@ -9,6 +9,7 @@ const FILTERS: Record<CreativeLook, string> = {
   natural_pop: 'contrast(1.04) saturate(1.08)',
   vivid: 'contrast(1.1) saturate(1.35)',
   cool_teal: 'contrast(1.08) saturate(1.1) hue-rotate(8deg)',
+  orange_teal: 'contrast(1.1) saturate(1.15) sepia(0.08) hue-rotate(4deg)',
   golden_hour: 'contrast(1.05) saturate(1.15) brightness(1.02) sepia(0.2)',
   moody: 'contrast(1.15) saturate(0.8) brightness(0.97)',
   faded: 'contrast(0.92) saturate(0.9) brightness(1.03) sepia(0.06)',

@@ -34,6 +34,7 @@ fn every_look_has_a_fixed_filter_and_a_stable_name() {
         (CreativeLook::NaturalPop, "natural_pop"),
         (CreativeLook::Vivid, "vivid"),
         (CreativeLook::CoolTeal, "cool_teal"),
+        (CreativeLook::OrangeTeal, "orange_teal"),
         (CreativeLook::GoldenHour, "golden_hour"),
         (CreativeLook::Moody, "moody"),
         (CreativeLook::Faded, "faded"),

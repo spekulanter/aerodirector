@@ -18,8 +18,7 @@ const STILL: i32 = 45;
 /// Faster than this and the picture smears on a screen.
 const FAST: i32 = 1_500;
 const TOO_FAST: i32 = 2_400;
-/// Unsteady from here on; visibly shaking from `SHAKY`.
-const UNSTEADY: u32 = 80;
+/// Visibly shaking from here on, unsteady from half of it.
 const SHAKY: u32 = 160;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -131,13 +130,44 @@ pub fn edge_speed(m: CameraMotion) -> i32 {
         .max(spin_speed(m))
 }
 
+/// From here on the motion jumps about. A fast flight may change its speed more
+/// than a slow one before it looks restless.
+fn shaky_from(m: CameraMotion) -> u32 {
+    SHAKY.max(u32::try_from((edge_speed(m) - 1_000) / 2).unwrap_or(0))
+}
+
+/// The camera flies into the picture, over the ground or around something. That
+/// may be fast; a fast turn to the side only smears.
+fn flies(m: CameraMotion) -> bool {
+    let ahead = (m.zoom.abs() / 2)
+        .max(m.tilt.abs() * 9 / 16)
+        .max(spin_speed(m));
+    ahead * 3 >= m.pan.abs() * 2
+}
+
+/// The camera moves evenly, as far as the picture tells.
+pub(crate) fn is_steady(track: Track) -> bool {
+    match track {
+        Track::Ok(m) => m.jitter < SHAKY,
+        Track::Flat => true,
+        Track::Lost => false,
+    }
+}
+
+/// Fast, but all in one direction: a racing drone, or low over the ground.
+pub(crate) fn is_fast_flight(track: Track) -> bool {
+    matches!(track, Track::Ok(m) if edge_speed(m) >= 1_000
+        && m.jitter < shaky_from(m)
+        && (flies(m) || edge_speed(m) < TOO_FAST))
+}
+
 pub fn kind_of(track: Track) -> ShotKind {
     let m = match track {
         Track::Ok(m) => m,
         Track::Flat => return ShotKind::Unclear,
         Track::Lost => return ShotKind::Restless,
     };
-    if m.jitter >= SHAKY {
+    if m.jitter >= shaky_from(m) {
         return ShotKind::Restless;
     }
     let (pan, tilt, zoom) = (m.pan.abs(), m.tilt.abs() * 9 / 16, m.zoom.abs() / 2);
@@ -200,14 +230,19 @@ pub fn sample_quality(s: &SampleMetrics) -> (i64, Vec<Issue>) {
         Track::Flat => lose(120, None),
         Track::Lost => lose(620, Some(Issue::Shaky)),
         Track::Ok(m) => {
+            let shaky = shaky_from(m);
             match m.jitter {
-                0..UNSTEADY => {}
-                UNSTEADY..SHAKY => lose(180, Some(Issue::Unsteady)),
+                j if j < shaky / 2 => {}
+                j if j < shaky => lose(180, Some(Issue::Unsteady)),
                 _ => lose(520, Some(Issue::Shaky)),
             }
             match edge_speed(m) {
                 0..STILL => lose(90, None),
                 STILL..FAST => {}
+                // How fast it is stands beside the shot; whether that suits
+                // the film is for its style to say.
+                FAST..TOO_FAST if flies(m) => lose(40, None),
+                TOO_FAST.. if flies(m) => lose(100, None),
                 FAST..TOO_FAST => lose(180, Some(Issue::Fast)),
                 _ => lose(480, Some(Issue::Fast)),
             }
@@ -217,6 +252,68 @@ pub fn sample_quality(s: &SampleMetrics) -> (i64, Vec<Issue>) {
         lose(220, Some(Issue::NearGround));
     }
     (score.max(0), issues)
+}
+
+/// What changes in half a second: how far the motion of the picture goes each
+/// way, in the measure of [`edge_speed`].
+fn course(track: Track) -> Option<[i64; 4]> {
+    let Track::Ok(m) = track else {
+        return None;
+    };
+    Some([m.pan, m.tilt * 9 / 16, m.zoom / 2, m.roll * 87 / 100].map(i64::from))
+}
+
+/// The motion turns back on itself or starts with a jerk between two moments.
+/// Each of them may be smooth; together nobody wants to see them.
+fn swerve(before: Track, after: Track) -> Option<(i64, Issue)> {
+    let (a, b) = (course(before)?, course(after)?);
+    let length = |v: [i64; 4]| v.iter().map(|x| x * x).sum::<i64>().isqrt();
+    let (from, to) = (length(a), length(b));
+    let along: i64 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+    if from.min(to) >= 800 && along * 10 < -3 * from * to {
+        return Some((520, Issue::Shaky));
+    }
+    let change = length([0, 1, 2, 3].map(|i| a[i] - b[i]));
+    (change > (from.max(to) * 9 / 10).max(1_200)).then_some((300, Issue::Unsteady))
+}
+
+/// Samples before which the picture changes at once and far more than around
+/// them: a cut in a video that was edited before, or a jolt.
+fn leaps(samples: &[SampleMetrics]) -> Vec<usize> {
+    (1..samples.len())
+        .filter(|&i| {
+            let change = u32::from(samples[i].motion);
+            let mut around: Vec<u32> = (i.saturating_sub(3).max(1)..samples.len().min(i + 4))
+                .filter(|n| *n != i)
+                .map(|n| u32::from(samples[n].motion))
+                .collect();
+            around.sort_unstable();
+            let usual = around.get(around.len() / 2);
+            change >= 26 && usual.is_some_and(|usual| change * 5 >= usual * 11 + 20)
+        })
+        .collect()
+}
+
+/// Quality of every sample, each seen between its neighbours.
+pub fn qualities(samples: &[SampleMetrics]) -> Vec<(i64, Vec<Issue>)> {
+    let mut all: Vec<_> = samples.iter().map(sample_quality).collect();
+    for at in leaps(samples) {
+        for rated in &mut all[at - 1..=at] {
+            rated.0 = (rated.0 - 520).max(0);
+            if !rated.1.contains(&Issue::Shaky) {
+                rated.1.push(Issue::Shaky);
+            }
+        }
+    }
+    for (around, rated) in samples.windows(3).zip(all.iter_mut().skip(1)) {
+        if let Some((points, issue)) = swerve(around[0].track, around[2].track) {
+            rated.0 = (rated.0 - points).max(0);
+            if !rated.1.contains(&issue) {
+                rated.1.push(issue);
+            }
+        }
+    }
+    all
 }
 
 /// Divide a recording into shots, in source order and without gaps.
@@ -237,17 +334,49 @@ pub fn find_shots(
             kinds[i] = raw[i - 1];
         }
     }
-    let mut runs: Vec<(usize, usize)> = Vec::new();
-    for (i, kind) in kinds.iter().enumerate() {
-        match runs.last_mut() {
-            Some(run) if kinds[run.0] == *kind => run.1 = i + 1,
-            _ => runs.push((i, i + 1)),
-        }
-    }
     let frame_of = |sample: usize| samples.get(sample).map_or(frame_count, |s| s.frame_index);
     let frames = |run: &(usize, usize)| frame_of(run.1) - frame_of(run.0);
     let shortest = rate.frames_for_seconds(MIN_SHOT_SECONDS).max(1);
-    // Join the shortest run to its longer neighbour until all are long enough.
+    // What belongs together lies between two leaps of the picture.
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut first = 0;
+    for end in leaps(samples).into_iter().chain([samples.len()]) {
+        runs.extend(even_runs(&kinds, first..end, &frames, shortest));
+        first = end;
+    }
+
+    let qualities = qualities(samples);
+    let longest = rate.frames_for_seconds(MAX_SHOT_SECONDS).max(1);
+    let mut shots = Vec::new();
+    for run in runs {
+        let (start, end) = (frame_of(run.0), frame_of(run.1));
+        let parts = (end - start).div_ceil(longest).max(1);
+        for part in 0..parts {
+            let from = start + (end - start) * part / parts;
+            let to = start + (end - start) * (part + 1) / parts;
+            if to > from {
+                shots.push(rate_shot(samples, &qualities, fingerprints, from, to));
+            }
+        }
+    }
+    shots
+}
+
+/// Stretches of one kind of motion. The shortest one joins its longer
+/// neighbour until all are long enough.
+fn even_runs(
+    kinds: &[ShotKind],
+    within: std::ops::Range<usize>,
+    frames: &dyn Fn(&(usize, usize)) -> u64,
+    shortest: u64,
+) -> Vec<(usize, usize)> {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for i in within {
+        match runs.last_mut() {
+            Some(run) if kinds[run.0] == kinds[i] => run.1 = i + 1,
+            _ => runs.push((i, i + 1)),
+        }
+    }
     while runs.len() > 1 {
         let Some((at, _)) = runs
             .iter()
@@ -265,31 +394,23 @@ pub fn find_shots(
         runs[into].1 = end;
         runs.remove(into + 1);
     }
-
-    let longest = rate.frames_for_seconds(MAX_SHOT_SECONDS).max(1);
-    let mut shots = Vec::new();
-    for run in runs {
-        let (start, end) = (frame_of(run.0), frame_of(run.1));
-        let parts = (end - start).div_ceil(longest).max(1);
-        for part in 0..parts {
-            let from = start + (end - start) * part / parts;
-            let to = start + (end - start) * (part + 1) / parts;
-            if to > from {
-                shots.push(rate_shot(samples, fingerprints, from, to));
-            }
-        }
-    }
-    shots
+    runs
 }
 
-fn rate_shot(samples: &[SampleMetrics], fingerprints: &[String], from: u64, to: u64) -> Shot {
+fn rate_shot(
+    samples: &[SampleMetrics],
+    qualities: &[(i64, Vec<Issue>)],
+    fingerprints: &[String],
+    from: u64,
+    to: u64,
+) -> Shot {
     let inside: Vec<(usize, &SampleMetrics)> = samples
         .iter()
         .enumerate()
         .filter(|(_, s)| (from..to).contains(&s.frame_index))
         .collect();
     let count = inside.len().max(1);
-    let rated: Vec<(i64, Vec<Issue>)> = inside.iter().map(|(_, s)| sample_quality(s)).collect();
+    let rated: Vec<&(i64, Vec<Issue>)> = inside.iter().map(|(i, _)| &qualities[*i]).collect();
     let mean = rated.iter().map(|r| r.0).sum::<i64>() / count as i64;
     let mut issues: Vec<Issue> = Vec::new();
     for issue in rated.iter().flat_map(|r| &r.1) {

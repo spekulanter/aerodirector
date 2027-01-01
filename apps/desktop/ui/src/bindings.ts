@@ -1251,7 +1251,11 @@ export type ClipEffect = "none" |
 /**
  * A window into colour opens in a dim black and white picture.
  */
-"window"
+"window" |
+/**
+ * Nothing but black. At the end of a clip it makes the next one hit.
+ */
+"blackout"
 /**
  * A digital camera move inside the frame, for shots that stand still.
  */
@@ -1363,6 +1367,10 @@ export type CreativeLook =
  * Teal shadows, warm highlights.
  */
 "cool_teal" |
+/**
+ * Orange land and skin against teal water, sky and shadows.
+ */
+"orange_teal" |
 /**
  * Low warm light: golden tones.
  */

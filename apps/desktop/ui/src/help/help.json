@@ -187,6 +187,14 @@
       ]
     },
     {
+      "id": "jump", "group": 4, "ask": "Urobiť skokový strih alebo tmu pred úderom", "words": "jump cut skok poskocit fpv tma cierna zhasnut pred strihom drop uder hudby",
+      "steps": [
+        { "place": "library", "open": { "library": "effects", "clip": true }, "do": "Medzi hotovými efektmi nájdeš Skokový strih, medzi efektmi Tma pred strihom. Klikni a uvidíš ich na svojom zábere." },
+        { "place": "row-video", "do": "Potiahni ho na záber. Skokový strih potrebuje záber dlhší aspoň ako dve sekundy, na údery hudby potom poskočí dopredu." },
+        { "place": "row-effects", "do": "Tma zhasne koniec záberu. Ťahaním za jej kraj určíš, ako dlho má trvať." }
+      ]
+    },
+    {
       "id": "closer", "group": 4, "ask": "Priblížiť na jedno miesto v obraze", "words": "zoom na dom auto cloveka vybrane miesto kamera detail",
       "steps": [
         { "place": "library", "open": { "library": "effects", "clip": true }, "do": "Pod Zoom nájdeš Na vybrané miesto. Potiahni ho na záber na časovej osi." },

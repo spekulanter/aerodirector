@@ -23,9 +23,9 @@ use std::{
 };
 
 use motion::{Pair, Track, Tracker, summarize};
-use shots::{Shot, ShotKind, find_shots, kind_of, sample_quality};
+use shots::{Shot, ShotKind, find_shots, kind_of, qualities};
 
-pub const REPORT_VERSION: u32 = 5;
+pub const REPORT_VERSION: u32 = 8;
 const WIDTH: usize = motion::WIDTH / 2;
 const HEIGHT: usize = motion::HEIGHT / 2;
 const PIXELS: usize = WIDTH * HEIGHT;
@@ -33,6 +33,9 @@ const PIXELS: usize = WIDTH * HEIGHT;
 const FRAMES_PER_SAMPLE: usize = 3;
 /// The tracker compares frames this many steps (about half a second) apart.
 const BASELINE: usize = 3;
+/// A fast flight moves too far in half a second to be followed. So every frame
+/// of the tracker comes with a second one about this many milliseconds later.
+const NEAR_MS: u64 = 34;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FrameRate {
@@ -49,6 +52,11 @@ impl FrameRate {
     /// Source frames between two frames given to the motion tracker (about 6/s).
     pub fn motion_step(self) -> u64 {
         u64::from(self.num).div_ceil(6 * u64::from(self.den))
+    }
+    /// Source frames between a frame of the tracker and its near neighbour.
+    fn near_step(self) -> u64 {
+        ((NEAR_MS * u64::from(self.num)) / (1000 * u64::from(self.den)))
+            .clamp(1, self.motion_step().max(2) - 1)
     }
     /// Source frames between two samples (about 2/s).
     pub fn sample_step(self) -> u64 {
@@ -265,11 +273,16 @@ struct Measured {
 /// Turns the frames of one recording into samples.
 struct Meter {
     tracker: Tracker,
+    /// Compares a frame with its near neighbour.
+    near: Tracker,
     step: u64,
     seen: usize,
     /// Frames waiting for the tracker, which works on several at once.
     waiting: Vec<Vec<u8>>,
+    couples: Vec<(Vec<u8>, Vec<u8>)>,
     pairs: Vec<Option<Pair>>,
+    /// Motion at every frame of the tracker, seen over a very short time.
+    quick: Vec<Pair>,
     previous: Option<Vec<u8>>,
     measured: Measured,
 }
@@ -280,12 +293,17 @@ impl Meter {
         // Exact baseline length in microseconds; the tracker only scales by it.
         let micros = u128::from(step) * BASELINE as u128 * 1_000_000 * u128::from(rate.den)
             / u128::from(rate.num);
+        let near =
+            u128::from(rate.near_step()) * 1_000_000 * u128::from(rate.den) / u128::from(rate.num);
         Self {
             tracker: Tracker::new(BASELINE, Duration::from_micros(micros as u64).as_secs_f32()),
+            near: Tracker::new(1, Duration::from_micros(near as u64).as_secs_f32()),
             step,
             seen: 0,
             waiting: Vec::new(),
+            couples: Vec::new(),
             pairs: Vec::new(),
+            quick: Vec::new(),
             previous: None,
             measured: Measured::default(),
         }
@@ -293,10 +311,10 @@ impl Meter {
 
     /// Next gray frame of `motion::WIDTH` x `motion::HEIGHT`.
     fn push(&mut self, frame: &[u8], (warmth, green): (i16, i16)) {
-        self.waiting.push(frame.to_vec());
         if self.waiting.len() == 64 {
             self.track();
         }
+        self.waiting.push(frame.to_vec());
         if self.seen.is_multiple_of(FRAMES_PER_SAMPLE) {
             let small = halve(frame);
             self.measured.fingerprints.push(fingerprint(&small));
@@ -314,9 +332,18 @@ impl Meter {
         self.seen += 1;
     }
 
+    /// The near neighbour of the frame that was pushed last.
+    fn push_near(&mut self, frame: &[u8]) {
+        if let Some(first) = self.waiting.last() {
+            self.couples.push((first.clone(), frame.to_vec()));
+        }
+    }
+
     fn track(&mut self) {
         let frames = std::mem::take(&mut self.waiting);
         self.pairs.extend(self.tracker.push(&frames));
+        let couples = std::mem::take(&mut self.couples);
+        self.quick.extend(self.near.across(&couples));
     }
 
     fn finish(mut self) -> Measured {
@@ -341,6 +368,12 @@ impl Meter {
                 near
             };
             sample.track = summarize(&near);
+            // Lost or jumping about: perhaps it only flies fast.
+            let (from, to) = (centre.saturating_sub(3), (centre + 4).min(self.quick.len()));
+            let quick = summarize(self.quick.get(from.min(to)..to).unwrap_or_default());
+            if !shots::is_steady(sample.track) && shots::is_fast_flight(quick) {
+                sample.track = quick;
+            }
         }
         self.measured
     }
@@ -440,16 +473,18 @@ fn measure_proxy(proxy: &Path, rate: FrameRate, ffmpeg: Ffmpeg) -> Result<Measur
     // format before the split is needed: FFmpeg would hand both sides a gray
     // picture otherwise.
     let filter = format!(
-        "select=not(mod(n\\,{})),scale={w}:{h}:flags=area,format=yuv444p,split[a][b];\
+        "select=not(mod(n\\,{step}))+not(mod(n-{near}\\,{step})),scale={w}:{h}:flags=area,format=yuv444p,split[a][b];\
          [a]format=gray[gray];\
          [b]extractplanes=u+v[u][v];[u]scale={half}:{COLOR_ROWS}:flags=area[u];\
          [v]scale={half}:{COLOR_ROWS}:flags=area[v];[u][v]hstack[color];[gray][color]vstack",
-        rate.motion_step(),
+        step = rate.motion_step(),
+        near = rate.near_step(),
         w = motion::WIDTH,
         h = motion::HEIGHT,
         half = motion::WIDTH / 2,
     );
     let mut meter = Meter::new(rate);
+    let mut second = false;
     stream_frames(
         background_command(ffmpeg.program)
             .args([
@@ -468,7 +503,13 @@ fn measure_proxy(proxy: &Path, rate: FrameRate, ffmpeg: Ffmpeg) -> Result<Measur
         motion::PIXELS + COLOR_ROWS * motion::WIDTH,
         |frame| {
             let (gray, color) = frame.split_at(motion::PIXELS);
-            meter.push(gray, tint(color));
+            if second {
+                meter.push_near(gray);
+            } else {
+                meter.push(gray, tint(color));
+            }
+            // A recording of a few frames a second has no near neighbours.
+            second = !second && rate.motion_step() > 1;
         },
     )?;
     Ok(meter.finish())
@@ -549,9 +590,10 @@ pub fn rank_candidates(
     if samples.is_empty() {
         return vec![];
     }
-    let rated: Vec<(i64, ShotKind)> = samples
+    let rated: Vec<(i64, ShotKind)> = qualities(samples)
         .iter()
-        .map(|s| (sample_quality(s).0, kind_of(s.track)))
+        .zip(samples)
+        .map(|(quality, s)| (quality.0, kind_of(s.track)))
         .collect();
     let mut all = Vec::new();
     for seconds in [3u32, 5, 8] {
@@ -985,8 +1027,8 @@ mod tests {
         assert!(!at(-40, 1).near_ground());
         assert!(at(45, 100).near_ground());
         assert_eq!(
-            sample_quality(&at(45, 100)).0,
-            sample_quality(&at(125, 10)).0 - 220
+            shots::sample_quality(&at(45, 100)).0,
+            shots::sample_quality(&at(125, 10)).0 - 220
         );
     }
 
@@ -1022,15 +1064,19 @@ mod tests {
         let mut meter = Meter::new(rate);
         let frames = (seconds * 6.0) as usize;
         for n in 0..frames {
-            let (cx, cy, zoom) = camera(n as f32 / 6.0);
-            let frame: Vec<u8> = (0..motion::PIXELS)
-                .map(|i| {
-                    let x = (i % motion::WIDTH) as f32 - 160.0;
-                    let y = (i / motion::WIDTH) as f32 - 90.0;
-                    terrain(cx + x / zoom, cy + y / zoom) as u8
-                })
-                .collect();
-            meter.push(&frame, (0, 0));
+            let picture = |t: f32| -> Vec<u8> {
+                let (cx, cy, zoom) = camera(t);
+                (0..motion::PIXELS)
+                    .map(|i| {
+                        let x = (i % motion::WIDTH) as f32 - 160.0;
+                        let y = (i / motion::WIDTH) as f32 - 90.0;
+                        terrain(cx + x / zoom, cy + y / zoom) as u8
+                    })
+                    .collect()
+            };
+            let t = n as f32 / 6.0;
+            meter.push(&picture(t), (0, 0));
+            meter.push_near(&picture(t + rate.near_step() as f32 / 30.0));
         }
         let measured = meter.finish();
         find_shots(
@@ -1079,6 +1125,70 @@ mod tests {
                 "{shots:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_fast_even_flight_is_no_shaking() {
+        #![allow(clippy::float_arithmetic)]
+        // Low over the ground, two thirds of the picture a second.
+        let even = film(5.0, |t| (500.0, 900.0 - 120.0 * t, 1.0));
+        assert_eq!(even.len(), 1, "{even:?}");
+        assert_eq!(even[0].kind, ShotKind::Forward, "{even:?}");
+        assert!(even[0].speed > 3_000, "{even:?}");
+        assert!(even[0].score >= 800, "{even:?}");
+        assert!(even[0].issues.is_empty(), "{even:?}");
+        // The same speed, but the drone is thrown about.
+        let thrown = film(5.0, |t| {
+            (
+                500.0 + 45.0 * (8.0 * t).sin(),
+                900.0 - 120.0 * t + 50.0 * (13.0 * t).sin(),
+                1.0,
+            )
+        });
+        assert!(thrown.iter().all(|s| s.score < 600), "{thrown:?}");
+    }
+
+    #[test]
+    fn a_picture_that_swings_back_is_worse_than_one_that_goes_on() {
+        #![allow(clippy::float_arithmetic)]
+        let on = film(4.0, |t| (500.0, 900.0 - 60.0 * t, 1.0));
+        let back = film(4.0, |t| (500.0, 900.0 - 60.0 * (t - 2.0).abs(), 1.0));
+        let worst = |shots: &[Shot]| shots.iter().map(|s| s.score).min().unwrap();
+        assert!(worst(&on) >= 800, "{on:?}");
+        assert!(worst(&back) + 100 < worst(&on), "{back:?}");
+    }
+
+    #[test]
+    fn a_cut_inside_a_video_ends_the_shot() {
+        // The same flight before and after, but one picture is all different.
+        let samples: Vec<SampleMetrics> = (0..20)
+            .map(|i| SampleMetrics {
+                frame_index: i * 15,
+                mean_luma: 120,
+                clipped_per_mille: 0,
+                sharpness: 100,
+                motion: if i == 9 { 40 } else { 8 },
+                warmth: 0,
+                green: 0,
+                track: moving(300),
+                telemetry: None,
+            })
+            .collect();
+        let rate = FrameRate::new(30, 1).unwrap();
+        let shots = shots::find_shots(&samples, &[], 300, rate);
+        let parts: Vec<_> = shots
+            .iter()
+            .map(|s| (s.source_in_frame, s.source_out_frame))
+            .collect();
+        assert_eq!(parts, [(0, 135), (135, 300)]);
+        // No clip may run over it.
+        let poor: Vec<u64> = shots::qualities(&samples)
+            .iter()
+            .zip(&samples)
+            .filter(|(quality, _)| quality.0 < 500)
+            .map(|(_, s)| s.frame_index)
+            .collect();
+        assert_eq!(poor, [120, 135]);
     }
 
     #[test]

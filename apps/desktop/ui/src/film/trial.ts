@@ -139,7 +139,14 @@ export function lookAtClip(film: Film, id: string | null, cut = false): Look | n
   const { clip, at } = here;
   const lead = toFrames(LEAD, film.rate);
   const alone = Math.min(clip.transitionFrames, clip.frames - 1);
-  return cut
-    ? { film, from: Math.max(0, at - lead), to: at + Math.min(clip.frames, clip.transitionFrames + lead) }
-    : { film, from: at + alone, to: at + Math.min(clip.frames, alone + lead * 4) };
+  if (cut) return { film, from: Math.max(0, at - lead), to: at + Math.min(clip.frames, clip.transitionFrames + lead) };
+  // Something at the end of a clip is seen with the cut it leads to.
+  const part = clip.effectPart;
+  if (part && part.from > 0) return { film, from: at + Math.max(alone, part.from - lead), to: Math.min(filmFrames(film), at + part.from + part.frames + lead) };
+  // A shot that jumps ahead goes on in the next clips.
+  const after = film.clips.slice(film.clips.indexOf(clip) + 1);
+  const other = after.findIndex((c) => c.shot !== clip.shot || c.transitionFrames > 0);
+  const jumps = other < 0 ? after : after.slice(0, other);
+  const whole = jumps.reduce((sum, c) => sum + c.frames, clip.frames);
+  return { film, from: at + alone, to: at + Math.min(whole, jumps.length > 0 ? lead * 8 : alone + lead * 4) };
 }

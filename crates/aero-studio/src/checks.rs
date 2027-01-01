@@ -6,6 +6,7 @@ use aero_analysis::shots::ShotKind;
 use aero_api::{ProjectSession, ShotRole};
 use aero_core::{
     model::TransitionKind,
+    style::ClipEffect,
     time::{FrameRate, SeqTime},
 };
 use aero_media::runner::quiet_command;
@@ -292,7 +293,7 @@ pub fn check_film(
         .iter()
         .map(|s| {
             // A town as a model has to be fast.
-            let hurried = s.speed_pct > 100 && s.effect != aero_core::style::ClipEffect::Miniature;
+            let hurried = s.speed_pct > 100 && s.effect != ClipEffect::Miniature;
             (s.frame_count, hurried)
         })
         .collect();
@@ -443,14 +444,22 @@ pub fn check_film(
         let under = aero_render::music_frames(&graph, media);
         let first = ms(under.start.max(fades));
         let last = ms(under.end.min(graph.total_frames.saturating_sub(tail)));
-        // A blend through black is meant to be black in the middle.
+        // A blend through black is meant to be black in the middle, and so is
+        // the moment before a drop.
+        let start = |s: &RenderSegment| u64::try_from(s.sequence_first_frame).unwrap_or(0);
         let blends: Vec<(u64, u64)> = segments
             .iter()
             .filter(|s| s.transition_kind == TransitionKind::FadeBlack)
-            .map(|s| {
-                let at = u64::try_from(s.sequence_first_frame).unwrap_or(0);
-                (ms(at), ms(at + s.transition_in_frames))
-            })
+            .map(|s| (ms(start(s)), ms(start(s) + s.transition_in_frames)))
+            .chain(
+                segments
+                    .iter()
+                    .filter(|s| s.effect == ClipEffect::Blackout)
+                    .map(|s| {
+                        let (from, to) = s.effect_range.unwrap_or((0, s.frame_count));
+                        (ms(start(s) + from), ms(start(s) + to))
+                    }),
+            )
             .collect();
         let meant = |from: u64, to: u64| blends.iter().any(|b| from + 50 >= b.0 && to <= b.1 + 50);
         let black: Vec<String> = seen

@@ -24,11 +24,16 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::ops::Range;
 
+/// How long a clip is black at its end when nobody says it.
+const BLACK: Seconds = Seconds(640);
+/// How much footage a shot jumps over when nobody says it.
+const JUMP: Seconds = Seconds(1500);
+
 /// One edit. Which fields it needs depends on `do`; see guide "editing".
 #[derive(Clone, Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Step {
-    /// add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, match, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent, breath or graphic.
+    /// add, delete, move, replace, trim, split, jump, speed, motion, effect, transition, look, adjust, match, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent, breath or graphic.
     #[serde(rename = "do")]
     #[schemars(required)]
     pub action: String,
@@ -62,7 +67,7 @@ pub struct Step {
     pub way: Option<String>,
     /// motion "to": true gets there in a blink instead of over the whole clip.
     pub quick: Option<bool>,
-    /// What happens to the picture: none, color_returns, window, photo, only_warm, only_green, only_blue, miniature, dream or sunlight.
+    /// What happens to the picture: none, color_returns, window, photo, only_warm, only_green, only_blue, miniature, dream, sunlight or blackout.
     pub effect: Option<String>,
     /// Kind of transition into the clip.
     pub transition: Option<String>,
@@ -436,6 +441,7 @@ impl Desk<'_> {
                     right_clip_id: right,
                 }]
             }
+            "jump" => self.jump(step, &mut created)?,
             "speed" => {
                 let clip = self.clip(step)?;
                 let mut out = Vec::new();
@@ -497,7 +503,7 @@ impl Desk<'_> {
             "graphic" => vec![self.graphic(step, &mut notes)?],
             other => {
                 return Err(format!(
-                    "unknown step {other:?}; use add, delete, move, replace, trim, split, speed, motion, effect, transition, look, adjust, match, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent, breath or graphic"
+                    "unknown step {other:?}; use add, delete, move, replace, trim, split, jump, speed, motion, effect, transition, look, adjust, match, finish, title, music, music_part, music_volume, music_muffle, music_plain, sound, accent, breath or graphic"
                 ));
             }
         };
@@ -630,6 +636,12 @@ impl Desk<'_> {
 
     /// The part of a clip that `at` and `seconds` mean, `None` for all of it.
     fn effect_range(&self, step: &Step, clip: &TimelineClip) -> Result<Option<SeqRange>, String> {
+        if step.at.is_none() && step.effect.as_deref().map(str::trim) == Some("blackout") {
+            // The end of the clip, where the next cut hits.
+            let long = time(self.rate(), step.seconds.unwrap_or(BLACK))?;
+            return Ok((long.0 > 0 && long.0 < clip.duration.0)
+                .then(|| SeqRange::new(SeqTime(clip.duration.0 - long.0), clip.duration)));
+        }
         if step.at.is_none() && step.seconds.is_none() {
             return Ok(None);
         }
@@ -646,6 +658,55 @@ impl Desk<'_> {
             return Err("at is film time and has to fall into the clip".into());
         }
         Ok(Some(SeqRange::new(start, end)))
+    }
+
+    /// The shot that is seen at `at` leaves out some of its footage there and
+    /// goes on. The film keeps its length.
+    fn jump(&self, step: &Step, created: &mut Vec<ClipId>) -> Result<Vec<EditRequest>, String> {
+        let at = time(self.rate(), *needed(&step.at, "at")?)?;
+        let clip = self
+            .clips()?
+            .into_iter()
+            .find(|c| c.sequence_start.0 < at.0 && at.0 < c.sequence_start.0 + c.duration.0)
+            .ok_or("at is film time and has to fall into a clip, not on a cut")?;
+        if clip.ramp != SpeedRamp::None {
+            return Err("a shot with a ramp cannot jump; set its ramp to none first".into());
+        }
+        let media = self
+            .session
+            .media_list()
+            .iter()
+            .find(|m| m.id == clip.media_id)
+            .ok_or("its video is missing")?;
+        let rate = media.frame_rate;
+        let (num, den) = (i128::from(rate.num), i128::from(rate.den));
+        let seen = self.frames_of(SeqTime(at.0 - clip.sequence_start.0))?;
+        let rest = self.frames_of(clip.duration)? - seen;
+        let before = used(seen, clip.speed_pct, rate, self.rate());
+        let after = used(rest, clip.speed_pct, rate, self.rate());
+        let first = clip.source_in.num * num / (clip.source_in.den * den) + before;
+        let skip = i128::from(step.seconds.unwrap_or(JUMP).0) * num / (1000 * den);
+        let most = i128::from(media.whole_frames()) - first - after;
+        if skip < 1 || skip > most {
+            return Err(format!(
+                "this shot has {} s of footage left to jump over; give fewer seconds or jump later",
+                crate::clock::decimal(i64::try_from(most.max(0) * 10 * den / num).unwrap_or(0), 10)
+            ));
+        }
+        let right = next_clip_id(self.session).map_err(|e| e.to_string())?;
+        created.push(right);
+        Ok(vec![
+            EditRequest::Split {
+                clip_id: clip.clip_id,
+                at,
+                right_clip_id: right,
+            },
+            EditRequest::ReplaceSource {
+                clip_id: right,
+                media_id: media.id,
+                source_in: source_time(media, first + skip)?,
+            },
+        ])
     }
 
     fn trim(&self, step: &Step) -> Result<Vec<EditRequest>, String> {

@@ -4,7 +4,8 @@ import { useFilm } from '../film/FilmProvider.tsx';
 import { applyRecipe, nearestCut, OFFERED_EFFECTS, RECIPES } from '../film/effects.ts';
 import type { Recipe, RecipeId } from '../film/effects.ts';
 import { slowest } from '../film/edit.ts';
-import { bodyOf, clipAt, placed, RAMPS } from '../film/model.ts';
+import { bodyOf, clipAt, musicSpan, placed, RAMPS } from '../film/model.ts';
+import { beatFrames } from '../film/sounds.ts';
 import type { Clip, Film, ReadyRamp } from '../film/model.ts';
 import { arrivalOf } from '../player/CloserHandle.tsx';
 import { closerOf, MOTIONS } from '../player/effects.ts';
@@ -83,7 +84,7 @@ export function Transitions({ pictures, disabled, chosen, onUse, thing }: {
 
 /** Everything the film can do, shown on the person's own shots. */
 export function EffectsTab() {
-  const { film, desk, clock, marked, select, apply, shot, video, setAim } = useFilm();
+  const { film, desk, clock, tracks, marked, select, apply, shot, video, setAim } = useFilm();
   const [kind, setKind] = useState<Kind>('ready');
   const [reach, setReach] = useState<'one' | 'all'>('one');
   const playhead = useSyncExternalStore(clock.listen, () => clipAt(film, clock.frame)?.clip.id ?? null);
@@ -124,7 +125,7 @@ export function EffectsTab() {
       if (clip && at !== undefined) clock.seek(at + Math.floor(cuts && clip.transitionFrames > 0 ? clip.transitionFrames / 2 : clip.frames / 3));
     },
   });
-  const thing = (label: string, name: string, recipe: Recipe) => thingOf(label, name, (f, ids) => applyRecipe(f, ids, recipe, video));
+  const thing = (label: string, name: string, recipe: Recipe) => thingOf(label, name, (f, ids) => applyRecipe(f, ids, recipe, video, recipe.jumps ? beatFrames(f, tracks, musicSpan(f, video)) : []));
   /** Where to zoom is marked in the picture right after it. */
   const toPlace = thingOf(
     'Pohyb obrazu',
@@ -216,6 +217,7 @@ export function EffectsTab() {
                 name={effects[effect]}
                 recipe={recipe}
                 pictures={pictures}
+                rest={effect === 'blackout' ? 0.63 : 0.5}
                 chosen={same('effect', effect)}
                 disabled={none}
                 thing={thing('Efekt', effects[effect], recipe)}

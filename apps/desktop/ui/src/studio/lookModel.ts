@@ -8,6 +8,7 @@ export const LOOKS: ReadonlyArray<{ value: CreativeLook; label: string }> = [
   { value: 'natural_pop', label: 'Natural pop' },
   { value: 'vivid', label: 'Vivid' },
   { value: 'cool_teal', label: 'Cool teal' },
+  { value: 'orange_teal', label: 'Orange and teal' },
   { value: 'golden_hour', label: 'Golden hour' },
   { value: 'moody', label: 'Moody' },
   { value: 'faded', label: 'Faded film' },

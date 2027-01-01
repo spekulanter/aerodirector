@@ -37,10 +37,23 @@ test('a recipe sets everything it promises and stays inside the clip', () => {
 
 test('using a recipe twice changes nothing more', () => {
   const ids = sampleFilm.clips.map((c) => c.id);
-  for (const recipe of Object.values(RECIPES)) {
+  // A shot that jumps ahead can jump once more.
+  for (const recipe of Object.values(RECIPES).filter((r) => !r.jumps)) {
     const once = applyRecipe(sampleFilm, ids, recipe, video);
     assert.deepEqual(applyRecipe(once, ids, recipe, video), once);
   }
+});
+
+test('black comes at the end of a clip, right before the next cut', () => {
+  const id = sampleFilm.clips[1]!.id;
+  const film = applyRecipe(sampleFilm, [id], { effect: 'blackout' }, video);
+  const clip = film.clips[1]!;
+  const { from, frames } = clip.effectPart!;
+  assert.equal(from + frames, clip.frames);
+  assert.ok(frames >= 15 && frames <= 40, `${frames}`);
+  // Longer parts of it are the person's.
+  const all = applyRecipe({ ...film, clips: film.clips.map((c) => ({ ...c, frames: 12, transitionFrames: 0 })) }, [id], { effect: 'blackout' }, video);
+  assert.equal(all.clips[1]!.effectPart, null);
 });
 
 test('the first clip has nothing to come from', () => {
