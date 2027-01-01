@@ -72,7 +72,7 @@ AI through `guide {"topic":"taste"}`:
 | `check_film` | Measures the film and says what was expected and what was found |
 | `edit_film` | Every edit the Studio has, many steps at once; `dry_run` tries them |
 | `undo`, `redo`, `protect_clips` | |
-| `list_music`, `compose_music` | The person's tracks with tempo and high point; a simple synthesiser |
+| `list_music`, `compose_music` | The person's tracks with tempo and high point; a score for the app's own instruments |
 | `make_music` | New music written by GPT or ElevenLabs for this film (length, high point, `genre`, mood); in the background |
 | `save_template` | Keeps a template the AI wrote, after the app checked it |
 | `export_film`, `wait` | Exports in the background |

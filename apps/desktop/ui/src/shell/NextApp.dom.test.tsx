@@ -126,6 +126,25 @@ test('ElevenLabs makes music only when it is chosen and has a key', async () => 
   expect(within(order).getByRole('spinbutton', { name: 'Dĺžka v sekundách' })).toHaveAttribute('max', '600');
 });
 
+test('shots say what each choice shows, and the app composes with any instruments', async () => {
+  const user = await open();
+  const shots = screen.getByRole('region', { name: 'Zábery' });
+  await user.click(within(shots).getByRole('radio', { name: 'Vo filme' }));
+  expect(within(shots).getByText(/^Zábery, ktoré už v tomto filme sú\./)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Zložiť hudbu' }));
+  const order = screen.getByRole('dialog', { name: 'Nová hudba' });
+  await user.click(within(order).getByRole('radio', { name: 'Appka' }));
+  expect(within(within(order).getByRole('radiogroup', { name: 'Druh hudby' })).getAllByRole('radio')).toHaveLength(9);
+  const chip = (name: string) => within(order).getByRole('button', { name });
+  await user.click(chip('Celý orchester'));
+  await user.click(chip('Zbor'));
+  await user.click(chip('Veľké bubny'));
+  // With drums and without them cannot both be.
+  await user.click(chip('Bez bicích'));
+  expect(chip('Veľké bubny')).toHaveAttribute('aria-pressed', 'false');
+  expect(chip('Celý orchester')).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('an export says what it will be and ends with a file', async () => {
   const user = await open();
   await user.click(screen.getByRole('button', { name: 'Exportovať' }));

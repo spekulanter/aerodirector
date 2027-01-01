@@ -485,7 +485,7 @@ const TOOLS: &[Spec] = &[
     Spec {
         name: "compose_music",
         title: "Compose music",
-        about: "Write an instrumental piece as notes and save it in the music library. Simple synthesiser: pads, plucks, bass, bells, lead. Up to 6 tracks, 4000 notes, 300 seconds. make_film with music \"compose\" does this by itself; use this only for a melody of your own.",
+        about: "Write an instrumental piece as notes and save it in the music library. The app plays them: piano, guitars, harp, strings, flute, brass, choir, synthesizers, marimba, drums. Up to 16 tracks, 16000 notes, 300 seconds. make_film with music \"compose\" does this by itself; use this for a piece of your own.",
         read_only: false,
         schema: schema_of::<ComposeParams>,
         run: |s, a| s.compose_music(read::<ComposeParams>(a)?),
@@ -1347,9 +1347,11 @@ impl AeroMcp {
     }
 
     fn compose_music(&self, p: ComposeParams) -> Answer {
-        let (name, wav, seconds) = music::compose(p)?;
+        let (name, score) = music::compose(p)?;
         let studio = self.host.studio()?;
-        let stored = studio.store_music(&name, &wav).map_err(|e| e.to_string())?;
+        let stored = studio
+            .store_score(&name, &score, None)
+            .map_err(|e| e.to_string())?;
         self.host.run(&mut |session| {
             let (film, new) = own_key(session);
             studio.music_is_for(&stored, &film);
@@ -1358,7 +1360,9 @@ impl AeroMcp {
                 changed: new,
             })
         })?;
-        Ok(Reply::json(&json!({ "file": stored, "seconds": seconds })))
+        Ok(Reply::json(
+            &json!({ "file": stored, "seconds": score.seconds() }),
+        ))
     }
 
     fn make_music(&self, p: MakeMusicParams) -> Answer {

@@ -16,28 +16,37 @@ fn main() {
                 pitch: p,
                 start,
                 length: 16,
+                force: 80,
+                late: 0,
             });
         }
         bass.push(Note {
             pitch: chord[0] - 24,
             start,
             length: 16,
+            force: 80,
+            late: 0,
         });
         bell.push(Note {
             pitch: chord[2] + 12,
             start: start + 4,
             length: 4,
+            force: 80,
+            late: 0,
         });
         for step in 0..8u32 {
             pluck.push(Note {
                 pitch: chord[(step % 3) as usize] + 12,
                 start: start + step * 2,
                 length: 2,
+                force: 80,
+                late: 0,
             });
         }
     }
     let score = Score {
         bpm: 84,
+        pump: 0,
         tracks: vec![
             Track {
                 instrument: Instrument::Pad,

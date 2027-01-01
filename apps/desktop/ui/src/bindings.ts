@@ -1959,10 +1959,14 @@ speed: number }
  */
 export type Muffled = { from_ms: number; to_ms: number }
 /**
+ * Who plays when the app composes: each has its own way of playing.
+ */
+export type MusicBand = "piano" | "orchestra" | "guitar" | "chill" | "house" | "synthwave" | "ambient" | "drums" | "folk"
+/**
  * How strong the music is from its start to its end.
  */
 export type MusicCourse = "grows" | "even" | "strong"
-export type MusicInstrument = "piano" | "strings" | "guitar" | "synths" | "flute" | "brass" | "drums" | "no_drums"
+export type MusicInstrument = "orchestra" | "piano" | "electric_piano" | "strings" | "violin" | "cello" | "guitar" | "electric_guitar" | "harp" | "flute" | "brass" | "choir" | "synths" | "bass" | "marimba" | "drums" | "epic_drums" | "no_drums"
 export type MusicMood = "calm" | "joyful" | "tender" | "grand" | "tense" | "mysterious"
 export type MusicOption = { id: string; name: string;
 /**
@@ -2017,7 +2021,11 @@ export type MusicWish = {
 /**
  * Id of a kind of music; everything else then only adds to it.
  */
-genre: string | null; mood: MusicMood | null; tempo: MusicTempo | null; course: MusicCourse | null; instruments: MusicInstrument[];
+genre: string | null;
+/**
+ * Counts only when the app composes; the others have kinds of music.
+ */
+band: MusicBand | null; mood: MusicMood | null; tempo: MusicTempo | null; course: MusicCourse | null; instruments: MusicInstrument[];
 /**
  * The music in the person's words. Only this, the choices above and the
  * numbers leave the computer.
@@ -2032,8 +2040,8 @@ peak: number | null;
  */
 like: string | null; name: string;
 /**
- * Composed at once by the app itself: the mood, the tempo, the length and
- * the high point count.
+ * Composed at once by the app itself: everything but the kind of music and
+ * the words counts.
  */
 by_app: boolean }
 /**

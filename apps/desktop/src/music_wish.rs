@@ -1,6 +1,7 @@
 //! What the person chooses for new music, and how it reads for whoever makes
 //! it. Nothing has to be written: every choice has words of its own.
 
+use aero_music::{Band, Instrument};
 use aero_planner::Genre;
 use serde::Deserialize;
 use specta::Type;
@@ -46,20 +47,47 @@ pub enum MusicCourse {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum MusicInstrument {
+    Orchestra,
     Piano,
+    ElectricPiano,
     Strings,
+    Violin,
+    Cello,
     Guitar,
-    Synths,
+    ElectricGuitar,
+    Harp,
     Flute,
     Brass,
+    Choir,
+    Synths,
+    Bass,
+    Marimba,
     Drums,
+    EpicDrums,
     NoDrums,
+}
+
+/// Who plays when the app composes: each has its own way of playing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MusicBand {
+    Piano,
+    Orchestra,
+    Guitar,
+    Chill,
+    House,
+    Synthwave,
+    Ambient,
+    Drums,
+    Folk,
 }
 
 #[derive(Clone, Debug, Deserialize, Type)]
 pub struct MusicWish {
     /// Id of a kind of music; everything else then only adds to it.
     pub genre: Option<String>,
+    /// Counts only when the app composes; the others have kinds of music.
+    pub band: Option<MusicBand>,
     pub mood: Option<MusicMood>,
     pub tempo: Option<MusicTempo>,
     pub course: Option<MusicCourse>,
@@ -73,8 +101,8 @@ pub struct MusicWish {
     /// A track made earlier; the rest then says what should be different.
     pub like: Option<String>,
     pub name: String,
-    /// Composed at once by the app itself: the mood, the tempo, the length and
-    /// the high point count.
+    /// Composed at once by the app itself: everything but the kind of music and
+    /// the words counts.
     pub by_app: bool,
 }
 
@@ -99,14 +127,20 @@ impl MusicMood {
             Self::Tense | Self::Mysterious => aero_music::Mood::Dark,
         }
     }
+}
 
-    const fn usual_bpm(self) -> u32 {
+impl MusicBand {
+    const fn for_composer(self) -> Band {
         match self {
-            Self::Calm | Self::Mysterious => 74,
-            Self::Tender => 80,
-            Self::Grand => 92,
-            Self::Tense => 104,
-            Self::Joyful => 112,
+            Self::Piano => Band::Piano,
+            Self::Orchestra => Band::Orchestra,
+            Self::Guitar => Band::Guitar,
+            Self::Chill => Band::Chill,
+            Self::House => Band::House,
+            Self::Synthwave => Band::Synthwave,
+            Self::Ambient => Band::Ambient,
+            Self::Drums => Band::Drums,
+            Self::Folk => Band::Folk,
         }
     }
 }
@@ -130,15 +164,52 @@ impl MusicCourse {
 impl MusicInstrument {
     const fn words(self) -> Option<&'static str> {
         Some(match self {
+            Self::Orchestra => {
+                "a full symphony orchestra (strings, woodwinds, horns, trombones, harp, timpani)"
+            }
             Self::Piano => "piano",
+            Self::ElectricPiano => "electric piano",
             Self::Strings => "strings",
+            Self::Violin => "solo violin",
+            Self::Cello => "solo cello",
             Self::Guitar => "acoustic guitar",
-            Self::Synths => "warm synthesizers",
+            Self::ElectricGuitar => "electric guitar",
+            Self::Harp => "harp",
             Self::Flute => "flute",
             Self::Brass => "horns and brass",
+            Self::Choir => "a wordless choir",
+            Self::Synths => "synthesizers",
+            Self::Bass => "a deep electronic bass",
+            Self::Marimba => "marimba and bells",
             Self::Drums => "drums",
+            Self::EpicDrums => "huge cinematic drums",
             Self::NoDrums => return None,
         })
+    }
+
+    /// The same for the app's own composer; drums are asked for on their own.
+    const fn for_composer(self) -> &'static [Instrument] {
+        match self {
+            Self::Orchestra => &[
+                Instrument::Strings,
+                Instrument::Brass,
+                Instrument::Flute,
+                Instrument::Harp,
+            ],
+            Self::Piano => &[Instrument::Piano],
+            Self::ElectricPiano => &[Instrument::Keys],
+            Self::Strings | Self::Violin | Self::Cello => &[Instrument::Strings],
+            Self::Guitar => &[Instrument::Guitar],
+            Self::ElectricGuitar => &[Instrument::ElectricGuitar],
+            Self::Harp => &[Instrument::Harp],
+            Self::Flute => &[Instrument::Flute],
+            Self::Brass => &[Instrument::Brass],
+            Self::Choir => &[Instrument::Choir],
+            Self::Synths => &[Instrument::Synth, Instrument::Pad],
+            Self::Bass => &[Instrument::Bass],
+            Self::Marimba => &[Instrument::Marimba, Instrument::Bell],
+            Self::Drums | Self::EpicDrums | Self::NoDrums => &[],
+        }
     }
 }
 
@@ -161,7 +232,7 @@ impl MusicWish {
         }
         let leads: Vec<&str> = self.instruments.iter().filter_map(|i| i.words()).collect();
         if !leads.is_empty() {
-            said.push(format!("Leading instruments: {}.", leads.join(", ")));
+            said.push(format!("Instruments: {}.", leads.join(", ")));
         }
         if self.instruments.contains(&MusicInstrument::NoDrums) {
             said.push("No drums and no percussion.".into());
@@ -220,15 +291,56 @@ impl MusicWish {
         Ok(words)
     }
 
+    /// The order for the app's own composer. What was not chosen comes from
+    /// the number, so the next track is another one.
     fn composed(&self, seed: u64) -> aero_music::ComposeSpec {
-        let mood = self.mood.unwrap_or(MusicMood::Calm);
-        let bpm = self.bpm(None).unwrap_or_else(|| mood.usual_bpm());
+        let has = |one| self.instruments.contains(&one);
+        let mood = self.mood.map(MusicMood::for_composer);
+        let band = match self.band {
+            Some(band) => band.for_composer(),
+            None if has(MusicInstrument::Orchestra) => Band::Orchestra,
+            None if has(MusicInstrument::EpicDrums) => Band::Drums,
+            None => Band::pick(mood, None, seed),
+        };
+        let other = |count: usize| usize::try_from(seed / 9).unwrap_or(0) % count.max(1);
+        let mood = mood.unwrap_or_else(|| band.moods()[other(band.moods().len())]);
+        let (slow, fast) = band.tempo();
+        let bpm = match self.tempo {
+            Some(MusicTempo::Slow) => slow,
+            Some(MusicTempo::Steady) => u32::midpoint(slow, fast),
+            Some(MusicTempo::Lively) => fast,
+            None => slow + u32::try_from(other((fast - slow) as usize)).unwrap_or(0),
+        };
+        let mut instruments: Vec<Instrument> = Vec::new();
+        for one in self.instruments.iter().flat_map(|i| i.for_composer()) {
+            if !instruments.contains(one) {
+                instruments.push(*one);
+            }
+        }
+        let drums = if has(MusicInstrument::NoDrums) {
+            Some(false)
+        } else if has(MusicInstrument::Drums) || has(MusicInstrument::EpicDrums) {
+            Some(true)
+        } else if self.instruments.is_empty() || has(MusicInstrument::Orchestra) {
+            None
+        } else {
+            // Nobody named drums among the instruments.
+            Some(false)
+        };
         aero_music::ComposeSpec {
             seed,
             bpm,
             seconds: self.seconds,
-            mood: mood.for_composer(),
+            mood,
             peak_bar: self.peak.map(|second| (second * bpm + 120) / 240),
+            band: Some(band),
+            course: match self.course {
+                None | Some(MusicCourse::Grows) => aero_music::Course::Grows,
+                Some(MusicCourse::Even) => aero_music::Course::Even,
+                Some(MusicCourse::Strong) => aero_music::Course::Strong,
+            },
+            instruments,
+            drums,
         }
     }
 }
@@ -274,10 +386,8 @@ fn compose_here(app: &tauri::AppHandle, wish: &MusicWish) -> Result<u32, ApiErro
     );
     super::jobs::start_making(app, super::jobs::JobKind::Music, move |_| {
         let failed = |why: String| fail("music_failed", why);
-        let wav = aero_music::render_wav(&aero_music::compose(&spec))
-            .map_err(|e| failed(e.to_string()))?;
         let name = studio
-            .store_music(&name, &wav)
+            .store_score(&name, &aero_music::compose(&spec), spec.peak_bar)
             .map_err(|e| failed(e.to_string()))?;
         studio.music_is_for(&name, &film);
         studio.track(&name).map_err(|e| failed(e.to_string()))?;
@@ -307,6 +417,7 @@ mod tests {
     fn wish() -> MusicWish {
         MusicWish {
             genre: None,
+            band: None,
             mood: None,
             tempo: None,
             course: None,
@@ -381,13 +492,23 @@ mod tests {
                 tempo: Some(MusicTempo::Lively),
                 course: Some(MusicCourse::Grows),
                 instruments: vec![
+                    MusicInstrument::Orchestra,
                     MusicInstrument::Piano,
+                    MusicInstrument::ElectricPiano,
                     MusicInstrument::Strings,
+                    MusicInstrument::Violin,
+                    MusicInstrument::Cello,
                     MusicInstrument::Guitar,
-                    MusicInstrument::Synths,
+                    MusicInstrument::ElectricGuitar,
+                    MusicInstrument::Harp,
                     MusicInstrument::Flute,
                     MusicInstrument::Brass,
+                    MusicInstrument::Choir,
+                    MusicInstrument::Synths,
+                    MusicInstrument::Bass,
+                    MusicInstrument::Marimba,
                     MusicInstrument::Drums,
+                    MusicInstrument::EpicDrums,
                 ],
                 brief: "á".repeat(1200),
                 ..wish()
@@ -418,17 +539,41 @@ mod tests {
 
     #[test]
     fn the_app_composes_what_was_chosen() {
-        let plain = wish().composed(1);
-        assert_eq!((plain.bpm, plain.mood), (74, aero_music::Mood::Calm));
-        // Bar of the 40th second at 74 beats per minute.
-        assert_eq!(plain.peak_bar, Some(12));
-        let lively = MusicWish {
-            mood: Some(MusicMood::Joyful),
-            tempo: Some(MusicTempo::Lively),
+        let chosen = MusicWish {
+            band: Some(MusicBand::Piano),
+            mood: Some(MusicMood::Calm),
+            tempo: Some(MusicTempo::Steady),
+            course: Some(MusicCourse::Even),
+            instruments: vec![MusicInstrument::Cello, MusicInstrument::Piano],
             ..wish()
         };
-        let score = aero_music::compose(&lively.composed(2));
-        assert_eq!(score.bpm, 126);
+        let spec = chosen.composed(1);
+        assert_eq!((spec.bpm, spec.mood), (77, aero_music::Mood::Calm));
+        // Bar of the 40th second at 77 beats per minute.
+        assert_eq!(spec.peak_bar, Some(13));
+        assert_eq!(spec.course, aero_music::Course::Even);
+        assert_eq!(spec.instruments, [Instrument::Strings, Instrument::Piano]);
+        assert_eq!(spec.drums, Some(false));
+        let score = aero_music::compose(&spec);
+        assert_eq!(score.bpm, 77);
         assert!(aero_music::render_wav(&score).is_ok());
+        let orchestra = MusicWish {
+            instruments: vec![MusicInstrument::Orchestra, MusicInstrument::Choir],
+            ..wish()
+        };
+        let spec = orchestra.composed(4);
+        assert_eq!((spec.band, spec.drums), (Some(Band::Orchestra), None));
+        assert!(spec.instruments.contains(&Instrument::Choir));
+    }
+
+    #[test]
+    fn without_a_choice_every_track_is_another_one() {
+        for mood in [None, Some(MusicMood::Calm), Some(MusicMood::Grand)] {
+            let plain = MusicWish { mood, ..wish() };
+            for seed in 100..120 {
+                let (one, two) = (plain.composed(seed), plain.composed(seed + 1));
+                assert_ne!(one.band, two.band, "{mood:?} {seed}");
+            }
+        }
     }
 }

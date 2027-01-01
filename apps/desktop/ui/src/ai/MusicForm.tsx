@@ -3,13 +3,13 @@
 
 import { useEffect, useState } from 'react';
 import { Music } from 'lucide-react';
-import type { MusicCourse, MusicInstrument, MusicMood, MusicTempo, MusicWish } from '../bindings.ts';
+import type { MusicBand, MusicCourse, MusicInstrument, MusicMood, MusicTempo, MusicWish } from '../bindings.ts';
 import { codeOf } from '../film/engine.ts';
 import { useFilm } from '../film/FilmProvider.tsx';
 import { milliseconds, musicSpan, placed } from '../film/model.ts';
 import type { Span } from '../film/model.ts';
 import { madeHere } from '../film/sounds.ts';
-import { trackName } from '../film/tracks.ts';
+import { leastHeard, playingIn, shelvesOf, trackName } from '../film/tracks.ts';
 import { secondText, troubleText, whoNames } from '../i18n/sk.ts';
 import { Button, Pick, Segment } from '../ui/parts.tsx';
 import { clockText } from '../player/clock.ts';
@@ -25,7 +25,7 @@ export interface MusicOrder {
 const MAKERS = {
   gpt: { longest: 180, about: 'Najviac 3 minúty, bez spevu. Využíva limit tvojho predplatného ChatGPT.', takes: 'Trvá to asi dve minúty, zatiaľ môžeš strihať ďalej.' },
   eleven_labs: { longest: 600, about: 'Najviac 10 minút, bez spevu. Míňa kredity tvojho účtu ElevenLabs.', takes: 'Zatiaľ môžeš strihať ďalej.' },
-  app: { longest: 290, about: 'Appka skladá hneď a zadarmo. Zvuk je jednoduchší, počúva len na náladu a tempo.', takes: 'O chvíľu je hotová.' },
+  app: { longest: 290, about: 'Appka skladá hneď a zadarmo, zakaždým niečo iné. Nástroje sú počítačové.', takes: 'O chvíľu je hotová.' },
 };
 type Maker = keyof typeof MAKERS;
 const nameOf = (maker: Maker) => (maker === 'app' ? 'Appka' : whoNames[maker]);
@@ -37,6 +37,27 @@ const MOODS: { value: MusicMood; text: string }[] = [
   { value: 'grand', text: 'Veľkolepá' },
   { value: 'tense', text: 'Napínavá' },
   { value: 'mysterious', text: 'Tajomná' },
+];
+/** Which kinds of music suit a mood; without one all of them do. */
+const SUITS: Record<MusicMood, string[]> = {
+  calm: ['pokojna-priroda', 'ambientna', 'chillout', 'hory-a-dedina'],
+  joyful: ['letna', 'cestovatelska', 'melodicky-house', 'moderna'],
+  tender: ['dojemna', 'pokojna-priroda', 'hory-a-dedina', 'chillout'],
+  grand: ['filmova', 'dobrodruzna', 'drum-and-bass', 'basova'],
+  tense: ['basova', 'dobrodruzna', 'nocne-mesto', 'drum-and-bass'],
+  mysterious: ['ambientna', 'nocne-mesto', 'filmova', 'basova'],
+};
+/** What the app itself can play. */
+const BANDS: { value: MusicBand; text: string; about: string; moods: MusicMood[] }[] = [
+  { value: 'orchestra', text: 'Orchester', about: 'Sláčiky, plechy, flauta, zbor a veľké bubny.', moods: ['grand', 'tender', 'tense', 'mysterious'] },
+  { value: 'guitar', text: 'Gitary na cestu', about: 'Hrané a brnkané gitary, ľahké bicie a tlieskanie.', moods: ['joyful', 'tender', 'calm'] },
+  { value: 'house', text: 'House', about: 'Moderná elektronika s rovným kopákom a hlbokým basom.', moods: ['joyful', 'tense'] },
+  { value: 'piano', text: 'Klavír a sláčiky', about: 'Klavírna melódia, ku ktorej sa pridajú husle a čelo.', moods: ['tender', 'calm', 'mysterious'] },
+  { value: 'drums', text: 'Veľké bubny', about: 'Dobrodružné bubny, hnacie sláčiky a plechy.', moods: ['grand', 'tense', 'joyful'] },
+  { value: 'chill', text: 'Chillout', about: 'Elektrický klavír, mäkký bas a uvoľnené bicie.', moods: ['calm', 'tender', 'joyful'] },
+  { value: 'folk', text: 'Flauta a harfa', about: 'Ľudový nádych pre hory, hrady a dediny.', moods: ['calm', 'tender', 'joyful'] },
+  { value: 'synthwave', text: 'Synthwave', about: 'Syntetizátory a bicie osemdesiatych rokov, nočné mesto.', moods: ['tense', 'grand', 'mysterious'] },
+  { value: 'ambient', text: 'Vzdušná', about: 'Dlhé plochy bez rytmu, ako let nad oblakmi.', moods: ['calm', 'mysterious'] },
 ];
 const ANY = 'any';
 const TEMPOS: { value: MusicTempo | typeof ANY; text: string }[] = [
@@ -52,22 +73,34 @@ const COURSES: { value: MusicCourse | typeof ANY; text: string }[] = [
   { value: 'strong', text: 'Naplno od začiatku' },
 ];
 const INSTRUMENTS: { value: MusicInstrument; text: string }[] = [
+  { value: 'orchestra', text: 'Celý orchester' },
   { value: 'piano', text: 'Klavír' },
   { value: 'strings', text: 'Sláčiky' },
+  { value: 'violin', text: 'Husle' },
+  { value: 'cello', text: 'Čelo' },
   { value: 'guitar', text: 'Gitara' },
-  { value: 'synths', text: 'Syntetizátor' },
+  { value: 'electric_guitar', text: 'Elektrická gitara' },
+  { value: 'harp', text: 'Harfa' },
   { value: 'flute', text: 'Flauta' },
   { value: 'brass', text: 'Plechy' },
+  { value: 'choir', text: 'Zbor' },
+  { value: 'synths', text: 'Syntetizátor' },
+  { value: 'electric_piano', text: 'Elektrický klavír' },
+  { value: 'bass', text: 'Hlboký bas' },
+  { value: 'marimba', text: 'Marimba a zvončeky' },
   { value: 'drums', text: 'Bicie' },
+  { value: 'epic_drums', text: 'Veľké bubny' },
   { value: 'no_drums', text: 'Bez bicích' },
 ];
-const AGAINST: Partial<Record<MusicInstrument, MusicInstrument>> = { drums: 'no_drums', no_drums: 'drums' };
+const DRUMS: MusicInstrument[] = ['drums', 'epic_drums'];
+/** With or without drums, not both. */
+const against = (one: MusicInstrument): MusicInstrument[] => (one === 'no_drums' ? DRUMS : DRUMS.includes(one) ? ['no_drums'] : []);
 
 /** Nothing chosen. */
 export const PLAIN_WISH: Omit<MusicWish, 'seconds' | 'name'> = {
-  genre: null, mood: null, tempo: null, course: null, instruments: [], brief: '', peak: null, like: null, by_app: false,
+  genre: null, band: null, mood: null, tempo: null, course: null, instruments: [], brief: '', peak: null, like: null, by_app: false,
 };
-type Choices = Pick<MusicWish, 'genre' | 'mood' | 'tempo' | 'course' | 'instruments' | 'brief'> & {
+type Choices = Pick<MusicWish, 'genre' | 'band' | 'mood' | 'tempo' | 'course' | 'instruments' | 'brief'> & {
   /** Null while it follows the film. */
   seconds: number | null;
   peak: number | null;
@@ -126,25 +159,37 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
   const high = hero && !part ? inSeconds(Math.max(0, hero.at - span.from)) : Math.round(seconds * 0.6);
   const peak = Math.min(Math.max(0, seconds - 1), choices.peak ?? high);
   const genre = like || byApp ? undefined : genres.find((g) => g.id === choices.genre);
+  const band = byApp ? BANDS.find((b) => b.value === choices.band) : undefined;
   const mood = MOODS.find((m) => m.value === choices.mood);
   const earlier = tracks.filter((t) => madeHere(t.file) && (t.origin !== 'other_film' || t.file === like));
   const said = [length > 0 && !part && choices.seconds === null ? `dlhá ako film (${clockText(length, film.rate)})` : `${seconds} s`, `najsilnejšia v ${peak}. sekunde`];
 
+  /** Without a kind of music and instruments: one that this film has not had yet. */
+  const surprise = () => {
+    if (own || choices.instruments.length || (!byApp && choices.brief.trim())) return {};
+    const files = shelvesOf(tracks, playingIn(film.music)).made.map((t) => t.file);
+    if (byApp) return { band: band ?? leastHeard(BANDS.filter((b) => !choices.mood || b.moods.includes(choices.mood)), files, id) };
+    const suits = genres.filter((g) => !choices.mood || SUITS[choices.mood].includes(g.id)).map((g) => ({ ...g, text: g.name }));
+    return { genre: genre ?? leastHeard(suits.length ? suits : genres.map((g) => ({ ...g, text: g.name })), files, id) };
+  };
+
   const make = async () => {
     setBusy(true);
     try {
+      const plays = { genre, band, ...surprise() };
       const job = await engine.music({
-        genre: genre?.id ?? null,
+        genre: plays.genre?.id ?? null,
+        band: plays.band?.value ?? null,
         mood: choices.mood,
         tempo: choices.tempo,
-        course: byApp ? null : choices.course,
-        instruments: byApp ? [] : choices.instruments,
+        course: choices.course,
+        instruments: choices.instruments,
         brief: byApp ? '' : choices.brief,
         seconds,
         // Music that is the same all the time has no high point.
-        peak: choices.course === 'even' && !byApp ? null : peak,
+        peak: choices.course === 'even' ? null : peak,
         like: byApp ? null : like || null,
-        name: choices.name.trim() || [film.name, genre?.name ?? mood?.text].filter(Boolean).join(' '),
+        name: choices.name.trim() || [film.name, plays.genre?.name ?? plays.band?.text ?? mood?.text].filter(Boolean).join(' '),
         by_app: byApp,
       });
       if (choices.use) useWhenMade(job, part ?? null);
@@ -159,7 +204,7 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
     set({
       instruments: choices.instruments.includes(value)
         ? choices.instruments.filter((i) => i !== value)
-        : [...choices.instruments.filter((i) => i !== AGAINST[value]), value],
+        : [...choices.instruments.filter((i) => !against(value).includes(i)), value],
     });
   return (
     <div className="music-form">
@@ -173,7 +218,7 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
       )}
       <p className="hint">
         {maker.about}
-        {!hired && ' Lepšiu zloží GPT alebo ElevenLabs, pripojíš ich v nastaveniach.'}
+        {byApp && (hired ? ` Ako skutočná nahrávka znie ${nameOf(hired)}.` : ' Ako skutočná nahrávka znie hudba od GPT alebo ElevenLabs, pripojíš ich v nastaveniach.')}
       </p>
       {wide && hired && earlier.length > 0 && (
         <Pick
@@ -198,10 +243,31 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
           <Pick
             label="Žáner"
             value={genre?.id ?? ''}
-            options={[{ value: '', text: 'Nechať na skladateľa' }, ...genres.map((g) => ({ value: g.id, text: g.name }))]}
+            options={[{ value: '', text: 'Zakaždým iný' }, ...genres.map((g) => ({ value: g.id, text: g.name }))]}
             onChange={(value) => set({ genre: value || null })}
           />
           {genre && <p className="hint">{genre.about}</p>}
+        </>
+      )}
+      {byApp && wide && (
+        <div className="genres" role="radiogroup" aria-label="Druh hudby">
+          {BANDS.map((b) => (
+            <button key={b.value} type="button" role="radio" aria-checked={band === b} onClick={() => set({ band: band === b ? null : b.value })}>
+              <strong>{b.text}</strong>
+              <span>{b.about}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {byApp && !wide && (
+        <>
+          <Pick
+            label="Druh hudby"
+            value={band?.value ?? ''}
+            options={[{ value: '', text: 'Zakaždým iný' }, ...BANDS.map(({ value, text }) => ({ value, text }))]}
+            onChange={(value) => set({ band: BANDS.find((b) => b.value === value)?.value ?? null })}
+          />
+          {band && <p className="hint">{band.about}</p>}
         </>
       )}
       <Chips label="Nálada" options={MOODS} chosen={choices.mood ? [choices.mood] : []} onToggle={(value) => set({ mood: value === choices.mood ? null : value })} />
@@ -214,21 +280,19 @@ export function MusicForm({ order = {}, wide = false, onOrdered }: { order?: Mus
           onChange={(value) => set({ tempo: value === ANY ? null : value })}
         />
       </div>
+      <Chips label="Nástroje, koľko chceš" options={INSTRUMENTS} chosen={choices.instruments} onToggle={toggle} />
+      <Pick label="Priebeh" value={choices.course ?? ANY} options={COURSES} onChange={(value) => set({ course: value === ANY ? null : value })} />
       {!byApp && (
-        <>
-          <Chips label="Nástroje" options={INSTRUMENTS} chosen={choices.instruments} onToggle={toggle} />
-          <Pick label="Priebeh" value={choices.course ?? ANY} options={COURSES} onChange={(value) => set({ course: value === ANY ? null : value })} />
-          <label className="field">
-            <span>{like ? 'Čo má byť iné' : 'Vlastnými slovami (nemusíš)'}</span>
-            <textarea
-              rows={2}
-              maxLength={1200}
-              value={choices.brief}
-              placeholder={like ? 'Napríklad: menej bicích, pokojnejší začiatok, dlhší záver' : 'Napríklad: po polovici sa pridajú husle, na konci stíchne'}
-              onChange={(e) => set({ brief: e.target.value })}
-            />
-          </label>
-        </>
+        <label className="field">
+          <span>{like ? 'Čo má byť iné' : 'Vlastnými slovami, čokoľvek (nemusíš)'}</span>
+          <textarea
+            rows={2}
+            maxLength={1200}
+            value={choices.brief}
+            placeholder={like ? 'Napríklad: menej bicích, pokojnejší začiatok, dlhší záver' : 'Napríklad: orchester s elektronickým basom, po polovici sa pridajú husle, na konci stíchne'}
+            onChange={(e) => set({ brief: e.target.value })}
+          />
+        </label>
       )}
       <details>
         <summary>

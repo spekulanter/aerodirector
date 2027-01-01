@@ -4,7 +4,10 @@ use crate::{Studio, file_fingerprint};
 use aero_api::ProjectSession;
 use aero_core::{sound::MusicShape, style::ClipEffect};
 use aero_media::runner::quiet_command;
-use aero_music::beats::{BEAT_SAMPLE_RATE, Rhythm, find_rhythm};
+use aero_music::{
+    Score,
+    beats::{BEAT_SAMPLE_RATE, Rhythm, find_rhythm, known_rhythm},
+};
 use aero_planner::Beats;
 use aero_render::{BackgroundMusicSpec, RenderGraph};
 use serde::{Deserialize, Serialize};
@@ -68,6 +71,30 @@ struct Heard {
     length_ms: u32,
     rhythm: Option<Rhythm>,
     wave: Vec<u8>,
+}
+
+impl Heard {
+    /// Only a cache: without it the track is heard again next time.
+    fn keep(&self, store: &Path) {
+        if let (Some(folder), Ok(text)) = (store.parent(), serde_json::to_vec(self)) {
+            let _ = std::fs::create_dir_all(folder);
+            let _ = std::fs::write(store, text);
+        }
+    }
+}
+
+fn length_ms(samples: &[f32]) -> u32 {
+    u32::try_from(samples.len() as u64 * 1000 / u64::from(BEAT_SAMPLE_RATE)).unwrap_or(u32::MAX)
+}
+
+/// Both ears at the full rate become one at half of it.
+#[allow(clippy::float_arithmetic, reason = "a sound signal, not time")]
+fn heard_by_one_ear(played: &[i16]) -> Vec<f32> {
+    const { assert!(aero_music::SAMPLE_RATE == 2 * BEAT_SAMPLE_RATE) };
+    played
+        .chunks(4)
+        .map(|four| four.iter().map(|x| f32::from(*x)).sum::<f32>() / 4.0 / 32_768.0)
+        .collect()
 }
 
 /// Points of the loudness curve: about two per second of a usual song.
@@ -245,11 +272,7 @@ impl Studio {
 
     /// Listen to an audio file; `None` when it cannot be read.
     fn listen(&self, path: &Path) -> Option<Heard> {
-        let store = self
-            .places
-            .cache
-            .join("rhythm")
-            .join(format!("{}-2.json", file_fingerprint(path)));
+        let store = self.heard_file(path);
         if let Some(known) = std::fs::read(&store)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Heard>(&bytes).ok())
@@ -289,17 +312,39 @@ impl Studio {
             .map(|b| f32::from_le_bytes(*b))
             .collect();
         let heard = Heard {
-            length_ms: u32::try_from(samples.len() as u64 * 1000 / u64::from(BEAT_SAMPLE_RATE))
-                .unwrap_or(u32::MAX),
+            length_ms: length_ms(&samples),
             rhythm: find_rhythm(&samples),
             wave: wave(&samples),
         };
-        if let (Some(folder), Ok(text)) = (store.parent(), serde_json::to_vec(&heard)) {
-            // Only a cache: without it the track is heard again next time.
-            let _ = std::fs::create_dir_all(folder);
-            let _ = std::fs::write(&store, text);
-        }
+        heard.keep(&store);
         Some(heard)
+    }
+
+    fn heard_file(&self, path: &Path) -> PathBuf {
+        let name = format!("{}-2.json", file_fingerprint(path));
+        self.places.cache.join("rhythm").join(name)
+    }
+
+    /// Play a score and save it in the library. Its beats, and its high point
+    /// when it has one, are known and need not be found by listening. Returns
+    /// the name it got.
+    pub fn store_score(
+        &self,
+        name: &str,
+        score: &Score,
+        peak_bar: Option<u32>,
+    ) -> Result<String, MusicError> {
+        let played =
+            aero_music::render(score).map_err(|_| MusicError::Unreadable(name.to_owned()))?;
+        let name = self.store_music(name, &aero_music::wav_bytes(&played))?;
+        let samples = heard_by_one_ear(&played);
+        let heard = Heard {
+            length_ms: length_ms(&samples),
+            rhythm: known_rhythm(&samples, score.bpm, peak_bar),
+            wave: wave(&samples),
+        };
+        heard.keep(&self.heard_file(&self.places.music.join(&name)));
+        Ok(name)
     }
 
     /// Copy a song into the library. The original is only read. A song that is
@@ -379,4 +424,56 @@ pub fn store_in_library(folder: &Path, name: &str, bytes: &[u8]) -> Result<Strin
         }
     }
     Err(MusicError::Full)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aero_music::{Band, ComposeSpec, Course, Mood, compose};
+
+    #[test]
+    fn the_beats_of_a_score_are_known_without_listening() {
+        let folder = std::env::temp_dir().join(format!("aero-score-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let at = |name: &str| folder.join(name);
+        let studio = Studio::new(crate::Places {
+            // Nothing can be heard with this one.
+            ffmpeg: at("no-ffmpeg"),
+            cache: at("cache"),
+            music: at("music"),
+            sounds: at("sounds"),
+            templates: at("templates"),
+            titles: at("titles.json"),
+            taste: at("taste.json"),
+            intros: at("intros"),
+            ready: at("ready"),
+        });
+        let score = compose(&ComposeSpec {
+            seed: 3,
+            bpm: 91,
+            seconds: 16,
+            mood: Mood::Epic,
+            peak_bar: Some(4),
+            band: Some(Band::Orchestra),
+            course: Course::Grows,
+            instruments: Vec::new(),
+            drums: None,
+        });
+        let name = studio
+            .store_score("Jar (appka).wav", &score, Some(4))
+            .unwrap();
+        let track = studio.track(&name).unwrap();
+        let rhythm = track.rhythm.unwrap();
+        assert_eq!((rhythm.bpm_x100, rhythm.first_bar), (9100, 0));
+        assert_eq!(rhythm.peak_ms, 16 * 60_000 / 91);
+        assert!(
+            rhythm
+                .beats_ms
+                .iter()
+                .zip(0u32..)
+                .all(|(ms, i)| *ms == i * 60_000 / 91)
+        );
+        assert!(track.length_ms > 16_000 && track.wave.contains(&100));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }

@@ -74,13 +74,20 @@ pub struct ComposeParams {
     name: String,
     /// Tempo, 40 to 200 beats per minute (a beat is a quarter note).
     bpm: u32,
-    /// Up to 6 tracks, each one instrument.
+    /// How much everything gives way to the kick drum, 0 to 100 percent; 60
+    /// makes electronic dance music breathe. Default 0.
+    pump: Option<u8>,
+    /// Up to 16 tracks, each one instrument.
     tracks: Vec<ComposeTrack>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct ComposeTrack {
-    /// pad (soft sustained chords), pluck (short plucked notes), bass, bell or lead.
+    /// piano, keys (electric piano), guitar, electric_guitar, harp, strings
+    /// (low notes are cellos, high ones violins), flute, brass, choir, synth,
+    /// marimba, pad, pluck, bass, bell, lead or drums. For drums the pitch picks
+    /// the drum: 35 huge drum, 36 kick, 37 click, 38 snare, 39 clap, 40 brush,
+    /// 41 to 50 toms, 42 closed hat, 46 open hat, 49 cymbal, 70 shaker.
     instrument: String,
     /// Level 0 to 100, default 70.
     level: Option<u8>,
@@ -95,17 +102,22 @@ pub struct ComposeNote {
     start: u32,
     /// Length in eighth notes, at least 1.
     length: u32,
+    /// How hard it is played, 1 to 100, default 80. Vary it: accents and a
+    /// softer start make it sound played.
+    force: Option<u8>,
+    /// Percent of an eighth it comes later: 50 is a sixteenth, 33 swings.
+    late: Option<u8>,
 }
 
-/// Turn a written score into a file name and a WAV.
-pub fn compose(p: ComposeParams) -> Result<(String, Vec<u8>, u32), String> {
+/// Turn what was written into a file name and a score that can be played.
+pub fn compose(p: ComposeParams) -> Result<(String, aero_music::Score), String> {
     use aero_music::{Instrument, Note, Score, Track};
     let mut tracks = Vec::new();
     for t in p.tracks {
         let instrument: Instrument = serde_json::from_value(Value::String(t.instrument.clone()))
             .map_err(|_| {
                 format!(
-                    "unknown instrument {:?}; use pad, pluck, bass, bell or lead",
+                    "unknown instrument {:?}; use one that the tool names",
                     t.instrument
                 )
             })?;
@@ -119,13 +131,18 @@ pub fn compose(p: ComposeParams) -> Result<(String, Vec<u8>, u32), String> {
                     pitch: n.pitch,
                     start: n.start,
                     length: n.length,
+                    force: n.force.unwrap_or(80),
+                    late: n.late.unwrap_or(0),
                 })
                 .collect(),
         });
     }
-    let score = Score { bpm: p.bpm, tracks };
-    let seconds = score.seconds();
-    let wav = aero_music::render_wav(&score).map_err(|e| e.to_string())?;
+    let score = Score {
+        bpm: p.bpm,
+        pump: p.pump.unwrap_or(0),
+        tracks,
+    };
+    score.validate().map_err(|e| e.to_string())?;
     let base: String = p
         .name
         .trim()
@@ -143,5 +160,5 @@ pub fn compose(p: ComposeParams) -> Result<(String, Vec<u8>, u32), String> {
     if base.is_empty() {
         return Err("give the track a name".into());
     }
-    Ok((format!("{base}.wav"), wav, seconds))
+    Ok((format!("{base}.wav"), score))
 }

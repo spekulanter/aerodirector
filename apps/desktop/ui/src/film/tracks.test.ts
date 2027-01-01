@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makerOf, nameIn, playingIn, shelvesOf, trackName } from './tracks.ts';
+import { leastHeard, makerOf, nameIn, playingIn, shelvesOf, trackName } from './tracks.ts';
 import { PLAIN } from './sounds.ts';
 
 test('a track is called by its name only', () => {
@@ -43,4 +43,19 @@ test('all tracks of the film count as playing', () => {
   assert.deepEqual(playingIn(null), []);
   const parts = [{ at: 1000, file: 'b', start: 0, blend: 0 }, { at: 2000, file: null, start: 0, blend: 0 }];
   assert.deepEqual(playingIn({ file: 'a', start: 0, volume: 0, shape: { ...PLAIN, parts } }), ['a', 'b']);
+});
+
+test('new music is of a kind the film has heard least', () => {
+  const kinds = [{ text: 'Orchester' }, { text: 'House' }, { text: 'Chillout' }];
+  const files: string[] = [];
+  const got = Array.from({ length: 6 }, () => {
+    const next = leastHeard(kinds, files, 'film-1');
+    assert.ok(next);
+    files.push(`Jar ${next.text} (appka).wav`);
+    return next.text;
+  });
+  assert.equal(new Set(got.slice(0, 3)).size, 3);
+  assert.deepEqual(got.slice(3), got.slice(0, 3));
+  assert.equal(new Set(['a', 'b', 'c', 'd'].map((film) => leastHeard(kinds, [], film)?.text)).size > 1, true);
+  assert.equal(leastHeard([], files, 'film-1'), undefined);
 });

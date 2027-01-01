@@ -12,6 +12,12 @@ import { IconButton, Segment, Stars } from '../ui/parts.tsx';
 import { moves, problems, shotsText, t, videosText } from '../i18n/sk.ts';
 
 type Filter = 'best' | 'film' | 'all';
+/** What the chosen filter shows. */
+const SHOWS: Record<Filter, string> = {
+  best: 'Najviac 40 najkrajších záberov z tvojich videí.',
+  film: 'Zábery, ktoré už v tomto filme sú.',
+  all: 'Všetky zábery z tvojich videí.',
+};
 
 /** Rated shots first, then the measured quality. */
 function byWorth(a: Shot, b: Shot): number {
@@ -109,9 +115,9 @@ export function ShotList({ onBring }: { onBring: (paths: string[]) => void }) {
         value={filter}
         onChange={setFilter}
         options={[
-          { value: 'best', text: t.best },
-          { value: 'film', text: t.inFilm },
-          { value: 'all', text: t.all },
+          { value: 'best', text: t.best, title: SHOWS.best },
+          { value: 'film', text: t.inFilm, title: SHOWS.film },
+          { value: 'all', text: t.all, title: SHOWS.all },
         ]}
       />
       {(bringing || analysing > 0) && (
@@ -122,7 +128,13 @@ export function ShotList({ onBring }: { onBring: (paths: string[]) => void }) {
       {!bringing && analysing === 0 && videos.length === 0 && (
         <p className="hint shots-news">Potiahni sem videá alebo priečinok z dronu.</p>
       )}
-      {listed.length > 0 && <p className="hint shots-news">Klikni a záber sa prehrá. Do filmu ho potiahni myšou.</p>}
+      {shots.length > 0 && (
+        <p className="hint shots-news">
+          {filter === 'film' && listed.length === 0
+            ? 'Vo filme zatiaľ nie je žiadny záber.'
+            : `${SHOWS[filter]} Klikni a záber sa prehrá, do filmu ho potiahni myšou.`}
+        </p>
+      )}
       <div className="shots-grid">
         {listed.map((s) => (
           <ShotTile key={s.id} shot={s} used={used.has(s.id)} />

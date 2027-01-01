@@ -14,18 +14,19 @@ mod accents;
 pub mod beats;
 mod compose;
 mod keys;
+mod voices;
 pub use accents::{AccentSound, AccentTimes, accent_times, render_accent};
-pub use compose::{ComposeSpec, Mood, compose};
+pub use compose::{Band, ComposeSpec, Course, Mood, compose};
 pub use keys::{Stroke, keys_ms, render_keys};
 
 pub const SAMPLE_RATE: u32 = 44_100;
 pub const MAX_SECONDS: u32 = 300;
-pub const MAX_TRACKS: usize = 6;
-pub const MAX_NOTES: usize = 4_000;
+pub const MAX_TRACKS: usize = 16;
+pub const MAX_NOTES: usize = 16_000;
 pub const MIN_BPM: u32 = 40;
 pub const MAX_BPM: u32 = 200;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Instrument {
     /// Slow, warm sustained chords.
@@ -38,6 +39,28 @@ pub enum Instrument {
     Bell,
     /// Soft singing lead.
     Lead,
+    Piano,
+    /// Electric piano.
+    Keys,
+    /// Acoustic guitar with steel strings.
+    Guitar,
+    /// Electric guitar with a warm, driven amplifier.
+    ElectricGuitar,
+    Harp,
+    /// A section of bowed strings: low notes are cellos, high ones violins.
+    Strings,
+    Flute,
+    /// Horns and trombones.
+    Brass,
+    /// A choir that sings "ah".
+    Choir,
+    /// Warm analogue synthesizer, for basses, runs and stabs.
+    Synth,
+    Marimba,
+    /// The pitch picks the drum: 35 huge drum, 36 kick, 37 click, 38 snare,
+    /// 39 clap, 40 brush, 41 to 50 toms, 42 closed and 46 open hat, 49 cymbal,
+    /// 70 shaker.
+    Drums,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -48,6 +71,16 @@ pub struct Note {
     pub start: u32,
     /// Length in eighth notes.
     pub length: u32,
+    /// How hard it is played, 1 to 100.
+    #[serde(default = "default_force")]
+    pub force: u8,
+    /// Percent of an eighth note it comes later: 50 is a sixteenth, 33 swings.
+    #[serde(default)]
+    pub late: u8,
+}
+
+const fn default_force() -> u8 {
+    80
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -66,6 +99,10 @@ fn default_level() -> u8 {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Score {
     pub bpm: u32,
+    /// How much everything else gives way to the kick drum, in percent. This
+    /// is what makes electronic music breathe.
+    #[serde(default)]
+    pub pump: u8,
     pub tracks: Vec<Track>,
 }
 
@@ -77,6 +114,7 @@ pub enum ScoreError {
     TooManyNotes,
     Pitch,
     Level,
+    Force,
     ZeroLength,
     TooLong,
 }
@@ -91,7 +129,8 @@ impl std::fmt::Display for ScoreError {
             Self::TooManyTracks => format!("at most {MAX_TRACKS} tracks"),
             Self::TooManyNotes => format!("at most {MAX_NOTES} notes"),
             Self::Pitch => "pitch must be 24 to 96".to_string(),
-            Self::Level => "level must be 0 to 100".to_string(),
+            Self::Level => "level and pump must be 0 to 100".to_string(),
+            Self::Force => "force must be 1 to 100 and late 0 to 99".to_string(),
             Self::ZeroLength => "a note needs a length of at least 1".to_string(),
             Self::TooLong => format!("the piece must be at most {MAX_SECONDS} seconds"),
         };
@@ -107,6 +146,9 @@ impl Score {
         if self.tracks.len() > MAX_TRACKS {
             return Err(ScoreError::TooManyTracks);
         }
+        if self.pump > 100 {
+            return Err(ScoreError::Level);
+        }
         let mut total = 0usize;
         let mut end_eighths = 0u64;
         for t in &self.tracks {
@@ -120,6 +162,9 @@ impl Score {
                 }
                 if n.length == 0 {
                     return Err(ScoreError::ZeroLength);
+                }
+                if !(1..=100).contains(&n.force) || n.late > 99 {
+                    return Err(ScoreError::Force);
                 }
                 end_eighths = end_eighths.max(u64::from(n.start) + u64::from(n.length));
             }
@@ -154,121 +199,196 @@ fn frequency(pitch: u8) -> f32 {
     440.0 * 2f32.powf((f32::from(pitch) - 69.0) / 12.0)
 }
 
-/// (attack, release) in seconds and a decay rate: how fast the note fades.
-fn envelope(instrument: Instrument) -> (f32, f32, f32) {
-    match instrument {
-        Instrument::Pad => (0.6, 1.2, 0.0),
-        Instrument::Pluck => (0.005, 0.25, 6.0),
-        Instrument::Bass => (0.02, 0.2, 1.5),
-        Instrument::Bell => (0.003, 0.8, 2.2),
-        Instrument::Lead => (0.08, 0.4, 0.4),
+/// How loud the loudest second is, as a part of full scale.
+const LOUDNESS: f32 = 0.15;
+
+/// How much the rest gives way around each kick, sample by sample.
+fn pumped(score: &Score, total: usize, eighth: f32) -> Option<Vec<f32>> {
+    let depth = f32::from(score.pump) / 100.0;
+    let kicks = score
+        .tracks
+        .iter()
+        .filter(|t| t.instrument == Instrument::Drums)
+        .flat_map(|t| &t.notes)
+        .filter(|n| n.pitch == 36);
+    let mut levels = (score.pump > 0).then(|| vec![1f32; total])?;
+    let back = (eighth * 1.7 * SAMPLE_RATE as f32) as usize;
+    for kick in kicks {
+        let from = starts(kick, eighth);
+        for (k, level) in levels.iter_mut().skip(from).take(back).enumerate() {
+            let way = k as f32 / back as f32;
+            *level = level.min(1.0 - depth * (1.0 - way).powi(2));
+        }
     }
+    Some(levels)
 }
 
-fn voice(instrument: Instrument, hz: f32, t: f32) -> f32 {
-    let tau = std::f32::consts::TAU;
-    match instrument {
-        Instrument::Pad => {
-            // Three slightly detuned sines plus a quiet octave: a soft chorus.
-            let a = (tau * hz * t).sin();
-            let b = (tau * hz * 1.004 * t).sin();
-            let c = (tau * hz * 0.996 * t).sin();
-            let d = (tau * hz * 2.0 * t).sin() * 0.25;
-            (a + b + c) / 3.0 + d * 0.5
-        }
-        Instrument::Pluck => {
-            let x = (tau * hz * t).sin();
-            let y = (tau * hz * 2.0 * t).sin() * 0.35;
-            x + y
-        }
-        Instrument::Bass => {
-            let x = (tau * hz * t).sin();
-            let y = (tau * hz * 2.0 * t).sin() * 0.3;
-            x + y
-        }
-        Instrument::Bell => {
-            let x = (tau * hz * t).sin();
-            let y = (tau * hz * 2.76 * t).sin() * 0.4;
-            let z = (tau * hz * 5.4 * t).sin() * 0.15;
-            x + y + z
-        }
-        Instrument::Lead => {
-            // Gentle vibrato after the note has settled.
-            let vib = (tau * 5.0 * t).sin() * 0.004 * (t * 2.0).min(1.0);
-            let x = (tau * hz * (1.0 + vib) * t).sin();
-            let y = (tau * hz * 2.0 * (1.0 + vib) * t).sin() * 0.2;
-            x + y
-        }
-    }
+/// The notes of a track with their sounds, in order. Several processors work on
+/// them, a few hundred at a time, so that a long piece fits into memory.
+fn sounds(
+    track: &Track,
+    index: usize,
+    eighth: f32,
+) -> impl Iterator<Item = (&Note, Vec<[f32; 2]>)> {
+    let hands = std::thread::available_parallelism()
+        .map_or(4, std::num::NonZero::get)
+        .min(12);
+    let play = move |k: usize, note: &Note| {
+        voices::play(
+            track.instrument,
+            note.pitch,
+            note.length as f32 * eighth,
+            f32::from(note.force) / 100.0,
+            (index * 7_919 + k + 1) as u32,
+        )
+    };
+    track
+        .notes
+        .chunks(hands * 16)
+        .enumerate()
+        .flat_map(move |(batch, notes)| {
+            let first = batch * hands * 16;
+            std::thread::scope(|scope| {
+                let workers: Vec<_> = notes
+                    .chunks(16)
+                    .enumerate()
+                    .map(|(hand, some)| {
+                        scope.spawn(move || {
+                            some.iter()
+                                .enumerate()
+                                .map(|(k, note)| (note, play(first + hand * 16 + k, note)))
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                workers
+                    .into_iter()
+                    .flat_map(|worker| worker.join().expect("a note is only arithmetic"))
+                    .collect::<Vec<_>>()
+            })
+        })
+}
+
+/// The sample a note starts on.
+fn starts(note: &Note, eighth: f32) -> usize {
+    ((note.start as f32 + f32::from(note.late) / 100.0) * eighth * SAMPLE_RATE as f32) as usize
 }
 
 /// Render the score to stereo 16-bit samples (interleaved) at `SAMPLE_RATE`.
-/// A short echo tail and a two second fade-out finish the piece.
+/// All instruments play in one room; a two second fade-out finishes the piece.
 pub fn render(score: &Score) -> Result<Vec<i16>, ScoreError> {
     score.validate()?;
     let rate = SAMPLE_RATE as f32;
     let eighth = 30.0 / score.bpm as f32;
     let tail = 3.0f32;
     let total = ((score.seconds() as f32 + tail) * rate) as usize;
-    let mut left = vec![0f32; total];
-    let mut right = vec![0f32; total];
-    let tracks = score.tracks.len().max(1) as f32;
+    let mut mix = vec![[0f32; 2]; total];
+    let (mut room, mut echo) = (vec![[0f32; 2]; total], vec![[0f32; 2]; total]);
+    let pump = pumped(score, total, eighth);
     for (index, track) in score.tracks.iter().enumerate() {
-        let (attack, release, decay) = envelope(track.instrument);
-        let gain = f32::from(track.level) / 100.0 * 0.5 / tracks.sqrt();
-        // Spread tracks across the stereo field, deterministically.
-        let pan = if score.tracks.len() > 1 {
-            index as f32 / (score.tracks.len() - 1) as f32
-        } else {
-            0.5
-        };
-        let (gl, gr) = ((1.0 - pan * 0.6) * gain, (0.4 + pan * 0.6) * gain);
-        for note in &track.notes {
-            let start = (note.start as f32 * eighth * rate) as usize;
-            let hold = note.length as f32 * eighth;
-            let samples = ((hold + release) * rate) as usize;
-            let hz = frequency(note.pitch);
-            for k in 0..samples {
-                let at = start + k;
-                if at >= total {
-                    break;
+        let place = voices::place(track.instrument);
+        // A second player of the same instrument sits on the other side.
+        let twin = score.tracks[..index]
+            .iter()
+            .filter(|t| t.instrument == track.instrument)
+            .count()
+            % 2
+            == 1;
+        let side = if twin { -place.side } else { place.side };
+        let drums = track.instrument == Instrument::Drums;
+        for (note, sound) in sounds(track, index, eighth) {
+            let (side, far) = if drums {
+                voices::drum_place(note.pitch)
+            } else {
+                (side, place.room)
+            };
+            let gain = f32::from(track.level) / 100.0 * place.gain;
+            let ears = [(1.0 - side).min(1.0) * gain, (1.0 + side).min(1.0) * gain];
+            let from = starts(note, eighth);
+            let give = pump.as_deref().filter(|_| !drums);
+            for (at, x) in (from..total).zip(sound) {
+                let level = give.map_or(1.0, |levels| levels[at]);
+                for ear in 0..2 {
+                    let x = x[ear] * ears[ear] * level;
+                    mix[at][ear] += x;
+                    room[at][ear] += x * far;
+                    echo[at][ear] += x * place.echo;
                 }
-                let t = k as f32 / rate;
-                let up = (t / attack).min(1.0);
-                let down = if t > hold {
-                    (1.0 - (t - hold) / release).max(0.0)
-                } else {
-                    1.0
-                };
-                let fade = (-decay * t).exp();
-                let value = voice(track.instrument, hz, t) * up * down * fade;
-                left[at] += value * gl;
-                right[at] += value * gr;
             }
         }
     }
-    // A simple echo gives some space.
-    let delay = (0.28 * rate) as usize;
-    for i in delay..total {
-        left[i] += left[i - delay] * 0.28;
-        right[i] += right[i - delay] * 0.28;
-    }
-    // Fade the last two seconds and keep the level safe.
-    let fade_len = (2.0 * rate) as usize;
-    let mut out = Vec::with_capacity(total * 2);
-    for i in 0..total {
-        let remaining = total - i;
-        let f = if remaining < fade_len {
-            remaining as f32 / fade_len as f32
-        } else {
-            1.0
-        };
-        for ch in [&left, &right] {
-            let v = (ch[i] * f).clamp(-1.0, 1.0);
-            out.push((v * 30_000.0) as i16);
+    // The echo goes from ear to ear in time with the music.
+    let delay = (eighth * 1.5 * rate) as usize;
+    for at in delay..total {
+        let before = echo[at - delay];
+        for ear in 0..2 {
+            let back = before[1 - ear] * 0.42;
+            echo[at][ear] += back;
+            mix[at][ear] += back;
+            room[at][ear] += back * 0.3;
         }
     }
-    Ok(out)
+    for ear in 0..2 {
+        let mut hall = accents::Room::new(ear, 0.86);
+        for (out, x) in mix.iter_mut().zip(&room) {
+            out[ear] += hall.run(x[ear] * 0.9 + x[1 - ear] * 0.25);
+        }
+    }
+    polish(&mut mix);
+    Ok(finish(&mix))
+}
+
+/// Takes away the rumble nobody hears and opens the top, as on a mixing desk.
+fn polish(mix: &mut [[f32; 2]]) {
+    for ear in 0..2 {
+        let (mut rumble, mut air, mut shine) = (
+            accents::Filter::default(),
+            accents::Filter::default(),
+            accents::Filter::default(),
+        );
+        for out in mix.iter_mut() {
+            let x = rumble.run(out[ear], 34.0, 0.7).2;
+            let clear = air.run(x, 1_700.0, 0.6).2;
+            out[ear] = x + clear * 0.75 + shine.run(clear, 5_200.0, 0.6).2 * 0.9;
+        }
+    }
+}
+
+/// Brings every piece to the same loudness, keeps its peaks round and fades
+/// the last two seconds.
+fn finish(mix: &[[f32; 2]]) -> Vec<i16> {
+    // Ears hear deep tones less, so they count less.
+    let mut deep = [accents::Filter::default(), accents::Filter::default()];
+    let loudest = mix
+        .chunks(SAMPLE_RATE as usize)
+        .map(|second| {
+            let mut power = 0f32;
+            for ears in second {
+                for ear in 0..2 {
+                    power += deep[ear].run(ears[ear], 110.0, 0.6).2.powi(2);
+                }
+            }
+            (power / (second.len() * 2) as f32).sqrt()
+        })
+        .fold(1e-4, f32::max);
+    let gain = LOUDNESS / loudest;
+    let fade = 2 * SAMPLE_RATE as usize;
+    let mut out = Vec::with_capacity(mix.len() * 2);
+    for (n, ears) in mix.iter().enumerate() {
+        let left = ((mix.len() - n) as f32 / fade as f32).min(1.0);
+        for x in ears {
+            let x = x * gain;
+            // Straight up to a half of full scale, then ever flatter.
+            let size = x.abs();
+            let round = if size > 0.5 {
+                0.5 + 0.46 * ((size - 0.5) / 0.46).tanh()
+            } else {
+                size
+            };
+            out.push((round.copysign(x) * left * 32_000.0) as i16);
+        }
+    }
+    out
 }
 
 /// Wrap stereo 16-bit samples in a WAV file.

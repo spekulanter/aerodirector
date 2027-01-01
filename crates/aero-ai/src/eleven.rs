@@ -15,7 +15,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::helpers::codex::TrackOrder;
+use crate::helpers::codex::{FREE_HANDS, TrackOrder};
 
 const ADDRESS: &str = "https://api.elevenlabs.io";
 const MODEL: &str = "music_v2_5";
@@ -169,7 +169,14 @@ impl Eleven {
         let plan = match self.post("/v1/music/plan", ask, Duration::from_secs(120), stop) {
             Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
                 .ok()
-                .and_then(|plan| fit(&plan, total, &marks(order), order.peak)),
+                .and_then(|plan| fit(&plan, total, &marks(order), order.peak))
+                .map(|plan| {
+                    if order.has_choir() {
+                        with_choir(plan)
+                    } else {
+                        plan
+                    }
+                }),
             // The track can also be made from the words alone.
             Err(Trouble::Failed(_)) => None,
             Err(other) => return Err(other),
@@ -323,9 +330,15 @@ fn words(order: &TrackOrder, again: bool) -> String {
     if again {
         text.push_str("Keep the plan of this track and change only what is said here. ");
     }
+    text.push_str(if order.has_choir() {
+        "Music for a short film shot from a drone. A choir sings without words; no lyrics and no \
+         lead singer. "
+    } else {
+        "Instrumental music for a short film shot from a drone. No vocals and no lyrics. "
+    });
+    text.push_str(FREE_HANDS);
     text.push_str(
-        "Instrumental music for a short film shot from a drone. No vocals and no lyrics. \
-         Steady tempo, clean and wide mix, a real ending. The description may be in any \
+        " Steady tempo, clean and wide mix, a real ending. The description may be in any \
          language; write the styles in English.",
     );
     if let Some(peak) = order.peak.filter(|p| *p > 0) {
@@ -515,6 +528,24 @@ fn without_high(plan: &Value) -> Value {
     plan
 }
 
+/// The same plan for music with a choir, which still has nothing to say.
+fn with_choir(mut plan: Value) -> Value {
+    for chunk in plan["chunks"].as_array_mut().into_iter().flatten() {
+        for (field, no, yes) in [
+            ("positive_styles", "instrumental", "wordless choir"),
+            ("negative_styles", "vocals", "lead vocals"),
+            ("negative_styles", "singing", "lyrics"),
+        ] {
+            for style in chunk[field].as_array_mut().into_iter().flatten() {
+                if style == no {
+                    *style = yes.into();
+                }
+            }
+        }
+    }
+    plan
+}
+
 /// The name of a part and directions in braces; lines to sing are left out.
 fn without_words(text: &str) -> String {
     let kept: Vec<String> = text
@@ -640,6 +671,11 @@ mod tests {
         let high = made["chunks"][1]["positive_styles"].to_string();
         assert!(high.contains("high point") && !first.to_string().contains("high point"));
         assert_eq!(without_words("oh yeah"), "[Instrumental]");
+        let sung = with_choir(made.clone());
+        assert_eq!(
+            sung["chunks"][0]["negative_styles"],
+            json!(["lead vocals", "lyrics", "spoken word"])
+        );
         // In another take the high point may be somewhere else.
         assert!(!without_high(&made).to_string().contains("high point"));
         let moved = fit(&made, 40_000, &[20_000], Some(20)).unwrap();

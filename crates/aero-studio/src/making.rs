@@ -7,7 +7,7 @@ use crate::{
 use aero_analysis::AnalysisReport;
 use aero_api::{MediaDescriptor, MediaRole, ProjectSession, SessionError, ShotNote};
 use aero_core::{history::Rev, ids::ClipId, ids::MediaId, style::TitleDecor, time::FrameRate};
-use aero_music::Mood;
+use aero_music::{Band, Course, Mood};
 use aero_planner::{
     Accents, Beats, FilmMusicChoice, FilmPlan, FilmRequest, FilmShot, Pick, Template, film_shots,
     next_clip_id, plan_film,
@@ -230,25 +230,38 @@ impl Studio {
         if let Some(wanted) = plan.compose.clone()
             && !rehearsal
         {
+            // Another film gets other music, and so does the next try.
+            let seed = base
+                .film
+                .iter()
+                .flat_map(|film| film.bytes())
+                .fold(0u64, |sum, b| (sum * 31 + u64::from(b)) % 100_000)
+                + wanted.seed % 100_000;
+            let mood = mood(&wanted.mood);
+            let band = Band::pick(Some(mood), Some(wanted.bpm), seed);
             let name = format!(
-                "aero-{}-{}bpm-{}s-{}.wav",
+                "aero-{}-{}bpm-{}s-{}-{seed}.wav",
                 wanted.mood,
                 wanted.bpm,
                 wanted.seconds,
-                wanted.seed % 100_000
+                band.name()
             );
             let name = if self.music_path(&name).is_ok() {
                 name
             } else {
                 let score = aero_music::compose(&aero_music::ComposeSpec {
-                    seed: wanted.seed,
+                    seed,
                     bpm: wanted.bpm,
                     seconds: wanted.seconds,
-                    mood: mood(&wanted.mood),
+                    mood,
                     peak_bar: wanted.peak_bar,
+                    band: Some(band),
+                    course: Course::Grows,
+                    instruments: Vec::new(),
+                    drums: None,
                 });
-                let wav = aero_music::render_wav(&score).map_err(|e| e.to_string())?;
-                self.store_music(&name, &wav).map_err(|e| e.to_string())?
+                self.store_score(&name, &score, wanted.peak_bar)
+                    .map_err(|e| e.to_string())?
             };
             if let Some(film) = &base.film {
                 self.music_is_for(&name, film);

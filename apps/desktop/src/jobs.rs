@@ -1823,6 +1823,10 @@ fn start_one_tap_creative(
                     seconds: plan.picture_seconds(),
                     mood: music_mood(mood),
                     peak_bar: None,
+                    band: None,
+                    course: aero_music::Course::Grows,
+                    instruments: Vec::new(),
+                    drums: None,
                 }))
                 .ok()
                 .and_then(|wav| {

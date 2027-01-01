@@ -52,6 +52,8 @@ struct Moments {
     /// Only the lowest bands (kick and bass).
     low: Vec<f32>,
     loudness: Vec<f32>,
+    /// How many samples there were.
+    samples: usize,
 }
 
 fn listen(samples: &[f32]) -> Moments {
@@ -72,6 +74,7 @@ fn listen(samples: &[f32]) -> Moments {
         felt: Vec::with_capacity(count),
         low: Vec::with_capacity(count),
         loudness: Vec::with_capacity(count),
+        samples: samples.len(),
     };
     for start in (0..count).map(|i| i * HOP) {
         let mut power = 0.0;
@@ -243,6 +246,43 @@ pub fn find_rhythm(samples: &[f32]) -> Option<Rhythm> {
         .max_by(|a, b| weight(*a).total_cmp(&weight(*b)))
         .unwrap_or(0);
 
+    let bpm_x100 = (6000.0 * RATE / steady_period(&beats, period)) as u32;
+    let beats_ms = beats.iter().map(|b| ms(*b)).collect();
+    Some(rhythm(
+        &moments, &beats, beats_ms, bpm_x100, first_bar, None,
+    ))
+}
+
+/// The rhythm of mono samples at [`BEAT_SAMPLE_RATE`] whose tempo is known: the
+/// first bar begins with the first sample. `None` when there is not one bar.
+pub fn known_rhythm(samples: &[f32], bpm: u32, peak_bar: Option<u32>) -> Option<Rhythm> {
+    let moments = listen(samples);
+    let long = samples.len() as u64 * 1000 / u64::from(BEAT_SAMPLE_RATE);
+    let beats_ms: Vec<u32> = (0u32..)
+        .map(|beat| beat * 60_000 / bpm.max(1))
+        .take_while(|at| u64::from(*at) < long)
+        .collect();
+    let beats: Vec<usize> = beats_ms
+        .iter()
+        .map(|at| (*at as f32 / 1000.0 * RATE) as usize)
+        .map(|moment| moment.min(moments.loudness.len().saturating_sub(1)))
+        .collect();
+    let peak = peak_bar
+        .map(|bar| bar as usize * BAR)
+        .filter(|beat| *beat < beats.len());
+    (beats.len() >= BAR && !moments.loudness.is_empty())
+        .then(|| rhythm(&moments, &beats, beats_ms, bpm * 100, 0, peak))
+}
+
+/// How loud each beat is and, unless it is known, where the music opens up.
+fn rhythm(
+    moments: &Moments,
+    beats: &[usize],
+    beats_ms: Vec<u32>,
+    bpm_x100: u32,
+    first_bar: usize,
+    peak: Option<usize>,
+) -> Rhythm {
     let loud: Vec<f32> = beats
         .iter()
         .enumerate()
@@ -254,15 +294,15 @@ pub fn find_rhythm(samples: &[f32]) -> Option<Rhythm> {
         .collect();
     let loudest = loud.iter().copied().fold(1e-9, f32::max);
     let energy: Vec<u16> = loud.iter().map(|v| (v / loudest * 1000.0) as u16).collect();
-    let peak = peak_beat(&loud, first_bar);
-    Some(Rhythm {
-        bpm_x100: (6000.0 * RATE / steady_period(&beats, period)) as u32,
-        beats_ms: beats.iter().map(|b| ms(*b)).collect(),
+    let peak = peak.unwrap_or_else(|| peak_beat(&loud, first_bar));
+    Rhythm {
+        bpm_x100,
+        peak_ms: beats_ms[peak],
+        beats_ms,
         first_bar,
         energy,
-        peak_ms: ms(beats[peak]),
-        length_ms: (samples.len() as f32 * 1000.0 / BEAT_SAMPLE_RATE as f32) as u32,
-    })
+        length_ms: (moments.samples as f32 * 1000.0 / BEAT_SAMPLE_RATE as f32) as u32,
+    }
 }
 
 /// Average beat length without the odd long or short gap.
@@ -367,6 +407,20 @@ mod tests {
             let lift = rhythm.peak_ms as f32 / beat;
             assert!((lift - 64.0).abs() < 1.0, "{bpm}: lift at beat {lift}");
         }
+    }
+
+    #[test]
+    fn a_known_tempo_is_not_guessed() {
+        let samples = drums(97.0, 12.0, 20);
+        let found = known_rhythm(&samples, 97, Some(3)).unwrap();
+        assert_eq!(found.bpm_x100, 9700);
+        assert_eq!(&found.beats_ms[..4], &[0, 618, 1237, 1855]);
+        assert_eq!((found.first_bar, found.peak_ms), (0, 12 * 60_000 / 97));
+        assert_eq!(found.energy.len(), found.beats_ms.len());
+        assert_eq!(found.length_ms, 12_000);
+        // Without a bar it is found by loudness, also past the end.
+        assert!(known_rhythm(&samples, 97, Some(99)).is_some());
+        assert!(known_rhythm(&samples[..100], 97, None).is_none());
     }
 
     #[test]

@@ -532,6 +532,26 @@ pub struct TrackOrder {
     pub seed: u32,
 }
 
+/// What both makers of music are told: nothing is off limits.
+pub(crate) const FREE_HANDS: &str = "Any instruments, alone or together, and any kind of music are \
+     welcome, just as described: for acoustic instruments real, expressive players in a real room, \
+     for modern music the production of a current record. It needs a theme of its own that people \
+     remember, not background filler.";
+
+impl TrackOrder {
+    /// Whether voices without words belong to the music.
+    pub(crate) fn has_choir(&self) -> bool {
+        std::iter::once(&self.brief)
+            .chain(self.sections.iter().map(|(_, _, music)| music))
+            .any(|words| {
+                let words = words.to_lowercase();
+                ["choir", "wordless", "vocalise", "zbor", "chór"]
+                    .iter()
+                    .any(|sign| words.contains(sign))
+            })
+    }
+}
+
 /// One sound to be made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SoundOrder {
@@ -571,11 +591,16 @@ const NO_TOOL: &str = "If the skill is missing, not allowed or out of its limit,
      answer with one line that starts with PROBLEM: and says why.";
 
 fn track_text(order: &TrackOrder) -> String {
+    let voices = if order.has_choir() {
+        "no lyrics and no lead singer, only the choir without words that is described"
+    } else {
+        "no vocals"
+    };
     let mut text = format!(
         "Use the Sound skill (${SOUND}) to generate exactly one instrumental \
          music track, {} seconds long, and save the final WAV in the current folder as \
-         music.wav. One generation only, no variations, no vocals, seed {}. Clean, wide, high-fidelity \
-         mix with a steady tempo. The tool is `sound.{SOUND_TOOL}` of the connected app Sound; it is \
+         music.wav. One generation only, no variations, {voices}, seed {}. {FREE_HANDS} Clean, wide, \
+         high-fidelity mix, one tempo that stays. The tool is `sound.{SOUND_TOOL}` of the connected app Sound; it is \
          there, search your tools for it if you do not see it at once.",
         order.seconds, order.seed
     );

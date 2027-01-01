@@ -28,6 +28,14 @@ export function nameIn(film: string, file: string): string {
 export const makerOf = (file: string): string | null =>
   /\((GPT|ElevenLabs)\)/.exec(file)?.[1] ?? (/\(appka\)|^aero-/.test(file) ? 'Appka' : null);
 
+/** What the film has heard least, so that new music is really new. Films begin
+ * at different places of the list. */
+export function leastHeard<T extends { text: string }>(from: readonly T[], files: string[], film: string): T | undefined {
+  const turn = [...film].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 9973, 7) % Math.max(1, from.length);
+  const heard = (one: T) => files.filter((file) => file.includes(one.text)).length;
+  return [...from.slice(turn), ...from.slice(0, turn)].reduce<T | undefined>((best, one) => (best && heard(best) <= heard(one) ? best : one), undefined);
+}
+
 /** Files that play in the film. */
 export const playingIn = (music: FilmMusic | null): string[] =>
   music ? [music.file, ...music.shape.parts.flatMap((p) => p.file ?? [])] : [];

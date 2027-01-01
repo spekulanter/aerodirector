@@ -2,6 +2,17 @@
 
 Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)“ za dátumom vydá verziu, ktorú appka sama neponúka.
 
+## [Nevydané]
+
+### Pridané
+- **Ľubovoľné nástroje dokopy.** Pri novej hudbe vyberieš, koľko nástrojov chceš: celý orchester, husle, čelo, zbor, harfu, elektrickú gitaru, hlboký bas, veľké bubny a ďalšie. Platí to pre GPT, ElevenLabs aj pre appku.
+
+### Zmenené
+- **Hudba od appky je zakaždým iná.** Predtým mala na každú náladu len jeden sled akordov a stále tých istých päť nástrojov. Teraz skladá deväť druhov hudby: orchester, gitary, house, klavír so sláčikmi, veľké bubny, chillout, flautu s harfou, synthwave a vzdušnú. Má nové nástroje aj bicie, vlastné melódie a nástup presne na najkrajší záber.
+- **Nová hudba bez výberu príde v inom žánri** než skladby, ktoré už film má. Platí to aj pre GPT a ElevenLabs.
+- **GPT a ElevenLabs majú voľnejšie ruky.** Zadanie im povoľuje akékoľvek nástroje a žánre, a keď si vyberieš zbor, smie znieť aj ten.
+- **Zábery povedia, čo ukazuje ktorý filter.** Najlepšie je výber najkrajších, Vo filme sú zábery, ktoré už film má, a Všetky je všetko z tvojich videí.
+
 ## [0.5.2] - 2027-01-01
 
 ### Pridané

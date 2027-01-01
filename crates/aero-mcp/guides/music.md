@@ -3,12 +3,12 @@
 `list_music` gives the songs of the person and the tracks made for this film, with tempo, length and the high point. `made_for_other_films` are names only: take one of them when the person asks for it, never by yourself. `make_film` takes `music`:
 - `auto` (default): the track from `list_music` whose tempo suits the template; without any, composed music.
 - a file name from `list_music`: the film starts at the bar that puts the high point of the track on the hero shot, and every cut falls on a beat.
-- `compose`: made for this film by the built-in synthesiser. Simple pads, plucks and bells; use it when the person has no fitting track.
+- `compose`: made for this film by the app itself, at once and free: piano, guitars, orchestra, chillout, house, synthwave and more, another one with every try. The instruments are computed, so it sounds simpler than a recording; use it when the person has no fitting track.
 - `none`: silent film.
 
-`compose_music` lets you write your own score. Positions and lengths are in eighth notes, 8 in a bar. Give it a quiet start, add bass and plucks in the build, a melody at the peak, and let the pad ring out at the end. Then use the returned name as `music`.
+`compose_music` lets you write your own score. Positions and lengths are in eighth notes, 8 in a bar. Any instruments may play together, from a solo piano to an orchestra with a choir or a modern electronic track. Write at least a harmony, a bass and a melody that comes back changed; give it a quiet start, add players in the build, the drums and the full melody at the peak, and let the last chord ring out. Vary `force` and put some notes `late`, so that it sounds played. Then use the returned name as `music`.
 
-`make_music` has a real-sounding track made by the music AI the person chose. Use it only when they ask for new or AI music. Describe mood, instruments, an exact tempo and what happens when: a quiet start, the build, the second of the high point, a ringing end; no vocals. Order a few seconds more than the film. It takes about two minutes: `wait` for the job, call `list_music` to see where the high point really is, then make or adjust the film so that the hero shot starts there.
+`make_music` has a real-sounding track made by the music AI the person chose. Use it only when they ask for new or AI music. Nothing is off limits: solo instruments, a full orchestra, folk, modern electronic music, or a mix of them. Order something else than last time unless the person wants the same. Describe mood, instruments, an exact tempo and what happens when: a quiet start, the build, the second of the high point, a ringing end; no lyrics (a choir without words is fine). Order a few seconds more than the film. It takes about two minutes: `wait` for the job, call `list_music` to see where the high point really is, then make or adjust the film so that the hero shot starts there.
 
 `genre` of `make_music` is a kind of music that suits drone films, with its own instruments and tempo; `brief` then only says what should be special here. Take one when the person names a kind of music, or when you choose the music yourself:
 {{genres}}

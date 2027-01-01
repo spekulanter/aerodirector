@@ -178,7 +178,7 @@ pub(crate) fn options_for(hw: &Hardware) -> Vec<MusicOption> {
             fit: Fit::Recommended,
             commercial_use: true,
             licence: "Yours: the score is written by your AI client".into(),
-            summary: "Claude, Codex or another client connected over MCP writes a note score and AeroDirector plays it with its own simple synthesiser. Best for calm pads and plucks.".into(),
+            summary: "Claude, Codex or another client connected over MCP writes a note score and AeroDirector plays it with its own instruments, from a piano to an orchestra and drums.".into(),
             requirements: "Enable AI control (MCP) in Settings and ask the client to compose music for your video.".into(),
             setup: vec![],
             url: String::new(),

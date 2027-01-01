@@ -53,7 +53,7 @@ export function Segment<T extends string>({
 }: {
   label: string;
   value: T;
-  options: readonly { value: T; text: string }[];
+  options: readonly { value: T; text: string; title?: string }[];
   onChange: (value: T) => void;
   big?: boolean;
 }) {
@@ -65,6 +65,7 @@ export function Segment<T extends string>({
           type="button"
           role="radio"
           aria-checked={o.value === value}
+          title={o.title}
           onClick={() => onChange(o.value)}
         >
           {o.text}
