@@ -3,5 +3,5 @@
 !define INTROS_mini3 "10 videí, 146 MB"
 !define INTROS_mini4 "6 videí, 43 MB"
 !define INTROS_mini5 "6 videí, 39 MB"
-!define INTROS_fimimini "3 videá, 63 MB"
+!define INTROS_fimimini "7 videí, 91 MB"
 !define INTROS_fimix8 "3 videá, 64 MB"

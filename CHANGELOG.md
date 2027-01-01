@@ -2,7 +2,10 @@
 
 Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)“ za dátumom vydá verziu, ktorú appka sama neponúka.
 
-## [Nevydané]
+## [0.5.4] - 2027-01-01
+
+### Pridané
+- **Štyri závery s Fimi X8 Mini V2** v 4K: Z objektívu, Kufrík, Pristátie a Do západu.
 
 ### Opravené
 - **Prvá hudba od GPT po dlhšej prestávke už nezlyhá.** Appka čaká na nástroj Sound dlhšie, a keď sa naozaj nedá spojiť, povie to.
