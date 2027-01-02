@@ -2,6 +2,11 @@
 
 Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)“ za dátumom vydá verziu, ktorú appka sama neponúka.
 
+## [Nevydané]
+
+### Zmenené
+- **Nový zvuk intier zblízka a všetkých záverov.** Štyri intrá Zblízka a dvadsať záverov majú novú hudbu a zvuky. Každý diel, ktorý zapadne, znie ako skutočný materiál, a každý dron má vlastný nástroj a náladu. Obraz sa nezmenil. Videá, ktoré už máš v počítači, sa vymenia samy, filmy s nimi ostanú, aké sú.
+
 ## [0.5.6] - 2027-01-02
 
 ### Zmenené

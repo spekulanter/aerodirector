@@ -51,102 +51,102 @@
   },
   "dozapadu3": {
     "4k": {
-      "bytes": 9726310,
-      "sha256": "6a2fe8239d482a93723ef094fb515af39c2f880830936783286b97da72f4d23c"
+      "bytes": 9721527,
+      "sha256": "3b0a17da165567d60cd4c4db0192a032842ed09fc27122d5777400e98902c0eb"
     }
   },
   "dozapadu4": {
     "4k": {
-      "bytes": 9729742,
-      "sha256": "f0a444a0139e3d9134eb9e85ebf76cc1c56f384d4ac7839806b704d7f3905f90"
+      "bytes": 9725985,
+      "sha256": "11960e185203e7a5e2dbbf7a7b7f689d65110321db7b0055e713851afd623839"
     }
   },
   "dozapadu5": {
     "4k": {
-      "bytes": 9756662,
-      "sha256": "a5cf75784932168d3a72705c60d70b5e5e8e584a988f9691de5eff1851ca8471"
+      "bytes": 9751496,
+      "sha256": "9de51bad412f9b3a563ad4cc69c4f285cff3d07cffb6c2e37b7814619df99d69"
     }
   },
   "dozapadu8mini": {
     "4k": {
-      "bytes": 9626241,
-      "sha256": "78f7e8002154636be2f298c901e94ed290ba22ac85ae0d42d8dc8b6e77435b0f"
+      "bytes": 9622520,
+      "sha256": "5b7baec560dc52c39df56e8c485997782e52469ef9d953e06bcd0bcf210969cf"
     }
   },
   "dozapadu8se": {
     "4k": {
-      "bytes": 9855786,
-      "sha256": "721797b3c95d810148f24a9986537a23abe72fdeca3953ba69a09f8c29396171"
+      "bytes": 9851161,
+      "sha256": "ead1ede2069d44c23bcc76864b51a5a4aad088c5ba453872f523550087364313"
     }
   },
   "kufrik3": {
     "4k": {
-      "bytes": 5699404,
-      "sha256": "a214eb37bad999c474e57ec6c29977f9ca40924ee10550835603b2858aa2aad1"
+      "bytes": 5703530,
+      "sha256": "5012f482e4b42274fbf04370de844a6f7f49e147a3d3341f4c4d9ff785b29fda"
     }
   },
   "kufrik4": {
     "4k": {
-      "bytes": 6005651,
-      "sha256": "c781324a4821050254109042e6c1e962be41893ef2aca38bb05ebfa09b31b39a"
+      "bytes": 6007322,
+      "sha256": "c4e02fc5df479e6697af5f3681be2731bb3d06a69ed5c18c21ddc7f9d015daf3"
     }
   },
   "kufrik5": {
     "4k": {
-      "bytes": 5418552,
-      "sha256": "b4ecccb6df55b73ec1e08ff6fb4d559679a961ef82f0fed8fdd7b69b824d36ab"
+      "bytes": 5415244,
+      "sha256": "d4342fef185915d1de282f19abe309ae527584b96d49a0def92733392d58e368"
     }
   },
   "kufrik8mini": {
     "4k": {
-      "bytes": 5963043,
-      "sha256": "2779005e0d8f56b172511fa56af4f0c121f06a3f68d5a20ed6c7ad0902d0862a"
+      "bytes": 5963064,
+      "sha256": "4a56d9651bb9e9e99362c0e078b6687eedb3b6dc13b8b9eb4f1c72faf23c2de8"
     }
   },
   "kufrik8se": {
     "4k": {
-      "bytes": 6056521,
-      "sha256": "c1808b87cfb6fa9f2c48f688d30cc1544cbe76cedbf9b8cc83cb0ebb2f83da63"
+      "bytes": 6052595,
+      "sha256": "fa7d288f65e0efb476e855d4011ef9c42b56cf47d17793912484cb6e853aebd3"
     }
   },
   "makro3": {
     "2k": {
-      "bytes": 16072705,
-      "sha256": "fc72d39a74c1abf9dcd221624cf187dc5ae974c5864e719e666ced0876e4c2d3"
+      "bytes": 16067498,
+      "sha256": "eaa6fc639ba46f8ddbffecfa44b4d9645ccf8f99b732aff820d392ef1c087a68"
     },
     "4k": {
-      "bytes": 29563210,
-      "sha256": "a59b8ee72bedbea8ddc9e448b0ef3e1e72fdd45c39bd359353bb8cb35edd4b61"
+      "bytes": 29558003,
+      "sha256": "08889eea1f02020bd843ddc572b4653d9f4dcf7dcadd8201610b98bad9a60a26"
     }
   },
   "makro3b": {
     "2k": {
-      "bytes": 28033629,
-      "sha256": "19b738893b8658f28f63dd36b3ca22e5f1a82da7893ceae278b2c99c7e808259"
+      "bytes": 28001738,
+      "sha256": "6ba810be14d1988a4b0535a37d9e8815c4cc138d22dd2e8faf9b19671355922b"
     },
     "4k": {
-      "bytes": 56195616,
-      "sha256": "2db7a498b8014710cdfc40c5b1bacba3187f7ebf903be8fa5ccd05fef61fc4c4"
+      "bytes": 56163725,
+      "sha256": "4c5da0636c1a780e0a050eac94e4295a703fd4fb3bf74aeb18c1b35fdd82c48b"
     }
   },
   "makro8mini": {
     "2k": {
-      "bytes": 26562554,
-      "sha256": "d71ff89d6e85e7b9d62d83b9e00eb9317105928789fbde7f05e8bcc9733ec2a9"
+      "bytes": 26534013,
+      "sha256": "80e79ad22f9da8053f09ff649430637626162353751e91d60cbda776a16574ce"
     },
     "4k": {
-      "bytes": 48430418,
-      "sha256": "5ce4762bff58df1af5281eeba8dfacbb2825b080092bfe282e7633be2df2b1b2"
+      "bytes": 48401877,
+      "sha256": "faa36d35576f7a106657afbdd4e797558eb25766135a2c85cb2c731e2633602d"
     }
   },
   "makro8se": {
     "2k": {
-      "bytes": 26253303,
-      "sha256": "c0d77ab09fe8c2c3bd353743067d2f98472283d93f39b431846ec79e77b22372"
+      "bytes": 26231701,
+      "sha256": "d2680173ad10d902ec839b5ea6ea6db323abf480fcda8217370532de215d889a"
     },
     "4k": {
-      "bytes": 49747399,
-      "sha256": "8615eed81681524061486075c1c423dbd2218673e1b8f58343fdd05002316bdb"
+      "bytes": 49725797,
+      "sha256": "6ec8ca089358a5caf5e89f6608d384bb8d16bb680e9a6f2d519c110c41f9c2b7"
     }
   },
   "nalet": {
@@ -191,32 +191,32 @@
   },
   "pristatie3": {
     "4k": {
-      "bytes": 6824520,
-      "sha256": "f7e8ddec3f5424749fbc3d2d8e76623988f7cc9673ce8407638d6cd7a4c1355d"
+      "bytes": 6822726,
+      "sha256": "7ea5f4a52f31ea1485285d5c1330a5dd479061fb7fbd80dc1310fc94cc560c12"
     }
   },
   "pristatie4": {
     "4k": {
-      "bytes": 7043028,
-      "sha256": "d6e505f8d23680661fd2dc1cfdd09216f87d48272156ec76b98977a691b1ed7f"
+      "bytes": 7041513,
+      "sha256": "fb5467f8e1c11556624346e457a4bfe4465edf9a08ca94f6a2ffe92ddffd64e2"
     }
   },
   "pristatie5": {
     "4k": {
-      "bytes": 6113671,
-      "sha256": "d7b42cc4e3978608c44a5ca0f1f3e5293d7614871c0f41940d73b0a97e35523b"
+      "bytes": 6106668,
+      "sha256": "1898bea7f13f85453e43fe807bbbb45165ae8f1dcb4a656c73d4de3c97c75e0c"
     }
   },
   "pristatie8mini": {
     "4k": {
-      "bytes": 6864387,
-      "sha256": "a3973a567d9387bfa9905cae6a62b79d7101f578c0b1b08289407819bdec9f12"
+      "bytes": 6862360,
+      "sha256": "e7733590a2cc435585157466eeb10d197caeee55dd934520ab1653d82e20b821"
     }
   },
   "pristatie8se": {
     "4k": {
-      "bytes": 7652122,
-      "sha256": "134a9194855358d4268510b96e59b1323307904a14c5869176b00157f6d90f31"
+      "bytes": 7648126,
+      "sha256": "8b6d930a32e60240c096af09969bf82d025f4a9b8d44f31b7370547ed26ac90a"
     }
   },
   "rontgen": {
@@ -311,32 +311,32 @@
   },
   "zobjektivu3": {
     "4k": {
-      "bytes": 4974426,
-      "sha256": "70ecedf48c88224e8715c1927c669d12e8ddfc77fb831b0421a8e385f6963789"
+      "bytes": 4972234,
+      "sha256": "db418f02a084174f82f147e1f77d0060b655838a68b37ee6916211162ba7d7ae"
     }
   },
   "zobjektivu4": {
     "4k": {
-      "bytes": 4944315,
-      "sha256": "9fd3c126b046517e5b4c0334d196ee023c9affca23bbd21edd159b089059ac91"
+      "bytes": 4941958,
+      "sha256": "ce707f2e7fa90068932e10f37e49b98a9513c0bdd4f06f1af396f187daefd038"
     }
   },
   "zobjektivu5": {
     "4k": {
-      "bytes": 4641415,
-      "sha256": "6121c3469c9d236a8d3fa3d30d6c967df0998830c324ec387d7670f87810b91d"
+      "bytes": 4642270,
+      "sha256": "d32e83434d143c98736d2c4753260c262daa091d7f06f765ce7be7e8bc9c1314"
     }
   },
   "zobjektivu8mini": {
     "4k": {
-      "bytes": 4826922,
-      "sha256": "2a3d2e560dc11df3273a311a09348c78d0d91fd888e0e31011984acf4224fb93"
+      "bytes": 4829809,
+      "sha256": "7e12c4b79700cd9aa3f4e3d8bf3ec022c717c2575e032c388f00b3d4d143214a"
     }
   },
   "zobjektivu8se": {
     "4k": {
-      "bytes": 5224509,
-      "sha256": "1c26522f1996bae72527b9b3b63ef9a9a1729d84b179bcf6428b6f790eb4c65b"
+      "bytes": 5221732,
+      "sha256": "6c43e0819382d65a21ebb17b1758c5591d2d3b84f8ccd8c26f2052159549f0c9"
     }
   },
   "zotmenie": {
