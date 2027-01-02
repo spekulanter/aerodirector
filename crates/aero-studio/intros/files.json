@@ -223,18 +223,30 @@
     "2k": {
       "bytes": 8244893,
       "sha256": "53e6b20eac82b94ed0618e42ce95c1b3e71480e0515f01d456e90f9e697f9175"
+    },
+    "4k": {
+      "bytes": 10597802,
+      "sha256": "7efad962b073a6ef4b6179243698d05494247332029c5aad80cfb7e9d6754309"
     }
   },
   "roztiahnutie8mini": {
     "2k": {
       "bytes": 5720272,
       "sha256": "dfe848facd61ef1822dd102c49595f4a56418096c737fd3c9a6482f4d6fad9de"
+    },
+    "4k": {
+      "bytes": 6932763,
+      "sha256": "3850320d48013bf5d2a0d049295704e86b68cb21921c95fe4c01fffff8b68944"
     }
   },
   "roztiahnutie8se": {
     "2k": {
       "bytes": 5182419,
       "sha256": "3aa0284f80709c96489f8889f776f790039f7ae78f946d96b75c3c2a93e1b599"
+    },
+    "4k": {
+      "bytes": 6237482,
+      "sha256": "ab11eff6f375b75d5f14f95c730efbf7b37d726d6610e8d1a9505f3f0d16cf53"
     }
   },
   "skladacka": {
@@ -261,12 +273,20 @@
     "2k": {
       "bytes": 8747180,
       "sha256": "3833b87e1bbf94ca0a600c50bcfee2ee91e8578c9df5bdf88bfb2aee2e2d351b"
+    },
+    "4k": {
+      "bytes": 10857019,
+      "sha256": "25019ed9327c0fc097348423193f22553f01736e23201bbd94d4b1d686683d1b"
     }
   },
   "suciastky": {
     "2k": {
       "bytes": 5929141,
       "sha256": "1d676deb6a1aad98f1dc28153e9497a5e515ef14374957c3d17026e16898ff15"
+    },
+    "4k": {
+      "bytes": 7549455,
+      "sha256": "b3bed8c4631385202d87d352f9b0c577088a875d214164ec5f049a92d675c955"
     }
   },
   "svetlo": {
