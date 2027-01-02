@@ -2,7 +2,7 @@
 
 Tieto poznámky ukáže aj appka, keď ponúkne novú verziu. „(skúšobná)“ za dátumom vydá verziu, ktorú appka sama neponúka.
 
-## [Nevydané]
+## [0.5.6] - 2027-01-02
 
 ### Zmenené
 - **Všetky intrá a závery sú v 4K.** Pribudlo posledných štrnásť: Súčiastky, Stavebnica, Röntgen, Vrstvy, Skladačka, Roztiahnutie pre Fimi Mini aj Fimi X8 SE a sedem univerzálnych (Nálet, Objektív, Odlet, Prelet, Štart, Svetlo, Zotmenie). Tie, ktoré si vybral v inštalátore, sa vo väčšej verzii stiahnu samy, ostatné stiahneš tlačidlom 4K na karte intra.
